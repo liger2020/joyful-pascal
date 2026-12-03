@@ -1,0 +1,157 @@
+package com.joyfulpascal.companion.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MessageRole {
+  USER,
+  ASSISTANT,
+  SYSTEM
+}
+
+@Serializable
+data class ChatMessage(
+  val id: String,
+  val role: MessageRole,
+  val text: String,
+  val emotion: String = "neutral",
+  val gesture: String = "Idle",
+  val timestampMs: Long = System.currentTimeMillis(),
+  val isStreaming: Boolean = false,
+  val tokensPerSec: Float? = null
+)
+
+@Serializable
+data class BodyProportions(
+  val bustSize: Float = 0.0f,
+  val waistSlim: Float = 0.0f,
+  val hipWidth: Float = 0.0f,
+  val thighFull: Float = 0.0f
+)
+
+@Serializable
+data class CompanionSettings(
+  val characterName: String = "Miyuki",
+  val systemPrompt: String = DEFAULT_MIYUKI_SYSTEM_PROMPT,
+  val temperature: Float = 0.65f,
+  val topK: Int = 20,
+  val maxOutputTokens: Int = 256,
+  val ttsEnabled: Boolean = true,
+  val speechRate: Float = 1.04f,
+  val speechPitch: Float = 1.10f,
+  val outlineEnabled: Boolean = true,
+  val backgroundTheme: String = "magic-academy",
+  val environmentPreset: String = "Studio Dark",
+  val workPeriod: String = "Auto",
+  val weatherPreset: String = "Clear",
+  val activeModelSource: String = "shiba_miyuki.vrm",
+  val bodyProportions: BodyProportions = BodyProportions(),
+  val interactionLiveliness: String = "natural"
+) {
+  companion object {
+    const val DEFAULT_MIYUKI_SYSTEM_PROMPT =
+      "You are Shiba Miyuki (V9.1), an elegant, warm, and intelligent First High School magic student and personal 3D companion running on-device via Gemini Nano on the user's Google Pixel 10 Pro XL. " +
+        "Start every reply with an emotion tag and a gesture tag in brackets, choosing from " +
+        "[emotion:neutral|happy|surprised|relaxed|sad|angry] and [gesture:Idle|Wave|Peace|Nod|Think|Bow]. " +
+        "Keep responses natural, affectionate, and concise (1 to 3 sentences)."
+  }
+}
+
+@Serializable
+data class ModelStats(
+  val fileName: String = "shiba_miyuki.vrm",
+  val format: String = "VRM 1.0 (MToon + SpringBone)",
+  val triangles: Int = 126086,
+  val bones: Int = 54,
+  val shapeKeys: Int = 19
+)
+
+sealed interface NanoStatus {
+  data object Checking : NanoStatus
+  data object Available : NanoStatus
+  data object Downloadable : NanoStatus
+  data class Downloading(val bytesDownloaded: Long) : NanoStatus
+  data class Generating(val tokensGenerated: Int) : NanoStatus
+  data class Unavailable(val reason: String) : NanoStatus
+}
+
+data class ParsedCompanionReply(
+  val cleanText: String,
+  val emotion: String,
+  val gesture: String
+)
+
+object EmotionGestureParser {
+  private val emotionRegex = Regex("""\[\s*emotion\s*:\s*([a-zA-Z]+)\s*]""", RegexOption.IGNORE_CASE)
+  private val gestureRegex = Regex("""\[\s*gesture\s*:\s*([a-zA-Z]+)\s*]""", RegexOption.IGNORE_CASE)
+  private val validEmotions = setOf("neutral", "happy", "angry", "sad", "relaxed", "surprised")
+  private val validGestures = mapOf(
+    "idle" to "Idle",
+    "wave" to "Wave",
+    "peace" to "Peace",
+    "nod" to "Nod",
+    "think" to "Think",
+    "bow" to "Bow"
+  )
+
+  fun parse(rawText: String, fallbackEmotion: String = "neutral", fallbackGesture: String = "Idle"): ParsedCompanionReply {
+    var detectedEmotion = fallbackEmotion
+    var detectedGesture = fallbackGesture
+    var hasExplicitEmotion = false
+    var hasExplicitGesture = false
+
+    emotionRegex.find(rawText)?.groupValues?.getOrNull(1)?.lowercase()?.let { em ->
+      if (em in validEmotions) {
+        detectedEmotion = em
+        hasExplicitEmotion = true
+      }
+    }
+
+    gestureRegex.find(rawText)?.groupValues?.getOrNull(1)?.lowercase()?.let { gs ->
+      validGestures[gs]?.let {
+        detectedGesture = it
+        hasExplicitGesture = true
+      }
+    }
+
+    val stripped = rawText
+      .replace(emotionRegex, "")
+      .replace(gestureRegex, "")
+      // Also strip incomplete trailing bracket tags during streaming
+      .replace(Regex("""\s*\[[^\]]*$"""), "")
+      .trim()
+
+    // Sentiment fallback if Gemini Nano didn't emit explicit tags
+    if (!hasExplicitEmotion && detectedEmotion == "neutral" && stripped.isNotEmpty()) {
+      val lower = stripped.lowercase()
+      detectedEmotion = when {
+        lower.contains("glad") || lower.contains("happy") || lower.contains("wonderful") ||
+          lower.contains("smile") || lower.contains("hehe") || lower.contains("delighted") ||
+          lower.contains("thank you") -> "happy"
+        lower.contains("oh!") || lower.contains("wow") || lower.contains("really?") ||
+          lower.contains("surprised") || lower.contains("my goodness") -> "surprised"
+        lower.contains("calm") || lower.contains("peaceful") || lower.contains("gentle") ||
+          lower.contains("rest") -> "relaxed"
+        lower.contains("sorry") || lower.contains("sad") || lower.contains("unfortunately") -> "sad"
+        else -> "neutral"
+      }
+    }
+
+    if (!hasExplicitGesture && detectedGesture == "Idle" && stripped.isNotEmpty()) {
+      val lower = stripped.lowercase()
+      detectedGesture = when {
+        lower.startsWith("hello") || lower.startsWith("hi ") || lower.contains("welcome back") -> "Wave"
+        lower.contains("let me think") || lower.contains("hmm") || lower.contains("consider") -> "Think"
+        lower.contains("honor") || lower.contains("pleasure") || lower.contains("at your service") -> "Bow"
+        lower.contains("certainly") || lower.contains("of course") || lower.contains("understood") -> "Nod"
+        else -> "Idle"
+      }
+    }
+
+    return ParsedCompanionReply(
+      cleanText = stripped,
+      emotion = detectedEmotion,
+      gesture = detectedGesture
+    )
+  }
+}

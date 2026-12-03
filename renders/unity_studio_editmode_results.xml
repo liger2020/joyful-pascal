@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="11" result="Passed" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.1439722">
+  <test-suite type="TestSuite" id="1000" name="com.unity.template.urp-blank" fullname="com.unity.template.urp-blank" runstate="Runnable" testcasecount="187" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.143972" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <test-suite type="Assembly" id="1016" name="JoyfulPascal.Studio.EditModeTests.dll" fullname="C:/Users/super/Documents/antigravity/joyful-pascal/unity-miyuki-studio/Library/ScriptAssemblies/JoyfulPascal.Studio.EditModeTests.dll" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.136001" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="12244" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <test-suite type="TestSuite" id="1017" name="JoyfulPascal" fullname="JoyfulPascal" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.135554" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1018" name="Companion" fullname="JoyfulPascal.Companion" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.135445" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1019" name="Tests" fullname="JoyfulPascal.Companion.Tests" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.135374" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestSuite" id="1020" name="EditMode" fullname="JoyfulPascal.Companion.Tests.EditMode" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:45Z" duration="2.135254" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-suite type="TestFixture" id="1001" name="Phase12StudioCharacterAndStageTests" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase12StudioCharacterAndStageTests" classname="JoyfulPascal.Companion.Tests.EditMode.Phase12StudioCharacterAndStageTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:44Z" duration="1.449060" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1003" name="SampleScene_CozyStudyDesk_HasZeroUrpLitShaders_AndAllRequiredProps" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase12StudioCharacterAndStageTests.SampleScene_CozyStudyDesk_HasZeroUrpLitShaders_AndAllRequiredProps" methodname="SampleScene_CozyStudyDesk_HasZeroUrpLitShaders_AndAllRequiredProps" classname="JoyfulPascal.Companion.Tests.EditMode.Phase12StudioCharacterAndStageTests" runstate="Runnable" seed="1025176048" result="Passed" start-time="2026-11-29 13:03:43Z" end-time="2026-11-29 13:03:44Z" duration="1.300759" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1002" name="SampleScene_VrmCharacter20_HasMicroExpressionsDrapesStencilShadersAndSpringBones" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase12StudioCharacterAndStageTests.SampleScene_VrmCharacter20_HasMicroExpressionsDrapesStencilShadersAndSpringBones" methodname="SampleScene_VrmCharacter20_HasMicroExpressionsDrapesStencilShadersAndSpringBones" classname="JoyfulPascal.Companion.Tests.EditMode.Phase12StudioCharacterAndStageTests" runstate="Runnable" seed="284361567" result="Passed" start-time="2026-11-29 13:03:44Z" end-time="2026-11-29 13:03:44Z" duration="0.131911" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1004" name="Phase34StudioTests" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests" classname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-29 13:03:44Z" end-time="2026-11-29 13:03:45Z" duration="0.411756" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1007" name="AsmrHeadRest_Option1Hands_EmergeCleanlyOntoSleeveAndDeskMatWithNaturalWrists" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests.AsmrHeadRest_Option1Hands_EmergeCleanlyOntoSleeveAndDeskMatWithNaturalWrists" methodname="AsmrHeadRest_Option1Hands_EmergeCleanlyOntoSleeveAndDeskMatWithNaturalWrists" classname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests" runstate="Runnable" seed="1340058130" result="Passed" start-time="2026-11-29 13:03:44Z" end-time="2026-11-29 13:03:44Z" duration="0.131237" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1006" name="BridgeDispatchCommand_RoutesPhase3AndPhase4Commands_AndDrivesSipTea" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests.BridgeDispatchCommand_RoutesPhase3AndPhase4Commands_AndDrivesSipTea" methodname="BridgeDispatchCommand_RoutesPhase3AndPhase4Commands_AndDrivesSipTea" classname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests" runstate="Runnable" seed="1358603797" result="Passed" start-time="2026-11-29 13:03:44Z" end-time="2026-11-29 13:03:44Z" duration="0.126671" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1005" name="WorkPeriod_AndWeatherEmitters_WorkAndStayOutsideCozyDeskRoot" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests.WorkPeriod_AndWeatherEmitters_WorkAndStayOutsideCozyDeskRoot" methodname="WorkPeriod_AndWeatherEmitters_WorkAndStayOutsideCozyDeskRoot" classname="JoyfulPascal.Companion.Tests.EditMode.Phase34StudioTests" runstate="Runnable" seed="1322055061" result="Passed" start-time="2026-11-29 13:03:44Z" end-time="2026-11-29 13:03:45Z" duration="0.117287" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1008" name="Phase56StudioSyncTests" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase56StudioSyncTests" classname="JoyfulPascal.Companion.Tests.EditMode.Phase56StudioSyncTests" runstate="Runnable" testcasecount="1" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.123310" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1009" name="StudioProject_HasFrostedGlassShader_AudioListener_AndIntactUrpBaselineContract" fullname="JoyfulPascal.Companion.Tests.EditMode.Phase56StudioSyncTests.StudioProject_HasFrostedGlassShader_AudioListener_AndIntactUrpBaselineContract" methodname="StudioProject_HasFrostedGlassShader_AudioListener_AndIntactUrpBaselineContract" classname="JoyfulPascal.Companion.Tests.EditMode.Phase56StudioSyncTests" runstate="Runnable" seed="138281477" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.115248" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1010" name="StudioPresetAndQualityTests" fullname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" classname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.149875" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1012" name="BackdropController_SwitchesPresetsMoodsAndArVisibilityCleanly" fullname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests.BackdropController_SwitchesPresetsMoodsAndArVisibilityCleanly" methodname="BackdropController_SwitchesPresetsMoodsAndArVisibilityCleanly" classname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" runstate="Runnable" seed="835657318" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.005642" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1013" name="Bridge_SetBackdropPresetAndDispatchCommand_TogglePresetsAndArMode" fullname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests.Bridge_SetBackdropPresetAndDispatchCommand_TogglePresetsAndArMode" methodname="Bridge_SetBackdropPresetAndDispatchCommand_TogglePresetsAndArMode" classname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" runstate="Runnable" seed="1095646444" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.004559" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1011" name="ParsePreset_NormalizesBothOptionsAndRejectsGarbageToDefault" fullname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests.ParsePreset_NormalizesBothOptionsAndRejectsGarbageToDefault" methodname="ParsePreset_NormalizesBothOptionsAndRejectsGarbageToDefault" classname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" runstate="Runnable" seed="1740274160" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.000417" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1015" name="SampleScene_HasSwitchablePresets_CurledFingerIdle_AndBackdropTexture" fullname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests.SampleScene_HasSwitchablePresets_CurledFingerIdle_AndBackdropTexture" methodname="SampleScene_HasSwitchablePresets_CurledFingerIdle_AndBackdropTexture" classname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" runstate="Runnable" seed="903456261" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.129797" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1014" name="UrpSetupAndPersistedVolumeProfile_AreNonBlownOutAndDoFDisabled" fullname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests.UrpSetupAndPersistedVolumeProfile_AreNonBlownOutAndDoFDisabled" methodname="UrpSetupAndPersistedVolumeProfile_AreNonBlownOutAndDoFDisabled" classname="JoyfulPascal.Companion.Tests.EditMode.StudioPresetAndQualityTests" runstate="Runnable" seed="1480377124" result="Passed" start-time="2026-11-29 13:03:45Z" end-time="2026-11-29 13:03:45Z" duration="0.004355" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[Saving results to: C:/Users/super/AppData/LocalLow/Unity Technologies/com_unity_template_urp-blank\TestResults.xml
+]]></output>
+                </test-case>
+              </test-suite>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

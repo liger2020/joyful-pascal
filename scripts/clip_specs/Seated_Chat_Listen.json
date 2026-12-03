@@ -1,0 +1,175 @@
+{
+  "name": "Seated_Chat_Listen",
+  "duration": 5.0,
+  "bpm": 120.0,
+  "loop": true,
+  "fps": 30.0,
+  "lag_sec": 0.068,
+  "bone_lag_gain": {
+    "J_Bip_C_Spine": {
+      "seg": 1,
+      "gain": 1.4
+    },
+    "J_Bip_C_Chest": {
+      "seg": 2,
+      "gain": 1.2
+    },
+    "J_Bip_C_UpperChest": {
+      "seg": 3,
+      "gain": 0.6
+    },
+    "J_Bip_C_Neck": {
+      "seg": 4,
+      "gain": 3.0
+    },
+    "J_Bip_C_Head": {
+      "seg": 5,
+      "gain": 5.8
+    }
+  },
+  "finger_presets": {
+    "left": "desk_rest",
+    "right": "desk_rest"
+  },
+  "tracks": {
+    "nod": {
+      "type": "scalar",
+      "loop": true,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 0.75,
+          "v": -0.15,
+          "mode": "auto"
+        },
+        {
+          "t": 1.08,
+          "v": 1.0,
+          "mode": "auto"
+        },
+        {
+          "t": 1.38,
+          "v": 0.22,
+          "mode": "auto"
+        },
+        {
+          "t": 1.68,
+          "v": 0.74,
+          "mode": "auto"
+        },
+        {
+          "t": 2.15,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 3.35,
+          "v": -0.12,
+          "mode": "auto"
+        },
+        {
+          "t": 4.1,
+          "v": 0.48,
+          "mode": "auto"
+        },
+        {
+          "t": 4.65,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 5.0,
+          "v": 0.0,
+          "mode": "hold"
+        }
+      ]
+    },
+    "tilt": {
+      "type": "scalar",
+      "loop": true,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": 3.6,
+          "mode": "auto"
+        },
+        {
+          "t": 1.25,
+          "v": 5.4,
+          "mode": "auto"
+        },
+        {
+          "t": 2.75,
+          "v": 1.2,
+          "mode": "auto"
+        },
+        {
+          "t": 3.65,
+          "v": 6.2,
+          "mode": "auto"
+        },
+        {
+          "t": 5.0,
+          "v": 3.6,
+          "mode": "auto"
+        }
+      ]
+    },
+    "yaw": {
+      "type": "scalar",
+      "loop": true,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": 0.5,
+          "mode": "auto"
+        },
+        {
+          "t": 1.4,
+          "v": 3.6,
+          "mode": "auto"
+        },
+        {
+          "t": 2.9,
+          "v": -3.2,
+          "mode": "auto"
+        },
+        {
+          "t": 4.05,
+          "v": 1.8,
+          "mode": "auto"
+        },
+        {
+          "t": 5.0,
+          "v": 0.5,
+          "mode": "auto"
+        }
+      ]
+    }
+  },
+  "contact_windows": {
+    "J_Bip_L_Hand": [
+      [
+        0.0,
+        5.0
+      ]
+    ],
+    "J_Bip_R_Hand": [
+      [
+        0.0,
+        0.7
+      ],
+      [
+        4.2,
+        5.0
+      ]
+    ]
+  }
+}

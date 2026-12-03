@@ -1,0 +1,1360 @@
+{
+  "name": "Dance_Crystal_Idol_Step",
+  "duration": {
+    "beat": 32
+  },
+  "bpm": 120.0,
+  "loop": true,
+  "fps": 30.0,
+  "lag_sec": 0.068,
+  "showcase_t": {
+    "beat": 5.0
+  },
+  "bone_lag_gain": {
+    "J_Bip_C_Hips": {
+      "seg": 0,
+      "gain": 1.0
+    },
+    "J_Bip_C_Spine": {
+      "seg": 1,
+      "gain": 1.0
+    },
+    "J_Bip_C_Chest": {
+      "seg": 2,
+      "gain": 1.0
+    },
+    "J_Bip_C_UpperChest": {
+      "seg": 3,
+      "gain": 1.0
+    },
+    "J_Bip_C_Neck": {
+      "seg": 4,
+      "gain": 1.0
+    },
+    "J_Bip_C_Head": {
+      "seg": 5,
+      "gain": 1.0
+    }
+  },
+  "finger_presets": {
+    "left_low": "heart_curl",
+    "left_high": "idol_open",
+    "left_finale": "peace",
+    "right_low": "delicate_point",
+    "right_high": "idol_open",
+    "right_finale": "skirt_poise"
+  },
+  "foot_phases": {
+    "left": [
+      {
+        "t0": {
+          "beat": 0
+        },
+        "t1": {
+          "beat": 1.5
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.11,
+          0.0
+        ],
+        "xz_end": [
+          -0.11,
+          0.0
+        ],
+        "yaw_start": -8.0,
+        "yaw_end": -8.0
+      },
+      {
+        "t0": {
+          "beat": 1.5
+        },
+        "t1": {
+          "beat": 2.7
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.11,
+          0.0
+        ],
+        "xz_end": [
+          -0.16,
+          0.035
+        ],
+        "yaw_start": -8.0,
+        "yaw_end": -14.0,
+        "lift_height": 0.06,
+        "toe_pitch_peak": 16.0
+      },
+      {
+        "t0": {
+          "beat": 2.7
+        },
+        "t1": {
+          "beat": 4
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.16,
+          0.035
+        ],
+        "xz_end": [
+          -0.135,
+          0.005
+        ],
+        "yaw_start": -14.0,
+        "yaw_end": -10.0,
+        "lift_height": 0.052,
+        "toe_pitch_peak": 14.0
+      },
+      {
+        "t0": {
+          "beat": 4
+        },
+        "t1": {
+          "beat": 6.2
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.135,
+          0.005
+        ],
+        "xz_end": [
+          -0.135,
+          0.005
+        ],
+        "yaw_start": -10.0,
+        "yaw_end": -10.0
+      },
+      {
+        "t0": {
+          "beat": 6.2
+        },
+        "t1": {
+          "beat": 8
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.135,
+          0.005
+        ],
+        "xz_end": [
+          -0.04,
+          0.01
+        ],
+        "yaw_start": -10.0,
+        "yaw_end": -8.0,
+        "lift_height": 0.055,
+        "toe_pitch_peak": 15.0
+      },
+      {
+        "t0": {
+          "beat": 8
+        },
+        "t1": {
+          "beat": 14.0
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.04,
+          0.01
+        ],
+        "xz_end": [
+          -0.04,
+          0.01
+        ],
+        "yaw_start": -8.0,
+        "yaw_end": 352.0,
+        "heel_lift_peak": 0.02,
+        "toe_pitch_peak": 8.0
+      },
+      {
+        "t0": {
+          "beat": 14.0
+        },
+        "t1": {
+          "beat": 15.2
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.04,
+          0.01
+        ],
+        "xz_end": [
+          -0.145,
+          0.01
+        ],
+        "yaw_start": 352.0,
+        "yaw_end": 348.0,
+        "lift_height": 0.055,
+        "toe_pitch_peak": 15.0
+      },
+      {
+        "t0": {
+          "beat": 15.2
+        },
+        "t1": {
+          "beat": 17.6
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.145,
+          0.01
+        ],
+        "xz_end": [
+          -0.145,
+          0.01
+        ],
+        "yaw_start": 348.0,
+        "yaw_end": 348.0
+      },
+      {
+        "t0": {
+          "beat": 17.6
+        },
+        "t1": {
+          "beat": 19.2
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.145,
+          0.01
+        ],
+        "xz_end": [
+          -0.105,
+          0.195
+        ],
+        "yaw_start": 348.0,
+        "yaw_end": 354.0,
+        "lift_height": 0.145,
+        "toe_pitch_peak": 24.0,
+        "peak_u": 0.44
+      },
+      {
+        "t0": {
+          "beat": 19.2
+        },
+        "t1": {
+          "beat": 20.4
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.105,
+          0.195
+        ],
+        "xz_end": [
+          -0.155,
+          -0.01
+        ],
+        "yaw_start": 354.0,
+        "yaw_end": 346.0,
+        "lift_height": 0.075,
+        "toe_pitch_peak": 16.0
+      },
+      {
+        "t0": {
+          "beat": 20.4
+        },
+        "t1": {
+          "beat": 22.8
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.155,
+          -0.01
+        ],
+        "xz_end": [
+          -0.155,
+          -0.01
+        ],
+        "yaw_start": 346.0,
+        "yaw_end": 346.0
+      },
+      {
+        "t0": {
+          "beat": 22.8
+        },
+        "t1": {
+          "beat": 24.4
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.155,
+          -0.01
+        ],
+        "xz_end": [
+          -0.135,
+          0.035
+        ],
+        "yaw_start": 346.0,
+        "yaw_end": 350.0,
+        "lift_height": 0.065,
+        "toe_pitch_peak": 16.0
+      },
+      {
+        "t0": {
+          "beat": 24.4
+        },
+        "t1": {
+          "beat": 26.8
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.135,
+          0.035
+        ],
+        "xz_end": [
+          -0.135,
+          0.035
+        ],
+        "yaw_start": 350.0,
+        "yaw_end": 350.0
+      },
+      {
+        "t0": {
+          "beat": 26.8
+        },
+        "t1": {
+          "beat": 28.6
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.135,
+          0.035
+        ],
+        "xz_end": [
+          -0.15,
+          -0.01
+        ],
+        "yaw_start": 350.0,
+        "yaw_end": 348.0,
+        "lift_height": 0.055,
+        "toe_pitch_peak": 15.0
+      },
+      {
+        "t0": {
+          "beat": 28.6
+        },
+        "t1": {
+          "beat": 30.2
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.15,
+          -0.01
+        ],
+        "xz_end": [
+          -0.15,
+          -0.01
+        ],
+        "yaw_start": 348.0,
+        "yaw_end": 348.0
+      },
+      {
+        "t0": {
+          "beat": 30.2
+        },
+        "t1": {
+          "beat": 31.4
+        },
+        "kind": "swing",
+        "xz_start": [
+          -0.15,
+          -0.01
+        ],
+        "xz_end": [
+          -0.11,
+          0.0
+        ],
+        "yaw_start": 348.0,
+        "yaw_end": 352.0,
+        "lift_height": 0.048,
+        "toe_pitch_peak": 14.0
+      },
+      {
+        "t0": {
+          "beat": 31.4
+        },
+        "t1": {
+          "beat": 32
+        },
+        "kind": "stance",
+        "xz_start": [
+          -0.11,
+          0.0
+        ],
+        "xz_end": [
+          -0.11,
+          0.0
+        ],
+        "yaw_start": 352.0,
+        "yaw_end": 352.0
+      }
+    ],
+    "right": [
+      {
+        "t0": {
+          "beat": 0
+        },
+        "t1": {
+          "beat": 1.5
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.11,
+          0.0
+        ],
+        "xz_end": [
+          0.175,
+          0.055
+        ],
+        "yaw_start": 8.0,
+        "yaw_end": 14.0,
+        "lift_height": 0.062,
+        "toe_pitch_peak": 17.0
+      },
+      {
+        "t0": {
+          "beat": 1.5
+        },
+        "t1": {
+          "beat": 4
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.175,
+          0.055
+        ],
+        "xz_end": [
+          0.175,
+          0.055
+        ],
+        "yaw_start": 14.0,
+        "yaw_end": 14.0
+      },
+      {
+        "t0": {
+          "beat": 4
+        },
+        "t1": {
+          "beat": 6.2
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.175,
+          0.055
+        ],
+        "xz_end": [
+          0.165,
+          0.085
+        ],
+        "yaw_start": 14.0,
+        "yaw_end": 18.0,
+        "lift_height": 0.068,
+        "toe_pitch_peak": 22.0,
+        "peak_u": 0.38
+      },
+      {
+        "t0": {
+          "beat": 6.2
+        },
+        "t1": {
+          "beat": 8.1
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.165,
+          0.085
+        ],
+        "xz_end": [
+          0.165,
+          0.085
+        ],
+        "yaw_start": 18.0,
+        "yaw_end": 18.0
+      },
+      {
+        "t0": {
+          "beat": 8.1
+        },
+        "t1": {
+          "beat": 14.0
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.165,
+          0.085
+        ],
+        "xz_end": [
+          0.16,
+          0.03
+        ],
+        "yaw_start": 18.0,
+        "yaw_end": 372.0,
+        "lift_height": 0.095,
+        "toe_pitch_peak": 24.0,
+        "peak_u": 0.5
+      },
+      {
+        "t0": {
+          "beat": 14.0
+        },
+        "t1": {
+          "beat": 15.2
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.16,
+          0.03
+        ],
+        "xz_end": [
+          0.16,
+          0.03
+        ],
+        "yaw_start": 372.0,
+        "yaw_end": 372.0
+      },
+      {
+        "t0": {
+          "beat": 15.2
+        },
+        "t1": {
+          "beat": 16.7
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.16,
+          0.03
+        ],
+        "xz_end": [
+          0.115,
+          0.205
+        ],
+        "yaw_start": 372.0,
+        "yaw_end": 376.0,
+        "lift_height": 0.15,
+        "toe_pitch_peak": 25.0,
+        "peak_u": 0.45
+      },
+      {
+        "t0": {
+          "beat": 16.7
+        },
+        "t1": {
+          "beat": 17.7
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.115,
+          0.205
+        ],
+        "xz_end": [
+          0.145,
+          0.005
+        ],
+        "yaw_start": 376.0,
+        "yaw_end": 370.0,
+        "lift_height": 0.065,
+        "toe_pitch_peak": 16.0
+      },
+      {
+        "t0": {
+          "beat": 17.7
+        },
+        "t1": {
+          "beat": 20.4
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.145,
+          0.005
+        ],
+        "xz_end": [
+          0.145,
+          0.005
+        ],
+        "yaw_start": 370.0,
+        "yaw_end": 370.0
+      },
+      {
+        "t0": {
+          "beat": 20.4
+        },
+        "t1": {
+          "beat": 22
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.145,
+          0.005
+        ],
+        "xz_end": [
+          0.13,
+          0.195
+        ],
+        "yaw_start": 370.0,
+        "yaw_end": 378.0,
+        "lift_height": 0.142,
+        "toe_pitch_peak": 24.0,
+        "peak_u": 0.45
+      },
+      {
+        "t0": {
+          "beat": 22
+        },
+        "t1": {
+          "beat": 23
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.13,
+          0.195
+        ],
+        "xz_end": [
+          0.155,
+          -0.015
+        ],
+        "yaw_start": 378.0,
+        "yaw_end": 372.0,
+        "lift_height": 0.044,
+        "toe_pitch_peak": 15.0
+      },
+      {
+        "t0": {
+          "beat": 23
+        },
+        "t1": {
+          "beat": 24.4
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.155,
+          -0.015
+        ],
+        "xz_end": [
+          0.155,
+          -0.015
+        ],
+        "yaw_start": 372.0,
+        "yaw_end": 372.0
+      },
+      {
+        "t0": {
+          "beat": 24.4
+        },
+        "t1": {
+          "beat": 26.8
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.155,
+          -0.015
+        ],
+        "xz_end": [
+          0.17,
+          0.07
+        ],
+        "yaw_start": 372.0,
+        "yaw_end": 376.0,
+        "lift_height": 0.064,
+        "toe_pitch_peak": 20.0,
+        "peak_u": 0.46
+      },
+      {
+        "t0": {
+          "beat": 26.8
+        },
+        "t1": {
+          "beat": 28.6
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.17,
+          0.07
+        ],
+        "xz_end": [
+          0.17,
+          0.07
+        ],
+        "yaw_start": 376.0,
+        "yaw_end": 376.0
+      },
+      {
+        "t0": {
+          "beat": 28.6
+        },
+        "t1": {
+          "beat": 30.2
+        },
+        "kind": "swing",
+        "xz_start": [
+          0.17,
+          0.07
+        ],
+        "xz_end": [
+          0.11,
+          0.0
+        ],
+        "yaw_start": 376.0,
+        "yaw_end": 368.0,
+        "lift_height": 0.052,
+        "toe_pitch_peak": 15.0
+      },
+      {
+        "t0": {
+          "beat": 30.2
+        },
+        "t1": {
+          "beat": 32
+        },
+        "kind": "stance",
+        "xz_start": [
+          0.11,
+          0.0
+        ],
+        "xz_end": [
+          0.11,
+          0.0
+        ],
+        "yaw_start": 368.0,
+        "yaw_end": 368.0
+      }
+    ]
+  },
+  "tracks": {
+    "spin_yaw": {
+      "type": "angle",
+      "loop": true,
+      "duration": {
+        "beat": 32
+      },
+      "wrap_turn_deg": 360.0,
+      "keys": [
+        {
+          "t": {
+            "beat": 0.0
+          },
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 7.5
+          },
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 8.25
+          },
+          "v": -12.0,
+          "mode": "tcb",
+          "tension": 0.22,
+          "continuity": 0.0,
+          "bias": 0.0
+        },
+        {
+          "t": {
+            "beat": 14.0
+          },
+          "v": 365.0,
+          "mode": "tcb",
+          "tension": 0.22,
+          "continuity": 0.0,
+          "bias": 0.0
+        },
+        {
+          "t": {
+            "beat": 14.75
+          },
+          "v": 360.0,
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 32.0
+          },
+          "v": 360.0,
+          "mode": "hold"
+        }
+      ]
+    },
+    "hips_xz": {
+      "type": "vec3",
+      "loop": true,
+      "duration": {
+        "beat": 32
+      },
+      "keys": [
+        {
+          "t": {
+            "beat": 0
+          },
+          "v": [
+            -0.025,
+            0.0,
+            0.005
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 2.1
+          },
+          "v": [
+            0.068,
+            0.0,
+            0.028
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 5.0
+          },
+          "v": [
+            -0.072,
+            0.0,
+            0.014
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 7.2
+          },
+          "v": [
+            0.045,
+            0.0,
+            0.032
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 8.5
+          },
+          "v": [
+            -0.035,
+            0.0,
+            0.012
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 13.5
+          },
+          "v": [
+            -0.035,
+            0.0,
+            0.012
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 14.7
+          },
+          "v": [
+            0.052,
+            0.0,
+            0.018
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 16.3
+          },
+          "v": [
+            -0.068,
+            0.0,
+            0.012
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 18.4
+          },
+          "v": [
+            0.068,
+            0.0,
+            0.012
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 21.3
+          },
+          "v": [
+            -0.07,
+            0.0,
+            0.008
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 23.7
+          },
+          "v": [
+            0.055,
+            0.0,
+            0.015
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 25.6
+          },
+          "v": [
+            -0.062,
+            0.0,
+            0.026
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 28.25
+          },
+          "v": [
+            0.062,
+            0.0,
+            0.032
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 30.6
+          },
+          "v": [
+            0.025,
+            0.0,
+            0.012
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 32
+          },
+          "v": [
+            -0.025,
+            0.0,
+            0.005
+          ],
+          "mode": "auto"
+        }
+      ]
+    },
+    "l_wrist_local": {
+      "type": "vec3",
+      "loop": true,
+      "duration": {
+        "beat": 32
+      },
+      "keys": [
+        {
+          "t": {
+            "beat": 0
+          },
+          "v": [
+            -0.25,
+            1.1,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 2.2
+          },
+          "v": [
+            -0.31,
+            1.54,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 5.0
+          },
+          "v": [
+            -0.12,
+            1.14,
+            0.26
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 7.2
+          },
+          "v": [
+            -0.28,
+            1.24,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 9
+          },
+          "v": [
+            -0.25,
+            1.56,
+            0.16
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 12.5
+          },
+          "v": [
+            -0.27,
+            1.54,
+            0.17
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 14.0
+          },
+          "v": [
+            -0.36,
+            1.38,
+            0.19
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 16.3
+          },
+          "v": [
+            -0.13,
+            1.16,
+            0.27
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 18.4
+          },
+          "v": [
+            -0.32,
+            1.56,
+            0.21
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 21.3
+          },
+          "v": [
+            -0.15,
+            1.12,
+            0.26
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 23.6
+          },
+          "v": [
+            -0.3,
+            1.46,
+            0.22
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 25.8
+          },
+          "v": [
+            -0.22,
+            1.2,
+            0.25
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 28.25
+          },
+          "v": [
+            -0.28,
+            1.55,
+            0.21
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 30.4
+          },
+          "v": [
+            -0.28,
+            1.22,
+            0.22
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 32
+          },
+          "v": [
+            -0.25,
+            1.1,
+            0.2
+          ],
+          "mode": "auto"
+        }
+      ]
+    },
+    "r_wrist_local": {
+      "type": "vec3",
+      "loop": true,
+      "duration": {
+        "beat": 32
+      },
+      "keys": [
+        {
+          "t": {
+            "beat": 0
+          },
+          "v": [
+            0.24,
+            1.06,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 2.2
+          },
+          "v": [
+            0.16,
+            1.08,
+            0.24
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 5.0
+          },
+          "v": [
+            0.33,
+            1.57,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 7.2
+          },
+          "v": [
+            0.28,
+            1.22,
+            0.22
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 9
+          },
+          "v": [
+            0.35,
+            1.24,
+            0.18
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 12.5
+          },
+          "v": [
+            0.34,
+            1.28,
+            0.19
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 14.0
+          },
+          "v": [
+            0.36,
+            1.4,
+            0.2
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 16.3
+          },
+          "v": [
+            0.33,
+            1.56,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 18.4
+          },
+          "v": [
+            0.17,
+            1.06,
+            0.24
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 21.3
+          },
+          "v": [
+            0.33,
+            1.56,
+            0.2
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 23.6
+          },
+          "v": [
+            0.2,
+            1.04,
+            0.22
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 25.8
+          },
+          "v": [
+            0.32,
+            1.44,
+            0.22
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 28.25
+          },
+          "v": [
+            0.21,
+            0.96,
+            0.13
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 30.4
+          },
+          "v": [
+            0.24,
+            1.02,
+            0.17
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 32
+          },
+          "v": [
+            0.24,
+            1.06,
+            0.2
+          ],
+          "mode": "auto"
+        }
+      ]
+    }
+  },
+  "contact_windows": {
+    "J_Bip_L_Hand": [
+      [
+        {
+          "beat": 4.8
+        },
+        {
+          "beat": 5.2
+        }
+      ],
+      [
+        {
+          "beat": 13.8
+        },
+        {
+          "beat": 14.2
+        }
+      ],
+      [
+        {
+          "beat": 28.05
+        },
+        {
+          "beat": 28.45
+        }
+      ]
+    ],
+    "J_Bip_R_Hand": [
+      [
+        {
+          "beat": 4.8
+        },
+        {
+          "beat": 5.2
+        }
+      ],
+      [
+        {
+          "beat": 13.8
+        },
+        {
+          "beat": 14.2
+        }
+      ],
+      [
+        {
+          "beat": 28.05
+        },
+        {
+          "beat": 28.45
+        }
+      ]
+    ]
+  }
+}

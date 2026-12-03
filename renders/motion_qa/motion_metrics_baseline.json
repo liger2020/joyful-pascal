@@ -1,0 +1,958 @@
+{
+  "fps": 30.0,
+  "total_clips": 10,
+  "total_dead_stop_events": 65,
+  "clips": {
+    "Seated_Idle_Breathe": {
+      "clip": "Seated_Idle_Breathe",
+      "frames": 181,
+      "fps": 30.0,
+      "duration_s": 6.0,
+      "is_loop": true,
+      "max_omega": 14.69,
+      "max_dOmega": 38.25,
+      "max_dOmega_frame": 132,
+      "max_dOmega_t": 4.4,
+      "preview_peak_dOmega_frame": 132,
+      "preview_peak_dOmega_t": 4.4,
+      "p99_dOmega": 19.62,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 13.36,
+      "max_ankle_slide_m": 0.000802,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 38.25
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 33.59
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 30.3
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 20.59
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 16.83
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Typing_CAD": {
+      "clip": "Seated_Typing_CAD",
+      "frames": 121,
+      "fps": 30.0,
+      "duration_s": 4.0,
+      "is_loop": true,
+      "max_omega": 692.32,
+      "max_dOmega": 20769.72,
+      "max_dOmega_frame": 54,
+      "max_dOmega_t": 1.8,
+      "preview_peak_dOmega_frame": 54,
+      "preview_peak_dOmega_t": 1.8,
+      "p99_dOmega": 10678.95,
+      "dead_stop_count": 65,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [
+        {
+          "bone": "J_Bip_L_Index1",
+          "frame": 14,
+          "t": 0.4667,
+          "omega_before": 75.74,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index1",
+          "frame": 77,
+          "t": 2.5667,
+          "omega_before": 125.79,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index1",
+          "frame": 92,
+          "t": 3.0667,
+          "omega_before": 120.97,
+          "omega_after": 1.86,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index1",
+          "frame": 101,
+          "t": 3.3667,
+          "omega_before": 228.65,
+          "omega_after": 0.08,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index2",
+          "frame": 14,
+          "t": 0.4667,
+          "omega_before": 103.29,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index2",
+          "frame": 77,
+          "t": 2.5667,
+          "omega_before": 171.53,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index2",
+          "frame": 92,
+          "t": 3.0667,
+          "omega_before": 164.95,
+          "omega_after": 2.54,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index2",
+          "frame": 101,
+          "t": 3.3667,
+          "omega_before": 311.79,
+          "omega_after": 0.11,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index3",
+          "frame": 14,
+          "t": 0.4667,
+          "omega_before": 71.61,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index3",
+          "frame": 77,
+          "t": 2.5667,
+          "omega_before": 118.93,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index3",
+          "frame": 92,
+          "t": 3.0667,
+          "omega_before": 114.37,
+          "omega_after": 1.76,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Index3",
+          "frame": 101,
+          "t": 3.3667,
+          "omega_before": 216.18,
+          "omega_after": 0.08,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Middle1",
+          "frame": 7,
+          "t": 0.2333,
+          "omega_before": 94.03,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Middle1",
+          "frame": 63,
+          "t": 2.1,
+          "omega_before": 158.49,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Middle2",
+          "frame": 7,
+          "t": 0.2333,
+          "omega_before": 128.22,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Middle2",
+          "frame": 63,
+          "t": 2.1,
+          "omega_before": 216.12,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Middle3",
+          "frame": 7,
+          "t": 0.2333,
+          "omega_before": 88.9,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Middle3",
+          "frame": 63,
+          "t": 2.1,
+          "omega_before": 149.84,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Ring1",
+          "frame": 26,
+          "t": 0.8667,
+          "omega_before": 171.04,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Ring1",
+          "frame": 68,
+          "t": 2.2667,
+          "omega_before": 106.04,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Ring2",
+          "frame": 26,
+          "t": 0.8667,
+          "omega_before": 233.23,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Ring2",
+          "frame": 68,
+          "t": 2.2667,
+          "omega_before": 144.59,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Ring3",
+          "frame": 26,
+          "t": 0.8667,
+          "omega_before": 161.71,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Ring3",
+          "frame": 68,
+          "t": 2.2667,
+          "omega_before": 100.25,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little1",
+          "frame": 21,
+          "t": 0.7,
+          "omega_before": 265.33,
+          "omega_after": 3.43,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little1",
+          "frame": 72,
+          "t": 2.4,
+          "omega_before": 205.97,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little1",
+          "frame": 82,
+          "t": 2.7333,
+          "omega_before": 176.46,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little1",
+          "frame": 87,
+          "t": 2.9,
+          "omega_before": 93.38,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little2",
+          "frame": 21,
+          "t": 0.7,
+          "omega_before": 361.81,
+          "omega_after": 4.67,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little2",
+          "frame": 72,
+          "t": 2.4,
+          "omega_before": 280.87,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little2",
+          "frame": 82,
+          "t": 2.7333,
+          "omega_before": 240.63,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little2",
+          "frame": 87,
+          "t": 2.9,
+          "omega_before": 127.34,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little3",
+          "frame": 21,
+          "t": 0.7,
+          "omega_before": 250.86,
+          "omega_after": 3.24,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little3",
+          "frame": 72,
+          "t": 2.4,
+          "omega_before": 194.74,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little3",
+          "frame": 82,
+          "t": 2.7333,
+          "omega_before": 166.84,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_L_Little3",
+          "frame": 87,
+          "t": 2.9,
+          "omega_before": 88.29,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Index1",
+          "frame": 8,
+          "t": 0.2667,
+          "omega_before": 144.25,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Index1",
+          "frame": 84,
+          "t": 2.8,
+          "omega_before": 157.05,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Index2",
+          "frame": 8,
+          "t": 0.2667,
+          "omega_before": 196.71,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Index2",
+          "frame": 84,
+          "t": 2.8,
+          "omega_before": 214.16,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Index3",
+          "frame": 8,
+          "t": 0.2667,
+          "omega_before": 136.38,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Index3",
+          "frame": 84,
+          "t": 2.8,
+          "omega_before": 148.49,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle1",
+          "frame": 13,
+          "t": 0.4333,
+          "omega_before": 70.7,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle1",
+          "frame": 86,
+          "t": 2.8667,
+          "omega_before": 353.14,
+          "omega_after": 4.19,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle2",
+          "frame": 13,
+          "t": 0.4333,
+          "omega_before": 96.41,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle2",
+          "frame": 86,
+          "t": 2.8667,
+          "omega_before": 481.56,
+          "omega_after": 5.72,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle2",
+          "frame": 89,
+          "t": 2.9667,
+          "omega_before": 74.71,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle3",
+          "frame": 13,
+          "t": 0.4333,
+          "omega_before": 66.84,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Middle3",
+          "frame": 86,
+          "t": 2.8667,
+          "omega_before": 333.88,
+          "omega_after": 3.97,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring1",
+          "frame": 17,
+          "t": 0.5667,
+          "omega_before": 184.61,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring1",
+          "frame": 22,
+          "t": 0.7333,
+          "omega_before": 68.37,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring1",
+          "frame": 74,
+          "t": 2.4667,
+          "omega_before": 181.01,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring1",
+          "frame": 76,
+          "t": 2.5333,
+          "omega_before": 382.86,
+          "omega_after": 3.75,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring2",
+          "frame": 17,
+          "t": 0.5667,
+          "omega_before": 251.74,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring2",
+          "frame": 22,
+          "t": 0.7333,
+          "omega_before": 93.24,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring2",
+          "frame": 74,
+          "t": 2.4667,
+          "omega_before": 246.83,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring2",
+          "frame": 76,
+          "t": 2.5333,
+          "omega_before": 522.08,
+          "omega_after": 5.11,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring2",
+          "frame": 79,
+          "t": 2.6333,
+          "omega_before": 81.42,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring3",
+          "frame": 17,
+          "t": 0.5667,
+          "omega_before": 174.54,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring3",
+          "frame": 22,
+          "t": 0.7333,
+          "omega_before": 64.64,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring3",
+          "frame": 74,
+          "t": 2.4667,
+          "omega_before": 171.14,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Ring3",
+          "frame": 76,
+          "t": 2.5333,
+          "omega_before": 361.98,
+          "omega_after": 3.54,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Little1",
+          "frame": 64,
+          "t": 2.1333,
+          "omega_before": 172.5,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Little2",
+          "frame": 64,
+          "t": 2.1333,
+          "omega_before": 235.22,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        },
+        {
+          "bone": "J_Bip_R_Little3",
+          "frame": 64,
+          "t": 2.1333,
+          "omega_before": 163.09,
+          "omega_after": 0.0,
+          "on_hold_or_hit": true
+        }
+      ],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 162.48,
+      "max_ankle_slide_m": 0.000332,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_Index2",
+          "max_dOmega": 20769.72
+        },
+        {
+          "bone": "J_Bip_L_Index2",
+          "max_dOmega": 18929.15
+        },
+        {
+          "bone": "J_Bip_L_Little2",
+          "max_dOmega": 17493.72
+        },
+        {
+          "bone": "J_Bip_R_Ring2",
+          "max_dOmega": 16318.85
+        },
+        {
+          "bone": "J_Bip_R_Index1",
+          "max_dOmega": 15231.13
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Sip_Tea": {
+      "clip": "Seated_Sip_Tea",
+      "frames": 136,
+      "fps": 30.0,
+      "duration_s": 4.5,
+      "is_loop": false,
+      "max_omega": 487.63,
+      "max_dOmega": 6833.38,
+      "max_dOmega_frame": 40,
+      "max_dOmega_t": 1.3333,
+      "preview_peak_dOmega_frame": 40,
+      "preview_peak_dOmega_t": 1.3333,
+      "p99_dOmega": 1148.77,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 0.0,
+      "max_ankle_slide_m": 0.001199,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 6833.38
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 5111.78
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 2687.24
+        },
+        {
+          "bone": "J_Bip_R_Index2",
+          "max_dOmega": 1186.4
+        },
+        {
+          "bone": "J_Bip_R_Middle2",
+          "max_dOmega": 1005.15
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Overhead_Stretch_Yawn": {
+      "clip": "Seated_Overhead_Stretch_Yawn",
+      "frames": 127,
+      "fps": 30.0,
+      "duration_s": 4.2,
+      "is_loop": false,
+      "max_omega": 371.06,
+      "max_dOmega": 2331.38,
+      "max_dOmega_frame": 22,
+      "max_dOmega_t": 0.7333,
+      "preview_peak_dOmega_frame": 22,
+      "preview_peak_dOmega_t": 0.7333,
+      "p99_dOmega": 657.08,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 0.0,
+      "max_ankle_slide_m": 0.000898,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 2331.38
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 2242.82
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 2011.69
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 1964.17
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 996.89
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "StandUp_Wave_And_Sit": {
+      "clip": "StandUp_Wave_And_Sit",
+      "frames": 151,
+      "fps": 30.0,
+      "duration_s": 5.0,
+      "is_loop": false,
+      "max_omega": 427.38,
+      "max_dOmega": 3890.63,
+      "max_dOmega_frame": 112,
+      "max_dOmega_t": 3.7333,
+      "preview_peak_dOmega_frame": 112,
+      "preview_peak_dOmega_t": 3.7333,
+      "p99_dOmega": 976.63,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 0.0,
+      "max_ankle_slide_m": 0.006053,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 3890.63
+        },
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 3577.35
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 3539.56
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 2153.89
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 1567.79
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Chat_Listen": {
+      "clip": "Seated_Chat_Listen",
+      "frames": 151,
+      "fps": 30.0,
+      "duration_s": 5.0,
+      "is_loop": true,
+      "max_omega": 28.45,
+      "max_dOmega": 256.0,
+      "max_dOmega_frame": 34,
+      "max_dOmega_t": 1.1333,
+      "preview_peak_dOmega_frame": 34,
+      "preview_peak_dOmega_t": 1.1333,
+      "p99_dOmega": 107.55,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 21.5,
+      "max_ankle_slide_m": 0.000207,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 256.0
+        },
+        {
+          "bone": "J_Bip_C_Head",
+          "max_dOmega": 233.36
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 231.29
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 187.77
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 166.46
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Desk_HeadRest_ASMR_Loop": {
+      "clip": "Desk_HeadRest_ASMR_Loop",
+      "frames": 181,
+      "fps": 30.0,
+      "duration_s": 6.0,
+      "is_loop": true,
+      "max_omega": 5.35,
+      "max_dOmega": 14.93,
+      "max_dOmega_frame": 138,
+      "max_dOmega_t": 4.6,
+      "preview_peak_dOmega_frame": 138,
+      "preview_peak_dOmega_t": 4.6,
+      "p99_dOmega": 7.83,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 2.7e-05,
+      "seam_dOmega": 7.84,
+      "max_ankle_slide_m": 0.0,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 14.93
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 11.75
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 7.97
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 7.44
+        },
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 7.27
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Dance_Cozy_Pop_Groove": {
+      "clip": "Dance_Cozy_Pop_Groove",
+      "frames": 241,
+      "fps": 30.0,
+      "duration_s": 8.0,
+      "is_loop": true,
+      "max_omega": 313.35,
+      "max_dOmega": 3593.25,
+      "max_dOmega_frame": 72,
+      "max_dOmega_t": 2.4,
+      "preview_peak_dOmega_frame": 72,
+      "preview_peak_dOmega_t": 2.4,
+      "p99_dOmega": 1476.78,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 1569.86,
+      "max_ankle_slide_m": 0.000169,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 3593.25
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 3510.99
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 2606.55
+        },
+        {
+          "bone": "J_Bip_L_LowerLeg",
+          "max_dOmega": 2445.73
+        },
+        {
+          "bone": "J_Bip_R_LowerLeg",
+          "max_dOmega": 2393.65
+        }
+      ],
+      "source_glb": "miyuki_dance_animations.glb"
+    },
+    "Dance_Crystal_Idol_Step": {
+      "clip": "Dance_Crystal_Idol_Step",
+      "frames": 481,
+      "fps": 30.0,
+      "duration_s": 16.0,
+      "is_loop": true,
+      "max_omega": 327.09,
+      "max_dOmega": 3838.55,
+      "max_dOmega_frame": 266,
+      "max_dOmega_t": 8.8667,
+      "preview_peak_dOmega_frame": 165,
+      "preview_peak_dOmega_t": 5.5,
+      "p99_dOmega": 1097.33,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 1024.24,
+      "max_ankle_slide_m": 0.00035,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_LowerLeg",
+          "max_dOmega": 3838.55
+        },
+        {
+          "bone": "J_Bip_R_LowerLeg",
+          "max_dOmega": 3730.4
+        },
+        {
+          "bone": "J_Bip_C_Head",
+          "max_dOmega": 3273.75
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 2788.65
+        },
+        {
+          "bone": "J_Bip_C_Neck",
+          "max_dOmega": 2277.25
+        }
+      ],
+      "source_glb": "miyuki_dance_animations.glb"
+    },
+    "Dance_Mellow_Sway": {
+      "clip": "Dance_Mellow_Sway",
+      "frames": 241,
+      "fps": 30.0,
+      "duration_s": 8.0,
+      "is_loop": true,
+      "max_omega": 255.43,
+      "max_dOmega": 1522.75,
+      "max_dOmega_frame": 135,
+      "max_dOmega_t": 4.5,
+      "preview_peak_dOmega_frame": 135,
+      "preview_peak_dOmega_t": 4.5,
+      "p99_dOmega": 412.1,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 232.89,
+      "max_ankle_slide_m": 0.000166,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 1522.75
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 1138.8
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 1063.36
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 940.9
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 928.68
+        }
+      ],
+      "source_glb": "miyuki_dance_animations.glb"
+    }
+  }
+}

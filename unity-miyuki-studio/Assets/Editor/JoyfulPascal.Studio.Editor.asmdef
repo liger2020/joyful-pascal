@@ -1,0 +1,27 @@
+{
+    "name": "JoyfulPascal.Studio.Editor",
+    "rootNamespace": "JoyfulPascal.Companion.Editor",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Studio",
+        "VRM10",
+        "UniGLTF",
+        "UniGLTF.Utils",
+        "UniHumanoid",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.InputSystem",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

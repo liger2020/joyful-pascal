@@ -1,0 +1,26 @@
+{
+    "name": "JoyfulPascal.Desktop.Editor",
+    "rootNamespace": "JoyfulPascal.Desktop.Editor",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Desktop",
+        "VRM10",
+        "UniGLTF",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.InputSystem",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

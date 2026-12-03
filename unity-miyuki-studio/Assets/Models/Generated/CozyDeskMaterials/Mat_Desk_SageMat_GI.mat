@@ -1,0 +1,104 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Mat_Desk_SageMat_GI
+  m_Shader: {fileID: 4800000, guid: f399c0f98401b634f9079f59bda6287e, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 2000
+  stringTagMap:
+    RenderType: Opaque
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 1148043652856286080, guid: d20ffb28b15c09f44ba171c53d26b2a7, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BumpMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _EmissionMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GiDayMap:
+        m_Texture: {fileID: 2800000, guid: b0456748e902c4642b479b32c4092ee6, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GiNightMap:
+        m_Texture: {fileID: 2800000, guid: c3af602f2e46fec449a825e0f81bc33b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GiSunsetMap:
+        m_Texture: {fileID: 2800000, guid: 84074d83b8eba8349a1e904b17594615, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _VistaBlendMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _VistaRefractMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _BumpScale: 0
+    - _CelSmoothness: 0.04
+    - _CelThreshold: 0.05
+    - _Cull: 2
+    - _DstBlend: 0
+    - _GlassMode: 0
+    - _HoloGlassMode: 0
+    - _HoloSpinSpeed: 0
+    - _LightConeMode: 0
+    - _OutlineWidth: 0.0015
+    - _RainGlassIntensity: 0
+    - _RainGlassSpeed: 1.15
+    - _RainPhase: 0
+    - _ReceiveShadows: 0.55
+    - _RimIntensity: 0.22
+    - _RimPower: 4.2
+    - _SkyGradientMode: 0
+    - _SkyStarIntensity: 0.85
+    - _SkyWindowLightScale: 1
+    - _SoftDecalMode: 0
+    - _SpecIntensity: 0.08
+    - _SpecSize: 0.9
+    - _SrcBlend: 1
+    - _Surface: 0
+    - _TeaLiquidMode: 0
+    - _UseGiLightmap: 1
+    - _VelvetSheen: 0
+    - _VistaBlend: 0
+    - _WeatherGlowIntensity: 0
+    - _ZWrite: 1
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
+    - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
+    - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
+    - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}
+    - _SkyBuildingTint: {r: 0.09999997, g: 0.12999997, b: 0.21999997, a: 1}
+    - _SkyHorizonColor: {r: 0.58, g: 0.56, b: 0.78, a: 1}
+    - _SkySunMoonColor: {r: 1, g: 0.96, b: 0.8399999, a: 1}
+    - _SkyTopColor: {r: 0.09999997, g: 0.15999997, b: 0.35999998, a: 1}
+    - _SpecColor: {r: 1, g: 0.97999996, b: 0.94, a: 1}
+    - _WeatherGlowColor: {r: 0, g: 0, b: 0, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

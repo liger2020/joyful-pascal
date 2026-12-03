@@ -1,0 +1,235 @@
+{
+  "lineId": "body_tap_2",
+  "language": "en",
+  "engine": "kokoro",
+  "preset": "miyuki_graceful",
+  "emotion": "happy",
+  "isAsmr": false,
+  "sampleRate": 44100,
+  "durationSeconds": 2.9653,
+  "text": "Oh! Did you need a quick study break or a reminder?",
+  "slices": [
+    {
+      "start": 0.0,
+      "end": 0.045,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.045,
+      "end": 0.1788,
+      "viseme": "oh",
+      "weight": 0.86
+    },
+    {
+      "start": 0.1788,
+      "end": 0.3929,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.3929,
+      "end": 0.433,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.433,
+      "end": 0.5267,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 0.5267,
+      "end": 0.5669,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.5669,
+      "end": 0.6605,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 0.6605,
+      "end": 0.781,
+      "viseme": "ou",
+      "weight": 0.84
+    },
+    {
+      "start": 0.781,
+      "end": 0.8211,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.8211,
+      "end": 0.9371,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 0.9371,
+      "end": 0.9772,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.9772,
+      "end": 1.0798,
+      "viseme": "aa",
+      "weight": 0.88
+    },
+    {
+      "start": 1.0798,
+      "end": 1.12,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.12,
+      "end": 1.2181,
+      "viseme": "ou",
+      "weight": 0.84
+    },
+    {
+      "start": 1.2181,
+      "end": 1.3118,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 1.3118,
+      "end": 1.3519,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.3519,
+      "end": 1.3921,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.3921,
+      "end": 1.4322,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.4322,
+      "end": 1.5348,
+      "viseme": "aa",
+      "weight": 0.88
+    },
+    {
+      "start": 1.5348,
+      "end": 1.575,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.575,
+      "end": 1.6686,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 1.6686,
+      "end": 1.7177,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.7177,
+      "end": 1.7578,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.7578,
+      "end": 1.8872,
+      "viseme": "ee",
+      "weight": 0.86
+    },
+    {
+      "start": 1.8872,
+      "end": 1.9274,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.9274,
+      "end": 2.0478,
+      "viseme": "oh",
+      "weight": 0.86
+    },
+    {
+      "start": 2.0478,
+      "end": 2.0879,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.0879,
+      "end": 2.1905,
+      "viseme": "aa",
+      "weight": 0.88
+    },
+    {
+      "start": 2.1905,
+      "end": 2.2307,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.2307,
+      "end": 2.2708,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.2708,
+      "end": 2.3199,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.3199,
+      "end": 2.4492,
+      "viseme": "aa",
+      "weight": 0.86
+    },
+    {
+      "start": 2.4492,
+      "end": 2.4894,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.4894,
+      "end": 2.5295,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.5295,
+      "end": 2.6187,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 2.6187,
+      "end": 2.8329,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.8329,
+      "end": 2.9653,
+      "viseme": "",
+      "weight": 0.0
+    }
+  ]
+}

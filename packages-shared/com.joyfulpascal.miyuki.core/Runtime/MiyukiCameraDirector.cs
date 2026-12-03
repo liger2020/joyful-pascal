@@ -1,0 +1,553 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    public enum CameraViewAngle
+    {
+        FrontSeated = 0,
+        ThreeQuarterWork = 1,
+        DeskHeadRestAsmr = 2,
+        Standing = 3
+    }
+
+    [DisallowMultipleComponent]
+    public class MiyukiCameraDirector : MonoBehaviour
+    {
+        [Header("Scene References")]
+        [SerializeField] private Camera targetCamera;
+        [SerializeField] private Volume studioVolume;
+        [SerializeField] private MonoBehaviour urpSetup;
+
+        [Header("Damping")]
+        [SerializeField] private float positionSmoothTime = 0.24f;
+        [SerializeField] private float targetSmoothTime = 0.22f;
+        [SerializeField] private float fovSmoothTime = 0.22f;
+
+        [Header("Current View")]
+        [SerializeField] private CameraViewAngle currentView = CameraViewAngle.FrontSeated;
+        [SerializeField] private string standingSubPreset = "full";
+        [SerializeField] private bool dynamicMvCameraEnabled = true;
+
+        public const float DefaultModalHorizontalOffsetMeters = 0.16f;
+
+        private bool _initialized;
+        private Vector3 _goalPos = new Vector3(0f, 1.12f, 1.88f);
+        private Vector3 _goalTarget = new Vector3(0f, 0.90f, 0.06f);
+        private float _goalFov = 28f;
+        private Vector3 _currentTarget = new Vector3(0f, 0.90f, 0.06f);
+        private Vector3 _posVelocity;
+        private Vector3 _targetVelocity;
+        private float _fovVelocity;
+        private bool _goalBokehEnabled;
+        private bool _isOverlayFraming;
+        private float _screenHorizontalOffset;
+
+        private bool _isDanceMode;
+        private bool _hasPreDanceView;
+        private CameraViewAngle _preDanceView = CameraViewAngle.FrontSeated;
+        private string _preDanceSubPreset = "upper";
+        private int _mvBeatCounter;
+        private int _mvShotIndex;
+        private float _mvShotElapsed;
+        private bool _prevBeatHigh;
+        private int _lastVmdCutFrame = -1;
+
+        public event Action<bool> OnDynamicMvCameraChanged;
+
+        public CameraViewAngle CurrentView => currentView;
+        public string CurrentViewName => ToViewName(currentView);
+        public float GoalFov => _goalFov;
+        public Vector3 GoalPosition => _goalPos;
+        public Vector3 GoalTarget => _goalTarget;
+        public bool IsBackgroundBokehEnabled => _goalBokehEnabled;
+        public bool IsOverlayFraming => _isOverlayFraming;
+        public float ScreenHorizontalOffset => _screenHorizontalOffset;
+        public bool IsDanceMode => _isDanceMode;
+        public bool DynamicMvCameraEnabled => dynamicMvCameraEnabled;
+        public int CurrentMvShotIndex => _mvShotIndex;
+
+        private void Awake()
+        {
+            ResolveReferences();
+        }
+
+        public void SetOverlayFraming(bool isOverlay)
+        {
+            if (_isOverlayFraming == isOverlay) return;
+            _isOverlayFraming = isOverlay;
+            if (isOverlay) _screenHorizontalOffset = 0f;
+            SetView(currentView, standingSubPreset, immediate: !Application.isPlaying || !_initialized);
+        }
+
+        public void SetScreenHorizontalOffset(float meters, bool immediate = false)
+        {
+            float clamped = Mathf.Clamp(meters, -0.5f, 0.5f);
+            if (Mathf.Approximately(_screenHorizontalOffset, clamped)) return;
+            _screenHorizontalOffset = clamped;
+            SetView(currentView, standingSubPreset, immediate: immediate || !Application.isPlaying || !_initialized);
+        }
+
+        public void ConfigureReferences(Camera cam, Volume vol, MonoBehaviour urp = null)
+        {
+            targetCamera = cam;
+            studioVolume = vol;
+            urpSetup = urp;
+        }
+
+        public void SetView(string viewOrPresetName, bool isSeatedMode, bool immediate = false)
+        {
+            CameraViewAngle angle = ParseViewAngle(viewOrPresetName, isSeatedMode, out string subPreset);
+            SetView(angle, subPreset, immediate);
+        }
+
+        public void SetView(CameraViewAngle angle, string standingSub = "full", bool immediate = false)
+        {
+            ResolveReferences();
+            currentView = angle;
+            if (!string.IsNullOrWhiteSpace(standingSub))
+            {
+                standingSubPreset = standingSub.Trim().ToLowerInvariant();
+            }
+
+            ComputeCameraPose(angle, standingSubPreset, _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, _isDanceMode);
+            ApplyBackgroundBokeh(_goalBokehEnabled);
+
+            if (targetCamera == null) return;
+
+            if (immediate || !Application.isPlaying || !_initialized)
+            {
+                _initialized = true;
+                _currentTarget = _goalTarget;
+                _posVelocity = Vector3.zero;
+                _targetVelocity = Vector3.zero;
+                _fovVelocity = 0f;
+                targetCamera.fieldOfView = _goalFov;
+                targetCamera.transform.position = _goalPos;
+                targetCamera.transform.LookAt(_goalTarget);
+            }
+        }
+
+        public void SetDanceMode(bool active, bool immediate = false)
+        {
+            if (active && !_isDanceMode)
+            {
+                _preDanceView = currentView;
+                _preDanceSubPreset = standingSubPreset;
+                _hasPreDanceView = true;
+            }
+
+            _isDanceMode = active;
+            _mvBeatCounter = 0;
+            _mvShotIndex = 0;
+            _mvShotElapsed = 0f;
+            _prevBeatHigh = false;
+            _lastVmdCutFrame = -1;
+
+            if (active)
+            {
+                SetView(CameraViewAngle.Standing, "full", immediate);
+            }
+            else
+            {
+                CameraViewAngle restoreView = _hasPreDanceView ? _preDanceView : currentView;
+                string restoreSub = _hasPreDanceView ? _preDanceSubPreset : standingSubPreset;
+                _hasPreDanceView = false;
+                SetView(restoreView, restoreSub, immediate);
+            }
+        }
+
+        public void SetDynamicMvCamera(bool enabled)
+        {
+            if (dynamicMvCameraEnabled == enabled) return;
+            dynamicMvCameraEnabled = enabled;
+            OnDynamicMvCameraChanged?.Invoke(dynamicMvCameraEnabled);
+            if (_isDanceMode && !dynamicMvCameraEnabled)
+            {
+                SetView(CameraViewAngle.Standing, "full", immediate: false);
+            }
+        }
+
+        public void ToggleDynamicMvCamera()
+        {
+            SetDynamicMvCamera(!dynamicMvCameraEnabled);
+        }
+
+        public void PreviewMvShot(int shotIndex, float phase01 = 0.5f, Vector3? focusPelvisWorld = null)
+        {
+            _mvShotIndex = Mathf.Abs(shotIndex) % 4;
+            ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+            if (targetCamera != null)
+            {
+                _initialized = true;
+                _currentTarget = _goalTarget;
+                _posVelocity = Vector3.zero;
+                _targetVelocity = Vector3.zero;
+                _fovVelocity = 0f;
+                targetCamera.fieldOfView = _goalFov;
+                targetCamera.transform.position = _goalPos;
+                targetCamera.transform.LookAt(_currentTarget);
+            }
+        }
+
+        public void StepDanceCamera(float dt, float danceElapsedSec, float beatPulse01, Vector3? focusPelvisWorld, VmdMotionData activeVmdCam)
+        {
+            if (!_isDanceMode || targetCamera == null) return;
+            if (!_initialized) _initialized = true;
+
+            float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            Vector3 pelvis = focusPelvisWorld ?? Vector3.zero;
+
+            if (_isOverlayFraming)
+            {
+                float trackX = Mathf.Clamp(pelvis.x * 0.55f, -0.05f, 0.05f);
+                _goalPos = new Vector3(trackX, 0.90f, 4.18f);
+                _goalTarget = new Vector3(trackX, 0.86f, 0f);
+                _goalFov = 29f;
+                Step(safeDt);
+                return;
+            }
+
+            if (dynamicMvCameraEnabled)
+            {
+                if (activeVmdCam != null && activeVmdCam.HasCameraTrack && VmdMotionParser.TryEvaluateCamera(activeVmdCam, danceElapsedSec, out VmdEvaluatedCamera cam))
+                {
+                    Vector3 offsetRight = Vector3.zero;
+                    if (Mathf.Abs(_screenHorizontalOffset) > 1e-5f)
+                    {
+                        Vector3 fwd = (cam.Target - cam.Position);
+                        if (fwd.sqrMagnitude > 1e-5f)
+                        {
+                            Vector3 right = Vector3.Cross(Vector3.up, fwd.normalized);
+                            if (right.sqrMagnitude > 1e-5f) offsetRight = right.normalized * _screenHorizontalOffset;
+                        }
+                    }
+
+                    _goalPos = cam.Position + offsetRight;
+                    _goalTarget = cam.Target + offsetRight;
+                    _goalFov = Mathf.Clamp(cam.Fov, 14f, 65f);
+
+                    if (cam.IsCut && cam.KeyframeIndex != _lastVmdCutFrame)
+                    {
+                        _lastVmdCutFrame = cam.KeyframeIndex;
+                        _currentTarget = _goalTarget;
+                        _posVelocity = Vector3.zero;
+                        _targetVelocity = Vector3.zero;
+                        _fovVelocity = 0f;
+                        targetCamera.fieldOfView = _goalFov;
+                        targetCamera.transform.position = _goalPos;
+                        targetCamera.transform.LookAt(_currentTarget);
+                        return;
+                    }
+
+                    Step(safeDt);
+                    return;
+                }
+
+                _mvShotElapsed += safeDt;
+                bool beatHigh = beatPulse01 >= 0.60f;
+                if (beatHigh && !_prevBeatHigh)
+                {
+                    _mvBeatCounter++;
+                }
+                _prevBeatHigh = beatHigh;
+
+                if (_mvBeatCounter >= 8 || _mvShotElapsed >= 4.0f)
+                {
+                    _mvShotIndex = (_mvShotIndex + 1) % 4;
+                    _mvBeatCounter = 0;
+                    _mvShotElapsed = 0f;
+                }
+
+                float shotPhase = Mathf.Clamp01(_mvShotElapsed / 4.0f);
+                ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                Step(safeDt);
+                return;
+            }
+
+            ComputeCameraPose(CameraViewAngle.Standing, "full", false, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _, isDanceMode: true);
+            Step(safeDt);
+        }
+
+        public static void ComputeBuiltInMvShot(
+            int shotIndex,
+            float phase01,
+            Vector3 pelvisWorld,
+            float screenHorizontalOffset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov)
+        {
+            float px = Mathf.Clamp(pelvisWorld.x * 0.45f, -0.35f, 0.35f);
+            switch (Mathf.Abs(shotIndex) % 4)
+            {
+                case 1:
+                    // Hero low angle
+                    pos = new Vector3(Mathf.Lerp(0.56f, 0.24f, phase01), 0.66f, 3.36f);
+                    target = new Vector3(px, 0.92f, 0f);
+                    fov = 29f;
+                    break;
+                case 2:
+                    // Sweeping horizontal idol orbit
+                    pos = new Vector3(Mathf.Lerp(-1.18f, 1.18f, phase01), 1.08f, 3.44f);
+                    target = new Vector3(px, 0.88f, 0f);
+                    fov = 28f;
+                    break;
+                case 3:
+                    // Expressive upper idol shot
+                    pos = new Vector3(Mathf.Lerp(-0.34f, 0.28f, phase01), 1.32f, 1.98f);
+                    target = new Vector3(px, 1.24f, 0f);
+                    fov = 26f;
+                    break;
+                default:
+                    // Wide stage full-body center (frames boots + magic circle >= 24px above bottom dance HUD at 1280x720)
+                    pos = new Vector3(Mathf.Sin(phase01 * Mathf.PI * 2f) * 0.22f, 0.88f, 4.78f);
+                    target = new Vector3(px, 0.60f, 0f);
+                    fov = 29f;
+                    break;
+            }
+
+            if (Mathf.Abs(screenHorizontalOffset) > 1e-5f)
+            {
+                Vector3 fwd = target - pos;
+                if (fwd.sqrMagnitude > 1e-6f)
+                {
+                    Vector3 screenRight = Vector3.Cross(Vector3.up, fwd.normalized);
+                    if (screenRight.sqrMagnitude > 1e-6f)
+                    {
+                        screenRight.Normalize();
+                        pos += screenRight * screenHorizontalOffset;
+                        target += screenRight * screenHorizontalOffset;
+                    }
+                }
+            }
+        }
+
+        public void Step(float dt)
+        {
+            if (targetCamera == null || !_initialized) return;
+            float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            if (safeDt <= 1e-6f) return;
+
+            bool posDone = (targetCamera.transform.position - _goalPos).sqrMagnitude < 1e-7f;
+            bool tgtDone = (_currentTarget - _goalTarget).sqrMagnitude < 1e-7f;
+            bool fovDone = Mathf.Abs(targetCamera.fieldOfView - _goalFov) < 0.01f;
+            if (posDone && tgtDone && fovDone) return;
+
+            targetCamera.transform.position = Vector3.SmoothDamp(
+                targetCamera.transform.position,
+                _goalPos,
+                ref _posVelocity,
+                Mathf.Max(0.04f, positionSmoothTime),
+                Mathf.Infinity,
+                safeDt);
+
+            _currentTarget = Vector3.SmoothDamp(
+                _currentTarget,
+                _goalTarget,
+                ref _targetVelocity,
+                Mathf.Max(0.04f, targetSmoothTime),
+                Mathf.Infinity,
+                safeDt);
+
+            targetCamera.fieldOfView = Mathf.SmoothDamp(
+                targetCamera.fieldOfView,
+                _goalFov,
+                ref _fovVelocity,
+                Mathf.Max(0.04f, fovSmoothTime),
+                Mathf.Infinity,
+                safeDt);
+
+            targetCamera.transform.LookAt(_currentTarget);
+        }
+
+        public static CameraViewAngle ParseViewAngle(string raw, bool isSeatedMode, out string subPreset)
+        {
+            subPreset = "upper";
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return isSeatedMode ? CameraViewAngle.FrontSeated : CameraViewAngle.Standing;
+            }
+
+            string n = raw.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ");
+            if (n.Contains("asmr") || n.Contains("headrest") || n.Contains("head rest") || n.Contains("closeup") || n == "face")
+            {
+                subPreset = "face";
+                if (n.Contains("asmr") || n.Contains("headrest") || n.Contains("head rest"))
+                {
+                    return CameraViewAngle.DeskHeadRestAsmr;
+                }
+                return isSeatedMode ? CameraViewAngle.DeskHeadRestAsmr : CameraViewAngle.Standing;
+            }
+            if (n.Contains("3/4") || n.Contains("three") || n.Contains("quarter") || n.Contains("side") || n.Contains("work"))
+            {
+                return CameraViewAngle.ThreeQuarterWork;
+            }
+            if (n.Contains("standing") || n == "full")
+            {
+                subPreset = "full";
+                return isSeatedMode && n == "full" ? CameraViewAngle.FrontSeated : CameraViewAngle.Standing;
+            }
+            if (n.Contains("front") || n == "upper")
+            {
+                subPreset = "upper";
+                return isSeatedMode ? CameraViewAngle.FrontSeated : CameraViewAngle.Standing;
+            }
+            return isSeatedMode ? CameraViewAngle.FrontSeated : CameraViewAngle.Standing;
+        }
+
+        public static string ToViewName(CameraViewAngle angle) => angle switch
+        {
+            CameraViewAngle.FrontSeated => "Front Seated",
+            CameraViewAngle.ThreeQuarterWork => "3/4 Side Work",
+            CameraViewAngle.DeskHeadRestAsmr => "Desk Head-Rest ASMR Close-Up",
+            _ => "Standing"
+        };
+
+        public static void ComputeCameraPose(
+            CameraViewAngle angle,
+            string subPreset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov,
+            out bool backgroundBokeh)
+        {
+            ComputeCameraPose(angle, subPreset, false, out pos, out target, out fov, out backgroundBokeh);
+        }
+
+        public static void ComputeCameraPose(
+            CameraViewAngle angle,
+            string subPreset,
+            bool isOverlayFraming,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov,
+            out bool backgroundBokeh)
+        {
+            ComputeCameraPose(angle, subPreset, isOverlayFraming, 0f, out pos, out target, out fov, out backgroundBokeh);
+        }
+
+        public static void ComputeCameraPose(
+            CameraViewAngle angle,
+            string subPreset,
+            bool isOverlayFraming,
+            float screenHorizontalOffset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov,
+            out bool backgroundBokeh,
+            bool isDanceMode = false)
+        {
+            backgroundBokeh = false;
+            switch (angle)
+            {
+                case CameraViewAngle.ThreeQuarterWork:
+                    fov = 28f;
+                    pos = new Vector3(-0.88f, 1.12f, 1.62f);
+                    target = new Vector3(0.05f, 0.88f, 0.14f);
+                    break;
+
+                case CameraViewAngle.DeskHeadRestAsmr:
+                    fov = 26f;
+                    pos = new Vector3(0.04f, 0.945f, 1.24f);
+                    target = new Vector3(0.00f, 0.840f, 0.26f);
+                    backgroundBokeh = true;
+                    break;
+
+                case CameraViewAngle.Standing:
+                    fov = 28f;
+                    if (string.Equals(subPreset, "face", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pos = isOverlayFraming ? new Vector3(0f, 1.48f, 1.02f) : new Vector3(0f, 1.44f, 0.88f);
+                        target = isOverlayFraming ? new Vector3(0f, 1.47f, 0f) : new Vector3(0f, 1.42f, 0f);
+                    }
+                    else if (string.Equals(subPreset, "upper", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pos = isOverlayFraming ? new Vector3(0f, 1.28f, 2.48f) : new Vector3(0f, 1.24f, 1.92f);
+                        target = isOverlayFraming ? new Vector3(0f, 1.27f, 0f) : new Vector3(0f, 1.18f, 0f);
+                    }
+                    else if (!isOverlayFraming && isDanceMode)
+                    {
+                        fov = 29f;
+                        pos = new Vector3(0f, 0.88f, 4.78f);
+                        target = new Vector3(0f, 0.60f, 0f);
+                    }
+                    else
+                    {
+                        pos = isOverlayFraming ? new Vector3(0f, 0.90f, 4.18f) : new Vector3(0f, 0.86f, 3.92f);
+                        target = isOverlayFraming ? new Vector3(0f, 0.86f, 0f) : new Vector3(0f, 0.82f, 0f);
+                    }
+                    break;
+
+                case CameraViewAngle.FrontSeated:
+                default:
+                    fov = 28f;
+                    if (string.Equals(subPreset, "full", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pos = new Vector3(0.42f, 1.14f, 2.74f);
+                        target = new Vector3(0f, 0.76f, 0.05f);
+                    }
+                    else
+                    {
+                        pos = new Vector3(0f, 1.12f, 1.88f);
+                        target = new Vector3(0f, 0.92f, 0.06f);
+                    }
+                    break;
+            }
+
+            if (!isOverlayFraming && Mathf.Abs(screenHorizontalOffset) > 1e-5f)
+            {
+                Vector3 fwd = target - pos;
+                if (fwd.sqrMagnitude > 1e-6f)
+                {
+                    Vector3 screenRight = Vector3.Cross(Vector3.up, fwd.normalized);
+                    if (screenRight.sqrMagnitude > 1e-6f)
+                    {
+                        screenRight.Normalize();
+                        pos += screenRight * screenHorizontalOffset;
+                        target += screenRight * screenHorizontalOffset;
+                    }
+                }
+            }
+        }
+
+        private void ApplyBackgroundBokeh(bool enable)
+        {
+            VolumeProfile prof = studioVolume != null
+                ? (studioVolume.sharedProfile != null ? studioVolume.sharedProfile : studioVolume.profile)
+                : null;
+            if (prof == null && urpSetup != null)
+            {
+                var v = urpSetup.GetComponent<Volume>();
+                if (v != null) prof = v.sharedProfile != null ? v.sharedProfile : v.profile;
+            }
+            if (prof == null) return;
+
+            if (!prof.TryGet<DepthOfField>(out var dof) || dof == null) return;
+
+            if (enable)
+            {
+                // Background-only bokeh behind z < -0.7m while keeping Miyuki (~0.80m) tack-sharp
+                dof.active = true;
+                dof.mode.Override(DepthOfFieldMode.Gaussian);
+                dof.gaussianStart.Override(1.94f);
+                dof.gaussianEnd.Override(3.25f);
+                dof.gaussianMaxRadius.Override(0.50f);
+                dof.highQualitySampling.Override(true);
+            }
+            else
+            {
+                dof.active = false;
+                dof.mode.Override(DepthOfFieldMode.Off);
+            }
+        }
+
+        private void ResolveReferences()
+        {
+            if (targetCamera == null) targetCamera = Camera.main;
+            if (studioVolume == null) studioVolume = FindAnyObjectByType<Volume>();
+        }
+    }
+}

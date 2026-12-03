@@ -1,0 +1,678 @@
+package com.joyfulpascal.companion.ui.main
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.joyfulpascal.companion.ai.GeminiNanoEngine
+import com.joyfulpascal.companion.ai.StreamingSentenceExtractor
+import com.joyfulpascal.companion.data.BodyProportions
+import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.data.EmotionGestureParser
+import com.joyfulpascal.companion.data.MessageRole
+import com.joyfulpascal.companion.data.ModelStats
+import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
+import com.joyfulpascal.companion.ui.components.VrmViewportController
+import com.joyfulpascal.companion.voice.VoiceAndLipSyncManager
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class CompanionUiState(
+  val nanoStatus: NanoStatus = NanoStatus.Checking,
+  val modelStats: ModelStats = ModelStats(),
+  val messages: List<ChatMessage> = emptyList(),
+  val pinnedMemories: List<String> = emptyList(),
+  val settings: CompanionSettings = CompanionSettings(),
+  val activeEmotion: String = "neutral",
+  val activeGesture: String = "Idle",
+  val activeViseme: String = "silent",
+  val activeCameraPreset: String = "upper",
+  val isGenerating: Boolean = false,
+  val isSpeaking: Boolean = false,
+  val isAutoTalkEnabled: Boolean = false,
+  val isListeningVoice: Boolean = false,
+  val isCameraActive: Boolean = false,
+  val draftInput: String = "",
+  val isChatExpanded: Boolean = true,
+  val isPureAvatarMode: Boolean = false,
+  val isStudioSheetOpen: Boolean = false,
+  val selectedStudioTab: Int = 0,
+  val statusBannerMessage: String? = null,
+  val lastTokensPerSec: Float? = null
+)
+
+class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val repository = DataRepository(application.applicationContext)
+  private val geminiNanoEngine = GeminiNanoEngine()
+  val viewportController = VrmViewportController()
+
+  private val _uiState = MutableStateFlow(CompanionUiState())
+  val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()
+
+  private var generationJob: Job? = null
+  private var activeGenerationId: String? = null
+  private var nanoStatusJob: Job? = null
+  private var hasInitiatedNanoCheck: Boolean = false
+  private var saveSettingsJob: Job? = null
+  private var gestureResetJob: Job? = null
+  private var memoryExtractionJob: Job? = null
+  private var lastTouchReactionMs: Long = 0L
+
+  private val voiceManager = VoiceAndLipSyncManager(
+    context = application.applicationContext,
+    scope = viewModelScope,
+    onSpeakingStateChanged = { speaking ->
+      _uiState.update { it.copy(isSpeaking = speaking, activeViseme = if (speaking) it.activeViseme else "silent") }
+      viewportController.setSpeaking(speaking || _uiState.value.isAutoTalkEnabled)
+    },
+    onVisemeChanged = { vowel, weight ->
+      _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
+      viewportController.setViseme(vowel, weight)
+    },
+    onListeningStateChanged = { listening ->
+      _uiState.update { it.copy(isListeningVoice = listening) }
+      viewportController.setListening(listening, if (listening) 0.45f else 0f)
+    },
+    onPartialTranscript = { partial ->
+      _uiState.update { it.copy(draftInput = partial) }
+    },
+    onFinalTranscript = { finalTranscript ->
+      _uiState.update { it.copy(draftInput = "") }
+      sendMessage(finalTranscript)
+    },
+    onVoiceError = { errMsg ->
+      _uiState.update { it.copy(statusBannerMessage = errMsg) }
+    },
+    onListeningRmsChanged = { rms ->
+      viewportController.setListening(_uiState.value.isListeningVoice, rms)
+    }
+  )
+
+  init {
+    viewModelScope.launch(Dispatchers.IO) {
+      val savedSettings = repository.loadSettings()
+      val modelTarget = repository.resolveModelLoadTarget(savedSettings.activeModelSource)
+      _uiState.update { it.copy(settings = savedSettings) }
+      withContext(Dispatchers.Main) {
+        viewportController.applyBodyProportions(savedSettings.bodyProportions)
+        viewportController.setOutline(savedSettings.outlineEnabled)
+        viewportController.setTheme(savedSettings.backgroundTheme)
+        viewportController.setEnvironmentPreset(savedSettings.environmentPreset)
+        viewportController.setLiveliness(savedSettings.interactionLiveliness)
+        modelTarget?.let { (url, name) ->
+          viewportController.loadModelUrl(url, name)
+        }
+      }
+
+      val history = repository.loadChatHistory()
+      val memories = repository.loadPinnedMemories()
+      _uiState.update {
+        it.copy(
+          messages = history,
+          pinnedMemories = memories
+        )
+      }
+    }
+
+    refreshGeminiNanoStatus()
+  }
+
+  fun refreshGeminiNanoStatus() {
+    val state = _uiState.value
+    if (hasInitiatedNanoCheck && (
+        state.isGenerating ||
+          nanoStatusJob?.isActive == true ||
+          state.nanoStatus is NanoStatus.Downloading ||
+          state.nanoStatus is NanoStatus.Checking
+        )
+    ) {
+      return
+    }
+    hasInitiatedNanoCheck = true
+    nanoStatusJob = viewModelScope.launch {
+      geminiNanoEngine.checkAndPrepareModel { status ->
+        _uiState.update { it.copy(nanoStatus = status) }
+      }
+    }
+  }
+
+  fun onModelLoaded(stats: ModelStats) {
+    _uiState.update {
+      it.copy(
+        modelStats = stats,
+        statusBannerMessage = "Loaded ${stats.fileName} (${stats.format} • ${stats.triangles} tris)"
+      )
+    }
+    val state = _uiState.value
+    val currentSettings = state.settings
+    viewportController.applyBodyProportions(currentSettings.bodyProportions)
+    viewportController.setOutline(currentSettings.outlineEnabled)
+    viewportController.setTheme(currentSettings.backgroundTheme)
+    viewportController.setEnvironmentPreset(currentSettings.environmentPreset)
+    viewportController.setLiveliness(currentSettings.interactionLiveliness)
+    viewportController.setCameraView(state.activeCameraPreset)
+    viewportController.setExpression(state.activeEmotion)
+    viewportController.setGesture(state.activeGesture)
+    viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled)
+  }
+
+  fun onModelError(errorMsg: String) {
+    _uiState.update {
+      it.copy(statusBannerMessage = "Model load error: $errorMsg")
+    }
+  }
+
+  fun onAvatarTouched(zone: String) {
+    val (touchEmotion, touchGesture, touchPrompt) = when (zone) {
+      "headpat" -> Triple("happy", "Headpat_React", "(User gently patted your head)")
+      "face_poke" -> Triple("surprised", "Think", "(User playfully tapped your cheek)")
+      "shoulder_tap" -> Triple("happy", "Wave", "(User tapped your shoulder to get your attention)")
+      else -> Triple("relaxed", "Peace", "(User admired your First High School uniform)")
+    }
+
+    val now = System.currentTimeMillis()
+    val withinCooldown = (now - lastTouchReactionMs) < 2200L
+    if (withinCooldown && zone != "headpat") return
+
+    setEmotion(touchEmotion)
+    setGesture(touchGesture, durationSec = 2.8f)
+
+    if (withinCooldown) return
+    lastTouchReactionMs = now
+    if (_uiState.value.isGenerating || _uiState.value.isSpeaking) return
+    sendMessage(touchPrompt, isTouchAction = true)
+  }
+
+  fun updateDraftInput(text: String) {
+    _uiState.update { it.copy(draftInput = text) }
+  }
+
+  fun sendMessage(rawInput: String = _uiState.value.draftInput, isTouchAction: Boolean = false) {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return
+
+    voiceManager.stopSpeaking()
+    generationJob?.cancel()
+
+    val now = System.currentTimeMillis()
+    val maxExistingTs = _uiState.value.messages.maxOfOrNull { it.timestampMs } ?: 0L
+    val userTs = maxOf(now, maxExistingTs + 2L)
+    val assistantTs = userTs + 1L
+
+    val userMessage = ChatMessage(
+      id = UUID.randomUUID().toString(),
+      role = MessageRole.USER,
+      text = trimmed,
+      timestampMs = userTs
+    )
+
+    val assistantMsgId = UUID.randomUUID().toString()
+    val placeholderAssistant = ChatMessage(
+      id = assistantMsgId,
+      role = MessageRole.ASSISTANT,
+      text = "…",
+      emotion = if (isTouchAction) _uiState.value.activeEmotion else "neutral",
+      gesture = if (isTouchAction) _uiState.value.activeGesture else "Think",
+      timestampMs = assistantTs,
+      isStreaming = true
+    )
+
+    if (!isTouchAction) {
+      _uiState.update { it.copy(draftInput = "") }
+      viewportController.setGesture("Think", durationSec = 2.0f)
+      viewportController.setThinking(true)
+    }
+
+    val snapshotHistory = _uiState.value.messages
+    val snapshotMemories = _uiState.value.pinnedMemories
+    val snapshotSettings = _uiState.value.settings
+
+    _uiState.update {
+      it.copy(
+        messages = it.messages + userMessage + placeholderAssistant,
+        isGenerating = true
+      )
+    }
+
+    activeGenerationId = assistantMsgId
+    generationJob = viewModelScope.launch {
+      var streamCompletedNormally = false
+      var currentCleanText = ""
+      var currentEmotion = placeholderAssistant.emotion
+      var currentGesture = if (isTouchAction) _uiState.value.activeGesture else "Idle"
+      var currentTps: Float? = null
+      var lastAppliedEmotion = ""
+      var lastAppliedGesture = ""
+      var clearedThinking = isTouchAction
+      var startedStreamingTts = false
+      val sentenceExtractor = StreamingSentenceExtractor()
+
+      try {
+        withContext(NonCancellable) {
+          repository.insertOrUpdateMessage(userMessage)
+        }
+
+        geminiNanoEngine.generateCompanionReplyStream(
+          userPrompt = trimmed,
+          recentHistory = snapshotHistory,
+          pinnedMemories = snapshotMemories,
+          settings = snapshotSettings
+        ).collect { chunk ->
+          val parsed = EmotionGestureParser.parse(
+            rawText = chunk.accumulatedRawText,
+            fallbackEmotion = currentEmotion,
+            fallbackGesture = currentGesture
+          )
+
+          if (!clearedThinking && parsed.cleanText.isNotEmpty()) {
+            clearedThinking = true
+            viewportController.setThinking(false)
+          }
+
+          if (snapshotSettings.ttsEnabled && _uiState.value.settings.ttsEnabled && parsed.cleanText.isNotEmpty()) {
+            val completedSentences = sentenceExtractor.consumeCompleted(parsed.cleanText)
+            for (sentence in completedSentences) {
+              voiceManager.enqueueSentence(
+                text = sentence,
+                rate = snapshotSettings.speechRate,
+                pitch = snapshotSettings.speechPitch,
+                flushFirst = !startedStreamingTts
+              )
+              startedStreamingTts = true
+            }
+          }
+
+          currentCleanText = parsed.cleanText.ifEmpty { "…" }
+          currentEmotion = parsed.emotion
+          currentGesture = parsed.gesture
+          currentTps = if (chunk.usedOnDeviceNano) chunk.tokensPerSec else null
+
+          if (currentEmotion != lastAppliedEmotion) {
+            lastAppliedEmotion = currentEmotion
+            viewportController.setExpression(currentEmotion)
+          }
+          if (currentGesture != lastAppliedGesture) {
+            lastAppliedGesture = currentGesture
+            if (currentGesture != "Idle") {
+              viewportController.setGesture(currentGesture, durationSec = 3.2f)
+            }
+          }
+
+          _uiState.update { state ->
+            val updatedList = state.messages.map { m ->
+              if (m.id == assistantMsgId) {
+                m.copy(
+                  text = currentCleanText,
+                  emotion = currentEmotion,
+                  gesture = currentGesture,
+                  isStreaming = true,
+                  tokensPerSec = currentTps
+                )
+              } else {
+                m
+              }
+            }
+            state.copy(
+              messages = updatedList,
+              activeEmotion = currentEmotion,
+              activeGesture = currentGesture,
+              lastTokensPerSec = currentTps,
+              nanoStatus = if (chunk.usedOnDeviceNano) {
+                NanoStatus.Generating(chunk.tokensGenerated)
+              } else {
+                state.nanoStatus
+              }
+            )
+          }
+        }
+
+        streamCompletedNormally = true
+
+        val completedMsg = ChatMessage(
+          id = assistantMsgId,
+          role = MessageRole.ASSISTANT,
+          text = currentCleanText,
+          emotion = currentEmotion,
+          gesture = currentGesture,
+          timestampMs = placeholderAssistant.timestampMs,
+          isStreaming = false,
+          tokensPerSec = currentTps
+        )
+        repository.insertOrUpdateMessage(completedMsg)
+
+        _uiState.update { state ->
+          val updatedList = state.messages.map { m ->
+            if (m.id == assistantMsgId) completedMsg else m
+          }
+          val restoredNanoStatus = if (state.nanoStatus is NanoStatus.Generating) {
+            NanoStatus.Available
+          } else {
+            state.nanoStatus
+          }
+          state.copy(
+            messages = updatedList,
+            nanoStatus = restoredNanoStatus
+          )
+        }
+
+        if (snapshotSettings.ttsEnabled && _uiState.value.settings.ttsEnabled && currentCleanText.isNotBlank() && currentCleanText != "…") {
+          val remainder = sentenceExtractor.flushRemainder(currentCleanText)
+          if (!remainder.isNullOrBlank()) {
+            voiceManager.enqueueSentence(
+              text = remainder,
+              rate = snapshotSettings.speechRate,
+              pitch = snapshotSettings.speechPitch,
+              flushFirst = !startedStreamingTts
+            )
+            startedStreamingTts = true
+          }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _uiState.update { it.copy(statusBannerMessage = "Generation error: ${e.message ?: "unexpected error"}") }
+      } finally {
+        val isActiveGen = activeGenerationId == assistantMsgId
+        if (isActiveGen || !clearedThinking) {
+          viewportController.setThinking(false)
+        }
+        if (!streamCompletedNormally) {
+          withContext(NonCancellable) {
+            if (currentCleanText.isBlank() || currentCleanText == "…") {
+              _uiState.update { state ->
+                val filteredList = state.messages.filterNot { it.id == assistantMsgId }
+                val restoredNanoStatus = if (isActiveGen && state.nanoStatus is NanoStatus.Generating) {
+                  NanoStatus.Available
+                } else {
+                  state.nanoStatus
+                }
+                state.copy(
+                  messages = filteredList,
+                  isGenerating = if (isActiveGen) false else state.isGenerating,
+                  nanoStatus = restoredNanoStatus
+                )
+              }
+            } else {
+              val partialMsg = ChatMessage(
+                id = assistantMsgId,
+                role = MessageRole.ASSISTANT,
+                text = currentCleanText,
+                emotion = currentEmotion,
+                gesture = currentGesture,
+                timestampMs = placeholderAssistant.timestampMs,
+                isStreaming = false,
+                tokensPerSec = currentTps
+              )
+              repository.insertOrUpdateMessage(partialMsg)
+
+              _uiState.update { state ->
+                val updatedList = state.messages.map { m ->
+                  if (m.id == assistantMsgId) partialMsg else m
+                }
+                val restoredNanoStatus = if (isActiveGen && state.nanoStatus is NanoStatus.Generating) {
+                  NanoStatus.Available
+                } else {
+                  state.nanoStatus
+                }
+                state.copy(
+                  messages = updatedList,
+                  isGenerating = if (isActiveGen) false else state.isGenerating,
+                  nanoStatus = restoredNanoStatus
+                )
+              }
+            }
+          }
+        } else if (isActiveGen) {
+          _uiState.update { it.copy(isGenerating = false) }
+        }
+      }
+    }
+  }
+
+  fun toggleVoiceListening() {
+    if (_uiState.value.isListeningVoice) {
+      voiceManager.stopVoiceListening()
+    } else {
+      voiceManager.startVoiceListening()
+    }
+  }
+
+  fun toggleTtsEnabled() {
+    val next = !_uiState.value.settings.ttsEnabled
+    if (!next) voiceManager.stopSpeaking()
+    updateSettings(_uiState.value.settings.copy(ttsEnabled = next))
+  }
+
+  fun setCameraPreset(preset: String) {
+    _uiState.update { it.copy(activeCameraPreset = preset) }
+    viewportController.setCameraView(preset)
+  }
+
+  fun setEnvironmentPreset(preset: String) {
+    val clean = if (preset in MiyukiBridgeScriptBuilder.VALID_ENVIRONMENT_PRESETS) preset else "Studio Dark"
+    val updated = _uiState.value.settings.copy(environmentPreset = clean)
+    val cameraActive = if (clean == "AR Desk Mode") _uiState.value.isCameraActive else false
+    _uiState.update { it.copy(settings = updated, isCameraActive = cameraActive) }
+    viewportController.setEnvironmentPreset(clean)
+    scheduleSaveSettings(updated)
+  }
+
+  fun setCameraActive(active: Boolean) {
+    _uiState.update { it.copy(isCameraActive = active) }
+  }
+
+  fun onCameraPermissionDenied() {
+    setEnvironmentPreset("Studio Dark")
+    setCameraActive(false)
+    _uiState.update {
+      it.copy(
+        statusBannerMessage = "Camera permission is required for AR Desk Mode. Reverted to Studio Dark."
+      )
+    }
+  }
+
+  fun setEmotion(emotion: String) {
+    _uiState.update { it.copy(activeEmotion = emotion) }
+    viewportController.setExpression(emotion)
+  }
+
+  fun setGesture(gesture: String, durationSec: Float = 0f) {
+    gestureResetJob?.cancel()
+    _uiState.update { it.copy(activeGesture = gesture) }
+    viewportController.setGesture(gesture, durationSec)
+    if (durationSec > 0f && gesture != "Idle") {
+      gestureResetJob = viewModelScope.launch {
+        delay((durationSec * 1000).toLong())
+        _uiState.update { it.copy(activeGesture = "Idle") }
+      }
+    }
+  }
+
+  fun triggerManualViseme(vowel: String?) {
+    _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
+    viewportController.setViseme(vowel, 0.92f)
+  }
+
+  fun toggleSpeakingLoop() {
+    val next = !_uiState.value.isAutoTalkEnabled
+    _uiState.update { it.copy(isAutoTalkEnabled = next) }
+    if (!next) {
+      voiceManager.stopSpeaking()
+    }
+    viewportController.setSpeaking(next || _uiState.value.isSpeaking)
+  }
+
+  fun updateBodyProportion(
+    bust: Float = _uiState.value.settings.bodyProportions.bustSize,
+    waist: Float = _uiState.value.settings.bodyProportions.waistSlim,
+    hip: Float = _uiState.value.settings.bodyProportions.hipWidth,
+    thigh: Float = _uiState.value.settings.bodyProportions.thighFull
+  ) {
+    val updatedProps = BodyProportions(
+      bustSize = bust.coerceIn(0f, 1.5f),
+      waistSlim = waist.coerceIn(0f, 1.5f),
+      hipWidth = hip.coerceIn(0f, 1.5f),
+      thighFull = thigh.coerceIn(0f, 1.5f)
+    )
+    viewportController.applyBodyProportions(updatedProps)
+    updateSettings(_uiState.value.settings.copy(bodyProportions = updatedProps))
+  }
+
+  fun resetBodyProportions() {
+    viewportController.resetBodyMorphs()
+    updateSettings(_uiState.value.settings.copy(bodyProportions = BodyProportions()))
+  }
+
+  fun switchBundledModel(fileName: String) {
+    val url = "https://appassets.androidplatform.net/assets/models/$fileName"
+    viewportController.loadModelUrl(url, fileName)
+    updateSettings(_uiState.value.settings.copy(activeModelSource = fileName))
+  }
+
+  fun loadCustomModelFromUri(uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(statusBannerMessage = "Importing 3D model from storage...") }
+      val imported = repository.importCustomModelUri(uri)
+      if (imported != null) {
+        val (webUrl, displayName) = imported
+        viewportController.loadModelUrl(webUrl, displayName)
+        updateSettings(_uiState.value.settings.copy(activeModelSource = displayName))
+      } else {
+        _uiState.update { it.copy(statusBannerMessage = "Could not read selected .vrm / .glb file.") }
+      }
+    }
+  }
+
+  private fun scheduleSaveSettings(newSettings: CompanionSettings) {
+    saveSettingsJob?.cancel()
+    saveSettingsJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(200L)
+      repository.saveSettings(newSettings)
+    }
+  }
+
+  fun updateSettings(newSettings: CompanionSettings) {
+    val prev = _uiState.value.settings
+    _uiState.update { it.copy(settings = newSettings) }
+    scheduleSaveSettings(newSettings)
+    if (newSettings.outlineEnabled != prev.outlineEnabled) {
+      viewportController.setOutline(newSettings.outlineEnabled)
+    }
+    if (newSettings.backgroundTheme != prev.backgroundTheme) {
+      viewportController.setTheme(newSettings.backgroundTheme)
+    }
+    if (newSettings.environmentPreset != prev.environmentPreset) {
+      viewportController.setEnvironmentPreset(newSettings.environmentPreset)
+    }
+    if (newSettings.interactionLiveliness != prev.interactionLiveliness) {
+      viewportController.setLiveliness(newSettings.interactionLiveliness)
+    }
+  }
+
+  fun onMicPermissionDenied() {
+    _uiState.update {
+      it.copy(
+        statusBannerMessage = "Microphone permission is required for voice chat. Enable it in App Settings."
+      )
+    }
+  }
+
+  fun onAppBackgrounded() {
+    if (_uiState.value.isAutoTalkEnabled) {
+      toggleSpeakingLoop()
+    }
+    voiceManager.stopVoiceListening()
+    voiceManager.stopSpeaking()
+    if (_uiState.value.isCameraActive) {
+      setCameraActive(false)
+    }
+  }
+
+  fun stopGeneration() {
+    voiceManager.stopSpeaking()
+    generationJob?.cancel()
+  }
+
+  fun addPinnedMemory(fact: String) {
+    viewModelScope.launch {
+      val updated = repository.addPinnedMemory(fact)
+      _uiState.update { it.copy(pinnedMemories = updated) }
+    }
+  }
+
+  fun removePinnedMemory(fact: String) {
+    viewModelScope.launch {
+      val updated = repository.removePinnedMemory(fact)
+      _uiState.update { it.copy(pinnedMemories = updated) }
+    }
+  }
+
+  fun extractMemoryFromChatWithNano() {
+    if (memoryExtractionJob?.isActive == true) return
+    memoryExtractionJob = viewModelScope.launch {
+      val fact = geminiNanoEngine.extractMemoryFact(_uiState.value.messages)
+      if (!fact.isNullOrBlank()) {
+        val updated = repository.addPinnedMemory(fact)
+        _uiState.update {
+          it.copy(
+            pinnedMemories = updated,
+            statusBannerMessage = "Pinned new memory: $fact"
+          )
+        }
+      } else {
+        _uiState.update {
+          it.copy(
+            statusBannerMessage = "Send a message first so Miyuki can extract a memory fact."
+          )
+        }
+      }
+    }
+  }
+
+  fun clearChatHistory() {
+    viewModelScope.launch {
+      voiceManager.stopSpeaking()
+      generationJob?.cancel()
+      val fresh = repository.clearChatHistory()
+      _uiState.update { it.copy(messages = fresh) }
+    }
+  }
+
+  fun setChatExpanded(expanded: Boolean) {
+    _uiState.update { it.copy(isChatExpanded = expanded) }
+  }
+
+  fun togglePureAvatarMode() {
+    _uiState.update { it.copy(isPureAvatarMode = !it.isPureAvatarMode) }
+  }
+
+  fun setStudioSheetOpen(open: Boolean, tabIndex: Int = _uiState.value.selectedStudioTab) {
+    _uiState.update { it.copy(isStudioSheetOpen = open, selectedStudioTab = tabIndex) }
+  }
+
+  fun dismissStatusBanner() {
+    _uiState.update { it.copy(statusBannerMessage = null) }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    generationJob?.cancel()
+    voiceManager.shutdown()
+    geminiNanoEngine.close()
+    viewportController.detachWebView()
+  }
+}

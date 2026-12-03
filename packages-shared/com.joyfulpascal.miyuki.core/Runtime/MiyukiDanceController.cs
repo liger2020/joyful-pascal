@@ -1,0 +1,1151 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using UniVRM10;
+using UnityEngine;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    public interface IMiyukiDanceAudioSource
+    {
+        bool IsMusicPlaying { get; }
+        float EstimatedBpm { get; }
+        float DanceTempoScale { get; }
+        float BeatPulse01 { get; }
+        float VocalBandEnergy01 { get; }
+        int BeatCount { get; }
+        IReadOnlyList<float> EqBands01 { get; }
+        float MusicPlaybackTimeSeconds { get; }
+        void EnsureDanceIdolTrackInPlaylist();
+        bool SelectDanceIdolTrack(bool autoPlay, float startSeconds);
+        bool PlayExternalDanceAudio(string audioPath, bool loop = true);
+        void SeekMusicSeconds(float seconds);
+    }
+
+    public enum DanceRoutineKind
+    {
+        BuiltIn = 0,
+        ExternalVmd = 1,
+        ExternalVrma = 2
+    }
+
+    public sealed class ExternalDanceEntry
+    {
+        public string Id;
+        public string DisplayName;
+        public string MotionPath;
+        public DanceRoutineKind Kind;
+        public string PairedAudioPath;
+        public string PairedCameraVmdPath;
+    }
+
+    [DisallowMultipleComponent]
+    public class MiyukiDanceController : MonoBehaviour
+    {
+        public const string CozyPopGrooveId = "Dance_Cozy_Pop_Groove";
+        public const string CrystalIdolStepId = "Dance_Crystal_Idol_Step";
+        public const string MellowSwayId = "Dance_Mellow_Sway";
+        public const float OverlayMaxRootDisplacementMeters = 0.06f;
+        public const float DanceCrossFadeSeconds = 0.22f;
+
+        public static readonly string[] BuiltInRoutineIds =
+        {
+            CozyPopGrooveId,
+            CrystalIdolStepId,
+            MellowSwayId
+        };
+
+        [Header("Scene References")]
+        [SerializeField] private MonoBehaviour bridge;
+        [SerializeField] private MiyukiBackdropController backdropController;
+        [SerializeField] private MiyukiCameraDirector cameraDirector;
+        [SerializeField] private MonoBehaviour wardrobeController;
+        [SerializeField] private MonoBehaviour activityController;
+
+        private IMiyukiAvatarPoseHost _poseHost;
+        private IMiyukiDanceWardrobeHost _wardrobeHost;
+        private IMiyukiDanceActivityHost _activityHost;
+
+        private IMiyukiAvatarPoseHost PoseHost => _poseHost ??= bridge as IMiyukiAvatarPoseHost;
+        private IMiyukiDanceWardrobeHost WardrobeHost => _wardrobeHost ??= wardrobeController as IMiyukiDanceWardrobeHost;
+        private IMiyukiDanceActivityHost ActivityHost => _activityHost ??= activityController as IMiyukiDanceActivityHost;
+
+        [Header("Dance State")]
+        [SerializeField] private bool isDanceActive;
+        [SerializeField] private string activeRoutineId = CrystalIdolStepId;
+        [SerializeField] private DanceStageMode stageMode = DanceStageMode.CozyRoomOpenFloor;
+
+        private IMiyukiDanceAudioSource _audioSource;
+        private string _dancesFolderOverride;
+        private readonly List<ExternalDanceEntry> _discoveredDances = new List<ExternalDanceEntry>();
+
+        private DanceRoutineKind _activeKind = DanceRoutineKind.BuiltIn;
+        private float _danceTimeSec;
+        private float _fallbackBeatClockSec;
+        private float _seatedGrooveClockSec;
+        private float _seatedGrooveWeight;
+        private bool _usingPairedAudio;
+        private bool _forceOverlayRootClamp;
+
+        private VmdMotionData _activeVmdData;
+        private VmdMotionData _activeCameraVmdData;
+        private VrmaMotionClip _activeVrmaClip;
+
+        private VmdEvaluatedPose _vmdPoseScratch = new VmdEvaluatedPose(true);
+        private readonly Dictionary<HumanBodyBones, Quaternion> _vrmaRotScratch = new Dictionary<HumanBodyBones, Quaternion>(64);
+        private readonly Dictionary<string, float> _vrmaExprScratch = new Dictionary<string, float>(32, StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _speechVisemeScratch = new Dictionary<string, float>(8, StringComparer.OrdinalIgnoreCase);
+        private LookAtInput? _vrmaLookAt;
+
+        private float _winkEnvelope;
+        private int _lastWinkBeat = -1;
+        private float _nextAutoBlinkTime = 2.4f;
+        private float _autoBlinkElapsed = -1f;
+        private float _currentVocalMouth;
+        private bool _isLoadingExternal;
+        private int _externalLoadGeneration;
+        private CancellationTokenSource _externalLoadCts;
+        private bool _isDestroyed;
+        private string _activeExternalDisplayName = string.Empty;
+        private readonly Dictionary<Transform, Quaternion> _danceBlendFromRots = new Dictionary<Transform, Quaternion>(64);
+        private Vector3 _danceBlendFromHipsPos;
+        private float _danceBlendElapsed = DanceCrossFadeSeconds;
+        private bool _isDanceCrossFading;
+
+        public Task<bool> PendingExternalLoadTask { get; private set; }
+
+        public event Action<bool> OnDanceModeChanged;
+        public event Action<string> OnRoutineChanged;
+        public event Action<IReadOnlyList<ExternalDanceEntry>> OnExternalDancesRefreshed;
+
+        public bool IsDanceActive => isDanceActive;
+        public bool IsDanceCrossFading => _isDanceCrossFading;
+        public float DanceCrossFadeProgress01 => _isDanceCrossFading
+            ? Mathf.Clamp01(_danceBlendElapsed / DanceCrossFadeSeconds)
+            : 1f;
+        public string ActiveRoutineId => activeRoutineId;
+        public string ActiveDisplayName => _activeKind == DanceRoutineKind.BuiltIn
+            ? GetBuiltInDisplayName(activeRoutineId)
+            : (!string.IsNullOrEmpty(_activeExternalDisplayName) ? _activeExternalDisplayName : Path.GetFileNameWithoutExtension(activeRoutineId));
+        public DanceRoutineKind ActiveKind => _activeKind;
+        public DanceStageMode ActiveStageMode => stageMode;
+        public float DanceTimeSeconds => _danceTimeSec;
+        public bool IsUsingPairedAudio => _usingPairedAudio;
+        public bool IsLoadingExternal => _isLoadingExternal;
+        public bool HasExternalCameraTrack => _activeCameraVmdData != null && _activeCameraVmdData.HasCameraTrack;
+        public float SeatedGrooveWeight => _seatedGrooveWeight;
+        public IReadOnlyList<ExternalDanceEntry> DiscoveredExternalDances => _discoveredDances;
+
+        public float ActiveTempoScale
+        {
+            get
+            {
+                if (_activeKind != DanceRoutineKind.BuiltIn) return 1.0f;
+                if (_audioSource != null && _audioSource.IsMusicPlaying)
+                {
+                    return Mathf.Clamp(_audioSource.DanceTempoScale, 0.75f, 1.35f);
+                }
+                return 1.0f;
+            }
+        }
+
+        // Dance mode always drives facial state (either from external morph/VRMA tracks or the procedural smile/blink/lip overlay).
+        public bool ControlsFacialExpressions => isDanceActive;
+
+        private void Awake()
+        {
+            ResolveReferences();
+        }
+
+        private void OnDestroy()
+        {
+            _isDestroyed = true;
+            CancelPendingExternalLoad();
+            DisposeActiveVrma();
+        }
+
+        public void ConfigureReferences(
+            MonoBehaviour unityBridge,
+            MiyukiBackdropController backdrop,
+            MiyukiCameraDirector cameraDir,
+            MonoBehaviour wardrobe,
+            MonoBehaviour activity)
+        {
+            bridge = unityBridge;
+            backdropController = backdrop;
+            cameraDirector = cameraDir;
+            wardrobeController = wardrobe;
+            activityController = activity;
+            _poseHost = unityBridge as IMiyukiAvatarPoseHost;
+            _wardrobeHost = wardrobe as IMiyukiDanceWardrobeHost;
+            _activityHost = activity as IMiyukiDanceActivityHost;
+        }
+
+        public void BindAudioSource(IMiyukiDanceAudioSource audioSource)
+        {
+            _audioSource = audioSource;
+        }
+
+        public void SetDancesFolderOverride(string folderPath)
+        {
+            _dancesFolderOverride = folderPath;
+            RefreshExternalDances();
+        }
+
+        public string GetDancesFolderPath()
+        {
+            if (!string.IsNullOrWhiteSpace(_dancesFolderOverride))
+            {
+                return _dancesFolderOverride;
+            }
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                localAppData = Application.persistentDataPath;
+            }
+            return Path.Combine(localAppData, "JoyfulPascal", "MiyukiDesktop", "dances");
+        }
+
+        public IReadOnlyList<ExternalDanceEntry> RefreshExternalDances()
+        {
+            _discoveredDances.Clear();
+            string dir = GetDancesFolderPath();
+            try
+            {
+                if (!Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                string[] files = Directory.GetFiles(dir);
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+                var audioByStem = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var camByStem = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string f = files[i];
+                    string ext = Path.GetExtension(f);
+                    string stem = Path.GetFileNameWithoutExtension(f);
+                    if (string.Equals(ext, ".ogg", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".wav", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".mp3", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!audioByStem.ContainsKey(stem)) audioByStem[stem] = f;
+                    }
+                    else if (string.Equals(ext, ".vmd", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (stem.EndsWith("_cam", StringComparison.OrdinalIgnoreCase))
+                        {
+                            camByStem[stem.Substring(0, stem.Length - 4)] = f;
+                        }
+                        else if (stem.EndsWith("_camera", StringComparison.OrdinalIgnoreCase))
+                        {
+                            camByStem[stem.Substring(0, stem.Length - 7)] = f;
+                        }
+                    }
+                }
+
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string f = files[i];
+                    string ext = Path.GetExtension(f);
+                    string stem = Path.GetFileNameWithoutExtension(f);
+                    bool isVrma = string.Equals(ext, ".vrma", StringComparison.OrdinalIgnoreCase);
+                    bool isVmd = string.Equals(ext, ".vmd", StringComparison.OrdinalIgnoreCase) &&
+                                 !stem.EndsWith("_cam", StringComparison.OrdinalIgnoreCase) &&
+                                 !stem.EndsWith("_camera", StringComparison.OrdinalIgnoreCase);
+                    if (!isVrma && !isVmd) continue;
+
+                    audioByStem.TryGetValue(stem, out string pairedAudio);
+                    camByStem.TryGetValue(stem, out string pairedCam);
+
+                    _discoveredDances.Add(new ExternalDanceEntry
+                    {
+                        Id = f,
+                        DisplayName = BeautifyTitle(stem),
+                        MotionPath = f,
+                        Kind = isVrma ? DanceRoutineKind.ExternalVrma : DanceRoutineKind.ExternalVmd,
+                        PairedAudioPath = pairedAudio,
+                        PairedCameraVmdPath = pairedCam
+                    });
+                }
+            }
+            catch
+            {
+                // Keep empty list safely on restricted filesystems
+            }
+
+            OnExternalDancesRefreshed?.Invoke(_discoveredDances);
+            return _discoveredDances;
+        }
+
+        public void EnterDanceMode(string routineId = null, DanceStageMode? stageOverride = null, bool autoPlayMusic = true)
+        {
+            ResolveReferences();
+            bool wasActive = isDanceActive;
+            var poseHost = PoseHost;
+            if (poseHost != null && !poseHost.IsSeatedMode && !wasActive)
+            {
+                poseHost.EvaluateClipPoseImmediate("Idle", 0f);
+            }
+            poseHost?.ResetOverlayFootPlantState();
+            BeginLiveDanceCrossFade();
+
+            if (stageOverride.HasValue)
+            {
+                stageMode = stageOverride.Value;
+            }
+
+            if (!string.IsNullOrWhiteSpace(routineId))
+            {
+                SelectBuiltInOrDiscoveredRoutine(routineId, autoPlayMusic);
+            }
+            else if (string.IsNullOrWhiteSpace(activeRoutineId))
+            {
+                SelectBuiltInRoutine(CrystalIdolStepId, autoPlayMusic);
+            }
+            else if (_activeKind == DanceRoutineKind.BuiltIn && autoPlayMusic)
+            {
+                StartBuiltInDanceTrackIfNeeded();
+            }
+
+            ApplyDanceModeEntered(wasActive);
+        }
+
+        public async Task<bool> EnterDanceModeAsync(string routineId = null, DanceStageMode? stageOverride = null, bool autoPlayMusic = true)
+        {
+            ResolveReferences();
+            if (!string.IsNullOrWhiteSpace(routineId) &&
+                File.Exists(routineId) &&
+                string.Equals(Path.GetExtension(routineId), ".vrma", StringComparison.OrdinalIgnoreCase))
+            {
+                if (stageOverride.HasValue)
+                {
+                    stageMode = stageOverride.Value;
+                }
+
+                bool loaded = await LoadExternalDanceFileAsync(routineId, enterDanceIfInactive: true);
+                if (!loaded || _isDestroyed || this == null) return false;
+                if (!autoPlayMusic && _audioSource != null)
+                {
+                    _usingPairedAudio = false;
+                }
+                return true;
+            }
+
+            EnterDanceMode(routineId, stageOverride, autoPlayMusic);
+            return isDanceActive;
+        }
+
+        private void ApplyDanceModeEntered(bool wasActive)
+        {
+            if (cameraDirector != null)
+            {
+                cameraDirector.SetDanceMode(true, immediate: !Application.isPlaying);
+            }
+            isDanceActive = true;
+            _danceTimeSec = 0f;
+            _winkEnvelope = 0f;
+            _lastWinkBeat = -1;
+
+            ActivityHost?.SetDanceModeActive(true);
+            var poseHost = PoseHost;
+            if (poseHost != null)
+            {
+                poseHost.SetSeatedMode(false);
+                poseHost.SetAsmrEyeGaze(0f, 0f);
+                poseHost.SetSeatedDrapeWeights(0f, 0f);
+            }
+            if (backdropController != null)
+            {
+                backdropController.SetDanceStage(true, stageMode);
+            }
+            WardrobeHost?.NotifyDanceModeChanged(true, stageMode == DanceStageMode.CrystalHoloStage);
+
+            if (!wasActive)
+            {
+                OnDanceModeChanged?.Invoke(true);
+            }
+        }
+
+        public void ExitDanceMode()
+        {
+            if (!isDanceActive) return;
+            ResolveReferences();
+            CancelPendingExternalLoad();
+            isDanceActive = false;
+            _usingPairedAudio = false;
+            CancelDanceCrossFade();
+
+            var poseHost = PoseHost;
+            if (poseHost != null)
+            {
+                poseHost.ResetOverlayFootPlantState();
+                poseHost.ClearDanceFacialOverrides();
+                poseHost.SyncSeatedStateToActivePresetPublic();
+                if (!poseHost.IsSeatedMode)
+                {
+                    poseHost.EvaluateClipPoseImmediate("Idle", 0f);
+                }
+            }
+            WardrobeHost?.NotifyDanceModeChanged(false, false);
+            if (backdropController != null)
+            {
+                backdropController.SetDanceStage(false, stageMode);
+            }
+            if (cameraDirector != null)
+            {
+                cameraDirector.SetDanceMode(false, immediate: !Application.isPlaying);
+            }
+            ActivityHost?.SetDanceModeActive(false);
+
+            OnDanceModeChanged?.Invoke(false);
+        }
+
+        public void ToggleDanceMode()
+        {
+            if (isDanceActive) ExitDanceMode();
+            else EnterDanceMode(activeRoutineId, stageMode, autoPlayMusic: true);
+        }
+
+        public void SetStageMode(DanceStageMode mode)
+        {
+            stageMode = mode;
+            if (isDanceActive)
+            {
+                backdropController?.SetDanceStage(true, stageMode);
+                WardrobeHost?.NotifyDanceModeChanged(true, stageMode == DanceStageMode.CrystalHoloStage);
+            }
+        }
+
+        public void ToggleStageMode()
+        {
+            SetStageMode(stageMode == DanceStageMode.CozyRoomOpenFloor
+                ? DanceStageMode.CrystalHoloStage
+                : DanceStageMode.CozyRoomOpenFloor);
+        }
+
+        public void SelectBuiltInRoutine(string routineId, bool autoPlayMusic = true)
+        {
+            CancelPendingExternalLoad();
+            string normalized = NormalizeBuiltInId(routineId);
+            if (isDanceActive && (!string.Equals(activeRoutineId, normalized, StringComparison.OrdinalIgnoreCase) || _activeKind != DanceRoutineKind.BuiltIn))
+            {
+                BeginLiveDanceCrossFade();
+            }
+            DisposeActiveVrma();
+            _activeVmdData = null;
+            _activeCameraVmdData = null;
+            _activeKind = DanceRoutineKind.BuiltIn;
+            _activeExternalDisplayName = string.Empty;
+            activeRoutineId = normalized;
+            _danceTimeSec = 0f;
+            _usingPairedAudio = false;
+
+            if (autoPlayMusic)
+            {
+                StartBuiltInDanceTrackIfNeeded();
+            }
+
+            OnRoutineChanged?.Invoke(activeRoutineId);
+        }
+
+        public bool LoadExternalVmdFromBytes(string displayName, byte[] motionBytes, byte[] cameraBytes = null, string pairedAudioPath = null, bool autoPlay = true)
+        {
+            if (motionBytes == null || motionBytes.Length == 0) return false;
+            VmdMotionData data;
+            try
+            {
+                data = VmdMotionParser.Parse(motionBytes);
+            }
+            catch
+            {
+                return false;
+            }
+            if (data == null || (data.BoneTracks.Count == 0 && data.MorphTracks.Count == 0))
+            {
+                return false;
+            }
+
+            CancelPendingExternalLoad();
+            if (isDanceActive)
+            {
+                BeginLiveDanceCrossFade();
+            }
+            DisposeActiveVrma();
+            _activeVmdData = data;
+            if (cameraBytes != null && cameraBytes.Length > 0)
+            {
+                try
+                {
+                    _activeCameraVmdData = VmdMotionParser.Parse(cameraBytes);
+                }
+                catch
+                {
+                    _activeCameraVmdData = data.HasCameraTrack ? data : null;
+                }
+            }
+            else
+            {
+                _activeCameraVmdData = data.HasCameraTrack ? data : null;
+            }
+
+            _activeKind = DanceRoutineKind.ExternalVmd;
+            _activeExternalDisplayName = string.IsNullOrWhiteSpace(displayName) ? "Custom MMD Dance" : displayName.Trim();
+            activeRoutineId = _activeExternalDisplayName;
+            _danceTimeSec = 0f;
+
+            StartPairedAudioIfAvailable(pairedAudioPath, autoPlay);
+            OnRoutineChanged?.Invoke(activeRoutineId);
+            return true;
+        }
+
+        public bool LoadExternalVmdFile(string filePath, bool autoPlay = true)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+            byte[] bytes = File.ReadAllBytes(filePath);
+            DiscoverCompanionFiles(filePath, out string pairedAudio, out string pairedCam);
+            byte[] camBytes = !string.IsNullOrEmpty(pairedCam) && File.Exists(pairedCam) ? File.ReadAllBytes(pairedCam) : null;
+            return LoadExternalVmdFromBytes(BeautifyTitle(Path.GetFileNameWithoutExtension(filePath)), bytes, camBytes, pairedAudio, autoPlay);
+        }
+
+        public async Task<bool> LoadExternalDanceFileAsync(
+            string filePath,
+            bool enterDanceIfInactive = true,
+            CancellationToken externalToken = default)
+        {
+            if (_isDestroyed || this == null) return false;
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+            string ext = Path.GetExtension(filePath);
+            DiscoverCompanionFiles(filePath, out string pairedAudio, out string pairedCam);
+
+            if (string.Equals(ext, ".vmd", StringComparison.OrdinalIgnoreCase))
+            {
+                bool ok = LoadExternalVmdFile(filePath, autoPlay: true);
+                if (ok && enterDanceIfInactive && !isDanceActive)
+                {
+                    EnterDanceMode(null, stageMode, autoPlayMusic: false);
+                }
+                return ok;
+            }
+
+            if (string.Equals(ext, ".vrma", StringComparison.OrdinalIgnoreCase))
+            {
+                CancelPendingExternalLoad();
+                int requestGen = _externalLoadGeneration;
+                _externalLoadCts = externalToken.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(externalToken)
+                    : new CancellationTokenSource();
+                CancellationToken ct = _externalLoadCts.Token;
+
+                _isLoadingExternal = true;
+                VrmaMotionClip clip = null;
+                try
+                {
+                    clip = await VrmaMotionLoader.LoadAsync(filePath, ct);
+                    if (clip == null) return false;
+                    if (_isDestroyed || this == null || ct.IsCancellationRequested || requestGen != _externalLoadGeneration)
+                    {
+                        clip.Dispose();
+                        clip = null;
+                        return false;
+                    }
+
+                    VmdMotionData camData = null;
+                    if (!string.IsNullOrEmpty(pairedCam) && File.Exists(pairedCam))
+                    {
+                        try
+                        {
+                            camData = VmdMotionParser.ParseFile(pairedCam);
+                        }
+                        catch (Exception camEx)
+                        {
+                            Debug.LogWarning($"[MiyukiDanceController] Ignoring malformed paired camera VMD '{pairedCam}': {camEx.Message}");
+                        }
+                    }
+
+                    if (isDanceActive)
+                    {
+                        BeginLiveDanceCrossFade();
+                    }
+                    DisposeActiveVrma();
+                    _activeVmdData = null;
+                    _activeCameraVmdData = camData;
+                    _activeVrmaClip = clip;
+                    clip = null;
+                    _activeKind = DanceRoutineKind.ExternalVrma;
+                    _activeExternalDisplayName = BeautifyTitle(Path.GetFileNameWithoutExtension(filePath));
+                    activeRoutineId = filePath;
+                    _danceTimeSec = 0f;
+
+                    StartPairedAudioIfAvailable(pairedAudio, autoPlay: true);
+                    OnRoutineChanged?.Invoke(activeRoutineId);
+
+                    if (enterDanceIfInactive && !isDanceActive)
+                    {
+                        EnterDanceMode(null, stageMode, autoPlayMusic: false);
+                    }
+                    return true;
+                }
+                catch (OperationCanceledException)
+                {
+                    clip?.Dispose();
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    clip?.Dispose();
+                    Debug.LogWarning($"[MiyukiDanceController] Failed loading VRMA '{filePath}': {ex.Message}");
+                    return false;
+                }
+                finally
+                {
+                    if (requestGen == _externalLoadGeneration)
+                    {
+                        _isLoadingExternal = false;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private void CancelPendingExternalLoad()
+        {
+            _externalLoadGeneration++;
+            if (_externalLoadCts != null)
+            {
+                try { _externalLoadCts.Cancel(); } catch { }
+                _externalLoadCts.Dispose();
+                _externalLoadCts = null;
+            }
+            _isLoadingExternal = false;
+        }
+
+        public void SetForceOverlayRootClampForTesting(bool forceClamp)
+        {
+            _forceOverlayRootClamp = forceClamp;
+        }
+
+        public void StepDancePose(float dt)
+        {
+            var poseHost = PoseHost;
+            if (!isDanceActive || poseHost == null) return;
+
+            float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            float beatPulse = SampleAudioBeat(safeDt, out float vocalEnergy, out int beatCount, out IReadOnlyList<float> eqBands);
+
+            if (_usingPairedAudio && _audioSource != null && _audioSource.IsMusicPlaying)
+            {
+                _danceTimeSec = _audioSource.MusicPlaybackTimeSeconds;
+            }
+            else
+            {
+                _danceTimeSec += safeDt * ActiveTempoScale;
+            }
+
+            bool willBlend = _isDanceCrossFading && _danceBlendFromRots.Count > 0;
+            EvaluateCurrentMotionPose(safeDt, applyPostAdjustments: !willBlend);
+            if (willBlend)
+            {
+                ApplyLiveDanceCrossFade(safeDt);
+            }
+            StepDanceFacialAndLipMotion(safeDt, beatPulse, beatCount, vocalEnergy);
+            backdropController?.SetDanceAudioVisuals(beatPulse, eqBands);
+            cameraDirector?.StepDanceCamera(safeDt, _danceTimeSec, beatPulse, poseHost.GetHipsWorldPosition(), _activeCameraVmdData);
+        }
+
+        public void ApplySeatedMusicGrooveOverlay(float dt)
+        {
+            var poseHost = PoseHost;
+            if (isDanceActive || poseHost == null) return;
+
+            bool allowGroove = poseHost.IsSeatedMode && _audioSource != null && _audioSource.IsMusicPlaying;
+            if (allowGroove && ActivityHost != null && ActivityHost.BlocksSeatedMusicGroove)
+            {
+                allowGroove = false;
+            }
+
+            float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            float goal = allowGroove ? 1f : 0f;
+            float speed = allowGroove ? 3.5f : 5.5f;
+            _seatedGrooveWeight = Mathf.MoveTowards(_seatedGrooveWeight, goal, safeDt * speed);
+            if (_seatedGrooveWeight <= 0.002f) return;
+
+            _seatedGrooveClockSec += safeDt;
+            float bpm = _audioSource != null ? Mathf.Clamp(_audioSource.EstimatedBpm, 60f, 180f) : 90f;
+            float beatHz = bpm / 60f;
+            float pulse = _audioSource != null ? _audioSource.BeatPulse01 : 0f;
+            float t = _seatedGrooveClockSec;
+
+            float headNodDeg = (Mathf.Sin(t * beatHz * Mathf.PI * 2f) * 1.15f + pulse * 0.35f) * _seatedGrooveWeight;
+            float headTiltDeg = Mathf.Sin(t * beatHz * Mathf.PI) * 1.10f * _seatedGrooveWeight;
+            float chestSwayYaw = Mathf.Sin(t * beatHz * Mathf.PI) * 0.85f * _seatedGrooveWeight;
+            float chestSwayRoll = Mathf.Sin(t * beatHz * Mathf.PI) * 0.65f * _seatedGrooveWeight;
+            float shoulderBob = Mathf.Sin(t * beatHz * Mathf.PI * 2f) * 0.75f * _seatedGrooveWeight;
+
+            // Clamped strictly within +/-1.5 deg for gentle seated desk music groove
+            headNodDeg = Mathf.Clamp(headNodDeg, -1.5f, 1.5f);
+            headTiltDeg = Mathf.Clamp(headTiltDeg, -1.5f, 1.5f);
+            shoulderBob = Mathf.Clamp(shoulderBob, -1.2f, 1.2f);
+
+            poseHost.ApplyCharacterSpaceAdditiveDelta(HumanBodyBones.UpperChest, shoulderBob * 0.35f, chestSwayYaw, chestSwayRoll);
+            poseHost.ApplyCharacterSpaceAdditiveDelta(HumanBodyBones.LeftShoulder, shoulderBob, 0f, -shoulderBob * 0.4f);
+            poseHost.ApplyCharacterSpaceAdditiveDelta(HumanBodyBones.RightShoulder, shoulderBob, 0f, shoulderBob * 0.4f);
+            poseHost.ApplyCharacterSpaceAdditiveDelta(HumanBodyBones.Head, headNodDeg, 0f, headTiltDeg);
+        }
+
+        public void PreviewDanceAtTime(
+            string routineId,
+            float timeSeconds,
+            DanceStageMode stage = DanceStageMode.CozyRoomOpenFloor,
+            bool dynamicMvCam = false,
+            int mvShotIndex = 0)
+        {
+            ResolveReferences();
+            CancelDanceCrossFade();
+            stageMode = stage;
+            if (!string.IsNullOrWhiteSpace(routineId) &&
+                _activeKind == DanceRoutineKind.BuiltIn)
+            {
+                activeRoutineId = NormalizeBuiltInId(routineId);
+            }
+            if (cameraDirector != null)
+            {
+                cameraDirector.SetDynamicMvCamera(dynamicMvCam);
+                cameraDirector.SetDanceMode(true, immediate: true);
+            }
+            isDanceActive = true;
+            _danceTimeSec = Mathf.Max(0f, timeSeconds);
+            // Reset transient auto-blink/wink timers so deterministic previews always show crisp open eyes
+            _autoBlinkElapsed = -1f;
+            _nextAutoBlinkTime = _danceTimeSec + 3.1f;
+            _winkEnvelope = 0f;
+            _lastWinkBeat = -1;
+
+            ActivityHost?.SetDanceModeActive(true);
+            var poseHost = PoseHost;
+            if (poseHost != null)
+            {
+                poseHost.SetSeatedMode(false);
+                poseHost.SetAsmrEyeGaze(0f, 0f);
+                poseHost.SetSeatedDrapeWeights(0f, 0f);
+                poseHost.ResetOverlayFootPlantState();
+                poseHost.RestoreRestPosesPublic();
+                EvaluateCurrentMotionPose(0f);
+                StepDanceFacialAndLipMotion(0.016f, 0.55f, 1, 0.28f);
+                poseHost.SettleSpringBonesForPreviewPublic();
+            }
+
+            backdropController?.SetDanceStage(true, stageMode);
+            backdropController?.SetDanceAudioVisuals(0.75f, null);
+            WardrobeHost?.NotifyDanceModeChanged(true, stageMode == DanceStageMode.CrystalHoloStage);
+
+            if (cameraDirector != null && dynamicMvCam)
+            {
+                cameraDirector.PreviewMvShot(mvShotIndex, 0.5f, poseHost != null ? poseHost.GetHipsWorldPosition() : Vector3.zero);
+            }
+        }
+
+        private void BeginLiveDanceCrossFade()
+        {
+            var poseHost = PoseHost;
+            if (!Application.isPlaying || poseHost == null) return;
+            if (poseHost.CaptureCurrentDancePoseSnapshot(_danceBlendFromRots, out _danceBlendFromHipsPos))
+            {
+                _danceBlendElapsed = 0f;
+                _isDanceCrossFading = true;
+            }
+        }
+
+        private void CancelDanceCrossFade()
+        {
+            _isDanceCrossFading = false;
+            _danceBlendElapsed = DanceCrossFadeSeconds;
+            _danceBlendFromRots.Clear();
+        }
+
+        private void ApplyLiveDanceCrossFade(float safeDt)
+        {
+            var poseHost = PoseHost;
+            if (!_isDanceCrossFading || poseHost == null || _danceBlendFromRots.Count == 0) return;
+            _danceBlendElapsed += safeDt;
+            float u = Mathf.Clamp01(_danceBlendElapsed / DanceCrossFadeSeconds);
+            bool clampOverlay = _forceOverlayRootClamp || poseHost.IsDesktopOverlayMode;
+            poseHost.BlendCurrentDancePoseFromSnapshot(
+                _danceBlendFromRots,
+                _danceBlendFromHipsPos,
+                u,
+                clampOverlay,
+                OverlayMaxRootDisplacementMeters);
+            if (clampOverlay && safeDt > 0f)
+            {
+                poseHost.ApplyOverlayFootPlanting(safeDt);
+            }
+            poseHost.EnsureDanceFeetAboveFloor(0.002f);
+            if (u >= 1f)
+            {
+                _isDanceCrossFading = false;
+            }
+        }
+
+        private void EvaluateCurrentMotionPose(float stepDt = 0f, bool applyPostAdjustments = true)
+        {
+            var poseHost = PoseHost;
+            if (poseHost == null) return;
+            bool clampOverlay = _forceOverlayRootClamp || poseHost.IsDesktopOverlayMode;
+            _vrmaLookAt = null;
+
+            if (_activeKind == DanceRoutineKind.ExternalVmd && _activeVmdData != null)
+            {
+                VmdMotionParser.EvaluateAtTime(_activeVmdData, _danceTimeSec, poseHost.RestHipsHeightMeters, ref _vmdPoseScratch);
+                Vector3 hipsOffset = _vmdPoseScratch.HipsOffsetUnity;
+                if (clampOverlay)
+                {
+                    hipsOffset.x = Mathf.Clamp(hipsOffset.x, -OverlayMaxRootDisplacementMeters, OverlayMaxRootDisplacementMeters);
+                    hipsOffset.z = Mathf.Clamp(hipsOffset.z, -OverlayMaxRootDisplacementMeters, OverlayMaxRootDisplacementMeters);
+                }
+                poseHost.ApplyDanceHipsOffset(hipsOffset);
+                foreach (var kvp in _vmdPoseScratch.BoneLocalRotationsCharSpace)
+                {
+                    poseHost.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value);
+                }
+                if (applyPostAdjustments)
+                {
+                    if (clampOverlay && stepDt > 0f)
+                    {
+                        poseHost.ApplyOverlayFootPlanting(stepDt);
+                    }
+                    poseHost.EnsureDanceFeetAboveFloor(0.002f);
+                }
+                return;
+            }
+
+            if (_activeKind == DanceRoutineKind.ExternalVrma && _activeVrmaClip != null)
+            {
+                _activeVrmaClip.EvaluateAtTime(_danceTimeSec, poseHost.RestHipsHeightMeters, out Vector3 hipsOffset, _vrmaRotScratch, _vrmaExprScratch, out _vrmaLookAt);
+                if (clampOverlay)
+                {
+                    hipsOffset.x = Mathf.Clamp(hipsOffset.x, -OverlayMaxRootDisplacementMeters, OverlayMaxRootDisplacementMeters);
+                    hipsOffset.z = Mathf.Clamp(hipsOffset.z, -OverlayMaxRootDisplacementMeters, OverlayMaxRootDisplacementMeters);
+                }
+                poseHost.ResetHumanoidNonFingerBonesToVrmaTPose();
+                poseHost.ApplyVrmaHipsOffset(hipsOffset);
+                foreach (var kvp in _vrmaRotScratch)
+                {
+                    poseHost.ApplyVrmaBoneNormalizedRotation(kvp.Key, kvp.Value);
+                }
+                if (applyPostAdjustments)
+                {
+                    if (clampOverlay && stepDt > 0f)
+                    {
+                        poseHost.ApplyOverlayFootPlanting(stepDt);
+                    }
+                    poseHost.EnsureDanceFeetAboveFloor(0.002f);
+                }
+                return;
+            }
+
+            poseHost.EvaluateBuiltInDanceClipAtTime(
+                activeRoutineId,
+                _danceTimeSec,
+                clampOverlay,
+                OverlayMaxRootDisplacementMeters);
+            if (applyPostAdjustments)
+            {
+                if (clampOverlay && stepDt > 0f)
+                {
+                    poseHost.ApplyOverlayFootPlanting(stepDt);
+                }
+                poseHost.EnsureDanceFeetAboveFloor(0.002f);
+            }
+        }
+
+        private void StepDanceFacialAndLipMotion(float dt, float beatPulse, int beatCount, float vocalEnergy)
+        {
+            var poseHost = PoseHost;
+            if (poseHost == null) return;
+
+            bool clipHasEmotion = false;
+            bool clipHasBlink = false;
+            bool clipHasViseme = false;
+            LookAtInput? clipLookAt = null;
+
+            if (_activeKind == DanceRoutineKind.ExternalVmd && _activeVmdData != null && _activeVmdData.HasMorphTrack)
+            {
+                _vrmaExprScratch.Clear();
+                foreach (var kvp in _vmdPoseScratch.VrmExpressionWeights)
+                {
+                    _vrmaExprScratch[kvp.Key] = kvp.Value;
+                }
+                clipHasEmotion = true;
+                clipHasBlink = true;
+                clipHasViseme = true;
+            }
+            else if (_activeKind == DanceRoutineKind.ExternalVrma && _activeVrmaClip != null)
+            {
+                clipHasEmotion = _activeVrmaClip.HasEmotionExpressions;
+                clipHasBlink = _activeVrmaClip.HasBlinkExpressions;
+                clipHasViseme = _activeVrmaClip.HasVisemeExpressions;
+                clipLookAt = _vrmaLookAt;
+            }
+            else
+            {
+                _vrmaExprScratch.Clear();
+            }
+
+            if (!clipHasEmotion)
+            {
+                // Beat-synced joyful idol expression when clip lacks emotion presets
+                float smileWeight = Mathf.Clamp(0.18f + beatPulse * 0.14f, 0.14f, 0.34f);
+                _vrmaExprScratch["happy"] = smileWeight;
+                _vrmaExprScratch["softCatSmile"] = 0.42f;
+                _vrmaExprScratch["cheekBlush"] = 0.38f;
+            }
+
+            if (!clipHasBlink)
+            {
+                if (beatCount > 0 && beatCount != _lastWinkBeat && (beatCount % 4) == 0)
+                {
+                    _lastWinkBeat = beatCount;
+                    _winkEnvelope = 1.0f;
+                }
+                else
+                {
+                    _winkEnvelope = Mathf.MoveTowards(_winkEnvelope, 0f, dt * 4.2f);
+                }
+
+                float blinkWeight = 0f;
+                if (_winkEnvelope <= 0.05f)
+                {
+                    if (_autoBlinkElapsed >= 0f)
+                    {
+                        _autoBlinkElapsed += dt;
+                        float dur = 0.14f;
+                        if (_autoBlinkElapsed >= dur)
+                        {
+                            _autoBlinkElapsed = -1f;
+                            _nextAutoBlinkTime = _danceTimeSec + 3.1f;
+                        }
+                        else
+                        {
+                            blinkWeight = Mathf.Sin((_autoBlinkElapsed / dur) * Mathf.PI);
+                        }
+                    }
+                    else if (_danceTimeSec >= _nextAutoBlinkTime)
+                    {
+                        _autoBlinkElapsed = 0f;
+                    }
+                }
+
+                if (_winkEnvelope > 0.01f)
+                {
+                    _vrmaExprScratch["blinkLeft"] = Mathf.Clamp01(_winkEnvelope * 0.92f);
+                }
+                else if (blinkWeight > 0.01f)
+                {
+                    _vrmaExprScratch["blink"] = blinkWeight;
+                }
+            }
+
+            // TTS speech visemes always override music lip-band (and clip visemes) during live dance speech
+            if (poseHost.SampleActiveSpeechVisemesForDance(dt, _speechVisemeScratch))
+            {
+                _vrmaExprScratch["aa"] = _speechVisemeScratch.TryGetValue("aa", out float sAa) ? sAa : 0f;
+                _vrmaExprScratch["ih"] = _speechVisemeScratch.TryGetValue("ih", out float sIh) ? sIh : 0f;
+                _vrmaExprScratch["ou"] = _speechVisemeScratch.TryGetValue("ou", out float sOu) ? sOu : 0f;
+                _vrmaExprScratch["ee"] = _speechVisemeScratch.TryGetValue("ee", out float sEe) ? sEe : 0f;
+                _vrmaExprScratch["oh"] = _speechVisemeScratch.TryGetValue("oh", out float sOh) ? sOh : 0f;
+            }
+            else if (!clipHasViseme)
+            {
+                _currentVocalMouth = Mathf.Lerp(_currentVocalMouth, vocalEnergy, 1f - Mathf.Exp(-dt * 18f));
+                float aa = Mathf.Clamp01(_currentVocalMouth * 0.85f);
+                float oh = Mathf.Clamp01(_currentVocalMouth * 0.32f * (0.5f + 0.5f * Mathf.Sin(_danceTimeSec * 7.5f)));
+                if (aa > 0.01f) _vrmaExprScratch["aa"] = aa;
+                if (oh > 0.01f) _vrmaExprScratch["oh"] = oh;
+            }
+
+            poseHost.ApplyDanceFacialWeights(_vrmaExprScratch);
+            poseHost.ApplyDanceVrmaLookAt(clipLookAt);
+        }
+
+        private float SampleAudioBeat(float dt, out float vocalEnergy, out int beatCount, out IReadOnlyList<float> eqBands)
+        {
+            if (_audioSource != null && _audioSource.IsMusicPlaying)
+            {
+                vocalEnergy = _audioSource.VocalBandEnergy01;
+                beatCount = _audioSource.BeatCount;
+                eqBands = _audioSource.EqBands01;
+                return _audioSource.BeatPulse01;
+            }
+
+            _fallbackBeatClockSec += dt;
+            float phase = Mathf.Repeat(_fallbackBeatClockSec * 2.0f, 1.0f); // 120 BPM
+            float beatPulse = Mathf.Exp(-phase * 5.2f);
+            vocalEnergy = 0f;
+            beatCount = Mathf.FloorToInt(_fallbackBeatClockSec * 2.0f);
+            eqBands = null;
+            return beatPulse;
+        }
+
+        private void SelectBuiltInOrDiscoveredRoutine(string routineIdOrPath, bool autoPlayMusic)
+        {
+            if (File.Exists(routineIdOrPath))
+            {
+                string ext = Path.GetExtension(routineIdOrPath);
+                if (string.Equals(ext, ".vmd", StringComparison.OrdinalIgnoreCase))
+                {
+                    LoadExternalVmdFile(routineIdOrPath, autoPlayMusic);
+                    return;
+                }
+                if (string.Equals(ext, ".vrma", StringComparison.OrdinalIgnoreCase))
+                {
+                    PendingExternalLoadTask = LoadExternalDanceFileAsync(routineIdOrPath, enterDanceIfInactive: false);
+                    return;
+                }
+            }
+            SelectBuiltInRoutine(routineIdOrPath, autoPlayMusic);
+        }
+
+        private void StartBuiltInDanceTrackIfNeeded()
+        {
+            if (_audioSource == null) return;
+            _audioSource.EnsureDanceIdolTrackInPlaylist();
+            _audioSource.SelectDanceIdolTrack(autoPlay: true, startSeconds: 0f);
+        }
+
+        private void StartPairedAudioIfAvailable(string audioPath, bool autoPlay)
+        {
+            _usingPairedAudio = false;
+            if (_audioSource == null) return;
+
+            if (!string.IsNullOrEmpty(audioPath) && File.Exists(audioPath))
+            {
+                _usingPairedAudio = _audioSource.PlayExternalDanceAudio(audioPath, loop: true);
+                if (_usingPairedAudio)
+                {
+                    _audioSource.SeekMusicSeconds(0f);
+                }
+            }
+            else if (autoPlay)
+            {
+                StartBuiltInDanceTrackIfNeeded();
+            }
+        }
+
+        private static void DiscoverCompanionFiles(string motionPath, out string pairedAudioPath, out string pairedCamVmdPath)
+        {
+            pairedAudioPath = null;
+            pairedCamVmdPath = null;
+            try
+            {
+                string dir = Path.GetDirectoryName(motionPath);
+                string stem = Path.GetFileNameWithoutExtension(motionPath);
+                if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(stem)) return;
+
+                string[] exts = { ".ogg", ".wav", ".mp3" };
+                for (int i = 0; i < exts.Length; i++)
+                {
+                    string candidate = Path.Combine(dir, stem + exts[i]);
+                    if (File.Exists(candidate))
+                    {
+                        pairedAudioPath = candidate;
+                        break;
+                    }
+                }
+
+                string[] camSuffixes = { "_cam.vmd", "_camera.vmd" };
+                for (int i = 0; i < camSuffixes.Length; i++)
+                {
+                    string candidate = Path.Combine(dir, stem + camSuffixes[i]);
+                    if (File.Exists(candidate))
+                    {
+                        pairedCamVmdPath = candidate;
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+                pairedAudioPath = null;
+                pairedCamVmdPath = null;
+            }
+        }
+
+        public static string NormalizeBuiltInId(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return CrystalIdolStepId;
+            string n = raw.Trim().ToLowerInvariant().Replace(" ", "_").Replace("-", "_");
+            if (n.Contains("cozy") || n.Contains("pop")) return CozyPopGrooveId;
+            if (n.Contains("mellow") || n.Contains("sway")) return MellowSwayId;
+            return CrystalIdolStepId;
+        }
+
+        public static string GetBuiltInDisplayName(string routineId)
+        {
+            return NormalizeBuiltInId(routineId) switch
+            {
+                CozyPopGrooveId => "Cozy Pop Groove",
+                MellowSwayId => "Mellow Sway",
+                _ => "Crystal Idol Step"
+            };
+        }
+
+        private static string BeautifyTitle(string stem)
+        {
+            if (string.IsNullOrWhiteSpace(stem)) return "Custom Dance";
+            return stem.Replace('_', ' ').Replace('-', ' ').Trim();
+        }
+
+        private void DisposeActiveVrma()
+        {
+            if (_activeVrmaClip != null)
+            {
+                _activeVrmaClip.Dispose();
+                _activeVrmaClip = null;
+            }
+        }
+
+        private void ResolveReferences()
+        {
+            if (bridge == null)
+            {
+                bridge = (GetComponent<IMiyukiAvatarPoseHost>() as MonoBehaviour)
+                    ?? FindFirstByInterface<IMiyukiAvatarPoseHost>();
+            }
+            if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
+            if (cameraDirector == null) cameraDirector = FindAnyObjectByType<MiyukiCameraDirector>();
+            if (wardrobeController == null)
+            {
+                wardrobeController = (GetComponent<IMiyukiDanceWardrobeHost>() as MonoBehaviour)
+                    ?? FindFirstByInterface<IMiyukiDanceWardrobeHost>();
+            }
+            if (activityController == null)
+            {
+                activityController = (GetComponent<IMiyukiDanceActivityHost>() as MonoBehaviour)
+                    ?? FindFirstByInterface<IMiyukiDanceActivityHost>();
+            }
+            _poseHost = bridge as IMiyukiAvatarPoseHost;
+            _wardrobeHost = wardrobeController as IMiyukiDanceWardrobeHost;
+            _activityHost = activityController as IMiyukiDanceActivityHost;
+        }
+
+        private static MonoBehaviour FindFirstByInterface<T>() where T : class
+        {
+            var behaviours = FindObjectsByType<MonoBehaviour>();
+            for (int i = 0; i < behaviours.Length; i++)
+            {
+                if (behaviours[i] is T)
+                {
+                    return behaviours[i];
+                }
+            }
+            return null;
+        }
+    }
+}

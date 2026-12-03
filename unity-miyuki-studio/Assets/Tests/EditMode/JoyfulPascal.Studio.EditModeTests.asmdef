@@ -1,0 +1,30 @@
+{
+    "name": "JoyfulPascal.Studio.EditModeTests",
+    "rootNamespace": "JoyfulPascal.Companion.Tests.EditMode",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "JoyfulPascal.Studio",
+        "JoyfulPascal.Studio.Editor",
+        "VRM10",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

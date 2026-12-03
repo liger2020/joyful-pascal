@@ -1,0 +1,29 @@
+{
+    "name": "JoyfulPascal.Studio.PlayModeTests",
+    "rootNamespace": "JoyfulPascal.Companion.Tests.PlayMode",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "JoyfulPascal.Studio",
+        "VRM10",
+        "UniGLTF",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.InputSystem",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

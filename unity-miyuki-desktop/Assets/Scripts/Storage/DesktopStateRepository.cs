@@ -1,0 +1,410 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using JoyfulPascal.Desktop.Core;
+using UnityEngine;
+
+namespace JoyfulPascal.Desktop.Storage
+{
+    /// <summary>
+    /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
+    /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
+    /// </summary>
+    public sealed class DesktopStateRepository : ICompanionStorage
+    {
+        public const string CompanionSettingsFileName = "settings.dat";
+        public const string DesktopSettingsFileName = "desktop_settings.dat";
+        public const string ChatHistoryFileName = "chat_history.dat";
+        public const string PinnedMemoriesFileName = "pinned_memories.dat";
+        public const string TasksAndRemindersFileName = "tasks_and_reminders.dat";
+
+        private readonly object _gate = new object();
+        private readonly ICryptoProvider _crypto;
+        private readonly ISystemClock _clock;
+        private readonly CompanionEventBus _eventBus;
+
+        public string StorageDirectory { get; }
+
+        public DesktopStateRepository(
+            string storageRootDir = null,
+            ICryptoProvider cryptoProvider = null,
+            ISystemClock clock = null,
+            CompanionEventBus eventBus = null)
+        {
+            StorageDirectory = string.IsNullOrWhiteSpace(storageRootDir)
+                ? GetDefaultStorageDirectory()
+                : storageRootDir;
+
+            _crypto = cryptoProvider ?? new DpapiCryptoProvider();
+            _clock = clock ?? new SystemClock();
+            _eventBus = eventBus;
+        }
+
+        public static string GetDefaultStorageDirectory()
+        {
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localAppData, "JoyfulPascal", "MiyukiDesktop");
+        }
+
+        public CompanionSettingsDto LoadCompanionSettings()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(CompanionSettingsFileName, out CompanionSettingsDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeCompanionSettings(loaded);
+                }
+
+                return new CompanionSettingsDto();
+            }
+        }
+
+        public void SaveCompanionSettings(CompanionSettingsDto settings)
+        {
+            CompanionSettingsDto safe = CompanionBackupSerializer.SanitizeCompanionSettings(settings);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(CompanionSettingsFileName, safe);
+            }
+
+            _eventBus?.Publish(new SettingsUpdatedEvent(safe.Clone(), LoadDesktopSettings()));
+        }
+
+        public DesktopSettingsDto LoadDesktopSettings()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(DesktopSettingsFileName, out DesktopSettingsDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeDesktopSettings(loaded);
+                }
+
+                return new DesktopSettingsDto();
+            }
+        }
+
+        public void SaveDesktopSettings(DesktopSettingsDto settings)
+        {
+            DesktopSettingsDto safe = CompanionBackupSerializer.SanitizeDesktopSettings(settings);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe);
+            }
+
+            _eventBus?.Publish(new SettingsUpdatedEvent(LoadCompanionSettings(), safe.Clone()));
+        }
+
+        public IReadOnlyList<ChatMessageDto> LoadChatHistory()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(ChatHistoryFileName, out ChatHistoryStoreDto store) && store != null)
+                {
+                    if (store.hasSeeded)
+                    {
+                        return CompanionBackupSerializer.SanitizeChatHistory(store.messages);
+                    }
+                }
+
+                var seeded = new ChatHistoryStoreDto
+                {
+                    hasSeeded = true,
+                    messages = CreateDefaultWelcomeHistory()
+                };
+                WriteEncryptedJsonAtomic(ChatHistoryFileName, seeded);
+                return CompanionBackupSerializer.SanitizeChatHistory(seeded.messages);
+            }
+        }
+
+        public void SaveChatHistory(IEnumerable<ChatMessageDto> messages)
+        {
+            var store = new ChatHistoryStoreDto
+            {
+                hasSeeded = true,
+                messages = CompanionBackupSerializer.SanitizeChatHistory(messages)
+            };
+
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(ChatHistoryFileName, store);
+            }
+        }
+
+        public void AppendChatMessage(ChatMessageDto message)
+        {
+            if (message == null) return;
+
+            List<ChatMessageDto> sanitizedOne = CompanionBackupSerializer.SanitizeChatHistory(new[] { message });
+            if (sanitizedOne.Count == 0) return;
+
+            ChatMessageDto persisted = sanitizedOne[0];
+            lock (_gate)
+            {
+                var current = new List<ChatMessageDto>(LoadChatHistoryInternal());
+                current.Add(persisted);
+                var store = new ChatHistoryStoreDto
+                {
+                    hasSeeded = true,
+                    messages = CompanionBackupSerializer.SanitizeChatHistory(current)
+                };
+                WriteEncryptedJsonAtomic(ChatHistoryFileName, store);
+            }
+
+            _eventBus?.Publish(new ChatMessageAddedEvent(persisted.Clone()));
+        }
+
+        public IReadOnlyList<string> LoadPinnedMemories()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(PinnedMemoriesFileName, out PinnedMemoriesStoreDto store) && store != null)
+                {
+                    if (store.hasSeeded)
+                    {
+                        return CompanionBackupSerializer.SanitizePinnedMemories(store.memories);
+                    }
+                }
+
+                var seeded = new PinnedMemoriesStoreDto
+                {
+                    hasSeeded = true,
+                    memories = CreateDefaultPinnedMemories()
+                };
+                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, seeded);
+                return CompanionBackupSerializer.SanitizePinnedMemories(seeded.memories);
+            }
+        }
+
+        public void SavePinnedMemories(IEnumerable<string> memories)
+        {
+            var store = new PinnedMemoriesStoreDto
+            {
+                hasSeeded = true,
+                memories = CompanionBackupSerializer.SanitizePinnedMemories(memories)
+            };
+
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, store);
+            }
+        }
+
+        public TasksAndRemindersStateDto LoadTasksAndReminders()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(TasksAndRemindersFileName, out TasksAndRemindersStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeTasksAndReminders(loaded);
+                }
+
+                return new TasksAndRemindersStateDto();
+            }
+        }
+
+        public void SaveTasksAndReminders(TasksAndRemindersStateDto state)
+        {
+            TasksAndRemindersStateDto safe = CompanionBackupSerializer.SanitizeTasksAndReminders(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(TasksAndRemindersFileName, safe);
+            }
+
+            _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(safe.Clone()));
+        }
+
+        public CompanionBackupBundleDto ExportBackupBundle()
+        {
+            lock (_gate)
+            {
+                TasksAndRemindersStateDto tasks = LoadTasksAndReminders();
+                return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
+                {
+                    schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
+                    exportedAtMs = _clock.UtcNowMs,
+                    settings = LoadCompanionSettings(),
+                    desktopSettings = LoadDesktopSettings(),
+                    pinnedMemories = new List<string>(LoadPinnedMemories()),
+                    chatHistory = new List<ChatMessageDto>(LoadChatHistory()),
+                    todos = tasks.todos,
+                    reminders = tasks.reminders
+                });
+            }
+        }
+
+        public void ApplyBackupBundle(CompanionBackupBundleDto bundle)
+        {
+            CompanionBackupBundleDto safe = CompanionBackupSerializer.SanitizeBundle(bundle);
+            var tasks = new TasksAndRemindersStateDto
+            {
+                todos = safe.todos,
+                reminders = safe.reminders
+            };
+
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(CompanionSettingsFileName, safe.settings);
+                WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe.desktopSettings);
+                WriteEncryptedJsonAtomic(ChatHistoryFileName, new ChatHistoryStoreDto
+                {
+                    hasSeeded = true,
+                    messages = safe.chatHistory
+                });
+                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, new PinnedMemoriesStoreDto
+                {
+                    hasSeeded = true,
+                    memories = safe.pinnedMemories
+                });
+                WriteEncryptedJsonAtomic(TasksAndRemindersFileName, tasks);
+            }
+
+            _eventBus?.Publish(new SettingsUpdatedEvent(safe.settings.Clone(), safe.desktopSettings.Clone()));
+            _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(tasks.Clone()));
+        }
+
+        private List<ChatMessageDto> LoadChatHistoryInternal()
+        {
+            if (TryReadEncryptedJson(ChatHistoryFileName, out ChatHistoryStoreDto store) && store != null && store.hasSeeded)
+            {
+                return CompanionBackupSerializer.SanitizeChatHistory(store.messages);
+            }
+
+            return CreateDefaultWelcomeHistory();
+        }
+
+        private List<ChatMessageDto> CreateDefaultWelcomeHistory()
+        {
+            return new List<ChatMessageDto>
+            {
+                new ChatMessageDto
+                {
+                    id = Guid.NewGuid().ToString("N"),
+                    role = "ASSISTANT",
+                    text = "Good day! I am Shiba Miyuki—right here on your desktop whenever you would like to chat, study, or start a focus timer.",
+                    emotion = "happy",
+                    gesture = "Wave",
+                    timestampMs = _clock.UtcNowMs,
+                    tokensPerSec = 0f
+                }
+            };
+        }
+
+        private static List<string> CreateDefaultPinnedMemories()
+        {
+            return new List<string>
+            {
+                "Prefer calm, concise 1-3 sentence replies during desktop focus work.",
+                "Encourage healthy short breaks during Pomodoro sessions."
+            };
+        }
+
+        private bool TryReadEncryptedJson<T>(string fileName, out T result) where T : class
+        {
+            result = null;
+            string path = Path.Combine(StorageDirectory, fileName);
+            if (!File.Exists(path)) return false;
+
+            try
+            {
+                byte[] encrypted = File.ReadAllBytes(path);
+                byte[] plainBytes = _crypto.Unprotect(encrypted);
+                string json = Encoding.UTF8.GetString(plainBytes);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    QuarantineCorruptFile(path, "Empty decrypted payload.");
+                    return false;
+                }
+
+                result = JsonUtility.FromJson<T>(json);
+                if (result == null)
+                {
+                    QuarantineCorruptFile(path, "JSON deserialization returned null.");
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                QuarantineCorruptFile(path, ex.Message);
+                result = null;
+                return false;
+            }
+        }
+
+        private void WriteEncryptedJsonAtomic<T>(string fileName, T payload)
+        {
+            Directory.CreateDirectory(StorageDirectory);
+
+            string targetPath = Path.Combine(StorageDirectory, fileName);
+            string tempPath = $"{targetPath}.tmp.{Guid.NewGuid():N}";
+            string json = JsonUtility.ToJson(payload, prettyPrint: false);
+            byte[] plainBytes = Encoding.UTF8.GetBytes(json);
+            byte[] encryptedBytes = _crypto.Protect(plainBytes);
+
+            try
+            {
+                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
+                    fs.Write(encryptedBytes, 0, encryptedBytes.Length);
+                    fs.Flush(flushToDisk: true);
+                }
+
+                if (File.Exists(targetPath))
+                {
+                    const int maxAttempts = 5;
+                    for (int attempt = 1; ; attempt++)
+                    {
+                        try
+                        {
+                            File.Replace(tempPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                            break;
+                        }
+                        catch (IOException) when (attempt < maxAttempts)
+                        {
+                            System.Threading.Thread.Sleep(5 * attempt);
+                        }
+                        catch (UnauthorizedAccessException) when (attempt < maxAttempts)
+                        {
+                            System.Threading.Thread.Sleep(5 * attempt);
+                        }
+                    }
+                }
+                else
+                {
+                    File.Move(tempPath, targetPath);
+                }
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); }
+                    catch { /* Best-effort staging cleanup */ }
+                }
+            }
+        }
+
+        private void QuarantineCorruptFile(string filePath, string reason)
+        {
+            try
+            {
+                if (!File.Exists(filePath)) return;
+
+                string quarantinePath = $"{filePath}.corrupt.{_clock.UtcNowMs}";
+                if (File.Exists(quarantinePath))
+                {
+                    quarantinePath = $"{quarantinePath}.{Guid.NewGuid():N}";
+                }
+
+                File.Move(filePath, quarantinePath);
+                Debug.LogWarning($"[DesktopStateRepository] Quarantined corrupt store '{Path.GetFileName(filePath)}' -> '{Path.GetFileName(quarantinePath)}': {reason}");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[DesktopStateRepository] Failed to quarantine '{filePath}': {ex.Message}");
+            }
+        }
+    }
+}

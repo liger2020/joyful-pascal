@@ -1,0 +1,38 @@
+{
+  "filmstrip": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_blender_qa.png",
+  "width": 1920,
+  "height": 720,
+  "fps": 30.0,
+  "sample_frames": [
+    {
+      "index": 0,
+      "frame": 0,
+      "time_sec": 0.0
+    },
+    {
+      "index": 1,
+      "frame": 18,
+      "time_sec": 0.6
+    },
+    {
+      "index": 2,
+      "frame": 36,
+      "time_sec": 1.2
+    },
+    {
+      "index": 3,
+      "frame": 53,
+      "time_sec": 1.767
+    },
+    {
+      "index": 4,
+      "frame": 71,
+      "time_sec": 2.367
+    },
+    {
+      "index": 5,
+      "frame": 85,
+      "time_sec": 2.833
+    }
+  ]
+}

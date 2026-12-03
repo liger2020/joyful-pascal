@@ -1,0 +1,21 @@
+{
+  "character_name": "Miyuki_Style_Preset",
+  "style_description": "Anime female magic-high-school student inspired by Mahouka Koukou no Rettousei, long flowing dark-blue hime-cut hair with snowflake hairpins, violet-blue anime eyes, wearing a fitted white and mint-green First High School blazer dress with a shoulder capelet and pleated skirt",
+  "body_proportions": {
+    "height_in_heads": 7.5,
+    "bust_size": 1.1,
+    "waist_slimness": 0.75,
+    "hip_width": 1.1,
+    "thigh_fullness": 1.05,
+    "shoulder_width": 0.88,
+    "leg_length_ratio": 0.53
+  },
+  "colors": {
+    "skin_tone": "#FFEADF",
+    "hair_color": "#161B2E",
+    "eye_color": "#4F6DF5",
+    "outfit_primary": "#F8FAFC",
+    "outfit_accent": "#6EE7B7"
+  },
+  "external_mesh_path": null
+}

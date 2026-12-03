@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="14" result="Passed" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.8411913">
+  <test-suite type="TestSuite" id="1027" name="MiyukiDesktopCompanion" fullname="MiyukiDesktopCompanion" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.841191" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="PlayMode" />
+    </properties>
+    <test-suite type="Assembly" id="1046" name="JoyfulPascal.Desktop.PlayModeTests.dll" fullname="C:/Users/super/Documents/antigravity/joyful-pascal/unity-miyuki-desktop/Library/ScriptAssemblies/JoyfulPascal.Desktop.PlayModeTests.dll" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.834743" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="26208" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="PlayMode" />
+        <property name="EditorOnly" value="False" />
+      </properties>
+      <test-suite type="TestSuite" id="1047" name="JoyfulPascal" fullname="JoyfulPascal" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.833677" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1048" name="Desktop" fullname="JoyfulPascal.Desktop" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.833404" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1049" name="Tests" fullname="JoyfulPascal.Desktop.Tests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.833162" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestSuite" id="1050" name="PlayMode" fullname="JoyfulPascal.Desktop.Tests.PlayMode" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:27Z" duration="27.832817" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-suite type="TestFixture" id="1028" name="DesktopCompanionPlayModeTests" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" testcasecount="9" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:23Z" duration="23.104498" total="9" passed="9" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1034" name="DesktopCompanionApp_EndToEndBaseV1_BootsInitializesChatClipboardTasksAndModeSwitch" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopCompanionApp_EndToEndBaseV1_BootsInitializesChatClipboardTasksAndModeSwitch" methodname="DesktopCompanionApp_EndToEndBaseV1_BootsInitializesChatClipboardTasksAndModeSwitch" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="1619396451" result="Passed" start-time="2026-11-29 13:01:59Z" end-time="2026-11-29 13:02:06Z" duration="7.040074" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1035" name="DesktopCompanionApp_MilestoneB_BilingualVoiceSidecarAndLmStudioUi_WorkEndToEnd" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopCompanionApp_MilestoneB_BilingualVoiceSidecarAndLmStudioUi_WorkEndToEnd" methodname="DesktopCompanionApp_MilestoneB_BilingualVoiceSidecarAndLmStudioUi_WorkEndToEnd" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="486000345" result="Passed" start-time="2026-11-29 13:02:06Z" end-time="2026-11-29 13:02:07Z" duration="0.579338" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1036" name="DesktopCompanionApp_VisualVerification_CapturesOverlayAndStudioPreviews" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopCompanionApp_VisualVerification_CapturesOverlayAndStudioPreviews" methodname="DesktopCompanionApp_VisualVerification_CapturesOverlayAndStudioPreviews" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="1638813015" result="Passed" start-time="2026-11-29 13:02:07Z" end-time="2026-11-29 13:02:17Z" duration="9.697382" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1029" name="DesktopCompanionScene_VrmAvatarBridgeRenderingAndModules_OperateCleanly" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopCompanionScene_VrmAvatarBridgeRenderingAndModules_OperateCleanly" methodname="DesktopCompanionScene_VrmAvatarBridgeRenderingAndModules_OperateCleanly" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="1095856213" result="Passed" start-time="2026-11-29 13:02:17Z" end-time="2026-11-29 13:02:17Z" duration="0.558605" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1030" name="DesktopCursorAndTouchController_LookAtSignTapDragScrollUiFilterAndMidDragCancel_WorkEndToEnd" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopCursorAndTouchController_LookAtSignTapDragScrollUiFilterAndMidDragCancel_WorkEndToEnd" methodname="DesktopCursorAndTouchController_LookAtSignTapDragScrollUiFilterAndMidDragCancel_WorkEndToEnd" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="1706076325" result="Passed" start-time="2026-11-29 13:02:17Z" end-time="2026-11-29 13:02:19Z" duration="1.383612" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1031" name="DesktopVoiceManager_LoopbackNeuralTts_PlaysWavClips_Refuses302Redirect_AndRejectsExternalUrls" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopVoiceManager_LoopbackNeuralTts_PlaysWavClips_Refuses302Redirect_AndRejectsExternalUrls" methodname="DesktopVoiceManager_LoopbackNeuralTts_PlaysWavClips_Refuses302Redirect_AndRejectsExternalUrls" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="372086783" result="Passed" start-time="2026-11-29 13:02:19Z" end-time="2026-11-29 13:02:19Z" duration="0.553596" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[DesktopVoiceManager] Neural TTS request failed (HTTP 302: Redirect limit exceeded). Falling back to SAPI.
+[DesktopVoiceManager] Rejected non-loopback neural TTS URL 'http://203.0.113.10:5002/v1/audio/speech': Host '203.0.113.10' is not in the literal loopback allowlist (127.0.0.1, localhost, [::1]).. Falling back to SAPI.
+]]></output>
+                </test-case>
+                <test-case id="1033" name="DesktopVoiceManager_UpdateSettings_CancelsInFlightNeuralPipeline_AndSendsSingleProsodyKokoroJson" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopVoiceManager_UpdateSettings_CancelsInFlightNeuralPipeline_AndSendsSingleProsodyKokoroJson" methodname="DesktopVoiceManager_UpdateSettings_CancelsInFlightNeuralPipeline_AndSendsSingleProsodyKokoroJson" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="366088677" result="Passed" start-time="2026-11-29 13:02:19Z" end-time="2026-11-29 13:02:20Z" duration="1.064035" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1032" name="DesktopVoiceManager_VoiceVoxPipeline_SynthesizesJapanese_DrivesPhonemeLipSync_AndRefuses302" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.DesktopVoiceManager_VoiceVoxPipeline_SynthesizesJapanese_DrivesPhonemeLipSync_AndRefuses302" methodname="DesktopVoiceManager_VoiceVoxPipeline_SynthesizesJapanese_DrivesPhonemeLipSync_AndRefuses302" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="408980084" result="Passed" start-time="2026-11-29 13:02:20Z" end-time="2026-11-29 13:02:21Z" duration="0.776329" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[DesktopVoiceManager] Neural TTS request failed (HTTP 302: Redirect limit exceeded). Falling back to SAPI.
+]]></output>
+                </test-case>
+                <test-case id="1037" name="SmoothInteraction_BridgeLivelinessTransitionsSpringColliderAndUi_WorkEndToEnd" fullname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests.SmoothInteraction_BridgeLivelinessTransitionsSpringColliderAndUi_WorkEndToEnd" methodname="SmoothInteraction_BridgeLivelinessTransitionsSpringColliderAndUi_WorkEndToEnd" classname="JoyfulPascal.Desktop.Tests.PlayMode.DesktopCompanionPlayModeTests" runstate="Runnable" seed="1258224531" result="Passed" start-time="2026-11-29 13:02:21Z" end-time="2026-11-29 13:02:23Z" duration="1.438957" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1038" name="Phase12PlayModeTests" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase12PlayModeTests" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase12PlayModeTests" runstate="Runnable" testcasecount="1" result="Passed" start-time="2026-11-29 13:02:23Z" end-time="2026-11-29 13:02:23Z" duration="0.341603" total="1" passed="1" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1039" name="DesktopScene_Phase12_SeatedPostureDrapesMicroExpressionsAndPresets_OperateCleanly" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase12PlayModeTests.DesktopScene_Phase12_SeatedPostureDrapesMicroExpressionsAndPresets_OperateCleanly" methodname="DesktopScene_Phase12_SeatedPostureDrapesMicroExpressionsAndPresets_OperateCleanly" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase12PlayModeTests" runstate="Runnable" seed="1264015332" result="Passed" start-time="2026-11-29 13:02:23Z" end-time="2026-11-29 13:02:23Z" duration="0.326593" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1040" name="Phase34PlayModeTests" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase34PlayModeTests" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase34PlayModeTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-29 13:02:23Z" end-time="2026-11-29 13:02:24Z" duration="0.761298" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1042" name="CameraDirector_AndActivityController_RespondToPomodoroEventsAndTeacupGrip" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase34PlayModeTests.CameraDirector_AndActivityController_RespondToPomodoroEventsAndTeacupGrip" methodname="CameraDirector_AndActivityController_RespondToPomodoroEventsAndTeacupGrip" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase34PlayModeTests" runstate="Runnable" seed="1429043543" result="Passed" start-time="2026-11-29 13:02:23Z" end-time="2026-11-29 13:02:23Z" duration="0.395179" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1041" name="EnvironmentDirector_CrossFadesSmoothly_BetweenMorningAndSunset" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase34PlayModeTests.EnvironmentDirector_CrossFadesSmoothly_BetweenMorningAndSunset" methodname="EnvironmentDirector_CrossFadesSmoothly_BetweenMorningAndSunset" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase34PlayModeTests" runstate="Runnable" seed="1729583536" result="Passed" start-time="2026-11-29 13:02:23Z" end-time="2026-11-29 13:02:24Z" duration="0.349635" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1043" name="Phase56PlayModeTests" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase56PlayModeTests" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase56PlayModeTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-29 13:02:24Z" end-time="2026-11-29 13:02:27Z" duration="3.623969" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1045" name="CapturePhase56ShowcaseRenders_ProducesCrisp1280x720AndOverlayPngs" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase56PlayModeTests.CapturePhase56ShowcaseRenders_ProducesCrisp1280x720AndOverlayPngs" methodname="CapturePhase56ShowcaseRenders_ProducesCrisp1280x720AndOverlayPngs" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase56PlayModeTests" runstate="Runnable" seed="1977703158" result="Passed" start-time="2026-11-29 13:02:24Z" end-time="2026-11-29 13:02:26Z" duration="2.453082" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1044" name="StudioHud_SoundscapeDucking_StoryChoiceToLlm_AndSpatialAsmrAudio_WorkInPlayMode" fullname="JoyfulPascal.Desktop.Tests.PlayMode.Phase56PlayModeTests.StudioHud_SoundscapeDucking_StoryChoiceToLlm_AndSpatialAsmrAudio_WorkInPlayMode" methodname="StudioHud_SoundscapeDucking_StoryChoiceToLlm_AndSpatialAsmrAudio_WorkInPlayMode" classname="JoyfulPascal.Desktop.Tests.PlayMode.Phase56PlayModeTests" runstate="Runnable" seed="23018650" result="Passed" start-time="2026-11-29 13:02:26Z" end-time="2026-11-29 13:02:27Z" duration="1.155154" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[Saving results to: C:/Users/super/AppData/LocalLow/JoyfulPascal/MiyukiDesktopCompanion\TestResults.xml
+]]></output>
+                </test-case>
+              </test-suite>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

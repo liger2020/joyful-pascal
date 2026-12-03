@@ -1,0 +1,23 @@
+{
+  "input_npz": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_work\\smoke_dance_mocap_solved_motion.npz",
+  "vrm_path": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\shiba_miyuki.vrm",
+  "output_vrma": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap.vrma",
+  "frame_count": 90,
+  "fps": 30.0,
+  "min_solved_ankle_y_m": 0.1363,
+  "preview_filmstrip": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_blender_qa.png",
+  "vrma_inspect": {
+    "file_bytes": 143936,
+    "spec_version": "1.0",
+    "human_bones_count": 54,
+    "preset_expressions": [
+      "aa",
+      "blinkLeft",
+      "blinkRight",
+      "oh"
+    ],
+    "custom_expressions": [],
+    "animation_channels": 57,
+    "duration_seconds": 2.9667
+  }
+}

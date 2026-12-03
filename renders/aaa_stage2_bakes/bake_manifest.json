@@ -1,0 +1,183 @@
+{
+  "acc_headphones": {
+    "material": "miyuki.acc_headphones_body",
+    "delight_strength": 0.65,
+    "maps": {
+      "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_headphones\\normal.png",
+      "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_headphones\\ao.png",
+      "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_headphones\\albedo_raw.png",
+      "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_headphones\\roughness.png",
+      "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_headphones\\metallic.png"
+    }
+  },
+  "acc_glasses": {
+    "material": "miyuki.acc_glasses_frame",
+    "delight_strength": 0.55,
+    "maps": {
+      "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_glasses\\normal.png",
+      "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_glasses\\ao.png",
+      "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_glasses\\albedo_raw.png",
+      "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_glasses\\roughness.png",
+      "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\acc_glasses\\metallic.png"
+    }
+  },
+  "bloom_crests": {
+    "material": "miyuki.crest_metallic",
+    "delight_strength": 0.6,
+    "maps": {
+      "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\bloom_crests\\normal.png",
+      "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\bloom_crests\\ao.png",
+      "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\bloom_crests\\albedo_raw.png",
+      "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\bloom_crests\\roughness.png",
+      "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\bloom_crests\\metallic.png"
+    }
+  },
+  "hair_snowflake_pin": {
+    "material": "miyuki.hairpin_metallic",
+    "delight_strength": 0.6,
+    "maps": {
+      "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\hair_snowflake_pin\\normal.png",
+      "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\hair_snowflake_pin\\ao.png",
+      "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\hair_snowflake_pin\\albedo_raw.png",
+      "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\hair_snowflake_pin\\roughness.png",
+      "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\hair_snowflake_pin\\metallic.png"
+    }
+  },
+  "honor_boots": {
+    "material": "miyuki.boots_leather",
+    "mode": "honor_boots_1k",
+    "delight_strength": 0.58,
+    "normal_scale": 0.58,
+    "maps": {
+      "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\honor_boots\\normal.png",
+      "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\honor_boots\\ao.png",
+      "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\honor_boots\\albedo_raw.png",
+      "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\honor_boots\\roughness.png",
+      "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\honor_boots\\metallic.png"
+    }
+  },
+  "crystal_idol_outfit": {
+    "material": "miyuki.outfit_crystal_idol",
+    "mode": "unified_2k_outfit",
+    "outfit_style": "crystal_idol",
+    "texture_prefix": "miyuki_crystal_idol",
+    "delight_strength": 0.58,
+    "normal_scale": 0.48,
+    "parts": [
+      {
+        "name": "dress",
+        "uv_box": [
+          0.008,
+          0.344,
+          0.656,
+          0.992
+        ],
+        "maps": {
+          "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_dress\\normal.png",
+          "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_dress\\ao.png",
+          "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_dress\\albedo_raw.png",
+          "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_dress\\roughness.png",
+          "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_dress\\metallic.png"
+        }
+      },
+      {
+        "name": "boots",
+        "uv_box": [
+          0.672,
+          0.672,
+          0.992,
+          0.992
+        ],
+        "maps": {
+          "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_boots\\normal.png",
+          "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_boots\\ao.png",
+          "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_boots\\albedo_raw.png",
+          "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_boots\\roughness.png",
+          "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\crystal_idol_boots\\metallic.png"
+        }
+      }
+    ],
+    "procedural_tiles": [
+      {
+        "kind": "idol_petticoat_white",
+        "uv_box": [
+          0.008,
+          0.008,
+          0.48,
+          0.312
+        ]
+      }
+    ]
+  },
+  "cozy_knit_outfit": {
+    "material": "miyuki.outfit_cozy_knit",
+    "mode": "unified_2k_outfit",
+    "outfit_style": "cozy_knit",
+    "texture_prefix": "miyuki_cozy_knit",
+    "delight_strength": 0.58,
+    "normal_scale": 0.62,
+    "parts": [
+      {
+        "name": "cardigan",
+        "uv_box": [
+          0.008,
+          0.344,
+          0.656,
+          0.992
+        ],
+        "maps": {
+          "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_cardigan\\normal.png",
+          "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_cardigan\\ao.png",
+          "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_cardigan\\albedo_raw.png",
+          "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_cardigan\\roughness.png",
+          "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_cardigan\\metallic.png"
+        }
+      },
+      {
+        "name": "slippers",
+        "uv_box": [
+          0.672,
+          0.672,
+          0.992,
+          0.992
+        ],
+        "maps": {
+          "normal": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_slippers\\normal.png",
+          "ao": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_slippers\\ao.png",
+          "albedo_raw": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_slippers\\albedo_raw.png",
+          "roughness": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_slippers\\roughness.png",
+          "metallic": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\cozy_knit_slippers\\metallic.png"
+        }
+      }
+    ],
+    "procedural_tiles": [
+      {
+        "kind": "cream_knit_sleeves",
+        "uv_box": [
+          0.672,
+          0.344,
+          0.992,
+          0.656
+        ]
+      },
+      {
+        "kind": "oatmeal_knit_socks",
+        "uv_box": [
+          0.008,
+          0.008,
+          0.656,
+          0.328
+        ]
+      },
+      {
+        "kind": "sage_ribbed_cuffs",
+        "uv_box": [
+          0.672,
+          0.008,
+          0.992,
+          0.328
+        ]
+      }
+    ]
+  }
+}

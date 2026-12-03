@@ -1,0 +1,12 @@
+{
+  "video_path": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\ref_dance_cozy_pop.mp4",
+  "frame_count": 90,
+  "fps": 30.0,
+  "detection_rate": 1.0,
+  "mean_body_score": 0.7837,
+  "mean_hand_score": 0.7287,
+  "mean_face_score": 0.7858,
+  "low_confidence_threshold": 0.45,
+  "min_span_seconds": 0.5,
+  "low_confidence_spans": []
+}

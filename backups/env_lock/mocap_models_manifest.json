@@ -1,0 +1,26 @@
+{
+  "det": {
+    "filename": "yolox_m_humanart.onnx",
+    "path": "C:\\Users\\super\\Documents\\ComfyUI\\models\\mocap\\yolox_m_humanart.onnx",
+    "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_m_8xb8-300e_humanart-c2c7a14a.zip",
+    "size_bytes": 101400344,
+    "sha256": "3DEA6513388889F0FFF4B77BF7A26013600321B9EB9CEB0E9A400A82572F5F23",
+    "input_size": [
+      640,
+      640
+    ],
+    "description": "YOLOX-m HumanArt person detector (real + anime characters)"
+  },
+  "pose": {
+    "filename": "rtmw3d-x_8xb64_cocktail14-384x288-b0a0eab7_20240626.onnx",
+    "path": "C:\\Users\\super\\Documents\\ComfyUI\\models\\mocap\\rtmw3d-x_8xb64_cocktail14-384x288-b0a0eab7_20240626.onnx",
+    "url": "https://huggingface.co/Soykaf/RTMW3D-x/resolve/main/onnx/rtmw3d-x_8xb64_cocktail14-384x288-b0a0eab7_20240626.onnx",
+    "size_bytes": 369330857,
+    "sha256": "4A289C0E99D47EB595E99679D9D4A2D1DEF1B4241F9ADCBAFBA44B9FF585EBCD",
+    "input_size": [
+      288,
+      384
+    ],
+    "description": "RTMW3D-x 133 whole-body 3D keypoint estimator"
+  }
+}

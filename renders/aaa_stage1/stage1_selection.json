@@ -1,0 +1,1326 @@
+{
+  "round": 3,
+  "assets": {
+    "acc_headphones": {
+      "id": "acc_headphones",
+      "round": 1,
+      "kind": "vrm_accessory",
+      "generator": "trellis2",
+      "target_vrm_mesh": "Miyuki_Acc_Headphones",
+      "target_material": null,
+      "selected_seed": 40961,
+      "selected_glb": "renders/aaa_stage1/acc_headphones/seed_40961_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/acc_headphones/seed_40961_sheet.png",
+      "candidates": [
+        {
+          "seed": 40711,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40711_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40711_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40729,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40729_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40729_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40751,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40751_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40751_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40777,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40777_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40777_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40801,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40801_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40801_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40819,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40819_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40819_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40837,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40837_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40837_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40853,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40853_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40853_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40879,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40879_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40879_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40897,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40897_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40897_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 40911,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40911_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40911_cutout.png",
+          "raw_glb": "renders/aaa_stage1/acc_headphones/seed_40911_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/acc_headphones/seed_40911_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 112593,
+            "tris": 121963,
+            "has_texture": true,
+            "bytes": 7293108
+          }
+        },
+        {
+          "seed": 40961,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40961_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40961_cutout.png",
+          "raw_glb": "renders/aaa_stage1/acc_headphones/seed_40961_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/acc_headphones/seed_40961_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 87873,
+            "tris": 118324,
+            "has_texture": true,
+            "bytes": 6149668
+          }
+        },
+        {
+          "seed": 40973,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40973_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40973_cutout.png",
+          "raw_glb": "renders/aaa_stage1/acc_headphones/seed_40973_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/acc_headphones/seed_40973_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 94068,
+            "tris": 119996,
+            "has_texture": true,
+            "bytes": 6930404
+          }
+        },
+        {
+          "seed": 40993,
+          "concept_png": "renders/aaa_stage1/acc_headphones/seed_40993_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_headphones/seed_40993_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    },
+    "acc_glasses": {
+      "id": "acc_glasses",
+      "round": 1,
+      "kind": "vrm_accessory",
+      "generator": "trellis2",
+      "target_vrm_mesh": "Miyuki_Acc_Glasses",
+      "target_material": null,
+      "selected_seed": 51289,
+      "selected_glb": "renders/aaa_stage1/acc_glasses/seed_51289_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/acc_glasses/seed_51289_sheet.png",
+      "candidates": [
+        {
+          "seed": 51203,
+          "concept_png": "renders/aaa_stage1/acc_glasses/seed_51203_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_glasses/seed_51203_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 51247,
+          "concept_png": "renders/aaa_stage1/acc_glasses/seed_51247_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_glasses/seed_51247_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 51263,
+          "concept_png": "renders/aaa_stage1/acc_glasses/seed_51263_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_glasses/seed_51263_cutout.png",
+          "raw_glb": "renders/aaa_stage1/acc_glasses/seed_51263_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/acc_glasses/seed_51263_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 64187,
+            "tris": 97750,
+            "has_texture": true,
+            "bytes": 4920624
+          }
+        },
+        {
+          "seed": 51289,
+          "concept_png": "renders/aaa_stage1/acc_glasses/seed_51289_concept.png",
+          "cutout_png": "renders/aaa_stage1/acc_glasses/seed_51289_cutout.png",
+          "raw_glb": "renders/aaa_stage1/acc_glasses/seed_51289_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/acc_glasses/seed_51289_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 64250,
+            "tris": 97897,
+            "has_texture": true,
+            "bytes": 5192148
+          }
+        }
+      ]
+    },
+    "bloom_crests": {
+      "id": "bloom_crests",
+      "round": 1,
+      "kind": "vrm_accessory",
+      "generator": "trellis2",
+      "target_vrm_mesh": "Miyuki_BloomCrests",
+      "target_material": null,
+      "selected_seed": 61913,
+      "selected_glb": "renders/aaa_stage1/bloom_crests/seed_61913_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/bloom_crests/seed_61913_sheet.png",
+      "candidates": [
+        {
+          "seed": 61817,
+          "concept_png": "renders/aaa_stage1/bloom_crests/seed_61817_concept.png",
+          "cutout_png": "renders/aaa_stage1/bloom_crests/seed_61817_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 61853,
+          "concept_png": "renders/aaa_stage1/bloom_crests/seed_61853_concept.png",
+          "cutout_png": "renders/aaa_stage1/bloom_crests/seed_61853_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 61871,
+          "concept_png": "renders/aaa_stage1/bloom_crests/seed_61871_concept.png",
+          "cutout_png": "renders/aaa_stage1/bloom_crests/seed_61871_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 61897,
+          "concept_png": "renders/aaa_stage1/bloom_crests/seed_61897_concept.png",
+          "cutout_png": "renders/aaa_stage1/bloom_crests/seed_61897_cutout.png",
+          "raw_glb": "renders/aaa_stage1/bloom_crests/seed_61897_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/bloom_crests/seed_61897_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 57786,
+            "tris": 86632,
+            "has_texture": true,
+            "bytes": 5488308
+          }
+        },
+        {
+          "seed": 61913,
+          "concept_png": "renders/aaa_stage1/bloom_crests/seed_61913_concept.png",
+          "cutout_png": "renders/aaa_stage1/bloom_crests/seed_61913_cutout.png",
+          "raw_glb": "renders/aaa_stage1/bloom_crests/seed_61913_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/bloom_crests/seed_61913_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 62834,
+            "tris": 87396,
+            "has_texture": true,
+            "bytes": 4837772
+          }
+        },
+        {
+          "seed": 61939,
+          "concept_png": "renders/aaa_stage1/bloom_crests/seed_61939_concept.png",
+          "cutout_png": "renders/aaa_stage1/bloom_crests/seed_61939_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    },
+    "hair_snowflake_pin": {
+      "id": "hair_snowflake_pin",
+      "round": 1,
+      "kind": "vrm_hair_ornament",
+      "generator": "trellis2",
+      "target_vrm_mesh": "Miyuki_HairBoots",
+      "target_material": "miyuki.tassel_metallic",
+      "selected_seed": 72109,
+      "selected_glb": "renders/aaa_stage1/hair_snowflake_pin/seed_72109_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/hair_snowflake_pin/seed_72109_sheet.png",
+      "candidates": [
+        {
+          "seed": 72109,
+          "concept_png": "renders/aaa_stage1/hair_snowflake_pin/seed_72109_concept.png",
+          "cutout_png": "renders/aaa_stage1/hair_snowflake_pin/seed_72109_cutout.png",
+          "raw_glb": "renders/aaa_stage1/hair_snowflake_pin/seed_72109_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/hair_snowflake_pin/seed_72109_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 63534,
+            "tris": 76383,
+            "has_texture": true,
+            "bytes": 5772308
+          }
+        },
+        {
+          "seed": 72161,
+          "concept_png": "renders/aaa_stage1/hair_snowflake_pin/seed_72161_concept.png",
+          "cutout_png": "renders/aaa_stage1/hair_snowflake_pin/seed_72161_cutout.png",
+          "raw_glb": "renders/aaa_stage1/hair_snowflake_pin/seed_72161_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/hair_snowflake_pin/seed_72161_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 61984,
+            "tris": 78621,
+            "has_texture": true,
+            "bytes": 5893120
+          }
+        }
+      ]
+    },
+    "crystal_idol_dress": {
+      "id": "crystal_idol_dress",
+      "round": 2,
+      "kind": "vrm_outfit",
+      "generator": "hunyuan3d_2_1",
+      "target_vrm_mesh": "Miyuki_Outfit_CrystalIdol",
+      "target_material": null,
+      "selected_seed": 81011,
+      "selected_glb": "renders/aaa_stage1/crystal_idol_dress/seed_81011_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/crystal_idol_dress/seed_81011_sheet.png",
+      "candidates": [
+        {
+          "seed": 81011,
+          "concept_png": "renders/aaa_stage1/crystal_idol_dress/seed_81011_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_dress/seed_81011_cutout.png",
+          "raw_glb": "renders/aaa_stage1/crystal_idol_dress/seed_81011_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/crystal_idol_dress/seed_81011_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 49244,
+            "tris": 59999,
+            "has_texture": true,
+            "bytes": 5205020
+          }
+        },
+        {
+          "seed": 81047,
+          "concept_png": "renders/aaa_stage1/crystal_idol_dress/seed_81047_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_dress/seed_81047_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 81073,
+          "concept_png": "renders/aaa_stage1/crystal_idol_dress/seed_81073_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_dress/seed_81073_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 81099,
+          "concept_png": "renders/aaa_stage1/crystal_idol_dress/seed_81099_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_dress/seed_81099_cutout.png",
+          "raw_glb": "renders/aaa_stage1/crystal_idol_dress/seed_81099_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/crystal_idol_dress/seed_81099_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 38764,
+            "tris": 59999,
+            "has_texture": true,
+            "bytes": 4478216
+          }
+        }
+      ]
+    },
+    "crystal_idol_boots": {
+      "id": "crystal_idol_boots",
+      "round": 2,
+      "kind": "vrm_outfit_footwear",
+      "generator": "hunyuan3d_2_1",
+      "target_vrm_mesh": "Miyuki_Outfit_CrystalIdol",
+      "target_material": null,
+      "selected_seed": 81611,
+      "selected_glb": "renders/aaa_stage1/crystal_idol_boots/seed_81611_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/crystal_idol_boots/seed_81611_sheet.png",
+      "candidates": [
+        {
+          "seed": 81517,
+          "concept_png": "renders/aaa_stage1/crystal_idol_boots/seed_81517_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_boots/seed_81517_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 81563,
+          "concept_png": "renders/aaa_stage1/crystal_idol_boots/seed_81563_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_boots/seed_81563_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 81581,
+          "concept_png": "renders/aaa_stage1/crystal_idol_boots/seed_81581_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_boots/seed_81581_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 81599,
+          "concept_png": "renders/aaa_stage1/crystal_idol_boots/seed_81599_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_boots/seed_81599_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 81611,
+          "concept_png": "renders/aaa_stage1/crystal_idol_boots/seed_81611_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_boots/seed_81611_cutout.png",
+          "raw_glb": "renders/aaa_stage1/crystal_idol_boots/seed_81611_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/crystal_idol_boots/seed_81611_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 32844,
+            "tris": 60000,
+            "has_texture": true,
+            "bytes": 2778096
+          }
+        },
+        {
+          "seed": 81637,
+          "concept_png": "renders/aaa_stage1/crystal_idol_boots/seed_81637_concept.png",
+          "cutout_png": "renders/aaa_stage1/crystal_idol_boots/seed_81637_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    },
+    "cozy_knit_cardigan": {
+      "id": "cozy_knit_cardigan",
+      "round": 2,
+      "kind": "vrm_outfit",
+      "generator": "hunyuan3d_2_1",
+      "target_vrm_mesh": "Miyuki_Outfit_CozyKnit",
+      "target_material": null,
+      "selected_seed": 82067,
+      "selected_glb": "renders/aaa_stage1/cozy_knit_cardigan/seed_82067_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/cozy_knit_cardigan/seed_82067_sheet.png",
+      "candidates": [
+        {
+          "seed": 82021,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82021_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82021_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82067,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82067_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82067_cutout.png",
+          "raw_glb": "renders/aaa_stage1/cozy_knit_cardigan/seed_82067_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82067_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 42300,
+            "tris": 59999,
+            "has_texture": true,
+            "bytes": 4876652
+          }
+        },
+        {
+          "seed": 82083,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82083_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82083_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82099,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82099_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82099_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82113,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82113_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82113_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82151,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82151_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82151_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82179,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82179_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82179_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82193,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82193_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82193_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82211,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82211_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82211_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82237,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82237_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82237_cutout.png",
+          "raw_glb": "renders/aaa_stage1/cozy_knit_cardigan/seed_82237_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82237_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 39949,
+            "tris": 60000,
+            "has_texture": true,
+            "bytes": 4559764
+          }
+        },
+        {
+          "seed": 82267,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82267_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82267_cutout.png",
+          "raw_glb": "renders/aaa_stage1/cozy_knit_cardigan/seed_82267_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82267_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 37587,
+            "tris": 59999,
+            "has_texture": true,
+            "bytes": 3944800
+          }
+        },
+        {
+          "seed": 82311,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82311_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82311_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82339,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82339_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82339_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82411,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82411_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82411_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82447,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82447_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82447_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82483,
+          "concept_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82483_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_cardigan/seed_82483_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    },
+    "cozy_knit_slippers": {
+      "id": "cozy_knit_slippers",
+      "round": 2,
+      "kind": "vrm_outfit_footwear",
+      "generator": "hunyuan3d_2_1",
+      "target_vrm_mesh": "Miyuki_Outfit_CozyKnit",
+      "target_material": null,
+      "selected_seed": 82679,
+      "selected_glb": "renders/aaa_stage1/cozy_knit_slippers/seed_82679_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/cozy_knit_slippers/seed_82679_sheet.png",
+      "candidates": [
+        {
+          "seed": 82519,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82519_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82519_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82561,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82561_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82561_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82583,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82583_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82583_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82597,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82597_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82597_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82613,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82613_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82613_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82651,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82651_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82651_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82679,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82679_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82679_cutout.png",
+          "raw_glb": "renders/aaa_stage1/cozy_knit_slippers/seed_82679_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82679_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 33573,
+            "tris": 60000,
+            "has_texture": true,
+            "bytes": 4088456
+          }
+        },
+        {
+          "seed": 82693,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82693_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82693_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82711,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82711_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82711_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82739,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82739_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82739_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82777,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82777_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82777_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82811,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82811_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82811_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 82839,
+          "concept_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82839_concept.png",
+          "cutout_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82839_cutout.png",
+          "raw_glb": "renders/aaa_stage1/cozy_knit_slippers/seed_82839_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/cozy_knit_slippers/seed_82839_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 38334,
+            "tris": 60000,
+            "has_texture": true,
+            "bytes": 4507856
+          }
+        }
+      ]
+    },
+    "honor_boots": {
+      "id": "honor_boots",
+      "round": 3,
+      "kind": "vrm_outfit_footwear",
+      "generator": "hunyuan3d_2_1",
+      "target_vrm_mesh": "Miyuki_Boots_Honor",
+      "target_material": null,
+      "selected_seed": 91047,
+      "selected_glb": "renders/aaa_stage1/honor_boots/seed_91047_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/honor_boots/seed_91047_sheet.png",
+      "candidates": [
+        {
+          "seed": 91011,
+          "concept_png": "renders/aaa_stage1/honor_boots/seed_91011_concept.png",
+          "cutout_png": "renders/aaa_stage1/honor_boots/seed_91011_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 91047,
+          "concept_png": "renders/aaa_stage1/honor_boots/seed_91047_concept.png",
+          "cutout_png": "renders/aaa_stage1/honor_boots/seed_91047_cutout.png",
+          "raw_glb": "renders/aaa_stage1/honor_boots/seed_91047_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/honor_boots/seed_91047_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 36449,
+            "tris": 59999,
+            "has_texture": true,
+            "bytes": 3571616
+          }
+        },
+        {
+          "seed": 91083,
+          "concept_png": "renders/aaa_stage1/honor_boots/seed_91083_concept.png",
+          "cutout_png": "renders/aaa_stage1/honor_boots/seed_91083_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    },
+    "desk_prop_teacup": {
+      "id": "desk_prop_teacup",
+      "round": 3,
+      "kind": "scene_prop",
+      "generator": "trellis2",
+      "target_vrm_mesh": null,
+      "target_material": null,
+      "selected_seed": 93111,
+      "selected_glb": "renders/aaa_stage1/desk_prop_teacup/seed_93111_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/desk_prop_teacup/seed_93111_sheet.png",
+      "candidates": [
+        {
+          "seed": 93011,
+          "concept_png": "renders/aaa_stage1/desk_prop_teacup/seed_93011_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_teacup/seed_93011_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93049,
+          "concept_png": "renders/aaa_stage1/desk_prop_teacup/seed_93049_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_teacup/seed_93049_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93111,
+          "concept_png": "renders/aaa_stage1/desk_prop_teacup/seed_93111_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_teacup/seed_93111_cutout.png",
+          "raw_glb": "renders/aaa_stage1/desk_prop_teacup/seed_93111_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/desk_prop_teacup/seed_93111_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 71020,
+            "tris": 88545,
+            "has_texture": true,
+            "bytes": 5919344
+          }
+        },
+        {
+          "seed": 93149,
+          "concept_png": "renders/aaa_stage1/desk_prop_teacup/seed_93149_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_teacup/seed_93149_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    },
+    "desk_prop_saucer": {
+      "id": "desk_prop_saucer",
+      "round": 3,
+      "kind": "scene_prop",
+      "generator": "trellis2",
+      "target_vrm_mesh": null,
+      "target_material": null,
+      "selected_seed": 93389,
+      "selected_glb": "renders/aaa_stage1/desk_prop_saucer/seed_93389_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/desk_prop_saucer/seed_93389_sheet.png",
+      "candidates": [
+        {
+          "seed": 93211,
+          "concept_png": "renders/aaa_stage1/desk_prop_saucer/seed_93211_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_saucer/seed_93211_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93253,
+          "concept_png": "renders/aaa_stage1/desk_prop_saucer/seed_93253_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_saucer/seed_93253_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93311,
+          "concept_png": "renders/aaa_stage1/desk_prop_saucer/seed_93311_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_saucer/seed_93311_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93353,
+          "concept_png": "renders/aaa_stage1/desk_prop_saucer/seed_93353_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_saucer/seed_93353_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93371,
+          "concept_png": "renders/aaa_stage1/desk_prop_saucer/seed_93371_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_saucer/seed_93371_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93389,
+          "concept_png": "renders/aaa_stage1/desk_prop_saucer/seed_93389_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_saucer/seed_93389_cutout.png",
+          "raw_glb": "renders/aaa_stage1/desk_prop_saucer/seed_93389_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/desk_prop_saucer/seed_93389_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 50403,
+            "tris": 74350,
+            "has_texture": true,
+            "bytes": 4100056
+          }
+        }
+      ]
+    },
+    "desk_prop_plushie": {
+      "id": "desk_prop_plushie",
+      "round": 3,
+      "kind": "scene_prop",
+      "generator": "trellis2",
+      "target_vrm_mesh": null,
+      "target_material": null,
+      "selected_seed": 93563,
+      "selected_glb": "renders/aaa_stage1/desk_prop_plushie/seed_93563_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/desk_prop_plushie/seed_93563_sheet.png",
+      "candidates": [
+        {
+          "seed": 93411,
+          "concept_png": "renders/aaa_stage1/desk_prop_plushie/seed_93411_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_plushie/seed_93411_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93463,
+          "concept_png": "renders/aaa_stage1/desk_prop_plushie/seed_93463_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_plushie/seed_93463_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93511,
+          "concept_png": "renders/aaa_stage1/desk_prop_plushie/seed_93511_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_plushie/seed_93511_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93563,
+          "concept_png": "renders/aaa_stage1/desk_prop_plushie/seed_93563_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_plushie/seed_93563_cutout.png",
+          "raw_glb": "renders/aaa_stage1/desk_prop_plushie/seed_93563_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/desk_prop_plushie/seed_93563_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 81129,
+            "tris": 99621,
+            "has_texture": true,
+            "bytes": 6069560
+          }
+        }
+      ]
+    },
+    "desk_prop_cad_terminal": {
+      "id": "desk_prop_cad_terminal",
+      "round": 3,
+      "kind": "scene_prop",
+      "generator": "trellis2",
+      "target_vrm_mesh": null,
+      "target_material": null,
+      "selected_seed": 93711,
+      "selected_glb": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93711_raw.glb",
+      "selected_sheet": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93711_sheet.png",
+      "candidates": [
+        {
+          "seed": 93611,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93611_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93611_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93671,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93671_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93671_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93711,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93711_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93711_cutout.png",
+          "raw_glb": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93711_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93711_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 49737,
+            "tris": 89714,
+            "has_texture": true,
+            "bytes": 4580188
+          }
+        },
+        {
+          "seed": 93771,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93771_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93771_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93783,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93783_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93783_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93797,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93797_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93797_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93821,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93821_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93821_cutout.png",
+          "raw_glb": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93821_raw.glb",
+          "contact_sheet_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93821_sheet.png",
+          "stats": {
+            "valid": true,
+            "verts": 51631,
+            "tris": 86420,
+            "has_texture": true,
+            "bytes": 4532620
+          }
+        },
+        {
+          "seed": 93859,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93859_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93859_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93881,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93881_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93881_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        },
+        {
+          "seed": 93899,
+          "concept_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93899_concept.png",
+          "cutout_png": "renders/aaa_stage1/desk_prop_cad_terminal/seed_93899_cutout.png",
+          "raw_glb": null,
+          "contact_sheet_png": null,
+          "stats": {
+            "valid": false,
+            "verts": 0,
+            "tris": 0
+          }
+        }
+      ]
+    }
+  },
+  "mode": "manual",
+  "status": "ready_for_stage2"
+}

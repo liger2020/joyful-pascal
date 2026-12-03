@@ -1,0 +1,380 @@
+{
+  "lineId": "headpat_2",
+  "language": "ja",
+  "engine": "voicevox",
+  "preset": "whitecul",
+  "speakerId": 24,
+  "emotion": "happy",
+  "isAsmr": false,
+  "sampleRate": 44100,
+  "durationSeconds": 4.608,
+  "text": "撫でていただくと元気が出ますわ。次の作業もご一緒しましょうか？",
+  "slices": [
+    {
+      "start": 0.0,
+      "end": 0.1001,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.1001,
+      "end": 0.1383,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.1383,
+      "end": 0.2223,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 0.2223,
+      "end": 0.2527,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.2527,
+      "end": 0.3434,
+      "viseme": "ee",
+      "weight": 0.9
+    },
+    {
+      "start": 0.3434,
+      "end": 0.4103,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.4103,
+      "end": 0.4717,
+      "viseme": "ee",
+      "weight": 0.9
+    },
+    {
+      "start": 0.4717,
+      "end": 0.5186,
+      "viseme": "ih",
+      "weight": 0.9
+    },
+    {
+      "start": 0.5186,
+      "end": 0.59,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.59,
+      "end": 0.6692,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 0.6692,
+      "end": 0.7062,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.7062,
+      "end": 0.7813,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 0.7813,
+      "end": 0.8534,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.8534,
+      "end": 0.887,
+      "viseme": "ou",
+      "weight": 0.65
+    },
+    {
+      "start": 0.887,
+      "end": 0.9691,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.9691,
+      "end": 1.045,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 1.045,
+      "end": 1.0926,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.0926,
+      "end": 1.189,
+      "viseme": "ee",
+      "weight": 0.9
+    },
+    {
+      "start": 1.189,
+      "end": 1.2526,
+      "viseme": "ou",
+      "weight": 0.45
+    },
+    {
+      "start": 1.2526,
+      "end": 1.3218,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.3218,
+      "end": 1.3818,
+      "viseme": "ih",
+      "weight": 0.9
+    },
+    {
+      "start": 1.3818,
+      "end": 1.4157,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.4157,
+      "end": 1.5084,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 1.5084,
+      "end": 1.5542,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.5542,
+      "end": 1.6224,
+      "viseme": "ee",
+      "weight": 0.9
+    },
+    {
+      "start": 1.6224,
+      "end": 1.6794,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.6794,
+      "end": 1.7738,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 1.7738,
+      "end": 1.8466,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.8466,
+      "end": 1.8855,
+      "viseme": "ou",
+      "weight": 0.65
+    },
+    {
+      "start": 1.8855,
+      "end": 1.9271,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.9271,
+      "end": 2.0501,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 2.0501,
+      "end": 2.4566,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.4566,
+      "end": 2.5722,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.5722,
+      "end": 2.626,
+      "viseme": "ou",
+      "weight": 0.9
+    },
+    {
+      "start": 2.626,
+      "end": 2.6783,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.6783,
+      "end": 2.7613,
+      "viseme": "ih",
+      "weight": 0.9
+    },
+    {
+      "start": 2.7613,
+      "end": 2.8097,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.8097,
+      "end": 2.8885,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 2.8885,
+      "end": 2.9666,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.9666,
+      "end": 3.05,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 3.05,
+      "end": 3.1272,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.1272,
+      "end": 3.2006,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 3.2006,
+      "end": 3.2491,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 3.2491,
+      "end": 3.3218,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.3218,
+      "end": 3.4036,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 3.4036,
+      "end": 3.4624,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.4624,
+      "end": 3.5485,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 3.5485,
+      "end": 3.6037,
+      "viseme": "ih",
+      "weight": 0.9
+    },
+    {
+      "start": 3.6037,
+      "end": 3.6695,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.6695,
+      "end": 3.7673,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.7673,
+      "end": 3.8442,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 3.8442,
+      "end": 3.926,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.926,
+      "end": 3.9708,
+      "viseme": "ih",
+      "weight": 0.9
+    },
+    {
+      "start": 3.9708,
+      "end": 4.01,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 4.01,
+      "end": 4.1031,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 4.1031,
+      "end": 4.2013,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 4.2013,
+      "end": 4.2839,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 4.2839,
+      "end": 4.3067,
+      "viseme": "oh",
+      "weight": 0.9
+    },
+    {
+      "start": 4.3067,
+      "end": 4.3979,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 4.3979,
+      "end": 4.5079,
+      "viseme": "aa",
+      "weight": 0.9
+    },
+    {
+      "start": 4.5079,
+      "end": 4.608,
+      "viseme": "",
+      "weight": 0.0
+    }
+  ]
+}

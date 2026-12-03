@@ -1,0 +1,7 @@
+{
+  "name": "com.joyfulpascal.miyuki.core",
+  "version": "1.0.0",
+  "displayName": "Joyful Pascal Miyuki Core",
+  "description": "Shared Miyuki motion, URP render features, backdrop, camera, and dance core shared between Desktop and Studio.",
+  "unity": "6000.0"
+}

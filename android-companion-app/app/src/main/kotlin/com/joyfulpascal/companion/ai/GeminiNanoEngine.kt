@@ -1,0 +1,334 @@
+package com.joyfulpascal.companion.ai
+
+import android.util.Log
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.SystemInstruction
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.generateContentRequest
+import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.MessageRole
+import com.joyfulpascal.companion.data.NanoStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+
+data class StreamChunkUpdate(
+  val accumulatedRawText: String,
+  val tokensGenerated: Int,
+  val tokensPerSec: Float,
+  val usedOnDeviceNano: Boolean
+)
+
+class GeminiNanoEngine {
+
+  companion object {
+    private const val TAG = "GeminiNanoEngine"
+  }
+
+  private val generativeModel: GenerativeModel by lazy {
+    Generation.getClient()
+  }
+
+  @Volatile private var isNanoHardwareReady: Boolean = false
+
+  suspend fun checkAndPrepareModel(onStatusChanged: (NanoStatus) -> Unit) {
+    onStatusChanged(NanoStatus.Checking)
+    try {
+      when (val status = generativeModel.checkStatus()) {
+        FeatureStatus.AVAILABLE -> {
+          isNanoHardwareReady = true
+          onStatusChanged(NanoStatus.Available)
+          try {
+            generativeModel.warmup()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "Gemini Nano warmup note: ${e.message}")
+          }
+        }
+
+        FeatureStatus.DOWNLOADABLE, FeatureStatus.DOWNLOADING -> {
+          if (status == FeatureStatus.DOWNLOADING) {
+            onStatusChanged(NanoStatus.Downloading(0L))
+          } else {
+            onStatusChanged(NanoStatus.Downloadable)
+          }
+          generativeModel.download().collect { dlStatus ->
+            when (dlStatus) {
+              is DownloadStatus.DownloadStarted -> {
+                onStatusChanged(NanoStatus.Downloading(0L))
+              }
+              is DownloadStatus.DownloadProgress -> {
+                onStatusChanged(NanoStatus.Downloading(dlStatus.totalBytesDownloaded))
+              }
+              DownloadStatus.DownloadCompleted -> {
+                isNanoHardwareReady = true
+                onStatusChanged(NanoStatus.Available)
+                try {
+                  generativeModel.warmup()
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (_: Exception) {
+                }
+              }
+              is DownloadStatus.DownloadFailed -> {
+                isNanoHardwareReady = false
+                onStatusChanged(
+                  NanoStatus.Unavailable("AICore download error: ${dlStatus.e.message ?: "Unknown"}")
+                )
+              }
+            }
+          }
+        }
+
+        FeatureStatus.UNAVAILABLE -> {
+          isNanoHardwareReady = false
+          onStatusChanged(
+            NanoStatus.Unavailable("AICore Gemini Nano unavailable on this device/emulator (Local Persona Fallback Active)")
+          )
+        }
+
+        else -> {
+          isNanoHardwareReady = false
+          onStatusChanged(NanoStatus.Unavailable("AICore status code: $status"))
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "AICore checkStatus exception: ${e.message}")
+      isNanoHardwareReady = false
+      onStatusChanged(
+        NanoStatus.Unavailable("AICore not detected (${e.javaClass.simpleName}) — Local Persona Mode")
+      )
+    }
+  }
+
+  fun generateCompanionReplyStream(
+    userPrompt: String,
+    recentHistory: List<ChatMessage>,
+    pinnedMemories: List<String>,
+    settings: CompanionSettings
+  ): Flow<StreamChunkUpdate> = flow {
+    var startNs = System.nanoTime()
+
+    if (isNanoHardwareReady) {
+      val systemText = buildSystemInstructionText(settings, pinnedMemories)
+      val conversationBlock = buildConversationPrompt(recentHistory, userPrompt, settings.characterName)
+
+      var accumulated = ""
+      var tokenEstimate = 0
+
+      try {
+        val requestWithSys = generateContentRequest(
+          SystemInstruction(systemText),
+          TextPart(conversationBlock)
+        ) {
+          temperature = settings.temperature
+          topK = settings.topK
+          maxOutputTokens = settings.maxOutputTokens
+        }
+
+        generativeModel.generateContentStream(requestWithSys).collect { chunk ->
+          val piece = chunk.candidates.firstOrNull()?.text.orEmpty()
+          if (piece.isNotEmpty()) {
+            accumulated += piece
+            tokenEstimate += estimateTokens(piece)
+            val elapsedSec = maxOf(0.05f, (System.nanoTime() - startNs) / 1_000_000_000f)
+            emit(
+              StreamChunkUpdate(
+                accumulatedRawText = accumulated,
+                tokensGenerated = tokenEstimate,
+                tokensPerSec = tokenEstimate / elapsedSec,
+                usedOnDeviceNano = true
+              )
+            )
+          }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: GenAiException) {
+        Log.w(TAG, "SystemInstruction call fallback to unified TextPart prompt: ${e.message}")
+      } catch (e: Exception) {
+        Log.w(TAG, "Streaming with SystemInstruction exception, retrying unified prompt: ${e.message}")
+      }
+
+      if (accumulated.isNotBlank()) {
+        return@flow
+      }
+
+      try {
+        accumulated = ""
+        tokenEstimate = 0
+        startNs = System.nanoTime()
+        val unifiedPrompt = "$systemText\n\n$conversationBlock"
+        val unifiedRequest = generateContentRequest(TextPart(unifiedPrompt)) {
+          temperature = settings.temperature
+          topK = settings.topK
+          maxOutputTokens = settings.maxOutputTokens
+        }
+
+        generativeModel.generateContentStream(unifiedRequest).collect { chunk ->
+          val piece = chunk.candidates.firstOrNull()?.text.orEmpty()
+          if (piece.isNotEmpty()) {
+            accumulated += piece
+            tokenEstimate += estimateTokens(piece)
+            val elapsedSec = maxOf(0.05f, (System.nanoTime() - startNs) / 1_000_000_000f)
+            emit(
+              StreamChunkUpdate(
+                accumulatedRawText = accumulated,
+                tokensGenerated = tokenEstimate,
+                tokensPerSec = tokenEstimate / elapsedSec,
+                usedOnDeviceNano = true
+              )
+            )
+          }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Unified Gemini Nano inference failed: ${e.message}", e)
+      }
+      if (accumulated.isNotBlank()) return@flow
+    }
+
+    // Fallback when running on an emulator without hardware AICore or if AICore quota is reached
+    startNs = System.nanoTime()
+    val fallbackReply = craftContextualFallbackReply(userPrompt, pinnedMemories, settings.characterName)
+    val words = fallbackReply.split(" ")
+    var built = ""
+    words.forEachIndexed { idx, w ->
+      built += if (idx == 0) w else " $w"
+      delay(36L)
+      val elapsedSec = maxOf(0.05f, (System.nanoTime() - startNs) / 1_000_000_000f)
+      emit(
+        StreamChunkUpdate(
+          accumulatedRawText = built,
+          tokensGenerated = idx + 1,
+          tokensPerSec = (idx + 1) / elapsedSec,
+          usedOnDeviceNano = false
+        )
+      )
+    }
+  }
+
+  suspend fun extractMemoryFact(recentHistory: List<ChatMessage>): String? {
+    val userTurns = recentHistory.filter { it.role == MessageRole.USER }.takeLast(5)
+    if (userTurns.isEmpty()) return null
+
+    val transcript = userTurns.joinToString("\n") { "- ${it.text}" }
+    val prompt =
+      "Summarize one concise personal fact or preference about the user in 12 words or fewer from these messages:\n$transcript"
+
+    if (isNanoHardwareReady) {
+      return try {
+        val req = generateContentRequest(TextPart(prompt)) {
+          temperature = 0.2f
+          maxOutputTokens = 40
+        }
+        val res = generativeModel.generateContent(req)
+        res.candidates.firstOrNull()?.text?.trim()?.removePrefix("- ")?.takeIf { it.isNotBlank() }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Memory extraction fallback: ${e.message}")
+        "User recently discussed: ${userTurns.last().text.take(65)}"
+      }
+    }
+    return "User mentioned: ${userTurns.last().text.take(65)}"
+  }
+
+  private fun buildSystemInstructionText(
+    settings: CompanionSettings,
+    pinnedMemories: List<String>
+  ): String {
+    val memorySection = if (pinnedMemories.isEmpty()) {
+      ""
+    } else {
+      "\nKey facts you remember about the user:\n" +
+        pinnedMemories.take(6).joinToString("\n") { "- $it" }
+    }
+    return settings.systemPrompt.trim() + memorySection
+  }
+
+  private fun buildConversationPrompt(
+    recentHistory: List<ChatMessage>,
+    userPrompt: String,
+    characterName: String
+  ): String {
+    val historySlice = recentHistory
+      .filter { !it.isStreaming && it.text.isNotBlank() }
+      .takeLast(8)
+
+    val sb = StringBuilder()
+    if (historySlice.isNotEmpty()) {
+      sb.append("Recent conversation:\n")
+      for (msg in historySlice) {
+        val speaker = if (msg.role == MessageRole.USER) "User" else characterName
+        if (msg.role == MessageRole.ASSISTANT) {
+          sb.append("$speaker: [emotion:${msg.emotion}][gesture:${msg.gesture}] ${msg.text}\n")
+        } else {
+          sb.append("$speaker: ${msg.text}\n")
+        }
+      }
+      sb.append("\n")
+    }
+    sb.append("User: $userPrompt\n")
+    sb.append("$characterName:")
+    return sb.toString()
+  }
+
+  private fun craftContextualFallbackReply(
+    userPrompt: String,
+    pinnedMemories: List<String>,
+    characterName: String
+  ): String {
+    val lower = userPrompt.lowercase()
+    return when {
+      lower.contains("patted your head") || lower.contains("head-pat") || lower.contains("headpat") ->
+        "[emotion:happy][gesture:Nod] Hehe, thank you for the gentle head-pat! It always brightens my mood when you check in on me."
+      lower.contains("tapped your face") || lower.contains("face_poke") ->
+        "[emotion:surprised][gesture:Think] Oh! You surprised me there—is there something on my cheek, or were you just testing my 3D expressions?"
+      lower.contains("tapped your shoulder") || lower.contains("shoulder_tap") ->
+        "[emotion:happy][gesture:Wave] Right here with you! Tell me what we're working on today."
+      lower.contains("outfit") || lower.contains("skirt") || lower.contains("dress") ->
+        "[emotion:relaxed][gesture:Peace] Do you like the First High School uniform? Every pleat and lapel is rendered in 3D right on your Pixel 10 Pro XL."
+      lower.contains("hello") || lower.contains("hi") || lower.contains("hey") || lower.contains("greet") ->
+        "[emotion:happy][gesture:Wave] Hello! It is wonderful to see you. I am $characterName, ready to chat anytime on your Pixel 10 Pro XL."
+      lower.contains("memory") || lower.contains("remember") -> {
+        val sampleFact = pinnedMemories.firstOrNull() ?: "our conversations together"
+        "[emotion:relaxed][gesture:Nod] Of course! For instance, I always keep in mind: $sampleFact"
+      }
+      lower.contains("magic") || lower.contains("school") || lower.contains("cad") ->
+        "[emotion:happy][gesture:Think] Modern magic relies on precise CAD activation sequences—much like how Gemini Nano runs neural inference on your Tensor NPU!"
+      else ->
+        "[emotion:happy][gesture:Nod] I hear you clearly! Once AICore finishes initializing Gemini Nano on your Pixel 10 Pro XL, every reply will stream directly from the on-device NPU."
+    }
+  }
+
+  private fun estimateTokens(text: String): Int {
+    if (text.isEmpty()) return 0
+    var cjkCount = 0
+    val nonCjk = StringBuilder()
+    for (ch in text) {
+      val code = ch.code
+      if ((code in 0x4E00..0x9FFF) || (code in 0x3040..0x309F) || (code in 0x30A0..0x30FF) || (code in 0xAC00..0xD7AF)) {
+        cjkCount++
+      } else {
+        nonCjk.append(ch)
+      }
+    }
+    val latinWords = nonCjk.toString().trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    return maxOf(1, cjkCount + latinWords)
+  }
+
+  fun close() {
+    runCatching { generativeModel.close() }
+  }
+}

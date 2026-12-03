@@ -1,0 +1,30 @@
+{
+  "desk_prop_teacup": {
+    "target_node": "Prop_Teacup",
+    "baked_glb": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_teacup\\baked_prop.glb",
+    "albedo_delit": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_teacup\\albedo_delit.png",
+    "normal_clean": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_teacup\\normal_clean.png",
+    "yaw_offset_deg": 0.0
+  },
+  "desk_prop_saucer": {
+    "target_node": "Prop_Saucer",
+    "baked_glb": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_saucer\\baked_prop.glb",
+    "albedo_delit": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_saucer\\albedo_delit.png",
+    "normal_clean": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_saucer\\normal_clean.png",
+    "yaw_offset_deg": 0.0
+  },
+  "desk_prop_plushie": {
+    "target_node": "Prop_Plushie",
+    "baked_glb": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_plushie\\baked_prop.glb",
+    "albedo_delit": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_plushie\\albedo_delit.png",
+    "normal_clean": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_plushie\\normal_clean.png",
+    "yaw_offset_deg": 0.0
+  },
+  "desk_prop_cad_terminal": {
+    "target_node": "HoloMonitor_Main",
+    "baked_glb": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_cad_terminal\\baked_prop.glb",
+    "albedo_delit": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_cad_terminal\\albedo_delit.png",
+    "normal_clean": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\aaa_stage2_bakes\\desk_props\\desk_prop_cad_terminal\\normal_clean.png",
+    "yaw_offset_deg": 180.0
+  }
+}

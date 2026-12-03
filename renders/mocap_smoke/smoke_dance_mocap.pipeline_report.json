@@ -1,0 +1,27 @@
+{
+  "backend": "rtmw3d",
+  "video": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\ref_dance_cozy_pop.mp4",
+  "smpl_npz": null,
+  "output_vrma": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap.vrma",
+  "paired_audio": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap.wav",
+  "preview_filmstrip": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_blender_qa.png",
+  "skeleton_mp4": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_skeleton.mp4",
+  "skeleton_contact": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_skeleton_contact.png",
+  "quality_json": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_quality.json",
+  "deployed_files": [],
+  "work_dir": "C:\\Users\\super\\Documents\\Antigravity\\joyful-pascal\\renders\\mocap_smoke\\smoke_dance_mocap_work",
+  "loop": true,
+  "smooth": "dance",
+  "butter_cutoff": null,
+  "fps": 0.0,
+  "speed": 1.0,
+  "mirror": false,
+  "no_face": false,
+  "static_camera": true,
+  "timings": {
+    "extract_sec": 7.01,
+    "solve_sec": 1.46,
+    "blender_export_sec": 21.07,
+    "total_sec": 29.55
+  }
+}

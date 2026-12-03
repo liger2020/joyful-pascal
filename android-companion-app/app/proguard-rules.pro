@@ -1,0 +1,49 @@
+# Miyuki Companion Proguard / R8 Configuration
+
+# 1. WebView JavascriptInterface Keep Rules
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# 2. Companion Three.js Bridge & Persistence Data Models
+-keep @kotlinx.serialization.Serializable class com.joyfulpascal.companion.data.** { *; }
+-keep enum com.joyfulpascal.companion.data.MessageRole { *; }
+
+# 3. Kotlinx Serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.SerializationKt
+
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    *** Companion;
+}
+
+-keepclasseswithmembers class * {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keepclassmembers class * {
+    @kotlinx.serialization.Serializable <fields>;
+}
+
+-keepclassmembers class * {
+    @kotlinx.serialization.SerialName <fields>;
+}
+
+-keepnames class * implements kotlinx.serialization.KSerializer
+-keepclassmembers class * implements kotlinx.serialization.KSerializer {
+    static ** INSTANCE;
+    <fields>;
+}
+
+# 4. Kotlinx Coroutines
+-dontwarn kotlinx.coroutines.**
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+
+# 5. Google ML Kit GenAI Prompt API / AICore
+-keep class com.google.mlkit.genai.** { *; }
+-dontwarn com.google.mlkit.genai.**

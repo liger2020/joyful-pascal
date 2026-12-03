@@ -1,0 +1,813 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Avatar;
+using JoyfulPascal.Desktop.Core;
+using UniGLTF;
+using UniVRM10;
+using UnityEngine;
+
+namespace JoyfulPascal.Desktop.Desktop
+{
+    [Serializable]
+    public sealed class WardrobeSlotEntry
+    {
+        public string slotId = string.Empty;
+        public string displayName = string.Empty;
+        public string vrmFileName = string.Empty;
+        public string thumbnailFileName = string.Empty;
+        public string addedAtIso = string.Empty;
+    }
+
+    [Serializable]
+    internal sealed class WardrobeSlotsIndexDto
+    {
+        public List<WardrobeSlotEntry> slots = new List<WardrobeSlotEntry>();
+    }
+
+    /// <summary>
+    /// Validates, stages, and loads custom .vrm avatars at runtime via UniVRM 1.0,
+    /// retargeting character-space gesture tracks onto the target rig's rest orientation
+    /// and committing cache replacement only after load and humanoid validation succeed.
+    /// Also manages 1-click saved external .vrm outfit slots in wardrobe_slots\.
+    /// </summary>
+    public sealed class VrmRuntimeAvatarLoader : IAvatarRuntimeLoader
+    {
+        public const string CachedModelFileName = "user_loaded_model.vrm";
+        public const string WardrobeSlotsFolderName = "wardrobe_slots";
+        public const string WardrobeIndexFileName = "slots.json";
+
+        private readonly MiyukiUnityBridge _bridge;
+        private readonly CompanionEventBus _eventBus;
+        private readonly string _storageDirectory;
+        private readonly string _wardrobeSlotsDirectory;
+        private readonly GameObject _defaultAvatarRoot;
+        private readonly Vrm10Instance _defaultVrmInstance;
+        private readonly Func<string, CancellationToken, Task<Vrm10Instance>> _vrmLoadFunc;
+        private readonly List<WardrobeSlotEntry> _wardrobeSlots = new List<WardrobeSlotEntry>();
+
+        private GameObject _activeCustomRoot;
+        private bool _isLoading;
+
+        public bool IsCustomAvatarActive { get; private set; }
+        public string ActiveModelPath { get; private set; } = string.Empty;
+        public string ActiveWardrobeSlotId { get; private set; } = string.Empty;
+        public string CachedCustomModelPath => Path.Combine(_storageDirectory, CachedModelFileName);
+        public string WardrobeSlotsDirectory => _wardrobeSlotsDirectory;
+        public IReadOnlyList<WardrobeSlotEntry> WardrobeSlots => _wardrobeSlots;
+
+        public VrmRuntimeAvatarLoader(
+            MiyukiUnityBridge bridge,
+            CompanionEventBus eventBus = null,
+            string customStorageDirectory = null,
+            GameObject defaultAvatarRoot = null,
+            Func<string, CancellationToken, Task<Vrm10Instance>> customVrmLoader = null)
+        {
+            _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+            _eventBus = eventBus;
+            _defaultAvatarRoot = defaultAvatarRoot != null ? defaultAvatarRoot : bridge.AvatarRoot;
+            _defaultVrmInstance = _defaultAvatarRoot != null
+                ? _defaultAvatarRoot.GetComponentInChildren<Vrm10Instance>(true)
+                : bridge.ActiveVrmInstance;
+            _vrmLoadFunc = customVrmLoader ?? DefaultLoadVrmAsync;
+
+            _storageDirectory = !string.IsNullOrWhiteSpace(customStorageDirectory)
+                ? customStorageDirectory
+                : Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "JoyfulPascal",
+                    "MiyukiDesktop",
+                    "custom_models");
+
+            string parentDir = Path.GetDirectoryName(_storageDirectory);
+            _wardrobeSlotsDirectory = !string.IsNullOrWhiteSpace(parentDir)
+                ? Path.Combine(parentDir, WardrobeSlotsFolderName)
+                : Path.Combine(_storageDirectory, WardrobeSlotsFolderName);
+
+            LoadWardrobeSlotsIndex();
+        }
+
+        public Task<AvatarLoadResult> LoadCustomVrmAsync(string sourceFilePath, CancellationToken cancellationToken = default)
+        {
+            return LoadCustomVrmInternalAsync(sourceFilePath, wardrobeSlotId: string.Empty, displayNameOverride: null, cancellationToken);
+        }
+
+        private async Task<AvatarLoadResult> LoadCustomVrmInternalAsync(
+            string sourceFilePath,
+            string wardrobeSlotId,
+            string displayNameOverride,
+            CancellationToken cancellationToken)
+        {
+            if (_isLoading)
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, "Another VRM load operation is already in progress.");
+            }
+
+            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
+            if (!validation.IsValid)
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, validation.ErrorMessage);
+            }
+
+            _isLoading = true;
+            string stagingPath = null;
+            GameObject pendingRoot = null;
+            bool committedToBridge = false;
+
+            try
+            {
+                Directory.CreateDirectory(_storageDirectory);
+
+                string fullSrc = Path.GetFullPath(sourceFilePath);
+                string fullCache = Path.GetFullPath(CachedCustomModelPath);
+                bool loadingFromCached = string.Equals(fullSrc, fullCache, StringComparison.OrdinalIgnoreCase);
+
+                string pathToLoad;
+                if (loadingFromCached)
+                {
+                    pathToLoad = fullCache;
+                }
+                else
+                {
+                    stagingPath = Path.Combine(_storageDirectory, $"staging_{Guid.NewGuid():N}.vrm");
+                    File.Copy(fullSrc, stagingPath, overwrite: true);
+                    pathToLoad = stagingPath;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                Vrm10Instance loadedVrm = await _vrmLoadFunc(pathToLoad, cancellationToken);
+                if (loadedVrm == null || loadedVrm.gameObject == null)
+                {
+                    return new AvatarLoadResult(false, ActiveModelPath, "UniVRM returned a null Vrm10Instance.");
+                }
+
+                pendingRoot = loadedVrm.gameObject;
+                ConfigureLoadedRig(pendingRoot, loadedVrm);
+
+                Animator newAnimator = pendingRoot.GetComponentInChildren<Animator>(true);
+                if (!IsValidHumanoidRig(pendingRoot.transform, newAnimator, loadedVrm))
+                {
+                    return new AvatarLoadResult(false, ActiveModelPath, "Loaded VRM is missing required Humanoid rig or Head/Hips bones.");
+                }
+
+                List<MiyukiUnityBridge.GestureClipData> retargetedClips = RetargetGestureClips(
+                    _bridge.GestureClipTemplates,
+                    pendingRoot.transform,
+                    newAnimator,
+                    loadedVrm,
+                    retargetFromCharacterSpace: true);
+
+                AttachHitColliders(pendingRoot.transform, newAnimator, loadedVrm);
+
+                string finalCachedPath = loadingFromCached
+                    ? fullCache
+                    : CommitStagingToCache(stagingPath, fullCache);
+                stagingPath = null;
+
+                GameObject previousCustom = _activeCustomRoot;
+                _activeCustomRoot = pendingRoot;
+                committedToBridge = true;
+
+                if (_defaultAvatarRoot != null && _defaultAvatarRoot != pendingRoot)
+                {
+                    _defaultAvatarRoot.SetActive(false);
+                }
+
+                _bridge.RebindAvatarRoot(pendingRoot, loadedVrm, retargetedClips);
+
+                if (previousCustom != null && previousCustom != pendingRoot)
+                {
+                    DestroyGameObjectSafe(previousCustom);
+                }
+
+                IsCustomAvatarActive = true;
+                ActiveModelPath = finalCachedPath;
+                ActiveWardrobeSlotId = wardrobeSlotId ?? string.Empty;
+
+                string displayName = !string.IsNullOrWhiteSpace(displayNameOverride)
+                    ? displayNameOverride.Trim()
+                    : Path.GetFileNameWithoutExtension(sourceFilePath);
+                _eventBus?.Publish(new AvatarChangedEvent(true, finalCachedPath, displayName));
+                return new AvatarLoadResult(true, finalCachedPath);
+            }
+            catch (OperationCanceledException)
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, "VRM load was cancelled.");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[VrmRuntimeAvatarLoader] Failed to load custom VRM: {ex.Message}");
+                return new AvatarLoadResult(false, ActiveModelPath, ex.Message);
+            }
+            finally
+            {
+                if (!committedToBridge && pendingRoot != null)
+                {
+                    DestroyGameObjectSafe(pendingRoot);
+                }
+
+                TryDeleteFile(stagingPath);
+                _isLoading = false;
+            }
+        }
+
+        public void ResetToDefaultAvatar()
+        {
+            if (_defaultAvatarRoot == null) return;
+
+            GameObject customToRemove = _activeCustomRoot;
+            _activeCustomRoot = null;
+
+            _defaultAvatarRoot.SetActive(true);
+
+            Animator defaultAnimator = _defaultAvatarRoot.GetComponentInChildren<Animator>(true);
+            List<MiyukiUnityBridge.GestureClipData> defaultClips = RetargetGestureClips(
+                _bridge.GestureClipTemplates,
+                _defaultAvatarRoot.transform,
+                defaultAnimator,
+                _defaultVrmInstance,
+                retargetFromCharacterSpace: false);
+
+            _bridge.RebindAvatarRoot(_defaultAvatarRoot, _defaultVrmInstance, defaultClips);
+
+            if (customToRemove != null && customToRemove != _defaultAvatarRoot)
+            {
+                DestroyGameObjectSafe(customToRemove);
+            }
+
+            IsCustomAvatarActive = false;
+            ActiveModelPath = string.Empty;
+            ActiveWardrobeSlotId = string.Empty;
+            _eventBus?.Publish(new AvatarChangedEvent(false, string.Empty, "Shiba Miyuki"));
+        }
+
+        // ---------------------------------------------------------------------
+        // Saved External .vrm Wardrobe Outfit Slots
+        // ---------------------------------------------------------------------
+
+        public IReadOnlyList<WardrobeSlotEntry> RefreshWardrobeSlots()
+        {
+            LoadWardrobeSlotsIndex();
+            return _wardrobeSlots;
+        }
+
+        public async Task<AvatarLoadResult> ImportWardrobeSlotAsync(
+            string sourceFilePath,
+            string displayName = null,
+            bool activateImmediately = true,
+            CancellationToken cancellationToken = default)
+        {
+            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
+            if (!validation.IsValid)
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, validation.ErrorMessage);
+            }
+
+            Directory.CreateDirectory(_wardrobeSlotsDirectory);
+            string slotId = "slot_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            string vrmFileName = slotId + ".vrm";
+            string thumbFileName = slotId + ".png";
+            string destVrmPath = Path.Combine(_wardrobeSlotsDirectory, vrmFileName);
+            string destThumbPath = Path.Combine(_wardrobeSlotsDirectory, thumbFileName);
+
+            File.Copy(Path.GetFullPath(sourceFilePath), destVrmPath, overwrite: true);
+            WriteSlotThumbnailFile(destVrmPath, destThumbPath);
+
+            string cleanName = string.IsNullOrWhiteSpace(displayName)
+                ? Path.GetFileNameWithoutExtension(sourceFilePath)
+                : displayName.Trim();
+
+            var entry = new WardrobeSlotEntry
+            {
+                slotId = slotId,
+                displayName = cleanName,
+                vrmFileName = vrmFileName,
+                thumbnailFileName = thumbFileName,
+                addedAtIso = DateTime.UtcNow.ToString("O")
+            };
+            _wardrobeSlots.Add(entry);
+            SaveWardrobeSlotsIndex();
+
+            if (!activateImmediately)
+            {
+                return new AvatarLoadResult(true, destVrmPath);
+            }
+
+            AvatarLoadResult loadResult = await ActivateWardrobeSlotAsync(slotId, cancellationToken);
+            if (!loadResult.Success)
+            {
+                _wardrobeSlots.RemoveAll(s => string.Equals(s.slotId, slotId, StringComparison.OrdinalIgnoreCase));
+                SaveWardrobeSlotsIndex();
+                TryDeleteFile(destVrmPath);
+                TryDeleteFile(destThumbPath);
+            }
+            return loadResult;
+        }
+
+        public async Task<AvatarLoadResult> ActivateWardrobeSlotAsync(string slotId, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(slotId))
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, "Invalid wardrobe slot ID.");
+            }
+
+            WardrobeSlotEntry entry = FindSlot(slotId);
+            if (entry == null)
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, $"Wardrobe slot '{slotId}' was not found.");
+            }
+
+            string slotVrmPath = Path.Combine(_wardrobeSlotsDirectory, entry.vrmFileName);
+            if (!File.Exists(slotVrmPath))
+            {
+                return new AvatarLoadResult(false, ActiveModelPath, $"Missing .vrm file for slot '{entry.displayName}'.");
+            }
+
+            return await LoadCustomVrmInternalAsync(slotVrmPath, entry.slotId, entry.displayName, cancellationToken);
+        }
+
+        public bool RenameWardrobeSlot(string slotId, string newDisplayName)
+        {
+            if (string.IsNullOrWhiteSpace(slotId) || string.IsNullOrWhiteSpace(newDisplayName)) return false;
+            WardrobeSlotEntry entry = FindSlot(slotId);
+            if (entry == null) return false;
+            entry.displayName = newDisplayName.Trim();
+            SaveWardrobeSlotsIndex();
+            return true;
+        }
+
+        public bool DeleteWardrobeSlot(string slotId)
+        {
+            if (string.IsNullOrWhiteSpace(slotId)) return false;
+            WardrobeSlotEntry entry = FindSlot(slotId);
+            if (entry == null) return false;
+
+            bool wasActive = string.Equals(ActiveWardrobeSlotId, entry.slotId, StringComparison.OrdinalIgnoreCase);
+            _wardrobeSlots.Remove(entry);
+            SaveWardrobeSlotsIndex();
+
+            TryDeleteFile(Path.Combine(_wardrobeSlotsDirectory, entry.vrmFileName));
+            TryDeleteFile(Path.Combine(_wardrobeSlotsDirectory, entry.thumbnailFileName));
+
+            if (wasActive)
+            {
+                ReturnToBuiltInWardrobe();
+            }
+            return true;
+        }
+
+        public void ReturnToBuiltInWardrobe()
+        {
+            ActiveWardrobeSlotId = string.Empty;
+            if (IsCustomAvatarActive)
+            {
+                ResetToDefaultAvatar();
+            }
+            _bridge?.WardrobeController?.ApplyWardrobeVisibilityImmediate();
+        }
+
+        public Texture2D LoadSlotThumbnailTexture(WardrobeSlotEntry entry)
+        {
+            if (entry == null || string.IsNullOrWhiteSpace(entry.thumbnailFileName)) return null;
+            string thumbPath = Path.Combine(_wardrobeSlotsDirectory, entry.thumbnailFileName);
+            if (!File.Exists(thumbPath)) return null;
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(thumbPath);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false);
+                if (ImageConversion.LoadImage(tex, bytes))
+                {
+                    tex.hideFlags = HideFlags.HideAndDontSave;
+                    return tex;
+                }
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+            catch
+            {
+                // Best-effort thumbnail load
+            }
+            return null;
+        }
+
+        private WardrobeSlotEntry FindSlot(string slotId)
+        {
+            for (int i = 0; i < _wardrobeSlots.Count; i++)
+            {
+                if (string.Equals(_wardrobeSlots[i].slotId, slotId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _wardrobeSlots[i];
+                }
+            }
+            return null;
+        }
+
+        private void LoadWardrobeSlotsIndex()
+        {
+            _wardrobeSlots.Clear();
+            string indexPath = Path.Combine(_wardrobeSlotsDirectory, WardrobeIndexFileName);
+            if (!File.Exists(indexPath)) return;
+
+            try
+            {
+                string json = File.ReadAllText(indexPath);
+                var dto = JsonUtility.FromJson<WardrobeSlotsIndexDto>(json);
+                if (dto?.slots != null)
+                {
+                    for (int i = 0; i < dto.slots.Count; i++)
+                    {
+                        WardrobeSlotEntry e = dto.slots[i];
+                        if (e == null || string.IsNullOrWhiteSpace(e.slotId) || string.IsNullOrWhiteSpace(e.vrmFileName)) continue;
+                        if (File.Exists(Path.Combine(_wardrobeSlotsDirectory, e.vrmFileName)))
+                        {
+                            _wardrobeSlots.Add(e);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[VrmRuntimeAvatarLoader] Could not read wardrobe slots index: {ex.Message}");
+            }
+        }
+
+        private void SaveWardrobeSlotsIndex()
+        {
+            Directory.CreateDirectory(_wardrobeSlotsDirectory);
+            var dto = new WardrobeSlotsIndexDto { slots = new List<WardrobeSlotEntry>(_wardrobeSlots) };
+            string json = JsonUtility.ToJson(dto, prettyPrint: true);
+            string indexPath = Path.Combine(_wardrobeSlotsDirectory, WardrobeIndexFileName);
+            File.WriteAllText(indexPath, json);
+        }
+
+        private static void WriteSlotThumbnailFile(string vrmPath, string destThumbPath)
+        {
+            if (TryExtractVrmThumbnailPng(vrmPath, out byte[] embeddedPng) && embeddedPng != null && embeddedPng.Length > 16)
+            {
+                File.WriteAllBytes(destThumbPath, embeddedPng);
+                return;
+            }
+
+            const int sz = 96;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, mipChain: false);
+            float half = (sz - 1) * 0.5f;
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float nx = (x - half) / half;
+                    float ny = (y - half) / half;
+                    float r = Mathf.Sqrt(nx * nx + ny * ny);
+                    float ang = Mathf.Atan2(ny, nx);
+                    float star = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang * 3f)), 8f) * Mathf.Clamp01(1f - r * 1.15f);
+                    Color bg = Color.Lerp(new Color(0.10f, 0.16f, 0.28f, 1f), new Color(0.18f, 0.34f, 0.52f, 1f), Mathf.Clamp01(0.5f + 0.5f * ny));
+                    Color col = Color.Lerp(bg, new Color(0.62f, 0.94f, 1.0f, 1f), Mathf.Clamp01(star * 0.85f));
+                    tex.SetPixel(x, y, col);
+                }
+            }
+            tex.Apply();
+            File.WriteAllBytes(destThumbPath, ImageConversion.EncodeToPNG(tex));
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+
+        private static bool TryExtractVrmThumbnailPng(string vrmPath, out byte[] pngBytes)
+        {
+            pngBytes = null;
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(vrmPath);
+                if (bytes.Length < 28) return false;
+                uint magic = BitConverter.ToUInt32(bytes, 0);
+                if (magic != 0x46546C67) return false;
+                int jsonLen = BitConverter.ToInt32(bytes, 12);
+                int jsonType = BitConverter.ToInt32(bytes, 16);
+                if (jsonType != 0x4E4F534A || jsonLen <= 0 || 20 + jsonLen + 8 > bytes.Length) return false;
+
+                string json = System.Text.Encoding.UTF8.GetString(bytes, 20, jsonLen);
+                int binHeaderOff = 20 + jsonLen;
+                int binLen = BitConverter.ToInt32(bytes, binHeaderOff);
+                int binStart = binHeaderOff + 8;
+                if (binLen <= 0 || binStart + binLen > bytes.Length) return false;
+
+                if (!MiniJson.TryDeserialize(json, out object rootObj, out _) || !(rootObj is Dictionary<string, object> root))
+                {
+                    return false;
+                }
+
+                int imgIndex = -1;
+                if (root.TryGetValue("extensions", out object extObj) && extObj is Dictionary<string, object> extensions)
+                {
+                    // VRM 1.0: extensions.VRMC_vrm.meta.thumbnailImage (glTF image index)
+                    if (extensions.TryGetValue("VRMC_vrm", out object vrm1Obj) && vrm1Obj is Dictionary<string, object> vrm1 &&
+                        vrm1.TryGetValue("meta", out object meta1Obj) && meta1Obj is Dictionary<string, object> meta1 &&
+                        TryReadInt(meta1, "thumbnailImage", out int vrm1ImgIdx))
+                    {
+                        imgIndex = vrm1ImgIdx;
+                    }
+                    // VRM 0.x: extensions.VRM.meta.texture (glTF texture index -> textures[t].source)
+                    else if (extensions.TryGetValue("VRM", out object vrm0Obj) && vrm0Obj is Dictionary<string, object> vrm0 &&
+                        vrm0.TryGetValue("meta", out object meta0Obj) && meta0Obj is Dictionary<string, object> meta0 &&
+                        TryReadInt(meta0, "texture", out int vrm0TexIdx) &&
+                        root.TryGetValue("textures", out object texListObj) && texListObj is List<object> texList &&
+                        vrm0TexIdx >= 0 && vrm0TexIdx < texList.Count &&
+                        texList[vrm0TexIdx] is Dictionary<string, object> texDict &&
+                        TryReadInt(texDict, "source", out int vrm0ImgIdx))
+                    {
+                        imgIndex = vrm0ImgIdx;
+                    }
+                }
+
+                if (imgIndex < 0) return false;
+                if (!root.TryGetValue("images", out object imgListObj) || !(imgListObj is List<object> imgList) || imgIndex >= imgList.Count) return false;
+                if (!(imgList[imgIndex] is Dictionary<string, object> imgDict) || !TryReadInt(imgDict, "bufferView", out int bvIdx)) return false;
+                if (!root.TryGetValue("bufferViews", out object bvListObj) || !(bvListObj is List<object> bvList) || bvIdx < 0 || bvIdx >= bvList.Count) return false;
+                if (!(bvList[bvIdx] is Dictionary<string, object> bvDict)) return false;
+
+                int bvOffset = TryReadInt(bvDict, "byteOffset", out int parsedOff) ? parsedOff : 0;
+                if (!TryReadInt(bvDict, "byteLength", out int bvLength) || bvLength <= 16) return false;
+                if (bvOffset < 0 || bvOffset + bvLength > binLen) return false;
+
+                pngBytes = new byte[bvLength];
+                Buffer.BlockCopy(bytes, binStart + bvOffset, pngBytes, 0, bvLength);
+                return true;
+            }
+            catch
+            {
+                // Fallback to generated badge
+            }
+            return false;
+        }
+
+        private static bool TryReadInt(Dictionary<string, object> dict, string key, out int value)
+        {
+            value = -1;
+            if (dict == null || !dict.TryGetValue(key, out object raw) || raw == null) return false;
+            if (raw is long l) { value = (int)l; return true; }
+            if (raw is int i) { value = i; return true; }
+            if (raw is double d) { value = (int)d; return true; }
+            return false;
+        }
+
+        /// <summary>
+        /// Converts a character-space gesture rotation into a target bone's localRotation using its T-pose rest frame.
+        /// </summary>
+        public static Quaternion ComputeRetargetedLocalRotation(
+            Quaternion characterRotation,
+            Quaternion targetInitLocal,
+            Quaternion targetInitWorld)
+        {
+            Quaternion invInitWorld = Quaternion.Inverse(targetInitWorld);
+            Quaternion qDeltaLocal = invInitWorld * characterRotation * targetInitWorld;
+            return Quaternion.Normalize(targetInitLocal * qDeltaLocal);
+        }
+
+        /// <summary>
+        /// Retargets template gesture clips onto a target rig, recomputing bone-local rotations from
+        /// character-space keyframes when <paramref name="retargetFromCharacterSpace"/> is true.
+        /// </summary>
+        public static List<MiyukiUnityBridge.GestureClipData> RetargetGestureClips(
+            IReadOnlyList<MiyukiUnityBridge.GestureClipData> templates,
+            Transform rigRoot,
+            Animator animator,
+            Vrm10Instance vrm,
+            bool retargetFromCharacterSpace = true)
+        {
+            var result = new List<MiyukiUnityBridge.GestureClipData>();
+            if (templates == null || rigRoot == null) return result;
+
+            Quaternion invRootRot = Quaternion.Inverse(rigRoot.rotation);
+
+            for (int c = 0; c < templates.Count; c++)
+            {
+                MiyukiUnityBridge.GestureClipData src = templates[c];
+                if (src == null) continue;
+
+                var dst = new MiyukiUnityBridge.GestureClipData
+                {
+                    name = src.name,
+                    duration = src.duration,
+                    loop = src.loop,
+                    tracks = new List<MiyukiUnityBridge.BonePoseTrack>()
+                };
+
+                if (src.tracks != null)
+                {
+                    for (int t = 0; t < src.tracks.Count; t++)
+                    {
+                        MiyukiUnityBridge.BonePoseTrack track = src.tracks[t];
+                        if (track == null || string.IsNullOrEmpty(track.humanoidBone)) continue;
+
+                        Transform targetBone = ResolveRigBone(rigRoot, animator, vrm, track.humanoidBone);
+                        if (targetBone == null) continue;
+
+                        Quaternion[] retargetedRots = RetargetTrackRotations(track, targetBone, invRootRot, retargetFromCharacterSpace);
+                        dst.tracks.Add(new MiyukiUnityBridge.BonePoseTrack
+                        {
+                            humanoidBone = track.humanoidBone,
+                            boneTransform = targetBone,
+                            times = track.times != null ? (float[])track.times.Clone() : Array.Empty<float>(),
+                            rotations = retargetedRots,
+                            characterRotations = track.characterRotations != null
+                                ? (Quaternion[])track.characterRotations.Clone()
+                                : Array.Empty<Quaternion>()
+                        });
+                    }
+                }
+
+                result.Add(dst);
+            }
+
+            return result;
+        }
+
+        private static Quaternion[] RetargetTrackRotations(
+            MiyukiUnityBridge.BonePoseTrack track,
+            Transform targetBone,
+            Quaternion invRootRot,
+            bool retargetFromCharacterSpace)
+        {
+            bool hasCharRots = retargetFromCharacterSpace &&
+                               track.characterRotations != null &&
+                               track.characterRotations.Length > 0;
+
+            if (!hasCharRots)
+            {
+                return track.rotations != null ? (Quaternion[])track.rotations.Clone() : Array.Empty<Quaternion>();
+            }
+
+            Quaternion targetInitLocal = targetBone.localRotation;
+            Quaternion targetInitWorld = invRootRot * targetBone.rotation;
+
+            int count = track.characterRotations.Length;
+            var rots = new Quaternion[count];
+            for (int k = 0; k < count; k++)
+            {
+                rots[k] = ComputeRetargetedLocalRotation(track.characterRotations[k], targetInitLocal, targetInitWorld);
+                if (k > 0 && Quaternion.Dot(rots[k - 1], rots[k]) < 0f)
+                {
+                    rots[k] = new Quaternion(-rots[k].x, -rots[k].y, -rots[k].z, -rots[k].w);
+                }
+            }
+            return rots;
+        }
+
+        private static Task<Vrm10Instance> DefaultLoadVrmAsync(string path, CancellationToken ct)
+        {
+            IMaterialDescriptorGenerator materialGenerator =
+                Vrm10MaterialDescriptorGeneratorUtility.GetValidVrm10MaterialDescriptorGenerator();
+
+            return Vrm10.LoadPathAsync(
+                path,
+                canLoadVrm0X: true,
+                controlRigGenerationOption: ControlRigGenerationOption.None,
+                showMeshes: true,
+                materialGenerator: materialGenerator,
+                ct: ct);
+        }
+
+        private static bool IsValidHumanoidRig(Transform rigRoot, Animator animator, Vrm10Instance vrm)
+        {
+            bool hasHumanoidAnimator = animator != null && animator.isHuman;
+            bool hasHumanoidVrm = vrm != null && vrm.TryGetBoneTransform(HumanBodyBones.Hips, out _);
+            if (!hasHumanoidAnimator && !hasHumanoidVrm) return false;
+
+            Transform head = ResolveRigBone(rigRoot, animator, vrm, "Head");
+            Transform hips = ResolveRigBone(rigRoot, animator, vrm, "Hips");
+            return head != null && hips != null;
+        }
+
+        private static string CommitStagingToCache(string stagingPath, string destPath)
+        {
+            if (File.Exists(destPath))
+            {
+                File.Replace(stagingPath, destPath, destinationBackupFileName: null);
+            }
+            else
+            {
+                File.Move(stagingPath, destPath);
+            }
+            return destPath;
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            try
+            {
+                File.Delete(path);
+            }
+            catch (IOException)
+            {
+                // Ignore best-effort temp cleanup error
+            }
+        }
+
+        private void ConfigureLoadedRig(GameObject newRoot, Vrm10Instance loadedVrm)
+        {
+            Transform parent = _defaultAvatarRoot != null ? _defaultAvatarRoot.transform.parent : null;
+            if (parent != null)
+            {
+                newRoot.transform.SetParent(parent, worldPositionStays: false);
+            }
+
+            newRoot.transform.localPosition = Vector3.zero;
+            newRoot.transform.localRotation = Quaternion.identity;
+            newRoot.transform.localScale = Vector3.one;
+
+            loadedVrm.enabled = true;
+            loadedVrm.UpdateType = Vrm10Instance.UpdateTypes.LateUpdate;
+
+            Animator anim = newRoot.GetComponentInChildren<Animator>(true);
+            if (anim != null)
+            {
+                anim.applyRootMotion = false;
+            }
+
+            SkinnedMeshRenderer[] renderers = newRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] != null)
+                {
+                    renderers[i].updateWhenOffscreen = true;
+                }
+            }
+        }
+
+        private static Transform ResolveRigBone(Transform rigRoot, Animator animator, Vrm10Instance vrm, string vrmBoneName)
+        {
+            if (MiyukiUnityBridge.TryMapVrmBoneToUnity(vrmBoneName, out HumanBodyBones unityBone))
+            {
+                if (animator != null && animator.isHuman)
+                {
+                    Transform animBone = animator.GetBoneTransform(unityBone);
+                    if (animBone != null) return animBone;
+                }
+
+                if (vrm != null && vrm.TryGetBoneTransform(unityBone, out Transform vrmBone))
+                {
+                    return vrmBone;
+                }
+            }
+
+            return FindChildRecursive(rigRoot, vrmBoneName);
+        }
+
+        private static void AttachHitColliders(Transform rigRoot, Animator animator, Vrm10Instance vrm)
+        {
+            Transform headBone = ResolveRigBone(rigRoot, animator, vrm, "Head") ?? rigRoot;
+            if (FindChildRecursive(rigRoot, "HeadHitCollider") == null)
+            {
+                var headHit = new GameObject("HeadHitCollider");
+                headHit.transform.SetParent(headBone, false);
+                headHit.transform.localPosition = headBone == rigRoot ? new Vector3(0f, 1.45f, 0f) : new Vector3(0f, 0.08f, 0f);
+                var sphere = headHit.AddComponent<SphereCollider>();
+                sphere.radius = 0.16f;
+                sphere.center = Vector3.zero;
+            }
+
+            Transform chestBone = ResolveRigBone(rigRoot, animator, vrm, "UpperChest")
+                ?? ResolveRigBone(rigRoot, animator, vrm, "Chest")
+                ?? ResolveRigBone(rigRoot, animator, vrm, "Spine")
+                ?? rigRoot;
+
+            if (FindChildRecursive(rigRoot, "BodyHitCollider") == null)
+            {
+                var bodyHit = new GameObject("BodyHitCollider");
+                bodyHit.transform.SetParent(chestBone, false);
+                bodyHit.transform.localPosition = chestBone == rigRoot ? new Vector3(0f, 0.95f, 0f) : Vector3.zero;
+                var capsule = bodyHit.AddComponent<CapsuleCollider>();
+                capsule.radius = 0.20f;
+                capsule.height = 0.75f;
+                capsule.center = Vector3.zero;
+            }
+        }
+
+        private static Transform FindChildRecursive(Transform parent, string name)
+        {
+            if (parent == null || string.IsNullOrEmpty(name)) return null;
+            if (string.Equals(parent.name, name, StringComparison.OrdinalIgnoreCase)) return parent;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform found = FindChildRecursive(parent.GetChild(i), name);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void DestroyGameObjectSafe(GameObject target)
+        {
+            if (target == null) return;
+            if (Application.isPlaying)
+            {
+                UnityEngine.Object.Destroy(target);
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+    }
+}

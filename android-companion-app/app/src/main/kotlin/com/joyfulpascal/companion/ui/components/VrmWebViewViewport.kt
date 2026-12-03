@@ -1,0 +1,458 @@
+package com.joyfulpascal.companion.ui.components
+
+import android.annotation.SuppressLint
+import androidx.core.graphics.toColorInt
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.webkit.WebViewAssetLoader
+import com.joyfulpascal.companion.data.BodyProportions
+import com.joyfulpascal.companion.data.ModelStats
+import java.io.File
+import java.lang.ref.WeakReference
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+
+object MiyukiBridgeScriptBuilder {
+  val VALID_EMOTIONS = setOf("neutral", "happy", "angry", "sad", "relaxed", "surprised")
+  val VALID_GESTURES = setOf("Idle", "Wave", "Peace", "Nod", "Think", "Bow", "Headpat_React")
+  val VALID_VISEMES = setOf("aa", "ih", "ou", "ee", "oh")
+  val VALID_CAMERA_PRESETS = setOf("face", "upper", "full")
+  val VALID_ENVIRONMENT_PRESETS = setOf("Studio Dark", "Daylight Sun", "Sunset Warmth", "Midnight Neon", "AR Desk Mode")
+  val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
+
+  fun sanitizeFloat(value: Float, min: Float, max: Float, default: Float): Float {
+    return if (value.isFinite()) value.coerceIn(min, max) else default
+  }
+
+  fun quote(string: String?): String {
+    if (string == null || string.isEmpty()) return "\"\""
+    val quoted = runCatching { JSONObject.quote(string) }.getOrNull()
+    if (!quoted.isNullOrEmpty() && quoted != "null") {
+      return quoted
+    }
+    val sb = StringBuilder(string.length + 8)
+    sb.append('"')
+    for (c in string) {
+      when (c) {
+        '\\', '"' -> sb.append('\\').append(c)
+        '\b' -> sb.append("\\b")
+        '\t' -> sb.append("\\t")
+        '\n' -> sb.append("\\n")
+        '\u000c' -> sb.append("\\f")
+        '\r' -> sb.append("\\r")
+        else -> {
+          if (c.code < ' '.code) {
+            val hex = "000" + Integer.toHexString(c.code)
+            sb.append("\\u").append(hex.substring(hex.length - 4))
+          } else {
+            sb.append(c)
+          }
+        }
+      }
+    }
+    sb.append('"')
+    return sb.toString()
+  }
+
+  fun buildSetExpression(emotion: String): String {
+    val clean = emotion.trim().lowercase()
+    val validated = if (clean in VALID_EMOTIONS) clean else "neutral"
+    val quoted = quote(validated)
+    return "window.CompanionBridge && window.CompanionBridge.setExpression($quoted);"
+  }
+
+  fun buildSetGesture(gesture: String, durationSec: Float): String {
+    val trimmed = gesture.trim()
+    val matched = VALID_GESTURES.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: "Idle"
+    val safeDuration = sanitizeFloat(durationSec, 0f, 60f, 0f)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setGesture($quoted, $safeDuration);"
+  }
+
+  fun buildSetViseme(vowel: String?, weight: Float): String {
+    val safeWeight = sanitizeFloat(weight, 0f, 1f, 0.85f)
+    if (vowel == null) {
+      return "window.CompanionBridge && window.CompanionBridge.setViseme(null, 0);"
+    }
+    val cleanVowel = vowel.trim().lowercase()
+    return if (cleanVowel in VALID_VISEMES) {
+      val quoted = quote(cleanVowel)
+      "window.CompanionBridge && window.CompanionBridge.setViseme($quoted, $safeWeight);"
+    } else {
+      "window.CompanionBridge && window.CompanionBridge.setViseme(null, 0);"
+    }
+  }
+
+  fun buildSetSpeaking(speaking: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setSpeaking($speaking);"
+  }
+
+  fun buildSetBodyProportions(bust: Float, waist: Float, hip: Float, thigh: Float): String {
+    val safeBust = sanitizeFloat(bust, 0f, 1.5f, 0f)
+    val safeWaist = sanitizeFloat(waist, 0f, 1.5f, 0f)
+    val safeHip = sanitizeFloat(hip, 0f, 1.5f, 0f)
+    val safeThigh = sanitizeFloat(thigh, 0f, 1.5f, 0f)
+    return "window.CompanionBridge && window.CompanionBridge.setBodyProportions($safeBust, $safeWaist, $safeHip, $safeThigh);"
+  }
+
+  fun buildSetCameraPreset(preset: String): String {
+    val clean = preset.trim().lowercase()
+    val validated = if (clean in VALID_CAMERA_PRESETS) clean else "upper"
+    val quoted = quote(validated)
+    return "window.CompanionBridge && window.CompanionBridge.setCameraPreset($quoted);"
+  }
+
+  fun buildSetEnvironmentPreset(preset: String): String {
+    val trimmed = preset.trim()
+    val matched = VALID_ENVIRONMENT_PRESETS.firstOrNull {
+      it.equals(trimmed, ignoreCase = true) ||
+        it.replace(" ", "-").equals(trimmed, ignoreCase = true) ||
+        it.replace(" ", "_").equals(trimmed, ignoreCase = true)
+    } ?: "Studio Dark"
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setEnvironmentPreset($quoted);"
+  }
+
+  fun buildSetLookAtTarget(normX: Float, normY: Float, active: Boolean): String {
+    val safeX = sanitizeFloat(normX, -1f, 1f, 0f)
+    val safeY = sanitizeFloat(normY, -1f, 1f, 0f)
+    return "window.CompanionBridge && window.CompanionBridge.setLookAtTarget($safeX, $safeY, $active);"
+  }
+
+  fun buildSetArPassthrough(enabled: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setArPassthrough($enabled);"
+  }
+
+  fun buildSetLiveliness(preset: String): String {
+    val clean = preset.trim().lowercase()
+    val validated = if (clean in VALID_LIVELINESS) clean else "natural"
+    val quoted = quote(validated)
+    return "window.CompanionBridge && window.CompanionBridge.setLiveliness($quoted);"
+  }
+
+  fun buildSetListening(listening: Boolean, intensity: Float = 0.5f): String {
+    val safeIntensity = sanitizeFloat(intensity, 0f, 1f, 0.5f)
+    return "window.CompanionBridge && window.CompanionBridge.setListening($listening, $safeIntensity);"
+  }
+
+  fun buildSetThinking(thinking: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setThinking($thinking);"
+  }
+}
+
+class VrmViewportController {
+  private val lock = Any()
+  private val mainHandler = Handler(Looper.getMainLooper())
+
+  private var webViewRef: WeakReference<WebView>? = null
+  internal var webView: WebView?
+    get() = synchronized(lock) { webViewRef?.get() }
+    set(value) = synchronized(lock) {
+      webViewRef = if (value != null) WeakReference(value) else null
+    }
+
+  private var isPageLoaded: Boolean = false
+  private val pendingScripts = mutableListOf<String>()
+
+  fun attachWebView(view: WebView) {
+    synchronized(lock) {
+      if (webViewRef?.get() !== view) {
+        webViewRef = WeakReference(view)
+        isPageLoaded = false
+      }
+    }
+  }
+
+  fun detachWebView() {
+    synchronized(lock) {
+      webViewRef?.clear()
+      webViewRef = null
+      isPageLoaded = false
+      pendingScripts.clear()
+    }
+  }
+
+  internal fun onPageReady() {
+    val (wv, toRun) = synchronized(lock) {
+      val currentWv = webViewRef?.get() ?: return@synchronized (null to emptyList())
+      if (isPageLoaded && pendingScripts.isEmpty()) {
+        return@synchronized (null to emptyList())
+      }
+      isPageLoaded = true
+      val list = pendingScripts.toList()
+      pendingScripts.clear()
+      currentWv to list
+    }
+    if (wv != null && toRun.isNotEmpty()) {
+      mainHandler.post {
+        if (webView === wv) {
+          toRun.forEach { script ->
+            wv.evaluateJavascript(script, null)
+          }
+        }
+      }
+    }
+  }
+
+  private fun evalJs(script: String) {
+    val wv = synchronized(lock) {
+      val currentWv = webViewRef?.get()
+      if (currentWv != null && isPageLoaded) {
+        currentWv
+      } else {
+        pendingScripts.add(script)
+        null
+      }
+    }
+    if (wv != null) {
+      mainHandler.post {
+        if (webView === wv) {
+          wv.evaluateJavascript(script, null)
+        }
+      }
+    }
+  }
+
+  fun setExpression(emotion: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetExpression(emotion))
+  }
+
+  fun setGesture(gesture: String, durationSec: Float = 0f) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetGesture(gesture, durationSec))
+  }
+
+  fun setViseme(vowel: String?, weight: Float = 0.85f) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetViseme(vowel, weight))
+  }
+
+  fun setSpeaking(speaking: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetSpeaking(speaking))
+  }
+
+  fun setBodyProportions(bust: Float, waist: Float, hip: Float, thigh: Float) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetBodyProportions(bust, waist, hip, thigh))
+  }
+
+  fun applyBodyProportions(props: BodyProportions) {
+    setBodyProportions(props.bustSize, props.waistSlim, props.hipWidth, props.thighFull)
+  }
+
+  fun setCameraPreset(preset: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetCameraPreset(preset))
+  }
+
+  fun setCameraView(preset: String) {
+    setCameraPreset(preset)
+  }
+
+  fun setEnvironmentPreset(preset: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetEnvironmentPreset(preset))
+  }
+
+  fun setLookAtTarget(normX: Float, normY: Float, active: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetLookAtTarget(normX, normY, active))
+  }
+
+  fun setArPassthrough(enabled: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetArPassthrough(enabled))
+  }
+
+  fun setLiveliness(preset: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetLiveliness(preset))
+  }
+
+  fun setListening(listening: Boolean, intensity: Float = 0.5f) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetListening(listening, intensity))
+  }
+
+  fun setThinking(thinking: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetThinking(thinking))
+  }
+
+  fun setBodyMorph(name: String, value: Float) {
+    val json = MiyukiBridgeScriptBuilder.quote(name)
+    val safeVal = MiyukiBridgeScriptBuilder.sanitizeFloat(value, 0f, 1.5f, 0f)
+    evalJs("window.CompanionBridge && window.CompanionBridge.setBodyMorph($json, $safeVal);")
+  }
+
+  fun resetBodyMorphs() {
+    evalJs("window.CompanionBridge && window.CompanionBridge.resetBodyMorphs();")
+  }
+
+  fun setOutline(enabled: Boolean) {
+    evalJs("window.CompanionBridge && window.CompanionBridge.setOutline($enabled);")
+  }
+
+  fun setTheme(theme: String) {
+    val json = MiyukiBridgeScriptBuilder.quote(theme)
+    evalJs("window.CompanionBridge && window.CompanionBridge.setTheme($json);")
+  }
+
+  fun loadModelUrl(url: String, displayName: String) {
+    val jsonUrl = MiyukiBridgeScriptBuilder.quote(url)
+    val jsonName = MiyukiBridgeScriptBuilder.quote(displayName)
+    evalJs("window.CompanionBridge && window.CompanionBridge.loadModelUrl($jsonUrl, $jsonName);")
+  }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun VrmWebViewViewport(
+  controller: VrmViewportController,
+  onModelLoaded: (ModelStats) -> Unit,
+  onModelError: (String) -> Unit,
+  onAvatarTouched: (String) -> Unit,
+  modifier: Modifier = Modifier,
+  isTransparent: Boolean = false
+) {
+  val json = remember { Json { ignoreUnknownKeys = true } }
+  val mainHandler = remember { Handler(Looper.getMainLooper()) }
+  var webViewRebuildKey by remember { mutableIntStateOf(0) }
+
+  val currentOnModelLoaded by rememberUpdatedState(onModelLoaded)
+  val currentOnModelError by rememberUpdatedState(onModelError)
+  val currentOnAvatarTouched by rememberUpdatedState(onAvatarTouched)
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner, controller) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> controller.webView?.onResume()
+        Lifecycle.Event.ON_PAUSE -> controller.webView?.onPause()
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
+  key(webViewRebuildKey) {
+    AndroidView(
+      modifier = modifier,
+      factory = { context ->
+        val customModelsDir = File(context.filesDir, "custom_models").apply { mkdirs() }
+        val assetLoader = WebViewAssetLoader.Builder()
+          .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+          .addPathHandler(
+            "/custom-models/",
+            WebViewAssetLoader.InternalStoragePathHandler(context, customModelsDir)
+          )
+          .build()
+
+        WebView(context).apply {
+          layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+          )
+          setBackgroundColor(if (isTransparent) android.graphics.Color.TRANSPARENT else "#0D1322".toColorInt())
+
+          settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+          }
+
+          addJavascriptInterface(
+            object {
+              @JavascriptInterface
+              fun onBridgeReady(@Suppress("UNUSED_PARAMETER") payload: String = "") {
+                mainHandler.post { controller.onPageReady() }
+              }
+
+              @JavascriptInterface
+              fun onModelLoaded(payloadJson: String) {
+                runCatching {
+                  val stats = json.decodeFromString<ModelStats>(payloadJson)
+                  mainHandler.post { currentOnModelLoaded(stats) }
+                }
+              }
+
+              @JavascriptInterface
+              fun onModelError(errorMsg: String) {
+                mainHandler.post { currentOnModelError(errorMsg) }
+              }
+
+              @JavascriptInterface
+              fun onAvatarTouched(zone: String) {
+                mainHandler.post { currentOnAvatarTouched(zone) }
+              }
+            },
+            "AndroidBridge"
+          )
+
+          webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+              view: WebView,
+              request: WebResourceRequest
+            ): WebResourceResponse? {
+              return assetLoader.shouldInterceptRequest(request.url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+              super.onPageFinished(view, url)
+              if (view != null &&
+                view == controller.webView &&
+                url?.startsWith("https://appassets.androidplatform.net/assets/viewer/index.html") == true
+              ) {
+                controller.onPageReady()
+              }
+            }
+
+            override fun onRenderProcessGone(
+              view: WebView,
+              detail: RenderProcessGoneDetail
+            ): Boolean {
+              controller.detachWebView()
+              runCatching { view.destroy() }
+              webViewRebuildKey++
+              currentOnModelError("3D renderer recovered after memory pressure")
+              return true
+            }
+          }
+
+          controller.attachWebView(this)
+          loadUrl("https://appassets.androidplatform.net/assets/viewer/index.html")
+        }
+      },
+      update = { webView ->
+        controller.attachWebView(webView)
+        webView.setBackgroundColor(if (isTransparent) android.graphics.Color.TRANSPARENT else "#0D1322".toColorInt())
+      },
+      onRelease = { webView ->
+        runCatching {
+          webView.removeJavascriptInterface("AndroidBridge")
+          webView.loadUrl("about:blank")
+          webView.stopLoading()
+          webView.destroy()
+        }
+        controller.detachWebView()
+      }
+    )
+  }
+}

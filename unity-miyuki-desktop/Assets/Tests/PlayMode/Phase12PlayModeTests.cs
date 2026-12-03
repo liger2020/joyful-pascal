@@ -1,0 +1,121 @@
+using System.Collections;
+using JoyfulPascal.Desktop.Avatar;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using JoyfulPascal.Miyuki.Core;
+
+namespace JoyfulPascal.Desktop.Tests.PlayMode
+{
+    public sealed class Phase12PlayModeTests
+    {
+        [UnityTest]
+        public IEnumerator DesktopScene_Phase12_SeatedPostureDrapesMicroExpressionsAndPresets_OperateCleanly()
+        {
+            DesktopCompanionApp.AutoInitializeOnAwake = false;
+            try
+            {
+                SceneManager.LoadScene("DesktopCompanion", LoadSceneMode.Single);
+                yield return null;
+                yield return null;
+
+                var bridge = Object.FindAnyObjectByType<MiyukiUnityBridge>();
+                var backdrop = Object.FindAnyObjectByType<MiyukiBackdropController>();
+                Assert.That(bridge, Is.Not.Null);
+                Assert.That(backdrop, Is.Not.Null);
+
+                Transform cozyRoot = backdrop.transform.Find("CozyStudyDeskRoot");
+                Transform animeRoot = backdrop.transform.Find("AnimeRoomRoot");
+                Transform stageRoot = backdrop.transform.Find("StudioStageRoot");
+                Assert.That(cozyRoot, Is.Not.Null);
+                Assert.That(animeRoot, Is.Not.Null);
+                Assert.That(stageRoot, Is.Not.Null);
+
+                // Enter Studio Cozy Study Desk preset
+                bridge.SetDesktopOverlayMode(false);
+                bridge.SetBackdropPreset("Cozy Study Desk");
+                yield return null;
+                yield return null;
+
+                Assert.That(bridge.IsSeatedMode, Is.True);
+                Assert.That(cozyRoot.gameObject.activeSelf, Is.True);
+                Assert.That(animeRoot.gameObject.activeSelf, Is.False);
+                Assert.That(stageRoot.gameObject.activeSelf, Is.False);
+
+                float sitWeight = FindBlendShapeWeight(bridge, "Sit_Chair_Drape");
+                Assert.That(sitWeight, Is.GreaterThanOrEqualTo(99f), "Sit_Chair_Drape must engage when seated.");
+
+                Animator anim = bridge.GetComponentInChildren<Animator>(true);
+                Transform hips = anim != null ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+                Transform leftHand = anim != null ? anim.GetBoneTransform(HumanBodyBones.LeftHand) : null;
+                Transform leftFoot = anim != null ? anim.GetBoneTransform(HumanBodyBones.LeftFoot) : null;
+                Assert.That(hips, Is.Not.Null);
+                Assert.That(hips.position.y, Is.LessThan(0.65f), "Seated hips must drop onto 0.45m chair cushion (~0.57m).");
+                Assert.That(leftHand, Is.Not.Null);
+                Assert.That(leftHand.position.y, Is.GreaterThanOrEqualTo(0.72f), "Seated hands must clear above 0.71m desk surface.");
+                Assert.That(leftFoot, Is.Not.Null);
+                Assert.That(leftFoot.position.y, Is.LessThanOrEqualTo(0.16f), "Seated boots must rest on rug without floating.");
+
+                // Verify micro-expressions drive mesh blendshapes and clear cleanly
+                bridge.SetMicroExpression("cheekBlush", 0.8f);
+                bridge.SetMicroExpression("softCatSmile", 0.6f);
+                yield return null;
+                Assert.That(FindBlendShapeWeight(bridge, "cheekBlush"), Is.EqualTo(80f).Within(1f));
+                Assert.That(FindBlendShapeWeight(bridge, "softCatSmile"), Is.EqualTo(60f).Within(1f));
+
+                bridge.ClearMicroExpressions();
+                yield return null;
+                Assert.That(FindBlendShapeWeight(bridge, "cheekBlush"), Is.EqualTo(0f).Within(0.1f));
+                Assert.That(FindBlendShapeWeight(bridge, "softCatSmile"), Is.EqualTo(0f).Within(0.1f));
+
+                // Switch to Studio Stage -> stands back up and hides CozyStudyDeskRoot
+                bridge.SetBackdropPreset("Studio Stage");
+                yield return null;
+                Assert.That(bridge.IsSeatedMode, Is.False);
+                Assert.That(cozyRoot.gameObject.activeSelf, Is.False);
+                Assert.That(stageRoot.gameObject.activeSelf, Is.True);
+                Assert.That(FindBlendShapeWeight(bridge, "Sit_Chair_Drape"), Is.EqualTo(0f).Within(0.1f));
+                Assert.That(hips.position.y, Is.GreaterThan(0.80f), "Standing hips must return to standing height.");
+
+                // Switch to Anime Room
+                bridge.SetBackdropPreset("Anime Room");
+                yield return null;
+                Assert.That(animeRoot.gameObject.activeSelf, Is.True);
+                Assert.That(stageRoot.gameObject.activeSelf, Is.False);
+                Assert.That(bridge.IsSeatedMode, Is.False);
+
+                // Switch to Transparent Overlay mode -> standing, transparent camera, backdrops hidden
+                bridge.SetBackdropPreset("Cozy Study Desk");
+                yield return null;
+                bridge.SetDesktopOverlayMode(true);
+                yield return null;
+                Assert.That(bridge.IsSeatedMode, Is.False);
+                Assert.That(cozyRoot.gameObject.activeSelf, Is.False);
+                Assert.That(Camera.main != null && Camera.main.backgroundColor.a <= 0.01f, Is.True);
+
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally
+            {
+                DesktopCompanionApp.AutoInitializeOnAwake = true;
+            }
+        }
+
+        private static float FindBlendShapeWeight(MiyukiUnityBridge bridge, string shapeName)
+        {
+            if (bridge == null) return -1f;
+            var smrs = bridge.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            foreach (var smr in smrs)
+            {
+                if (smr == null || smr.sharedMesh == null) continue;
+                int idx = smr.sharedMesh.GetBlendShapeIndex(shapeName);
+                if (idx >= 0)
+                {
+                    return smr.GetBlendShapeWeight(idx);
+                }
+            }
+            return -1f;
+        }
+    }
+}

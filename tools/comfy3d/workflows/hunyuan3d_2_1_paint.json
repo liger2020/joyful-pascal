@@ -1,0 +1,57 @@
+{
+  "1": {
+    "class_type": "Hy3D21LoadImageWithTransparency",
+    "inputs": {
+      "image": "__INPUT_IMAGE__"
+    }
+  },
+  "2": {
+    "class_type": "Hy3D21LoadMesh",
+    "inputs": {
+      "glb_path": "__SHAPE_GLB_PATH__"
+    }
+  },
+  "3": {
+    "class_type": "Hy3D21CameraConfig",
+    "inputs": {
+      "camera_azimuths": "0, 90, 180, 270, 0, 180",
+      "camera_elevations": "0, 0, 0, 0, 90, -90",
+      "view_weights": "1, 0.1, 0.5, 0.1, 0.05, 0.05",
+      "ortho_scale": 1.0
+    }
+  },
+  "4": {
+    "class_type": "Hy3DMultiViewsGenerator",
+    "inputs": {
+      "trimesh": ["2", 0],
+      "camera_config": ["3", 0],
+      "view_size": 512,
+      "image": ["1", 2],
+      "steps": 12,
+      "guidance_scale": 3.0,
+      "texture_size": 1024,
+      "unwrap_mesh": false,
+      "seed": 81011
+    }
+  },
+  "5": {
+    "class_type": "Hy3DBakeMultiViews",
+    "inputs": {
+      "pipeline": ["4", 0],
+      "camera_config": ["3", 0],
+      "albedo": ["4", 1],
+      "mr": ["4", 2]
+    }
+  },
+  "6": {
+    "class_type": "Hy3DInPaint",
+    "inputs": {
+      "pipeline": ["5", 0],
+      "albedo": ["5", 1],
+      "albedo_mask": ["5", 2],
+      "mr": ["5", 3],
+      "mr_mask": ["5", 4],
+      "output_mesh_name": "aaa_stage1_hy3d21_painted"
+    }
+  }
+}

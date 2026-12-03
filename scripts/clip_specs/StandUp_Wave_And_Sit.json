@@ -1,0 +1,365 @@
+{
+  "name": "StandUp_Wave_And_Sit",
+  "duration": 5.0,
+  "bpm": 120.0,
+  "loop": false,
+  "fps": 30.0,
+  "lag_sec": 0.068,
+  "bone_lag_gain": {
+    "J_Bip_C_Hips": {
+      "seg": 0,
+      "gain": 1.0
+    },
+    "J_Bip_C_Spine": {
+      "seg": 1,
+      "gain": 1.0
+    },
+    "J_Bip_C_Chest": {
+      "seg": 2,
+      "gain": 1.0
+    },
+    "J_Bip_C_UpperChest": {
+      "seg": 3,
+      "gain": 1.0
+    },
+    "J_Bip_C_Neck": {
+      "seg": 4,
+      "gain": 1.0
+    },
+    "J_Bip_C_Head": {
+      "seg": 5,
+      "gain": 1.0
+    }
+  },
+  "finger_presets": {
+    "left_rest": "desk_rest",
+    "left_stand": "skirt_poise",
+    "right_rest": "desk_rest",
+    "right_wave": "wave_soft"
+  },
+  "tracks": {
+    "stand_env": {
+      "type": "scalar",
+      "loop": false,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 0.45,
+          "v": 0.04,
+          "mode": "auto"
+        },
+        {
+          "t": 1.38,
+          "v": 1.0,
+          "mode": "hold"
+        },
+        {
+          "t": 3.35,
+          "v": 1.0,
+          "mode": "hold"
+        },
+        {
+          "t": 4.42,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 5.0,
+          "v": 0.0,
+          "mode": "hold"
+        }
+      ]
+    },
+    "contra": {
+      "type": "scalar",
+      "loop": false,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 0.85,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 1.52,
+          "v": 1.0,
+          "mode": "hold"
+        },
+        {
+          "t": 3.25,
+          "v": 1.0,
+          "mode": "hold"
+        },
+        {
+          "t": 3.85,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 5.0,
+          "v": 0.0,
+          "mode": "hold"
+        }
+      ]
+    },
+    "fwd_lean": {
+      "type": "scalar",
+      "loop": false,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 0.48,
+          "v": 1.0,
+          "mode": "auto"
+        },
+        {
+          "t": 1.18,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 3.35,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 3.88,
+          "v": 0.85,
+          "mode": "auto"
+        },
+        {
+          "t": 4.55,
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": 5.0,
+          "v": 0.0,
+          "mode": "hold"
+        }
+      ]
+    },
+    "l_wrist": {
+      "type": "vec3",
+      "loop": false,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": [
+            -0.128,
+            0.753,
+            0.244
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": 0.45,
+          "v": [
+            -0.156,
+            0.768,
+            0.21
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 1.38,
+          "v": [
+            -0.188,
+            0.905,
+            0.128
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 2.5,
+          "v": [
+            -0.184,
+            0.912,
+            0.132
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": 3.32,
+          "v": [
+            -0.188,
+            0.9,
+            0.126
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 4.25,
+          "v": [
+            -0.14,
+            0.76,
+            0.236
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 4.82,
+          "v": [
+            -0.128,
+            0.753,
+            0.244
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": 5.0,
+          "v": [
+            -0.128,
+            0.753,
+            0.244
+          ],
+          "mode": "hold"
+        }
+      ]
+    },
+    "r_wrist": {
+      "type": "vec3",
+      "loop": false,
+      "duration": 5.0,
+      "keys": [
+        {
+          "t": 0.0,
+          "v": [
+            0.136,
+            0.751,
+            0.258
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": 0.45,
+          "v": [
+            0.178,
+            0.786,
+            0.222
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 1.15,
+          "v": [
+            0.22,
+            1.155,
+            0.22
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 1.62,
+          "v": [
+            0.268,
+            1.478,
+            0.228
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 2.02,
+          "v": [
+            0.198,
+            1.468,
+            0.24
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 2.5,
+          "v": [
+            0.278,
+            1.492,
+            0.226
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 2.96,
+          "v": [
+            0.205,
+            1.462,
+            0.236
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 3.38,
+          "v": [
+            0.238,
+            1.24,
+            0.212
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 4.28,
+          "v": [
+            0.148,
+            0.758,
+            0.248
+          ],
+          "mode": "auto"
+        },
+        {
+          "t": 4.85,
+          "v": [
+            0.136,
+            0.751,
+            0.258
+          ],
+          "mode": "hold"
+        },
+        {
+          "t": 5.0,
+          "v": [
+            0.136,
+            0.751,
+            0.258
+          ],
+          "mode": "hold"
+        }
+      ]
+    }
+  },
+  "contact_windows": {
+    "J_Bip_L_Hand": [
+      [
+        0.0,
+        0.55
+      ],
+      [
+        4.45,
+        5.0
+      ]
+    ],
+    "J_Bip_R_Hand": [
+      [
+        0.0,
+        0.55
+      ],
+      [
+        4.45,
+        5.0
+      ]
+    ]
+  }
+}

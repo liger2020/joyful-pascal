@@ -1,0 +1,948 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="143" result="Passed" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.6872641">
+  <test-suite type="TestSuite" id="1000" name="MiyukiDesktopCompanion" fullname="MiyukiDesktopCompanion" runstate="Runnable" testcasecount="319" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.687264" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="EditMode" />
+    </properties>
+    <test-suite type="Assembly" id="1161" name="JoyfulPascal.Desktop.EditModeTests.dll" fullname="C:/Users/super/Documents/antigravity/joyful-pascal/unity-miyuki-desktop/Library/ScriptAssemblies/JoyfulPascal.Desktop.EditModeTests.dll" runstate="Runnable" testcasecount="143" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.678704" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="34100" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="EditMode" />
+        <property name="EditorOnly" value="True" />
+      </properties>
+      <test-suite type="TestSuite" id="1162" name="JoyfulPascal" fullname="JoyfulPascal" runstate="Runnable" testcasecount="143" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.678292" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1163" name="Desktop" fullname="JoyfulPascal.Desktop" runstate="Runnable" testcasecount="143" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.678201" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1164" name="Tests" fullname="JoyfulPascal.Desktop.Tests" runstate="Runnable" testcasecount="143" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.678142" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestSuite" id="1165" name="EditMode" fullname="JoyfulPascal.Desktop.Tests.EditMode" runstate="Runnable" testcasecount="143" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:49Z" duration="6.677923" total="143" passed="143" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-suite type="TestFixture" id="1001" name="AiAndClipboardTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" testcasecount="12" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:43Z" duration="0.159866" total="12" passed="12" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1011" name="ClipboardAssistantService_RejectsEmptyAndSanitizesControlCharsTruncationAndSpoofing" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.ClipboardAssistantService_RejectsEmptyAndSanitizesControlCharsTruncationAndSpoofing" methodname="ClipboardAssistantService_RejectsEmptyAndSanitizesControlCharsTruncationAndSpoofing" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1632808015" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.015741" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1004" name="EmotionGestureParser_AppliesSentimentAndGestureKeywordFallbacks" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.EmotionGestureParser_AppliesSentimentAndGestureKeywordFallbacks" methodname="EmotionGestureParser_AppliesSentimentAndGestureKeywordFallbacks" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="423710383" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.004332" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1002" name="EmotionGestureParser_ParsesExplicitTagsAndHeadpatReactCaseInsensitively" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.EmotionGestureParser_ParsesExplicitTagsAndHeadpatReactCaseInsensitively" methodname="EmotionGestureParser_ParsesExplicitTagsAndHeadpatReactCaseInsensitively" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1862113736" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.000721" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1003" name="EmotionGestureParser_StripsTrailingIncompleteStreamingBracketTag" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.EmotionGestureParser_StripsTrailingIncompleteStreamingBracketTag" methodname="EmotionGestureParser_StripsTrailingIncompleteStreamingBracketTag" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1857151786" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.000731" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1009" name="LocalLlmClient_BlocksNonLoopbackUrlsAndFallsBackCleanlyWhenDisabled" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.LocalLlmClient_BlocksNonLoopbackUrlsAndFallsBackCleanlyWhenDisabled" methodname="LocalLlmClient_BlocksNonLoopbackUrlsAndFallsBackCleanlyWhenDisabled" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1798023290" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.008608" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1008" name="LocalLlmClient_BuildChatCompletionsPayloadJson_TrimsHistoryAndIncludesMemories" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.LocalLlmClient_BuildChatCompletionsPayloadJson_TrimsHistoryAndIncludesMemories" methodname="LocalLlmClient_BuildChatCompletionsPayloadJson_TrimsHistoryAndIncludesMemories" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1446152629" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.005637" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1006" name="LocalLlmClient_ParseModelsResponseJson_HandlesEscapesAndIgnoresNestedIds" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.LocalLlmClient_ParseModelsResponseJson_HandlesEscapesAndIgnoresNestedIds" methodname="LocalLlmClient_ParseModelsResponseJson_HandlesEscapesAndIgnoresNestedIds" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1076240019" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:42Z" duration="0.000786" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1010" name="LocalLlmClient_StreamsRealLoopbackHttpSseAndRefusesRedirects" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.LocalLlmClient_StreamsRealLoopbackHttpSseAndRefusesRedirects" methodname="LocalLlmClient_StreamsRealLoopbackHttpSseAndRefusesRedirects" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="900150939" result="Passed" start-time="2026-11-29 13:01:42Z" end-time="2026-11-29 13:01:43Z" duration="0.098939" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1007" name="LocalLlmClient_TryParseSseLine_And_SseAccumulator_DecodeEscapesUtf8AndSplitTags" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.LocalLlmClient_TryParseSseLine_And_SseAccumulator_DecodeEscapesUtf8AndSplitTags" methodname="LocalLlmClient_TryParseSseLine_And_SseAccumulator_DecodeEscapesUtf8AndSplitTags" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1310948624" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:43Z" duration="0.005010" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1005" name="LocalPersonaFallback_UsesTimeOfDayMemoriesAndValidTags" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.LocalPersonaFallback_UsesTimeOfDayMemoriesAndValidTags" methodname="LocalPersonaFallback_UsesTimeOfDayMemoriesAndValidTags" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="550761458" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:43Z" duration="0.000740" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1013" name="SseStreamAccumulator_EmitsPartialParsedTagsAndCleanTextIncrementally" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.SseStreamAccumulator_EmitsPartialParsedTagsAndCleanTextIncrementally" methodname="SseStreamAccumulator_EmitsPartialParsedTagsAndCleanTextIncrementally" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="1990594797" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:43Z" duration="0.002113" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1012" name="StreamingSentenceExtractor_SplitsSentences_IgnoresAbbreviationsDecimalsEllipses_AndFlushesRemainder" fullname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests.StreamingSentenceExtractor_SplitsSentences_IgnoresAbbreviationsDecimalsEllipses_AndFlushesRemainder" methodname="StreamingSentenceExtractor_SplitsSentences_IgnoresAbbreviationsDecimalsEllipses_AndFlushesRemainder" classname="JoyfulPascal.Desktop.Tests.EditMode.AiAndClipboardTests" runstate="Runnable" seed="775689066" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:43Z" duration="0.001709" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1014" name="BackdropPresetTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests" classname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests" runstate="Runnable" testcasecount="3" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:45Z" duration="1.896626" total="3" passed="3" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1015" name="CompanionSettingsDto_BackdropPreset_DefaultsClonesAndPersists" fullname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests.CompanionSettingsDto_BackdropPreset_DefaultsClonesAndPersists" methodname="CompanionSettingsDto_BackdropPreset_DefaultsClonesAndPersists" classname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests" runstate="Runnable" seed="168606252" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:43Z" duration="0.024536" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1016" name="DesktopUi_BackdropPresetButtons_SwitchBridgePresetAndPersist" fullname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests.DesktopUi_BackdropPresetButtons_SwitchBridgePresetAndPersist" methodname="DesktopUi_BackdropPresetButtons_SwitchBridgePresetAndPersist" classname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests" runstate="Runnable" seed="1099368134" result="Passed" start-time="2026-11-29 13:01:43Z" end-time="2026-11-29 13:01:45Z" duration="1.863823" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1017" name="DesktopUrpSetup_HasCalibratedNonBlownOutDefaults_AndNoDoF" fullname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests.DesktopUrpSetup_HasCalibratedNonBlownOutDefaults_AndNoDoF" methodname="DesktopUrpSetup_HasCalibratedNonBlownOutDefaults_AndNoDoF" classname="JoyfulPascal.Desktop.Tests.EditMode.BackdropPresetTests" runstate="Runnable" seed="1594246348" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.006110" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1018" name="BehaviorAndVoiceTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.224389" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1027" name="DesktopVoiceManager_AndWindowsSapiHelpers_HonorDndAndEscapeXml" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.DesktopVoiceManager_AndWindowsSapiHelpers_HonorDndAndEscapeXml" methodname="DesktopVoiceManager_AndWindowsSapiHelpers_HonorDndAndEscapeXml" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="167891390" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.009035" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[DesktopVoiceManager] Rejected non-loopback neural TTS URL 'https://example.com/v1/audio/speech': Only http:// loopback URLs are permitted.. Falling back to SAPI.
+]]></output>
+                </test-case>
+                <test-case id="1032" name="DesktopVoiceManager_EnqueueSpeechChunk_PlaysChunksSequentiallyAndClearsOnStop" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.DesktopVoiceManager_EnqueueSpeechChunk_PlaysChunksSequentiallyAndClearsOnStop" methodname="DesktopVoiceManager_EnqueueSpeechChunk_PlaysChunksSequentiallyAndClearsOnStop" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="599966280" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002157" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1021" name="IdleAutonomyController_EmitsBlinksOnNeutral_AndSuppressesOnHappyAndRelaxed" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.IdleAutonomyController_EmitsBlinksOnNeutral_AndSuppressesOnHappyAndRelaxed" methodname="IdleAutonomyController_EmitsBlinksOnNeutral_AndSuppressesOnHappyAndRelaxed" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="970429047" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002728" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1022" name="IdleAutonomyController_SuppressesAmbientThoughtsDuringFocusSpeakingTypingAndDnd" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.IdleAutonomyController_SuppressesAmbientThoughtsDuringFocusSpeakingTypingAndDnd" methodname="IdleAutonomyController_SuppressesAmbientThoughtsDuringFocusSpeakingTypingAndDnd" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="1463865715" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002147" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1031" name="IdleAutonomyController_TriggersRandomizedDoubleBlinksWithoutErrors" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.IdleAutonomyController_TriggersRandomizedDoubleBlinksWithoutErrors" methodname="IdleAutonomyController_TriggersRandomizedDoubleBlinksWithoutErrors" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="2032031988" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001131" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1019" name="PomodoroFocusController_ProgressesFourCyclesToLongBreak_AndHandlesControls" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.PomodoroFocusController_ProgressesFourCyclesToLongBreak_AndHandlesControls" methodname="PomodoroFocusController_ProgressesFourCyclesToLongBreak_AndHandlesControls" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="1834608116" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.003329" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1020" name="PomodoroFocusController_SuppressesBreakSpeechDuringFullscreenDnd" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.PomodoroFocusController_SuppressesBreakSpeechDuringFullscreenDnd" methodname="PomodoroFocusController_SuppressesBreakSpeechDuringFullscreenDnd" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="190210184" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001174" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1029" name="QuaternionSpringDamper_HandlesAntipodalSignNanAndConvergesSmoothly" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.QuaternionSpringDamper_HandlesAntipodalSignNanAndConvergesSmoothly" methodname="QuaternionSpringDamper_HandlesAntipodalSignNanAndConvergesSmoothly" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="831545812" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002044" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1023" name="ReminderAndTodoController_EnforcesTodoCrudAndCap30_AndPersists" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.ReminderAndTodoController_EnforcesTodoCrudAndCap30_AndPersists" methodname="ReminderAndTodoController_EnforcesTodoCrudAndCap30_AndPersists" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="770657455" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.125866" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1024" name="ReminderAndTodoController_FiresOneOffAndRecurring_DefersDuringDndAndFocus_AndSnoozes" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.ReminderAndTodoController_FiresOneOffAndRecurring_DefersDuringDndAndFocus_AndSnoozes" methodname="ReminderAndTodoController_FiresOneOffAndRecurring_DefersDuringDndAndFocus_AndSnoozes" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="1313112623" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.025981" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1028" name="ReminderAndTodoController_ToggleReminder_ReschedulesExpiredOneOffAndRecurringIntoFuture" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.ReminderAndTodoController_ToggleReminder_ReschedulesExpiredOneOffAndRecurringIntoFuture" methodname="ReminderAndTodoController_ToggleReminder_ReschedulesExpiredOneOffAndRecurringIntoFuture" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="1636085161" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.028445" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1030" name="VisemeCoarticulationDamper_OpensFasterThanItCloses" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.VisemeCoarticulationDamper_OpensFasterThanItCloses" methodname="VisemeCoarticulationDamper_OpensFasterThanItCloses" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="1187094941" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002203" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1026" name="WavPcmParser_ParsesValid16BitPcmWithExtraChunks_AndRejectsInvalidInputs" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.WavPcmParser_ParsesValid16BitPcmWithExtraChunks_AndRejectsInvalidInputs" methodname="WavPcmParser_ParsesValid16BitPcmWithExtraChunks_AndRejectsInvalidInputs" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="1420552275" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.007859" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1025" name="WindowsStartupManager_DefaultsOff_QuotesPath_RemovesOnDisable_AndRejectsBlank" fullname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests.WindowsStartupManager_DefaultsOff_QuotesPath_RemovesOnDisable_AndRejectsBlank" methodname="WindowsStartupManager_DefaultsOff_QuotesPath_RemovesOnDisable_AndRejectsBlank" classname="JoyfulPascal.Desktop.Tests.EditMode.BehaviorAndVoiceTests" runstate="Runnable" seed="972942881" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001988" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1033" name="DesktopWindowControllerTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" testcasecount="12" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.026143" total="12" passed="12" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1041" name="CycleMonitor_MovesWindowToNextMonitorAndClampsToWorkArea" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.CycleMonitor_MovesWindowToNextMonitorAndClampsToWorkArea" methodname="CycleMonitor_MovesWindowToNextMonitorAndClampsToWorkArea" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="1786555544" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002991" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1044" name="DynamicClickThrough_ConvertsTopLeftYToBottomLeftUnityY" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.DynamicClickThrough_ConvertsTopLeftYToBottomLeftUnityY" methodname="DynamicClickThrough_ConvertsTopLeftYToBottomLeftUnityY" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="1385500917" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001319" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1035" name="DynamicClickThrough_TracksPointerHover_AndRespectsLockAndStudioMode" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.DynamicClickThrough_TracksPointerHover_AndRespectsLockAndStudioMode" methodname="DynamicClickThrough_TracksPointerHover_AndRespectsLockAndStudioMode" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="1102235865" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001501" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1043" name="DynamicClickThrough_UsesClientCoordinatesAndBounds_AndRaycastsHitCollider" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.DynamicClickThrough_UsesClientCoordinatesAndBounds_AndRaycastsHitCollider" methodname="DynamicClickThrough_UsesClientCoordinatesAndBounds_AndRaycastsHitCollider" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="760763931" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.006632" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1042" name="EnsureWindowOnVisibleMonitor_RecoversWhenSecondaryMonitorUnplugged" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.EnsureWindowOnVisibleMonitor_RecoversWhenSecondaryMonitorUnplugged" methodname="EnsureWindowOnVisibleMonitor_RecoversWhenSecondaryMonitorUnplugged" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="751720867" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000768" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1038" name="FullscreenDnd_AutoHidesAndRestoresOnPollInterval" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.FullscreenDnd_AutoHidesAndRestoresOnPollInterval" methodname="FullscreenDnd_AutoHidesAndRestoresOnPollInterval" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="417483255" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001154" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1039" name="FullscreenDnd_DoesNotOverrideManualUserHide" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.FullscreenDnd_DoesNotOverrideManualUserHide" methodname="FullscreenDnd_DoesNotOverrideManualUserHide" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="943233108" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000480" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1034" name="Initialize_StartsInOverlayMode_WithTrayAndHotkey" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.Initialize_StartsInOverlayMode_WithTrayAndHotkey" methodname="Initialize_StartsInOverlayMode_WithTrayAndHotkey" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="700771079" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000390" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1045" name="MinimizedWindow_SkipsBoundsClampingAndDoesNotCorruptSavedModeRect" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.MinimizedWindow_SkipsBoundsClampingAndDoesNotCorruptSavedModeRect" methodname="MinimizedWindow_SkipsBoundsClampingAndDoesNotCorruptSavedModeRect" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="1971848289" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000607" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1036" name="SetMode_SavesAndRestoresPerModeWindowRects" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.SetMode_SavesAndRestoresPerModeWindowRects" methodname="SetMode_SavesAndRestoresPerModeWindowRects" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="1557329516" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000834" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1037" name="SetScale_ClampsBetweenBounds_AndPreservesBottomCenter" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.SetScale_ClampsBetweenBounds_AndPreservesBottomCenter" methodname="SetScale_ClampsBetweenBounds_AndPreservesBottomCenter" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="451991537" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000796" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1040" name="SnapToAnchor_RespectsTaskbarSafeWorkArea" fullname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests.SnapToAnchor_RespectsTaskbarSafeWorkArea" methodname="SnapToAnchor_RespectsTaskbarSafeWorkArea" classname="JoyfulPascal.Desktop.Tests.EditMode.DesktopWindowControllerTests" runstate="Runnable" seed="1948712188" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000546" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1046" name="DpapiAndBackupTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" classname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.084061" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1050" name="CompanionBackupSerializer_EnforcesCollectionCaps" fullname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests.CompanionBackupSerializer_EnforcesCollectionCaps" methodname="CompanionBackupSerializer_EnforcesCollectionCaps" classname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" runstate="Runnable" seed="1716894606" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.019786" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1051" name="CompanionBackupSerializer_SanitizesAndRoundTripsInteractionLiveliness" fullname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests.CompanionBackupSerializer_SanitizesAndRoundTripsInteractionLiveliness" methodname="CompanionBackupSerializer_SanitizesAndRoundTripsInteractionLiveliness" classname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" runstate="Runnable" seed="1030864326" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001430" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1049" name="CompanionBackupSerializer_SupportsAndroidSchemaSanitizesAndEnforces5MbLimit" fullname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests.CompanionBackupSerializer_SupportsAndroidSchemaSanitizesAndEnforces5MbLimit" methodname="CompanionBackupSerializer_SupportsAndroidSchemaSanitizesAndEnforces5MbLimit" classname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" runstate="Runnable" seed="1769752819" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.008831" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1048" name="DesktopStateRepository_SeedsOncePersistsAtomicallyAndQuarantinesCorruptStores" fullname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests.DesktopStateRepository_SeedsOncePersistsAtomicallyAndQuarantinesCorruptStores" methodname="DesktopStateRepository_SeedsOncePersistsAtomicallyAndQuarantinesCorruptStores" classname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" runstate="Runnable" seed="1075121037" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.043495" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[DesktopStateRepository] Quarantined corrupt store 'settings.dat' -> 'settings.dat.corrupt.1763540000000': Protected payload header mismatch.
+]]></output>
+                </test-case>
+                <test-case id="1047" name="DpapiCryptoProvider_RoundTripsUtf8AndEmptyBytes_AndRejectsTampering" fullname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests.DpapiCryptoProvider_RoundTripsUtf8AndEmptyBytes_AndRejectsTampering" methodname="DpapiCryptoProvider_RoundTripsUtf8AndEmptyBytes_AndRejectsTampering" classname="JoyfulPascal.Desktop.Tests.EditMode.DpapiAndBackupTests" runstate="Runnable" seed="1116459268" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.004263" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1052" name="EventBusAndCoreTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" testcasecount="6" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.004718" total="6" passed="6" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1058" name="CompanionContext_GetService_ThrowsForUnregisteredService" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests.CompanionContext_GetService_ThrowsForUnregisteredService" methodname="CompanionContext_GetService_ThrowsForUnregisteredService" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" seed="1047099402" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000302" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1057" name="CompanionContext_RegistersAndResolvesCoreAndExtensionServices" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests.CompanionContext_RegistersAndResolvesCoreAndExtensionServices" methodname="CompanionContext_RegistersAndResolvesCoreAndExtensionServices" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" seed="1539059490" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000367" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1055" name="Publish_IsolatesSubscriberException_SoSubsequentSubscribersExecute" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests.Publish_IsolatesSubscriberException_SoSubsequentSubscribersExecute" methodname="Publish_IsolatesSubscriberException_SoSubsequentSubscribersExecute" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" seed="539820276" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001617" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1056" name="Publish_IsSnapshotSafe_WhenSubscriberUnsubscribesDuringDispatch" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests.Publish_IsSnapshotSafe_WhenSubscriberUnsubscribesDuringDispatch" methodname="Publish_IsSnapshotSafe_WhenSubscriberUnsubscribesDuringDispatch" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" seed="1049344186" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000342" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1053" name="Subscribe_And_Publish_DeliversEventToSubscribers" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests.Subscribe_And_Publish_DeliversEventToSubscribers" methodname="Subscribe_And_Publish_DeliversEventToSubscribers" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" seed="2063666711" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000557" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1054" name="Unsubscribe_StopsFurtherDelivery" fullname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests.Unsubscribe_StopsFurtherDelivery" methodname="Unsubscribe_StopsFurtherDelivery" classname="JoyfulPascal.Desktop.Tests.EditMode.EventBusAndCoreTests" runstate="Runnable" seed="366861465" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000171" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1059" name="LmStudioAndVoiceUiTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.LmStudioAndVoiceUiTests" classname="JoyfulPascal.Desktop.Tests.EditMode.LmStudioAndVoiceUiTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.380565" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1061" name="DesktopCompanionUi_BilingualFlowVoiceSettingsAndLmStudioControls_OperateCleanly" fullname="JoyfulPascal.Desktop.Tests.EditMode.LmStudioAndVoiceUiTests.DesktopCompanionUi_BilingualFlowVoiceSettingsAndLmStudioControls_OperateCleanly" methodname="DesktopCompanionUi_BilingualFlowVoiceSettingsAndLmStudioControls_OperateCleanly" classname="JoyfulPascal.Desktop.Tests.EditMode.LmStudioAndVoiceUiTests" runstate="Runnable" seed="353095862" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.376174" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1060" name="LmStudioProcessManager_ParsesLmsLsJson_FiltersEmbeddings_AndEnforcesSafeModelIdAllowlist" fullname="JoyfulPascal.Desktop.Tests.EditMode.LmStudioAndVoiceUiTests.LmStudioProcessManager_ParsesLmsLsJson_FiltersEmbeddings_AndEnforcesSafeModelIdAllowlist" methodname="LmStudioProcessManager_ParsesLmsLsJson_FiltersEmbeddings_AndEnforcesSafeModelIdAllowlist" classname="JoyfulPascal.Desktop.Tests.EditMode.LmStudioAndVoiceUiTests" runstate="Runnable" seed="1228201857" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.003506" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1062" name="LoopbackUrlValidatorTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" testcasecount="47" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.016837" total="47" passed="47" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1110" name="BuildEndpointUri_CombinesValidBaseAndRelativePathSafely" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.BuildEndpointUri_CombinesValidBaseAndRelativePathSafely" methodname="BuildEndpointUri_CombinesValidBaseAndRelativePathSafely" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1000191639" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000484" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1111" name="BuildEndpointUri_ThrowsOnInvalidBaseOrBypassRelativePath" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.BuildEndpointUri_ThrowsOnInvalidBaseOrBypassRelativePath" methodname="BuildEndpointUri_ThrowsOnInvalidBaseOrBypassRelativePath" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1819328528" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000484" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-suite type="ParameterizedMethod" id="1072" name="TryValidate_AcceptsValidLoopbackHttpUrls" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" testcasecount="9" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002112" total="9" passed="9" failed="0" inconclusive="0" skipped="0" asserts="0">
+                  <properties />
+                  <test-case id="1063" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:1234&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="612388103" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000513" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1064" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:1234/v1/models&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:1234/v1/models&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1023057855" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000105" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1065" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://localhost:8080/v1/chat/completions&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://localhost:8080/v1/chat/completions&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1677846349" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000064" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1066" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://LOCALHOST:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://LOCALHOST:1234&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="80820949" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000053" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1067" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://[::1]:1234/v1/models&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://[::1]:1234/v1/models&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="120371471" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000040" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1068" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://localhost&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://localhost&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="57212794" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000034" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1069" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:1&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:1&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1781985636" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000034" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1070" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:65535&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;http://127.0.0.1:65535&quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1739785835" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000036" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1071" name="TryValidate_AcceptsValidLoopbackHttpUrls(&quot;  http://127.0.0.1:5002/v1/audio/speech  &quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_AcceptsValidLoopbackHttpUrls(&quot;  http://127.0.0.1:5002/v1/audio/speech  &quot;)" methodname="TryValidate_AcceptsValidLoopbackHttpUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="642044442" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000034" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                </test-suite>
+                <test-suite type="ParameterizedMethod" id="1109" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" testcasecount="36" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.009900" total="36" passed="36" failed="0" inconclusive="0" skipped="0" asserts="0">
+                  <properties />
+                  <test-case id="1073" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(null)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(null)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="2064792907" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.001975" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1074" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="147486991" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000088" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1075" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;   &quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;   &quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="79662319" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000056" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1076" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;https://127.0.0.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;https://127.0.0.1:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1517136210" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000051" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1077" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;https://localhost:1234/v1/models&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;https://localhost:1234/v1/models&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1911579883" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1078" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;file:///C:/Windows/System32/drivers/etc/hosts&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;file:///C:/Windows/System32/drivers/etc/hosts&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="425746829" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000060" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1079" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;ftp://127.0.0.1:21&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;ftp://127.0.0.1:21&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1051400382" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000045" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1080" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;javascript://127.0.0.1/%0aalert(1)&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;javascript://127.0.0.1/%0aalert(1)&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1178319763" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000042" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1081" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://user:pass@127.0.0.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://user:pass@127.0.0.1:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1214155488" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000049" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1082" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1@evil.com:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1@evil.com:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="188166909" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000043" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1083" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://localhost@evil.com&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://localhost@evil.com&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1520263124" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000048" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1084" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:1234#fragment&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:1234#fragment&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="925171952" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1085" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:1234#@evil.com&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:1234#@evil.com&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="792178622" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1086" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1.evil.com:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1.evil.com:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="980040257" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000045" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1087" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://localhost.evil.com:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://localhost.evil.com:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1104081722" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1088" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://169.254.169.254/latest/meta-data&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://169.254.169.254/latest/meta-data&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="698255154" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000045" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1089" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://0.0.0.0:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://0.0.0.0:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1519322654" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1090" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://192.168.1.50:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://192.168.1.50:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1657957771" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1091" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://2130706433:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://2130706433:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1469654229" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000043" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1092" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://0177.0.0.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://0177.0.0.1:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1746319960" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1093" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://0x7f000001:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://0x7f000001:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="748990096" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1094" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.1:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="127735582" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000043" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1095" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.1:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="2131795482" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1096" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.2:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.2:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="772291486" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000043" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1097" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://[::ffff:127.0.0.1]:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://[::ffff:127.0.0.1]:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1029415618" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000052" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1098" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://[0:0:0:0:0:0:0:1]:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://[0:0:0:0:0:0:0:1]:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1827766541" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1099" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://localhost.:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://localhost.:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1410002727" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1100" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:0&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:0&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="870350440" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000055" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1101" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:65536&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:65536&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="527935804" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000055" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1102" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:70000&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:70000&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1605672119" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000046" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1103" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="258135792" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1104" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:abc&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:abc&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="866909113" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000052" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1105" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:080&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:080&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1468157762" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1106" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1\\@evil.com&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1\\@evil.com&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="1166488288" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000044" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1107" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:1234\nHost: evil.com&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;http://127.0.0.1:1234\nHost: evil.com&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="476067694" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000209" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                  <test-case id="1108" name="TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;127.0.0.1:1234&quot;)" fullname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests.TryValidate_RejectsNonHttpAndSsrfBypassUrls(&quot;127.0.0.1:1234&quot;)" methodname="TryValidate_RejectsNonHttpAndSsrfBypassUrls" classname="JoyfulPascal.Desktop.Tests.EditMode.LoopbackUrlValidatorTests" runstate="Runnable" seed="383542180" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.000135" asserts="0">
+                    <properties>
+                      <property name="retryIteration" value="0" />
+                      <property name="repeatIteration" value="0" />
+                    </properties>
+                  </test-case>
+                </test-suite>
+              </test-suite>
+              <test-suite type="TestFixture" id="1112" name="OverlayAlphaAndVrmLoaderTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests" classname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests" runstate="Runnable" testcasecount="4" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.028499" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1114" name="ComputeRetargetedLocalRotation_PreservesCharacterSpaceRotationAcrossDifferentRestAxes" fullname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests.ComputeRetargetedLocalRotation_PreservesCharacterSpaceRotationAcrossDifferentRestAxes" methodname="ComputeRetargetedLocalRotation_PreservesCharacterSpaceRotationAcrossDifferentRestAxes" classname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests" runstate="Runnable" seed="97485686" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.002610" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1115" name="LoadCustomVrmAsync_FailedImport_PreservesExistingCachedModelAndCleansStaging" fullname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests.LoadCustomVrmAsync_FailedImport_PreservesExistingCachedModelAndCleansStaging" methodname="LoadCustomVrmAsync_FailedImport_PreservesExistingCachedModelAndCleansStaging" classname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests" runstate="Runnable" seed="2102262247" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.009586" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[VrmRuntimeAvatarLoader] Failed to load custom VRM: Simulated corrupt VRM
+]]></output>
+                </test-case>
+                <test-case id="1116" name="LoadCustomVrmAsync_NonHumanoidRig_RejectsWithoutOverwritingCacheAndDestroysPendingRoot" fullname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests.LoadCustomVrmAsync_NonHumanoidRig_RejectsWithoutOverwritingCacheAndDestroysPendingRoot" methodname="LoadCustomVrmAsync_NonHumanoidRig_RejectsWithoutOverwritingCacheAndDestroysPendingRoot" classname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests" runstate="Runnable" seed="2047316138" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.008218" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1113" name="SetDesktopOverlayMode_DisablesHdrMsaaPostProcessing_AndRestoresStudio" fullname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests.SetDesktopOverlayMode_DisablesHdrMsaaPostProcessing_AndRestoresStudio" methodname="SetDesktopOverlayMode_DisablesHdrMsaaPostProcessing_AndRestoresStudio" classname="JoyfulPascal.Desktop.Tests.EditMode.OverlayAlphaAndVrmLoaderTests" runstate="Runnable" seed="1790474779" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:45Z" duration="0.005997" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1117" name="Phase12CharacterAndStageTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase12CharacterAndStageTests" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase12CharacterAndStageTests" runstate="Runnable" testcasecount="2" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:46Z" duration="1.157743" total="2" passed="2" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1119" name="DesktopScene_CozyStudyDesk_UsesUnifiedAnimeCelToonWithZeroUrpLit_AndHasRequiredProps" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase12CharacterAndStageTests.DesktopScene_CozyStudyDesk_UsesUnifiedAnimeCelToonWithZeroUrpLit_AndHasRequiredProps" methodname="DesktopScene_CozyStudyDesk_UsesUnifiedAnimeCelToonWithZeroUrpLit_AndHasRequiredProps" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase12CharacterAndStageTests" runstate="Runnable" seed="1185285880" result="Passed" start-time="2026-11-29 13:01:45Z" end-time="2026-11-29 13:01:46Z" duration="1.000055" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1118" name="DesktopScene_VrmCharacter20_HasMicroExpressionsDrapesStencilShadersAndSpringBones" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase12CharacterAndStageTests.DesktopScene_VrmCharacter20_HasMicroExpressionsDrapesStencilShadersAndSpringBones" methodname="DesktopScene_VrmCharacter20_HasMicroExpressionsDrapesStencilShadersAndSpringBones" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase12CharacterAndStageTests" runstate="Runnable" seed="1168078915" result="Passed" start-time="2026-11-29 13:01:46Z" end-time="2026-11-29 13:01:46Z" duration="0.152095" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1120" name="Phase34EnvironmentAndActivityTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" testcasecount="9" result="Passed" start-time="2026-11-29 13:01:46Z" end-time="2026-11-29 13:01:48Z" duration="1.415054" total="9" passed="9" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1129" name="AsmrHeadRest_Option1Hands_EmergeCleanlyOntoSleeveAndDeskMatWithNaturalWrists" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.AsmrHeadRest_Option1Hands_EmergeCleanlyOntoSleeveAndDeskMatWithNaturalWrists" methodname="AsmrHeadRest_Option1Hands_EmergeCleanlyOntoSleeveAndDeskMatWithNaturalWrists" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="1963278878" result="Passed" start-time="2026-11-29 13:01:46Z" end-time="2026-11-29 13:01:47Z" duration="0.152330" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1127" name="CameraDirector_AllFourViews_HaveExpectedFovAndBackgroundOnlyBokeh" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.CameraDirector_AllFourViews_HaveExpectedFovAndBackgroundOnlyBokeh" methodname="CameraDirector_AllFourViews_HaveExpectedFovAndBackgroundOnlyBokeh" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="680241084" result="Passed" start-time="2026-11-29 13:01:47Z" end-time="2026-11-29 13:01:47Z" duration="0.158989" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1128" name="CozyStudyDesk_RoomWallsFaceInward_AndWeatherEmittersStayBehindWindowOpening" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.CozyStudyDesk_RoomWallsFaceInward_AndWeatherEmittersStayBehindWindowOpening" methodname="CozyStudyDesk_RoomWallsFaceInward_AndWeatherEmittersStayBehindWindowOpening" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="1222626657" result="Passed" start-time="2026-11-29 13:01:47Z" end-time="2026-11-29 13:01:47Z" duration="0.157732" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1125" name="SeatedSipTea_TeacupGripDriftUnderTwoMillimeters_AndCleanSaucerReturn" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.SeatedSipTea_TeacupGripDriftUnderTwoMillimeters_AndCleanSaucerReturn" methodname="SeatedSipTea_TeacupGripDriftUnderTwoMillimeters_AndCleanSaucerReturn" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="424949633" result="Passed" start-time="2026-11-29 13:01:47Z" end-time="2026-11-29 13:01:47Z" duration="0.174814" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1126" name="SeatedStretchYawn_DrivesYawnOpenAndSleepyHalfLid" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.SeatedStretchYawn_DrivesYawnOpenAndSleepyHalfLid" methodname="SeatedStretchYawn_DrivesYawnOpenAndSleepyHalfLid" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="1253280604" result="Passed" start-time="2026-11-29 13:01:47Z" end-time="2026-11-29 13:01:47Z" duration="0.146382" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1124" name="SeatedTypingCad_MultiTimestampBoneAndFingerMotion_IsNonAliased_WithPropClearance" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.SeatedTypingCad_MultiTimestampBoneAndFingerMotion_IsNonAliased_WithPropClearance" methodname="SeatedTypingCad_MultiTimestampBoneAndFingerMotion_IsNonAliased_WithPropClearance" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="1105819487" result="Passed" start-time="2026-11-29 13:01:47Z" end-time="2026-11-29 13:01:47Z" duration="0.149376" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1123" name="SettingsPersistence_RoundTripsWorkPeriodAndWeatherPreset_AndSanitizesCorruptValues" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.SettingsPersistence_RoundTripsWorkPeriodAndWeatherPreset_AndSanitizesCorruptValues" methodname="SettingsPersistence_RoundTripsWorkPeriodAndWeatherPreset_AndSanitizesCorruptValues" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="1342199467" result="Passed" start-time="2026-11-29 13:01:47Z" end-time="2026-11-29 13:01:48Z" duration="0.156636" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1122" name="WeatherPreset_AllSixPresets_ToggleEmittersAndRainGlassShader" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.WeatherPreset_AllSixPresets_ToggleEmittersAndRainGlassShader" methodname="WeatherPreset_AllSixPresets_ToggleEmittersAndRainGlassShader" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="489257114" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.150888" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1121" name="WorkPeriod_AllFiveModes_AndAutoHourMapping_WorkDeterministically" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests.WorkPeriod_AllFiveModes_AndAutoHourMapping_WorkDeterministically" methodname="WorkPeriod_AllFiveModes_AndAutoHourMapping_WorkDeterministically" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase34EnvironmentAndActivityTests" runstate="Runnable" seed="2078726561" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.147698" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1130" name="Phase56DesktopTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" testcasecount="6" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:49Z" duration="0.718847" total="6" passed="6" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1132" name="FrostedGlassShader_AndUrpOpaqueTexture_AreConfigured" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests.FrostedGlassShader_AndUrpOpaqueTexture_AreConfigured" methodname="FrostedGlassShader_AndUrpOpaqueTexture_AreConfigured" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" seed="1970655561" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.001643" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1134" name="SoundscapeMixer_CreatesTracksScansLocalWav_SupportsAmbientLayersAndDucksOnSpeech" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests.SoundscapeMixer_CreatesTracksScansLocalWav_SupportsAmbientLayersAndDucksOnSpeech" methodname="SoundscapeMixer_CreatesTracksScansLocalWav_SupportsAmbientLayersAndDucksOnSpeech" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" seed="1028283949" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.249753" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1136" name="SpatialAsmrVoiceMode_Sets3DSpatialBlend_BreathyProsody_AndEmitsToastEvent" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests.SpatialAsmrVoiceMode_Sets3DSpatialBlend_BreathyProsody_AndEmitsToastEvent" methodname="SpatialAsmrVoiceMode_Sets3DSpatialBlend_BreathyProsody_AndEmitsToastEvent" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" seed="515270844" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.004861" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1135" name="StoryController_TriggersMilestonesAndTimeOfDay_AndHandsOffToChat" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests.StoryController_TriggersMilestonesAndTimeOfDay_AndHandsOffToChat" methodname="StoryController_TriggersMilestonesAndTimeOfDay_AndHandsOffToChat" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" seed="1471879963" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.004486" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1131" name="StudioDefaultResolution_Is1280x720_AndOverlayIs460x640" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests.StudioDefaultResolution_Is1280x720_AndOverlayIs460x640" methodname="StudioDefaultResolution_Is1280x720_AndOverlayIs460x640" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" seed="1717774741" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:48Z" duration="0.000897" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1133" name="StudioHud_BuildsInside1280x720Bounds_PreservesOverlayBounds_AndHasNoFullscreenRaycastBlocker" fullname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests.StudioHud_BuildsInside1280x720Bounds_PreservesOverlayBounds_AndHasNoFullscreenRaycastBlocker" methodname="StudioHud_BuildsInside1280x720Bounds_PreservesOverlayBounds_AndHasNoFullscreenRaycastBlocker" classname="JoyfulPascal.Desktop.Tests.EditMode.Phase56DesktopTests" runstate="Runnable" seed="1406629821" result="Passed" start-time="2026-11-29 13:01:48Z" end-time="2026-11-29 13:01:49Z" duration="0.451027" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1137" name="UiAndCompositionTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests" classname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests" runstate="Runnable" testcasecount="4" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.533789" total="4" passed="4" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1141" name="DesktopCompanionUi_MutuallyExclusiveDrawers_AndCleanShutdown" fullname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests.DesktopCompanionUi_MutuallyExclusiveDrawers_AndCleanShutdown" methodname="DesktopCompanionUi_MutuallyExclusiveDrawers_AndCleanShutdown" classname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests" runstate="Runnable" seed="219628825" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.294736" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1140" name="DesktopUiBuilder_ConfiguredForScreenSpaceCamera_WithNoFullscreenRaycastBlocker" fullname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests.DesktopUiBuilder_ConfiguredForScreenSpaceCamera_WithNoFullscreenRaycastBlocker" methodname="DesktopUiBuilder_ConfiguredForScreenSpaceCamera_WithNoFullscreenRaycastBlocker" classname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests" runstate="Runnable" seed="1325382664" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.162137" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1139" name="DesktopUiTheme_LoadUiFontAndSprites_CreateValidResourcesAndDisposeCleanly" fullname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests.DesktopUiTheme_LoadUiFontAndSprites_CreateValidResourcesAndDisposeCleanly" methodname="DesktopUiTheme_LoadUiFontAndSprites_CreateValidResourcesAndDisposeCleanly" classname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests" runstate="Runnable" seed="1489927881" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.005211" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1138" name="UiScripts_ContainZeroWin32PInvoke_AndZeroTextMeshPro" fullname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests.UiScripts_ContainZeroWin32PInvoke_AndZeroTextMeshPro" methodname="UiScripts_ContainZeroWin32PInvoke_AndZeroTextMeshPro" classname="JoyfulPascal.Desktop.Tests.EditMode.UiAndCompositionTests" runstate="Runnable" seed="792875253" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.012936" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1142" name="VoiceEngineAndBilingualTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" testcasecount="11" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.017582" total="11" passed="11" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1144" name="ClipboardAssistantService_NeutralizesSpoofedJpBracketTag" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.ClipboardAssistantService_NeutralizesSpoofedJpBracketTag" methodname="ClipboardAssistantService_NeutralizesSpoofedJpBracketTag" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="1753938254" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000364" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1153" name="CompanionBackupSerializer_RejectsHostileVoiceVoxUrlAndWhitelistsBilingualVoiceFields" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.CompanionBackupSerializer_RejectsHostileVoiceVoxUrlAndWhitelistsBilingualVoiceFields" methodname="CompanionBackupSerializer_RejectsHostileVoiceVoxUrlAndWhitelistsBilingualVoiceFields" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="947973803" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001486" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[DesktopVoiceManager] Rejected non-loopback VOICEVOX URL 'http://2130706433:50021': Host '2130706433' is not in the literal loopback allowlist (127.0.0.1, localhost, [::1]).. Falling back to SAPI.
+]]></output>
+                </test-case>
+                <test-case id="1152" name="DesktopVoiceManager_KokoroPayloadDisablesServerEmotionDoubleProsodyAndHonorsToggle" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.DesktopVoiceManager_KokoroPayloadDisablesServerEmotionDoubleProsodyAndHonorsToggle" methodname="DesktopVoiceManager_KokoroPayloadDisablesServerEmotionDoubleProsodyAndHonorsToggle" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="1295704547" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001244" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1143" name="EmotionGestureParser_ExtractsSpokenJapaneseAndStripsStreamingIncompleteTag" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.EmotionGestureParser_ExtractsSpokenJapaneseAndStripsStreamingIncompleteTag" methodname="EmotionGestureParser_ExtractsSpokenJapaneseAndStripsStreamingIncompleteTag" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="833206809" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000407" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1145" name="LocalPersonaFallback_And_LocalLlmClient_SupportBilingualJapaneseMode" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.LocalPersonaFallback_And_LocalLlmClient_SupportBilingualJapaneseMode" methodname="LocalPersonaFallback_And_LocalLlmClient_SupportBilingualJapaneseMode" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="2050994461" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000652" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1150" name="LocalVoiceSidecarManager_ConfigurePreservesDefaultRootAndResetsReadyOnLanguageSwitch" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.LocalVoiceSidecarManager_ConfigurePreservesDefaultRootAndResetsReadyOnLanguageSwitch" methodname="LocalVoiceSidecarManager_ConfigurePreservesDefaultRootAndResetsReadyOnLanguageSwitch" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="168496969" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.002688" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1151" name="LocalVoiceSidecarManager_ReentrantConfigureDuringStartingDoesNotRestartOrBumpGeneration" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.LocalVoiceSidecarManager_ReentrantConfigureDuringStartingDoesNotRestartOrBumpGeneration" methodname="LocalVoiceSidecarManager_ReentrantConfigureDuringStartingDoesNotRestartOrBumpGeneration" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="2142132047" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000858" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1149" name="LocalVoiceSidecarManager_VerifiesJobObjectStructSizeRejectsExternalUrlsAndStubsInEditor" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.LocalVoiceSidecarManager_VerifiesJobObjectStructSizeRejectsExternalUrlsAndStubsInEditor" methodname="LocalVoiceSidecarManager_VerifiesJobObjectStructSizeRejectsExternalUrlsAndStubsInEditor" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="1412947341" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001040" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1146" name="VoiceProsodyMapper_ResolvesJapaneseSpeakerAndEmotionStylesWithGracefulFallbacks" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.VoiceProsodyMapper_ResolvesJapaneseSpeakerAndEmotionStylesWithGracefulFallbacks" methodname="VoiceProsodyMapper_ResolvesJapaneseSpeakerAndEmotionStylesWithGracefulFallbacks" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="1875315091" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001093" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1147" name="VoiceVoxClient_BuildsPhonemeTimelineWithSpeedScalingAndAppliesProsodyJson" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.VoiceVoxClient_BuildsPhonemeTimelineWithSpeedScalingAndAppliesProsodyJson" methodname="VoiceVoxClient_BuildsPhonemeTimelineWithSpeedScalingAndAppliesProsodyJson" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="1877628650" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.003669" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1148" name="WindowsSapiVoice_EmitsPitchXmlAndClampsValues" fullname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests.WindowsSapiVoice_EmitsPitchXmlAndClampsValues" methodname="WindowsSapiVoice_EmitsPitchXmlAndClampsValues" classname="JoyfulPascal.Desktop.Tests.EditMode.VoiceEngineAndBilingualTests" runstate="Runnable" seed="316487352" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000231" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+              </test-suite>
+              <test-suite type="TestFixture" id="1154" name="VrmModelValidatorTests" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" testcasecount="6" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.008955" total="6" passed="6" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1155" name="ValidateFile_AcceptsValidGltfMagicVrm" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests.ValidateFile_AcceptsValidGltfMagicVrm" methodname="ValidateFile_AcceptsValidGltfMagicVrm" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" seed="1340814779" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001800" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1156" name="ValidateFile_RejectsInvalidMagicHeader" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests.ValidateFile_RejectsInvalidMagicHeader" methodname="ValidateFile_RejectsInvalidMagicHeader" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" seed="838695976" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001737" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1159" name="ValidateFile_RejectsMissingFileAndEmptyPath" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests.ValidateFile_RejectsMissingFileAndEmptyPath" methodname="ValidateFile_RejectsMissingFileAndEmptyPath" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" seed="640560414" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000878" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1158" name="ValidateFile_RejectsNonVrmExtension" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests.ValidateFile_RejectsNonVrmExtension" methodname="ValidateFile_RejectsNonVrmExtension" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" seed="82270477" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001466" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1157" name="ValidateFile_RejectsTruncatedFileUnderFourBytes" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests.ValidateFile_RejectsTruncatedFileUnderFourBytes" methodname="ValidateFile_RejectsTruncatedFileUnderFourBytes" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" seed="9005354" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.001342" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                </test-case>
+                <test-case id="1160" name="ValidateSize_RejectsFilesOver100Mb" fullname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests.ValidateSize_RejectsFilesOver100Mb" methodname="ValidateSize_RejectsFilesOver100Mb" classname="JoyfulPascal.Desktop.Tests.EditMode.VrmModelValidatorTests" runstate="Runnable" seed="1136053414" result="Passed" start-time="2026-11-29 13:01:49Z" end-time="2026-11-29 13:01:49Z" duration="0.000693" asserts="0">
+                  <properties>
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[Saving results to: C:/Users/super/AppData/LocalLow/JoyfulPascal/MiyukiDesktopCompanion\TestResults.xml
+]]></output>
+                </test-case>
+              </test-suite>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

@@ -1,0 +1,856 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Voice;
+
+namespace JoyfulPascal.Desktop.Storage
+{
+    /// <summary>
+    /// Portable JSON backup serializer compatible with Android CompanionModels exports.
+    /// Enforces a strict 5 MB UTF-8 cap before parsing and scrubs/clamps every untrusted field.
+    /// </summary>
+    public static class CompanionBackupSerializer
+    {
+        public const int MaxBackupUtf8Bytes = 5 * 1024 * 1024;
+        public const int MaxChatMessages = 200;
+        public const int MaxPinnedMemories = 50;
+        public const int MaxTodos = 30;
+        public const int MaxReminders = 20;
+
+        private const int MaxShortStringLength = 64;
+        private const int MaxTitleLength = 200;
+        private const int MaxMemoryLength = 500;
+        private const int MaxLongTextLength = 4000;
+
+        private static readonly HashSet<string> ValidRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "USER", "ASSISTANT", "SYSTEM"
+        };
+
+        private static readonly HashSet<string> ValidWindowModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Overlay", "Studio"
+        };
+
+        private static readonly Dictionary<string, string> CanonicalCornerAnchors =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "BottomRight", "BottomRight" },
+                { "BottomLeft", "BottomLeft" },
+                { "TopRight", "TopRight" },
+                { "TopLeft", "TopLeft" },
+                { "Center", "Center" }
+            };
+
+        /// <summary>
+        /// Serializes a sanitized <see cref="CompanionBackupBundleDto"/> to JSON.
+        /// </summary>
+        public static string ExportJson(CompanionBackupBundleDto bundle, bool prettyPrint = true)
+        {
+            CompanionBackupBundleDto safe = SanitizeBundle(bundle);
+            var root = new Dictionary<string, object>
+            {
+                { "schemaVersion", safe.schemaVersion },
+                { "exportedAtMs", safe.exportedAtMs },
+                { "settings", SerializeCompanionSettings(safe.settings) },
+                { "desktopSettings", SerializeDesktopSettings(safe.desktopSettings) },
+                { "pinnedMemories", new List<object>(safe.pinnedMemories) },
+                { "chatHistory", SerializeChatHistory(safe.chatHistory) },
+                { "todos", SerializeTodos(safe.todos) },
+                { "reminders", SerializeReminders(safe.reminders) }
+            };
+
+            return MiniJson.Serialize(root, prettyPrint);
+        }
+
+        /// <summary>
+        /// Validates UTF-8 size <= 5 MB, parses JSON (including Android exports lacking desktop fields),
+        /// scrubs NaN/Infinity, clamps numeric ranges, and re-validates loopback URLs.
+        /// </summary>
+        public static bool TryImportJson(
+            string json,
+            out CompanionBackupBundleDto sanitizedBundle,
+            out string error)
+        {
+            sanitizedBundle = null;
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                error = "Backup JSON is empty.";
+                return false;
+            }
+
+            if (Encoding.UTF8.GetByteCount(json) > MaxBackupUtf8Bytes)
+            {
+                error = $"Backup JSON exceeds the maximum allowed size of {MaxBackupUtf8Bytes} bytes.";
+                return false;
+            }
+
+            if (!MiniJson.TryDeserialize(json, out object rootRaw, out string parseError, allowNonFiniteLiterals: true))
+            {
+                error = $"Invalid backup JSON: {parseError}";
+                return false;
+            }
+
+            if (rootRaw is not Dictionary<string, object> root)
+            {
+                error = "Backup JSON root must be an object.";
+                return false;
+            }
+
+            int schemaVersion = ReadInt(root, "schemaVersion", CompanionBackupBundleDto.CurrentSchemaVersion, 0, int.MaxValue);
+            if (schemaVersion > CompanionBackupBundleDto.CurrentSchemaVersion)
+            {
+                error = $"Unsupported backup schemaVersion {schemaVersion}.";
+                return false;
+            }
+
+            var rawBundle = new CompanionBackupBundleDto
+            {
+                schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
+                exportedAtMs = ReadLong(root, "exportedAtMs", 0L, 0L, long.MaxValue),
+                settings = ParseCompanionSettings(GetObject(root, "settings")),
+                desktopSettings = ParseDesktopSettings(GetObject(root, "desktopSettings")),
+                pinnedMemories = ParseStringList(GetArray(root, "pinnedMemories")),
+                chatHistory = ParseChatHistory(GetArray(root, "chatHistory")),
+                todos = ParseTodos(GetArray(root, "todos")),
+                reminders = ParseReminders(GetArray(root, "reminders"))
+            };
+
+            sanitizedBundle = SanitizeBundle(rawBundle);
+            error = string.Empty;
+            return true;
+        }
+
+        public static CompanionBackupBundleDto SanitizeBundle(CompanionBackupBundleDto input)
+        {
+            CompanionBackupBundleDto src = input ?? new CompanionBackupBundleDto();
+            return new CompanionBackupBundleDto
+            {
+                schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
+                exportedAtMs = Math.Max(0L, src.exportedAtMs),
+                settings = SanitizeCompanionSettings(src.settings),
+                desktopSettings = SanitizeDesktopSettings(src.desktopSettings),
+                pinnedMemories = SanitizePinnedMemories(src.pinnedMemories),
+                chatHistory = SanitizeChatHistory(src.chatHistory),
+                todos = SanitizeTodos(src.todos),
+                reminders = SanitizeReminders(src.reminders)
+            };
+        }
+
+        public static CompanionSettingsDto SanitizeCompanionSettings(CompanionSettingsDto input)
+        {
+            CompanionSettingsDto src = input ?? new CompanionSettingsDto();
+            BodyProportionsDto body = src.bodyProportions ?? new BodyProportionsDto();
+
+            return new CompanionSettingsDto
+            {
+                characterName = CleanString(src.characterName, "Miyuki", MaxShortStringLength, allowNewlines: false),
+                systemPrompt = CleanString(src.systemPrompt, CompanionSettingsDto.DefaultSystemPrompt, MaxLongTextLength, allowNewlines: true),
+                temperature = SanitizeFloat(src.temperature, 0.65f, 0f, 2f),
+                topK = Math.Clamp(src.topK <= 0 ? 20 : src.topK, 1, 100),
+                maxOutputTokens = Math.Clamp(src.maxOutputTokens <= 0 ? 256 : src.maxOutputTokens, 32, 2048),
+                ttsEnabled = src.ttsEnabled,
+                speechRate = SanitizeFloat(src.speechRate, 1.04f, 0.5f, 2f),
+                speechPitch = SanitizeFloat(src.speechPitch, 1.10f, 0.5f, 2f),
+                outlineEnabled = src.outlineEnabled,
+                backgroundTheme = CleanString(src.backgroundTheme, "magic-academy", MaxShortStringLength, allowNewlines: false),
+                backdropPreset = NormalizeBackdropPreset(src.backdropPreset),
+                environmentPreset = CleanString(src.environmentPreset, "Studio Dark", MaxShortStringLength, allowNewlines: false),
+                workPeriod = NormalizeWorkPeriod(src.workPeriod),
+                weatherPreset = NormalizeWeatherPreset(src.weatherPreset),
+                activeModelSource = CleanString(src.activeModelSource, "shiba_miyuki.vrm", 256, allowNewlines: false),
+                interactionLiveliness = InteractionLivelinessProfile.Normalize(src.interactionLiveliness),
+                bodyProportions = new BodyProportionsDto
+                {
+                    bustSize = SanitizeFloat(body.bustSize, 0f, 0f, 1.5f),
+                    waistSlim = SanitizeFloat(body.waistSlim, 0f, 0f, 1.5f),
+                    hipWidth = SanitizeFloat(body.hipWidth, 0f, 0f, 1.5f),
+                    thighFull = SanitizeFloat(body.thighFull, 0f, 0f, 1.5f)
+                }
+            };
+        }
+
+        public static DesktopSettingsDto SanitizeDesktopSettings(DesktopSettingsDto input)
+        {
+            DesktopSettingsDto src = input ?? new DesktopSettingsDto();
+            string mode = CleanString(src.windowMode, "Overlay", MaxShortStringLength, allowNewlines: false);
+            if (!ValidWindowModes.Contains(mode))
+            {
+                mode = "Overlay";
+            }
+            else
+            {
+                mode = string.Equals(mode, "Studio", StringComparison.OrdinalIgnoreCase) ? "Studio" : "Overlay";
+            }
+
+            string anchorRaw = CleanString(src.cornerAnchor, "BottomRight", MaxShortStringLength, allowNewlines: false);
+            string anchor = CanonicalCornerAnchors.TryGetValue(anchorRaw, out string canonicalAnchor)
+                ? canonicalAnchor
+                : "BottomRight";
+
+            string safeLmUrl = LoopbackUrlValidator.IsValidLoopbackUrl(src.lmStudioUrl)
+                ? src.lmStudioUrl.Trim()
+                : DesktopSettingsDto.DefaultLmStudioUrl;
+
+            string safeTtsUrl = LoopbackUrlValidator.IsValidLoopbackUrl(src.neuralTtsUrl)
+                ? src.neuralTtsUrl.Trim()
+                : DesktopSettingsDto.DefaultNeuralTtsUrl;
+
+            string safeVoiceVoxUrl = LoopbackUrlValidator.IsValidLoopbackUrl(src.voiceVoxUrl)
+                ? src.voiceVoxUrl.Trim()
+                : DesktopSettingsDto.DefaultVoiceVoxUrl;
+
+            string safeVoiceLanguage = VoiceProsodyMapper.ToLanguageCode(VoiceProsodyMapper.ParseLanguage(src.voiceLanguage));
+            string safeEnPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.English, src.englishVoicePreset);
+            string safeJaPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.Japanese, src.japaneseVoicePreset);
+
+            return new DesktopSettingsDto
+            {
+                windowMode = mode,
+                scale = SanitizeFloat(src.scale, 1.0f, 0.55f, 1.60f),
+                windowX = Math.Clamp(src.windowX, -16384, 16384),
+                windowY = Math.Clamp(src.windowY, -16384, 16384),
+                cornerAnchor = anchor,
+                fullscreenDndEnabled = src.fullscreenDndEnabled,
+                clickThroughLocked = src.clickThroughLocked,
+                lmStudioUrl = safeLmUrl,
+                selectedModel = CleanString(src.selectedModel, string.Empty, 256, allowNewlines: false),
+                autoStartLmStudio = src.autoStartLmStudio,
+                preferredLmStudioModel = CleanString(
+                    src.preferredLmStudioModel,
+                    DesktopSettingsDto.DefaultPreferredLmStudioModel,
+                    256,
+                    allowNewlines: false),
+                neuralTtsEnabled = src.neuralTtsEnabled,
+                neuralTtsUrl = safeTtsUrl,
+                voiceLanguage = safeVoiceLanguage,
+                englishVoicePreset = safeEnPreset,
+                japaneseVoicePreset = safeJaPreset,
+                emotionProsodyEnabled = src.emotionProsodyEnabled,
+                autoManageVoiceEngines = src.autoManageVoiceEngines,
+                voiceVoxUrl = safeVoiceVoxUrl,
+                idleAutonomyEnabled = src.idleAutonomyEnabled,
+                idleThoughtIntervalMinutes = Math.Clamp(src.idleThoughtIntervalMinutes <= 0 ? 12 : src.idleThoughtIntervalMinutes, 1, 240),
+                pomodoroWorkMinutes = Math.Clamp(src.pomodoroWorkMinutes <= 0 ? 25 : src.pomodoroWorkMinutes, 1, 120),
+                pomodoroShortBreakMinutes = Math.Clamp(src.pomodoroShortBreakMinutes <= 0 ? 5 : src.pomodoroShortBreakMinutes, 1, 120),
+                pomodoroLongBreakMinutes = Math.Clamp(src.pomodoroLongBreakMinutes <= 0 ? 15 : src.pomodoroLongBreakMinutes, 1, 120),
+                pomodoroCyclesBeforeLongBreak = Math.Clamp(src.pomodoroCyclesBeforeLongBreak <= 0 ? 4 : src.pomodoroCyclesBeforeLongBreak, 1, 12),
+                launchOnStartup = src.launchOnStartup,
+                autoHideSpeechSeconds = Math.Clamp(src.autoHideSpeechSeconds, 0, 120),
+                musicVolume = SanitizeFloat(src.musicVolume, 0.48f, 0f, 1f),
+                musicShuffle = src.musicShuffle,
+                musicLoopMode = NormalizeMusicLoopMode(src.musicLoopMode),
+                favoriteMusicTracks = SanitizePinnedMemories(src.favoriteMusicTracks),
+                ambientRainVolume = SanitizeFloat(src.ambientRainVolume, 0f, 0f, 1f),
+                ambientSnowVolume = SanitizeFloat(src.ambientSnowVolume, 0f, 0f, 1f),
+                ambientChimesVolume = SanitizeFloat(src.ambientChimesVolume, 0f, 0f, 1f),
+                ambientNightVolume = SanitizeFloat(src.ambientNightVolume, 0f, 0f, 1f),
+                totalFocusMinutes = Math.Clamp(src.totalFocusMinutes, 0, 10_000_000),
+                totalFocusSessions = Math.Clamp(src.totalFocusSessions, 0, 1_000_000),
+                todayFocusMinutes = Math.Clamp(src.todayFocusMinutes, 0, 1440),
+                lastFocusDateIso = CleanString(src.lastFocusDateIso, string.Empty, 32, allowNewlines: false),
+                hudZenMode = src.hudZenMode,
+                keepsakeSnowflakeUnlocked = src.keepsakeSnowflakeUnlocked || src.totalFocusSessions >= 1,
+                activeOutfitId = CleanString(src.activeOutfitId, "honor", MaxShortStringLength, allowNewlines: false),
+                accessoryGlassesEnabled = src.accessoryGlassesEnabled,
+                accessoryHeadphonesEnabled = src.accessoryHeadphonesEnabled,
+                smartAutoAttireEnabled = src.smartAutoAttireEnabled,
+                activeWardrobeSlotId = CleanString(src.activeWardrobeSlotId, string.Empty, 128, allowNewlines: false)
+            };
+        }
+
+        public static string NormalizeMusicLoopMode(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Playlist";
+            string t = raw.Trim().ToLowerInvariant();
+            if (t == "single" || t == "one" || t == "track") return "Single";
+            if (t == "off" || t == "none") return "Off";
+            return "Playlist";
+        }
+
+        public static List<ChatMessageDto> SanitizeChatHistory(IEnumerable<ChatMessageDto> input)
+        {
+            var result = new List<ChatMessageDto>();
+            if (input == null) return result;
+
+            foreach (ChatMessageDto item in input)
+            {
+                if (item == null) continue;
+
+                string text = CleanString(item.text, string.Empty, MaxLongTextLength, allowNewlines: true);
+                if (text.Length == 0) continue;
+
+                string role = CleanString(item.role, "USER", 16, allowNewlines: false).ToUpperInvariant();
+                if (!ValidRoles.Contains(role)) role = "USER";
+
+                result.Add(new ChatMessageDto
+                {
+                    id = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false),
+                    role = role,
+                    text = text,
+                    emotion = EmotionGestureParser.NormalizeEmotion(item.emotion),
+                    gesture = EmotionGestureParser.NormalizeGesture(item.gesture),
+                    timestampMs = Math.Max(0L, item.timestampMs),
+                    tokensPerSec = SanitizeFloat(item.tokensPerSec, 0f, 0f, 10000f)
+                });
+            }
+
+            if (result.Count > MaxChatMessages)
+            {
+                result.RemoveRange(0, result.Count - MaxChatMessages);
+            }
+
+            return result;
+        }
+
+        public static List<string> SanitizePinnedMemories(IEnumerable<string> input)
+        {
+            var result = new List<string>();
+            if (input == null) return result;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string raw in input)
+            {
+                if (result.Count >= MaxPinnedMemories) break;
+
+                string cleaned = CleanString(raw, string.Empty, MaxMemoryLength, allowNewlines: false);
+                if (cleaned.Length > 0 && seen.Add(cleaned))
+                {
+                    result.Add(cleaned);
+                }
+            }
+
+            return result;
+        }
+
+        public static TasksAndRemindersStateDto SanitizeTasksAndReminders(TasksAndRemindersStateDto input)
+        {
+            TasksAndRemindersStateDto src = input ?? new TasksAndRemindersStateDto();
+            return new TasksAndRemindersStateDto
+            {
+                todos = SanitizeTodos(src.todos),
+                reminders = SanitizeReminders(src.reminders)
+            };
+        }
+
+        public static List<TodoItemDto> SanitizeTodos(IEnumerable<TodoItemDto> input)
+        {
+            var result = new List<TodoItemDto>();
+            if (input == null) return result;
+
+            foreach (TodoItemDto item in input)
+            {
+                if (result.Count >= MaxTodos) break;
+                if (item == null) continue;
+
+                string title = CleanString(item.title, string.Empty, MaxTitleLength, allowNewlines: false);
+                if (title.Length == 0) continue;
+
+                result.Add(new TodoItemDto
+                {
+                    id = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false),
+                    title = title,
+                    completed = item.completed,
+                    createdAtMs = Math.Max(0L, item.createdAtMs)
+                });
+            }
+
+            return result;
+        }
+
+        public static List<CompanionReminderDto> SanitizeReminders(IEnumerable<CompanionReminderDto> input)
+        {
+            var result = new List<CompanionReminderDto>();
+            if (input == null) return result;
+
+            foreach (CompanionReminderDto item in input)
+            {
+                if (result.Count >= MaxReminders) break;
+                if (item == null) continue;
+
+                string title = CleanString(item.title, string.Empty, MaxTitleLength, allowNewlines: false);
+                if (title.Length == 0) continue;
+
+                result.Add(new CompanionReminderDto
+                {
+                    id = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false),
+                    title = title,
+                    dueAtMs = Math.Max(0L, item.dueAtMs),
+                    repeatIntervalMinutes = Math.Clamp(item.repeatIntervalMinutes, 0, 10080),
+                    enabled = item.enabled
+                });
+            }
+
+            return result;
+        }
+
+        private static string NormalizeBackdropPreset(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Cozy Study Desk";
+            string n = raw.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ");
+            if (n.Contains("stage") || n.Contains("minimal") || n.Contains("webgl"))
+            {
+                return "Studio Stage";
+            }
+            if (n.Contains("anime") || n.Contains("2.5d") || n == "option a" || n == "a" || n == "room")
+            {
+                return "Anime Room";
+            }
+            return "Cozy Study Desk";
+        }
+
+        public static string NormalizeWorkPeriod(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Auto";
+            switch (raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", ""))
+            {
+                case "morning": return "Morning";
+                case "noon":
+                case "day":
+                case "daylight": return "Noon";
+                case "sunset":
+                case "evening":
+                case "dusk": return "Sunset";
+                case "night":
+                case "midnight": return "Night";
+                default: return "Auto";
+            }
+        }
+
+        public static string NormalizeWeatherPreset(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Clear";
+            string n = raw.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ");
+            if (n.Contains("rain")) return "Light Rain";
+            if (n.Contains("snow")) return "Snowflakes";
+            if (n.Contains("cherry") || n.Contains("sakura") || n.Contains("blossom")) return "Cherry Blossoms";
+            if (n.Contains("star") || n.Contains("meteor")) return "Shooting Stars";
+            if (n.Contains("firework")) return "Fireworks";
+            return "Clear";
+        }
+
+        private static float SanitizeFloat(float value, float defaultValue, float min, float max)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+            {
+                return defaultValue;
+            }
+
+            return Math.Clamp(value, min, max);
+        }
+
+        private static string CleanString(string raw, string fallback, int maxLength, bool allowNewlines)
+        {
+            if (string.IsNullOrEmpty(raw)) return fallback;
+
+            var sb = new StringBuilder(Math.Min(raw.Length, maxLength));
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char ch = raw[i];
+                if (ch == '\r')
+                {
+                    if (allowNewlines)
+                    {
+                        if (i + 1 < raw.Length && raw[i + 1] == '\n') i++;
+                        sb.Append('\n');
+                    }
+                    continue;
+                }
+
+                if ((ch == '\n' || ch == '\t') && allowNewlines)
+                {
+                    sb.Append(ch);
+                    continue;
+                }
+
+                if (ch < 0x20 || ch == 0x7F)
+                {
+                    continue;
+                }
+
+                sb.Append(ch);
+                if (sb.Length >= maxLength) break;
+            }
+
+            string trimmed = sb.ToString().Trim();
+            return trimmed.Length > 0 ? trimmed : fallback;
+        }
+
+        private static CompanionSettingsDto ParseCompanionSettings(Dictionary<string, object> obj)
+        {
+            var dto = new CompanionSettingsDto();
+            if (obj == null) return dto;
+
+            dto.characterName = ReadString(obj, "characterName", dto.characterName);
+            dto.systemPrompt = ReadString(obj, "systemPrompt", dto.systemPrompt);
+            dto.temperature = ReadFloat(obj, "temperature", dto.temperature);
+            dto.topK = ReadInt(obj, "topK", dto.topK, int.MinValue, int.MaxValue);
+            dto.maxOutputTokens = ReadInt(obj, "maxOutputTokens", dto.maxOutputTokens, int.MinValue, int.MaxValue);
+            dto.ttsEnabled = ReadBool(obj, "ttsEnabled", dto.ttsEnabled);
+            dto.speechRate = ReadFloat(obj, "speechRate", dto.speechRate);
+            dto.speechPitch = ReadFloat(obj, "speechPitch", dto.speechPitch);
+            dto.outlineEnabled = ReadBool(obj, "outlineEnabled", dto.outlineEnabled);
+            dto.backgroundTheme = ReadString(obj, "backgroundTheme", dto.backgroundTheme);
+            dto.backdropPreset = ReadString(obj, "backdropPreset", dto.backdropPreset);
+            dto.environmentPreset = ReadString(obj, "environmentPreset", dto.environmentPreset);
+            dto.workPeriod = ReadString(obj, "workPeriod", dto.workPeriod);
+            dto.weatherPreset = ReadString(obj, "weatherPreset", dto.weatherPreset);
+            dto.activeModelSource = ReadString(obj, "activeModelSource", dto.activeModelSource);
+            dto.interactionLiveliness = ReadString(obj, "interactionLiveliness", dto.interactionLiveliness);
+
+            Dictionary<string, object> bodyObj = GetObject(obj, "bodyProportions");
+            if (bodyObj != null)
+            {
+                dto.bodyProportions = new BodyProportionsDto
+                {
+                    bustSize = ReadFloat(bodyObj, "bustSize", 0f),
+                    waistSlim = ReadFloat(bodyObj, "waistSlim", 0f),
+                    hipWidth = ReadFloat(bodyObj, "hipWidth", 0f),
+                    thighFull = ReadFloat(bodyObj, "thighFull", 0f)
+                };
+            }
+
+            return dto;
+        }
+
+        private static DesktopSettingsDto ParseDesktopSettings(Dictionary<string, object> obj)
+        {
+            var dto = new DesktopSettingsDto();
+            if (obj == null) return dto;
+
+            dto.windowMode = ReadString(obj, "windowMode", dto.windowMode);
+            dto.scale = ReadFloat(obj, "scale", dto.scale);
+            dto.windowX = ReadInt(obj, "windowX", dto.windowX, int.MinValue, int.MaxValue);
+            dto.windowY = ReadInt(obj, "windowY", dto.windowY, int.MinValue, int.MaxValue);
+            dto.cornerAnchor = ReadString(obj, "cornerAnchor", dto.cornerAnchor);
+            dto.fullscreenDndEnabled = ReadBool(obj, "fullscreenDndEnabled", dto.fullscreenDndEnabled);
+            dto.clickThroughLocked = ReadBool(obj, "clickThroughLocked", dto.clickThroughLocked);
+            dto.lmStudioUrl = ReadString(obj, "lmStudioUrl", dto.lmStudioUrl);
+            dto.selectedModel = ReadString(obj, "selectedModel", dto.selectedModel);
+            dto.autoStartLmStudio = ReadBool(obj, "autoStartLmStudio", dto.autoStartLmStudio);
+            dto.preferredLmStudioModel = ReadString(obj, "preferredLmStudioModel", dto.preferredLmStudioModel);
+            dto.neuralTtsEnabled = ReadBool(obj, "neuralTtsEnabled", dto.neuralTtsEnabled);
+            dto.neuralTtsUrl = ReadString(obj, "neuralTtsUrl", dto.neuralTtsUrl);
+            dto.voiceLanguage = ReadString(obj, "voiceLanguage", dto.voiceLanguage);
+            dto.englishVoicePreset = ReadString(obj, "englishVoicePreset", dto.englishVoicePreset);
+            dto.japaneseVoicePreset = ReadString(obj, "japaneseVoicePreset", dto.japaneseVoicePreset);
+            dto.emotionProsodyEnabled = ReadBool(obj, "emotionProsodyEnabled", dto.emotionProsodyEnabled);
+            dto.autoManageVoiceEngines = ReadBool(obj, "autoManageVoiceEngines", dto.autoManageVoiceEngines);
+            dto.voiceVoxUrl = ReadString(obj, "voiceVoxUrl", dto.voiceVoxUrl);
+            dto.idleAutonomyEnabled = ReadBool(obj, "idleAutonomyEnabled", dto.idleAutonomyEnabled);
+            dto.idleThoughtIntervalMinutes = ReadInt(obj, "idleThoughtIntervalMinutes", dto.idleThoughtIntervalMinutes, int.MinValue, int.MaxValue);
+            dto.pomodoroWorkMinutes = ReadInt(obj, "pomodoroWorkMinutes", dto.pomodoroWorkMinutes, int.MinValue, int.MaxValue);
+            dto.pomodoroShortBreakMinutes = ReadInt(obj, "pomodoroShortBreakMinutes", dto.pomodoroShortBreakMinutes, int.MinValue, int.MaxValue);
+            dto.pomodoroLongBreakMinutes = ReadInt(obj, "pomodoroLongBreakMinutes", dto.pomodoroLongBreakMinutes, int.MinValue, int.MaxValue);
+            dto.pomodoroCyclesBeforeLongBreak = ReadInt(obj, "pomodoroCyclesBeforeLongBreak", dto.pomodoroCyclesBeforeLongBreak, int.MinValue, int.MaxValue);
+            dto.launchOnStartup = ReadBool(obj, "launchOnStartup", dto.launchOnStartup);
+            dto.autoHideSpeechSeconds = ReadInt(obj, "autoHideSpeechSeconds", dto.autoHideSpeechSeconds, int.MinValue, int.MaxValue);
+            dto.musicVolume = ReadFloat(obj, "musicVolume", dto.musicVolume);
+            dto.musicShuffle = ReadBool(obj, "musicShuffle", dto.musicShuffle);
+            dto.musicLoopMode = ReadString(obj, "musicLoopMode", dto.musicLoopMode);
+            dto.favoriteMusicTracks = ParseStringList(GetArray(obj, "favoriteMusicTracks"));
+            dto.ambientRainVolume = ReadFloat(obj, "ambientRainVolume", dto.ambientRainVolume);
+            dto.ambientSnowVolume = ReadFloat(obj, "ambientSnowVolume", dto.ambientSnowVolume);
+            dto.ambientChimesVolume = ReadFloat(obj, "ambientChimesVolume", dto.ambientChimesVolume);
+            dto.ambientNightVolume = ReadFloat(obj, "ambientNightVolume", dto.ambientNightVolume);
+            dto.totalFocusMinutes = ReadInt(obj, "totalFocusMinutes", dto.totalFocusMinutes, 0, 10_000_000);
+            dto.totalFocusSessions = ReadInt(obj, "totalFocusSessions", dto.totalFocusSessions, 0, 1_000_000);
+            dto.todayFocusMinutes = ReadInt(obj, "todayFocusMinutes", dto.todayFocusMinutes, 0, 1440);
+            dto.lastFocusDateIso = ReadString(obj, "lastFocusDateIso", dto.lastFocusDateIso);
+            dto.hudZenMode = ReadBool(obj, "hudZenMode", dto.hudZenMode);
+            return dto;
+        }
+
+        private static List<string> ParseStringList(List<object> arr)
+        {
+            var list = new List<string>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is string s) list.Add(s);
+            }
+            return list;
+        }
+
+        private static List<ChatMessageDto> ParseChatHistory(List<object> arr)
+        {
+            var list = new List<ChatMessageDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new ChatMessageDto
+                {
+                    id = ReadString(item, "id", string.Empty),
+                    role = ReadString(item, "role", "USER"),
+                    text = ReadString(item, "text", string.Empty),
+                    emotion = ReadString(item, "emotion", "neutral"),
+                    gesture = ReadString(item, "gesture", "Idle"),
+                    timestampMs = ReadLong(item, "timestampMs", 0L, 0L, long.MaxValue),
+                    tokensPerSec = ReadFloat(item, "tokensPerSec", 0f)
+                });
+            }
+            return list;
+        }
+
+        private static List<TodoItemDto> ParseTodos(List<object> arr)
+        {
+            var list = new List<TodoItemDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new TodoItemDto
+                {
+                    id = ReadString(item, "id", string.Empty),
+                    title = ReadString(item, "title", string.Empty),
+                    completed = ReadBool(item, "completed", false),
+                    createdAtMs = ReadLong(item, "createdAtMs", 0L, 0L, long.MaxValue)
+                });
+            }
+            return list;
+        }
+
+        private static List<CompanionReminderDto> ParseReminders(List<object> arr)
+        {
+            var list = new List<CompanionReminderDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new CompanionReminderDto
+                {
+                    id = ReadString(item, "id", string.Empty),
+                    title = ReadString(item, "title", string.Empty),
+                    dueAtMs = ReadLong(item, "dueAtMs", 0L, 0L, long.MaxValue),
+                    repeatIntervalMinutes = ReadInt(item, "repeatIntervalMinutes", 0, 0, int.MaxValue),
+                    enabled = ReadBool(item, "enabled", true)
+                });
+            }
+            return list;
+        }
+
+        private static Dictionary<string, object> GetObject(Dictionary<string, object> parent, string key)
+        {
+            return parent != null && parent.TryGetValue(key, out object val) && val is Dictionary<string, object> dict
+                ? dict
+                : null;
+        }
+
+        private static List<object> GetArray(Dictionary<string, object> parent, string key)
+        {
+            return parent != null && parent.TryGetValue(key, out object val) && val is List<object> list
+                ? list
+                : null;
+        }
+
+        private static string ReadString(Dictionary<string, object> obj, string key, string fallback)
+        {
+            return obj.TryGetValue(key, out object val) && val is string s ? s : fallback;
+        }
+
+        private static bool ReadBool(Dictionary<string, object> obj, string key, bool fallback)
+        {
+            return obj.TryGetValue(key, out object val) && val is bool b ? b : fallback;
+        }
+
+        private static int ReadInt(Dictionary<string, object> obj, string key, int fallback, int min, int max)
+        {
+            if (!obj.TryGetValue(key, out object val) || val == null) return fallback;
+            long parsed;
+            if (val is long l) parsed = l;
+            else if (val is int i) parsed = i;
+            else if (val is double d && !double.IsNaN(d) && !double.IsInfinity(d)) parsed = (long)Math.Clamp(d, int.MinValue, int.MaxValue);
+            else return fallback;
+
+            return (int)Math.Clamp(parsed, min, max);
+        }
+
+        private static long ReadLong(Dictionary<string, object> obj, string key, long fallback, long min, long max)
+        {
+            if (!obj.TryGetValue(key, out object val) || val == null) return fallback;
+            long parsed;
+            if (val is long l) parsed = l;
+            else if (val is int i) parsed = i;
+            else if (val is double d && !double.IsNaN(d) && !double.IsInfinity(d)) parsed = (long)Math.Clamp(d, min, max);
+            else return fallback;
+
+            return Math.Clamp(parsed, min, max);
+        }
+
+        private static float ReadFloat(Dictionary<string, object> obj, string key, float fallback)
+        {
+            if (!obj.TryGetValue(key, out object val) || val == null) return fallback;
+
+            switch (val)
+            {
+                case float f:
+                    return float.IsNaN(f) || float.IsInfinity(f) ? fallback : f;
+                case double d:
+                    if (double.IsNaN(d) || double.IsInfinity(d)) return fallback;
+                    float converted = (float)d;
+                    return float.IsNaN(converted) || float.IsInfinity(converted) ? fallback : converted;
+                case long l:
+                    return l;
+                case int i:
+                    return i;
+                case string s:
+                    if (string.Equals(s.Trim(), "NaN", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(s.Trim(), "Infinity", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(s.Trim(), "-Infinity", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return fallback;
+                    }
+                    if (float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+                    {
+                        return float.IsNaN(parsed) || float.IsInfinity(parsed) ? fallback : parsed;
+                    }
+                    return fallback;
+                default:
+                    return fallback;
+            }
+        }
+
+        private static Dictionary<string, object> SerializeCompanionSettings(CompanionSettingsDto s)
+        {
+            BodyProportionsDto b = s.bodyProportions ?? new BodyProportionsDto();
+            return new Dictionary<string, object>
+            {
+                { "characterName", s.characterName },
+                { "systemPrompt", s.systemPrompt },
+                { "temperature", s.temperature },
+                { "topK", s.topK },
+                { "maxOutputTokens", s.maxOutputTokens },
+                { "ttsEnabled", s.ttsEnabled },
+                { "speechRate", s.speechRate },
+                { "speechPitch", s.speechPitch },
+                { "outlineEnabled", s.outlineEnabled },
+                { "backgroundTheme", s.backgroundTheme },
+                { "backdropPreset", NormalizeBackdropPreset(s.backdropPreset) },
+                { "environmentPreset", s.environmentPreset },
+                { "workPeriod", NormalizeWorkPeriod(s.workPeriod) },
+                { "weatherPreset", NormalizeWeatherPreset(s.weatherPreset) },
+                { "activeModelSource", s.activeModelSource },
+                { "interactionLiveliness", InteractionLivelinessProfile.Normalize(s.interactionLiveliness) },
+                {
+                    "bodyProportions", new Dictionary<string, object>
+                    {
+                        { "bustSize", b.bustSize },
+                        { "waistSlim", b.waistSlim },
+                        { "hipWidth", b.hipWidth },
+                        { "thighFull", b.thighFull }
+                    }
+                }
+            };
+        }
+
+        private static Dictionary<string, object> SerializeDesktopSettings(DesktopSettingsDto d)
+        {
+            return new Dictionary<string, object>
+            {
+                { "windowMode", d.windowMode },
+                { "scale", d.scale },
+                { "windowX", d.windowX },
+                { "windowY", d.windowY },
+                { "cornerAnchor", d.cornerAnchor },
+                { "fullscreenDndEnabled", d.fullscreenDndEnabled },
+                { "clickThroughLocked", d.clickThroughLocked },
+                { "lmStudioUrl", d.lmStudioUrl },
+                { "selectedModel", d.selectedModel },
+                { "autoStartLmStudio", d.autoStartLmStudio },
+                { "preferredLmStudioModel", d.preferredLmStudioModel },
+                { "neuralTtsEnabled", d.neuralTtsEnabled },
+                { "neuralTtsUrl", d.neuralTtsUrl },
+                { "voiceLanguage", d.voiceLanguage },
+                { "englishVoicePreset", d.englishVoicePreset },
+                { "japaneseVoicePreset", d.japaneseVoicePreset },
+                { "emotionProsodyEnabled", d.emotionProsodyEnabled },
+                { "autoManageVoiceEngines", d.autoManageVoiceEngines },
+                { "voiceVoxUrl", d.voiceVoxUrl },
+                { "idleAutonomyEnabled", d.idleAutonomyEnabled },
+                { "idleThoughtIntervalMinutes", d.idleThoughtIntervalMinutes },
+                { "pomodoroWorkMinutes", d.pomodoroWorkMinutes },
+                { "pomodoroShortBreakMinutes", d.pomodoroShortBreakMinutes },
+                { "pomodoroLongBreakMinutes", d.pomodoroLongBreakMinutes },
+                { "pomodoroCyclesBeforeLongBreak", d.pomodoroCyclesBeforeLongBreak },
+                { "launchOnStartup", d.launchOnStartup },
+                { "autoHideSpeechSeconds", d.autoHideSpeechSeconds },
+                { "musicVolume", d.musicVolume },
+                { "musicShuffle", d.musicShuffle },
+                { "musicLoopMode", d.musicLoopMode },
+                { "favoriteMusicTracks", new List<object>(d.favoriteMusicTracks ?? new List<string>()) },
+                { "ambientRainVolume", d.ambientRainVolume },
+                { "ambientSnowVolume", d.ambientSnowVolume },
+                { "ambientChimesVolume", d.ambientChimesVolume },
+                { "ambientNightVolume", d.ambientNightVolume },
+                { "totalFocusMinutes", d.totalFocusMinutes },
+                { "totalFocusSessions", d.totalFocusSessions },
+                { "todayFocusMinutes", d.todayFocusMinutes },
+                { "lastFocusDateIso", d.lastFocusDateIso },
+                { "hudZenMode", d.hudZenMode }
+            };
+        }
+
+        private static List<object> SerializeChatHistory(IReadOnlyList<ChatMessageDto> messages)
+        {
+            var list = new List<object>(messages.Count);
+            for (int i = 0; i < messages.Count; i++)
+            {
+                ChatMessageDto m = messages[i];
+                list.Add(new Dictionary<string, object>
+                {
+                    { "id", m.id },
+                    { "role", m.role },
+                    { "text", m.text },
+                    { "emotion", m.emotion },
+                    { "gesture", m.gesture },
+                    { "timestampMs", m.timestampMs },
+                    { "tokensPerSec", m.tokensPerSec }
+                });
+            }
+            return list;
+        }
+
+        private static List<object> SerializeTodos(IReadOnlyList<TodoItemDto> todos)
+        {
+            var list = new List<object>(todos.Count);
+            for (int i = 0; i < todos.Count; i++)
+            {
+                TodoItemDto t = todos[i];
+                list.Add(new Dictionary<string, object>
+                {
+                    { "id", t.id },
+                    { "title", t.title },
+                    { "completed", t.completed },
+                    { "createdAtMs", t.createdAtMs }
+                });
+            }
+            return list;
+        }
+
+        private static List<object> SerializeReminders(IReadOnlyList<CompanionReminderDto> reminders)
+        {
+            var list = new List<object>(reminders.Count);
+            for (int i = 0; i < reminders.Count; i++)
+            {
+                CompanionReminderDto r = reminders[i];
+                list.Add(new Dictionary<string, object>
+                {
+                    { "id", r.id },
+                    { "title", r.title },
+                    { "dueAtMs", r.dueAtMs },
+                    { "repeatIntervalMinutes", r.repeatIntervalMinutes },
+                    { "enabled", r.enabled }
+                });
+            }
+            return list;
+        }
+    }
+}

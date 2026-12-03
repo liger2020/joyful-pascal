@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shiba Miyuki — Side-by-Side 3D VRM Comparison</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #0b0f19;
+      color: #f1f5f9;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+    #topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      z-index: 20;
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .group-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #94a3b8;
+      margin-right: 4px;
+    }
+    button.btn {
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.btn:hover { background: #334155; }
+    button.btn.active {
+      background: linear-gradient(135deg, #4f6df5, #0ea5e9);
+      border-color: #6ee7b7;
+      color: #fff;
+    }
+    label.toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #cbd5e1;
+      background: #1e293b;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      cursor: pointer;
+    }
+    #viewports {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+      background: #1e293b;
+      min-height: 0;
+    }
+    .pane {
+      position: relative;
+      background: radial-gradient(circle at 50% 35%, #233152 0%, #111829 65%, #080c15 100%);
+      overflow: hidden;
+    }
+    .pane canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .pane-header {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .tag {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      backdrop-filter: blur(8px);
+    }
+    .tag.orig {
+      background: rgba(127, 29, 29, 0.72);
+      border: 1px solid rgba(248, 113, 113, 0.6);
+      color: #fecaca;
+    }
+    .tag.upg {
+      background: rgba(6, 78, 59, 0.75);
+      border: 1px solid rgba(110, 231, 183, 0.65);
+      color: #d1fae5;
+    }
+    .status-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: Consolas, monospace;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      color: #e2e8f0;
+    }
+    #bottombar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 8px 16px;
+      background: rgba(15, 23, 42, 0.96);
+      border-top: 1px solid rgba(148, 163, 184, 0.22);
+      flex-wrap: wrap;
+    }
+    .slider-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .slider-item input[type="range"] {
+      width: 110px;
+      accent-color: #6ee7b7;
+    }
+    .slider-num {
+      width: 34px;
+      font-family: Consolas, monospace;
+      color: #6ee7b7;
+      font-size: 11.5px;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./android-companion-app/app/src/main/assets/viewer/lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./android-companion-app/app/src/main/assets/viewer/lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./android-companion-app/app/src/main/assets/viewer/lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./android-companion-app/app/src/main/assets/viewer/lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="topbar">
+    <div class="group" id="cam-group">
+      <span class="group-label">Camera</span>
+      <button class="btn active" data-cam="upper">Upper Body</button>
+      <button class="btn" data-cam="face">Face Close-Up</button>
+      <button class="btn" data-cam="full">Full Body</button>
+      <button class="btn" data-cam="hands">Hands &amp; Boots</button>
+    </div>
+    <div class="group" id="exp-group">
+      <span class="group-label">Expression</span>
+      <button class="btn active" data-exp="neutral">neutral</button>
+      <button class="btn" data-exp="happy">happy</button>
+      <button class="btn" data-exp="relaxed">relaxed</button>
+      <button class="btn" data-exp="surprised">surprised</button>
+      <button class="btn" data-exp="angry">angry</button>
+      <button class="btn" data-exp="sad">sad</button>
+    </div>
+    <div class="group">
+      <label class="toggle">
+        <input type="checkbox" id="sync-pose-chk" />
+        Sync Pose on Both
+      </label>
+    </div>
+  </div>
+
+  <div id="viewports">
+    <section class="pane" id="pane-left">
+      <div class="pane-header">
+        <span class="tag orig">ORIGINAL — backups/shiba_miyuki_original.vrm</span>
+        <span class="status-pill" id="left-status">Loading...</span>
+      </div>
+    </section>
+    <section class="pane" id="pane-right">
+      <div class="pane-header">
+        <span class="tag upg">UPGRADED AAA — shiba_miyuki.vrm</span>
+        <span class="status-pill" id="right-status">Loading...</span>
+      </div>
+    </section>
+  </div>
+
+  <div id="bottombar">
+    <div class="group">
+      <span class="group-label">GPU Body Morphs</span>
+      <label class="slider-item">Bust <input type="range" min="0" max="1.5" step="0.05" value="0" data-morph="Body_Bust_Size" /><span class="slider-num">0.00</span></label>
+      <label class="slider-item">Waist <input type="range" min="0" max="1.5" step="0.05" value="0" data-morph="Body_Waist_Slim" /><span class="slider-num">0.00</span></label>
+      <label class="slider-item">Hip <input type="range" min="0" max="1.5" step="0.05" value="0" data-morph="Body_Hip_Width" /><span class="slider-num">0.00</span></label>
+      <label class="slider-item">Thigh <input type="range" min="0" max="1.5" step="0.05" value="0" data-morph="Body_Thigh_Full" /><span class="slider-num">0.00</span></label>
+    </div>
+    <span style="font-size:11.5px; color:#94a3b8;">Drag either viewport to orbit (cameras stay synchronized)</span>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { VRMLoaderPlugin, VRMUtils, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere } from '@pixiv/three-vrm';
+
+    const EMOTIONS = ['neutral', 'happy', 'relaxed', 'surprised', 'angry', 'sad'];
+    const BODY_MORPHS = ['Body_Bust_Size', 'Body_Waist_Slim', 'Body_Hip_Width', 'Body_Thigh_Full'];
+    const JBIP_TO_HUMANOID = {
+      J_Bip_C_Hips: 'hips', J_Bip_C_Spine: 'spine', J_Bip_C_Chest: 'chest',
+      J_Bip_C_UpperChest: 'upperChest', J_Bip_C_Neck: 'neck', J_Bip_C_Head: 'head',
+      J_Adj_L_FaceEye: 'leftEye', J_Adj_R_FaceEye: 'rightEye',
+      J_Bip_L_Shoulder: 'leftShoulder', J_Bip_L_UpperArm: 'leftUpperArm', J_Bip_L_LowerArm: 'leftLowerArm', J_Bip_L_Hand: 'leftHand',
+      J_Bip_R_Shoulder: 'rightShoulder', J_Bip_R_UpperArm: 'rightUpperArm', J_Bip_R_LowerArm: 'rightLowerArm', J_Bip_R_Hand: 'rightHand',
+      J_Bip_L_Thumb1: 'leftThumbMetacarpal', J_Bip_L_Thumb2: 'leftThumbProximal', J_Bip_L_Thumb3: 'leftThumbDistal',
+      J_Bip_L_Index1: 'leftIndexProximal', J_Bip_L_Index2: 'leftIndexIntermediate', J_Bip_L_Index3: 'leftIndexDistal',
+      J_Bip_L_Middle1: 'leftMiddleProximal', J_Bip_L_Middle2: 'leftMiddleIntermediate', J_Bip_L_Middle3: 'leftMiddleDistal',
+      J_Bip_L_Ring1: 'leftRingProximal', J_Bip_L_Ring2: 'leftRingIntermediate', J_Bip_L_Ring3: 'leftRingDistal',
+      J_Bip_L_Little1: 'leftLittleProximal', J_Bip_L_Little2: 'leftLittleIntermediate', J_Bip_L_Little3: 'leftLittleDistal',
+      J_Bip_R_Thumb1: 'rightThumbMetacarpal', J_Bip_R_Thumb2: 'rightThumbProximal', J_Bip_R_Thumb3: 'rightThumbDistal',
+      J_Bip_R_Index1: 'rightIndexProximal', J_Bip_R_Index2: 'rightIndexIntermediate', J_Bip_R_Index3: 'rightIndexDistal',
+      J_Bip_R_Middle1: 'rightMiddleProximal', J_Bip_R_Middle2: 'rightMiddleIntermediate', J_Bip_R_Middle3: 'rightMiddleDistal',
+      J_Bip_R_Ring1: 'rightRingProximal', J_Bip_R_Ring2: 'rightRingIntermediate', J_Bip_R_Ring3: 'rightRingDistal',
+      J_Bip_R_Little1: 'rightLittleProximal', J_Bip_R_Little2: 'rightLittleIntermediate', J_Bip_R_Little3: 'rightLittleDistal',
+    };
+
+    const _vX = new THREE.Vector3(1, 0, 0);
+    const _vY = new THREE.Vector3(0, 1, 0);
+    const _vZ = new THREE.Vector3(0, 0, 1);
+    const _qDelta = new THREE.Quaternion();
+    const _qAxis = new THREE.Quaternion();
+
+    function createPane(containerId, statusId, vrmUrl, isUpgradedDefault) {
+      const container = document.getElementById(containerId);
+      const statusEl = document.getElementById(statusId);
+      const scene = new THREE.Scene();
+
+      const w = container.clientWidth || 640;
+      const h = container.clientHeight || 640;
+      const camera = new THREE.PerspectiveCamera(28, w / h, 0.05, 50);
+      camera.position.set(0, 1.24, 1.58);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setSize(w, h);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      container.appendChild(renderer.domElement);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.set(0, 1.16, 0);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.update();
+
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 1.25);
+      hemi.position.set(0, 3, 0);
+      scene.add(hemi);
+
+      const key = new THREE.DirectionalLight(0xfffaf5, 1.45);
+      key.position.set(1.2, 2.2, 2.6);
+      scene.add(key);
+
+      const fill = new THREE.DirectionalLight(0xdbeafe, 0.75);
+      fill.position.set(-1.6, 1.5, 2.0);
+      scene.add(fill);
+
+      const rim = new THREE.DirectionalLight(0x6ee7b7, 0.85);
+      rim.position.set(0, 2.2, -2.4);
+      scene.add(rim);
+
+      const grid = new THREE.GridHelper(3.0, 18, 0x334155, 0x1e293b);
+      scene.add(grid);
+
+      const touchSpringCollider = new VRMSpringBoneCollider(
+        new VRMSpringBoneColliderShapeSphere({ radius: 0.068, offset: new THREE.Vector3(0, 0, 0) })
+      );
+      touchSpringCollider.position.set(0, 10, 0);
+      scene.add(touchSpringCollider);
+
+      const state = {
+        container, statusEl, scene, camera, renderer, controls,
+        vrm: null, root: null, skinnedMeshes: [],
+        boneMap: {}, boneInitQuats: {}, boneWorldQuats: {},
+        touchSpringCollider,
+        hoverLookAtTarget: new THREE.Vector2(0, 0),
+        hoverLookAtActive: false,
+        isHairDragging: false,
+        headPatTimer: 0,
+        eyeLookAtYaw: 0, eyeLookAtPitch: 0,
+        currentLookAtYaw: 0, currentLookAtPitch: 0,
+        chestLookAtYaw: 0, chestLookAtPitch: 0,
+        saccadeOffsetYaw: 0, saccadeOffsetPitch: 0,
+        nextSaccadeTime: 1.2,
+        nextBlinkTime: 2.5 + Math.random() * 2.0,
+        blinkTimer: -1, blinkDuration: 0.15,
+        pendingDoubleBlink: false, doubleBlinkPauseTimer: 0,
+        cameraGoalPos: null, cameraGoalTarget: null, cameraTransitionTimer: 0,
+        isUpgradedPose: isUpgradedDefault,
+        ready: false, error: null,
+      };
+
+      controls.addEventListener('start', () => {
+        state.cameraTransitionTimer = 0;
+      });
+
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+      function updatePaneCollider(clientX, clientY, active) {
+        if (!active || !state.ready || state.skinnedMeshes.length === 0) {
+          touchSpringCollider.position.set(0, 10, 0);
+          touchSpringCollider.updateMatrixWorld(true);
+          return null;
+        }
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(state.skinnedMeshes, true);
+        if (hits.length > 0) {
+          touchSpringCollider.position.copy(hits[0].point);
+          touchSpringCollider.updateMatrixWorld(true);
+          return hits[0];
+        }
+        touchSpringCollider.position.set(0, 10, 0);
+        touchSpringCollider.updateMatrixWorld(true);
+        return null;
+      }
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        const hit = updatePaneCollider(e.clientX, e.clientY, true);
+        if (hit && hit.point.y >= 1.38) {
+          state.isHairDragging = true;
+          controls.enabled = false;
+          state.headPatTimer = 1.4;
+        }
+      });
+      renderer.domElement.addEventListener('pointermove', (e) => {
+        const rect = renderer.domElement.getBoundingClientRect();
+        state.hoverLookAtTarget.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        state.hoverLookAtTarget.y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+        state.hoverLookAtActive = true;
+        const hit = updatePaneCollider(e.clientX, e.clientY, true);
+        if (state.isHairDragging && hit) {
+          state.headPatTimer = Math.max(state.headPatTimer, 0.9);
+        }
+      });
+      const resetPanePointer = () => {
+        state.isHairDragging = false;
+        controls.enabled = true;
+        updatePaneCollider(0, 0, false);
+      };
+      renderer.domElement.addEventListener('pointerup', resetPanePointer);
+      renderer.domElement.addEventListener('pointercancel', resetPanePointer);
+      renderer.domElement.addEventListener('pointerleave', () => {
+        state.hoverLookAtActive = false;
+        resetPanePointer();
+      });
+
+      const loader = new GLTFLoader();
+      loader.register((parser) => new VRMLoaderPlugin(parser));
+      loader.load(
+        vrmUrl,
+        (gltf) => {
+          const vrm = gltf.userData.vrm || null;
+          if (vrm) {
+            VRMUtils.rotateVRM0(vrm);
+            if (vrm.humanoid) vrm.humanoid.autoUpdateHumanBones = false;
+          }
+          state.vrm = vrm;
+          state.root = vrm ? vrm.scene : gltf.scene;
+          scene.add(state.root);
+          state.root.updateMatrixWorld(true);
+
+          if (vrm && vrm.humanoid) {
+            for (const [k, hb] of Object.entries(vrm.humanoid.humanBones)) {
+              if (hb && hb.node) state.boneMap[k] = hb.node;
+            }
+          }
+          let matCount = 0;
+          state.root.traverse((obj) => {
+            obj.frustumCulled = false;
+            if (obj.isMesh || obj.isSkinnedMesh) {
+              state.skinnedMeshes.push(obj);
+              const ms = Array.isArray(obj.material) ? obj.material : [obj.material];
+              matCount += ms.filter(Boolean).length;
+            }
+            const hName = JBIP_TO_HUMANOID[obj.name];
+            if (hName && !state.boneMap[hName]) state.boneMap[hName] = obj;
+          });
+
+          for (const [bName, bObj] of Object.entries(state.boneMap)) {
+            state.boneInitQuats[bName] = bObj.quaternion.clone();
+            const wq = new THREE.Quaternion();
+            bObj.getWorldQuaternion(wq);
+            state.boneWorldQuats[bName] = wq;
+          }
+
+          if (vrm && vrm.springBoneManager && vrm.springBoneManager.joints) {
+            const touchGroup = { colliders: [touchSpringCollider] };
+            for (const joint of vrm.springBoneManager.joints) {
+              if (joint && Array.isArray(joint.colliderGroups)) {
+                joint.colliderGroups.push(touchGroup);
+              }
+            }
+          }
+
+          state.ready = true;
+          statusEl.textContent = `Ready · ${matCount} mats`;
+          window.__sbsStatus[containerId] = 'ready';
+        },
+        undefined,
+        (err) => {
+          state.error = String(err);
+          statusEl.textContent = 'Load error';
+          window.__sbsStatus[containerId] = 'error:' + state.error;
+        }
+      );
+
+      return state;
+    }
+
+    function applyCharRot(st, boneName, rx, ry, rz) {
+      const bone = st.boneMap[boneName];
+      const initQ = st.boneInitQuats[boneName];
+      const worldQ = st.boneWorldQuats[boneName];
+      if (!bone || !initQ || !worldQ) return;
+      const invWorldQ = worldQ.clone().invert();
+      _qDelta.identity();
+      if (Math.abs(rx) > 1e-5) {
+        _qAxis.setFromAxisAngle(_vX.clone().applyQuaternion(invWorldQ).normalize(), rx);
+        _qDelta.multiply(_qAxis);
+      }
+      if (Math.abs(ry) > 1e-5) {
+        _qAxis.setFromAxisAngle(_vY.clone().applyQuaternion(invWorldQ).normalize(), ry);
+        _qDelta.multiply(_qAxis);
+      }
+      if (Math.abs(rz) > 1e-5) {
+        _qAxis.setFromAxisAngle(_vZ.clone().applyQuaternion(invWorldQ).normalize(), rz);
+        _qDelta.multiply(_qAxis);
+      }
+      bone.quaternion.copy(initQ).multiply(_qDelta);
+    }
+
+    function resetAllBones(st) {
+      for (const [bName, initQ] of Object.entries(st.boneInitQuats)) {
+        if (st.boneMap[bName]) st.boneMap[bName].quaternion.copy(initQ);
+      }
+    }
+
+    function applyFingerCurl(st, isRight, finger, curl, spread) {
+      const prefix = isRight ? 'right' : 'left';
+      const sign = isRight ? 1 : -1;
+      const segs = finger === 'Thumb' ? ['Metacarpal', 'Proximal', 'Distal'] : ['Proximal', 'Intermediate', 'Distal'];
+      segs.forEach((seg, idx) => {
+        const z = sign * curl * (idx === 0 ? 0.45 : 0.35);
+        const y = idx === 0 ? sign * spread : 0;
+        applyCharRot(st, `${prefix}${finger}${seg}`, 0, y, z);
+      });
+    }
+
+    function updatePanePose(st, t, dt, useUpgradedPose) {
+      if (!st.ready) return;
+      if (st.cameraTransitionTimer > 0 && st.cameraGoalPos && st.cameraGoalTarget) {
+        st.cameraTransitionTimer -= dt;
+        const camLerp = Math.min(1.0, dt * 7.5);
+        st.camera.position.lerp(st.cameraGoalPos, camLerp);
+        st.controls.target.lerp(st.cameraGoalTarget, camLerp);
+      }
+      if (st.headPatTimer > 0) st.headPatTimer -= dt;
+
+      resetAllBones(st);
+      const breath = useUpgradedPose
+        ? (Math.sin(t * 1.47) * 0.015 + Math.sin(t * 0.63 + 0.7) * 0.005)
+        : Math.sin(t * 2.0) * 0.018;
+      const sway = useUpgradedPose
+        ? (Math.sin(t * 0.71) * 0.008 + Math.sin(t * 0.37 + 1.2) * 0.003)
+        : Math.sin(t * 1.05) * 0.008;
+      let upperChestPitch = breath * 0.8;
+      let upperChestYaw = 0;
+      let headPitch = 0;
+      let headYaw = 0;
+      let headRoll = 0;
+      applyCharRot(st, 'spine', breath * 0.5, 0, sway);
+      applyCharRot(st, 'chest', breath, 0, 0);
+      if (useUpgradedPose && st.headPatTimer > 0) {
+        headPitch = 0.06 + Math.sin(t * 3.8) * 0.02;
+        headRoll = Math.sin(t * 5.2) * 0.05;
+      } else {
+        headYaw = useUpgradedPose ? Math.sin(t * 0.43) * 0.035 : Math.sin(t * 0.8) * 0.04;
+        headRoll = useUpgradedPose ? Math.cos(t * 0.57) * 0.02 : Math.cos(t * 0.6) * 0.02;
+      }
+
+      if (useUpgradedPose) {
+        applyCharRot(st, 'leftShoulder', 0, 0, -0.04);
+        applyCharRot(st, 'leftUpperArm', 0, 0, -1.24 + Math.sin(t * 1.47) * 0.014);
+        applyCharRot(st, 'leftLowerArm', -0.08, 0.16, -0.08);
+        applyCharRot(st, 'leftHand', 0, 0, -0.05);
+
+        applyCharRot(st, 'rightShoulder', 0, 0, 0.04);
+        applyCharRot(st, 'rightUpperArm', 0, 0, 1.24 - Math.sin(t * 1.47) * 0.014);
+        applyCharRot(st, 'rightLowerArm', -0.08, -0.16, 0.08);
+        applyCharRot(st, 'rightHand', 0, 0, 0.05);
+
+        const fb = Math.sin(t * 1.47) * 0.02;
+        [false, true].forEach((isR) => {
+          applyFingerCurl(st, isR, 'Thumb', 0.24 + fb * 0.5, 0.08);
+          applyFingerCurl(st, isR, 'Index', 0.28 + fb, 0);
+          applyFingerCurl(st, isR, 'Middle', 0.38 + fb, 0);
+          applyFingerCurl(st, isR, 'Ring', 0.48 + fb, 0);
+          applyFingerCurl(st, isR, 'Little', 0.58 + fb, 0);
+        });
+
+        // Staggered Gaze + Micro-Saccades on hover
+        if (t >= st.nextSaccadeTime) {
+          st.nextSaccadeTime = t + 0.9 + Math.random() * 1.5;
+          st.saccadeOffsetYaw = (Math.random() - 0.5) * (st.hoverLookAtActive ? 0.025 : 0.055);
+          st.saccadeOffsetPitch = (Math.random() - 0.5) * (st.hoverLookAtActive ? 0.02 : 0.035);
+        }
+        const maxYaw = 45.0 * (Math.PI / 180.0);
+        const minPitch = -25.0 * (Math.PI / 180.0);
+        const maxPitch = 30.0 * (Math.PI / 180.0);
+        const gYaw = st.hoverLookAtActive ? THREE.MathUtils.clamp(st.hoverLookAtTarget.x * maxYaw, -maxYaw, maxYaw) : 0.0;
+        const gPitch = st.hoverLookAtActive
+          ? (st.hoverLookAtTarget.y >= 0
+              ? THREE.MathUtils.clamp(st.hoverLookAtTarget.y * maxPitch, 0.0, maxPitch)
+              : THREE.MathUtils.clamp(st.hoverLookAtTarget.y * Math.abs(minPitch), minPitch, 0.0))
+          : 0.0;
+        st.eyeLookAtYaw = THREE.MathUtils.lerp(st.eyeLookAtYaw, gYaw + st.saccadeOffsetYaw, Math.min(1.0, dt * 22.0));
+        st.eyeLookAtPitch = THREE.MathUtils.lerp(st.eyeLookAtPitch, gPitch + st.saccadeOffsetPitch, Math.min(1.0, dt * 22.0));
+        st.currentLookAtYaw = THREE.MathUtils.lerp(st.currentLookAtYaw, gYaw, Math.min(1.0, dt * 8.0));
+        st.currentLookAtPitch = THREE.MathUtils.lerp(st.currentLookAtPitch, gPitch, Math.min(1.0, dt * 8.0));
+        st.chestLookAtYaw = THREE.MathUtils.lerp(st.chestLookAtYaw, gYaw, Math.min(1.0, dt * 3.5));
+        st.chestLookAtPitch = THREE.MathUtils.lerp(st.chestLookAtPitch, gPitch, Math.min(1.0, dt * 3.5));
+        upperChestPitch += -st.chestLookAtPitch * 0.10;
+        upperChestYaw += st.chestLookAtYaw * 0.10;
+        applyCharRot(st, 'neck', -st.currentLookAtPitch * 0.15, st.currentLookAtYaw * 0.15, 0);
+        headPitch += -st.currentLookAtPitch * 0.45;
+        headYaw += st.currentLookAtYaw * 0.45;
+        applyCharRot(st, 'leftEye', -st.eyeLookAtPitch * 0.30, st.eyeLookAtYaw * 0.30, 0);
+        applyCharRot(st, 'rightEye', -st.eyeLookAtPitch * 0.30, st.eyeLookAtYaw * 0.30, 0);
+      }
+      applyCharRot(st, 'upperChest', upperChestPitch, upperChestYaw, 0);
+      applyCharRot(st, 'head', headPitch, headYaw, headRoll);
+      if (useUpgradedPose) {
+
+        // Randomized Double-Blinks
+        if (st.vrm && st.vrm.expressionManager) {
+          let blinkVal = 0.0;
+          if (st.doubleBlinkPauseTimer > 0) {
+            st.doubleBlinkPauseTimer -= dt;
+            if (st.doubleBlinkPauseTimer <= 0) {
+              st.blinkTimer = 0;
+              st.blinkDuration = 0.13;
+            }
+          } else if (st.blinkTimer >= 0) {
+            st.blinkTimer += dt;
+            if (st.blinkTimer < st.blinkDuration) {
+              blinkVal = Math.sin((st.blinkTimer / st.blinkDuration) * Math.PI);
+            } else {
+              st.blinkTimer = -1;
+              if (st.pendingDoubleBlink) {
+                st.pendingDoubleBlink = false;
+                st.doubleBlinkPauseTimer = 0.065;
+              } else {
+                st.nextBlinkTime = t + 2.4 + Math.random() * 3.4;
+              }
+            }
+          } else if (t >= st.nextBlinkTime) {
+            st.blinkTimer = 0;
+            st.blinkDuration = 0.14 + Math.random() * 0.03;
+            st.pendingDoubleBlink = Math.random() < 0.18;
+          }
+          st.vrm.expressionManager.setValue('blink', blinkVal);
+        }
+      } else {
+        // Original stiff lowered-arm T-pose arms with flat uncurled fingers
+        applyCharRot(st, 'leftUpperArm', 0, 0, -1.24 + Math.sin(t * 2.0) * 0.016);
+        applyCharRot(st, 'leftLowerArm', 0, 0.12, -0.06);
+        applyCharRot(st, 'rightUpperArm', 0, 0, 1.24 - Math.sin(t * 2.0) * 0.016);
+        applyCharRot(st, 'rightLowerArm', 0, -0.12, 0.06);
+      }
+
+      if (st.vrm) st.vrm.update(dt);
+    }
+
+    window.__sbsStatus = { 'pane-left': 'loading', 'pane-right': 'loading' };
+    const left = createPane('pane-left', 'left-status', './backups/shiba_miyuki_original.vrm', false);
+    const right = createPane('pane-right', 'right-status', './shiba_miyuki.vrm', true);
+
+    let syncing = false;
+    function linkControls(src, dst) {
+      src.controls.addEventListener('change', () => {
+        if (syncing) return;
+        syncing = true;
+        dst.camera.position.copy(src.camera.position);
+        dst.controls.target.copy(src.controls.target);
+        dst.controls.update();
+        syncing = false;
+      });
+    }
+    linkControls(left, right);
+    linkControls(right, left);
+
+    const CAM_PRESETS = {
+      face: { pos: [0.06, 1.47, 0.56], tgt: [0, 1.45, 0] },
+      upper: { pos: [0, 1.24, 1.58], tgt: [0, 1.16, 0] },
+      full: { pos: [0.65, 0.92, 2.75], tgt: [0, 0.84, 0] },
+      hands: { pos: [0.55, 0.52, 1.45], tgt: [0, 0.48, 0] },
+    };
+
+    document.getElementById('cam-group').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-cam]');
+      if (!btn) return;
+      document.querySelectorAll('#cam-group .btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const preset = CAM_PRESETS[btn.dataset.cam] || CAM_PRESETS.upper;
+      [left, right].forEach((st) => {
+        st.cameraGoalPos = new THREE.Vector3(...preset.pos);
+        st.cameraGoalTarget = new THREE.Vector3(...preset.tgt);
+        st.cameraTransitionTimer = 0.85;
+      });
+    });
+
+    document.getElementById('exp-group').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-exp]');
+      if (!btn) return;
+      document.querySelectorAll('#exp-group .btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const targetExp = btn.dataset.exp;
+      [left, right].forEach((st) => {
+        if (st.vrm && st.vrm.expressionManager) {
+          EMOTIONS.forEach((em) => st.vrm.expressionManager.setValue(em, em === targetExp ? 1.0 : 0.0));
+        }
+      });
+    });
+
+    document.querySelectorAll('input[data-morph]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const val = parseFloat(inp.value);
+        inp.nextElementSibling.textContent = val.toFixed(2);
+        const mName = inp.dataset.morph;
+        [left, right].forEach((st) => {
+          st.skinnedMeshes.forEach((m) => {
+            if (m.morphTargetDictionary && m.morphTargetInfluences && m.morphTargetDictionary[mName] !== undefined) {
+              m.morphTargetInfluences[m.morphTargetDictionary[mName]] = val;
+            }
+          });
+          if (st.vrm && st.vrm.expressionManager) {
+            try { st.vrm.expressionManager.setValue(mName, val); } catch (_) {}
+          }
+        });
+      });
+    });
+
+    function handleResize() {
+      [left, right].forEach((st) => {
+        const w = st.container.clientWidth || 640;
+        const h = st.container.clientHeight || 640;
+        st.camera.aspect = w / h;
+        st.camera.updateProjectionMatrix();
+        st.renderer.setSize(w, h);
+      });
+    }
+    window.addEventListener('resize', handleResize);
+
+    const syncPoseChk = document.getElementById('sync-pose-chk');
+    const clock = new THREE.Clock();
+    let elapsed = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1);
+      elapsed += dt;
+      const syncBoth = syncPoseChk.checked;
+      updatePanePose(left, elapsed, dt, syncBoth ? true : false);
+      updatePanePose(right, elapsed, dt, true);
+      left.controls.update();
+      right.controls.update();
+      left.renderer.render(left.scene, left.camera);
+      right.renderer.render(right.scene, right.camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

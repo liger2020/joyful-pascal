@@ -1,0 +1,358 @@
+using System;
+using JoyfulPascal.Desktop.Avatar;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Desktop.Storage;
+using UnityEngine;
+
+namespace JoyfulPascal.Desktop.Behavior
+{
+    /// <summary>
+    /// Drives natural randomized eye blinking (automatically suppressed on happy/relaxed
+    /// smile expressions) and gentle idle ambient thoughts/gestures when the user is idle.
+    /// </summary>
+    public sealed class IdleAutonomyController : ICompanionModule
+    {
+        public const float MinBlinkIntervalSeconds = 2.4f;
+        public const float MaxBlinkIntervalSeconds = 5.8f;
+        public const float BlinkDurationSeconds = 0.14f;
+        public const float DoubleBlinkGapSeconds = 0.085f;
+        public const double DoubleBlinkProbability = 0.18;
+        public const float DefaultMinThoughtIntervalSeconds = 240f; // 4 min
+        public const float DefaultMaxThoughtIntervalSeconds = 480f; // 8 min
+
+        private static readonly (string LineId, string Text, string JapaneseText, string Emotion, string Gesture)[] AmbientNudges =
+        {
+            ("idle_nudge_0", "How is everything going so far? Remember to keep your shoulders relaxed.", "進み具合はいかがですか？肩の力を抜いてくださいね。", "relaxed", "Nod"),
+            ("idle_nudge_1", "Take a deep breath when you need a moment—I'm right here beside you.", "一息つきたい時は深呼吸してくださいね。ずっとお側にいますわ。", "happy", "Wave"),
+            ("idle_nudge_2", "I was just reviewing our notes quietly. Let me know if you'd like to chat!", "メモを静かに確認しておりました。お話ししたい時はいつでもどうぞ。", "neutral", "Think"),
+            ("idle_nudge_3", "Don't forget to rest your eyes for a few seconds every now and then.", "時々数秒だけでも目を休めるのを忘れないでくださいね。", "happy", "Nod")
+        };
+
+        private static readonly (string LineId, string Text, string JapaneseText)[] AsmrWhisperNudges =
+        {
+            ("asmr_whisper_breath", "Close your eyes for a little while... just listen to the soft rain outside and let your shoulders drop.", "少しだけ目を閉じて……窓の外の雨音を聞きながら、肩の力を抜いてくださいませ。"),
+            ("asmr_whisper_presence", "Shh... no need to hurry. I'll stay right beside you until you feel completely calm.", "しーっ……急がなくて大丈夫ですわ。心が落ち着くまで、私がずっとお側におりますから。")
+        };
+
+        private readonly Func<string> _emotionReader;
+        private readonly Action<float> _blinkWriter;
+        private readonly Func<bool> _speakingReader;
+        private readonly System.Random _rng;
+
+        private CompanionEventBus _eventBus;
+        private ISystemClock _clock;
+        private MiyukiUnityBridge _bridge;
+        private bool _initialized;
+
+        private bool _autonomyEnabled = true;
+        private float _minThoughtIntervalSeconds = DefaultMinThoughtIntervalSeconds;
+        private float _maxThoughtIntervalSeconds = DefaultMaxThoughtIntervalSeconds;
+
+        private float _lastClockRealtime;
+        private float _blinkCountdown;
+        private bool _isBlinking;
+        private bool _isDoubleBlinkPending;
+        private float _doubleBlinkGapRemaining;
+        private float _blinkElapsed;
+        private float _currentBlinkWeight;
+
+        private float _thoughtCountdown;
+        private int _nudgeIndex;
+        private bool _isUserTyping;
+        private bool _isFocusWorkActive;
+        private bool _isDndSuppressed;
+
+        public string ModuleId => nameof(IdleAutonomyController);
+        public bool IsAutonomyEnabled => _autonomyEnabled;
+        public bool IsUserTyping => _isUserTyping;
+        public bool IsBlinking => _isBlinking;
+        public float CurrentBlinkWeight => _currentBlinkWeight;
+        public float MinThoughtIntervalSeconds => _minThoughtIntervalSeconds;
+        public float MaxThoughtIntervalSeconds => _maxThoughtIntervalSeconds;
+
+        public IdleAutonomyController(
+            Func<string> emotionReader = null,
+            Action<float> blinkWriter = null,
+            Func<bool> speakingReader = null,
+            int? randomSeed = null)
+        {
+            _emotionReader = emotionReader;
+            _blinkWriter = blinkWriter;
+            _speakingReader = speakingReader;
+            _rng = randomSeed.HasValue ? new System.Random(randomSeed.Value) : new System.Random();
+        }
+
+        public void Initialize(CompanionContext context)
+        {
+            if (context == null) throw new ArgumentNullException(nameof(context));
+
+            _eventBus = context.EventBus;
+            _clock = context.Clock;
+            _bridge = context.Bridge;
+            _lastClockRealtime = _clock.RealtimeSinceStartup;
+
+            ScheduleNextBlink();
+            ScheduleNextThought();
+
+            _eventBus.Subscribe<FullscreenDndChangedEvent>(HandleFullscreenDndChanged);
+            _eventBus.Subscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
+            _eventBus.Subscribe<SettingsUpdatedEvent>(HandleSettingsUpdated);
+            _eventBus.Subscribe<AvatarInteractionEvent>(HandleAvatarInteraction);
+            _initialized = true;
+        }
+
+        public void Tick(float deltaTime)
+        {
+            if (!_initialized) return;
+
+            float dt = ComputeStepDelta(deltaTime);
+            UpdateBlink(dt);
+            UpdateAmbientThoughts(dt);
+        }
+
+        public void Shutdown()
+        {
+            if (!_initialized) return;
+            _initialized = false;
+
+            if (_eventBus != null)
+            {
+                _eventBus.Unsubscribe<FullscreenDndChangedEvent>(HandleFullscreenDndChanged);
+                _eventBus.Unsubscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
+                _eventBus.Unsubscribe<SettingsUpdatedEvent>(HandleSettingsUpdated);
+                _eventBus.Unsubscribe<AvatarInteractionEvent>(HandleAvatarInteraction);
+            }
+
+            ApplyBlinkWeight(0f);
+            _isBlinking = false;
+        }
+
+        /// <summary>
+        /// Sets whether the user is currently typing in chat or another input field so ambient nudges pause.
+        /// </summary>
+        public void SetUserTyping(bool isTyping)
+        {
+            if (_isUserTyping == isTyping) return;
+            _isUserTyping = isTyping;
+            if (!isTyping)
+            {
+                ScheduleNextThought();
+            }
+        }
+
+        /// <summary>
+        /// Updates ambient thought enablement and interval bounds in seconds.
+        /// </summary>
+        public void Configure(bool enabled, float minIntervalSeconds, float maxIntervalSeconds)
+        {
+            _autonomyEnabled = enabled;
+            float safeMin = Mathf.Max(1f, float.IsNaN(minIntervalSeconds) ? DefaultMinThoughtIntervalSeconds : minIntervalSeconds);
+            float safeMax = Mathf.Max(safeMin, float.IsNaN(maxIntervalSeconds) ? safeMin : maxIntervalSeconds);
+            _minThoughtIntervalSeconds = safeMin;
+            _maxThoughtIntervalSeconds = safeMax;
+            ScheduleNextThought();
+        }
+
+        public void ConfigureFromSettings(DesktopSettingsDto settings)
+        {
+            if (settings == null) return;
+
+            if (settings.idleThoughtIntervalMinutes <= 0)
+            {
+                Configure(settings.idleAutonomyEnabled, DefaultMinThoughtIntervalSeconds, DefaultMaxThoughtIntervalSeconds);
+                return;
+            }
+
+            float targetSec = Math.Clamp(settings.idleThoughtIntervalMinutes, 1, 240) * 60f;
+            Configure(settings.idleAutonomyEnabled, targetSec * 0.75f, targetSec);
+        }
+
+        private float ComputeStepDelta(float deltaTime)
+        {
+            float now = _clock != null ? _clock.RealtimeSinceStartup : 0f;
+            float clockDt = now - _lastClockRealtime;
+            _lastClockRealtime = now;
+
+            if (clockDt > 0f) return clockDt;
+            return deltaTime > 0f ? deltaTime : 0f;
+        }
+
+        private void UpdateBlink(float dt)
+        {
+            string emotion = GetActiveEmotion();
+            if (IsBlinkSuppressedEmotion(emotion))
+            {
+                if (_isBlinking || _currentBlinkWeight > 0f)
+                {
+                    _isBlinking = false;
+                    _blinkElapsed = 0f;
+                    ApplyBlinkWeight(0f);
+                }
+                return;
+            }
+
+            if (_isBlinking || _isDoubleBlinkPending)
+            {
+                if (_isDoubleBlinkPending)
+                {
+                    _doubleBlinkGapRemaining -= dt;
+                    if (_doubleBlinkGapRemaining > 0f)
+                    {
+                        ApplyBlinkWeight(0f);
+                        return;
+                    }
+                    _isDoubleBlinkPending = false;
+                    _isBlinking = true;
+                    _blinkElapsed = 0f;
+                    ApplyBlinkWeight(0.05f);
+                    return;
+                }
+
+                _blinkElapsed += dt;
+                if (_blinkElapsed >= BlinkDurationSeconds)
+                {
+                    _isBlinking = false;
+                    _blinkElapsed = 0f;
+                    ApplyBlinkWeight(0f);
+                    if (_doubleBlinkGapRemaining == 0f && _rng.NextDouble() < DoubleBlinkProbability)
+                    {
+                        _isDoubleBlinkPending = true;
+                        _doubleBlinkGapRemaining = DoubleBlinkGapSeconds;
+                    }
+                    else
+                    {
+                        _doubleBlinkGapRemaining = 0f;
+                        ScheduleNextBlink();
+                    }
+                    return;
+                }
+
+                float t = Mathf.Clamp01(_blinkElapsed / BlinkDurationSeconds);
+                float weight = Mathf.Sin(t * Mathf.PI);
+                ApplyBlinkWeight(weight);
+                return;
+            }
+
+            _blinkCountdown -= dt;
+            if (_blinkCountdown <= 0f)
+            {
+                _isBlinking = true;
+                _isDoubleBlinkPending = false;
+                _doubleBlinkGapRemaining = 0f;
+                _blinkElapsed = 0f;
+                ApplyBlinkWeight(0.05f);
+            }
+        }
+
+        private void UpdateAmbientThoughts(float dt)
+        {
+            if (!_autonomyEnabled || _isDndSuppressed || _isFocusWorkActive || _isUserTyping || IsCurrentlySpeaking())
+            {
+                return;
+            }
+
+            _thoughtCountdown -= dt;
+            if (_thoughtCountdown > 0f)
+            {
+                return;
+            }
+
+            ScheduleNextThought();
+            EmitAmbientNudge();
+        }
+
+        private void EmitAmbientNudge()
+        {
+            if (_bridge != null && string.Equals(_bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase))
+            {
+                var whisper = AsmrWhisperNudges[_nudgeIndex % AsmrWhisperNudges.Length];
+                _nudgeIndex++;
+                _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                    whisper.Text,
+                    emotion: "neutral",
+                    gesture: "Desk_HeadRest_ASMR_Loop",
+                    speakVoice: true,
+                    isAmbient: true,
+                    spokenJapaneseText: whisper.JapaneseText,
+                    curatedLineId: whisper.LineId));
+                return;
+            }
+
+            var nudge = AmbientNudges[_nudgeIndex % AmbientNudges.Length];
+            _nudgeIndex++;
+
+            _bridge?.SetExpression(nudge.Emotion);
+            _bridge?.SetGesture(nudge.Gesture, 3.0f);
+            _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                nudge.Text,
+                nudge.Emotion,
+                nudge.Gesture,
+                speakVoice: true,
+                isAmbient: true,
+                spokenJapaneseText: nudge.JapaneseText,
+                curatedLineId: nudge.LineId));
+        }
+
+        private void ScheduleNextBlink()
+        {
+            _blinkCountdown = NextRange(MinBlinkIntervalSeconds, MaxBlinkIntervalSeconds);
+        }
+
+        private void ScheduleNextThought()
+        {
+            _thoughtCountdown = NextRange(_minThoughtIntervalSeconds, _maxThoughtIntervalSeconds);
+        }
+
+        private float NextRange(float min, float max)
+        {
+            double t = _rng.NextDouble();
+            return min + (float)((max - min) * t);
+        }
+
+        private string GetActiveEmotion()
+        {
+            if (_emotionReader != null) return _emotionReader();
+            return _bridge != null ? _bridge.CurrentEmotion : "neutral";
+        }
+
+        private bool IsCurrentlySpeaking()
+        {
+            if (_speakingReader != null && _speakingReader()) return true;
+            return _bridge != null && _bridge.IsSpeaking;
+        }
+
+        private void ApplyBlinkWeight(float weight)
+        {
+            _currentBlinkWeight = Mathf.Clamp01(weight);
+            _blinkWriter?.Invoke(_currentBlinkWeight);
+            _bridge?.SetBlinkWeight(_currentBlinkWeight);
+        }
+
+        private static bool IsBlinkSuppressedEmotion(string emotion)
+        {
+            return string.Equals(emotion, "happy", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(emotion, "relaxed", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void HandleFullscreenDndChanged(FullscreenDndChangedEvent evt)
+        {
+            _isDndSuppressed = evt.IsSuppressed;
+        }
+
+        private void HandlePomodoroPhaseChanged(PomodoroPhaseChangedEvent evt)
+        {
+            _isFocusWorkActive = evt.Phase == PomodoroPhase.FocusWork;
+        }
+
+        private void HandleSettingsUpdated(SettingsUpdatedEvent evt)
+        {
+            ConfigureFromSettings(evt.DesktopSettings);
+        }
+
+        private void HandleAvatarInteraction(AvatarInteractionEvent evt)
+        {
+            ScheduleNextThought();
+        }
+    }
+}

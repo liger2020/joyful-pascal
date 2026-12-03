@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+      Suppress informational dependency and tooling update warnings where upgrading
+      would introduce breaking API changes, compiler version mismatches, or failure
+      to resolve un-cached artifacts in offline/pinned build environments.
+    -->
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+</lint>

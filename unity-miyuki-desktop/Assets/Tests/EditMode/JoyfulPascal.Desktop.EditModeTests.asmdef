@@ -1,0 +1,30 @@
+{
+    "name": "JoyfulPascal.Desktop.EditModeTests",
+    "rootNamespace": "JoyfulPascal.Desktop.Tests.EditMode",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "JoyfulPascal.Desktop",
+        "VRM10",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

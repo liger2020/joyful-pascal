@@ -1,0 +1,1008 @@
+using System;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace JoyfulPascal.Desktop.UI
+{
+    /// <summary>
+    /// Builds the 16:9 (1280x720) Frosted-Glass Cozy Studio HUD using SDF TextMeshProUGUI:
+    /// - Top-Left Frosted Pomodoro Ring + Ring Tip Glow + Tabular Numerals + inline Timer Settings
+    /// - Top-Right Date &amp; Live Clock Pill + Tabular Numerals
+    /// - Top-Center ASMR Headphones Toast &amp; Floating Story Indicator
+    /// - Bottom-Left Mini Music Bar
+    /// - Bottom-Center Pill Dock (with icon+tooltip Settings ergonomics) &amp; Zen Restore Pill
+    /// - Right-side Schedule, Environment, and Music Playlist Modals (with 0.16s spring choreography)
+    /// - Frameless Lower-Third Hybrid Story Cinema Bar (SDF-stroked/shadowed typewriter subtitles + floating translucent choice pills at bottom y~36)
+    /// </summary>
+    internal static class StudioUiBuilder
+    {
+        public static void BuildStudioHud(Transform root, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            if (root == null || theme == null || view == null) return;
+
+            RectTransform hudRoot = DesktopUiTheme.CreateRect("StudioHudRoot", root);
+            DesktopUiTheme.StretchFill(hudRoot);
+            view.StudioHudRoot = hudRoot.gameObject;
+
+            RectTransform contentRoot = DesktopUiTheme.CreateRect("StudioContentRoot", hudRoot);
+            DesktopUiTheme.StretchFill(contentRoot);
+            view.StudioContentRoot = contentRoot.gameObject;
+
+            BuildPomodoroRingCard(contentRoot, theme, view);
+            BuildClockPill(contentRoot, theme, view);
+            BuildAsmrToast(contentRoot, theme, view);
+            BuildFloatingStoryIndicator(contentRoot, theme, view);
+            BuildMiniMusicBar(contentRoot, theme, view);
+            BuildPillDock(contentRoot, theme, view);
+            BuildDanceBar(contentRoot, theme, view);
+            BuildScheduleModal(contentRoot, theme, view);
+            BuildEnvironmentModal(contentRoot, theme, view);
+            BuildPlaylistModal(contentRoot, theme, view);
+            BuildStoryChoiceBar(contentRoot, theme, view);
+            BuildZenRestorePill(hudRoot, theme, view);
+
+            view.StudioPomoSettingsPanel.SetActive(false);
+            view.AsmrHeadphonesToastRoot.SetActive(false);
+            view.ScheduleModalRoot.SetActive(false);
+            view.EnvironmentModalRoot.SetActive(false);
+            view.PlaylistModalRoot.SetActive(false);
+            view.StoryBarRoot.SetActive(false);
+            view.StudioDanceBarRoot.SetActive(false);
+            view.ZenRestoreButton.gameObject.SetActive(false);
+            view.StudioHudRoot.SetActive(false);
+        }
+
+        private static void BuildPomodoroRingCard(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image card = DesktopUiTheme.CreateFrostedPanel(
+                "StudioPomodoroCard",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 6f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = card.rectTransform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(18f, -18f);
+            rt.sizeDelta = new Vector2(376f, 108f);
+            view.StudioPomodoroGroup = card.gameObject.AddComponent<CanvasGroup>();
+
+            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 8f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            var fitter = card.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            // Top row: Radial Ring + Phase/Controls
+            RectTransform topRow = DesktopUiTheme.CreateRow("TopRow", rt, spacing: 10f, preferredHeight: 78f);
+
+            // Radial Ring Container (74x74)
+            RectTransform ringHolder = DesktopUiTheme.CreateRect("PomodoroRing", topRow);
+            var ringLe = ringHolder.gameObject.AddComponent<LayoutElement>();
+            ringLe.preferredWidth = 74f;
+            ringLe.preferredHeight = 74f;
+            ringLe.minWidth = 74f;
+            ringLe.minHeight = 74f;
+
+            var trackImg = ringHolder.gameObject.AddComponent<Image>();
+            trackImg.sprite = theme.RingTrackSprite ?? theme.CircleSprite;
+            trackImg.type = Image.Type.Simple;
+            trackImg.color = new Color(1f, 1f, 1f, 0.16f);
+            trackImg.raycastTarget = false;
+
+            RectTransform arcRt = DesktopUiTheme.CreateRect("ProgressArc", ringHolder);
+            DesktopUiTheme.StretchFill(arcRt);
+            var arcImg = arcRt.gameObject.AddComponent<Image>();
+            arcImg.sprite = theme.RingSprite ?? theme.CircleSprite;
+            arcImg.type = Image.Type.Filled;
+            arcImg.fillMethod = Image.FillMethod.Radial360;
+            arcImg.fillOrigin = (int)Image.Origin360.Top;
+            arcImg.fillClockwise = true;
+            arcImg.fillAmount = 1f;
+            arcImg.color = DesktopUiTheme.AccentRose;
+            arcImg.raycastTarget = false;
+            view.StudioPomoProgressArc = arcImg;
+
+            // Subtle Pomodoro Ring Tip Glow
+            RectTransform tipRt = DesktopUiTheme.CreateRect("RingTipGlow", ringHolder);
+            tipRt.anchorMin = new Vector2(0.5f, 0.5f);
+            tipRt.anchorMax = new Vector2(0.5f, 0.5f);
+            tipRt.pivot = new Vector2(0.5f, 0.5f);
+            tipRt.sizeDelta = new Vector2(11f, 11f);
+            tipRt.anchoredPosition = new Vector2(0f, 32f);
+            var tipImg = tipRt.gameObject.AddComponent<Image>();
+            tipImg.sprite = theme.CircleSprite;
+            tipImg.color = new Color(1f, 0.88f, 0.96f, 0.92f);
+            tipImg.raycastTarget = false;
+            view.StudioPomoTipGlowRect = tipRt;
+            view.StudioPomoTipGlowImage = tipImg;
+
+            view.StudioPomoTimeText = DesktopUiTheme.CreateText(
+                "TimeText",
+                ringHolder,
+                theme,
+                "25:00",
+                15.5f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold,
+                tabularNumerals: true,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            DesktopUiTheme.StretchFill(view.StudioPomoTimeText.rectTransform, 4f, 4f);
+
+            // Right Info + Controls column
+            RectTransform infoCol = DesktopUiTheme.CreateColumn("InfoCol", topRow, spacing: 6f);
+            infoCol.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            RectTransform phaseRow = DesktopUiTheme.CreateRow("PhaseRow", infoCol, spacing: 6f, preferredHeight: 22f);
+            view.StudioPomoPhaseText = DesktopUiTheme.CreateText(
+                "PhaseText",
+                phaseRow,
+                theme,
+                "Idle  •  Focus",
+                13f,
+                DesktopUiTheme.AccentCyan,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            view.StudioPomoPhaseText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            Image cycleBadge = DesktopUiTheme.CreatePanel("CycleBadge", phaseRow, theme.PillSprite, DesktopUiTheme.AccentRoseSoft, raycastTarget: false);
+            var cycleLe = cycleBadge.gameObject.AddComponent<LayoutElement>();
+            cycleLe.preferredWidth = 42f;
+            cycleLe.preferredHeight = 20f;
+            view.StudioPomoCycleBadgeText = DesktopUiTheme.CreateText(
+                "CycleText",
+                cycleBadge.transform,
+                theme,
+                "1/4",
+                10f,
+                DesktopUiTheme.AccentRose,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold,
+                tabularNumerals: true);
+            DesktopUiTheme.StretchFill(view.StudioPomoCycleBadgeText.rectTransform, 4f, 0f);
+
+            RectTransform btnRow = DesktopUiTheme.CreateRow("ControlsRow", infoCol, spacing: 4f, preferredHeight: 28f);
+            view.StudioPomoPlayPauseButton = DesktopUiTheme.CreateButton("PlayPauseBtn", btnRow, theme, "Play", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 68f, 26f, true, out view.StudioPomoPlayPauseLabel);
+            view.StudioPomoPlayPauseIcon = UiVectorIconFactory.AttachIconToButton(view.StudioPomoPlayPauseButton, "Play", DesktopUiTheme.AccentCyan, 11f, false, 4f, 6f);
+            view.StudioPomoResetButton = DesktopUiTheme.CreateButton("ResetBtn", btnRow, theme, "Reset", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, 66f, 26f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.StudioPomoResetButton, "Reset", DesktopUiTheme.TextPrimary, 11f, false, 4f, 6f);
+            view.StudioPomoHomeButton = DesktopUiTheme.CreateButton("HomeBtn", btnRow, theme, "Home", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, 64f, 26f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.StudioPomoHomeButton, "Home", DesktopUiTheme.TextPrimary, 11f, false, 4f, 6f);
+            view.StudioPomoSettingsToggleButton = DesktopUiTheme.CreateButton("SetBtn", btnRow, theme, "Timer", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10.5f, 62f, 26f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.StudioPomoSettingsToggleButton, "Timer", DesktopUiTheme.AccentRose, 11f, false, 4f, 6f);
+
+            // Inline Collapsible Timer Settings Panel
+            Image settingsPanel = DesktopUiTheme.CreatePanel(
+                "InlineTimerSettings",
+                rt,
+                theme.RoundedPanelSprite,
+                new Color(0.05f, 0.08f, 0.14f, 0.72f),
+                theme.RoundedBorderSprite,
+                DesktopUiTheme.BorderSubtle,
+                raycastTarget: true);
+            var setVlg = settingsPanel.gameObject.AddComponent<VerticalLayoutGroup>();
+            setVlg.padding = new RectOffset(8, 8, 6, 6);
+            setVlg.spacing = 4f;
+            setVlg.childForceExpandWidth = true;
+            setVlg.childForceExpandHeight = false;
+            setVlg.childControlWidth = true;
+            setVlg.childControlHeight = true;
+
+            CreateInlineStepper(settingsPanel.transform, theme, "Work (min)", out view.StudioPomoWorkMinusButton, out view.StudioPomoWorkValueText, out view.StudioPomoWorkPlusButton);
+            CreateInlineStepper(settingsPanel.transform, theme, "Break (min)", out view.StudioPomoBreakMinusButton, out view.StudioPomoBreakValueText, out view.StudioPomoBreakPlusButton);
+            CreateInlineStepper(settingsPanel.transform, theme, "Loop (cycles)", out view.StudioPomoLoopMinusButton, out view.StudioPomoLoopValueText, out view.StudioPomoLoopPlusButton);
+
+            view.StudioPomoSettingsPanel = settingsPanel.gameObject;
+            view.StudioPomodoroCard = card.gameObject;
+            view.StudioPomodoroRect = rt;
+        }
+
+        private static void BuildClockPill(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image pill = DesktopUiTheme.CreateFrostedPanel(
+                "StudioClockPill",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 20f,
+                blurRadius: 6f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = pill.rectTransform;
+            rt.anchorMin = new Vector2(1f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 1f);
+            rt.anchoredPosition = new Vector2(-18f, -18f);
+            rt.sizeDelta = new Vector2(154f, 60f);
+            view.StudioClockGroup = pill.gameObject.AddComponent<CanvasGroup>();
+
+            var vlg = pill.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(14, 14, 7, 7);
+            vlg.spacing = 1f;
+            vlg.childAlignment = TextAnchor.MiddleCenter;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            view.StudioClockTimeText = DesktopUiTheme.CreateText(
+                "ClockTime",
+                rt,
+                theme,
+                "12:00",
+                22f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold,
+                tabularNumerals: true,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            view.StudioClockTimeText.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+
+            view.StudioClockDateText = DesktopUiTheme.CreateText(
+                "ClockDate",
+                rt,
+                theme,
+                "Sun, Nov 29",
+                11f,
+                new Color(0.84f, 0.92f, 1.0f, 0.95f),
+                TextAlignmentOptions.Center,
+                FontStyles.Normal);
+            view.StudioClockDateText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
+
+            view.StudioClockPill = pill.gameObject;
+            view.StudioClockRect = rt;
+        }
+
+        private static void BuildAsmrToast(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image toast = DesktopUiTheme.CreateFrostedPanel(
+                "AsmrHeadphonesToast",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedToastBg,
+                DesktopUiTheme.AccentRose,
+                cornerRadius: 18f,
+                blurRadius: 6f,
+                raycastTarget: false);
+
+            RectTransform rt = toast.rectTransform;
+            rt.anchorMin = new Vector2(0.5f, 1f);
+            rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -12f);
+            rt.sizeDelta = new Vector2(344f, 30f);
+            DesktopUiTheme.AttachSpringPanel(toast.gameObject);
+
+            view.AsmrHeadphonesToastText = DesktopUiTheme.CreateText(
+                "ToastText",
+                rt,
+                theme,
+                "Headphones Recommended  •  Spatial ASMR Audio",
+                11f,
+                new Color(1.0f, 0.88f, 0.94f, 1.0f),
+                TextAlignmentOptions.Center,
+                FontStyles.Bold);
+            DesktopUiTheme.StretchFill(view.AsmrHeadphonesToastText.rectTransform, 12f, 2f);
+
+            view.AsmrHeadphonesToastRoot = toast.gameObject;
+            view.AsmrHeadphonesToastRect = rt;
+        }
+
+        private static void BuildFloatingStoryIndicator(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image pill = DesktopUiTheme.CreateFrostedPanel(
+                "FloatingStoryIndicator",
+                parent,
+                theme,
+                new Color(0.08f, 0.14f, 0.25f, 0.72f),
+                DesktopUiTheme.AccentCyan,
+                cornerRadius: 15f,
+                blurRadius: 4f,
+                raycastTarget: true,
+                blockAvatarDrag: false);
+
+            RectTransform rt = pill.rectTransform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(18f, -134f);
+            rt.sizeDelta = new Vector2(118f, 30f);
+            view.FloatingStoryIndicatorGroup = pill.gameObject.AddComponent<CanvasGroup>();
+
+            var btn = pill.gameObject.AddComponent<Button>();
+            btn.targetGraphic = pill;
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
+
+            view.FloatingStoryIndicatorText = DesktopUiTheme.CreateText(
+                "IndicatorLabel",
+                rt,
+                theme,
+                "Story  •  Talk",
+                11f,
+                DesktopUiTheme.AccentCyan,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold);
+            DesktopUiTheme.StretchFill(view.FloatingStoryIndicatorText.rectTransform, 8f, 2f);
+
+            view.FloatingStoryIndicatorRoot = pill.gameObject;
+            view.FloatingStoryIndicatorRect = rt;
+            view.FloatingStoryIndicatorButton = btn;
+        }
+
+        private static void BuildMiniMusicBar(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image bar = DesktopUiTheme.CreateFrostedPanel(
+                "StudioMiniMusicBar",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 6f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = bar.rectTransform;
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(0f, 0f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.anchoredPosition = new Vector2(18f, 18f);
+            rt.sizeDelta = new Vector2(306f, 58f);
+            view.StudioMiniMusicGroup = bar.gameObject.AddComponent<CanvasGroup>();
+
+            var hlg = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(8, 6, 8, 8);
+            hlg.spacing = 2f;
+            hlg.childAlignment = TextAnchor.MiddleLeft;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = false;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+
+            RectTransform infoCol = DesktopUiTheme.CreateColumn("TrackInfo", rt, spacing: 1f);
+            infoCol.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            view.MiniMusicTitleText = DesktopUiTheme.CreateText(
+                "TrackTitle",
+                infoCol,
+                theme,
+                "Moonlit Study Rhodes",
+                11f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold);
+            view.MiniMusicTitleText.enableAutoSizing = true;
+            view.MiniMusicTitleText.fontSizeMin = 9.5f;
+            view.MiniMusicTitleText.fontSizeMax = 11f;
+            view.MiniMusicTitleText.overflowMode = TextOverflowModes.Truncate;
+            view.MiniMusicTitleText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
+
+            view.MiniMusicSubText = DesktopUiTheme.CreateText(
+                "TrackSub",
+                infoCol,
+                theme,
+                "Miyuki Lo-Fi  •  Paused",
+                10f,
+                new Color(0.84f, 0.90f, 0.98f, 0.95f),
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Normal);
+            view.MiniMusicSubText.enableAutoSizing = true;
+            view.MiniMusicSubText.fontSizeMin = 8.5f;
+            view.MiniMusicSubText.fontSizeMax = 10f;
+            view.MiniMusicSubText.overflowMode = TextOverflowModes.Truncate;
+            view.MiniMusicSubText.gameObject.AddComponent<LayoutElement>().preferredHeight = 14f;
+
+            view.MiniMusicPrevButton = DesktopUiTheme.CreateButton("PrevBtn", rt, theme, string.Empty, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 22f, 28f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.MiniMusicPrevButton, "Prev", DesktopUiTheme.TextPrimary, 12f, iconOnly: true);
+            DesktopUiTheme.AttachTooltip(view.MiniMusicPrevButton, "Previous Track", view);
+
+            view.MiniMusicPlayPauseButton = DesktopUiTheme.CreateButton("PlayBtn", rt, theme, "Play", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 44f, 28f, true, out view.MiniMusicPlayPauseLabel);
+            view.MiniMusicPlayPauseIcon = UiVectorIconFactory.AttachIconToButton(view.MiniMusicPlayPauseButton, "Play", DesktopUiTheme.AccentCyan, 11f, false, 3f, 4f);
+
+            view.MiniMusicNextButton = DesktopUiTheme.CreateButton("NextBtn", rt, theme, string.Empty, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 22f, 28f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.MiniMusicNextButton, "Next", DesktopUiTheme.TextPrimary, 12f, iconOnly: true);
+            DesktopUiTheme.AttachTooltip(view.MiniMusicNextButton, "Next Track", view);
+
+            view.MiniMusicFavButton = DesktopUiTheme.CreateButton("FavBtn", rt, theme, string.Empty, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 13f, 22f, 28f, true, out view.MiniMusicFavLabel);
+            view.MiniMusicFavIcon = UiVectorIconFactory.AttachIconToButton(view.MiniMusicFavButton, "Heart", DesktopUiTheme.TextMuted, 12f, iconOnly: true);
+            DesktopUiTheme.AttachTooltip(view.MiniMusicFavButton, "Favorite", view);
+
+            view.MiniMusicPlaylistButton = DesktopUiTheme.CreateButton("ListBtn", rt, theme, "List", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 32f, 28f, true, out _);
+
+            view.StudioMiniMusicBar = bar.gameObject;
+            view.StudioMiniMusicRect = rt;
+        }
+
+        private static void BuildPillDock(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image dock = DesktopUiTheme.CreateFrostedPanel(
+                "StudioPillDock",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 24f,
+                blurRadius: 6f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = dock.rectTransform;
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 18f);
+            rt.sizeDelta = new Vector2(620f, 52f);
+            view.StudioPillDockGroup = dock.gameObject.AddComponent<CanvasGroup>();
+
+            var hlg = dock.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(6, 6, 8, 8);
+            hlg.spacing = 3f;
+            hlg.childAlignment = TextAnchor.MiddleCenter;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = true;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+
+            view.PillDockScheduleButton = DesktopUiTheme.CreateButton("DockScheduleBtn", rt, theme, "Schedule", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 72f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockScheduleButton, "Calendar", DesktopUiTheme.AccentCyan, 11f, false, 3f, 5f);
+            view.PillDockEnvButton = DesktopUiTheme.CreateButton("DockEnvBtn", rt, theme, "Env", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 48f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockEnvButton, "Env", DesktopUiTheme.AccentEmerald, 11f, false, 3f, 5f);
+            view.PillDockWardrobeButton = DesktopUiTheme.CreateButton("DockWardrobeBtn", rt, theme, "Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 76f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockWardrobeButton, "Wardrobe", DesktopUiTheme.AccentRose, 11f, false, 3f, 5f);
+            view.PillDockDanceButton = DesktopUiTheme.CreateButton("DockDanceBtn", rt, theme, "Dance", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 60f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockDanceButton, "Dance", DesktopUiTheme.AccentCyan, 11f, false, 3f, 5f);
+            view.PillDockCameraButton = DesktopUiTheme.CreateButton("DockCamBtn", rt, theme, "Cam: Front", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 80f, 34f, true, out view.PillDockCameraLabel);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockCameraButton, "Camera", DesktopUiTheme.TextPrimary, 11f, false, 3f, 5f);
+            view.PillDockStoryChatButton = DesktopUiTheme.CreateButton("DockStoryBtn", rt, theme, "Story/Chat", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 80f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockStoryChatButton, "ChatBubble", DesktopUiTheme.AccentRose, 11f, false, 3f, 5f);
+            view.PillDockOverlayButton = DesktopUiTheme.CreateButton("DockOverlayBtn", rt, theme, "Overlay", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 60f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockOverlayButton, "Overlay", DesktopUiTheme.TextPrimary, 11f, false, 3f, 5f);
+            view.PillDockHideHudButton = DesktopUiTheme.CreateButton("DockHideHudBtn", rt, theme, "Hide HUD", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 68f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockHideHudButton, "HideHud", DesktopUiTheme.TextMuted, 11f, false, 3f, 5f);
+
+            // Clean icon + hover tooltip ergonomics (replaces "Gear" label clutter)
+            view.PillDockSettingsButton = DesktopUiTheme.CreateButton("DockSettingsBtn", rt, theme, string.Empty, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 30f, 34f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.PillDockSettingsButton, "Gear", DesktopUiTheme.TextPrimary, 14f, iconOnly: true);
+            DesktopUiTheme.AttachTooltip(view.PillDockSettingsButton, "Settings", view);
+
+            view.StudioPillDock = dock.gameObject;
+            view.StudioPillDockRect = rt;
+        }
+
+        private static void BuildDanceBar(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image bar = DesktopUiTheme.CreateFrostedPanel(
+                "StudioDanceMiniBar",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 19f,
+                blurRadius: 6f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = bar.rectTransform;
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 76f);
+            rt.sizeDelta = new Vector2(648f, 38f);
+
+            var hlg = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(8, 8, 5, 5);
+            hlg.spacing = 4f;
+            hlg.childAlignment = TextAnchor.MiddleCenter;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = true;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+
+            Button bCozy = DesktopUiTheme.CreateButton("DanceCozyBtn", rt, theme, "Cozy Pop", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 68f, 26f, true, out _);
+            Button bCrystal = DesktopUiTheme.CreateButton("DanceCrystalBtn", rt, theme, "Crystal Idol", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 80f, 26f, true, out _);
+            Button bMellow = DesktopUiTheme.CreateButton("DanceMellowBtn", rt, theme, "Mellow Sway", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 82f, 26f, true, out _);
+            view.DanceRoutineButtons.Clear();
+            view.DanceRoutineButtons["Dance_Cozy_Pop_Groove"] = bCozy;
+            view.DanceRoutineButtons["Dance_Crystal_Idol_Step"] = bCrystal;
+            view.DanceRoutineButtons["Dance_Mellow_Sway"] = bMellow;
+
+            view.DanceImportButton = DesktopUiTheme.CreateButton("DanceImportBtn", rt, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 84f, 26f, true, out _);
+            view.DanceStageButton = DesktopUiTheme.CreateButton("DanceStageBtn", rt, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 94f, 26f, true, out view.DanceStageLabel);
+            view.DanceMvCamButton = DesktopUiTheme.CreateButton("DanceMvCamBtn", rt, theme, "MV Cam: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10f, 86f, 26f, true, out view.DanceMvCamLabel);
+            view.DanceExitButton = DesktopUiTheme.CreateButton("DanceExitBtn", rt, theme, "Exit", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 44f, 26f, true, out _);
+
+            view.StudioDanceBarRoot = bar.gameObject;
+            view.StudioDanceBarRect = rt;
+        }
+
+        private static void BuildZenRestorePill(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            view.ZenRestoreButton = DesktopUiTheme.CreateButton(
+                "ZenRestoreBtn",
+                parent,
+                theme,
+                "Show HUD",
+                new Color(0.08f, 0.12f, 0.22f, 0.72f),
+                DesktopUiTheme.AccentCyan,
+                11f,
+                96f,
+                34f,
+                true,
+                out _);
+
+            RectTransform rt = view.ZenRestoreButton.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-18f, 18f);
+            rt.sizeDelta = new Vector2(96f, 34f);
+        }
+
+        private static void BuildScheduleModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "ScheduleTodoModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 8f);
+            rt.sizeDelta = new Vector2(404f, 456f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 6f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Schedule, Focus & To-Do", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.ScheduleCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            Image focusCard = DesktopUiTheme.CreatePanel("FocusStatsCard", rt, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: false);
+            focusCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+            view.ScheduleFocusStatsText = DesktopUiTheme.CreateText(
+                "FocusStatsText",
+                focusCard.transform,
+                theme,
+                "Today: 0m  •  Total: 0m  •  0 cycles",
+                11f,
+                DesktopUiTheme.AccentCyan,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold,
+                tabularNumerals: true);
+            DesktopUiTheme.StretchFill(view.ScheduleFocusStatsText.rectTransform, 8f, 2f);
+
+            RectTransform calHeader = DesktopUiTheme.CreateRow("CalendarHeader", rt, 6f, 24f);
+            view.SchedulePrevMonthButton = DesktopUiTheme.CreateButton("PrevMonthBtn", calHeader, theme, "<", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 28f, 22f, true, out _);
+            view.ScheduleMonthTitleText = DesktopUiTheme.CreateText("MonthTitle", calHeader, theme, "November 2026", 12f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.Center, FontStyles.Bold);
+            view.ScheduleMonthTitleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.ScheduleNextMonthButton = DesktopUiTheme.CreateButton("NextMonthBtn", calHeader, theme, ">", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 28f, 22f, true, out _);
+
+            RectTransform weekdayRow = DesktopUiTheme.CreateRow("WeekdayRow", rt, 3f, 16f);
+            string[] weekdays = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+            for (int w = 0; w < 7; w++)
+            {
+                TextMeshProUGUI wd = DesktopUiTheme.CreateText($"Wd_{w}", weekdayRow, theme, weekdays[w], 10f, new Color(0.84f, 0.91f, 0.99f, 0.95f), TextAlignmentOptions.Center, FontStyles.Bold);
+                wd.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            }
+
+            RectTransform gridGo = DesktopUiTheme.CreateRect("CalendarGrid", rt);
+            var gridLe = gridGo.gameObject.AddComponent<LayoutElement>();
+            gridLe.preferredHeight = 144f;
+            gridLe.minHeight = 144f;
+            var grid = gridGo.gameObject.AddComponent<GridLayoutGroup>();
+            grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            grid.constraintCount = 7;
+            grid.cellSize = new Vector2(50f, 22f);
+            grid.spacing = new Vector2(3f, 2f);
+            grid.childAlignment = TextAnchor.UpperCenter;
+            view.ScheduleCalendarGridRoot = gridGo;
+
+            view.ScheduleDayButtons.Clear();
+            view.ScheduleDayLabels.Clear();
+            view.ScheduleDayBgs.Clear();
+            for (int i = 0; i < 42; i++)
+            {
+                Button dayBtn = DesktopUiTheme.CreateButton($"Day_{i}", gridGo, theme, (i + 1).ToString(), DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 50f, 22f, false, out TextMeshProUGUI dayLbl);
+                view.ScheduleDayButtons.Add(dayBtn);
+                view.ScheduleDayLabels.Add(dayLbl);
+                view.ScheduleDayBgs.Add(dayBtn.GetComponent<Image>());
+            }
+
+            RectTransform addRow = DesktopUiTheme.CreateRow("TodoAddRow", rt, 6f, 28f);
+            view.ScheduleTodoInput = DesktopUiTheme.CreateInputField("ScheduleTodoInput", addRow, theme, "Add study task...", 11f, false, 28f);
+            view.ScheduleTodoAddButton = DesktopUiTheme.CreateButton("ScheduleTodoAddBtn", addRow, theme, "Add", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, 46f, 28f, false, out _);
+            view.ScheduleReminder15Button = DesktopUiTheme.CreateButton("ScheduleRem15Btn", addRow, theme, "+15m", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 44f, 28f, true, out _);
+
+            ScrollRect scroll = DesktopUiTheme.CreateScrollView("ScheduleTodosScroll", rt, theme, DesktopUiTheme.InputBg, out view.ScheduleTodosContent);
+            var scrollLe = scroll.gameObject.AddComponent<LayoutElement>();
+            scrollLe.flexibleHeight = 1f;
+            scrollLe.minHeight = 90f;
+
+            view.ScheduleModalRoot = modal.gameObject;
+            view.ScheduleModalRect = rt;
+        }
+
+        private static void BuildEnvironmentModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "EnvironmentModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 4f);
+            rt.sizeDelta = new Vector2(404f, 536f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 6f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Environment & Soundscape", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.EnvCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            ScrollRect scroll = DesktopUiTheme.CreateScrollView("EnvScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform content);
+            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            var contentVlg = content.GetComponent<VerticalLayoutGroup>();
+            if (contentVlg != null) contentVlg.spacing = 4f;
+
+            DesktopUiTheme.CreateText("PeriodHdr", content, theme, "Work Period (Time-of-Day)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            AddButtonGrid(content, theme, new[]
+            {
+                ("Morning", "Morning"), ("Noon", "Noon"), ("Sunset", "Sunset"),
+                ("Night", "Night"), ("Auto", "Auto")
+            }, 3, DesktopUiTheme.TextPrimary, view.EnvWorkPeriodButtons);
+
+            DesktopUiTheme.CreateText("WeatherHdr", content, theme, "Weather VFX", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            AddButtonGrid(content, theme, new[]
+            {
+                ("Clear", "Clear"), ("Light Rain", "Light Rain"), ("Snowflakes", "Snowflakes"),
+                ("Cherry Blossoms", "Cherry Blossoms"), ("Shooting Stars", "Shooting Stars"), ("Fireworks", "Fireworks")
+            }, 3, DesktopUiTheme.TextPrimary, view.EnvWeatherButtons);
+
+            DesktopUiTheme.CreateText("BackdropHdr", content, theme, "Backdrop Preset", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            AddButtonGrid(content, theme, new[]
+            {
+                ("Cozy Study Desk", "Cozy Study Desk"),
+                ("Anime Room", "Anime Room"),
+                ("Studio Stage", "Studio Stage")
+            }, 3, DesktopUiTheme.TextPrimary, view.EnvBackdropButtons);
+
+            DesktopUiTheme.CreateText("ActivityHdr", content, theme, "Miyuki Activity", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            AddButtonGrid(content, theme, new[]
+            {
+                ("Seated Idle", "Idle"), ("Typing / CAD", "TypingCad"), ("Sip Tea", "SipTea"),
+                ("Stretch & Yawn", "StretchYawn"), ("Wave & Sit", "WaveAndSit"), ("ASMR Rest", "DeskHeadRestAsmr")
+            }, 3, DesktopUiTheme.AccentCyan, view.EnvActivityButtons);
+
+            DesktopUiTheme.CreateText("AmbientHdr", content, theme, "Ambient Soundscape Layers", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            view.EnvRainSlider = DesktopUiTheme.CreateLabeledSlider("EnvRainSlider", content, theme, "Rain on Window", 0f, 1f, 0f, out view.EnvRainValueText, DesktopUiTheme.AccentCyan);
+            view.EnvSnowSlider = DesktopUiTheme.CreateLabeledSlider("EnvSnowSlider", content, theme, "Snow Wind", 0f, 1f, 0f, out view.EnvSnowValueText, DesktopUiTheme.AccentCyan);
+            view.EnvChimesSlider = DesktopUiTheme.CreateLabeledSlider("EnvChimesSlider", content, theme, "Wind Chimes", 0f, 1f, 0f, out view.EnvChimesValueText, DesktopUiTheme.AccentRose);
+            view.EnvNightSlider = DesktopUiTheme.CreateLabeledSlider("EnvNightSlider", content, theme, "Night Ambience", 0f, 1f, 0f, out view.EnvNightValueText, DesktopUiTheme.AccentEmerald);
+
+            view.EnvironmentModalRoot = modal.gameObject;
+            view.EnvironmentModalRect = rt;
+        }
+
+        private static void BuildPlaylistModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "PlaylistModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            // Right-side docking keeps Miyuki centered in the left open viewport with +0.16m camera offset
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 8f);
+            rt.sizeDelta = new Vector2(388f, 476f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 6f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Lo-Fi & Local Playlist", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            RectTransform controls = DesktopUiTheme.CreateRow("ControlsRow", rt, 6f, 26f);
+            view.PlaylistShuffleButton = DesktopUiTheme.CreateButton("ShuffleBtn", controls, theme, "Shuffle: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 24f, true, out view.PlaylistShuffleLabel);
+            view.PlaylistShuffleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistLoopButton = DesktopUiTheme.CreateButton("LoopBtn", controls, theme, "Loop: Playlist", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out view.PlaylistLoopLabel);
+            view.PlaylistLoopButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistRescanButton = DesktopUiTheme.CreateButton("RescanBtn", controls, theme, "Rescan", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 62f, 24f, true, out _);
+
+            RectTransform danceRow = DesktopUiTheme.CreateRow("DanceRow", rt, 6f, 26f);
+            view.PlaylistDanceButton = DesktopUiTheme.CreateButton("PlaylistDanceBtn", danceRow, theme, "Dance Mode", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out view.PlaylistDanceLabel);
+            view.PlaylistDanceButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistDanceStageButton = DesktopUiTheme.CreateButton("PlaylistDanceStageBtn", danceRow, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 24f, true, out view.PlaylistDanceStageLabel);
+            view.PlaylistDanceStageButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.PlaylistDanceImportButton = DesktopUiTheme.CreateButton("PlaylistDanceImportBtn", danceRow, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 92f, 24f, true, out _);
+
+            view.PlaylistVolumeSlider = DesktopUiTheme.CreateLabeledSlider("MusicVolSlider", rt, theme, "Music Volume (auto-ducks on speech)", 0f, 1f, 0.48f, out view.PlaylistVolumeValueText, DesktopUiTheme.AccentRose);
+
+            ScrollRect scroll = DesktopUiTheme.CreateScrollView("PlaylistScroll", rt, theme, DesktopUiTheme.InputBg, out view.PlaylistTracksContent);
+            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+
+            view.PlaylistModalRoot = modal.gameObject;
+            view.PlaylistModalRect = rt;
+        }
+
+        private static void BuildStoryChoiceBar(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            // Frameless Lower-Third Cinema Subtitle & Floating Translucent Choice Pills (bottom y ≈ 36)
+            // Zero heavy frosted card box so 100% of Miyuki's face, sleeves, and Option 1 hands remain unobstructed.
+            RectTransform rt = DesktopUiTheme.CreateRect("HybridStoryBar", parent);
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 36f);
+            rt.sizeDelta = new Vector2(860f, 108f);
+
+            var cg = rt.gameObject.AddComponent<CanvasGroup>();
+            var vlg = rt.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(8, 8, 2, 0);
+            vlg.spacing = 4f;
+            vlg.childAlignment = TextAnchor.LowerCenter;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            var fitter = rt.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            view.StoryEpisodeTitleText = DesktopUiTheme.CreateText(
+                "EpisodeTitle",
+                rt,
+                theme,
+                "MIYUKI STORY",
+                10.5f,
+                DesktopUiTheme.AccentRose,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold,
+                materialPreset: theme.SdfCinemaSubtitleMaterial);
+            view.StoryEpisodeTitleText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
+
+            view.StoryEnglishText = DesktopUiTheme.CreateText(
+                "EnglishLine",
+                rt,
+                theme,
+                string.Empty,
+                14.5f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold,
+                wrap: true,
+                materialPreset: theme.SdfCinemaSubtitleMaterial);
+            view.StoryEnglishText.gameObject.AddComponent<LayoutElement>().minHeight = 20f;
+
+            view.StoryJapaneseText = DesktopUiTheme.CreateText(
+                "JapaneseLine",
+                rt,
+                theme,
+                string.Empty,
+                13f,
+                new Color(0.96f, 0.98f, 1.0f, 1.0f),
+                TextAlignmentOptions.Center,
+                FontStyles.Normal,
+                wrap: true,
+                materialPreset: theme.SdfCinemaSubtitleMaterial);
+            view.StoryJapaneseText.gameObject.AddComponent<LayoutElement>().minHeight = 19f;
+
+            RectTransform choicesRow = DesktopUiTheme.CreateRow("ChoicesRow", rt, 8f, 28f);
+            view.StoryChoiceButtons.Clear();
+            view.StoryChoiceLabels.Clear();
+            for (int i = 0; i < 3; i++)
+            {
+                Button choiceBtn = DesktopUiTheme.CreateButton(
+                    $"StoryChoice_{i}",
+                    choicesRow,
+                    theme,
+                    $"Choice {i + 1}",
+                    DesktopUiTheme.CinemaPillBg,
+                    DesktopUiTheme.AccentCyan,
+                    11f,
+                    null,
+                    28f,
+                    true,
+                    out TextMeshProUGUI choiceLbl);
+                choiceLbl.enableAutoSizing = true;
+                choiceLbl.fontSizeMin = 9.5f;
+                choiceLbl.fontSizeMax = 11.5f;
+                DesktopUiTheme.StretchFill(choiceLbl.rectTransform, 10f, 2f);
+                choiceBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                view.StoryChoiceButtons.Add(choiceBtn);
+                view.StoryChoiceLabels.Add(choiceLbl);
+            }
+
+            view.StoryCloseButton = DesktopUiTheme.CreateButton("CloseBtn", choicesRow, theme, "x", DesktopUiTheme.CinemaPillBg, DesktopUiTheme.TextMuted, 11f, 28f, 28f, true, out _);
+
+            view.StoryBarRoot = rt.gameObject;
+            view.StoryBarRect = rt;
+            view.StoryBarGroup = cg;
+        }
+
+        private static void CreateInlineStepper(
+            Transform parent,
+            DesktopUiThemeResources theme,
+            string label,
+            out Button minusBtn,
+            out TextMeshProUGUI valueText,
+            out Button plusBtn)
+        {
+            RectTransform row = DesktopUiTheme.CreateRow($"InlineStepper_{label}", parent, 4f, 22f);
+            TextMeshProUGUI lbl = DesktopUiTheme.CreateText("Label", row, theme, label, 10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft);
+            lbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            minusBtn = DesktopUiTheme.CreateButton("Minus", row, theme, "-", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 24f, 20f, true, out _);
+            valueText = DesktopUiTheme.CreateText("Val", row, theme, "25", 10f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.Center, FontStyles.Bold, tabularNumerals: true);
+            valueText.gameObject.AddComponent<LayoutElement>().preferredWidth = 28f;
+            plusBtn = DesktopUiTheme.CreateButton("Plus", row, theme, "+", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 24f, 20f, true, out _);
+        }
+
+        private static void AddButtonGrid(
+            Transform parent,
+            DesktopUiThemeResources theme,
+            (string label, string key)[] items,
+            int perRow,
+            Color textColor,
+            Dictionary<string, Button> targetDict)
+        {
+            RectTransform currentRow = null;
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (i % perRow == 0)
+                {
+                    currentRow = DesktopUiTheme.CreateRow($"GridRow_{i}", parent, 4f, 26f);
+                }
+
+                (string label, string key) = items[i];
+                Button btn = DesktopUiTheme.CreateButton($"Btn_{key}", currentRow, theme, label, DesktopUiTheme.ButtonBg, textColor, 10f, null, 25f, false, out _);
+                if (UiVectorIconFactory.HasIcon(key))
+                {
+                    UiVectorIconFactory.AttachIconToButton(btn, key, textColor, 12f, false, 4f, 5f);
+                }
+                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                targetDict[key] = btn;
+            }
+        }
+
+        internal static void BuildWardrobeModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "WardrobeModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            // Right-side docking keeps Miyuki framed on the left with +0.16m camera offset in Studio
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 4f);
+            rt.sizeDelta = new Vector2(404f, 536f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 6f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Wardrobe & .vrm Closet", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WardrobeCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            DesktopUiTheme.CreateText("BuiltInHdr", rt, theme, "Built-In Outfits (0 ms Swap)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            AddButtonGrid(rt, theme, new[]
+            {
+                ("Honor Uniform", "honor"),
+                ("Study Dress Shirt", "dress_shirt"),
+                ("Cozy Knit", "cozy_knit"),
+                ("Crystal Idol", "crystal_idol")
+            }, 2, DesktopUiTheme.TextPrimary, view.WardrobeOutfitButtons);
+
+            DesktopUiTheme.CreateText("AccessoriesHdr", rt, theme, "Modular Accessories & Smart Attire", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            RectTransform accRow = DesktopUiTheme.CreateRow("AccRow", rt, 6f, 28f);
+            view.WardrobeGlassesButton = DesktopUiTheme.CreateButton("GlassesBtn", accRow, theme, "Study Glasses: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 26f, false, out view.WardrobeGlassesLabel);
+            view.WardrobeGlassesButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WardrobeHeadphonesButton = DesktopUiTheme.CreateButton("HeadphonesBtn", accRow, theme, "Headphones: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 26f, false, out view.WardrobeHeadphonesLabel);
+            view.WardrobeHeadphonesButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            RectTransform autoRow = DesktopUiTheme.CreateRow("AutoAttireRow", rt, 6f, 26f);
+            view.WardrobeAutoAttireButton = DesktopUiTheme.CreateButton("AutoAttireBtn", autoRow, theme, "Smart Auto-Attire: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, false, out view.WardrobeAutoAttireLabel);
+            view.WardrobeAutoAttireButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            DesktopUiTheme.CreateText("ExternalHdr", rt, theme, "Saved External .vrm Outfit Slots", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            RectTransform slotActions = DesktopUiTheme.CreateRow("SlotActionsRow", rt, 6f, 26f);
+            view.WardrobeImportVrmButton = DesktopUiTheme.CreateButton("ImportVrmBtn", slotActions, theme, "+ Import .vrm", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, true, out _);
+            view.WardrobeImportVrmButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WardrobeReturnBuiltInButton = DesktopUiTheme.CreateButton("ReturnBuiltInBtn", slotActions, theme, "Built-In Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, null, 25f, true, out _);
+            view.WardrobeReturnBuiltInButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            view.WardrobeStatusText = DesktopUiTheme.CreateText("WardrobeStatus", rt, theme, "Active: Academy Honor Uniform (Built-in)", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
+            view.WardrobeStatusText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
+
+            ScrollRect slotsScroll = DesktopUiTheme.CreateScrollView("WardrobeSlotsScroll", rt, theme, DesktopUiTheme.InputBg, out view.WardrobeSlotsContent);
+            LayoutElement scrollLe = slotsScroll.gameObject.AddComponent<LayoutElement>();
+            scrollLe.flexibleHeight = 1f;
+            scrollLe.minHeight = 90f;
+
+            view.WardrobeModalRoot = modal.gameObject;
+            view.WardrobeModalRect = rt;
+        }
+    }
+}

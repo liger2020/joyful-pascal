@@ -1,0 +1,406 @@
+{
+  "fps": 30.0,
+  "total_clips": 10,
+  "total_dead_stop_events": 1,
+  "clips": {
+    "Seated_Idle_Breathe": {
+      "clip": "Seated_Idle_Breathe",
+      "frames": 181,
+      "fps": 30.0,
+      "duration_s": 6.0,
+      "is_loop": true,
+      "max_omega": 14.69,
+      "max_dOmega": 38.27,
+      "p99_dOmega": 19.61,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 13.35,
+      "max_ankle_slide_m": 0.000802,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 38.27
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 33.61
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 30.29
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 20.56
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 18.18
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Typing_CAD": {
+      "clip": "Seated_Typing_CAD",
+      "frames": 121,
+      "fps": 30.0,
+      "duration_s": 4.0,
+      "is_loop": true,
+      "max_omega": 71.23,
+      "max_dOmega": 1005.41,
+      "p99_dOmega": 642.63,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 670.96,
+      "max_ankle_slide_m": 0.000332,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_Index2",
+          "max_dOmega": 1005.41
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 956.73
+        },
+        {
+          "bone": "J_Bip_L_Index2",
+          "max_dOmega": 956.07
+        },
+        {
+          "bone": "J_Bip_R_Middle2",
+          "max_dOmega": 881.26
+        },
+        {
+          "bone": "J_Bip_R_Index1",
+          "max_dOmega": 737.3
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Sip_Tea": {
+      "clip": "Seated_Sip_Tea",
+      "frames": 136,
+      "fps": 30.0,
+      "duration_s": 4.5,
+      "is_loop": false,
+      "max_omega": 487.63,
+      "max_dOmega": 6833.37,
+      "p99_dOmega": 1168.63,
+      "dead_stop_count": 1,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [
+        {
+          "bone": "J_Bip_R_Hand",
+          "frame": 132,
+          "t": 4.4,
+          "omega_before": 75.31,
+          "omega_after": 2.6,
+          "on_hold_or_hit": true
+        }
+      ],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 0.0,
+      "max_ankle_slide_m": 0.001199,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 6833.37
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 5112.31
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 2687.25
+        },
+        {
+          "bone": "J_Bip_R_Index2",
+          "max_dOmega": 1186.39
+        },
+        {
+          "bone": "J_Bip_R_Middle2",
+          "max_dOmega": 1005.15
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Overhead_Stretch_Yawn": {
+      "clip": "Seated_Overhead_Stretch_Yawn",
+      "frames": 127,
+      "fps": 30.0,
+      "duration_s": 4.2,
+      "is_loop": false,
+      "max_omega": 384.07,
+      "max_dOmega": 2686.0,
+      "p99_dOmega": 735.36,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 0.0,
+      "max_ankle_slide_m": 0.000898,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 2686.0
+        },
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 2351.65
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 2247.39
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 2163.03
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 996.9
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "StandUp_Wave_And_Sit": {
+      "clip": "StandUp_Wave_And_Sit",
+      "frames": 151,
+      "fps": 30.0,
+      "duration_s": 5.0,
+      "is_loop": false,
+      "max_omega": 427.99,
+      "max_dOmega": 3569.06,
+      "p99_dOmega": 982.89,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 0.0,
+      "max_ankle_slide_m": 0.006053,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 3569.06
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 3330.17
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 2760.27
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 1844.09
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 1454.55
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Seated_Chat_Listen": {
+      "clip": "Seated_Chat_Listen",
+      "frames": 151,
+      "fps": 30.0,
+      "duration_s": 5.0,
+      "is_loop": true,
+      "max_omega": 30.34,
+      "max_dOmega": 284.16,
+      "p99_dOmega": 108.31,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 5.59,
+      "max_ankle_slide_m": 0.000207,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_C_Head",
+          "max_dOmega": 284.16
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 255.96
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 231.29
+        },
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 187.78
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 166.46
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Desk_HeadRest_ASMR_Loop": {
+      "clip": "Desk_HeadRest_ASMR_Loop",
+      "frames": 181,
+      "fps": 30.0,
+      "duration_s": 6.0,
+      "is_loop": true,
+      "max_omega": 5.35,
+      "max_dOmega": 14.93,
+      "p99_dOmega": 7.82,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 7.84,
+      "max_ankle_slide_m": 0.0,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_UpperArm",
+          "max_dOmega": 14.93
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 11.75
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 7.98
+        },
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 7.71
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 7.43
+        }
+      ],
+      "source_glb": "miyuki_mellow_animations.glb"
+    },
+    "Dance_Cozy_Pop_Groove": {
+      "clip": "Dance_Cozy_Pop_Groove",
+      "frames": 241,
+      "fps": 30.0,
+      "duration_s": 8.0,
+      "is_loop": true,
+      "max_omega": 369.91,
+      "max_dOmega": 3558.51,
+      "p99_dOmega": 1822.33,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 3150.95,
+      "max_ankle_slide_m": 0.000201,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 3558.51
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 3394.67
+        },
+        {
+          "bone": "J_Bip_L_LowerLeg",
+          "max_dOmega": 3324.43
+        },
+        {
+          "bone": "J_Bip_R_LowerLeg",
+          "max_dOmega": 3280.74
+        },
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 3150.95
+        }
+      ],
+      "source_glb": "miyuki_dance_animations.glb"
+    },
+    "Dance_Crystal_Idol_Step": {
+      "clip": "Dance_Crystal_Idol_Step",
+      "frames": 481,
+      "fps": 30.0,
+      "duration_s": 16.0,
+      "is_loop": true,
+      "max_omega": 335.08,
+      "max_dOmega": 3882.35,
+      "p99_dOmega": 1215.13,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 1262.93,
+      "max_ankle_slide_m": 0.000182,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_R_LowerLeg",
+          "max_dOmega": 3882.35
+        },
+        {
+          "bone": "J_Bip_L_LowerLeg",
+          "max_dOmega": 3508.97
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 2119.4
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 2098.38
+        },
+        {
+          "bone": "J_Bip_R_UpperLeg",
+          "max_dOmega": 2015.65
+        }
+      ],
+      "source_glb": "miyuki_dance_animations.glb"
+    },
+    "Dance_Mellow_Sway": {
+      "clip": "Dance_Mellow_Sway",
+      "frames": 241,
+      "fps": 30.0,
+      "duration_s": 8.0,
+      "is_loop": true,
+      "max_omega": 252.42,
+      "max_dOmega": 1331.9,
+      "p99_dOmega": 435.6,
+      "dead_stop_count": 0,
+      "dead_stop_outside_hold_hit_count": 0,
+      "dead_stop_events": [],
+      "loop_seam_error_deg": 0.0,
+      "seam_dOmega": 449.84,
+      "max_ankle_slide_m": 0.000167,
+      "top_dOmega_bones": [
+        {
+          "bone": "J_Bip_L_Hand",
+          "max_dOmega": 1331.9
+        },
+        {
+          "bone": "J_Bip_R_Hand",
+          "max_dOmega": 1185.38
+        },
+        {
+          "bone": "J_Bip_L_LowerArm",
+          "max_dOmega": 961.09
+        },
+        {
+          "bone": "J_Bip_R_LowerArm",
+          "max_dOmega": 948.88
+        },
+        {
+          "bone": "J_Bip_R_UpperArm",
+          "max_dOmega": 936.48
+        }
+      ],
+      "source_glb": "miyuki_dance_animations.glb"
+    }
+  }
+}

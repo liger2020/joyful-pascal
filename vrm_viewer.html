@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phase 2 — 3D VRM / GLB Companion WebGL Sandbox</title>
+  <style>
+    :root {
+      --bg-dark: #0f1420;
+      --panel-bg: rgba(18, 25, 42, 0.88);
+      --panel-border: rgba(110, 231, 183, 0.28);
+      --accent: #6ee7b7;
+      --accent-blue: #4f6df5;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --btn-bg: rgba(30, 41, 69, 0.85);
+      --btn-hover: rgba(79, 109, 245, 0.35);
+      --btn-active: linear-gradient(135deg, #4f6df5, #38bdf8);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: radial-gradient(circle at 38% 35%, #24304c 0%, #111726 70%, #090d16 100%);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      color: var(--text-main);
+      user-select: none;
+    }
+
+    #canvas-container {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Left Status & Inspector HUD */
+    #status-hud {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      width: 330px;
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Right Interactive Control Panel */
+    #control-panel {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      width: 360px;
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    h1 {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(110, 231, 183, 0.18);
+      color: var(--accent);
+      border: 1px solid rgba(110, 231, 183, 0.4);
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      background: rgba(10, 15, 28, 0.6);
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 12px;
+    }
+
+    .status-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .status-label {
+      color: var(--text-muted);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .status-value {
+      color: var(--text-main);
+      font-weight: 600;
+      font-family: 'Consolas', monospace;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .file-Controls {
+      display: flex;
+      gap: 8px;
+    }
+
+    .file-btn {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 12px;
+      background: linear-gradient(135deg, rgba(79, 109, 245, 0.35), rgba(110, 231, 183, 0.25));
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .file-btn:hover {
+      background: linear-gradient(135deg, rgba(79, 109, 245, 0.6), rgba(110, 231, 183, 0.45));
+      transform: translateY(-1px);
+    }
+
+    .section-card {
+      background: rgba(11, 16, 30, 0.58);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .section-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .btn-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    button.ctrl-btn {
+      background: var(--btn-bg);
+      color: var(--text-main);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 7px;
+      padding: 7px 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      text-align: center;
+    }
+
+    button.ctrl-btn:hover {
+      background: var(--btn-hover);
+      border-color: rgba(110, 231, 183, 0.5);
+    }
+
+    button.ctrl-btn.active {
+      background: var(--btn-active);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 0 12px rgba(79, 109, 245, 0.55);
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .slider-val {
+      font-family: 'Consolas', monospace;
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid #0f172a;
+      cursor: pointer;
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      max-height: 115px;
+      overflow-y: auto;
+      padding: 4px 2px;
+    }
+
+    .tag {
+      font-size: 10.5px;
+      font-family: 'Consolas', monospace;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(79, 109, 245, 0.16);
+      border: 1px solid rgba(79, 109, 245, 0.35);
+      color: #dbeafe;
+    }
+
+    .tag.morph {
+      background: rgba(110, 231, 183, 0.14);
+      border-color: rgba(110, 231, 183, 0.35);
+      color: #d1fae5;
+    }
+
+    #log-banner {
+      font-size: 11.5px;
+      color: #a7f3d0;
+      background: rgba(6, 78, 59, 0.45);
+      border: 1px solid rgba(110, 231, 183, 0.35);
+      padding: 8px 10px;
+      border-radius: 8px;
+      line-height: 1.35;
+    }
+  </style>
+
+  <!-- Three.js v0.170.0 + @pixiv/three-vrm v3.3.0 Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.3.0/lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Left HUD: Status & Model Inspector -->
+  <aside id="status-hud">
+    <h1>
+      <span>3D Companion Inspector</span>
+      <span id="format-badge" class="badge">LOADING...</span>
+    </h1>
+
+    <div id="log-banner">Initializing WebGL 2.0 scene & fetching companion.vrm...</div>
+
+    <div class="file-Controls">
+      <label class="file-btn" for="file-input">
+        📂 Load .vrm / .glb File
+      </label>
+      <input id="file-input" type="file" accept=".vrm,.glb,.gltf" style="display:none" />
+      <button class="ctrl-btn" id="btn-reload-vrm" title="Reload companion.vrm">🔄 VRM</button>
+      <button class="ctrl-btn" id="btn-reload-glb" title="Load companion.glb">🔄 GLB</button>
+    </div>
+
+    <div class="status-grid">
+      <div class="status-item">
+        <span class="status-label">Loaded File</span>
+        <span class="status-value" id="stat-filename">—</span>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Parser Mode</span>
+        <span class="status-value" id="stat-mode">—</span>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Triangles</span>
+        <span class="status-value" id="stat-tris">0</span>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Bones / Morphs</span>
+        <span class="status-value" id="stat-counts">0 / 0</span>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        <span>Camera Framing & Debug</span>
+      </div>
+      <div class="btn-grid">
+        <button class="ctrl-btn" onclick="window.setCameraView('full')">Full Body</button>
+        <button class="ctrl-btn" onclick="window.setCameraView('upper')">Upper Body</button>
+        <button class="ctrl-btn" onclick="window.setCameraView('face')">Face Close</button>
+      </div>
+      <div class="btn-grid">
+        <button class="ctrl-btn active" id="btn-outline" onclick="window.toggleOutline()">✒️ Outline</button>
+        <button class="ctrl-btn" id="btn-skeleton" onclick="window.toggleSkeleton()">🦴 Skeleton</button>
+        <button class="ctrl-btn" id="btn-wireframe" onclick="window.toggleWireframe()">🕸️ Wireframe</button>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        <span>Detected Shape Keys</span>
+        <span id="morph-count-label">0</span>
+      </div>
+      <div class="tag-list" id="morph-tag-list"></div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        <span>Detected Rig Bones</span>
+        <span id="bone-count-label">0</span>
+      </div>
+      <div class="tag-list" id="bone-tag-list"></div>
+    </div>
+  </aside>
+
+  <!-- Right HUD: Interactive Test Control Panel -->
+  <aside id="control-panel">
+    <h1>
+      <span>Interactive Control Panel</span>
+      <span class="badge">60 FPS RIG</span>
+    </h1>
+
+    <!-- Section 1: Facial Emotions -->
+    <div class="section-card">
+      <div class="section-title">
+        <span>1. Facial Emotions</span>
+        <span id="active-emotion-label" style="color:var(--accent)">neutral</span>
+      </div>
+      <div class="btn-grid" id="emotion-buttons">
+        <button class="ctrl-btn active" data-emotion="neutral" onclick="window.setAvatarExpression('neutral')">😐 neutral</button>
+        <button class="ctrl-btn" data-emotion="happy" onclick="window.setAvatarExpression('happy')">😊 happy</button>
+        <button class="ctrl-btn" data-emotion="surprised" onclick="window.setAvatarExpression('surprised')">😮 surprised</button>
+        <button class="ctrl-btn" data-emotion="angry" onclick="window.setAvatarExpression('angry')">😠 angry</button>
+        <button class="ctrl-btn" data-emotion="sad" onclick="window.setAvatarExpression('sad')">😢 sad</button>
+        <button class="ctrl-btn" data-emotion="relaxed" onclick="window.setAvatarExpression('relaxed')">😌 relaxed</button>
+      </div>
+    </div>
+
+    <!-- Section 2: Hand & Body Gestures -->
+    <div class="section-card">
+      <div class="section-title">
+        <span>2. Hand & Body Gestures</span>
+        <span id="active-gesture-label" style="color:var(--accent)">Idle</span>
+      </div>
+      <div class="btn-grid" id="gesture-buttons">
+        <button class="ctrl-btn active" data-gesture="Idle" onclick="window.setAvatarGesture('Idle')">🧍 Idle</button>
+        <button class="ctrl-btn" data-gesture="Wave" onclick="window.setAvatarGesture('Wave')">👋 Wave</button>
+        <button class="ctrl-btn" data-gesture="Peace" onclick="window.setAvatarGesture('Peace')">✌️ Peace</button>
+        <button class="ctrl-btn" data-gesture="Nod" onclick="window.setAvatarGesture('Nod')">頷 Nod</button>
+        <button class="ctrl-btn" data-gesture="Think" onclick="window.setAvatarGesture('Think')">🤔 Think</button>
+      </div>
+    </div>
+
+    <!-- Section 3: Voice Lip-Sync Visemes -->
+    <div class="section-card">
+      <div class="section-title">
+        <span>3. Voice Lip-Sync Visemes</span>
+        <span id="active-viseme-label" style="color:var(--accent)">silent</span>
+      </div>
+      <button class="ctrl-btn" id="btn-autotalk" onclick="window.setTalking(!window.isTalkingState)">
+        🎙️ Auto-Talk Loop: OFF
+      </button>
+      <div class="btn-grid" id="viseme-buttons">
+        <button class="ctrl-btn" data-viseme="aa" onclick="window.triggerViseme('aa')">👄 aa</button>
+        <button class="ctrl-btn" data-viseme="ih" onclick="window.triggerViseme('ih')">👄 ih</button>
+        <button class="ctrl-btn" data-viseme="ou" onclick="window.triggerViseme('ou')">👄 ou</button>
+        <button class="ctrl-btn" data-viseme="ee" onclick="window.triggerViseme('ee')">👄 ee</button>
+        <button class="ctrl-btn" data-viseme="oh" onclick="window.triggerViseme('oh')">👄 oh</button>
+        <button class="ctrl-btn" data-viseme="none" onclick="window.triggerViseme(null)">🔇 Clear</button>
+      </div>
+    </div>
+
+    <!-- Section 4: Live Body Proportion Sliders -->
+    <div class="section-card">
+      <div class="section-title">
+        <span>4. Live Body Proportion Sliders</span>
+        <button class="ctrl-btn" style="padding:2px 8px;font-size:10.5px" onclick="window.resetBodyMorphs()">Reset</button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-header">
+          <span>Body_Bust_Size</span>
+          <span class="slider-val" id="val-Body_Bust_Size">0.00</span>
+        </div>
+        <input type="range" id="slider-Body_Bust_Size" min="0" max="1.5" step="0.01" value="0"
+          oninput="window.setBodyMorph('Body_Bust_Size', parseFloat(this.value))" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-header">
+          <span>Body_Waist_Slim</span>
+          <span class="slider-val" id="val-Body_Waist_Slim">0.00</span>
+        </div>
+        <input type="range" id="slider-Body_Waist_Slim" min="0" max="1.5" step="0.01" value="0"
+          oninput="window.setBodyMorph('Body_Waist_Slim', parseFloat(this.value))" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-header">
+          <span>Body_Hip_Width</span>
+          <span class="slider-val" id="val-Body_Hip_Width">0.00</span>
+        </div>
+        <input type="range" id="slider-Body_Hip_Width" min="0" max="1.5" step="0.01" value="0"
+          oninput="window.setBodyMorph('Body_Hip_Width', parseFloat(this.value))" />
+      </div>
+    </div>
+  </aside>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { VRMLoaderPlugin, VRMUtils, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere } from '@pixiv/three-vrm';
+
+    // =========================================================================
+    // 1. SCENE, CAMERA, RENDERER & LIGHTING
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.05, 50);
+    camera.position.set(0, 1.15, -2.85);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.92, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 0.35;
+    controls.maxDistance = 8.0;
+    controls.update();
+
+    let cameraGoalPos = null;
+    let cameraGoalTarget = null;
+    let cameraTransitionTimer = 0;
+    controls.addEventListener('start', () => {
+      cameraTransitionTimer = 0;
+    });
+
+    // Dynamic Touch SpringBone Collider for hover/drag hair brushing physics
+    const touchSpringCollider = new VRMSpringBoneCollider(
+      new VRMSpringBoneColliderShapeSphere({ radius: 0.068, offset: new THREE.Vector3(0, 0, 0) })
+    );
+    touchSpringCollider.position.set(0, 10, 0);
+    scene.add(touchSpringCollider);
+
+    // 3-Point Studio Lighting + Ambient Hemisphere
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x334155, 1.35);
+    hemiLight.position.set(0, 3, 0);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff8f2, 1.65);
+    keyLight.position.set(1.5, 2.4, -2.5);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xc7d2fe, 0.85);
+    fillLight.position.set(-1.8, 1.6, -2.0);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0x6ee7b7, 0.95);
+    rimLight.position.set(0, 2.2, 2.5);
+    scene.add(rimLight);
+
+    // Subtle circular stage grid
+    const grid = new THREE.GridHelper(3.2, 16, 0x6ee7b7, 0x1e293b);
+    grid.position.y = 0;
+    scene.add(grid);
+
+    // =========================================================================
+    // 2. AVATAR STATE & DUAL VRM / GLB RIG ABSTRACTION
+    // =========================================================================
+    let currentModelRoot = null;
+    let currentVRM = null;
+    let skeletonHelper = null;
+    let wireframeEnabled = false;
+    let outlineEnabled = true;
+    let outlineMeshes = [];
+
+    // Unified registries populated on load for BOTH .vrm and .glb
+    let skinnedMeshes = [];
+    let boneMap = {};          // boneName -> THREE.Bone / THREE.Object3D
+    let boneInitQuats = {};    // boneName -> rest local Quaternion
+    let boneWorldQuats = {};   // boneName -> rest world Quaternion
+    let detectedMorphNames = [];
+
+    // Animation state
+    const EMOTIONS = ['neutral', 'happy', 'angry', 'sad', 'relaxed', 'surprised'];
+    const VISEMES = ['aa', 'ih', 'ou', 'ee', 'oh'];
+    const BODY_MORPHS = ['Body_Bust_Size', 'Body_Waist_Slim', 'Body_Hip_Width'];
+
+    let activeEmotion = 'neutral';
+    let activeGesture = 'Idle';
+    let activeViseme = null;
+    window.isTalkingState = false;
+
+    const morphTargetsCurrent = {};
+    const morphTargetsGoal = {};
+    [...EMOTIONS, 'blink', ...VISEMES, ...BODY_MORPHS].forEach((k) => {
+      morphTargetsCurrent[k] = 0.0;
+      morphTargetsGoal[k] = 0.0;
+    });
+    morphTargetsGoal['neutral'] = 1.0;
+
+    // Smoothed procedural bone angles (in character-space radians: x=pitch, y=yaw, z=roll)
+    const boneAnglesCurrent = {};
+    const boneAnglesGoal = {};
+
+    function ensureBoneAngleState(name) {
+      if (!boneAnglesCurrent[name]) {
+        boneAnglesCurrent[name] = { x: 0, y: 0, z: 0 };
+        boneAnglesGoal[name] = { x: 0, y: 0, z: 0 };
+      }
+    }
+
+    // =========================================================================
+    // 3. LOADER (AUTO-LOAD `companion.vrm` -> `companion.glb` + FILE PICKER)
+    // =========================================================================
+    function createGLTFLoader() {
+      const loader = new GLTFLoader();
+      loader.register((parser) => new VRMLoaderPlugin(parser));
+      return loader;
+    }
+
+    function setBanner(msg, isError = false) {
+      const el = document.getElementById('log-banner');
+      el.textContent = msg;
+      el.style.borderColor = isError ? '#f87171' : 'rgba(110, 231, 183, 0.35)';
+      el.style.color = isError ? '#fecaca' : '#a7f3d0';
+    }
+
+    function clearCurrentModel() {
+      if (skeletonHelper) {
+        scene.remove(skeletonHelper);
+        skeletonHelper = null;
+      }
+      if (currentModelRoot) {
+        scene.remove(currentModelRoot);
+        VRMUtils.deepDispose(currentModelRoot);
+        currentModelRoot = null;
+      }
+      currentVRM = null;
+      skinnedMeshes = [];
+      outlineMeshes = [];
+      boneMap = {};
+      boneInitQuats = {};
+      boneWorldQuats = {};
+      detectedMorphNames = [];
+      for (const k of Object.keys(boneAnglesCurrent)) delete boneAnglesCurrent[k];
+      for (const k of Object.keys(boneAnglesGoal)) delete boneAnglesGoal[k];
+      for (const k of Object.keys(boneAnglesVel)) delete boneAnglesVel[k];
+    }
+
+    function createAnimeOutlineMaterial() {
+      const mat = new THREE.MeshBasicMaterial({
+        name: 'VRM_Anime_Ink_Outline',
+        color: 0x161b2e,
+        side: THREE.BackSide,
+      });
+      mat.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\ntransformed += normal * 0.0018;'
+        );
+      };
+      return mat;
+    }
+
+    function setupLoadedGLTF(gltf, filename) {
+      clearCurrentModel();
+
+      const vrm = gltf.userData.vrm || null;
+      if (vrm) VRMUtils.rotateVRM0(vrm);
+      currentVRM = vrm;
+      currentModelRoot = vrm ? vrm.scene : gltf.scene;
+      scene.add(currentModelRoot);
+
+      // If VRM 1.0 is active, disable automatic normalized->raw bone copy so our
+      // direct procedural bone rotations on the A-pose skeleton are never overwritten.
+      if (vrm && vrm.humanoid) {
+        vrm.humanoid.autoUpdateHumanBones = false;
+      }
+
+      // Ensure matrices are up-to-date before recording bind-pose quaternions
+      currentModelRoot.updateMatrixWorld(true);
+
+      let totalTriangles = 0;
+      const morphSet = new Set();
+
+      currentModelRoot.traverse((obj) => {
+        obj.frustumCulled = false;
+
+        if ((obj.isMesh || obj.isSkinnedMesh) && !obj.userData.isOutlineClone) {
+          if (obj.geometry && obj.geometry.index) {
+            totalTriangles += obj.geometry.index.count / 3;
+          } else if (obj.geometry && obj.geometry.attributes.position) {
+            totalTriangles += obj.geometry.attributes.position.count / 3;
+          }
+
+          // Ensure crisp sRGB anime texture rendering without dark PBR shadow falloff
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const newMats = mats.map((m) => {
+            if (!m) return m;
+            if (m.map) {
+              m.map.colorSpace = THREE.SRGBColorSpace;
+              m.map.needsUpdate = true;
+              const unlitMat = new THREE.MeshBasicMaterial({
+                name: m.name || 'VRM_Anime_Unlit',
+                map: m.map,
+                side: THREE.DoubleSide,
+                wireframe: wireframeEnabled,
+              });
+              return unlitMat;
+            }
+            return m;
+          });
+          obj.material = Array.isArray(obj.material) ? newMats : newMats[0];
+
+          if (obj.morphTargetDictionary && obj.morphTargetInfluences) {
+            skinnedMeshes.push(obj);
+            Object.keys(obj.morphTargetDictionary).forEach((k) => morphSet.add(k));
+            for (let i = 0; i < obj.morphTargetInfluences.length; i++) {
+              obj.morphTargetInfluences[i] = 0.0;
+            }
+          }
+        }
+
+        if (obj.isBone || obj.type === 'Bone' || (obj.name && !obj.isMesh && !obj.isGroup && obj !== currentModelRoot)) {
+          boneMap[obj.name] = obj;
+        }
+      });
+
+      // Attach inverted-hull anime ink outline pass to each SkinnedMesh
+      const outlineMat = createAnimeOutlineMaterial();
+      skinnedMeshes.forEach((srcMesh) => {
+        if (srcMesh.isSkinnedMesh && srcMesh.parent) {
+          const outlineMesh = new THREE.SkinnedMesh(srcMesh.geometry, outlineMat);
+          outlineMesh.name = `${srcMesh.name}_Outline`;
+          outlineMesh.userData.isOutlineClone = true;
+          outlineMesh.frustumCulled = false;
+          outlineMesh.visible = outlineEnabled;
+          outlineMesh.bind(srcMesh.skeleton, srcMesh.bindMatrix);
+          outlineMesh.morphTargetDictionary = srcMesh.morphTargetDictionary;
+          outlineMesh.morphTargetInfluences = srcMesh.morphTargetInfluences;
+          srcMesh.parent.add(outlineMesh);
+          outlineMeshes.push(outlineMesh);
+        }
+      });
+
+      // Also index via VRM humanoid raw bones if available
+      if (vrm && vrm.humanoid) {
+        const humanBones = vrm.humanoid.humanBones;
+        for (const [hName, hBone] of Object.entries(humanBones)) {
+          if (hBone && hBone.node) {
+            boneMap[hName] = hBone.node;
+            boneMap[hBone.node.name] = hBone.node;
+          }
+        }
+      }
+      if (boneMap['J_Adj_L_FaceEye'] && !boneMap['leftEye']) boneMap['leftEye'] = boneMap['J_Adj_L_FaceEye'];
+      if (boneMap['J_Adj_R_FaceEye'] && !boneMap['rightEye']) boneMap['rightEye'] = boneMap['J_Adj_R_FaceEye'];
+
+      if (vrm && vrm.springBoneManager && vrm.springBoneManager.joints) {
+        const touchGroup = { colliders: [touchSpringCollider] };
+        for (const joint of vrm.springBoneManager.joints) {
+          if (joint && Array.isArray(joint.colliderGroups)) {
+            joint.colliderGroups.push(touchGroup);
+          }
+        }
+      }
+
+      // Record rest local and world quaternions for every bone
+      for (const [bName, boneObj] of Object.entries(boneMap)) {
+        boneInitQuats[bName] = boneObj.quaternion.clone();
+        const wq = new THREE.Quaternion();
+        boneObj.getWorldQuaternion(wq);
+        boneWorldQuats[bName] = wq;
+        ensureBoneAngleState(bName);
+      }
+
+      // Auto-orient camera to face the front of the character
+      // In our Phase 1 export, Blender -Y (front) maps to +Z in glTF Y-up space,
+      // while VRM 1.0 models face +Z. Position camera on +Z looking toward origin.
+      camera.position.set(0, 1.05, 2.55);
+      controls.target.set(0, 0.90, 0);
+      controls.update();
+
+      detectedMorphNames = Array.from(morphSet);
+      const boneNames = Object.keys(boneMap).filter((n) => boneMap[n].isBone);
+
+      // Update UI Status HUD
+      const isVRM = Boolean(vrm);
+      document.getElementById('format-badge').textContent = isVRM ? 'VRM 1.0 ACTIVE' : 'GLB ACTIVE';
+      document.getElementById('stat-filename').textContent = filename;
+      document.getElementById('stat-mode').textContent = isVRM ? 'three-vrm + Anime Unlit' : 'Raw GLTF + Anime Unlit';
+      document.getElementById('stat-tris').textContent = Math.round(totalTriangles).toLocaleString();
+      document.getElementById('stat-counts').textContent = `${boneNames.length} / ${detectedMorphNames.length}`;
+
+      document.getElementById('morph-count-label').textContent = detectedMorphNames.length;
+      const morphListEl = document.getElementById('morph-tag-list');
+      morphListEl.innerHTML = '';
+      detectedMorphNames.forEach((m) => {
+        const span = document.createElement('span');
+        span.className = 'tag morph';
+        span.textContent = m;
+        morphListEl.appendChild(span);
+      });
+
+      document.getElementById('bone-count-label').textContent = boneNames.length;
+      const boneListEl = document.getElementById('bone-tag-list');
+      boneListEl.innerHTML = '';
+      boneNames.forEach((b) => {
+        const span = document.createElement('span');
+        span.className = 'tag';
+        span.textContent = b;
+        boneListEl.appendChild(span);
+      });
+
+      setBanner(`Loaded ${filename} (${isVRM ? 'VRM 1.0' : 'GLB'}): ${Math.round(totalTriangles).toLocaleString()} tris, ${boneNames.length} bones, ${detectedMorphNames.length} shape keys.`);
+    }
+
+    let activeLoadToken = 0;
+
+    async function loadFromURL(url, fallbackUrl = null) {
+      const loadToken = ++activeLoadToken;
+      const loader = createGLTFLoader();
+      const cacheBust = `?v=${Date.now()}`;
+      setBanner(`Fetching ${url}...`);
+      try {
+        const gltf = await loader.loadAsync(url + cacheBust);
+        if (loadToken !== activeLoadToken) return;
+        setupLoadedGLTF(gltf, url);
+      } catch (err) {
+        if (loadToken !== activeLoadToken) return;
+        console.warn(`Failed to load ${url}:`, err);
+        if (fallbackUrl) {
+          setBanner(`Falling back to ${fallbackUrl}...`);
+          try {
+            const gltf2 = await loader.loadAsync(fallbackUrl + cacheBust);
+            if (loadToken !== activeLoadToken) return;
+            setupLoadedGLTF(gltf2, fallbackUrl);
+          } catch (err2) {
+            if (loadToken !== activeLoadToken) return;
+            setBanner(`Could not auto-fetch ${url} or ${fallbackUrl}. Use "Load .vrm / .glb File" button or serve via HTTP.`, true);
+          }
+        } else {
+          setBanner(`Error loading ${url}: ${err.message}`, true);
+        }
+      }
+    }
+
+    // FileReader.readAsArrayBuffer handler for manual local file hot-swapping
+    document.getElementById('file-input').addEventListener('change', (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      setBanner(`Reading local file ${file.name} (${(file.size / 1024).toFixed(1)} KB)...`);
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const arrayBuffer = e.target.result;
+        const loader = createGLTFLoader();
+        loader.parse(
+          arrayBuffer,
+          '',
+          (gltf) => setupLoadedGLTF(gltf, file.name),
+          (err) => setBanner(`Parse error on ${file.name}: ${err.message || err}`, true)
+        );
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    document.getElementById('btn-reload-vrm').addEventListener('click', () => loadFromURL('companion.vrm'));
+    document.getElementById('btn-reload-glb').addEventListener('click', () => loadFromURL('companion.glb'));
+
+    // =========================================================================
+    // 4. INTERACTIVE WINDOW APIs (EMOTIONS, GESTURES, VISEMES, BODY MORPHS)
+    // =========================================================================
+    window.setAvatarExpression = function (emotion) {
+      activeEmotion = emotion;
+      EMOTIONS.forEach((em) => {
+        morphTargetsGoal[em] = em === emotion ? 1.0 : 0.0;
+      });
+      document.getElementById('active-emotion-label').textContent = emotion;
+      document.querySelectorAll('#emotion-buttons .ctrl-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.emotion === emotion);
+      });
+    };
+
+    window.setAvatarGesture = function (gesture) {
+      activeGesture = gesture;
+      document.getElementById('active-gesture-label').textContent = gesture;
+      document.querySelectorAll('#gesture-buttons .ctrl-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.gesture === gesture);
+      });
+    };
+
+    window.triggerViseme = function (vowel) {
+      activeViseme = vowel;
+      VISEMES.forEach((v) => {
+        morphTargetsGoal[v] = v === vowel ? 1.0 : 0.0;
+      });
+      document.getElementById('active-viseme-label').textContent = vowel || 'silent';
+      document.querySelectorAll('#viseme-buttons .ctrl-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.viseme === (vowel || 'none'));
+      });
+    };
+
+    window.setTalking = function (enabled) {
+      window.isTalkingState = Boolean(enabled);
+      const btn = document.getElementById('btn-autotalk');
+      btn.classList.toggle('active', window.isTalkingState);
+      btn.textContent = window.isTalkingState ? '🎙️ Auto-Talk Loop: ON' : '🎙️ Auto-Talk Loop: OFF';
+      if (!window.isTalkingState) {
+        window.triggerViseme(null);
+      }
+    };
+
+    window.setBodyMorph = function (name, value) {
+      const clamped = THREE.MathUtils.clamp(value, 0.0, 1.5);
+      morphTargetsGoal[name] = clamped;
+      morphTargetsCurrent[name] = clamped; // Immediate response for live slider dragging
+      const label = document.getElementById(`val-${name}`);
+      if (label) label.textContent = clamped.toFixed(2);
+    };
+
+    window.resetBodyMorphs = function () {
+      BODY_MORPHS.forEach((name) => {
+        const slider = document.getElementById(`slider-${name}`);
+        if (slider) slider.value = '0';
+        window.setBodyMorph(name, 0.0);
+      });
+    };
+
+    window.setCameraView = function (preset) {
+      if (preset === 'full') {
+        cameraGoalPos = new THREE.Vector3(0, 0.95, 2.55);
+        cameraGoalTarget = new THREE.Vector3(0, 0.85, 0);
+      } else if (preset === 'upper') {
+        cameraGoalPos = new THREE.Vector3(0, 1.25, 1.25);
+        cameraGoalTarget = new THREE.Vector3(0, 1.18, 0);
+      } else if (preset === 'face') {
+        cameraGoalPos = new THREE.Vector3(0, 1.44, 0.58);
+        cameraGoalTarget = new THREE.Vector3(0, 1.43, 0);
+      }
+      cameraTransitionTimer = 0.85;
+    };
+
+    window.toggleOutline = function () {
+      outlineEnabled = !outlineEnabled;
+      document.getElementById('btn-outline').classList.toggle('active', outlineEnabled);
+      outlineMeshes.forEach((m) => {
+        m.visible = outlineEnabled;
+      });
+    };
+
+    window.toggleSkeleton = function () {
+      if (!currentModelRoot) return;
+      const btn = document.getElementById('btn-skeleton');
+      if (skeletonHelper) {
+        scene.remove(skeletonHelper);
+        skeletonHelper = null;
+        btn.classList.remove('active');
+      } else {
+        skeletonHelper = new THREE.SkeletonHelper(currentModelRoot);
+        scene.add(skeletonHelper);
+        btn.classList.add('active');
+      }
+    };
+
+    window.toggleWireframe = function () {
+      wireframeEnabled = !wireframeEnabled;
+      document.getElementById('btn-wireframe').classList.toggle('active', wireframeEnabled);
+      skinnedMeshes.forEach((m) => {
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => (mat.wireframe = wireframeEnabled));
+        } else if (m.material) {
+          m.material.wireframe = wireframeEnabled;
+        }
+      });
+    };
+
+    // =========================================================================
+    // 5. WORLD-ALIGNED BONE ROTATION HELPER & 60 FPS ANIMATION LOOP
+    // =========================================================================
+    const _vX = new THREE.Vector3(1, 0, 0);
+    const _vY = new THREE.Vector3(0, 1, 0);
+    const _vZ = new THREE.Vector3(0, 0, 1);
+    const _qDelta = new THREE.Quaternion();
+    const _qAxis = new THREE.Quaternion();
+    const _qInvWorld = new THREE.Quaternion();
+    const _vAxisTemp = new THREE.Vector3();
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+    const hoverLookAtTarget = new THREE.Vector2(0, 0);
+    let hoverLookAtActive = false;
+    let isHairDragging = false;
+    let headPatTimer = 0;
+
+    let currentLookAtYaw = 0.0;
+    let currentLookAtPitch = 0.0;
+    let eyeLookAtYaw = 0.0;
+    let eyeLookAtPitch = 0.0;
+    let chestLookAtYaw = 0.0;
+    let chestLookAtPitch = 0.0;
+    let saccadeOffsetYaw = 0.0;
+    let saccadeOffsetPitch = 0.0;
+    let nextSaccadeTime = 1.2;
+
+    function updateHoverCollider(clientX, clientY, active) {
+      if (!active || !currentModelRoot || skinnedMeshes.length === 0) {
+        touchSpringCollider.position.set(0, 10, 0);
+        touchSpringCollider.updateMatrixWorld(true);
+        return null;
+      }
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hits = raycaster.intersectObjects(skinnedMeshes, true);
+      if (hits.length > 0) {
+        touchSpringCollider.position.copy(hits[0].point);
+        touchSpringCollider.updateMatrixWorld(true);
+        return hits[0];
+      }
+      touchSpringCollider.position.set(0, 10, 0);
+      touchSpringCollider.updateMatrixWorld(true);
+      return null;
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      const hit = updateHoverCollider(e.clientX, e.clientY, true);
+      if (hit && hit.point.y >= 1.38) {
+        isHairDragging = true;
+        controls.enabled = false;
+        headPatTimer = 1.4;
+      }
+    });
+
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      hoverLookAtTarget.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      hoverLookAtTarget.y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+      hoverLookAtActive = true;
+      const hit = updateHoverCollider(e.clientX, e.clientY, true);
+      if (isHairDragging && hit) {
+        headPatTimer = Math.max(headPatTimer, 0.9);
+      }
+    });
+
+    const resetViewerPointer = () => {
+      isHairDragging = false;
+      controls.enabled = true;
+      updateHoverCollider(0, 0, false);
+    };
+    renderer.domElement.addEventListener('pointerup', resetViewerPointer);
+    renderer.domElement.addEventListener('pointercancel', resetViewerPointer);
+    renderer.domElement.addEventListener('pointerleave', () => {
+      hoverLookAtActive = false;
+      resetViewerPointer();
+    });
+
+    function applyLookAtRotationDelta(boneName, yaw, pitch) {
+      const bone = boneMap[boneName];
+      if (!bone) return;
+      const worldQ = boneWorldQuats[boneName];
+      _qDelta.identity();
+      if (worldQ) {
+        _qInvWorld.copy(worldQ).invert();
+        if (Math.abs(pitch) > 1e-5) {
+          _vAxisTemp.copy(_vX).applyQuaternion(_qInvWorld).normalize();
+          _qAxis.setFromAxisAngle(_vAxisTemp, -pitch);
+          _qDelta.multiply(_qAxis);
+        }
+        if (Math.abs(yaw) > 1e-5) {
+          _vAxisTemp.copy(_vY).applyQuaternion(_qInvWorld).normalize();
+          _qAxis.setFromAxisAngle(_vAxisTemp, yaw);
+          _qDelta.multiply(_qAxis);
+        }
+      }
+      bone.quaternion.multiply(_qDelta);
+    }
+
+    /**
+     * Rotates a bone around Character-Space axes (rx = pitch, ry = yaw, rz = roll)
+     * by transforming the character-space rotation axes through the inverse of the
+     * bone's rest world quaternion. This prevents bone-roll twist on A-pose arms!
+     */
+    function applyCharacterSpaceRotation(boneName, rx, ry, rz) {
+      const bone = boneMap[boneName];
+      const initQ = boneInitQuats[boneName];
+      const worldQ = boneWorldQuats[boneName];
+      if (!bone || !initQ || !worldQ) return;
+
+      const invWorldQ = worldQ.clone().invert();
+      _qDelta.identity();
+
+      if (Math.abs(rx) > 1e-5) {
+        const ax = _vX.clone().applyQuaternion(invWorldQ).normalize();
+        _qAxis.setFromAxisAngle(ax, rx);
+        _qDelta.multiply(_qAxis);
+      }
+      if (Math.abs(ry) > 1e-5) {
+        const ay = _vY.clone().applyQuaternion(invWorldQ).normalize();
+        _qAxis.setFromAxisAngle(ay, ry);
+        _qDelta.multiply(_qAxis);
+      }
+      if (Math.abs(rz) > 1e-5) {
+        const az = _vZ.clone().applyQuaternion(invWorldQ).normalize();
+        _qAxis.setFromAxisAngle(az, rz);
+        _qDelta.multiply(_qAxis);
+      }
+
+      bone.quaternion.copy(initQ).multiply(_qDelta);
+    }
+
+    function setRightFingerCurl(fingerName, curlAngle, spreadY = 0) {
+      const segs = fingerName === 'Thumb'
+        ? ['Metacarpal', 'Proximal', 'Distal']
+        : ['Proximal', 'Intermediate', 'Distal'];
+      segs.forEach((seg, idx) => {
+        const bName = `right${fingerName}${seg}`;
+        ensureBoneAngleState(bName);
+        boneAnglesGoal[bName].x = 0;
+        boneAnglesGoal[bName].y = idx === 0 ? spreadY : 0;
+        boneAnglesGoal[bName].z = curlAngle * (idx === 0 ? 0.45 : 0.35);
+      });
+    }
+
+    const clock = new THREE.Clock();
+    let elapsedTime = 0;
+    let nextTalkStep = 0;
+    let nextBlinkTime = 2.6;
+    let blinkTimer = -1;
+    let blinkDuration = 0.15;
+    let pendingDoubleBlink = false;
+    let doubleBlinkPauseTimer = 0;
+    const boneAnglesVel = {};
+
+    function updateProceduralAnimation(dt) {
+      elapsedTime += dt;
+      const t = elapsedTime;
+
+      if (cameraTransitionTimer > 0 && cameraGoalPos && cameraGoalTarget) {
+        cameraTransitionTimer -= dt;
+        const camLerp = Math.min(1.0, dt * 7.5);
+        camera.position.lerp(cameraGoalPos, camLerp);
+        controls.target.lerp(cameraGoalTarget, camLerp);
+      }
+      if (headPatTimer > 0) headPatTimer -= dt;
+
+      // 1. Reset all goal angles to 0
+      for (const bName of Object.keys(boneAnglesGoal)) {
+        boneAnglesGoal[bName].x = 0;
+        boneAnglesGoal[bName].y = 0;
+        boneAnglesGoal[bName].z = 0;
+      }
+
+      // 2. Irrational-Harmonic Organic Breathing & Subtle Idle Sway
+      const breathPitch = Math.sin(t * 1.47) * 0.017 + Math.sin(t * 0.63 + 0.7) * 0.005;
+      const swayRoll = Math.sin(t * 0.71) * 0.011 + Math.sin(t * 0.37 + 1.2) * 0.004;
+      ensureBoneAngleState('spine');
+      ensureBoneAngleState('chest');
+      ensureBoneAngleState('upperChest');
+      ensureBoneAngleState('head');
+      ensureBoneAngleState('neck');
+      ensureBoneAngleState('rightUpperArm');
+      ensureBoneAngleState('rightLowerArm');
+      ensureBoneAngleState('rightHand');
+      ensureBoneAngleState('leftUpperArm');
+      ensureBoneAngleState('leftLowerArm');
+
+      boneAnglesGoal['spine'].x = breathPitch * 0.5;
+      boneAnglesGoal['spine'].z = swayRoll * 0.5;
+      boneAnglesGoal['chest'].x = breathPitch;
+      boneAnglesGoal['upperChest'].x = breathPitch * 0.8;
+
+      // Subtle natural A-pose arm breathing in Idle
+      boneAnglesGoal['leftUpperArm'].z = -0.02 + Math.sin(t * 1.47) * 0.015;
+      boneAnglesGoal['rightUpperArm'].z = 0.02 - Math.sin(t * 1.47) * 0.015;
+
+      // 3. Gesture-Specific Target Rotations
+      if (headPatTimer > 0) {
+        boneAnglesGoal['head'].z = Math.sin(t * 5.8) * 0.07;
+        boneAnglesGoal['head'].x = 0.07 + Math.sin(t * 3.9) * 0.03;
+      } else if (activeGesture === 'Idle') {
+        boneAnglesGoal['head'].y = Math.sin(t * 0.43) * 0.045 + Math.sin(t * 0.91) * 0.015;
+        boneAnglesGoal['head'].z = Math.cos(t * 0.57) * 0.025;
+      } else if (activeGesture === 'Wave') {
+        // Lift right arm up and wave forearm & hand side-to-side
+        const waveOsc = Math.sin(t * 7.5);
+        boneAnglesGoal['rightUpperArm'].z = -1.35;
+        boneAnglesGoal['rightUpperArm'].x = 0.25;
+        boneAnglesGoal['rightLowerArm'].z = -0.85 + waveOsc * 0.32;
+        boneAnglesGoal['rightLowerArm'].x = 0.35;
+        boneAnglesGoal['rightHand'].z = waveOsc * 0.25;
+        boneAnglesGoal['head'].z = -0.08;
+        boneAnglesGoal['head'].y = 0.06;
+      } else if (activeGesture === 'Peace') {
+        // Raise right hand near cheek & form V-sign with Index + Middle fingers extended
+        boneAnglesGoal['rightUpperArm'].z = -1.05;
+        boneAnglesGoal['rightUpperArm'].x = 0.55;
+        boneAnglesGoal['rightLowerArm'].z = -1.15;
+        boneAnglesGoal['rightLowerArm'].x = 0.65;
+        boneAnglesGoal['rightHand'].y = -0.35;
+        boneAnglesGoal['head'].z = -0.10;
+        // Extend Index & Middle in a V, curl Ring, Little & Thumb
+        setRightFingerCurl('Index', 0.0, -0.18);
+        setRightFingerCurl('Middle', 0.0, 0.18);
+        setRightFingerCurl('Ring', 1.45, 0);
+        setRightFingerCurl('Little', 1.55, 0);
+        setRightFingerCurl('Thumb', 1.10, 0.25);
+      } else if (activeGesture === 'Nod') {
+        // Smooth rhythmic affirmative head & neck nod
+        const nodAngle = Math.sin(t * 6.0) * 0.22 + 0.06;
+        boneAnglesGoal['neck'].x = nodAngle * 0.45;
+        boneAnglesGoal['head'].x = nodAngle * 0.85;
+      } else if (activeGesture === 'Think') {
+        // Thoughtful pose: right hand brought to chin, index finger extended, head tilted
+        boneAnglesGoal['rightUpperArm'].z = -0.70;
+        boneAnglesGoal['rightUpperArm'].x = 0.65;
+        boneAnglesGoal['rightLowerArm'].z = -1.25;
+        boneAnglesGoal['rightLowerArm'].x = 0.95;
+        boneAnglesGoal['rightHand'].x = -0.25;
+        boneAnglesGoal['head'].z = 0.12;
+        boneAnglesGoal['head'].x = 0.10;
+        boneAnglesGoal['head'].y = -0.08;
+        setRightFingerCurl('Index', -0.05, 0);
+        setRightFingerCurl('Middle', 1.40, 0);
+        setRightFingerCurl('Ring', 1.50, 0);
+        setRightFingerCurl('Little', 1.55, 0);
+        setRightFingerCurl('Thumb', 0.45, 0);
+      }
+
+      // Second-order critically-damped spring bone smoothing
+      const omega = 13.0;
+      const expTerm = Math.exp(-omega * dt);
+      for (const [bName, cur] of Object.entries(boneAnglesCurrent)) {
+        const goal = boneAnglesGoal[bName];
+        if (!boneAnglesVel[bName]) boneAnglesVel[bName] = { x: 0, y: 0, z: 0 };
+        const vel = boneAnglesVel[bName];
+        ['x', 'y', 'z'].forEach((axis) => {
+          const delta = cur[axis] - goal[axis];
+          const temp = (vel[axis] + omega * delta) * dt;
+          vel[axis] = (vel[axis] - omega * temp) * expTerm;
+          cur[axis] = goal[axis] + (delta + temp) * expTerm;
+        });
+        applyCharacterSpaceRotation(bName, cur.x, cur.y, cur.z);
+      }
+
+      // 3b. Staggered Gaze + Micro-Saccades on Hover
+      if (t >= nextSaccadeTime) {
+        nextSaccadeTime = t + 0.9 + Math.random() * 1.5;
+        saccadeOffsetYaw = (Math.random() - 0.5) * (hoverLookAtActive ? 0.025 : 0.06);
+        saccadeOffsetPitch = (Math.random() - 0.5) * (hoverLookAtActive ? 0.02 : 0.04);
+      }
+      const maxTargetYaw = 45.0 * (Math.PI / 180.0);
+      const minTargetPitch = -25.0 * (Math.PI / 180.0);
+      const maxTargetPitch = 30.0 * (Math.PI / 180.0);
+      const goalYaw = hoverLookAtActive ? THREE.MathUtils.clamp(hoverLookAtTarget.x * maxTargetYaw, -maxTargetYaw, maxTargetYaw) : 0.0;
+      const goalPitch = hoverLookAtActive
+        ? (hoverLookAtTarget.y >= 0
+            ? THREE.MathUtils.clamp(hoverLookAtTarget.y * maxTargetPitch, 0.0, maxTargetPitch)
+            : THREE.MathUtils.clamp(hoverLookAtTarget.y * Math.abs(minTargetPitch), minTargetPitch, 0.0))
+        : 0.0;
+      eyeLookAtYaw = THREE.MathUtils.lerp(eyeLookAtYaw, goalYaw + saccadeOffsetYaw, Math.min(1.0, dt * 22.0));
+      eyeLookAtPitch = THREE.MathUtils.lerp(eyeLookAtPitch, goalPitch + saccadeOffsetPitch, Math.min(1.0, dt * 22.0));
+      currentLookAtYaw = THREE.MathUtils.lerp(currentLookAtYaw, goalYaw, Math.min(1.0, dt * 8.0));
+      currentLookAtPitch = THREE.MathUtils.lerp(currentLookAtPitch, goalPitch, Math.min(1.0, dt * 8.0));
+      chestLookAtYaw = THREE.MathUtils.lerp(chestLookAtYaw, goalYaw, Math.min(1.0, dt * 3.5));
+      chestLookAtPitch = THREE.MathUtils.lerp(chestLookAtPitch, goalPitch, Math.min(1.0, dt * 3.5));
+
+      if (boneMap['leftEye'] && boneInitQuats['leftEye']) boneMap['leftEye'].quaternion.copy(boneInitQuats['leftEye']);
+      if (boneMap['rightEye'] && boneInitQuats['rightEye']) boneMap['rightEye'].quaternion.copy(boneInitQuats['rightEye']);
+      applyLookAtRotationDelta('upperChest', chestLookAtYaw * 0.10, chestLookAtPitch * 0.10);
+      applyLookAtRotationDelta('neck', currentLookAtYaw * 0.15, currentLookAtPitch * 0.15);
+      applyLookAtRotationDelta('head', currentLookAtYaw * 0.45, currentLookAtPitch * 0.45);
+      applyLookAtRotationDelta('leftEye', eyeLookAtYaw * 0.30, eyeLookAtPitch * 0.30);
+      applyLookAtRotationDelta('rightEye', eyeLookAtYaw * 0.30, eyeLookAtPitch * 0.30);
+
+      // 4. Randomized Double-Blink Scheduler (2.4 - 5.8s, ~18% double-blink)
+      if (doubleBlinkPauseTimer > 0) {
+        doubleBlinkPauseTimer -= dt;
+        morphTargetsGoal['blink'] = 0.0;
+        if (doubleBlinkPauseTimer <= 0) {
+          blinkTimer = 0;
+          blinkDuration = 0.13;
+        }
+      } else if (blinkTimer >= 0) {
+        blinkTimer += dt;
+        if (blinkTimer < blinkDuration) {
+          morphTargetsGoal['blink'] = Math.sin((blinkTimer / blinkDuration) * Math.PI);
+        } else {
+          morphTargetsGoal['blink'] = 0.0;
+          blinkTimer = -1;
+          if (pendingDoubleBlink) {
+            pendingDoubleBlink = false;
+            doubleBlinkPauseTimer = 0.065;
+          } else {
+            nextBlinkTime = t + 2.4 + Math.random() * 3.4;
+          }
+        }
+      } else if (t >= nextBlinkTime) {
+        blinkTimer = 0;
+        blinkDuration = 0.14 + Math.random() * 0.03;
+        pendingDoubleBlink = Math.random() < 0.18;
+        morphTargetsGoal['blink'] = 0.0;
+      } else {
+        morphTargetsGoal['blink'] = 0.0;
+      }
+
+      // 5. Auto-Talk Lip-Sync Loop
+      if (window.isTalkingState && t >= nextTalkStep) {
+        nextTalkStep = t + 0.10 + Math.random() * 0.08;
+        const pick = VISEMES[Math.floor(Math.random() * VISEMES.length)];
+        const weight = 0.45 + Math.random() * 0.55;
+        VISEMES.forEach((v) => {
+          morphTargetsGoal[v] = v === pick ? weight : 0.0;
+        });
+        document.getElementById('active-viseme-label').textContent = `${pick} (${weight.toFixed(2)})`;
+      }
+
+      // 6. Smooth Morph Target Blending with Asymmetric Viseme Attack/Release
+      const morphLerp = Math.min(1.0, dt * 14.0);
+      const visemeOpenLerp = Math.min(1.0, dt * 25.0);
+      const visemeCloseLerp = Math.min(1.0, dt * 11.8);
+      for (const key of Object.keys(morphTargetsGoal)) {
+        const rate = VISEMES.includes(key)
+          ? (morphTargetsGoal[key] > morphTargetsCurrent[key] ? visemeOpenLerp : visemeCloseLerp)
+          : morphLerp;
+        morphTargetsCurrent[key] = THREE.MathUtils.lerp(
+          morphTargetsCurrent[key],
+          morphTargetsGoal[key],
+          rate
+        );
+      }
+      morphTargetsCurrent['blink'] = morphTargetsGoal['blink'];
+
+      // Apply to VRM ExpressionManager if loaded as VRM
+      if (currentVRM && currentVRM.expressionManager) {
+        [...EMOTIONS, 'blink', ...VISEMES].forEach((expName) => {
+          currentVRM.expressionManager.setValue(expName, morphTargetsCurrent[expName]);
+        });
+      }
+
+      // Update VRM (spring bones + expressions)
+      if (currentVRM) {
+        currentVRM.update(dt);
+      }
+
+      // Also apply directly to all SkinnedMesh primitives so custom Body_* sliders
+      // and raw .glb morph targets always work across all 11 material primitives
+      for (const mesh of skinnedMeshes) {
+        const dict = mesh.morphTargetDictionary;
+        const infl = mesh.morphTargetInfluences;
+        if (!dict || !infl) continue;
+        for (const [mName, val] of Object.entries(morphTargetsCurrent)) {
+          const idx = dict[mName];
+          if (idx !== undefined) {
+            infl[idx] = val;
+          }
+        }
+      }
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1);
+      updateProceduralAnimation(dt);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Start animation loop and auto-load `companion.vrm` (with fallback to `companion.glb`)
+    animate();
+    loadFromURL('companion.vrm', 'companion.glb');
+  </script>
+</body>
+</html>

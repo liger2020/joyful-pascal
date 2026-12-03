@@ -1,0 +1,66 @@
+{
+  "created_at_local": "2026-12-03T10:26:14.886838+08:00",
+  "repo": "joyful-pascal",
+  "tools": {
+    "unity": "6000.6.11f1",
+    "blender": "5.3.0",
+    "python_system": "3.12",
+    "comfyui_3d_env_python": "C:\\Users\\super\\Documents\\ComfyUI_3D_env\\Scripts\\python.exe"
+  },
+  "external_directories": {
+    "comfyui_3d_env": "C:\\Users\\super\\Documents\\ComfyUI_3D_env",
+    "comfyui_3d_base": "C:\\Users\\super\\Documents\\ComfyUI_3D_base",
+    "comfyui_models_root": "C:\\Users\\super\\Documents\\ComfyUI\\models",
+    "mocap_models_dir": "C:\\Users\\super\\Documents\\ComfyUI\\models\\mocap"
+  },
+  "verified_assets": {
+    "shiba_miyuki.vrm": {
+      "size_bytes": 77530220,
+      "sha256": "E65D6B1C0072CA50A812FBAC73EE3595861559B1FCB219150C56CA5DDDBE07EF"
+    },
+    "unity-miyuki-desktop/Assets/Models/shiba_miyuki.vrm": {
+      "size_bytes": 77530220,
+      "sha256": "E65D6B1C0072CA50A812FBAC73EE3595861559B1FCB219150C56CA5DDDBE07EF"
+    },
+    "unity-miyuki-studio/Assets/Models/shiba_miyuki.vrm": {
+      "size_bytes": 77530220,
+      "sha256": "E65D6B1C0072CA50A812FBAC73EE3595861559B1FCB219150C56CA5DDDBE07EF"
+    },
+    "android-companion-app/app/src/main/assets/models/shiba_miyuki.vrm": {
+      "size_bytes": 19048920,
+      "sha256": "2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF"
+    },
+    "unity-miyuki-desktop/Assets/Models/miyuki_mellow_animations.glb": {
+      "size_bytes": 1543528,
+      "sha256": "0F7D24A5AC6F7C05C04C1F3DE783FBB87802A89CF457141B7E42DB42421CA7A4"
+    },
+    "unity-miyuki-desktop/Assets/Models/miyuki_dance_animations.glb": {
+      "size_bytes": 1153384,
+      "sha256": "169536EFA408E226DD3461AF7DD19010ABBAA93BB15F1D0BAFB3BCC979273D82"
+    },
+    "unity-miyuki-desktop/Assets/Models/miyuki_cozy_study_desk.glb": {
+      "size_bytes": 18190548,
+      "sha256": "64E1AE830FD6DC23E993FF9F11577E8CC24F8AE3D5CD0361856A6F7EB6DCA8B6"
+    },
+    "unity-miyuki-studio/Assets/Models/miyuki_mellow_animations.glb": {
+      "size_bytes": 1543528,
+      "sha256": "0F7D24A5AC6F7C05C04C1F3DE783FBB87802A89CF457141B7E42DB42421CA7A4"
+    },
+    "unity-miyuki-studio/Assets/Models/miyuki_dance_animations.glb": {
+      "size_bytes": 1153384,
+      "sha256": "169536EFA408E226DD3461AF7DD19010ABBAA93BB15F1D0BAFB3BCC979273D82"
+    },
+    "unity-miyuki-studio/Assets/Models/miyuki_cozy_study_desk.glb": {
+      "size_bytes": 18190548,
+      "sha256": "64E1AE830FD6DC23E993FF9F11577E8CC24F8AE3D5CD0361856A6F7EB6DCA8B6"
+    },
+    "unity-miyuki-desktop/Assets/Tests/Fixtures~/smoke_dance_mocap.vrma": {
+      "size_bytes": 143936,
+      "sha256": "F4948F5D62CF92C9FA315090CDADDCC63C3B980B3C7650B3075DB3DBF76066D5"
+    },
+    "unity-miyuki-studio/Assets/Tests/Fixtures~/smoke_dance_mocap.vrma": {
+      "size_bytes": 143936,
+      "sha256": "F4948F5D62CF92C9FA315090CDADDCC63C3B980B3C7650B3075DB3DBF76066D5"
+    }
+  }
+}

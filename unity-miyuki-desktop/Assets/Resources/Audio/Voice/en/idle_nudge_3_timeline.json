@@ -1,0 +1,307 @@
+{
+  "lineId": "idle_nudge_3",
+  "language": "en",
+  "engine": "kokoro",
+  "preset": "miyuki_graceful",
+  "emotion": "happy",
+  "isAsmr": false,
+  "sampleRate": 44100,
+  "durationSeconds": 3.8613,
+  "text": "Don't forget to rest your eyes for a few seconds every now and then.",
+  "slices": [
+    {
+      "start": 0.0,
+      "end": 0.03,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.03,
+      "end": 0.0754,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.0754,
+      "end": 0.2267,
+      "viseme": "oh",
+      "weight": 0.86
+    },
+    {
+      "start": 0.2267,
+      "end": 0.2721,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.2721,
+      "end": 0.3175,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.3175,
+      "end": 0.373,
+      "viseme": "ih",
+      "weight": 0.25
+    },
+    {
+      "start": 0.373,
+      "end": 0.4739,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 0.4739,
+      "end": 0.5193,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.5193,
+      "end": 0.6202,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 0.6202,
+      "end": 0.6656,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.6656,
+      "end": 0.711,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.711,
+      "end": 0.8119,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 0.8119,
+      "end": 0.8573,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 0.8573,
+      "end": 0.9582,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 0.9582,
+      "end": 1.0036,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.0036,
+      "end": 1.049,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.049,
+      "end": 1.1549,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 1.1549,
+      "end": 1.2659,
+      "viseme": "ou",
+      "weight": 0.84
+    },
+    {
+      "start": 1.2659,
+      "end": 1.3113,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.3113,
+      "end": 1.4576,
+      "viseme": "aa",
+      "weight": 0.86
+    },
+    {
+      "start": 1.4576,
+      "end": 1.503,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.503,
+      "end": 1.5585,
+      "viseme": "ih",
+      "weight": 0.25
+    },
+    {
+      "start": 1.5585,
+      "end": 1.6594,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 1.6594,
+      "end": 1.7048,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 1.7048,
+      "end": 1.8057,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 1.8057,
+      "end": 1.8612,
+      "viseme": "ih",
+      "weight": 0.25
+    },
+    {
+      "start": 1.8612,
+      "end": 1.9671,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 1.9671,
+      "end": 2.1033,
+      "viseme": "ou",
+      "weight": 0.84
+    },
+    {
+      "start": 2.1033,
+      "end": 2.1487,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.1487,
+      "end": 2.2496,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 2.2496,
+      "end": 2.295,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.295,
+      "end": 2.3959,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 2.3959,
+      "end": 2.4413,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.4413,
+      "end": 2.4867,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.4867,
+      "end": 2.5321,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.5321,
+      "end": 2.633,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 2.633,
+      "end": 2.6885,
+      "viseme": "ih",
+      "weight": 0.25
+    },
+    {
+      "start": 2.6885,
+      "end": 2.7339,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.7339,
+      "end": 2.8399,
+      "viseme": "ih",
+      "weight": 0.84
+    },
+    {
+      "start": 2.8399,
+      "end": 2.8853,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 2.8853,
+      "end": 3.0316,
+      "viseme": "aa",
+      "weight": 0.86
+    },
+    {
+      "start": 3.0316,
+      "end": 3.1476,
+      "viseme": "aa",
+      "weight": 0.88
+    },
+    {
+      "start": 3.1476,
+      "end": 3.193,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.193,
+      "end": 3.2384,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.2384,
+      "end": 3.2838,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.2838,
+      "end": 3.3847,
+      "viseme": "ee",
+      "weight": 0.82
+    },
+    {
+      "start": 3.3847,
+      "end": 3.4301,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.4301,
+      "end": 3.6722,
+      "viseme": "",
+      "weight": 0.0
+    },
+    {
+      "start": 3.6722,
+      "end": 3.8613,
+      "viseme": "",
+      "weight": 0.0
+    }
+  ]
+}

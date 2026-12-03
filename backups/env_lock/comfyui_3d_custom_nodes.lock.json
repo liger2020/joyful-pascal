@@ -1,0 +1,30 @@
+{
+  "custom_nodes_root": "C:\\Users\\super\\Documents\\ComfyUI_3D_base\\custom_nodes",
+  "nodes": [
+    {
+      "name": "ComfyUI-CameraPack",
+      "remote": "https://github.com/PozzettiAndrea/ComfyUI-CameraPack",
+      "head": "a58268fe5261d07ffeb93de26cc0d2558a5c0110"
+    },
+    {
+      "name": "ComfyUI-Hunyuan3d-2-1",
+      "remote": "https://github.com/visualbruno/ComfyUI-Hunyuan3d-2-1.git",
+      "head": "a0b26fbb94c9a9d32720526c52e64f87e05d2b53"
+    },
+    {
+      "name": "ComfyUI-RMBG",
+      "remote": "https://github.com/1038lab/ComfyUI-RMBG.git",
+      "head": "f871167b325835b627e233d5792c93f3cfb79b18"
+    },
+    {
+      "name": "ComfyUI-Trellis2",
+      "remote": "https://github.com/visualbruno/ComfyUI-Trellis2.git",
+      "head": "b0e84c0f29857a444e8bcb5b9be2ea218e96efd0"
+    },
+    {
+      "name": "ComfyUI-UniRig",
+      "remote": "https://github.com/PozzettiAndrea/ComfyUI-UniRig.git",
+      "head": "69ee59dc459d2da7cb0291930c1f944886c31d7c"
+    }
+  ]
+}

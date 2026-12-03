@@ -1,0 +1,94 @@
+{
+  "1": {
+    "class_type": "Trellis2LoadImageWithTransparency",
+    "inputs": {
+      "image": "__INPUT_IMAGE__"
+    }
+  },
+  "2": {
+    "class_type": "Trellis2PreProcessImage",
+    "inputs": {
+      "image": ["1", 2],
+      "padding": 16,
+      "remove_background": false,
+      "max_size": 1024
+    }
+  },
+  "3": {
+    "class_type": "Trellis2LoadModel",
+    "inputs": {
+      "modelname": "visualbruno/TRELLIS.2-4B-FP8",
+      "backend": "flash_attn",
+      "device": "cuda",
+      "low_vram": true,
+      "keep_models_loaded": false,
+      "conv_backend": "flex_gemm",
+      "sparse_backend": "flash_attn",
+      "use_reconviagen": false,
+      "pixal3d_multiview": false
+    }
+  },
+  "4": {
+    "class_type": "Trellis2MeshWithVoxelGenerator",
+    "inputs": {
+      "pipeline": ["3", 0],
+      "image": ["2", 0],
+      "seed": 40711,
+      "pipeline_type": "1024_cascade",
+      "sparse_structure_steps": 12,
+      "shape_steps": 12,
+      "texture_steps": 12,
+      "max_num_tokens": 49152,
+      "max_views": 4,
+      "sparse_structure_resolution": 32,
+      "generate_texture_slat": true,
+      "use_tiled_decoder": true,
+      "sampler": "euler",
+      "fill_holes": true,
+      "hole_iterations": 1,
+      "hole_fill_algorithm": "flood_fill",
+      "keep_only_shell": true
+    }
+  },
+  "5": {
+    "class_type": "Trellis2PostProcessAndUnWrapAndRasterizer",
+    "inputs": {
+      "mesh": ["4", 0],
+      "mesh_cluster_threshold_cone_half_angle_rad": 60.0,
+      "mesh_cluster_refine_iterations": 0,
+      "mesh_cluster_global_iterations": 1,
+      "mesh_cluster_smooth_strength": 1,
+      "texture_size": 1024,
+      "remesh": true,
+      "remesh_band": 1.0,
+      "remesh_project": 0.0,
+      "target_face_num": 120000,
+      "simplify_method": "Cumesh",
+      "fill_holes": true,
+      "texture_alpha_mode": "OPAQUE",
+      "dual_contouring_resolution": "512",
+      "double_side_material": false,
+      "remove_floaters": true,
+      "bake_on_vertices": false,
+      "use_custom_normals": false,
+      "bvh": ["4", 1],
+      "remove_inner_faces": true,
+      "inpainting": "telea",
+      "reorient_vertices": "90 degrees"
+    }
+  },
+  "6": {
+    "class_type": "Trellis2ExportMesh",
+    "inputs": {
+      "trimesh": ["5", 0],
+      "filename_prefix": "aaa_stage1/trellis2_mesh",
+      "file_format": "glb"
+    }
+  },
+  "7": {
+    "class_type": "Trellis2UnloadAllModels",
+    "inputs": {
+      "input_1": ["6", 0]
+    }
+  }
+}
