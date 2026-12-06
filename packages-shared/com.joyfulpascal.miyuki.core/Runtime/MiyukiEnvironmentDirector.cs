@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
-using JoyfulPascal.Miyuki.Core;
-
-namespace JoyfulPascal.Companion
+namespace JoyfulPascal.Miyuki.Core
 {
     public enum WorkPeriod
     {
@@ -104,7 +102,7 @@ namespace JoyfulPascal.Companion
         [SerializeField] private float crossFadeSeconds = DefaultCrossFadeSeconds;
 
         [Header("Scene References")]
-        [SerializeField] private MiyukiUrpSetup urpSetup;
+        [SerializeField] private MonoBehaviour urpSetup;
         [SerializeField] private MiyukiBackdropController backdropController;
         [SerializeField] private Light keyLight;
         [SerializeField] private Light fillLight;
@@ -129,6 +127,8 @@ namespace JoyfulPascal.Companion
         [SerializeField] private ParticleSystem cherryBlossomsEmitter;
         [SerializeField] private ParticleSystem shootingStarsEmitter;
         [SerializeField] private ParticleSystem fireworksEmitter;
+
+        private IMiyukiClock _clock;
         private Func<DateTime> _localTimeOverride;
         private bool _hasInitializedState;
         private bool _isBlending;
@@ -202,6 +202,16 @@ namespace JoyfulPascal.Companion
             if (!Application.isPlaying) return;
             StepTransition(Time.deltaTime);
         }
+
+        public void SetClock(IMiyukiClock clock)
+        {
+            _clock = clock;
+            if (workPeriod == WorkPeriod.Auto)
+            {
+                RefreshTargetState(immediate: false);
+            }
+        }
+
         public void SetClockOverrideForTests(Func<DateTime> localTimeProvider)
         {
             _localTimeOverride = localTimeProvider;
@@ -212,7 +222,7 @@ namespace JoyfulPascal.Companion
         }
 
         public void ConfigureReferences(
-            MiyukiUrpSetup urp,
+            MonoBehaviour urp,
             MiyukiBackdropController backdrop,
             Light key,
             Light fill,
@@ -586,7 +596,7 @@ namespace JoyfulPascal.Companion
         {
             DateTime now = _localTimeOverride != null
                 ? _localTimeOverride()
-                : DateTime.Now;
+                : (_clock != null ? _clock.LocalNow : DateTime.Now);
             return now.Hour + now.Minute / 60f + now.Second / 3600f;
         }
 
@@ -896,12 +906,23 @@ namespace JoyfulPascal.Companion
 
         private void ResolveReferences()
         {
-            if (urpSetup == null) urpSetup = FindAnyObjectByType<MiyukiUrpSetup>();
             if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
-            if (avatarRoot == null)
+            if (urpSetup == null || avatarRoot == null)
             {
-                var bridge = FindAnyObjectByType<MiyukiUnityBridge>();
-                if (bridge != null) avatarRoot = bridge.gameObject;
+                MonoBehaviour[] allBehaviours = FindObjectsByType<MonoBehaviour>();
+                for (int i = 0; i < allBehaviours.Length; i++)
+                {
+                    MonoBehaviour mb = allBehaviours[i];
+                    if (urpSetup == null && mb is IMiyukiUrpRig)
+                    {
+                        urpSetup = mb;
+                    }
+                    if (avatarRoot == null && mb is IMiyukiAvatarPoseHost host)
+                    {
+                        avatarRoot = host.AvatarRootGameObject;
+                    }
+                    if (urpSetup != null && avatarRoot != null) break;
+                }
             }
             if (keyLight == null || fillLight == null || rimLight == null)
             {

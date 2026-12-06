@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Storage
 {

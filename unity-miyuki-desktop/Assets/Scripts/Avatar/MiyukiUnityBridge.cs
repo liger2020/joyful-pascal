@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.Avatar
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(100)]
-    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiAvatarPoseHost
+    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiActivityBridgeHost, IMiyukiWardrobeBridgeHost
     {
         public static readonly HashSet<string> ValidEmotions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -40,7 +40,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public static readonly HashSet<string> ValidCameraPresets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "face", "upper", "full",
-            "Front Seated", "3/4 Side Work", "Desk Head-Rest ASMR Close-Up", "Standing"
+            "Front Seated", "FrontSeated", "3/4 Side Work", "ThreeQuarterWork",
+            "Desk Head-Rest ASMR Close-Up", "DeskHeadRestAsmr", "Standing"
         };
 
         public static readonly HashSet<string> ValidEnvironmentPresets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -416,6 +417,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 : 0.944f;
         public bool IsSpeaking => isSpeaking;
         public bool IsListening => isListening;
+        public float ListeningIntensity => _listeningIntensity;
         public bool IsThinking => isThinking;
         public bool IsOverlayMode => _isOverlayMode;
         public bool IsSeatedMode => isSeatedMode;
@@ -433,6 +435,7 @@ namespace JoyfulPascal.Desktop.Avatar
         public Transform UpperChestBone => _upperChestBone;
         public Camera MainCamera => mainCamera;
         public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;
+        public GameObject AvatarRootGameObject => AvatarRoot;
         public IReadOnlyList<GestureClipData> GestureClipTemplates =>
             (_templateGestureClips != null ? _templateGestureClips : gestureClips);
 
@@ -3367,9 +3370,9 @@ namespace JoyfulPascal.Desktop.Avatar
         public void SetListening(bool listening, float intensity01 = 0.5f)
         {
             isListening = listening;
-            _listeningIntensity = listening && !float.IsNaN(intensity01) && !float.IsInfinity(intensity01)
-                ? Mathf.Clamp01(intensity01)
-                : 0f;
+            _listeningIntensity = !listening
+                ? 0f
+                : (!float.IsNaN(intensity01) && !float.IsInfinity(intensity01) ? Mathf.Clamp01(intensity01) : 0.5f);
         }
 
         public void SetThinking(bool thinking)
@@ -4196,6 +4199,158 @@ namespace JoyfulPascal.Desktop.Avatar
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
         }
 
+        // ---------------------------------------------------------------------
+        // JSON Dispatcher & String Overloads (Bridge Contract v2 Parity)
+        // ---------------------------------------------------------------------
+        public void SetBodyProportionsJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return;
+            try
+            {
+                var envelope = JsonUtility.FromJson<BodyProportionsPayload>(json);
+                if (envelope != null)
+                {
+                    SetBodyProportions(envelope.bust, envelope.waist, envelope.hip, envelope.thigh);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiUnityBridge] SetBodyProportionsJson parsing failed: {ex.Message}");
+            }
+        }
+
+        public void SetLookAtTargetJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return;
+            try
+            {
+                var envelope = JsonUtility.FromJson<LookAtPayload>(json);
+                if (envelope != null)
+                {
+                    SetLookAtTarget(envelope.normX, envelope.normY, envelope.active);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiUnityBridge] SetLookAtTargetJson parsing failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Unified JSON Command Dispatcher supporting envelopes:
+        /// {"method": "setExpression", "args": {"emotion": "happy"}}
+        /// </summary>
+        public void DispatchCommand(string jsonEnvelope)
+        {
+            if (string.IsNullOrWhiteSpace(jsonEnvelope)) return;
+
+            try
+            {
+                var header = JsonUtility.FromJson<CommandHeader>(jsonEnvelope);
+                if (header == null || string.IsNullOrWhiteSpace(header.method)) return;
+
+                string method = header.method.Trim().ToLowerInvariant();
+
+                switch (method)
+                {
+                    case "setexpression":
+                        var exprArgs = JsonUtility.FromJson<ExpressionArgsEnvelope>(jsonEnvelope);
+                        SetExpression(exprArgs?.args?.emotion ?? exprArgs?.args?.value);
+                        break;
+
+                    case "setgesture":
+                        var gestureArgs = JsonUtility.FromJson<GestureArgsEnvelope>(jsonEnvelope);
+                        SetGesture(gestureArgs?.args?.gesture ?? "Idle", gestureArgs?.args?.durationSec ?? 0f);
+                        break;
+
+                    case "setviseme":
+                        var visemeArgs = JsonUtility.FromJson<VisemeArgsEnvelope>(jsonEnvelope);
+                        SetViseme(visemeArgs?.args?.vowel, visemeArgs?.args?.weight ?? 0.85f);
+                        break;
+
+                    case "setspeaking":
+                        var speakArgs = JsonUtility.FromJson<SpeakingArgsEnvelope>(jsonEnvelope);
+                        SetSpeaking(speakArgs?.args?.speaking ?? false);
+                        break;
+
+                    case "setbodyproportions":
+                        var propArgs = JsonUtility.FromJson<BodyPropsArgsEnvelope>(jsonEnvelope);
+                        if (propArgs?.args != null)
+                        {
+                            SetBodyProportions(propArgs.args.bust, propArgs.args.waist, propArgs.args.hip, propArgs.args.thigh);
+                        }
+                        break;
+
+                    case "setcamerapreset":
+                    case "setcameraview":
+                        var camArgs = JsonUtility.FromJson<CameraArgsEnvelope>(jsonEnvelope);
+                        SetCameraPreset(camArgs?.args?.preset);
+                        break;
+
+                    case "setenvironmentpreset":
+                        var envArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);
+                        SetEnvironmentPreset(envArgs?.args?.preset);
+                        break;
+
+                    case "setbackdroppreset":
+                        var bgArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);
+                        SetBackdropPreset(bgArgs?.args?.preset);
+                        break;
+
+                    case "setworkperiod":
+                        var workArgs = JsonUtility.FromJson<WorkPeriodArgsEnvelope>(jsonEnvelope);
+                        SetWorkPeriod(workArgs?.args?.period ?? workArgs?.args?.preset);
+                        break;
+
+                    case "setweatherpreset":
+                        var weatherArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);
+                        SetWeatherPreset(weatherArgs?.args?.preset);
+                        break;
+
+                    case "setactivity":
+                        var actArgs = JsonUtility.FromJson<ActivityArgsEnvelope>(jsonEnvelope);
+                        SetActivity(actArgs?.args?.activity, actArgs?.args?.syncCamera ?? false);
+                        break;
+
+                    case "setlookattarget":
+                        var lookArgs = JsonUtility.FromJson<LookAtArgsEnvelope>(jsonEnvelope);
+                        if (lookArgs?.args != null)
+                        {
+                            SetLookAtTarget(lookArgs.args.normX, lookArgs.args.normY, lookArgs.args.active);
+                        }
+                        break;
+
+                    case "setarpassthrough":
+                        var arArgs = JsonUtility.FromJson<ArArgsEnvelope>(jsonEnvelope);
+                        SetArPassthrough(arArgs?.args?.enabled ?? false);
+                        break;
+
+                    case "setliveliness":
+                        var liveArgs = JsonUtility.FromJson<LivelinessArgsEnvelope>(jsonEnvelope);
+                        SetLiveliness(liveArgs?.args?.preset);
+                        break;
+
+                    case "setlistening":
+                        var listenArgs = JsonUtility.FromJson<ListeningArgsEnvelope>(jsonEnvelope);
+                        SetListening(listenArgs?.args?.listening ?? false, listenArgs?.args?.intensity ?? 0.5f);
+                        break;
+
+                    case "setthinking":
+                        var thinkArgs = JsonUtility.FromJson<ThinkingArgsEnvelope>(jsonEnvelope);
+                        SetThinking(thinkArgs?.args?.thinking ?? false);
+                        break;
+
+                    default:
+                        Debug.LogWarning($"[MiyukiUnityBridge] Unknown dispatch command method: {header.method}");
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiUnityBridge] DispatchCommand failed: {ex.Message}");
+            }
+        }
+
         private bool IsVrmRuntimeReady()
         {
             return Application.isPlaying && vrmInstance != null && vrmInstance.Vrm != null &&
@@ -4701,6 +4856,128 @@ namespace JoyfulPascal.Desktop.Avatar
                 changed = true;
             }
             return changed;
+        }
+
+        // ---------------------------------------------------------------------
+        // Serialization DTOs
+        // ---------------------------------------------------------------------
+        [Serializable]
+        private class CommandHeader
+        {
+            public string method;
+        }
+
+        [Serializable]
+        public class BodyProportionsPayload
+        {
+            public float bust;
+            public float waist;
+            public float hip;
+            public float thigh;
+        }
+
+        [Serializable]
+        public class LookAtPayload
+        {
+            public float normX;
+            public float normY;
+            public bool active;
+        }
+
+        [Serializable]
+        private class ExpressionArgsEnvelope
+        {
+            public ExpressionArgs args;
+            [Serializable] public class ExpressionArgs { public string emotion; public string value; }
+        }
+
+        [Serializable]
+        private class GestureArgsEnvelope
+        {
+            public GestureArgs args;
+            [Serializable] public class GestureArgs { public string gesture; public float durationSec; }
+        }
+
+        [Serializable]
+        private class VisemeArgsEnvelope
+        {
+            public VisemeArgs args;
+            [Serializable] public class VisemeArgs { public string vowel; public float weight = 0.85f; }
+        }
+
+        [Serializable]
+        private class SpeakingArgsEnvelope
+        {
+            public SpeakingArgs args;
+            [Serializable] public class SpeakingArgs { public bool speaking; }
+        }
+
+        [Serializable]
+        private class BodyPropsArgsEnvelope
+        {
+            public BodyProportionsPayload args;
+        }
+
+        [Serializable]
+        private class CameraArgsEnvelope
+        {
+            public CameraArgs args;
+            [Serializable] public class CameraArgs { public string preset; }
+        }
+
+        [Serializable]
+        private class EnvironmentArgsEnvelope
+        {
+            public EnvironmentArgs args;
+            [Serializable] public class EnvironmentArgs { public string preset; }
+        }
+
+        [Serializable]
+        private class LookAtArgsEnvelope
+        {
+            public LookAtPayload args;
+        }
+
+        [Serializable]
+        private class ArArgsEnvelope
+        {
+            public ArArgs args;
+            [Serializable] public class ArArgs { public bool enabled; }
+        }
+
+        [Serializable]
+        private class LivelinessArgsEnvelope
+        {
+            public LivelinessArgs args;
+            [Serializable] public class LivelinessArgs { public string preset; }
+        }
+
+        [Serializable]
+        private class ListeningArgsEnvelope
+        {
+            public ListeningArgs args;
+            [Serializable] public class ListeningArgs { public bool listening; public float intensity = 0.5f; }
+        }
+
+        [Serializable]
+        private class ThinkingArgsEnvelope
+        {
+            public ThinkingArgs args;
+            [Serializable] public class ThinkingArgs { public bool thinking; }
+        }
+
+        [Serializable]
+        private class WorkPeriodArgsEnvelope
+        {
+            public WorkPeriodArgs args;
+            [Serializable] public class WorkPeriodArgs { public string period; public string preset; }
+        }
+
+        [Serializable]
+        private class ActivityArgsEnvelope
+        {
+            public ActivityArgs args;
+            [Serializable] public class ActivityArgs { public string activity; public bool syncCamera; }
         }
     }
 }

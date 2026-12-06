@@ -1,11 +1,7 @@
 using System;
-using JoyfulPascal.Desktop.Behavior;
-using JoyfulPascal.Desktop.Core;
-using JoyfulPascal.Desktop.Voice;
 using UnityEngine;
-using JoyfulPascal.Miyuki.Core;
 
-namespace JoyfulPascal.Desktop.Avatar
+namespace JoyfulPascal.Miyuki.Core
 {
     public enum MiyukiActivityState
     {
@@ -26,7 +22,7 @@ namespace JoyfulPascal.Desktop.Avatar
         public const float SipTeaReleaseNormalized = 0.84f;
 
         [Header("References")]
-        [SerializeField] private MiyukiUnityBridge bridge;
+        [SerializeField] private MonoBehaviour bridge;
         [SerializeField] private MiyukiCameraDirector cameraDirector;
         [SerializeField] private Transform teacupTransform;
         [SerializeField] private Transform saucerTransform;
@@ -43,7 +39,8 @@ namespace JoyfulPascal.Desktop.Avatar
         [SerializeField] private MiyukiActivityState currentActivity = MiyukiActivityState.SeatedIdle;
         [SerializeField] private MiyukiActivityState fallbackSeatedActivity = MiyukiActivityState.SeatedIdle;
 
-        private CompanionEventBus _eventBus;
+        private IMiyukiActivityBridgeHost _bridgeHost;
+        private MiyukiWardrobeController _wardrobeController;
         private bool _teacupRestCaptured;
         private Transform _teacupOriginalParent;
         private Vector3 _teacupRestLocalPos;
@@ -61,6 +58,10 @@ namespace JoyfulPascal.Desktop.Avatar
         private bool _isDanceModeActive;
         private float _activityElapsed;
         private float _nextKeystrokeFoleyTime;
+
+        private IMiyukiActivityBridgeHost BridgeHost => _bridgeHost ??= bridge as IMiyukiActivityBridgeHost;
+
+        public event Action<MiyukiFoleyKind, float> OnFoleyRequested;
 
         public MiyukiActivityState CurrentActivity => currentActivity;
         public bool BlocksSeatedMusicGroove =>
@@ -85,11 +86,6 @@ namespace JoyfulPascal.Desktop.Avatar
             CaptureTeacupRestTransform();
         }
 
-        private void OnDestroy()
-        {
-            UnbindEventBus();
-        }
-
         private void LateUpdate()
         {
             if (!Application.isPlaying || _isInManualPreview || _isDanceModeActive) return;
@@ -99,42 +95,21 @@ namespace JoyfulPascal.Desktop.Avatar
         public void SetDanceModeActive(bool active)
         {
             _isDanceModeActive = active;
+            var host = BridgeHost;
             if (active)
             {
                 ReleaseTeacupToSaucer();
                 ResetChairToRest();
-                if (bridge != null)
-                {
-                    bridge.SetAsmrEyeGaze(0f, 0f);
-                }
+                host?.SetAsmrEyeGaze(0f, 0f);
             }
             else
             {
                 UpdateHoloKeyboardVisibility(currentActivity);
-                if (bridge != null)
+                if (host != null)
                 {
-                    bridge.SetSeatedDrapeWeights(bridge.IsSeatedMode ? 1f : 0f,
+                    host.SetSeatedDrapeWeights(host.IsSeatedMode ? 1f : 0f,
                         currentActivity == MiyukiActivityState.AsmrHeadRest ? 0.65f : 0f);
                 }
-            }
-        }
-
-        public void BindEventBus(CompanionEventBus eventBus)
-        {
-            UnbindEventBus();
-            _eventBus = eventBus;
-            if (_eventBus != null)
-            {
-                _eventBus.Subscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
-            }
-        }
-
-        public void UnbindEventBus()
-        {
-            if (_eventBus != null)
-            {
-                _eventBus.Unsubscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
-                _eventBus = null;
             }
         }
 
@@ -154,12 +129,12 @@ namespace JoyfulPascal.Desktop.Avatar
             _activityElapsed = 0f;
             _nextKeystrokeFoleyTime = 0.24f;
 
-            if (Application.isPlaying && _eventBus != null && previousActivity != activity &&
+            if (Application.isPlaying && previousActivity != activity &&
                 (activity == MiyukiActivityState.AsmrHeadRest ||
                  activity == MiyukiActivityState.SeatedIdle ||
                  activity == MiyukiActivityState.ChatListening))
             {
-                _eventBus.Publish(new FoleyRequestedEvent(FoleyCategory.SleeveRustle, 0.72f));
+                OnFoleyRequested?.Invoke(MiyukiFoleyKind.SleeveRustle, 0.72f);
             }
 
             if (activity == MiyukiActivityState.SeatedIdle ||
@@ -181,8 +156,9 @@ namespace JoyfulPascal.Desktop.Avatar
             UpdateHoloKeyboardVisibility(activity);
 
             string clipName = ActivityToClipName(activity);
+            var host = BridgeHost;
 
-            if (bridge != null)
+            if (host != null)
             {
                 bool isSeatedTarget =
                     activity == MiyukiActivityState.SeatedIdle ||
@@ -190,45 +166,45 @@ namespace JoyfulPascal.Desktop.Avatar
                     activity == MiyukiActivityState.SippingTea ||
                     activity == MiyukiActivityState.ChatListening ||
                     activity == MiyukiActivityState.AsmrHeadRest;
-                if (bridge.IsSeatedMode && isSeatedTarget && Application.isPlaying)
+                if (host.IsSeatedMode && isSeatedTarget && Application.isPlaying)
                 {
-                    bridge.NotifySeatedActivityWristTransition();
+                    host.NotifySeatedActivityWristTransition();
                 }
 
-                bridge.ClearMicroExpressions();
-                bridge.SetViseme(null, 0f);
-                bridge.SetBlinkWeight(0f);
+                host.ClearMicroExpressions();
+                host.SetViseme(null, 0f);
+                host.SetBlinkWeight(0f);
                 // MiyukiActivityController owns one-shot progression/return to avoid racing bridge._gestureTimer
-                bridge.SetGesture(clipName, 0f);
-                bridge.WardrobeController?.NotifyActivityChanged(activity);
+                host.SetGesture(clipName, 0f);
+                _wardrobeController?.NotifyActivityChanged(activity);
                 if (activity == MiyukiActivityState.AsmrHeadRest)
                 {
                     ApplyAsmrWhisperProfile(0f, includeMicroBlink: false);
                 }
                 else if (activity == MiyukiActivityState.ChatListening)
                 {
-                    bridge.SetAsmrEyeGaze(0f, 0f);
-                    bridge.SetSeatedDrapeWeights(1f, 0.22f);
-                    bridge.SetMicroExpression("softCatSmile", 0.45f);
-                    bridge.SetMicroExpression("cheekBlush", 0.25f);
+                    host.SetAsmrEyeGaze(0f, 0f);
+                    host.SetSeatedDrapeWeights(1f, 0.22f);
+                    host.SetMicroExpression("softCatSmile", 0.45f);
+                    host.SetMicroExpression("cheekBlush", 0.25f);
                 }
                 else if (activity == MiyukiActivityState.WorkingFocus || activity == MiyukiActivityState.SeatedIdle)
                 {
-                    bridge.SetAsmrEyeGaze(0f, 0f);
-                    bridge.SetSeatedDrapeWeights(bridge.IsSeatedMode ? 1f : 0f, 0f);
-                    bridge.SetExpression("neutral");
-                    bridge.SetMicroExpression("softCatSmile", 0.45f);
-                    bridge.SetMicroExpression("cheekBlush", 0.28f);
+                    host.SetAsmrEyeGaze(0f, 0f);
+                    host.SetSeatedDrapeWeights(host.IsSeatedMode ? 1f : 0f, 0f);
+                    host.SetExpression("neutral");
+                    host.SetMicroExpression("softCatSmile", 0.45f);
+                    host.SetMicroExpression("cheekBlush", 0.28f);
                 }
-                else if (bridge.IsSeatedMode)
+                else if (host.IsSeatedMode)
                 {
-                    bridge.SetAsmrEyeGaze(0f, 0f);
-                    bridge.SetSeatedDrapeWeights(1f, 0f);
+                    host.SetAsmrEyeGaze(0f, 0f);
+                    host.SetSeatedDrapeWeights(1f, 0f);
                 }
                 else
                 {
-                    bridge.SetAsmrEyeGaze(0f, 0f);
-                    bridge.SetSeatedDrapeWeights(0f, 0f);
+                    host.SetAsmrEyeGaze(0f, 0f);
+                    host.SetSeatedDrapeWeights(0f, 0f);
                 }
             }
 
@@ -257,7 +233,8 @@ namespace JoyfulPascal.Desktop.Avatar
 
         public void StepActivityEffects(float dt)
         {
-            if (bridge == null) return;
+            var host = BridgeHost;
+            if (host == null) return;
             _activityElapsed += Mathf.Max(0f, dt);
 
             float duration = GetClipDurationSeconds(ActivityToClipName(currentActivity));
@@ -283,7 +260,7 @@ namespace JoyfulPascal.Desktop.Avatar
             else if (currentActivity == MiyukiActivityState.GreetingWave)
             {
                 float standEnv = SmoothEnvelope(p, 0.02f, 0.28f, 0.72f, 0.98f);
-                bridge.SetSeatedDrapeWeights(1f - standEnv, 0f);
+                host.SetSeatedDrapeWeights(1f - standEnv, 0f);
                 UpdateChairPushback(standEnv);
                 if (p >= 0.999f)
                 {
@@ -299,10 +276,9 @@ namespace JoyfulPascal.Desktop.Avatar
                 ReleaseTeacupToSaucer();
                 if (currentActivity == MiyukiActivityState.WorkingFocus &&
                     Application.isPlaying &&
-                    _eventBus != null &&
                     _activityElapsed >= _nextKeystrokeFoleyTime)
                 {
-                    _eventBus.Publish(new FoleyRequestedEvent(FoleyCategory.Keystroke, 0.55f));
+                    OnFoleyRequested?.Invoke(MiyukiFoleyKind.Keystroke, 0.55f);
                     _nextKeystrokeFoleyTime = _activityElapsed + 0.17f + ((_activityElapsed * 13.7f) % 0.08f);
                 }
             }
@@ -311,24 +287,25 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void ApplyAsmrWhisperProfile(float elapsedSec, bool includeMicroBlink)
         {
-            if (bridge == null) return;
+            var host = BridgeHost;
+            if (host == null) return;
 
-            if (string.Equals(bridge.CurrentEmotion, "relaxed", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(bridge.CurrentEmotion, "happy", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(host.CurrentEmotion, "relaxed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(host.CurrentEmotion, "happy", StringComparison.OrdinalIgnoreCase))
             {
-                bridge.SetExpression("neutral");
+                host.SetExpression("neutral");
             }
 
-            bridge.SetSeatedDrapeWeights(1f, 0.85f);
-            bridge.SetMicroExpression("sleepyHalfLid", 0.34f);
-            bridge.SetMicroExpression("cheekBlush", 0.48f);
-            bridge.SetMicroExpression("softCatSmile", 0.40f);
-            bridge.SetAsmrEyeGaze(0.38f, 1.6f);
+            host.SetSeatedDrapeWeights(1f, 0.85f);
+            host.SetMicroExpression("sleepyHalfLid", 0.34f);
+            host.SetMicroExpression("cheekBlush", 0.48f);
+            host.SetMicroExpression("softCatSmile", 0.40f);
+            host.SetAsmrEyeGaze(0.38f, 1.6f);
 
-            if (!bridge.IsSpeaking)
+            if (!host.IsSpeaking)
             {
                 float breathLip = 0.055f * (0.5f + 0.5f * Mathf.Sin(elapsedSec * (Mathf.PI * 2f / 3.0f)));
-                bridge.SetViseme("ou", breathLip);
+                host.SetViseme("ou", breathLip);
             }
 
             if (includeMicroBlink)
@@ -336,7 +313,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 // Gentle periodic ASMR micro-blinks (~every 3.4s)
                 float blinkCycle = Mathf.Repeat(elapsedSec, 3.4f);
                 float microBlink = blinkCycle < 0.20f ? Mathf.Sin((blinkCycle / 0.20f) * Mathf.PI) * 0.72f : 0f;
-                bridge.SetBlinkWeight(microBlink);
+                host.SetBlinkWeight(microBlink);
             }
         }
 
@@ -355,17 +332,18 @@ namespace JoyfulPascal.Desktop.Avatar
             string clipName = ActivityToClipName(activity);
             float duration = GetClipDurationSeconds(clipName);
             float p = duration > 1e-4f ? Mathf.Clamp01(_activityElapsed / duration) : 0f;
+            var host = BridgeHost;
 
-            if (bridge != null)
+            if (host != null)
             {
-                bridge.ClearMicroExpressions();
-                bridge.SetViseme(null, 0f);
-                bridge.SetBlinkWeight(0f);
+                host.ClearMicroExpressions();
+                host.SetViseme(null, 0f);
+                host.SetBlinkWeight(0f);
                 if (activity != MiyukiActivityState.AsmrHeadRest)
                 {
-                    bridge.SetAsmrEyeGaze(0f, 0f);
+                    host.SetAsmrEyeGaze(0f, 0f);
                 }
-                bridge.EvaluateClipPoseImmediate(clipName, _activityElapsed);
+                host.EvaluateClipPoseImmediate(clipName, _activityElapsed);
 
                 if (activity == MiyukiActivityState.BreakStretch)
                 {
@@ -378,7 +356,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 else if (activity == MiyukiActivityState.GreetingWave)
                 {
                     float standEnv = SmoothEnvelope(p, 0.02f, 0.28f, 0.72f, 0.98f);
-                    bridge.SetSeatedDrapeWeights(1f - standEnv, 0f);
+                    host.SetSeatedDrapeWeights(1f - standEnv, 0f);
                     UpdateChairPushback(standEnv);
                 }
                 else if (activity == MiyukiActivityState.AsmrHeadRest)
@@ -387,11 +365,11 @@ namespace JoyfulPascal.Desktop.Avatar
                 }
                 else if (activity == MiyukiActivityState.ChatListening)
                 {
-                    bridge.SetSeatedDrapeWeights(1f, 0.22f);
+                    host.SetSeatedDrapeWeights(1f, 0.22f);
                 }
                 else
                 {
-                    bridge.SetSeatedDrapeWeights(1f, 0f);
+                    host.SetSeatedDrapeWeights(1f, 0f);
                 }
             }
 
@@ -404,12 +382,12 @@ namespace JoyfulPascal.Desktop.Avatar
             if (activity == MiyukiActivityState.SippingTea)
             {
                 // Compute grab offset at exact contact moment so attachment has < 2mm drift
-                if (!_hasSipGripOffset && teacupTransform != null && rightHandBone != null && bridge != null)
+                if (!_hasSipGripOffset && teacupTransform != null && rightHandBone != null && host != null)
                 {
                     ReleaseTeacupToSaucer();
-                    bridge.EvaluateClipPoseImmediate("Seated_Sip_Tea", SipTeaGrabNormalized * duration);
+                    host.EvaluateClipPoseImmediate("Seated_Sip_Tea", SipTeaGrabNormalized * duration);
                     CaptureSipGripOffsetFromCurrentPose();
-                    bridge.EvaluateClipPoseImmediate("Seated_Sip_Tea", _activityElapsed);
+                    host.EvaluateClipPoseImmediate("Seated_Sip_Tea", _activityElapsed);
                 }
                 UpdateSipTeaPropAttachment(p);
             }
@@ -418,9 +396,9 @@ namespace JoyfulPascal.Desktop.Avatar
                 ReleaseTeacupToSaucer();
             }
 
-            if (bridge != null && !Application.isPlaying)
+            if (host != null && !Application.isPlaying)
             {
-                bridge.SettleSpringBonesForEditModePreview();
+                host.SettleSpringBonesForPreviewPublic();
             }
             UpdateForearmContactShadowDecals();
         }
@@ -451,9 +429,9 @@ namespace JoyfulPascal.Desktop.Avatar
 
                 bool wasHolding = _isHoldingTeacup;
                 _isHoldingTeacup = true;
-                if (!wasHolding && Application.isPlaying && !_isInManualPreview && _eventBus != null)
+                if (!wasHolding && Application.isPlaying && !_isInManualPreview)
                 {
-                    _eventBus.Publish(new FoleyRequestedEvent(FoleyCategory.TeacupClink, 0.78f));
+                    OnFoleyRequested?.Invoke(MiyukiFoleyKind.TeacupClink, 0.78f);
                 }
                 teacupTransform.position = rightHandBone.TransformPoint(_sipGripLocalPos);
                 teacupTransform.rotation = rightHandBone.rotation * _sipGripLocalRot;
@@ -477,9 +455,9 @@ namespace JoyfulPascal.Desktop.Avatar
         {
             bool wasHolding = _isHoldingTeacup;
             _isHoldingTeacup = false;
-            if (wasHolding && Application.isPlaying && !_isInManualPreview && _eventBus != null)
+            if (wasHolding && Application.isPlaying && !_isInManualPreview)
             {
-                _eventBus.Publish(new FoleyRequestedEvent(FoleyCategory.TeacupClink, 0.65f));
+                OnFoleyRequested?.Invoke(MiyukiFoleyKind.TeacupClink, 0.65f);
             }
             if (teacupTransform == null || !_teacupRestCaptured) return;
             if (_teacupOriginalParent != null && teacupTransform.parent != _teacupOriginalParent)
@@ -492,41 +470,26 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void UpdateSipTeaMicroExpressions(float progress01)
         {
-            if (bridge == null) return;
+            var host = BridgeHost;
+            if (host == null) return;
             float sipEnv = SmoothEnvelope(progress01, 0.26f, 0.40f, 0.64f, 0.78f);
-            bridge.SetMicroExpression("sleepyHalfLid", sipEnv * 0.65f);
-            bridge.SetMicroExpression("softCatSmile", 0.25f + sipEnv * 0.22f);
-            bridge.SetMicroExpression("cheekBlush", 0.22f + sipEnv * 0.16f);
-            bridge.SetBlinkWeight(sipEnv * 0.35f);
+            host.SetMicroExpression("sleepyHalfLid", sipEnv * 0.65f);
+            host.SetMicroExpression("softCatSmile", 0.25f + sipEnv * 0.22f);
+            host.SetMicroExpression("cheekBlush", 0.22f + sipEnv * 0.16f);
+            host.SetBlinkWeight(sipEnv * 0.35f);
         }
 
         private void UpdateBreakStretchMicroExpressions(float progress01)
         {
-            if (bridge == null) return;
+            var host = BridgeHost;
+            if (host == null) return;
             float yawn = SmoothEnvelope(progress01, 0.24f, 0.42f, 0.62f, 0.80f);
             float sleepy = SmoothEnvelope(progress01, 0.20f, 0.38f, 0.66f, 0.86f);
-            bridge.SetMicroExpression("yawnOpen", yawn * 0.94f);
-            bridge.SetViseme(null, 0f);
-            bridge.SetMicroExpression("sleepyHalfLid", sleepy * 0.68f);
-            bridge.SetMicroExpression("cheekBlush", sleepy * 0.42f);
-            bridge.SetBlinkWeight(yawn * 0.70f);
-        }
-
-        private void HandlePomodoroPhaseChanged(PomodoroPhaseChangedEvent evt)
-        {
-            switch (evt.Phase)
-            {
-                case PomodoroPhase.FocusWork:
-                    SetActivity(evt.IsPaused ? MiyukiActivityState.SeatedIdle : MiyukiActivityState.WorkingFocus);
-                    break;
-                case PomodoroPhase.ShortBreak:
-                case PomodoroPhase.LongBreak:
-                    SetActivity(MiyukiActivityState.BreakStretch);
-                    break;
-                default:
-                    SetActivity(MiyukiActivityState.SeatedIdle);
-                    break;
-            }
+            host.SetMicroExpression("yawnOpen", yawn * 0.94f);
+            host.SetViseme(null, 0f);
+            host.SetMicroExpression("sleepyHalfLid", sleepy * 0.68f);
+            host.SetMicroExpression("cheekBlush", sleepy * 0.42f);
+            host.SetBlinkWeight(yawn * 0.70f);
         }
 
         private void UpdateChairPushback(float standEnv01)
@@ -575,14 +538,39 @@ namespace JoyfulPascal.Desktop.Avatar
             _teacupRestCaptured = true;
         }
 
+        private MonoBehaviour FindBridgeHostComponent()
+        {
+            MonoBehaviour[] local = GetComponents<MonoBehaviour>();
+            for (int i = 0; i < local.Length; i++)
+            {
+                if (local[i] is IMiyukiActivityBridgeHost) return local[i];
+            }
+            MonoBehaviour[] all = FindObjectsByType<MonoBehaviour>();
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] is IMiyukiActivityBridgeHost) return all[i];
+            }
+            return null;
+        }
+
         private void ResolveReferences()
         {
-            if (bridge == null) bridge = GetComponent<MiyukiUnityBridge>() ?? FindAnyObjectByType<MiyukiUnityBridge>();
-            if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();
+            if (bridge == null) bridge = FindBridgeHostComponent();
+            _bridgeHost = bridge as IMiyukiActivityBridgeHost;
 
-            if ((rightHandBone == null || leftHandBone == null || rightLowerArmBone == null || leftLowerArmBone == null) && bridge != null)
+            if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();
+            if (_wardrobeController == null)
             {
-                var anim = bridge.AvatarRoot != null ? bridge.AvatarRoot.GetComponentInChildren<Animator>(true) : null;
+                _wardrobeController = GetComponent<MiyukiWardrobeController>()
+                    ?? GetComponentInParent<MiyukiWardrobeController>()
+                    ?? (bridge != null ? bridge.GetComponent<MiyukiWardrobeController>() : null)
+                    ?? FindAnyObjectByType<MiyukiWardrobeController>();
+            }
+
+            GameObject avatarGo = BridgeHost?.AvatarRootGameObject;
+            if ((rightHandBone == null || leftHandBone == null || rightLowerArmBone == null || leftLowerArmBone == null) && avatarGo != null)
+            {
+                var anim = avatarGo.GetComponentInChildren<Animator>(true);
                 if (anim != null && anim.isHuman)
                 {
                     if (rightHandBone == null) rightHandBone = anim.GetBoneTransform(HumanBodyBones.RightHand);
@@ -590,13 +578,10 @@ namespace JoyfulPascal.Desktop.Avatar
                     if (rightLowerArmBone == null) rightLowerArmBone = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
                     if (leftLowerArmBone == null) leftLowerArmBone = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
                 }
-                if (bridge.AvatarRoot != null)
-                {
-                    if (rightHandBone == null) rightHandBone = FindDescendant(bridge.AvatarRoot.transform, "J_Bip_R_Hand");
-                    if (leftHandBone == null) leftHandBone = FindDescendant(bridge.AvatarRoot.transform, "J_Bip_L_Hand");
-                    if (rightLowerArmBone == null) rightLowerArmBone = FindDescendant(bridge.AvatarRoot.transform, "J_Bip_R_LowerArm");
-                    if (leftLowerArmBone == null) leftLowerArmBone = FindDescendant(bridge.AvatarRoot.transform, "J_Bip_L_LowerArm");
-                }
+                if (rightHandBone == null) rightHandBone = FindDescendant(avatarGo.transform, "J_Bip_R_Hand");
+                if (leftHandBone == null) leftHandBone = FindDescendant(avatarGo.transform, "J_Bip_L_Hand");
+                if (rightLowerArmBone == null) rightLowerArmBone = FindDescendant(avatarGo.transform, "J_Bip_R_LowerArm");
+                if (leftLowerArmBone == null) leftLowerArmBone = FindDescendant(avatarGo.transform, "J_Bip_L_LowerArm");
             }
 
             if (teacupTransform == null || saucerTransform == null || deskChairTransform == null ||
@@ -658,16 +643,9 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private float GetClipDurationSeconds(string clipName)
         {
-            if (bridge?.GestureClipTemplates != null)
+            if (BridgeHost != null && BridgeHost.TryGetGestureDuration(clipName, out float dur))
             {
-                for (int i = 0; i < bridge.GestureClipTemplates.Count; i++)
-                {
-                    var c = bridge.GestureClipTemplates[i];
-                    if (c != null && string.Equals(c.name, clipName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return c.duration;
-                    }
-                }
+                return dur;
             }
             return clipName switch
             {

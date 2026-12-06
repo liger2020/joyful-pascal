@@ -1,11 +1,30 @@
+using System;
 using System.Collections.Generic;
 using UniVRM10;
 using UnityEngine;
 
 namespace JoyfulPascal.Miyuki.Core
 {
+    public interface IMiyukiClock
+    {
+        DateTime LocalNow { get; }
+    }
+
+    public interface IMiyukiUrpRig
+    {
+    }
+
+    public enum MiyukiFoleyKind
+    {
+        SleeveRustle = 0,
+        Keystroke = 1,
+        TeacupClink = 2,
+        WardrobeShimmer = 3
+    }
+
     public interface IMiyukiAvatarPoseHost
     {
+        GameObject AvatarRootGameObject { get; }
         bool IsSeatedMode { get; }
         bool IsDesktopOverlayMode { get; }
         float RestHipsHeightMeters { get; }
@@ -53,5 +72,27 @@ namespace JoyfulPascal.Miyuki.Core
     {
         void SetDanceModeActive(bool active);
         bool BlocksSeatedMusicGroove { get; }
+    }
+
+    public interface IMiyukiActivityBridgeHost : IMiyukiAvatarPoseHost
+    {
+        string CurrentEmotion { get; }
+        bool IsSpeaking { get; }
+        bool TryGetGestureDuration(string clipName, out float duration);
+        void NotifySeatedActivityWristTransition();
+        void ClearMicroExpressions();
+        void SetMicroExpression(string expressionName, float weight01);
+        void SetViseme(string vowel, float weight = 0.85f);
+        void SetBlinkWeight(float weight01);
+        void SetGesture(string gesture, float durationSec = 0f);
+        void SetExpression(string emotion);
+    }
+
+    public interface IMiyukiWardrobeBridgeHost
+    {
+        GameObject AvatarRootGameObject { get; }
+        MiyukiEnvironmentDirector EnvironmentDirector { get; }
+        void TriggerWardrobeShimmerPulse(float durationSec);
+        void RefreshDrapeAndBodyMorphs();
     }
 }

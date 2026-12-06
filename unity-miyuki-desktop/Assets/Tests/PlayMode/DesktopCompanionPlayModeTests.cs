@@ -26,6 +26,7 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Tests.PlayMode
 {

@@ -77,10 +77,10 @@ namespace JoyfulPascal.Companion.Editor
                 Debug.Log("[MiyukiStudioBaker] UpperBodyMask verified.");
             }
 
-            string ikScriptPath = Path.Combine(Application.dataPath, "Scripts", "MiyukiIkController.cs");
+            string ikScriptPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Runtime", "MiyukiIkController.cs"));
             if (File.Exists(ikScriptPath))
             {
-                Debug.Log("[MiyukiStudioBaker] MiyukiIkController.cs verified.");
+                Debug.Log("[MiyukiStudioBaker] MiyukiIkController.cs verified in shared core package.");
             }
 
             Debug.Log("[MiyukiStudioBaker] Studio batch validation completed successfully.");

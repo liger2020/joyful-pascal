@@ -1,21 +1,17 @@
 using System;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Core
 {
     /// <summary>
     /// Abstraction over wall-clock and monotonic runtime timing for deterministic testing.
     /// </summary>
-    public interface ISystemClock
+    public interface ISystemClock : IMiyukiClock
     {
         /// <summary>
         /// Current UTC timestamp in Unix milliseconds.
         /// </summary>
         long UtcNowMs { get; }
-
-        /// <summary>
-        /// Current local wall-clock date and time.
-        /// </summary>
-        DateTime LocalNow { get; }
 
         /// <summary>
         /// Monotonic seconds elapsed since application startup.

@@ -14,6 +14,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UniVRM10;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Tests.EditMode
 {

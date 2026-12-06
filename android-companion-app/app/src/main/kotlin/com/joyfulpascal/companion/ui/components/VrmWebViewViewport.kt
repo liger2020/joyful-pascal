@@ -39,6 +39,9 @@ object MiyukiBridgeScriptBuilder {
   val VALID_VISEMES = setOf("aa", "ih", "ou", "ee", "oh")
   val VALID_CAMERA_PRESETS = setOf("face", "upper", "full")
   val VALID_ENVIRONMENT_PRESETS = setOf("Studio Dark", "Daylight Sun", "Sunset Warmth", "Midnight Neon", "AR Desk Mode")
+  val VALID_WORK_PERIODS = setOf("Auto", "Morning", "Noon", "Sunset", "Night")
+  val VALID_WEATHER_PRESETS = setOf("Clear", "LightRain", "Snowflakes", "CherryBlossoms", "ShootingStars", "Fireworks")
+  val VALID_ACTIVITIES = setOf("SeatedIdle", "WorkingFocus", "SippingTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest")
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
 
   fun sanitizeFloat(value: Float, min: Float, max: Float, default: Float): Float {
@@ -158,6 +161,31 @@ object MiyukiBridgeScriptBuilder {
 
   fun buildSetThinking(thinking: Boolean): String {
     return "window.CompanionBridge && window.CompanionBridge.setThinking($thinking);"
+  }
+
+  private fun normalizeEnumToken(raw: String): String {
+    return raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()
+  }
+
+  fun buildSetWorkPeriod(period: String): String {
+    val norm = normalizeEnumToken(period)
+    val matched = VALID_WORK_PERIODS.firstOrNull { normalizeEnumToken(it) == norm } ?: "Auto"
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setWorkPeriod($quoted);"
+  }
+
+  fun buildSetWeatherPreset(preset: String): String {
+    val norm = normalizeEnumToken(preset)
+    val matched = VALID_WEATHER_PRESETS.firstOrNull { normalizeEnumToken(it) == norm } ?: "Clear"
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setWeatherPreset($quoted);"
+  }
+
+  fun buildSetActivity(activity: String): String {
+    val norm = normalizeEnumToken(activity)
+    val matched = VALID_ACTIVITIES.firstOrNull { normalizeEnumToken(it) == norm } ?: "SeatedIdle"
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setActivity($quoted);"
   }
 }
 
@@ -288,6 +316,18 @@ class VrmViewportController {
 
   fun setThinking(thinking: Boolean) {
     evalJs(MiyukiBridgeScriptBuilder.buildSetThinking(thinking))
+  }
+
+  fun setWorkPeriod(period: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetWorkPeriod(period))
+  }
+
+  fun setWeatherPreset(preset: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetWeatherPreset(preset))
+  }
+
+  fun setActivity(activity: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetActivity(activity))
   }
 
   fun setBodyMorph(name: String, value: Float) {

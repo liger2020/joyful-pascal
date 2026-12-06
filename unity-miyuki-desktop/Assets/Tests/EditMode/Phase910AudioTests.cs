@@ -10,6 +10,7 @@ using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Voice;
 using NUnit.Framework;
 using UnityEngine;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Tests.EditMode
 {

@@ -12,6 +12,7 @@ using JoyfulPascal.Desktop.Voice;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Tests.EditMode
 {

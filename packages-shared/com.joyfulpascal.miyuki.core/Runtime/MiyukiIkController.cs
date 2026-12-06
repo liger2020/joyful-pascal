@@ -1,15 +1,12 @@
-using System;
 using UnityEngine;
 
-namespace JoyfulPascal.Companion
+namespace JoyfulPascal.Miyuki.Core
 {
     /// <summary>
     /// Humanoid Look-At and Touch Inverse Kinematics (IK) Controller for Shiba Miyuki.
-    /// Operates via OnAnimatorIK to solve gaze, head, neck, and upper chest tracking
-    /// with strict anatomical angle clamping and smooth target damping.
-    /// Supports head/gaze/touch Look-At IK matching the window.CompanionBridge contract.
+    /// Operates via OnAnimatorIK (when Animator is present on the same GameObject) and
+    /// supplies damped gaze targets for MiyukiUnityBridge's LateUpdate skeletal overlay.
     /// </summary>
-    [RequireComponent(typeof(Animator))]
     public class MiyukiIkController : MonoBehaviour
     {
         [Header("IK Weights")]
@@ -33,32 +30,21 @@ namespace JoyfulPascal.Companion
         public float clampWeight = 0.65f;
 
         [Header("Anatomical Angle Limits (Degrees)")]
-        [Tooltip("Safe anatomical horizontal yaw limit: [-45 deg, +45 deg]")]
         public float minYawDeg = -45.0f;
         public float maxYawDeg = 45.0f;
-
-        [Tooltip("Safe anatomical vertical pitch limit: [-25 deg (down), +30 deg (up)]")]
         public float minPitchDeg = -25.0f;
         public float maxPitchDeg = 30.0f;
 
         [Header("Look-At Target Tracking")]
-        [Tooltip("External transform to track. If null, uses computed targetPosition.")]
         public Transform targetTransform;
-
-        [Tooltip("Computed world-space Look-At target position")]
         public Vector3 targetPosition;
-
-        [Tooltip("Whether Look-At tracking is currently active")]
         public bool ikActive = false;
 
         [Header("Damping & Smoothing")]
-        [Tooltip("Smooth time for target position damping")]
         public float smoothTime = 0.15f;
         public float eyeSmoothTime = 0.045f;
         public float headSmoothTime = 0.17f;
         public float chestSmoothTime = 0.30f;
-
-        [Tooltip("Smooth time for weight fade in/out")]
         public float weightFadeTime = 0.20f;
 
         [Header("Micro-Saccades & Attention")]
@@ -71,6 +57,7 @@ namespace JoyfulPascal.Companion
         public float wristClearanceArcDurationSeconds = 0.34f;
 
         private Animator _animator;
+        private Transform _characterTransform;
         private Transform _headTransform;
         private Transform _leftUpperArm;
         private Transform _leftLowerArm;
@@ -125,6 +112,7 @@ namespace JoyfulPascal.Companion
 
         private void Awake()
         {
+            _characterTransform = transform;
             _animator = GetComponent<Animator>();
         }
 
@@ -136,16 +124,33 @@ namespace JoyfulPascal.Companion
             }
             ResolveArmBones();
 
-            Vector3 defaultForward = transform.position + transform.forward * 2.0f + Vector3.up * 1.4f;
+            Transform root = _characterTransform != null ? _characterTransform : transform;
+            Vector3 defaultForward = root.position + root.forward * 2.0f + Vector3.up * 1.4f;
             targetPosition = defaultForward;
             _dampedTargetPosition = defaultForward;
             _currentWeight = 0f;
         }
 
-        public void RebindCharacter(Transform characterRoot, Animator animator, Transform headBone)
+        /// <summary>
+        /// Updates character root and head bone references when the active avatar is rebound.
+        /// </summary>
+        public void RebindCharacter(Transform characterRoot, Animator animator, Transform headBone = null)
         {
+            _characterTransform = characterRoot != null ? characterRoot : transform;
             _animator = animator ?? (characterRoot != null ? characterRoot.GetComponentInChildren<Animator>(true) : GetComponent<Animator>());
-            _headTransform = headBone ?? (_animator != null && _animator.isHuman ? _animator.GetBoneTransform(HumanBodyBones.Head) : null);
+            if (headBone != null)
+            {
+                _headTransform = headBone;
+            }
+            else if (_animator != null && _animator.isHuman)
+            {
+                _headTransform = _animator.GetBoneTransform(HumanBodyBones.Head);
+            }
+            else
+            {
+                _headTransform = null;
+            }
+
             ResolveArmBones();
         }
 
@@ -176,12 +181,7 @@ namespace JoyfulPascal.Companion
 
         /// <summary>
         /// Sets Look-At target from normalized viewport screen coordinates [-1, 1].
-        /// Clamps coordinates to safe range and calculates world-space gaze vector.
-        /// When active is false, smoothly returns to default eye-contact forward orientation.
         /// </summary>
-        /// <param name="normX">Normalized horizontal coordinate [-1, 1]</param>
-        /// <param name="normY">Normalized vertical coordinate [-1, 1]</param>
-        /// <param name="active">Whether tracking is active (e.g. pointer dragging)</param>
         public void SetLookAtTarget(float normX, float normY, bool active)
         {
             float clampedX = (!float.IsNaN(normX) && !float.IsInfinity(normX)) ? Mathf.Clamp(normX, -1.0f, 1.0f) : 0f;
@@ -189,9 +189,10 @@ namespace JoyfulPascal.Companion
 
             ikActive = active;
 
+            Transform root = _characterTransform != null ? _characterTransform : transform;
             Vector3 headPos = _headTransform != null
                 ? _headTransform.position
-                : transform.position + Vector3.up * 1.45f;
+                : root.position + Vector3.up * 1.45f;
 
             if (active)
             {
@@ -201,14 +202,13 @@ namespace JoyfulPascal.Companion
                 CheckGazeShiftMicroBlink(new Vector2(targetYaw, targetPitch));
 
                 Quaternion rot = Quaternion.Euler(-targetPitch, targetYaw, 0f);
-                Vector3 gazeDir = transform.rotation * rot * Vector3.forward;
-
+                Vector3 gazeDir = root.rotation * rot * Vector3.forward;
                 targetPosition = headPos + gazeDir * 2.0f;
             }
             else
             {
                 CheckGazeShiftMicroBlink(Vector2.zero);
-                targetPosition = headPos + transform.forward * 2.0f;
+                targetPosition = headPos + root.forward * 2.0f;
             }
         }
 
@@ -220,10 +220,11 @@ namespace JoyfulPascal.Companion
             targetPosition = worldPos;
             ikActive = active;
 
+            Transform root = _characterTransform != null ? _characterTransform : transform;
             Vector3 headPos = _headTransform != null
                 ? _headTransform.position
-                : transform.position + Vector3.up * 1.45f;
-            Vector3 localDir = Quaternion.Inverse(transform.rotation) * (worldPos - headPos);
+                : root.position + Vector3.up * 1.45f;
+            Vector3 localDir = Quaternion.Inverse(root.rotation) * (worldPos - headPos);
             if (active && localDir.sqrMagnitude > 1e-6f && localDir.z > 0.01f)
             {
                 Vector3 dirNorm = localDir.normalized;
@@ -262,6 +263,10 @@ namespace JoyfulPascal.Companion
             }
         }
 
+        /// <summary>
+        /// Advances autonomous eye micro-saccades (rapid ~50ms eye darts every 0.9-2.4s, or
+        /// upward-side cognitive gaze when thinking) and gaze-shift coupled micro-blinks.
+        /// </summary>
         public void StepSaccades(float dt)
         {
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
@@ -311,6 +316,9 @@ namespace JoyfulPascal.Companion
             _saccadeCurrentDeg = Vector2.Lerp(_saccadeCurrentDeg, _saccadeGoalDeg, saccadeAlpha);
         }
 
+        /// <summary>
+        /// Triggers a smooth quadratic Bezier upward wrist-clearance arc (+5cm default) across seated state transitions.
+        /// </summary>
         public void TriggerWristClearanceTransition(
             Vector3 fromLeftWristWorld,
             Vector3 fromRightWristWorld,
@@ -330,6 +338,10 @@ namespace JoyfulPascal.Companion
             _currentArcClearanceMeters = 0f;
         }
 
+        /// <summary>
+        /// Evaluates runtime analytic two-bone arm/wrist IK pinning and active Bezier transition arcs
+        /// after OrganicLayerEvaluator spine/chest breathing deltas.
+        /// </summary>
         public void StepArmIk(
             float dt,
             Vector3 leftWristGoalWorld,
@@ -418,6 +430,9 @@ namespace JoyfulPascal.Companion
             return (omt * omt) * p0 + (2f * omt * u) * p1 + (u * u) * p2;
         }
 
+        /// <summary>
+        /// Analytic world-space two-bone arm IK solver preserving natural forearm twist and hand orientation.
+        /// </summary>
         public static bool SolveTwoBoneArmIkWorld(
             Transform upperArm,
             Transform lowerArm,
@@ -540,22 +555,21 @@ namespace JoyfulPascal.Companion
                 return;
             }
 
+            Transform root = _characterTransform != null ? _characterTransform : transform;
             Vector3 desiredPos = targetTransform != null ? targetTransform.position : targetPosition;
-
-            // Anatomical clamping validation in local space
-            Vector3 headPos = _headTransform != null ? _headTransform.position : transform.position + Vector3.up * 1.45f;
-            Vector3 localDir = Quaternion.Inverse(transform.rotation) * (desiredPos - headPos).normalized;
+            Vector3 headPos = _headTransform != null ? _headTransform.position : root.position + Vector3.up * 1.45f;
+            Vector3 offset = desiredPos - headPos;
+            Vector3 localDir = offset.sqrMagnitude > 1e-6f
+                ? Quaternion.Inverse(root.rotation) * offset.normalized
+                : Vector3.forward;
 
             if (localDir.z > 0.01f)
             {
-                float yaw = Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg;
-                float pitch = Mathf.Asin(Mathf.Clamp(localDir.y, -1f, 1f)) * Mathf.Rad2Deg;
-
-                yaw = Mathf.Clamp(yaw, minYawDeg, maxYawDeg);
-                pitch = Mathf.Clamp(pitch, minPitchDeg, maxPitchDeg);
+                float yaw = Mathf.Clamp(Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg, minYawDeg, maxYawDeg);
+                float pitch = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(localDir.y, -1f, 1f)) * Mathf.Rad2Deg, minPitchDeg, maxPitchDeg);
 
                 Quaternion clampedRot = Quaternion.Euler(-pitch, yaw, 0f);
-                desiredPos = headPos + (transform.rotation * clampedRot * Vector3.forward) * (desiredPos - headPos).magnitude;
+                desiredPos = headPos + (root.rotation * clampedRot * Vector3.forward) * offset.magnitude;
             }
 
             _dampedTargetPosition = Vector3.SmoothDamp(_dampedTargetPosition, desiredPos, ref _currentVelocity, smoothTime);

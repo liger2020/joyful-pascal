@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEngine;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Companion.Tests.EditMode
 {

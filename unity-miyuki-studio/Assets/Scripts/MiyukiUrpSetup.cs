@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using JoyfulPascal.Miyuki.Core;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -15,7 +16,7 @@ namespace JoyfulPascal.Companion
     /// </summary>
     [ExecuteAlways]
     [DisallowMultipleComponent]
-    public class MiyukiUrpSetup : MonoBehaviour
+    public class MiyukiUrpSetup : MonoBehaviour, IMiyukiUrpRig
     {
         [Header("Volume Configuration")]
         [SerializeField] private Volume globalVolume;

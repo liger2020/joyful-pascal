@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace JoyfulPascal.Companion
+namespace JoyfulPascal.Miyuki.Core
 {
     /// <summary>
     /// Custom 44.1 kHz close-mic Binaural ASMR DSP filter attached to MiyukiVoiceEmitter
@@ -23,7 +23,7 @@ namespace JoyfulPascal.Companion
         public const float MaxBreathPan = 0.28f;
         public const float DefaultBreathRateHz = 0.22f;
 
-        private const int DelayBufferSize = 256;
+        private const int DelayBufferSize = 256; // Power of 2; holds ~5.8 ms at 44.1 kHz
         private const int DelayBufferMask = DelayBufferSize - 1;
 
         private readonly float[] _delayLineL = new float[DelayBufferSize];
@@ -119,6 +119,10 @@ namespace JoyfulPascal.Companion
             ProcessBuffer(data, channels, sr);
         }
 
+        /// <summary>
+        /// Computes the target ITD in milliseconds for a binaural pan value in [-0.28, +0.28].
+        /// Active off-center panning spans [0.15 ms, 0.45 ms] with a smooth click-free ramp around 0.
+        /// </summary>
         public static float ComputeTargetItdMs(float pan)
         {
             float absPan = Mathf.Abs(pan);
@@ -130,6 +134,9 @@ namespace JoyfulPascal.Companion
             return baseItd * zeroCross;
         }
 
+        /// <summary>
+        /// Zero-allocation DSP entry point usable both by Unity's audio thread and deterministic EditMode tests.
+        /// </summary>
         public void ProcessBuffer(float[] data, int channels, int sampleRate = TargetSampleRate)
         {
             if (!_filterEnabled || data == null || data.Length == 0 || channels <= 0)
@@ -173,14 +180,17 @@ namespace JoyfulPascal.Companion
                 float inL = data[baseIdx];
                 float inR = channels >= 2 ? data[baseIdx + 1] : inL;
 
+                // 1. Close-mic 120 Hz proximity bass-warmth shelf (first-order low-shelf)
                 _proxLpL += proxAlpha * (inL - _proxLpL);
                 _proxLpR += proxAlpha * (inR - _proxLpR);
                 float warmL = inL + ProximityWarmthGain * _proxLpL;
                 float warmR = inR + ProximityWarmthGain * _proxLpR;
 
+                // 2. Write to pre-allocated circular delay buffers
                 _delayLineL[_writeIndex] = warmL;
                 _delayLineR[_writeIndex] = warmR;
 
+                // 3. Fractional-sample ITD on contralateral ear (pan > 0 => right ear closer => delay left ear)
                 float targetDelayL = pan >= 0f ? itdSamples : 0f;
                 float targetDelayR = pan < 0f ? itdSamples : 0f;
                 _smoothedDelayL += delaySmoothAlpha * (targetDelayL - _smoothedDelayL);
@@ -190,6 +200,7 @@ namespace JoyfulPascal.Companion
                 float delayedR = ReadFractional(_delayLineR, _writeIndex, _smoothedDelayR);
                 _writeIndex = (_writeIndex + 1) & DelayBufferMask;
 
+                // 4. Contralateral head-shadow 1-pole low-pass (~2.8 kHz)
                 _shadowLpL = (1f - shadowCoeff) * delayedL + shadowCoeff * _shadowLpL;
                 _shadowLpR = (1f - shadowCoeff) * delayedR + shadowCoeff * _shadowLpR;
 
@@ -201,6 +212,7 @@ namespace JoyfulPascal.Companion
                 float outL = Mathf.Lerp(delayedL, _shadowLpL, shadowMixL);
                 float outR = Mathf.Lerp(delayedR, _shadowLpR, shadowMixR);
 
+                // 5. Breathing-coupled binaural panning (+/- 0.28)
                 float gainL = 1f - pan * 0.65f;
                 float gainR = 1f + pan * 0.65f;
                 outL = ClampSample(outL * gainL);

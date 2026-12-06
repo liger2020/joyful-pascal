@@ -25,6 +25,9 @@ class MiyukiBridgeContractAndSanitizationTest {
   private val unityBridgeFile = File("../../unity-miyuki-studio/Assets/Scripts/MiyukiUnityBridge.cs").let {
     if (it.exists()) it else File("../unity-miyuki-studio/Assets/Scripts/MiyukiUnityBridge.cs")
   }
+  private val unityDesktopBridgeFile = File("../../unity-miyuki-desktop/Assets/Scripts/Avatar/MiyukiUnityBridge.cs").let {
+    if (it.exists()) it else File("../unity-miyuki-desktop/Assets/Scripts/Avatar/MiyukiUnityBridge.cs")
+  }
   private val unityUrpFile = File("../../unity-miyuki-studio/Assets/Scripts/MiyukiUrpSetup.cs").let {
     if (it.exists()) it else File("../unity-miyuki-studio/Assets/Scripts/MiyukiUrpSetup.cs")
   }
@@ -151,8 +154,12 @@ class MiyukiBridgeContractAndSanitizationTest {
       MiyukiBridgeScriptBuilder.buildSetListening(false, -2.0f)
     )
     assertEquals(
+      "window.CompanionBridge && window.CompanionBridge.setListening(true, 0.5);",
+      MiyukiBridgeScriptBuilder.buildSetListening(true, Float.POSITIVE_INFINITY)
+    )
+    assertEquals(
       "window.CompanionBridge && window.CompanionBridge.setListening(true, 1.0);",
-      MiyukiBridgeScriptBuilder.buildSetListening(true, Float.POSITIVE_INFINITY.let { if (it.isFinite()) it else 2.0f })
+      MiyukiBridgeScriptBuilder.buildSetListening(true, 2.0f)
     )
 
     assertEquals(
@@ -162,6 +169,69 @@ class MiyukiBridgeContractAndSanitizationTest {
     assertEquals(
       "window.CompanionBridge && window.CompanionBridge.setThinking(false);",
       MiyukiBridgeScriptBuilder.buildSetThinking(false)
+    )
+  }
+
+  @Test
+  fun testSetWorkPeriodWeatherPresetAndActivity_nominalAliasesAndSanitizedCases() {
+    for (period in listOf("Auto", "Morning", "Noon", "Sunset", "Night")) {
+      assertEquals(
+        "window.CompanionBridge && window.CompanionBridge.setWorkPeriod(\"$period\");",
+        MiyukiBridgeScriptBuilder.buildSetWorkPeriod(period)
+      )
+    }
+    assertEquals(
+      "window.CompanionBridge && window.CompanionBridge.setWorkPeriod(\"Sunset\");",
+      MiyukiBridgeScriptBuilder.buildSetWorkPeriod("  sunset ")
+    )
+    assertEquals(
+      "window.CompanionBridge && window.CompanionBridge.setWorkPeriod(\"Auto\");",
+      MiyukiBridgeScriptBuilder.buildSetWorkPeriod("""Night"); alert(1); //""")
+    )
+
+    val weatherAliases = mapOf(
+      "Clear" to "Clear",
+      "LightRain" to "LightRain",
+      "Light Rain" to "LightRain",
+      "light-rain" to "LightRain",
+      "light_rain" to "LightRain",
+      "Snowflakes" to "Snowflakes",
+      "Cherry Blossoms" to "CherryBlossoms",
+      "Shooting Stars" to "ShootingStars",
+      "Fireworks" to "Fireworks"
+    )
+    for ((input, expected) in weatherAliases) {
+      assertEquals(
+        "window.CompanionBridge && window.CompanionBridge.setWeatherPreset(\"$expected\");",
+        MiyukiBridgeScriptBuilder.buildSetWeatherPreset(input)
+      )
+    }
+    assertEquals(
+      "window.CompanionBridge && window.CompanionBridge.setWeatherPreset(\"Clear\");",
+      MiyukiBridgeScriptBuilder.buildSetWeatherPreset("""Fireworks'); evil(); //""")
+    )
+
+    val activityAliases = mapOf(
+      "SeatedIdle" to "SeatedIdle",
+      "seated_idle" to "SeatedIdle",
+      "WorkingFocus" to "WorkingFocus",
+      "working-focus" to "WorkingFocus",
+      "SippingTea" to "SippingTea",
+      "BreakStretch" to "BreakStretch",
+      "GreetingWave" to "GreetingWave",
+      "ChatListening" to "ChatListening",
+      "AsmrHeadRest" to "AsmrHeadRest",
+      "asmr head rest" to "AsmrHeadRest"
+    )
+    for ((input, expected) in activityAliases) {
+      assertEquals(
+        "window.CompanionBridge && window.CompanionBridge.setActivity(\"$expected\");",
+        MiyukiBridgeScriptBuilder.buildSetActivity(input)
+      )
+    }
+    assertEquals(
+      "window.CompanionBridge && window.CompanionBridge.setActivity(\"SeatedIdle\");",
+      MiyukiBridgeScriptBuilder.buildSetActivity("""<script>alert(1)</script>""")
     )
   }
 
@@ -383,7 +453,7 @@ class MiyukiBridgeContractAndSanitizationTest {
       assertTrue("Must support environment preset: $preset", content.contains(preset))
     }
 
-    // 6. All 9 unified bridge methods on window.CompanionBridge
+    // 6. All unified Bridge v2 methods on window.CompanionBridge
     val requiredBridgeMethods = listOf(
       "setExpression(",
       "setGesture(",
@@ -397,7 +467,10 @@ class MiyukiBridgeContractAndSanitizationTest {
       "setArPassthrough(",
       "setLiveliness(",
       "setListening(",
-      "setThinking("
+      "setThinking(",
+      "setWorkPeriod(",
+      "setWeatherPreset(",
+      "setActivity("
     )
     for (method in requiredBridgeMethods) {
       assertTrue("window.CompanionBridge must implement $method", content.contains(method))
@@ -405,15 +478,15 @@ class MiyukiBridgeContractAndSanitizationTest {
   }
 
   // =========================================================================
-  // 5. UNITY STUDIO URP SETUP & C# BRIDGE CONTRACT VERIFICATION
+  // 5. UNITY STUDIO & DESKTOP URP SETUP & C# BRIDGE CONTRACT VERIFICATION
   // =========================================================================
 
   @Test
   fun testUnityBridge_sourceCodeContractAndWhitelists() {
-    assertTrue("MiyukiUnityBridge.cs must exist", unityBridgeFile.exists())
-    val code = unityBridgeFile.readText()
-
-    // 1. Check all 9 strongly-typed unified bridge methods exist
+    val bridgeFiles = listOf(
+      "Studio" to unityBridgeFile,
+      "Desktop" to unityDesktopBridgeFile
+    )
     val requiredMethods = listOf(
       "void SetExpression(",
       "void SetGesture(",
@@ -421,29 +494,41 @@ class MiyukiBridgeContractAndSanitizationTest {
       "void SetSpeaking(",
       "void SetBodyProportions(",
       "void SetCameraPreset(",
+      "void SetCameraView(",
       "void SetEnvironmentPreset(",
       "void SetLookAtTarget(",
-      "void SetArPassthrough("
+      "void SetArPassthrough(",
+      "void SetLiveliness(",
+      "void SetListening(",
+      "void SetThinking(",
+      "void SetWorkPeriod(",
+      "void SetWeatherPreset(",
+      "void SetActivity("
     )
-    for (method in requiredMethods) {
-      assertTrue("MiyukiUnityBridge.cs must define $method", code.contains(method))
+
+    for ((label, file) in bridgeFiles) {
+      assertTrue("$label MiyukiUnityBridge.cs must exist", file.exists())
+      val code = file.readText()
+
+      for (method in requiredMethods) {
+        assertTrue("$label MiyukiUnityBridge.cs must define $method", code.contains(method))
+      }
+
+      // UnitySendMessage string & JSON overloads
+      assertTrue("$label must define SetSpeaking(string)", code.contains("void SetSpeaking(string"))
+      assertTrue("$label must define SetArPassthrough(string)", code.contains("void SetArPassthrough(string"))
+      assertTrue("$label must define SetBodyProportionsJson(string", code.contains("void SetBodyProportionsJson(string"))
+      assertTrue("$label must define SetLookAtTargetJson(string", code.contains("void SetLookAtTargetJson(string"))
+      assertTrue("$label must define DispatchCommand(string jsonEnvelope)", code.contains("void DispatchCommand(string"))
+
+      // Whitelists
+      assertTrue("$label must include ValidEmotions", code.contains("ValidEmotions"))
+      assertTrue("$label must include ValidGestures", code.contains("ValidGestures"))
+      assertTrue("$label must include ValidVisemes", code.contains("ValidVisemes"))
+      assertTrue("$label must include ValidCameraPresets", code.contains("ValidCameraPresets"))
+      assertTrue("$label must include ValidEnvironmentPresets", code.contains("ValidEnvironmentPresets"))
+      assertTrue("$label must include ValidLivelinessPresets", code.contains("ValidLivelinessPresets"))
     }
-
-    // 2. Check UnitySendMessage string overloads
-    assertTrue("Must define SetSpeaking(string)", code.contains("void SetSpeaking(string"))
-    assertTrue("Must define SetArPassthrough(string)", code.contains("void SetArPassthrough(string"))
-    assertTrue("Must define SetBodyProportionsJson(string", code.contains("void SetBodyProportionsJson(string"))
-    assertTrue("Must define SetLookAtTargetJson(string", code.contains("void SetLookAtTargetJson(string"))
-
-    // 3. Check JSON command dispatcher
-    assertTrue("Must define DispatchCommand(string jsonEnvelope)", code.contains("void DispatchCommand(string"))
-
-    // 4. Check whitelists
-    assertTrue("Must include ValidEmotions", code.contains("ValidEmotions"))
-    assertTrue("Must include ValidGestures", code.contains("ValidGestures"))
-    assertTrue("Must include ValidVisemes", code.contains("ValidVisemes"))
-    assertTrue("Must include ValidCameraPresets", code.contains("ValidCameraPresets"))
-    assertTrue("Must include ValidEnvironmentPresets", code.contains("ValidEnvironmentPresets"))
   }
 
   @Test

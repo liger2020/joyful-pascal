@@ -41,15 +41,9 @@ BINARY_PARITY_PATHS = [
 ]
 
 DUPLICATED_CS_PAIRS: List[Tuple[str, str]] = [
-    ("Assets/Scripts/Avatar/MiyukiActivityController.cs", "Assets/Scripts/MiyukiActivityController.cs"),
     ("Assets/Editor/MiyukiBackdropControllerEditor.cs", "Assets/Editor/MiyukiBackdropControllerEditor.cs"),
-    ("Assets/Scripts/Voice/MiyukiBinauralAsmrFilter.cs", "Assets/Scripts/MiyukiBinauralAsmrFilter.cs"),
-    ("Assets/Scripts/Avatar/MiyukiEnvironmentDirector.cs", "Assets/Scripts/MiyukiEnvironmentDirector.cs"),
-    ("Assets/Scripts/Avatar/MiyukiIkController.cs", "Assets/Scripts/MiyukiIkController.cs"),
-    ("Assets/Scripts/Avatar/MiyukiMotionDynamics.cs", "Assets/Scripts/MiyukiMotionDynamics.cs"),
     ("Assets/Editor/MiyukiSpecMaskImportPostprocessor.cs", "Assets/Editor/MiyukiSpecMaskImportPostprocessor.cs"),
     ("Assets/Scripts/Avatar/MiyukiUrpSetup.cs", "Assets/Scripts/MiyukiUrpSetup.cs"),
-    ("Assets/Scripts/Avatar/MiyukiWardrobeController.cs", "Assets/Scripts/MiyukiWardrobeController.cs"),
     ("Assets/Editor/Phase34RenderCapture.cs", "Assets/Editor/Phase34RenderCapture.cs"),
     ("Assets/Scripts/Avatar/MiyukiUnityBridge.cs", "Assets/Scripts/MiyukiUnityBridge.cs"),
 ]

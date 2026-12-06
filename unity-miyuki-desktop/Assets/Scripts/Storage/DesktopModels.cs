@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Storage
 {
@@ -24,60 +25,6 @@ namespace JoyfulPascal.Desktop.Storage
                 hipWidth = hipWidth,
                 thighFull = thighFull
             };
-        }
-    }
-
-    /// <summary>
-    /// Normalized scaling multipliers for the 3 Interaction Liveliness presets (Calm / Natural / Expressive).
-    /// </summary>
-    public readonly struct InteractionLivelinessProfile
-    {
-        public readonly string Id;
-        public readonly float IdleAmplitude;
-        public readonly float SpeechBeatScale;
-        public readonly float SaccadeScale;
-        public readonly float SpringOmegaScale;
-        public readonly float CursorReturnSeconds;
-
-        private InteractionLivelinessProfile(
-            string id,
-            float idleAmplitude,
-            float speechBeatScale,
-            float saccadeScale,
-            float springOmegaScale,
-            float cursorReturnSeconds)
-        {
-            Id = id;
-            IdleAmplitude = idleAmplitude;
-            SpeechBeatScale = speechBeatScale;
-            SaccadeScale = saccadeScale;
-            SpringOmegaScale = springOmegaScale;
-            CursorReturnSeconds = cursorReturnSeconds;
-        }
-
-        public static string Normalize(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return "natural";
-            switch (raw.Trim().ToLowerInvariant())
-            {
-                case "calm": return "calm";
-                case "expressive": return "expressive";
-                default: return "natural";
-            }
-        }
-
-        public static InteractionLivelinessProfile ForPreset(string raw)
-        {
-            switch (Normalize(raw))
-            {
-                case "calm":
-                    return new InteractionLivelinessProfile("calm", 0.65f, 0.60f, 0.65f, 0.85f, 4.2f);
-                case "expressive":
-                    return new InteractionLivelinessProfile("expressive", 1.35f, 1.35f, 1.30f, 1.15f, 2.5f);
-                case "natural":
-                default:
-                    return new InteractionLivelinessProfile("natural", 1.0f, 1.0f, 1.0f, 1.0f, 3.2f);
-            }
         }
     }
 

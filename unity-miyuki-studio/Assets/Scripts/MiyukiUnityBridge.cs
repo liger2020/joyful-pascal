@@ -27,7 +27,7 @@ namespace JoyfulPascal.Companion
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(100)]
-    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiAvatarPoseHost
+    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiActivityBridgeHost, IMiyukiWardrobeBridgeHost
     {
         // ---------------------------------------------------------------------
         // Whitelists & Allowed Enums
@@ -178,6 +178,10 @@ namespace JoyfulPascal.Companion
         public string CurrentGesture => currentGesture;
         public string CurrentEmotion => currentEmotion;
         public bool IsSpeaking => isSpeaking;
+        public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(_livelinessPreset);
+        public bool IsListening => _isListening;
+        public float ListeningIntensity => _listeningIntensity;
+        public bool IsThinking => _isThinking;
         public string CurrentWorkPeriod => environmentDirector != null ? environmentDirector.CurrentWorkPeriodName : currentWorkPeriod;
         public string CurrentWeatherPreset => environmentDirector != null ? environmentDirector.CurrentWeatherPresetName : currentWeatherPreset;
         public MiyukiEnvironmentDirector EnvironmentDirector => environmentDirector;
@@ -186,6 +190,7 @@ namespace JoyfulPascal.Companion
         public MiyukiWardrobeController WardrobeController => wardrobeController;
         public MiyukiDanceController DanceController => danceController;
         public GameObject AvatarRoot => gameObject;
+        public GameObject AvatarRootGameObject => AvatarRoot;
         public bool IsArPassthrough => isArPassthrough;
         public bool IsSeatedMode => isSeatedMode;
         public bool IsDesktopOverlayMode => false;
@@ -3660,9 +3665,9 @@ namespace JoyfulPascal.Companion
         public void SetListening(bool listening, float intensity01 = 0.5f)
         {
             _isListening = listening;
-            _listeningIntensity = (!float.IsNaN(intensity01) && !float.IsInfinity(intensity01))
-                ? Mathf.Clamp01(intensity01)
-                : 0.5f;
+            _listeningIntensity = !listening
+                ? 0f
+                : (!float.IsNaN(intensity01) && !float.IsInfinity(intensity01) ? Mathf.Clamp01(intensity01) : 0.5f);
         }
 
         public void SetThinking(bool thinking)

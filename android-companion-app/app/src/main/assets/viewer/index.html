@@ -1050,6 +1050,9 @@
     // 5. ENVIRONMENT PRESET & NATIVE/WEB UNIFIED BRIDGE CONTRACT
     // =========================================================================
     let currentEnvironmentPreset = 'Studio Dark';
+    let currentWorkPeriod = 'Auto';
+    let currentWeatherPreset = 'Clear';
+    let currentActivity = 'SeatedIdle';
     let isArPassthrough = false;
     let studioRoomRoot = null;
 
@@ -1061,7 +1064,92 @@
       'AR Desk Mode'
     ];
 
+    const VALID_WORK_PERIODS = ['Auto', 'Morning', 'Noon', 'Sunset', 'Night'];
+    const VALID_WEATHER_PRESETS = ['Clear', 'LightRain', 'Snowflakes', 'CherryBlossoms', 'ShootingStars', 'Fireworks'];
+    const VALID_ACTIVITIES = ['SeatedIdle', 'WorkingFocus', 'SippingTea', 'BreakStretch', 'GreetingWave', 'ChatListening', 'AsmrHeadRest'];
+
+    function matchBridgeEnum(raw, validList, fallback) {
+      const norm = String(raw || '').trim().replace(/[\s_-]+/g, '').toLowerCase();
+      if (!norm) return fallback;
+      for (const item of validList) {
+        if (item.replace(/[\s_-]+/g, '').toLowerCase() === norm) {
+          return item;
+        }
+      }
+      return fallback;
+    }
+
+    function cloneLightingState(src) {
+      return {
+        hemiColor: src.hemiColor.clone(),
+        hemiGround: src.hemiGround.clone(),
+        hemiIntensity: src.hemiIntensity,
+        keyColor: src.keyColor.clone(),
+        keyIntensity: src.keyIntensity,
+        keyPos: src.keyPos.clone(),
+        fillColor: src.fillColor.clone(),
+        fillIntensity: src.fillIntensity,
+        fillPos: src.fillPos.clone(),
+        rimColor: src.rimColor.clone(),
+        rimIntensity: src.rimIntensity,
+        rimPos: src.rimPos.clone()
+      };
+    }
+
+    function computeEffectiveLightingState(baseState) {
+      const effective = cloneLightingState(baseState);
+      if (isArPassthrough || currentEnvironmentPreset === 'AR Desk Mode') {
+        return effective;
+      }
+
+      if (currentWorkPeriod !== 'Auto') {
+        const moodTweaks = {
+          Morning: { keyTint: 0xfff3df, rimTint: 0xfde68a, keyScale: 1.05, rimScale: 0.92 },
+          Noon: { keyTint: 0xffffff, rimTint: 0x93c5fd, keyScale: 1.08, rimScale: 0.90 },
+          Sunset: { keyTint: 0xfdba74, rimTint: 0xf59e0b, keyScale: 0.96, rimScale: 1.15 },
+          Night: { keyTint: 0xbfdbfe, rimTint: 0x67e8f9, keyScale: 0.85, rimScale: 1.20 }
+        };
+        const tweak = moodTweaks[currentWorkPeriod];
+        if (tweak) {
+          effective.keyColor.lerp(new THREE.Color(tweak.keyTint), 0.35);
+          effective.rimColor.lerp(new THREE.Color(tweak.rimTint), 0.40);
+          effective.keyIntensity = THREE.MathUtils.clamp(effective.keyIntensity * tweak.keyScale, 0.5, 2.2);
+          effective.rimIntensity = THREE.MathUtils.clamp(effective.rimIntensity * tweak.rimScale, 0.3, 2.0);
+        }
+      }
+
+      if (currentWeatherPreset === 'LightRain') {
+        effective.rimColor.lerp(new THREE.Color(0x60a5fa), 0.25);
+      } else if (currentWeatherPreset === 'CherryBlossoms') {
+        effective.rimColor.lerp(new THREE.Color(0xf9a8d4), 0.25);
+      } else if (currentWeatherPreset === 'Snowflakes') {
+        effective.rimColor.lerp(new THREE.Color(0xe0f2fe), 0.25);
+      } else if (currentWeatherPreset === 'Fireworks' || currentWeatherPreset === 'ShootingStars') {
+        effective.rimColor.lerp(new THREE.Color(0xfde047), 0.20);
+      }
+
+      return effective;
+    }
+
+    function recomputeLightingGoal() {
+      if (!baseEnvironmentLighting || isArPassthrough || currentEnvironmentPreset === 'AR Desk Mode') return;
+      lightStartState = captureCurrentLightingState();
+      lightGoalState = computeEffectiveLightingState(baseEnvironmentLighting);
+      lightTransitionElapsed = 0;
+    }
+
+    function applyWorkPeriodMood(period) {
+      currentWorkPeriod = matchBridgeEnum(period, VALID_WORK_PERIODS, 'Auto');
+      recomputeLightingGoal();
+    }
+
+    function applyWeatherMood(preset) {
+      currentWeatherPreset = matchBridgeEnum(preset, VALID_WEATHER_PRESETS, 'Clear');
+      recomputeLightingGoal();
+    }
+
     let hasAppliedInitialLighting = false;
+    let baseEnvironmentLighting = null;
     let lightStartState = null;
     let lightGoalState = null;
     let lightTransitionElapsed = 0;
@@ -1256,13 +1344,16 @@
         if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
       }
 
+      baseEnvironmentLighting = goalLighting;
+      const effectiveLighting = computeEffectiveLightingState(baseEnvironmentLighting);
+
       if (!hasAppliedInitialLighting) {
         hasAppliedInitialLighting = true;
-        applyLightingInstant(goalLighting);
+        applyLightingInstant(effectiveLighting);
         lightGoalState = null;
       } else {
         lightStartState = captureCurrentLightingState();
-        lightGoalState = goalLighting;
+        lightGoalState = effectiveLighting;
         lightTransitionElapsed = 0;
       }
     }
@@ -1424,6 +1515,27 @@
 
       setThinking(thinking) {
         isThinking = Boolean(thinking);
+      },
+
+      setWorkPeriod(period) {
+        applyWorkPeriodMood(period);
+      },
+
+      setWeatherPreset(preset) {
+        applyWeatherMood(preset);
+      },
+
+      setActivity(activity) {
+        currentActivity = matchBridgeEnum(activity, VALID_ACTIVITIES, 'SeatedIdle');
+        if (currentActivity === 'GreetingWave') {
+          this.setGesture('Wave', 3.0);
+        } else if (currentActivity === 'WorkingFocus') {
+          this.setGesture('Nod', 2.0);
+        } else if (currentActivity === 'ChatListening') {
+          this.setGesture('Nod', 1.5);
+        } else {
+          this.setGesture('Idle', 0);
+        }
       }
     };
     notifyAndroid('onBridgeReady', '');

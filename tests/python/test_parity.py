@@ -80,10 +80,10 @@ def test_real_repo_passes_parity() -> None:
 
 def test_namespace_and_whitespace_only_diffs_pass(tmp_path: Path) -> None:
     allowlist = _make_synthetic_repo(tmp_path)
-    studio_ik = tmp_path / "unity-miyuki-studio" / "Assets" / "Scripts" / "MiyukiIkController.cs"
-    studio_ik.write_text(
+    studio_urp = tmp_path / "unity-miyuki-studio" / "Assets" / "Scripts" / "MiyukiUrpSetup.cs"
+    studio_urp.write_text(
         "using   UnityEngine;\n\nnamespace   JoyfulPascal.Companion\n{\n"
-        "    public   class   MiyukiIkController   {   public   int   X   =   1;   }\n}\n",
+        "    public   class   MiyukiUrpSetup   {   public   int   X   =   1;   }\n}\n",
         encoding="utf-8",
     )
     assert parity.check_parity(tmp_path, allowlist) == []
@@ -91,13 +91,13 @@ def test_namespace_and_whitespace_only_diffs_pass(tmp_path: Path) -> None:
 
 def test_unallowlisted_cs_drift_fails_nonzero(tmp_path: Path) -> None:
     allowlist = _make_synthetic_repo(tmp_path)
-    studio_ik = tmp_path / "unity-miyuki-studio" / "Assets" / "Scripts" / "MiyukiIkController.cs"
-    studio_ik.write_text(
-        "using UnityEngine;\nnamespace JoyfulPascal.Companion\n{\n    public class MiyukiIkController { public int X = 999; }\n}\n",
+    studio_urp = tmp_path / "unity-miyuki-studio" / "Assets" / "Scripts" / "MiyukiUrpSetup.cs"
+    studio_urp.write_text(
+        "using UnityEngine;\nnamespace JoyfulPascal.Companion\n{\n    public class MiyukiUrpSetup { public int X = 999; }\n}\n",
         encoding="utf-8",
     )
     errors = parity.check_parity(tmp_path, allowlist)
-    assert any("MiyukiIkController.cs" in e for e in errors)
+    assert any("MiyukiUrpSetup.cs" in e for e in errors)
     assert parity.main(["--repo-root", str(tmp_path), "--allowlist", str(allowlist)]) == 1
 
 

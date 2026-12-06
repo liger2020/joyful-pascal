@@ -10888,7 +10888,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 19a7f62878afb6d4ca56fac0f0915695, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: JoyfulPascal.Desktop::JoyfulPascal.Desktop.Avatar.MiyukiEnvironmentDirector
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiEnvironmentDirector
   workPeriod: 4
   weatherPreset: 0
   crossFadeSeconds: 1.2
@@ -11198,7 +11198,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: cb1c5896b3163c94685eb08cb643bd28, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: JoyfulPascal.Desktop::JoyfulPascal.Desktop.Avatar.MiyukiWardrobeController
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiWardrobeController
   bridge: {fileID: 550125591}
   avatarRoot: {fileID: 948533015}
   currentOutfit: 0
@@ -11216,7 +11216,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: be591f8ecfdb8f143a274ad420f54340, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: JoyfulPascal.Desktop::JoyfulPascal.Desktop.Avatar.MiyukiActivityController
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiActivityController
   bridge: {fileID: 550125591}
   cameraDirector: {fileID: 550125590}
   teacupTransform: {fileID: 1465247459}
@@ -523659,7 +523659,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: df4236799b1137649b442996b699d3df, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: JoyfulPascal.Desktop::JoyfulPascal.Desktop.Avatar.MiyukiIkController
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiIkController
   lookAtWeight: 1
   bodyWeight: 0.1
   headWeight: 0.45

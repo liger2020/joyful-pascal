@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Behavior
 {

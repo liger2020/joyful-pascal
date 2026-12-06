@@ -10,6 +10,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Tests.PlayMode
 {

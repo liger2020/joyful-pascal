@@ -112,6 +112,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewportController.setOutline(savedSettings.outlineEnabled)
         viewportController.setTheme(savedSettings.backgroundTheme)
         viewportController.setEnvironmentPreset(savedSettings.environmentPreset)
+        viewportController.setWorkPeriod(savedSettings.workPeriod)
+        viewportController.setWeatherPreset(savedSettings.weatherPreset)
         viewportController.setLiveliness(savedSettings.interactionLiveliness)
         modelTarget?.let { (url, name) ->
           viewportController.loadModelUrl(url, name)
@@ -163,6 +165,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     viewportController.setOutline(currentSettings.outlineEnabled)
     viewportController.setTheme(currentSettings.backgroundTheme)
     viewportController.setEnvironmentPreset(currentSettings.environmentPreset)
+    viewportController.setWorkPeriod(currentSettings.workPeriod)
+    viewportController.setWeatherPreset(currentSettings.weatherPreset)
     viewportController.setLiveliness(currentSettings.interactionLiveliness)
     viewportController.setCameraView(state.activeCameraPreset)
     viewportController.setExpression(state.activeEmotion)
@@ -577,6 +581,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
     if (newSettings.environmentPreset != prev.environmentPreset) {
       viewportController.setEnvironmentPreset(newSettings.environmentPreset)
+    }
+    if (newSettings.workPeriod != prev.workPeriod) {
+      viewportController.setWorkPeriod(newSettings.workPeriod)
+    }
+    if (newSettings.weatherPreset != prev.weatherPreset) {
+      viewportController.setWeatherPreset(newSettings.weatherPreset)
     }
     if (newSettings.interactionLiveliness != prev.interactionLiveliness) {
       viewportController.setLiveliness(newSettings.interactionLiveliness)
