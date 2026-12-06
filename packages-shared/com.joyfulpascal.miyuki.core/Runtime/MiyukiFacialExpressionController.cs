@@ -1,0 +1,1168 @@
+using System;
+using System.Collections.Generic;
+using UniVRM10;
+using UnityEngine;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    /// <summary>
+    /// Owns VRM 1.0 facial expression blending, micro-expressions, blink suppression and
+    /// saccade/double-blink state machine, viseme coarticulation &amp; coupled jaw/cheek motion,
+    /// body proportions, ASMR eye gaze, seated drape weights, and dance facial/LookAt arbitration.
+    /// </summary>
+    public sealed class MiyukiFacialExpressionController
+    {
+        public static readonly HashSet<string> ValidEmotions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "neutral", "happy", "angry", "sad", "relaxed", "surprised"
+        };
+
+        public static readonly HashSet<string> ValidVisemes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "aa", "ih", "ou", "ee", "oh"
+        };
+
+        public static readonly HashSet<string> ValidMicroExpressions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "cheekBlush", "softCatSmile", "sleepyHalfLid", "curiousPout", "yawnOpen"
+        };
+
+        private static readonly Dictionary<string, (ExpressionPreset preset, string[] shapeNames)> EmotionBlendShapeMap =
+            new Dictionary<string, (ExpressionPreset, string[])>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "neutral", (ExpressionPreset.neutral, Array.Empty<string>()) },
+                { "happy", (ExpressionPreset.happy, new[] { "Face.M_F00_000_00_Fcl_ALL_Joy", "happy" }) },
+                { "angry", (ExpressionPreset.angry, new[] { "Face.M_F00_000_00_Fcl_ALL_Angry", "angry" }) },
+                { "sad", (ExpressionPreset.sad, new[] { "Face.M_F00_000_00_Fcl_ALL_Sorrow", "sad" }) },
+                { "relaxed", (ExpressionPreset.relaxed, new[] { "Face.M_F00_000_00_Fcl_ALL_Fun", "relaxed" }) },
+                { "surprised", (ExpressionPreset.surprised, new[] { "Face.M_F00_000_00_Fcl_ALL_Surprised", "surprised" }) }
+            };
+
+        private static readonly Dictionary<string, (ExpressionPreset preset, string[] shapeNames)> VisemeBlendShapeMap =
+            new Dictionary<string, (ExpressionPreset, string[])>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "aa", (ExpressionPreset.aa, new[] { "Face.M_F00_000_00_Fcl_MTH_A", "aa" }) },
+                { "ih", (ExpressionPreset.ih, new[] { "Face.M_F00_000_00_Fcl_MTH_I", "ih" }) },
+                { "ou", (ExpressionPreset.ou, new[] { "Face.M_F00_000_00_Fcl_MTH_U", "ou" }) },
+                { "ee", (ExpressionPreset.ee, new[] { "Face.M_F00_000_00_Fcl_MTH_E", "ee" }) },
+                { "oh", (ExpressionPreset.oh, new[] { "Face.M_F00_000_00_Fcl_MTH_O", "oh" }) }
+            };
+
+        private static readonly ExpressionKey PresetBlinkKey = ExpressionKey.CreateFromPreset(ExpressionPreset.blink);
+        private static readonly ExpressionKey PresetBlinkLeftKey = ExpressionKey.CreateFromPreset(ExpressionPreset.blinkLeft);
+        private static readonly ExpressionKey PresetBlinkRightKey = ExpressionKey.CreateFromPreset(ExpressionPreset.blinkRight);
+        private static readonly ExpressionKey PresetLookUpKey = ExpressionKey.CreateFromPreset(ExpressionPreset.lookUp);
+        private static readonly ExpressionKey PresetLookDownKey = ExpressionKey.CreateFromPreset(ExpressionPreset.lookDown);
+        private static readonly ExpressionKey PresetLookLeftKey = ExpressionKey.CreateFromPreset(ExpressionPreset.lookLeft);
+        private static readonly ExpressionKey PresetLookRightKey = ExpressionKey.CreateFromPreset(ExpressionPreset.lookRight);
+
+        private static readonly string[] BlinkFallbackShapeNames = { "Face.M_F00_000_00_Fcl_EYE_Close", "blink" };
+        private static readonly string[] BlinkLeftFallbackShapeNames = { "Face.M_F00_000_00_Fcl_EYE_Close_L" };
+        private static readonly string[] BlinkRightFallbackShapeNames = { "Face.M_F00_000_00_Fcl_EYE_Close_R" };
+        private static readonly string[] LookUpFallbackShapeNames = { "lookUp" };
+        private static readonly string[] LookDownFallbackShapeNames = { "lookDown" };
+        private static readonly string[] LookLeftFallbackShapeNames = { "lookLeft" };
+        private static readonly string[] LookRightFallbackShapeNames = { "lookRight" };
+
+        private static readonly Dictionary<ExpressionPreset, ExpressionKey> PresetExpressionKeyCache =
+            new Dictionary<ExpressionPreset, ExpressionKey>
+            {
+                { ExpressionPreset.happy, ExpressionKey.CreateFromPreset(ExpressionPreset.happy) },
+                { ExpressionPreset.angry, ExpressionKey.CreateFromPreset(ExpressionPreset.angry) },
+                { ExpressionPreset.sad, ExpressionKey.CreateFromPreset(ExpressionPreset.sad) },
+                { ExpressionPreset.relaxed, ExpressionKey.CreateFromPreset(ExpressionPreset.relaxed) },
+                { ExpressionPreset.surprised, ExpressionKey.CreateFromPreset(ExpressionPreset.surprised) },
+                { ExpressionPreset.neutral, ExpressionKey.CreateFromPreset(ExpressionPreset.neutral) },
+                { ExpressionPreset.aa, ExpressionKey.CreateFromPreset(ExpressionPreset.aa) },
+                { ExpressionPreset.ih, ExpressionKey.CreateFromPreset(ExpressionPreset.ih) },
+                { ExpressionPreset.ou, ExpressionKey.CreateFromPreset(ExpressionPreset.ou) },
+                { ExpressionPreset.ee, ExpressionKey.CreateFromPreset(ExpressionPreset.ee) },
+                { ExpressionPreset.oh, ExpressionKey.CreateFromPreset(ExpressionPreset.oh) },
+                { ExpressionPreset.blink, PresetBlinkKey },
+                { ExpressionPreset.blinkLeft, PresetBlinkLeftKey },
+                { ExpressionPreset.blinkRight, PresetBlinkRightKey },
+                { ExpressionPreset.lookUp, PresetLookUpKey },
+                { ExpressionPreset.lookDown, PresetLookDownKey },
+                { ExpressionPreset.lookLeft, PresetLookLeftKey },
+                { ExpressionPreset.lookRight, PresetLookRightKey },
+            };
+
+        private static readonly HashSet<string> KnownDanceFacialKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "happy", "angry", "sad", "relaxed", "surprised", "neutral",
+            "blink", "blinkLeft", "blinkRight",
+            "aa", "ih", "ou", "ee", "oh",
+            "lookUp", "lookDown", "lookLeft", "lookRight",
+            "cheekBlush", "softCatSmile", "sleepyHalfLid", "curiousPout", "yawnOpen",
+            "Sit_Chair_Drape", "Lean_Desk_Drape"
+        };
+
+        private struct CachedMorphBinding
+        {
+            public SkinnedMeshRenderer smr;
+            public int index;
+            public float weight;
+        }
+
+        private readonly VisemeCoarticulationDamper _visemeDamper = new VisemeCoarticulationDamper(ValidVisemes);
+        private readonly Dictionary<string, float> _visemeWeightsOut = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _currentEmotionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _microExpressionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly Dictionary<SkinnedMeshRenderer, Dictionary<string, int>> _meshBlendShapeIndexCache =
+            new Dictionary<SkinnedMeshRenderer, Dictionary<string, int>>(12);
+        private readonly HashSet<ExpressionKey> _vrmRuntimeExpressionKeys = new HashSet<ExpressionKey>();
+        private Vrm10Instance _cachedVrmKeysOwner;
+        private bool _vrmCacheBuilt;
+        private readonly Dictionary<string, ExpressionKey> _customExpressionKeyCache =
+            new Dictionary<string, ExpressionKey>(16, StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, CachedMorphBinding[]> _customMorphBindingCache =
+            new Dictionary<string, CachedMorphBinding[]>(16, StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _activeExtraDanceCustomExprs = new List<string>(8);
+
+        private bool _useCoarticulatedVisemes;
+        private float _expressionBlendSeconds = 0.16f;
+        private float _currentBlinkWeight;
+        private float _coupledJawOpenWeight;
+        private float _coupledCheekSmileWeight;
+        private float _sitChairDrapeWeight;
+        private float _leanDeskDrapeWeight;
+        private float _asmrLookUpWeight;
+        private float _asmrConvergenceDeg;
+
+        private float _currentBust;
+        private float _currentWaist;
+        private float _currentHip;
+        private float _currentThigh;
+
+        private bool _hasSavedLookAtTargetType;
+        private VRM10ObjectLookAt.LookAtTargetTypes _savedLookAtTargetType;
+
+        // Autonomous double-blink state machine (used when driven directly or by autonomous hosts)
+        private readonly System.Random _blinkRng = new System.Random(4242);
+        private float _doubleBlinkCountdown = 3.2f;
+        private bool _isDoubleBlinking;
+        private bool _isSecondBlinkPending;
+        private bool _inSecondBlink;
+        private float _doubleBlinkGapRemaining;
+        private float _doubleBlinkElapsed;
+
+        public float CurrentBlinkWeight => _currentBlinkWeight;
+        public float CurrentCoupledJawOpenWeight => _coupledJawOpenWeight;
+        public float CurrentCoupledCheekSmileWeight => _coupledCheekSmileWeight;
+        public float SitChairDrapeWeight => _sitChairDrapeWeight;
+        public float LeanDeskDrapeWeight => _leanDeskDrapeWeight;
+        public float AsmrLookUpWeight => _asmrLookUpWeight;
+        public float AsmrConvergenceDeg => _asmrConvergenceDeg;
+        public float CurrentBust => _currentBust;
+        public float CurrentWaist => _currentWaist;
+        public float CurrentHip => _currentHip;
+        public float CurrentThigh => _currentThigh;
+        public float HappyWeight => _currentEmotionWeights.TryGetValue("happy", out float v) ? v : 0f;
+        public bool IsVrmCacheBuilt => _vrmCacheBuilt;
+
+        public void InitializeEmotionWeights(string currentEmotion)
+        {
+            foreach (string em in ValidEmotions)
+            {
+                _currentEmotionWeights[em] = string.Equals(em, currentEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;
+            }
+        }
+
+        public void InvalidateCaches()
+        {
+            _cachedVrmKeysOwner = null;
+            _vrmCacheBuilt = false;
+            _vrmRuntimeExpressionKeys.Clear();
+            _customMorphBindingCache.Clear();
+            _meshBlendShapeIndexCache.Clear();
+        }
+
+        public static bool IsVrmRuntimeReady(Vrm10Instance vrmInstance)
+        {
+            return Application.isPlaying && vrmInstance != null && vrmInstance.Vrm != null &&
+                   vrmInstance.enabled && vrmInstance.Runtime != null && vrmInstance.Runtime.Expression != null;
+        }
+
+        public static string NormalizeEmotionName(string emotion)
+        {
+            string clean = string.IsNullOrWhiteSpace(emotion) ? "neutral" : emotion.Trim().ToLowerInvariant();
+            return ValidEmotions.Contains(clean) ? clean : "neutral";
+        }
+
+        public static string NormalizeVisemeName(string vowel)
+        {
+            if (string.IsNullOrWhiteSpace(vowel)) return null;
+            string trimmed = vowel.Trim().ToLowerInvariant();
+            return ValidVisemes.Contains(trimmed) ? trimmed : null;
+        }
+
+        public static bool IsBlinkSuppressedEmotion(string emotion)
+        {
+            return string.Equals(emotion, "happy", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(emotion, "relaxed", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void EnsureVrmExpressionCache(Vrm10Instance vrmInstance)
+        {
+            if (vrmInstance == null || vrmInstance.Vrm == null || vrmInstance.Vrm.Expression == null)
+            {
+                if (_cachedVrmKeysOwner != null || _vrmRuntimeExpressionKeys.Count > 0 || _customMorphBindingCache.Count > 0)
+                {
+                    _vrmRuntimeExpressionKeys.Clear();
+                    _customMorphBindingCache.Clear();
+                    _cachedVrmKeysOwner = null;
+                }
+                _vrmCacheBuilt = true;
+                return;
+            }
+            if (_vrmCacheBuilt && _cachedVrmKeysOwner == vrmInstance)
+            {
+                return;
+            }
+
+            _cachedVrmKeysOwner = vrmInstance;
+            _vrmCacheBuilt = true;
+            _vrmRuntimeExpressionKeys.Clear();
+            _customMorphBindingCache.Clear();
+
+            var exprObj = vrmInstance.Vrm.Expression;
+            foreach (var pair in exprObj.Clips)
+            {
+                if (pair.Clip == null) continue;
+                ExpressionKey key = pair.Preset == ExpressionPreset.custom
+                    ? GetOrCreateCustomExpressionKey(pair.Clip.name)
+                    : GetPresetExpressionKey(pair.Preset);
+                _vrmRuntimeExpressionKeys.Add(key);
+            }
+
+            if (exprObj.CustomClips != null)
+            {
+                Transform rootTf = vrmInstance.transform;
+                for (int c = 0; c < exprObj.CustomClips.Count; c++)
+                {
+                    VRM10Expression clip = exprObj.CustomClips[c];
+                    if (clip == null || string.IsNullOrEmpty(clip.name)) continue;
+                    ExpressionKey customKey = GetOrCreateCustomExpressionKey(clip.name);
+                    _vrmRuntimeExpressionKeys.Add(customKey);
+
+                    if (clip.MorphTargetBindings == null || clip.MorphTargetBindings.Length == 0) continue;
+                    var resolved = new List<CachedMorphBinding>(clip.MorphTargetBindings.Length);
+                    for (int b = 0; b < clip.MorphTargetBindings.Length; b++)
+                    {
+                        MorphTargetBinding binding = clip.MorphTargetBindings[b];
+                        Transform targetTf = string.IsNullOrEmpty(binding.RelativePath)
+                            ? rootTf
+                            : rootTf.Find(binding.RelativePath);
+                        SkinnedMeshRenderer smr = targetTf != null ? targetTf.GetComponent<SkinnedMeshRenderer>() : null;
+                        if (smr != null && smr.sharedMesh != null &&
+                            binding.Index >= 0 && binding.Index < smr.sharedMesh.blendShapeCount)
+                        {
+                            resolved.Add(new CachedMorphBinding
+                            {
+                                smr = smr,
+                                index = binding.Index,
+                                weight = binding.Weight
+                            });
+                        }
+                    }
+                    if (resolved.Count > 0)
+                    {
+                        _customMorphBindingCache[clip.name] = resolved.ToArray();
+                    }
+                }
+            }
+        }
+
+        public string SetExpression(
+            string emotion,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            string clean = NormalizeEmotionName(emotion);
+            ApplyAllEmotionWeightsImmediate(clean, vrmInstance, characterMesh, characterMeshes);
+            return clean;
+        }
+
+        public string BeginTransitionExpression(string emotion, float blendSeconds = 0.16f)
+        {
+            string clean = NormalizeEmotionName(emotion);
+            _expressionBlendSeconds = Mathf.Clamp(blendSeconds, 0.04f, 0.8f);
+            return clean;
+        }
+
+        public void ApplyAllEmotionWeightsImmediate(
+            string cleanEmotion,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            foreach (var kvp in EmotionBlendShapeMap)
+            {
+                float weight01 = string.Equals(kvp.Key, cleanEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;
+                _currentEmotionWeights[kvp.Key] = weight01;
+                ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, weight01, vrmInstance, characterMesh, characterMeshes);
+            }
+
+            if (IsBlinkSuppressedEmotion(cleanEmotion))
+            {
+                _currentBlinkWeight = 0f;
+                ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        public void StepExpressionBlending(
+            float dt,
+            string currentEmotion,
+            bool isSpeaking,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (dt <= 1e-6f) return;
+
+            float alpha = 1f - Mathf.Exp(-dt / Mathf.Max(0.04f, _expressionBlendSeconds));
+            bool addSpeechWarmth = isSpeaking && string.Equals(currentEmotion, "neutral", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var kvp in EmotionBlendShapeMap)
+            {
+                float goal = string.Equals(kvp.Key, currentEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;
+                if (addSpeechWarmth && string.Equals(kvp.Key, "relaxed", StringComparison.OrdinalIgnoreCase))
+                {
+                    goal = 0.14f;
+                }
+
+                float cur = _currentEmotionWeights.TryGetValue(kvp.Key, out float existing) ? existing : 0f;
+                bool itemChanged = false;
+                if (Mathf.Abs(cur - goal) > 0.001f)
+                {
+                    cur = Mathf.Lerp(cur, goal, alpha);
+                    if (Mathf.Abs(cur - goal) < 0.002f) cur = goal;
+                    _currentEmotionWeights[kvp.Key] = cur;
+                    itemChanged = true;
+                }
+
+                if (itemChanged || addSpeechWarmth)
+                {
+                    ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, cur, vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+
+            if (IsBlinkSuppressedEmotion(currentEmotion) && _currentBlinkWeight > 0f)
+            {
+                _currentBlinkWeight = 0f;
+                ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        public void SetBlinkWeight(
+            float weight01,
+            string currentEmotion,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            float clamped = (!float.IsNaN(weight01) && !float.IsInfinity(weight01)) ? Mathf.Clamp01(weight01) : 0f;
+            _currentBlinkWeight = clamped;
+
+            if (IsBlinkSuppressedEmotion(currentEmotion))
+            {
+                ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+                return;
+            }
+
+            ApplyBlinkWeights(clamped, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void StepSaccadeMicroBlinkOverlay(
+            MiyukiIkController ikController,
+            string currentEmotion,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (ikController == null || IsBlinkSuppressedEmotion(currentEmotion)) return;
+            float saccadeBlink = ikController.CurrentSaccadeMicroBlinkWeight;
+            if (saccadeBlink > _currentBlinkWeight && saccadeBlink > 0.002f)
+            {
+                ApplyBlinkWeights(Mathf.Clamp01(saccadeBlink), vrmInstance, characterMesh, characterMeshes);
+            }
+            else if (_currentBlinkWeight > 0.002f)
+            {
+                ApplyBlinkWeights(_currentBlinkWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        public float StepDoubleBlinkStateMachine(
+            float dt,
+            string currentEmotion,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (IsBlinkSuppressedEmotion(currentEmotion))
+            {
+                _isDoubleBlinking = false;
+                _isSecondBlinkPending = false;
+                _inSecondBlink = false;
+                _doubleBlinkElapsed = 0f;
+                _doubleBlinkGapRemaining = 0f;
+                _currentBlinkWeight = 0f;
+                ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+                return 0f;
+            }
+
+            const float blinkDuration = 0.14f;
+            const float doubleBlinkGap = 0.085f;
+            const double doubleBlinkProbability = 0.18;
+
+            float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            if (_isSecondBlinkPending)
+            {
+                _doubleBlinkGapRemaining -= safeDt;
+                if (_doubleBlinkGapRemaining > 0f)
+                {
+                    _currentBlinkWeight = 0f;
+                    ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+                    return 0f;
+                }
+                _isSecondBlinkPending = false;
+                _isDoubleBlinking = true;
+                _inSecondBlink = true;
+                _doubleBlinkElapsed = 0f;
+                _currentBlinkWeight = 0.05f;
+                ApplyBlinkWeights(0.05f, vrmInstance, characterMesh, characterMeshes);
+                return 0.05f;
+            }
+
+            if (_isDoubleBlinking)
+            {
+                _doubleBlinkElapsed += safeDt;
+                if (_doubleBlinkElapsed >= blinkDuration)
+                {
+                    _isDoubleBlinking = false;
+                    _doubleBlinkElapsed = 0f;
+                    _currentBlinkWeight = 0f;
+                    ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+                    if (!_inSecondBlink && _blinkRng.NextDouble() < doubleBlinkProbability)
+                    {
+                        _isSecondBlinkPending = true;
+                        _doubleBlinkGapRemaining = doubleBlinkGap;
+                    }
+                    else
+                    {
+                        _inSecondBlink = false;
+                        _doubleBlinkGapRemaining = 0f;
+                        _doubleBlinkCountdown = 2.4f + (float)_blinkRng.NextDouble() * (5.8f - 2.4f);
+                    }
+                    return 0f;
+                }
+
+                float t = Mathf.Clamp01(_doubleBlinkElapsed / blinkDuration);
+                float w = Mathf.Sin(t * Mathf.PI);
+                _currentBlinkWeight = w;
+                ApplyBlinkWeights(w, vrmInstance, characterMesh, characterMeshes);
+                return w;
+            }
+
+            _doubleBlinkCountdown -= safeDt;
+            if (_doubleBlinkCountdown <= 0f)
+            {
+                _isDoubleBlinking = true;
+                _isSecondBlinkPending = false;
+                _inSecondBlink = false;
+                _doubleBlinkGapRemaining = 0f;
+                _doubleBlinkElapsed = 0f;
+                _currentBlinkWeight = 0.05f;
+                ApplyBlinkWeights(0.05f, vrmInstance, characterMesh, characterMeshes);
+                return 0.05f;
+            }
+
+            return _currentBlinkWeight;
+        }
+
+        private void ApplyBlinkWeights(
+            float weight01,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, weight01, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void SetViseme(
+            string vowel,
+            float weight,
+            string currentEmotion,
+            bool isSpeaking,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            _useCoarticulatedVisemes = false;
+            string cleanVowel = NormalizeVisemeName(vowel);
+            float safeWeight = (!float.IsNaN(weight) && !float.IsInfinity(weight))
+                ? Mathf.Clamp01(weight)
+                : 0.85f;
+
+            _visemeDamper.SetImmediate(cleanVowel, cleanVowel != null ? safeWeight : 0f);
+            ApplyVisemeMapImmediate(cleanVowel, safeWeight, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void SetCoarticulatedVisemeTarget(string vowel, float weight = 0.85f)
+        {
+            string cleanVowel = NormalizeVisemeName(vowel);
+            float safeWeight = (!float.IsNaN(weight) && !float.IsInfinity(weight))
+                ? Mathf.Clamp01(weight)
+                : 0.85f;
+            _visemeDamper.SetTarget(cleanVowel, cleanVowel != null ? safeWeight : 0f);
+            _useCoarticulatedVisemes = true;
+        }
+
+        public void OnSpeakingChanged(
+            bool isSpeaking,
+            string currentEmotion,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (!isSpeaking)
+            {
+                _visemeDamper.SetTarget(null, 0f);
+                if (!_useCoarticulatedVisemes)
+                {
+                    SetViseme(null, 0f, currentEmotion, false, vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+        }
+
+        private void ApplyVisemeMapImmediate(
+            string cleanVowel,
+            float safeWeight,
+            string currentEmotion,
+            bool isSpeaking,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            float aaW = 0f, ihW = 0f, ouW = 0f, eeW = 0f, ohW = 0f;
+            foreach (var kvp in VisemeBlendShapeMap)
+            {
+                float w01 = (cleanVowel != null && string.Equals(kvp.Key, cleanVowel, StringComparison.OrdinalIgnoreCase))
+                    ? safeWeight
+                    : 0f;
+
+                if (string.Equals(kvp.Key, "aa", StringComparison.OrdinalIgnoreCase)) aaW = w01;
+                else if (string.Equals(kvp.Key, "ih", StringComparison.OrdinalIgnoreCase)) ihW = w01;
+                else if (string.Equals(kvp.Key, "ou", StringComparison.OrdinalIgnoreCase)) ouW = w01;
+                else if (string.Equals(kvp.Key, "ee", StringComparison.OrdinalIgnoreCase)) eeW = w01;
+                else if (string.Equals(kvp.Key, "oh", StringComparison.OrdinalIgnoreCase)) ohW = w01;
+
+                ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01, vrmInstance, characterMesh, characterMeshes);
+            }
+
+            UpdateCoupledJawAndCheekWeights(aaW, ihW, ouW, eeW, ohW, currentEmotion, isSpeaking);
+        }
+
+        public void StepVisemeCoarticulation(
+            float dt,
+            string currentEmotion,
+            bool isSpeaking,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (!_useCoarticulatedVisemes || dt <= 1e-6f) return;
+
+            _visemeDamper.Step(dt, _visemeWeightsOut);
+            bool anyActive = false;
+            float aaW = 0f, ihW = 0f, ouW = 0f, eeW = 0f, ohW = 0f;
+
+            foreach (var kvp in VisemeBlendShapeMap)
+            {
+                float w01 = _visemeWeightsOut.TryGetValue(kvp.Key, out float val) ? val : 0f;
+                if (w01 > 0.002f) anyActive = true;
+
+                if (string.Equals(kvp.Key, "aa", StringComparison.OrdinalIgnoreCase)) aaW = w01;
+                else if (string.Equals(kvp.Key, "ih", StringComparison.OrdinalIgnoreCase)) ihW = w01;
+                else if (string.Equals(kvp.Key, "ou", StringComparison.OrdinalIgnoreCase)) ouW = w01;
+                else if (string.Equals(kvp.Key, "ee", StringComparison.OrdinalIgnoreCase)) eeW = w01;
+                else if (string.Equals(kvp.Key, "oh", StringComparison.OrdinalIgnoreCase)) ohW = w01;
+
+                ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01, vrmInstance, characterMesh, characterMeshes);
+            }
+
+            UpdateCoupledJawAndCheekWeights(aaW, ihW, ouW, eeW, ohW, currentEmotion, isSpeaking);
+
+            if (!isSpeaking && !anyActive)
+            {
+                _useCoarticulatedVisemes = false;
+                _coupledJawOpenWeight = 0f;
+                _coupledCheekSmileWeight = 0f;
+            }
+        }
+
+        public bool SampleActiveSpeechVisemesForDance(
+            float dt,
+            Dictionary<string, float> outWeights,
+            string currentEmotion,
+            bool isSpeaking,
+            MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            if (outWeights == null) return false;
+            outWeights.Clear();
+            if (!isSpeaking && !_useCoarticulatedVisemes)
+            {
+                return false;
+            }
+
+            _visemeDamper.Step(dt, outWeights);
+            bool anyActive = isSpeaking;
+            float aa = outWeights.TryGetValue("aa", out float vAa) ? vAa : 0f;
+            float ih = outWeights.TryGetValue("ih", out float vIh) ? vIh : 0f;
+            float ou = outWeights.TryGetValue("ou", out float vOu) ? vOu : 0f;
+            float ee = outWeights.TryGetValue("ee", out float vEe) ? vEe : 0f;
+            float oh = outWeights.TryGetValue("oh", out float vOh) ? vOh : 0f;
+            if (aa > 0.002f || ih > 0.002f || ou > 0.002f || ee > 0.002f || oh > 0.002f)
+            {
+                anyActive = true;
+            }
+            else if (!isSpeaking)
+            {
+                _useCoarticulatedVisemes = false;
+                _coupledJawOpenWeight = 0f;
+                _coupledCheekSmileWeight = 0f;
+                return false;
+            }
+
+            UpdateCoupledJawAndCheekWeights(aa, ih, ou, ee, oh, currentEmotion, isSpeaking);
+            ApplyCoupledJawAndHeadSyllableMotion(poseCompositor);
+            return anyActive;
+        }
+
+        private void UpdateCoupledJawAndCheekWeights(
+            float aa, float ih, float ou, float ee, float oh,
+            string currentEmotion,
+            bool isSpeaking)
+        {
+            float jawEnergy = Mathf.Clamp01(aa * 1.00f + oh * 0.78f + ee * 0.45f + ih * 0.30f + ou * 0.32f);
+            float smileEnergy = Mathf.Clamp01(ih * 0.78f + ee * 0.88f + aa * 0.24f + oh * 0.14f);
+
+            bool negativeMood = string.Equals(currentEmotion, "angry", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(currentEmotion, "sad", StringComparison.OrdinalIgnoreCase);
+
+            _coupledJawOpenWeight = isSpeaking ? jawEnergy * 0.14f : 0f;
+            _coupledCheekSmileWeight = (isSpeaking && !negativeMood) ? smileEnergy * 0.24f : 0f;
+        }
+
+        public void ApplyCoupledJawAndHeadSyllableMotion(MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            if (poseCompositor == null) return;
+            if (poseCompositor.JawBone != null && _coupledJawOpenWeight > 0.001f)
+            {
+                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.JawBone, _coupledJawOpenWeight * 22f, 0f);
+            }
+            if (poseCompositor.HeadBone != null && _coupledJawOpenWeight > 0.002f)
+            {
+                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.HeadBone, _coupledJawOpenWeight * 5.2f, 0f);
+            }
+        }
+
+        public void SetBodyProportions(
+            float bust, float waist, float hip, float thigh,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            _currentBust = ClampProportion(bust);
+            _currentWaist = ClampProportion(waist);
+            _currentHip = ClampProportion(hip);
+            _currentThigh = ClampProportion(thigh);
+
+            ApplyBlendShapeWeightToAllMeshes("Body_Bust_Size", _currentBust * 100f, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Waist_Slim", _currentWaist * 100f, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Hip_Width", _currentHip * 100f, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Thigh_Full", _currentThigh * 100f, characterMesh, characterMeshes);
+        }
+
+        private static float ClampProportion(float val)
+        {
+            if (float.IsNaN(val) || float.IsInfinity(val)) return 0f;
+            return Mathf.Clamp(val, 0f, 1.5f);
+        }
+
+        public void SetMicroExpression(
+            string expressionName,
+            float weight01,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (string.IsNullOrWhiteSpace(expressionName)) return;
+            string clean = expressionName.Trim();
+            if (!ValidMicroExpressions.Contains(clean)) return;
+            float w = (!float.IsNaN(weight01) && !float.IsInfinity(weight01)) ? Mathf.Clamp01(weight01) : 0f;
+            _microExpressionWeights[clean] = w;
+            ApplyCustomExpressionWeight(clean, w, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void ClearMicroExpressions(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes,
+            Animator characterAnimator,
+            MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            foreach (string name in ValidMicroExpressions)
+            {
+                _microExpressionWeights[name] = 0f;
+                ApplyCustomExpressionWeight(name, 0f, vrmInstance, characterMesh, characterMeshes);
+            }
+            SetAsmrEyeGaze(0f, 0f, vrmInstance, characterMesh, characterMeshes, characterAnimator, poseCompositor);
+        }
+
+        public void SetAsmrEyeGaze(
+            float upWeight01,
+            float convergenceDeg,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes,
+            Animator characterAnimator,
+            MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            _asmrLookUpWeight = (!float.IsNaN(upWeight01) && !float.IsInfinity(upWeight01))
+                ? Mathf.Clamp01(upWeight01)
+                : 0f;
+            _asmrConvergenceDeg = (!float.IsNaN(convergenceDeg) && !float.IsInfinity(convergenceDeg))
+                ? Mathf.Clamp(convergenceDeg, 0f, 4f)
+                : 0f;
+
+            ApplyAsmrLookUpExpression(_asmrLookUpWeight, vrmInstance, characterMesh, characterMeshes);
+            if (!Application.isPlaying && poseCompositor != null)
+            {
+                if ((poseCompositor.LeftEyeBone == null || poseCompositor.RightEyeBone == null) &&
+                    characterAnimator != null && characterAnimator.isHuman)
+                {
+                    poseCompositor.LeftEyeBone ??= characterAnimator.GetBoneTransform(HumanBodyBones.LeftEye);
+                    poseCompositor.RightEyeBone ??= characterAnimator.GetBoneTransform(HumanBodyBones.RightEye);
+                }
+                if (poseCompositor.LeftEyeBone != null && poseCompositor.TryGetRestPose(poseCompositor.LeftEyeBone, out MiyukiBoneRestPose lRest))
+                {
+                    poseCompositor.LeftEyeBone.localRotation = lRest.localRotation;
+                }
+                if (poseCompositor.RightEyeBone != null && poseCompositor.TryGetRestPose(poseCompositor.RightEyeBone, out MiyukiBoneRestPose rRest))
+                {
+                    poseCompositor.RightEyeBone.localRotation = rRest.localRotation;
+                }
+                ApplyAsmrEyeGazeOverlay(characterAnimator, poseCompositor);
+            }
+        }
+
+        private void ApplyAsmrLookUpExpression(
+            float weight01,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            ApplyPresetExpressionWeight(ExpressionPreset.lookUp, LookUpFallbackShapeNames, weight01, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void ApplyAsmrEyeGazeOverlay(Animator characterAnimator, MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            if (poseCompositor == null) return;
+            if (_asmrLookUpWeight <= 0.001f && _asmrConvergenceDeg <= 0.001f) return;
+
+            if ((poseCompositor.LeftEyeBone == null || poseCompositor.RightEyeBone == null) &&
+                characterAnimator != null && characterAnimator.isHuman)
+            {
+                poseCompositor.LeftEyeBone ??= characterAnimator.GetBoneTransform(HumanBodyBones.LeftEye);
+                poseCompositor.RightEyeBone ??= characterAnimator.GetBoneTransform(HumanBodyBones.RightEye);
+            }
+
+            float pitchUp = -5.5f * _asmrLookUpWeight;
+            if (poseCompositor.LeftEyeBone != null)
+            {
+                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.LeftEyeBone, pitchUp, _asmrConvergenceDeg);
+            }
+            if (poseCompositor.RightEyeBone != null)
+            {
+                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.RightEyeBone, pitchUp, -_asmrConvergenceDeg);
+            }
+        }
+
+        public void SetSeatedDrapeWeights(
+            float sitChairWeight01,
+            float leanDeskWeight01,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            _sitChairDrapeWeight = (!float.IsNaN(sitChairWeight01) && !float.IsInfinity(sitChairWeight01))
+                ? Mathf.Clamp01(sitChairWeight01)
+                : 0f;
+            _leanDeskDrapeWeight = (!float.IsNaN(leanDeskWeight01) && !float.IsInfinity(leanDeskWeight01))
+                ? Mathf.Clamp01(leanDeskWeight01)
+                : 0f;
+            ApplyCustomExpressionWeight("Sit_Chair_Drape", _sitChairDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("Lean_Desk_Drape", _leanDeskDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void OnSeatedModeChanged(
+            bool seated,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            _sitChairDrapeWeight = seated ? 1f : 0f;
+            if (!seated) _leanDeskDrapeWeight = 0f;
+            ApplyCustomExpressionWeight("Sit_Chair_Drape", _sitChairDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("Lean_Desk_Drape", _leanDeskDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void RefreshDrapeAndBodyMorphs(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            ApplyCustomExpressionWeight("Sit_Chair_Drape", _sitChairDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("Lean_Desk_Drape", _leanDeskDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Bust_Size", _currentBust * 100f, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Waist_Slim", _currentWaist * 100f, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Hip_Width", _currentHip * 100f, characterMesh, characterMeshes);
+            ApplyBlendShapeWeightToAllMeshes("Body_Thigh_Full", _currentThigh * 100f, characterMesh, characterMeshes);
+        }
+
+        public void ApplyEditorPreviewExpressions(
+            bool isSeatedMode,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (isSeatedMode)
+            {
+                ApplyCustomExpressionWeight("Sit_Chair_Drape", Mathf.Clamp01(_sitChairDrapeWeight > 0.001f ? _sitChairDrapeWeight : 1f), vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("Lean_Desk_Drape", _leanDeskDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+            else
+            {
+                ApplyCustomExpressionWeight("Sit_Chair_Drape", 0f, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("Lean_Desk_Drape", 0f, vrmInstance, characterMesh, characterMeshes);
+            }
+            foreach (var kvp in _microExpressionWeights)
+            {
+                ApplyCustomExpressionWeight(kvp.Key, kvp.Value, vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        public void StepMicroAndDrapeExpressions(
+            bool isSeatedMode,
+            float headpatDynamicsWeight,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            foreach (var kvp in _microExpressionWeights)
+            {
+                float w = kvp.Value;
+                if (headpatDynamicsWeight > 0.002f)
+                {
+                    if (string.Equals(kvp.Key, "sleepyHalfLid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        w = Mathf.Max(w, headpatDynamicsWeight * 0.48f);
+                    }
+                    else if (string.Equals(kvp.Key, "cheekBlush", StringComparison.OrdinalIgnoreCase))
+                    {
+                        w = Mathf.Max(w, headpatDynamicsWeight * 0.65f);
+                    }
+                }
+                if (_coupledCheekSmileWeight > 0.002f &&
+                    string.Equals(kvp.Key, "softCatSmile", StringComparison.OrdinalIgnoreCase))
+                {
+                    w = Mathf.Clamp01(w + _coupledCheekSmileWeight);
+                }
+                if (_coupledJawOpenWeight > 0.002f &&
+                    string.Equals(kvp.Key, "yawnOpen", StringComparison.OrdinalIgnoreCase))
+                {
+                    w = Mathf.Max(w, _coupledJawOpenWeight);
+                }
+                ApplyCustomExpressionWeight(kvp.Key, w, vrmInstance, characterMesh, characterMeshes);
+            }
+            if (_coupledCheekSmileWeight > 0.002f && !_microExpressionWeights.ContainsKey("softCatSmile"))
+            {
+                ApplyCustomExpressionWeight("softCatSmile", _coupledCheekSmileWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+            if (_coupledJawOpenWeight > 0.002f && !_microExpressionWeights.ContainsKey("yawnOpen"))
+            {
+                ApplyCustomExpressionWeight("yawnOpen", _coupledJawOpenWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+            if (headpatDynamicsWeight > 0.002f)
+            {
+                if (!_microExpressionWeights.ContainsKey("sleepyHalfLid"))
+                {
+                    ApplyCustomExpressionWeight("sleepyHalfLid", headpatDynamicsWeight * 0.48f, vrmInstance, characterMesh, characterMeshes);
+                }
+                if (!_microExpressionWeights.ContainsKey("cheekBlush"))
+                {
+                    ApplyCustomExpressionWeight("cheekBlush", headpatDynamicsWeight * 0.65f, vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+            if (isSeatedMode || _sitChairDrapeWeight > 0.001f || _leanDeskDrapeWeight > 0.001f)
+            {
+                ApplyCustomExpressionWeight("Sit_Chair_Drape", _sitChairDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("Lean_Desk_Drape", _leanDeskDrapeWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+            if (_asmrLookUpWeight > 0.001f)
+            {
+                ApplyAsmrLookUpExpression(_asmrLookUpWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        public void ApplyDanceVrmaLookAt(
+            LookAtInput? lookAt,
+            Vrm10Instance vrmInstance,
+            MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            if (lookAt.HasValue)
+            {
+                if (IsVrmRuntimeReady(vrmInstance) && vrmInstance.Runtime.LookAt != null)
+                {
+                    if (!_hasSavedLookAtTargetType)
+                    {
+                        _savedLookAtTargetType = vrmInstance.LookAtTargetType;
+                        _hasSavedLookAtTargetType = true;
+                    }
+                    vrmInstance.LookAtTargetType = VRM10ObjectLookAt.LookAtTargetTypes.YawPitchValue;
+                    if (lookAt.Value.YawPitch is LookAtEyeDirection dir)
+                    {
+                        vrmInstance.Runtime.LookAt.SetYawPitchManually(dir.Yaw, dir.Pitch);
+                    }
+                    else if (lookAt.Value.WorldPosition is Vector3 worldPos)
+                    {
+                        var (yaw, pitch) = vrmInstance.Runtime.LookAt.CalculateYawPitchFromLookAtPosition(worldPos);
+                        vrmInstance.Runtime.LookAt.SetYawPitchManually(yaw, pitch);
+                    }
+                }
+                else if (lookAt.Value.YawPitch is LookAtEyeDirection editDir && poseCompositor != null)
+                {
+                    if (poseCompositor.LeftEyeBone != null) poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.LeftEyeBone, -editDir.Pitch, editDir.Yaw);
+                    if (poseCompositor.RightEyeBone != null) poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.RightEyeBone, -editDir.Pitch, editDir.Yaw);
+                }
+                return;
+            }
+
+            if (_hasSavedLookAtTargetType && vrmInstance != null)
+            {
+                vrmInstance.LookAtTargetType = _savedLookAtTargetType;
+                _hasSavedLookAtTargetType = false;
+            }
+        }
+
+        public void ApplyDanceFacialWeights(
+            Dictionary<string, float> weights,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            foreach (var kvp in EmotionBlendShapeMap)
+            {
+                float w = GetClampedWeight(weights, kvp.Key);
+                _currentEmotionWeights[kvp.Key] = w;
+                ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w, vrmInstance, characterMesh, characterMeshes);
+            }
+
+            float blink = GetClampedWeight(weights, "blink");
+            float winkExtraL = Mathf.Max(0f, GetClampedWeight(weights, "blinkLeft") - blink);
+            float winkExtraR = Mathf.Max(0f, GetClampedWeight(weights, "blinkRight") - blink);
+            _currentBlinkWeight = blink;
+            ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, blink, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, winkExtraL, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.blinkRight, BlinkRightFallbackShapeNames, winkExtraR, vrmInstance, characterMesh, characterMeshes);
+
+            foreach (var kvp in VisemeBlendShapeMap)
+            {
+                float w = GetClampedWeight(weights, kvp.Key);
+                ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w, vrmInstance, characterMesh, characterMeshes);
+            }
+
+            ApplyPresetExpressionWeight(ExpressionPreset.lookUp, LookUpFallbackShapeNames, GetClampedWeight(weights, "lookUp"), vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookDown, LookDownFallbackShapeNames, GetClampedWeight(weights, "lookDown"), vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookLeft, LookLeftFallbackShapeNames, GetClampedWeight(weights, "lookLeft"), vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookRight, LookRightFallbackShapeNames, GetClampedWeight(weights, "lookRight"), vrmInstance, characterMesh, characterMeshes);
+
+            ApplyCustomExpressionWeight("cheekBlush", GetClampedWeight(weights, "cheekBlush"), vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("softCatSmile", GetClampedWeight(weights, "softCatSmile"), vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("sleepyHalfLid", GetClampedWeight(weights, "sleepyHalfLid"), vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("curiousPout", GetClampedWeight(weights, "curiousPout"), vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("yawnOpen", GetClampedWeight(weights, "yawnOpen"), vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("Sit_Chair_Drape", 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("Lean_Desk_Drape", 0f, vrmInstance, characterMesh, characterMeshes);
+
+            for (int i = 0; i < _activeExtraDanceCustomExprs.Count; i++)
+            {
+                string prevKey = _activeExtraDanceCustomExprs[i];
+                if (weights == null || !weights.ContainsKey(prevKey))
+                {
+                    ApplyCustomExpressionWeight(prevKey, 0f, vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+            _activeExtraDanceCustomExprs.Clear();
+
+            if (weights != null)
+            {
+                foreach (var kvp in weights)
+                {
+                    if (string.IsNullOrEmpty(kvp.Key) || KnownDanceFacialKeys.Contains(kvp.Key)) continue;
+                    ApplyCustomExpressionWeight(kvp.Key, Mathf.Clamp01(kvp.Value), vrmInstance, characterMesh, characterMeshes);
+                    _activeExtraDanceCustomExprs.Add(kvp.Key);
+                }
+            }
+        }
+
+        public void ClearDanceFacialOverrides(
+            string currentEmotion,
+            bool isSpeaking,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes,
+            MiyukiAvatarPoseCompositor poseCompositor)
+        {
+            ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.blinkRight, BlinkRightFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookUp, LookUpFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookDown, LookDownFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookLeft, LookLeftFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookRight, LookRightFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            for (int i = 0; i < _activeExtraDanceCustomExprs.Count; i++)
+            {
+                ApplyCustomExpressionWeight(_activeExtraDanceCustomExprs[i], 0f, vrmInstance, characterMesh, characterMeshes);
+            }
+            _activeExtraDanceCustomExprs.Clear();
+            ApplyDanceVrmaLookAt(null, vrmInstance, poseCompositor);
+            SetViseme(null, 0f, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
+            ApplyAllEmotionWeightsImmediate(NormalizeEmotionName(currentEmotion), vrmInstance, characterMesh, characterMeshes);
+        }
+
+        private static float GetClampedWeight(Dictionary<string, float> weights, string key)
+        {
+            return (weights != null && weights.TryGetValue(key, out float v)) ? Mathf.Clamp01(v) : 0f;
+        }
+
+        private static ExpressionKey GetPresetExpressionKey(ExpressionPreset preset)
+        {
+            if (PresetExpressionKeyCache.TryGetValue(preset, out ExpressionKey cached))
+            {
+                return cached;
+            }
+            ExpressionKey created = ExpressionKey.CreateFromPreset(preset);
+            PresetExpressionKeyCache[preset] = created;
+            return created;
+        }
+
+        private ExpressionKey GetOrCreateCustomExpressionKey(string exprName)
+        {
+            if (!_customExpressionKeyCache.TryGetValue(exprName, out ExpressionKey key))
+            {
+                key = ExpressionKey.CreateCustom(exprName);
+                _customExpressionKeyCache[exprName] = key;
+            }
+            return key;
+        }
+
+        private void ApplyPresetExpressionWeight(
+            ExpressionPreset preset,
+            string[] fallbackShapeNames,
+            float weight01,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            EnsureVrmExpressionCache(vrmInstance);
+            ExpressionKey key = GetPresetExpressionKey(preset);
+            if (IsVrmRuntimeReady(vrmInstance) && _vrmRuntimeExpressionKeys.Contains(key))
+            {
+                vrmInstance.Runtime.Expression.SetWeight(key, weight01);
+                return;
+            }
+
+            if (fallbackShapeNames != null)
+            {
+                float pct = weight01 * 100f;
+                for (int i = 0; i < fallbackShapeNames.Length; i++)
+                {
+                    ApplyBlendShapeWeightToAllMeshes(fallbackShapeNames[i], pct, characterMesh, characterMeshes);
+                }
+            }
+        }
+
+        private void ApplyCustomExpressionWeight(
+            string exprName,
+            float weight01,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (string.IsNullOrEmpty(exprName)) return;
+            EnsureVrmExpressionCache(vrmInstance);
+            ExpressionKey key = GetOrCreateCustomExpressionKey(exprName);
+            if (IsVrmRuntimeReady(vrmInstance) && _vrmRuntimeExpressionKeys.Contains(key))
+            {
+                vrmInstance.Runtime.Expression.SetWeight(key, weight01);
+                return;
+            }
+
+            if (_customMorphBindingCache.TryGetValue(exprName, out CachedMorphBinding[] cachedBindings))
+            {
+                for (int i = 0; i < cachedBindings.Length; i++)
+                {
+                    CachedMorphBinding b = cachedBindings[i];
+                    if (b.smr != null)
+                    {
+                        b.smr.SetBlendShapeWeight(b.index, Mathf.Clamp(weight01 * b.weight * 100f, 0f, 100f));
+                    }
+                }
+                return;
+            }
+
+            ApplyBlendShapeWeightToAllMeshes(exprName, weight01 * 100f, characterMesh, characterMeshes);
+        }
+
+        private void ApplyBlendShapeWeightToAllMeshes(
+            string shapeName,
+            float weight,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (characterMeshes != null)
+            {
+                for (int i = 0; i < characterMeshes.Length; i++)
+                {
+                    ApplyBlendShapeWeight(characterMeshes[i], shapeName, weight);
+                }
+            }
+            if (characterMesh != null)
+            {
+                ApplyBlendShapeWeight(characterMesh, shapeName, weight);
+            }
+        }
+
+        private void ApplyBlendShapeWeight(SkinnedMeshRenderer smr, string shapeName, float weight)
+        {
+            if (smr == null || smr.sharedMesh == null || string.IsNullOrEmpty(shapeName)) return;
+            if (!_meshBlendShapeIndexCache.TryGetValue(smr, out Dictionary<string, int> indexMap))
+            {
+                indexMap = new Dictionary<string, int>(16, StringComparer.Ordinal);
+                _meshBlendShapeIndexCache[smr] = indexMap;
+            }
+            if (!indexMap.TryGetValue(shapeName, out int idx))
+            {
+                idx = smr.sharedMesh.GetBlendShapeIndex(shapeName);
+                indexMap[shapeName] = idx;
+            }
+            if (idx >= 0)
+            {
+                smr.SetBlendShapeWeight(idx, weight);
+            }
+        }
+    }
+}

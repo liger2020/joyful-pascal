@@ -1,0 +1,2066 @@
+using System;
+using System.Collections.Generic;
+using UniVRM10;
+using UnityEngine;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    public struct MiyukiBoneRestPose
+    {
+        public Transform bone;
+        public Vector3 localPosition;
+        public Quaternion localRotation;
+        public Quaternion initWorldRotation;
+    }
+
+    public sealed class MiyukiRuntimeBoneTrack
+    {
+        public string humanoidBone;
+        public Transform boneTransform;
+        public float[] times;
+        public Quaternion[] rotations;
+        public Quaternion[] characterRotations;
+        public Vector3[] localPositions;
+        public bool isFingerBone;
+        public bool isLimbBone;
+    }
+
+    public sealed class MiyukiRuntimeGestureClip
+    {
+        public string name;
+        public float duration;
+        public bool loop;
+        public bool includesLowerBodyPose;
+        public readonly List<MiyukiRuntimeBoneTrack> tracks = new List<MiyukiRuntimeBoneTrack>();
+    }
+
+    /// <summary>
+    /// Owns rest-pose capture/restore, skeletal gesture cross-fade &amp; dynamics composition,
+    /// seated desk arm IK, Option 1 Visible-Hands ASMR locking, dance/VRMA pose &amp; snapshot
+    /// blending, overlay 2-bone foot planting, floor guard, and SpringBone colliders.
+    /// </summary>
+    public sealed class MiyukiAvatarPoseCompositor
+    {
+        public const float GestureCrossFadeSeconds = 0.28f;
+        public const string TouchSpringColliderObjectName = "MiyukiTouchSpringCollider";
+
+        private static readonly HumanBodyBones[] VrmaCoreHumanoidBones =
+        {
+            HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.UpperChest,
+            HumanBodyBones.Neck, HumanBodyBones.Head,
+            HumanBodyBones.LeftShoulder, HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand,
+            HumanBodyBones.RightShoulder, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand,
+            HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes,
+            HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, HumanBodyBones.RightToes,
+        };
+
+        private static readonly HumanBodyBones[] AllHumanBodyBones = (HumanBodyBones[])Enum.GetValues(typeof(HumanBodyBones));
+
+        private readonly QuaternionSpringDamper _boneSpringDamper = new QuaternionSpringDamper();
+        private readonly OrganicLayerEvaluator _organicEvaluator = new OrganicLayerEvaluator();
+
+        private readonly List<MiyukiBoneRestPose> _restPoses = new List<MiyukiBoneRestPose>();
+        private readonly Dictionary<Transform, MiyukiBoneRestPose> _restPoseByTransform = new Dictionary<Transform, MiyukiBoneRestPose>();
+        private Dictionary<Transform, MiyukiBoneRestPose> _vrmaTPoseByTransform;
+        private bool _vrmaTPoseCacheBuilt;
+        private readonly Dictionary<HumanBodyBones, Transform> _humanBoneCache = new Dictionary<HumanBodyBones, Transform>(64);
+        private float _restFootMinLocalY = 0.1363f;
+        private float _restToeMinLocalY = 0.035f;
+
+        private readonly Dictionary<string, MiyukiRuntimeGestureClip> _gestureLookup =
+            new Dictionary<string, MiyukiRuntimeGestureClip>(StringComparer.OrdinalIgnoreCase);
+        private MiyukiRuntimeGestureClip _activeGestureClip;
+        private MiyukiRuntimeGestureClip _previousGestureClip;
+        private float _gesturePlaybackTime;
+        private float _previousPlaybackTime;
+        private float _gestureBlendWeight = 1f;
+        private float _elapsedDynamicsTime;
+
+        private float _eyeYawDeg;
+        private float _eyePitchDeg;
+        private float _headYawDeg;
+        private float _headPitchDeg;
+        private float _chestYawDeg;
+        private float _chestPitchDeg;
+
+        private Transform _hipsBone;
+        private Transform _chestBone;
+        private Transform _leftUpperLegBone;
+        private Transform _rightUpperLegBone;
+        private Transform _leftLowerLegBone;
+        private Transform _rightLowerLegBone;
+        private Transform _leftFootBone;
+        private Transform _rightFootBone;
+        private Transform _leftToesBone;
+        private Transform _rightToesBone;
+        private Transform _leftShoulderBone;
+        private Transform _rightShoulderBone;
+        private Transform _leftUpperArmBone;
+        private Transform _rightUpperArmBone;
+        private Transform _leftLowerArmBone;
+        private Transform _rightLowerArmBone;
+        private Transform _leftHandBone;
+        private Transform _rightHandBone;
+        private Transform _upperChestBone;
+        private Transform _neckBone;
+        private Transform _headBone;
+        private Transform _jawBone;
+        private Transform _leftEyeBone;
+        private Transform _rightEyeBone;
+        private Transform _ahogeBone;
+
+        private float _headpatDynamicsWeight;
+        private bool _hasCapturedClipArmTargets;
+        private Vector3 _clipLeftWristTargetWorld;
+        private Vector3 _clipRightWristTargetWorld;
+        private Vector3 _clipLeftElbowPoleWorld;
+        private Vector3 _clipRightElbowPoleWorld;
+        private Quaternion _clipLeftHandRotWorld = Quaternion.identity;
+        private Quaternion _clipRightHandRotWorld = Quaternion.identity;
+
+        private readonly List<(Transform bone, Quaternion localRotation)> _springBoneInitPoses = new List<(Transform, Quaternion)>();
+        private readonly Dictionary<Transform, Quaternion> _springBoneInitRotByTransform = new Dictionary<Transform, Quaternion>();
+        private Transform _deskSpringColliderTransform;
+        private Transform _deskTopPlaneColliderTransform;
+        private Transform _chairBackSpringColliderTransform;
+        private Transform _touchSpringColliderTransform;
+        private VRM10SpringBoneCollider _touchSpringCollider;
+        private VRM10SpringBoneColliderGroup _touchSpringColliderGroup;
+        private bool _touchColliderPendingReconstruct;
+        private bool _touchColliderActive;
+        private Vector3 _touchColliderGoalWorldPos = new Vector3(0f, 10f, 0f);
+        private Vector3 _touchColliderCurrentWorldPos = new Vector3(0f, 10f, 0f);
+
+        private bool _hasPrevLeftFootPos;
+        private bool _hasPrevRightFootPos;
+        private Vector3 _prevLeftFootWorldPos;
+        private Vector3 _prevRightFootWorldPos;
+        private bool _leftFootPlanted;
+        private bool _rightFootPlanted;
+        private Vector3 _leftFootPlantedWorldPos;
+        private Vector3 _rightFootPlantedWorldPos;
+
+        private readonly HashSet<Transform> _gestureTrackTransformsScratch = new HashSet<Transform>();
+        private readonly Dictionary<string, Quaternion> _skelLocalRotScratch = new Dictionary<string, Quaternion>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Vector3> _skelLocalPosScratch = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+        private readonly List<VRM10SpringBoneColliderGroup> _bodyHairGroupsScratch = new List<VRM10SpringBoneColliderGroup>(10);
+
+        public Transform HipsBone { get => _hipsBone; set => _hipsBone = value; }
+        public Transform HeadBone => _headBone;
+        public Transform NeckBone => _neckBone;
+        public Transform UpperChestBone => _upperChestBone;
+        public Transform JawBone => _jawBone;
+        public Transform LeftEyeBone { get => _leftEyeBone; set => _leftEyeBone = value; }
+        public Transform RightEyeBone { get => _rightEyeBone; set => _rightEyeBone = value; }
+        public Transform LeftFootBone => _leftFootBone;
+        public Transform RightFootBone => _rightFootBone;
+        public Transform LeftToesBone => _leftToesBone;
+        public Transform RightToesBone => _rightToesBone;
+        public float RestFootMinLocalY => _restFootMinLocalY;
+        public float RestHipsHeightMeters =>
+            (_hipsBone != null && _restPoseByTransform.TryGetValue(_hipsBone, out MiyukiBoneRestPose hp))
+                ? Mathf.Max(0.45f, hp.localPosition.y)
+                : 0.944f;
+        public IReadOnlyList<MiyukiBoneRestPose> RestPoses => _restPoses;
+        public int RestPoseCount => _restPoses.Count;
+        public float ElapsedDynamicsTime => _elapsedDynamicsTime;
+        public float HeadpatDynamicsWeight => _headpatDynamicsWeight;
+        public float GestureBlendProgress => _gestureBlendWeight;
+        public float GestureBlendWeightEased => EvaluateQuinticEase01(_gestureBlendWeight);
+        public bool HasCapturedClipArmTargets => _hasCapturedClipArmTargets;
+        public bool IsVrmaTPoseCacheBuilt => _vrmaTPoseCacheBuilt;
+        public int GestureLookupCount => _gestureLookup.Count;
+        public string ActiveGestureClipName => _activeGestureClip?.name;
+        public bool ActiveClipIncludesLowerBodyPose => _activeGestureClip != null && _activeGestureClip.includesLowerBodyPose;
+
+        public bool TryGetRestPose(Transform tf, out MiyukiBoneRestPose pose)
+        {
+            if (tf != null && _restPoseByTransform.TryGetValue(tf, out pose))
+            {
+                return true;
+            }
+            pose = default;
+            return false;
+        }
+
+        public void InvalidateTPoseCache()
+        {
+            _vrmaTPoseByTransform?.Clear();
+            _vrmaTPoseCacheBuilt = false;
+        }
+
+        public void ResetDynamics()
+        {
+            _boneSpringDamper.Reset();
+            _organicEvaluator.Reset();
+        }
+
+        public void ResetActiveClipState()
+        {
+            _activeGestureClip = null;
+            _previousGestureClip = null;
+            _gesturePlaybackTime = 0f;
+            _previousPlaybackTime = 0f;
+            _gestureBlendWeight = 1f;
+        }
+
+        public static float EvaluateQuinticEase01(float u)
+        {
+            float c = Mathf.Clamp01(u);
+            return c * c * c * (c * (c * 6f - 15f) + 10f);
+        }
+
+        public static bool IsFingerBoneName(string boneName)
+        {
+            if (string.IsNullOrEmpty(boneName)) return false;
+            return boneName.IndexOf("Thumb", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Index", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Middle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Ring", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Little", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool IsLimbBoneName(string boneName)
+        {
+            if (string.IsNullOrEmpty(boneName)) return false;
+            return boneName.IndexOf("Shoulder", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Arm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Hand", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool TryMapVrmBoneToUnity(string vrmBoneName, out HumanBodyBones unityBone)
+        {
+            if (string.Equals(vrmBoneName, "leftThumbMetacarpal", StringComparison.OrdinalIgnoreCase))
+            {
+                unityBone = HumanBodyBones.LeftThumbProximal;
+                return true;
+            }
+            if (string.Equals(vrmBoneName, "leftThumbProximal", StringComparison.OrdinalIgnoreCase))
+            {
+                unityBone = HumanBodyBones.LeftThumbIntermediate;
+                return true;
+            }
+            if (string.Equals(vrmBoneName, "rightThumbMetacarpal", StringComparison.OrdinalIgnoreCase))
+            {
+                unityBone = HumanBodyBones.RightThumbProximal;
+                return true;
+            }
+            if (string.Equals(vrmBoneName, "rightThumbProximal", StringComparison.OrdinalIgnoreCase))
+            {
+                unityBone = HumanBodyBones.RightThumbIntermediate;
+                return true;
+            }
+            return Enum.TryParse(vrmBoneName, true, out unityBone);
+        }
+
+        public static Transform FindDescendantRecursive(Transform parent, string targetName)
+        {
+            if (parent == null || string.IsNullOrEmpty(targetName)) return null;
+            if (string.Equals(parent.name, targetName, StringComparison.OrdinalIgnoreCase)) return parent;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform found = FindDescendantRecursive(parent.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        public Transform ResolveBoneByHumanoidName(
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance,
+            string humanoidBone)
+        {
+            if (string.IsNullOrEmpty(humanoidBone)) return null;
+
+            if (!TryMapVrmBoneToUnity(humanoidBone, out HumanBodyBones unityBone))
+            {
+                return FindDescendantRecursive(rootTf, humanoidBone);
+            }
+
+            if (characterAnimator != null && characterAnimator.isHuman)
+            {
+                Transform t = characterAnimator.GetBoneTransform(unityBone);
+                if (t != null) return t;
+            }
+
+            if (vrmInstance != null && vrmInstance.TryGetBoneTransform(unityBone, out Transform vrmBone))
+            {
+                return vrmBone;
+            }
+
+            return FindDescendantRecursive(rootTf, humanoidBone);
+        }
+
+        public void RebindHumanoidBoneReferences(
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance,
+            MiyukiIkController ikController)
+        {
+            if (rootTf == null) return;
+
+            Transform FindBone(string vrmBoneName, string jbipFallback)
+            {
+                if (Enum.TryParse<HumanBodyBones>(vrmBoneName, true, out HumanBodyBones unityBone))
+                {
+                    if (characterAnimator != null && characterAnimator.isHuman)
+                    {
+                        Transform animBone = characterAnimator.GetBoneTransform(unityBone);
+                        if (animBone != null) return animBone;
+                    }
+
+                    if (vrmInstance != null && vrmInstance.TryGetBoneTransform(unityBone, out Transform vrmBone))
+                    {
+                        return vrmBone;
+                    }
+                }
+
+                return FindDescendantRecursive(rootTf, jbipFallback) ?? FindDescendantRecursive(rootTf, vrmBoneName);
+            }
+
+            Transform resolvedHips = FindBone("Hips", "J_Bip_C_Hips");
+            if (resolvedHips != null) _hipsBone = resolvedHips;
+            _chestBone = FindBone("Chest", "J_Bip_C_Chest");
+            _leftUpperLegBone = FindBone("LeftUpperLeg", "J_Bip_L_UpperLeg");
+            _rightUpperLegBone = FindBone("RightUpperLeg", "J_Bip_R_UpperLeg");
+            _leftLowerLegBone = FindBone("LeftLowerLeg", "J_Bip_L_LowerLeg");
+            _rightLowerLegBone = FindBone("RightLowerLeg", "J_Bip_R_LowerLeg");
+            _leftFootBone = FindBone("LeftFoot", "J_Bip_L_Foot");
+            _rightFootBone = FindBone("RightFoot", "J_Bip_R_Foot");
+            _leftToesBone = FindBone("LeftToes", "J_Bip_L_Toes");
+            _rightToesBone = FindBone("RightToes", "J_Bip_R_Toes");
+            _leftShoulderBone = FindBone("LeftShoulder", "J_Bip_L_Shoulder");
+            _rightShoulderBone = FindBone("RightShoulder", "J_Bip_R_Shoulder");
+            _leftUpperArmBone = FindBone("LeftUpperArm", "J_Bip_L_UpperArm");
+            _rightUpperArmBone = FindBone("RightUpperArm", "J_Bip_R_UpperArm");
+            _leftLowerArmBone = FindBone("LeftLowerArm", "J_Bip_L_LowerArm");
+            _rightLowerArmBone = FindBone("RightLowerArm", "J_Bip_R_LowerArm");
+            _leftHandBone = FindBone("LeftHand", "J_Bip_L_Hand");
+            _rightHandBone = FindBone("RightHand", "J_Bip_R_Hand");
+            _upperChestBone = FindBone("UpperChest", "J_Bip_C_UpperChest");
+            _neckBone = FindBone("Neck", "J_Bip_C_Neck");
+            _headBone = FindBone("Head", "J_Bip_C_Head");
+            _jawBone = FindBone("Jaw", "J_Bip_C_Jaw");
+            _leftEyeBone = FindBone("LeftEye", "J_Adj_L_FaceEye");
+            _rightEyeBone = FindBone("RightEye", "J_Adj_R_FaceEye");
+            _ahogeBone = FindDescendantRecursive(rootTf, "J_Sec_Ahoge1");
+            ikController?.ConfigureArmIk(_leftUpperArmBone, _leftLowerArmBone, _leftHandBone, _rightUpperArmBone, _rightLowerArmBone, _rightHandBone);
+        }
+
+        public void BuildGestureLookup(IReadOnlyList<MiyukiRuntimeGestureClip> runtimeClips)
+        {
+            _gestureLookup.Clear();
+            if (runtimeClips == null) return;
+            for (int i = 0; i < runtimeClips.Count; i++)
+            {
+                MiyukiRuntimeGestureClip clip = runtimeClips[i];
+                if (clip != null && !string.IsNullOrWhiteSpace(clip.name) && !_gestureLookup.ContainsKey(clip.name))
+                {
+                    _gestureLookup[clip.name] = clip;
+                }
+            }
+        }
+
+        public bool HasGestureClip(string clipName)
+        {
+            return !string.IsNullOrWhiteSpace(clipName) && _gestureLookup.ContainsKey(clipName.Trim());
+        }
+
+        public bool TryGetGestureDuration(string clipName, out float duration)
+        {
+            if (!string.IsNullOrWhiteSpace(clipName) &&
+                _gestureLookup.TryGetValue(clipName.Trim(), out MiyukiRuntimeGestureClip clip) &&
+                clip != null)
+            {
+                duration = clip.duration;
+                return true;
+            }
+            duration = 0f;
+            return false;
+        }
+
+        public void CaptureRestPoses(
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance,
+            IReadOnlyList<Transform> extraGestureTrackTransforms = null)
+        {
+            _restPoses.Clear();
+            _restPoseByTransform.Clear();
+            _vrmaTPoseByTransform?.Clear();
+            _vrmaTPoseCacheBuilt = false;
+            _springBoneInitPoses.Clear();
+            _springBoneInitRotByTransform.Clear();
+            if (rootTf == null) return;
+
+            _gestureTrackTransformsScratch.Clear();
+            if (extraGestureTrackTransforms != null)
+            {
+                for (int i = 0; i < extraGestureTrackTransforms.Count; i++)
+                {
+                    Transform tf = extraGestureTrackTransforms[i];
+                    if (tf != null) _gestureTrackTransformsScratch.Add(tf);
+                }
+            }
+            foreach (var kvp in _gestureLookup)
+            {
+                MiyukiRuntimeGestureClip clip = kvp.Value;
+                if (clip?.tracks == null) continue;
+                for (int t = 0; t < clip.tracks.Count; t++)
+                {
+                    Transform tf = clip.tracks[t]?.boneTransform;
+                    if (tf != null) _gestureTrackTransformsScratch.Add(tf);
+                }
+            }
+
+            Quaternion invRootRot = Quaternion.Inverse(rootTf.rotation);
+            Transform[] allTransforms = rootTf.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                Transform tf = allTransforms[i];
+                if (tf == null || tf == rootTf) continue;
+                if (tf.name.StartsWith("J_Sec_", StringComparison.OrdinalIgnoreCase))
+                {
+                    _springBoneInitPoses.Add((tf, tf.localRotation));
+                    _springBoneInitRotByTransform[tf] = tf.localRotation;
+                    continue;
+                }
+                if (string.Equals(tf.name, TouchSpringColliderObjectName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (tf.GetComponent<SkinnedMeshRenderer>() != null) continue;
+
+                // Restrict rest-pose capture/restore to the _hipsBone skeletal subtree plus any explicit
+                // gesture clip targets (and facial eye/jaw/head extras if outside hips).
+                bool inCaptureScope =
+                    (_hipsBone != null && IsTransformInSubtree(tf, _hipsBone, rootTf)) ||
+                    _gestureTrackTransformsScratch.Contains(tf) ||
+                    tf == _headBone || tf == _neckBone || tf == _jawBone ||
+                    tf == _leftEyeBone || tf == _rightEyeBone || tf == _ahogeBone;
+                if (!inCaptureScope) continue;
+
+                var pose = new MiyukiBoneRestPose
+                {
+                    bone = tf,
+                    localPosition = tf.localPosition,
+                    localRotation = tf.localRotation,
+                    initWorldRotation = invRootRot * tf.rotation
+                };
+                _restPoses.Add(pose);
+                _restPoseByTransform[tf] = pose;
+            }
+
+            _humanBoneCache.Clear();
+            float footMinY = float.MaxValue;
+            float toeMinY = float.MaxValue;
+            for (int i = 0; i < AllHumanBodyBones.Length; i++)
+            {
+                HumanBodyBones hb = AllHumanBodyBones[i];
+                if (hb == HumanBodyBones.LastBone) continue;
+                Transform bt = null;
+                if (characterAnimator != null && characterAnimator.isHuman)
+                {
+                    bt = characterAnimator.GetBoneTransform(hb);
+                }
+                if (bt == null && vrmInstance != null)
+                {
+                    vrmInstance.TryGetBoneTransform(hb, out bt);
+                }
+                if (bt != null)
+                {
+                    _humanBoneCache[hb] = bt;
+                    if (hb == HumanBodyBones.LeftFoot || hb == HumanBodyBones.RightFoot)
+                    {
+                        float relY = bt.position.y - rootTf.position.y;
+                        if (relY < footMinY) footMinY = relY;
+                    }
+                    else if (hb == HumanBodyBones.LeftToes || hb == HumanBodyBones.RightToes)
+                    {
+                        float relY = bt.position.y - rootTf.position.y;
+                        if (relY < toeMinY) toeMinY = relY;
+                    }
+                }
+            }
+            if (footMinY < 1.0f && footMinY > 0.04f)
+            {
+                _restFootMinLocalY = footMinY;
+            }
+            if (toeMinY < 1.0f && toeMinY > 0.004f)
+            {
+                _restToeMinLocalY = toeMinY;
+            }
+        }
+
+        private static bool IsTransformInSubtree(Transform candidate, Transform subtreeRoot, Transform stopAt)
+        {
+            Transform cur = candidate;
+            while (cur != null)
+            {
+                if (cur == subtreeRoot) return true;
+                if (cur == stopAt) break;
+                cur = cur.parent;
+            }
+            return false;
+        }
+
+        public void RestoreRestPoses()
+        {
+            for (int i = 0; i < _restPoses.Count; i++)
+            {
+                MiyukiBoneRestPose p = _restPoses[i];
+                if (p.bone != null)
+                {
+                    p.bone.localPosition = p.localPosition;
+                    p.bone.localRotation = p.localRotation;
+                }
+            }
+        }
+
+        public Transform GetHumanoidBoneTransform(
+            HumanBodyBones boneId,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            if (boneId == HumanBodyBones.LastBone) return null;
+            if (_humanBoneCache.TryGetValue(boneId, out Transform cached) && cached != null)
+            {
+                return cached;
+            }
+            Transform found = null;
+            if (characterAnimator != null && characterAnimator.isHuman)
+            {
+                found = characterAnimator.GetBoneTransform(boneId);
+            }
+            if (found == null && vrmInstance != null)
+            {
+                vrmInstance.TryGetBoneTransform(boneId, out found);
+            }
+            if (found != null)
+            {
+                _humanBoneCache[boneId] = found;
+            }
+            return found;
+        }
+
+        public void ActivateGestureClip(string gestureName, bool isSeatedMode, bool crossFade)
+        {
+            string targetName = gestureName;
+            if (isSeatedMode && string.Equals(targetName, "Idle", StringComparison.OrdinalIgnoreCase) &&
+                _gestureLookup.ContainsKey("Seated_Idle_Breathe"))
+            {
+                targetName = "Seated_Idle_Breathe";
+            }
+
+            if (string.IsNullOrEmpty(targetName) || !_gestureLookup.TryGetValue(targetName, out MiyukiRuntimeGestureClip nextClip))
+            {
+                if (isSeatedMode && _gestureLookup.TryGetValue("Seated_Idle_Breathe", out MiyukiRuntimeGestureClip seatedIdle))
+                {
+                    nextClip = seatedIdle;
+                }
+                else
+                {
+                    _gestureLookup.TryGetValue("Idle", out nextClip);
+                }
+            }
+
+            if (nextClip == null) return;
+            if (_activeGestureClip == nextClip && _gestureBlendWeight >= 0.99f) return;
+
+            if (crossFade && _activeGestureClip != null)
+            {
+                _previousGestureClip = _activeGestureClip;
+                _previousPlaybackTime = _gesturePlaybackTime;
+                _gestureBlendWeight = 0f;
+            }
+            else
+            {
+                _previousGestureClip = null;
+                _gestureBlendWeight = 1f;
+            }
+
+            _activeGestureClip = nextClip;
+            _gesturePlaybackTime = 0f;
+        }
+
+        public void EvaluateGesturePose(
+            float dt,
+            Transform rootTf,
+            string currentLiveliness,
+            bool isSeatedMode,
+            bool isSpeaking,
+            bool isListening,
+            float listeningIntensity,
+            bool isThinking,
+            bool isHeadpatStroking,
+            Vector2 headpatStrokeDelta,
+            Vector2 windowDragVelocityPxPerSec)
+        {
+            _elapsedDynamicsTime += dt;
+
+            if (_activeGestureClip == null || _activeGestureClip.tracks == null || _activeGestureClip.tracks.Count == 0)
+            {
+                _hasCapturedClipArmTargets = false;
+                return;
+            }
+
+            InteractionLivelinessProfile liveliness = InteractionLivelinessProfile.ForPreset(currentLiveliness);
+            _organicEvaluator.StepInputs(
+                dt,
+                isSpeaking,
+                isListening,
+                listeningIntensity,
+                isThinking,
+                isHeadpatStroking,
+                headpatStrokeDelta,
+                windowDragVelocityPxPerSec);
+
+            _gesturePlaybackTime = AdvanceClipTime(_activeGestureClip, _gesturePlaybackTime, dt);
+            if (_previousGestureClip != null && _gestureBlendWeight < 1f)
+            {
+                _previousPlaybackTime = AdvanceClipTime(_previousGestureClip, _previousPlaybackTime, dt);
+                _gestureBlendWeight = Mathf.MoveTowards(_gestureBlendWeight, 1f, dt / GestureCrossFadeSeconds);
+            }
+            else
+            {
+                _gestureBlendWeight = 1f;
+            }
+
+            bool isNeutralGesture = string.Equals(_activeGestureClip.name, "Idle", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(_activeGestureClip.name, "Seated_Idle_Breathe", StringComparison.OrdinalIgnoreCase);
+            bool isAsmrHeadRest = string.Equals(_activeGestureClip.name, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
+            bool isSeatedDeskClip =
+                isAsmrHeadRest ||
+                string.Equals(_activeGestureClip.name, "Seated_Idle_Breathe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activeGestureClip.name, "Seated_Typing_CAD", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activeGestureClip.name, "Seated_Chat_Listen", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activeGestureClip.name, "Seated_Sip_Tea", StringComparison.OrdinalIgnoreCase);
+            float idleScale = isAsmrHeadRest ? liveliness.IdleAmplitude * 0.25f : liveliness.IdleAmplitude;
+            float speechScale = isAsmrHeadRest ? liveliness.SpeechBeatScale * 0.15f : liveliness.SpeechBeatScale;
+            bool blending = _previousGestureClip != null && _gestureBlendWeight < 1f;
+            float easedBlend = blending ? EvaluateQuinticEase01(_gestureBlendWeight) : 1f;
+            float baseSpringTime = 0.065f / Mathf.Max(0.5f, liveliness.SpringOmegaScale);
+
+            List<MiyukiRuntimeBoneTrack> tracks = _activeGestureClip.tracks;
+
+            // Pass 1: Evaluate pure blended clip pose first so world-space wrist pin targets exclude OrganicLayerEvaluator spine breathing deltas
+            for (int i = 0; i < tracks.Count; i++)
+            {
+                MiyukiRuntimeBoneTrack activeTrack = tracks[i];
+                if (activeTrack == null || activeTrack.boneTransform == null) continue;
+
+                Quaternion targetRot = SampleTrackRotation(activeTrack, _gesturePlaybackTime);
+                if (blending)
+                {
+                    MiyukiRuntimeBoneTrack prevTrack = FindTrack(_previousGestureClip, activeTrack.humanoidBone, i);
+                    if (prevTrack != null)
+                    {
+                        Quaternion prevRot = SampleTrackRotation(prevTrack, _previousPlaybackTime);
+                        targetRot = Quaternion.Slerp(prevRot, targetRot, easedBlend);
+                    }
+                }
+
+                if (activeTrack.localPositions != null && activeTrack.localPositions.Length > 0)
+                {
+                    Vector3 targetPos = SampleTrackPosition(activeTrack, _gesturePlaybackTime);
+                    if (blending)
+                    {
+                        MiyukiRuntimeBoneTrack prevTrack = FindTrack(_previousGestureClip, activeTrack.humanoidBone, i);
+                        if (prevTrack != null && prevTrack.localPositions != null && prevTrack.localPositions.Length > 0)
+                        {
+                            Vector3 prevPos = SampleTrackPosition(prevTrack, _previousPlaybackTime);
+                            targetPos = Vector3.Lerp(prevPos, targetPos, easedBlend);
+                        }
+                    }
+                    activeTrack.boneTransform.localPosition = targetPos;
+                }
+
+                activeTrack.boneTransform.localRotation = targetRot;
+            }
+
+            if (isSeatedMode && isSeatedDeskClip && _leftHandBone != null && _rightHandBone != null && rootTf != null)
+            {
+                _hasCapturedClipArmTargets = true;
+                _clipLeftWristTargetWorld = _leftHandBone.position;
+                _clipRightWristTargetWorld = _rightHandBone.position;
+                _clipLeftHandRotWorld = _leftHandBone.rotation;
+                _clipRightHandRotWorld = _rightHandBone.rotation;
+                _clipLeftElbowPoleWorld = _leftLowerArmBone != null ? _leftLowerArmBone.position : rootTf.TransformPoint(new Vector3(-0.30f, 0.74f, 0.04f));
+                _clipRightElbowPoleWorld = _rightLowerArmBone != null ? _rightLowerArmBone.position : rootTf.TransformPoint(new Vector3(0.30f, 0.74f, 0.04f));
+            }
+            else
+            {
+                _hasCapturedClipArmTargets = false;
+            }
+
+            // Pass 2: Layer OrganicLayerEvaluator deltas & QuaternionSpringDamper
+            for (int i = 0; i < tracks.Count; i++)
+            {
+                MiyukiRuntimeBoneTrack activeTrack = tracks[i];
+                if (activeTrack == null || activeTrack.boneTransform == null) continue;
+
+                Quaternion targetRot = activeTrack.boneTransform.localRotation;
+
+                // Option 1 Visible-Hands ASMR & seated desk clips: lock resting arms/hands against additive sway
+                bool lockRestingLimb = (isAsmrHeadRest || isSeatedDeskClip) && activeTrack.isLimbBone;
+                Vector3 additiveRad = lockRestingLimb
+                    ? Vector3.zero
+                    : _organicEvaluator.EvaluateAdditiveEulerRad(
+                        activeTrack.humanoidBone,
+                        _elapsedDynamicsTime,
+                        idleScale,
+                        speechScale,
+                        isNeutralGesture);
+
+                if (additiveRad.sqrMagnitude > 1e-8f &&
+                    _restPoseByTransform.TryGetValue(activeTrack.boneTransform, out MiyukiBoneRestPose restPose))
+                {
+                    Quaternion qCharAdd = Quaternion.Normalize(Quaternion.Euler(
+                        additiveRad.x * Mathf.Rad2Deg,
+                        -additiveRad.y * Mathf.Rad2Deg,
+                        -additiveRad.z * Mathf.Rad2Deg));
+                    Quaternion invInitWorld = Quaternion.Inverse(restPose.initWorldRotation);
+                    Quaternion qAddLocal = invInitWorld * qCharAdd * restPose.initWorldRotation;
+                    targetRot = Quaternion.Normalize(targetRot * qAddLocal);
+                }
+
+                float smoothTime = activeTrack.isFingerBone ? baseSpringTime * 0.65f : baseSpringTime;
+                activeTrack.boneTransform.localRotation = _boneSpringDamper.Step(
+                    activeTrack.humanoidBone,
+                    targetRot,
+                    smoothTime,
+                    dt);
+            }
+        }
+
+        public void NotifySeatedActivityWristTransition(Transform rootTf, MiyukiIkController ikController)
+        {
+            if (ikController == null || rootTf == null) return;
+            Vector3 curL = _leftHandBone != null ? _leftHandBone.position : rootTf.TransformPoint(new Vector3(-0.128f, 0.753f, 0.244f));
+            Vector3 curR = _rightHandBone != null ? _rightHandBone.position : rootTf.TransformPoint(new Vector3(0.136f, 0.751f, 0.258f));
+            ikController.TriggerWristClearanceTransition(curL, curR, true, true, 0.34f, 0.05f);
+        }
+
+        public void EvaluateRuntimeSeatedArmIk(float dt, MiyukiIkController ikController, bool isSeatedMode, string currentGesture)
+        {
+            if (ikController == null || !isSeatedMode || !_hasCapturedClipArmTargets) return;
+
+            string clipName = _activeGestureClip != null ? _activeGestureClip.name : currentGesture;
+            bool isSipTea = string.Equals(clipName, "Seated_Sip_Tea", StringComparison.OrdinalIgnoreCase);
+            bool isStretch = string.Equals(clipName, "Seated_Overhead_Stretch_Yawn", StringComparison.OrdinalIgnoreCase);
+            bool isStandWave = string.Equals(clipName, "StandUp_Wave_And_Sit", StringComparison.OrdinalIgnoreCase);
+            if (isStretch || isStandWave) return;
+
+            float leftPin = 1.0f;
+            float rightPin = 1.0f;
+            if (isSipTea && _activeGestureClip != null && _activeGestureClip.duration > 1e-4f)
+            {
+                float p = Mathf.Clamp01(_gesturePlaybackTime / _activeGestureClip.duration);
+                if (p < 0.15f)
+                {
+                    rightPin = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((p - 0.06f) / 0.09f));
+                }
+                else if (p > 0.85f)
+                {
+                    rightPin = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((p - 0.85f) / 0.10f));
+                }
+                else
+                {
+                    rightPin = 0f;
+                }
+            }
+            const float minWristY = 0.728f;
+
+            ikController.StepArmIk(
+                dt,
+                _clipLeftWristTargetWorld,
+                _clipRightWristTargetWorld,
+                _clipLeftElbowPoleWorld,
+                _clipRightElbowPoleWorld,
+                _clipLeftHandRotWorld,
+                _clipRightHandRotWorld,
+                leftPin,
+                rightPin,
+                minWristY);
+        }
+
+        public void StepHeadpatDynamics(float dt, string currentGesture, bool isHeadpatStroking, Vector2 headpatStrokeDelta)
+        {
+            bool patting = isHeadpatStroking || string.Equals(currentGesture, "Headpat_React", StringComparison.OrdinalIgnoreCase);
+            float goal = patting ? 1f : 0f;
+            float rate = patting ? 9f : 3.2f;
+            _headpatDynamicsWeight = Mathf.Lerp(_headpatDynamicsWeight, goal, 1f - Mathf.Exp(-rate * Mathf.Max(0f, dt)));
+            if (_headpatDynamicsWeight < 0.002f) _headpatDynamicsWeight = 0f;
+
+            if (_headpatDynamicsWeight > 0.002f && _ahogeBone != null &&
+                _springBoneInitRotByTransform.TryGetValue(_ahogeBone, out Quaternion ahogeBase))
+            {
+                float perk = Mathf.Sin(_elapsedDynamicsTime * 7.2f) * 8.5f * _headpatDynamicsWeight;
+                float tilt = (isHeadpatStroking ? Mathf.Clamp(headpatStrokeDelta.x * 16f, -14f, 14f) : 6f) * _headpatDynamicsWeight;
+                _ahogeBone.localRotation = ahogeBase * Quaternion.Euler(perk, 0f, tilt);
+            }
+        }
+
+        public void ApplyLookAtOverlay(
+            float dt,
+            Transform rootTf,
+            MiyukiIkController ikController,
+            string currentLiveliness,
+            bool isThinking)
+        {
+            if (ikController == null || rootTf == null) return;
+
+            InteractionLivelinessProfile liveliness = InteractionLivelinessProfile.ForPreset(currentLiveliness);
+            ikController.saccadeScale = liveliness.SaccadeScale;
+            ikController.isThinking = isThinking;
+            ikController.StepSaccades(dt);
+
+            float goalYaw = 0f;
+            float goalPitch = 0f;
+
+            if (ikController.ikActive)
+            {
+                Vector3 desiredPos = ikController.targetTransform != null
+                    ? ikController.targetTransform.position
+                    : ikController.targetPosition;
+                Vector3 headOrigin = _headBone != null
+                    ? _headBone.position
+                    : rootTf.position + Vector3.up * 1.45f;
+
+                Vector3 worldDir = desiredPos - headOrigin;
+                if (worldDir.sqrMagnitude > 1e-4f)
+                {
+                    Vector3 localDir = Quaternion.Inverse(rootTf.rotation) * worldDir.normalized;
+                    if (localDir.z > 0.01f)
+                    {
+                        goalYaw = Mathf.Clamp(Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg, ikController.minYawDeg, ikController.maxYawDeg);
+                        goalPitch = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(localDir.y, -1f, 1f)) * Mathf.Rad2Deg, ikController.minPitchDeg, ikController.maxPitchDeg);
+                    }
+                }
+            }
+
+            float safeDt = Mathf.Max(dt, 0.001f);
+            float eyeAlpha = 1f - Mathf.Exp(-safeDt / Mathf.Max(0.02f, ikController.eyeSmoothTime));
+            float headAlpha = 1f - Mathf.Exp(-safeDt / Mathf.Max(0.04f, ikController.headSmoothTime));
+            float chestAlpha = 1f - Mathf.Exp(-safeDt / Mathf.Max(0.08f, ikController.chestSmoothTime));
+
+            _eyeYawDeg = Mathf.Lerp(_eyeYawDeg, goalYaw, eyeAlpha);
+            _eyePitchDeg = Mathf.Lerp(_eyePitchDeg, goalPitch, eyeAlpha);
+            _headYawDeg = Mathf.Lerp(_headYawDeg, goalYaw, headAlpha);
+            _headPitchDeg = Mathf.Lerp(_headPitchDeg, goalPitch, headAlpha);
+            _chestYawDeg = Mathf.Lerp(_chestYawDeg, goalYaw, chestAlpha);
+            _chestPitchDeg = Mathf.Lerp(_chestPitchDeg, goalPitch, chestAlpha);
+
+            Vector2 saccade = ikController.CurrentSaccadeOffsetDeg;
+            float totalEyeYaw = Mathf.Clamp(_eyeYawDeg * ikController.eyesWeight + saccade.x, -16f, 16f);
+            float totalEyePitch = Mathf.Clamp(_eyePitchDeg * ikController.eyesWeight + saccade.y, -12f, 12f);
+
+            if (Mathf.Abs(_chestYawDeg) > 0.04f || Mathf.Abs(_chestPitchDeg) > 0.04f)
+            {
+                if (_upperChestBone != null && ikController.bodyWeight > 0.001f)
+                {
+                    float w = ikController.bodyWeight;
+                    ApplyWorldAlignedDeltaRotation(_upperChestBone, -_chestPitchDeg * w, _chestYawDeg * w);
+                }
+            }
+
+            if (Mathf.Abs(_headYawDeg) > 0.04f || Mathf.Abs(_headPitchDeg) > 0.04f)
+            {
+                if (_neckBone != null && ikController.headWeight > 0.001f)
+                {
+                    float w = ikController.headWeight * 0.4f;
+                    ApplyWorldAlignedDeltaRotation(_neckBone, -_headPitchDeg * w, _headYawDeg * w);
+                }
+                if (_headBone != null && ikController.headWeight > 0.001f)
+                {
+                    float w = ikController.headWeight * 0.6f;
+                    ApplyWorldAlignedDeltaRotation(_headBone, -_headPitchDeg * w, _headYawDeg * w);
+                }
+            }
+
+            if (Mathf.Abs(totalEyeYaw) > 0.03f || Mathf.Abs(totalEyePitch) > 0.03f)
+            {
+                if (_leftEyeBone != null)
+                {
+                    ApplyWorldAlignedDeltaRotation(_leftEyeBone, -totalEyePitch, totalEyeYaw);
+                }
+                if (_rightEyeBone != null)
+                {
+                    ApplyWorldAlignedDeltaRotation(_rightEyeBone, -totalEyePitch, totalEyeYaw);
+                }
+            }
+        }
+
+        public void ApplyWorldAlignedDeltaRotation(Transform bone, float pitchDeg, float yawDeg)
+        {
+            if (bone == null) return;
+            Quaternion qChar = Quaternion.Euler(pitchDeg, yawDeg, 0f);
+            if (_restPoseByTransform.TryGetValue(bone, out MiyukiBoneRestPose rest))
+            {
+                Quaternion invWorld = Quaternion.Inverse(rest.initWorldRotation);
+                bone.localRotation = Quaternion.Normalize(bone.localRotation * (invWorld * qChar * rest.initWorldRotation));
+            }
+            else
+            {
+                bone.localRotation = Quaternion.Normalize(bone.localRotation * qChar);
+            }
+        }
+
+        public void ApplyCharacterSpaceDeltaOnCurrentPose(Transform rootTf, Transform bone, float pitchDeg, float yawDeg, float rollDeg)
+        {
+            if (bone == null || rootTf == null) return;
+            Quaternion invRoot = Quaternion.Inverse(rootTf.rotation);
+            Quaternion curCharRot = invRoot * bone.rotation;
+            Quaternion parentCharRot = bone.parent != null
+                ? invRoot * bone.parent.rotation
+                : Quaternion.identity;
+            Quaternion qChar = Quaternion.Euler(pitchDeg, yawDeg, rollDeg);
+            bone.localRotation = Quaternion.Normalize(Quaternion.Inverse(parentCharRot) * qChar * curCharRot);
+        }
+
+        public void ApplyCharacterSpaceAdditiveDelta(
+            Transform rootTf,
+            HumanBodyBones boneId,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance,
+            float pitchDeg,
+            float yawDeg,
+            float rollDeg)
+        {
+            Transform bone = GetHumanoidBoneTransform(boneId, characterAnimator, vrmInstance);
+            if (bone == null) return;
+            ApplyCharacterSpaceDeltaOnCurrentPose(rootTf, bone, pitchDeg, yawDeg, rollDeg);
+        }
+
+        public void EvaluateClipPoseImmediate(
+            Transform rootTf,
+            Animator characterAnimator,
+            string clipName,
+            float timeSec,
+            bool isSeatedMode,
+            string currentGesture)
+        {
+            RestoreRestPoses();
+
+            if (string.IsNullOrWhiteSpace(clipName) ||
+                !_gestureLookup.TryGetValue(clipName.Trim(), out MiyukiRuntimeGestureClip clip) ||
+                clip == null)
+            {
+                return;
+            }
+
+            float t = clip.loop && clip.duration > 1e-4f
+                ? Mathf.Repeat(timeSec, clip.duration)
+                : Mathf.Clamp(timeSec, 0f, Mathf.Max(0f, clip.duration));
+
+            for (int i = 0; i < clip.tracks.Count; i++)
+            {
+                MiyukiRuntimeBoneTrack tr = clip.tracks[i];
+                if (tr?.boneTransform == null) continue;
+                tr.boneTransform.localRotation = SampleTrackRotation(tr, t);
+                if (tr.localPositions != null && tr.localPositions.Length > 0)
+                {
+                    tr.boneTransform.localPosition = SampleTrackPosition(tr, t);
+                }
+            }
+
+            if (isSeatedMode && !clip.includesLowerBodyPose)
+            {
+                ApplySeatedLowerBodyPoseIfActive(rootTf, characterAnimator, isSeatedMode, currentGesture);
+            }
+        }
+
+        public bool ApplyEditorPreviewClipFirstFrame(bool isSeatedMode)
+        {
+            MiyukiRuntimeGestureClip targetClip = null;
+            if (isSeatedMode)
+            {
+                _gestureLookup.TryGetValue("Seated_Idle_Breathe", out targetClip);
+            }
+            if (targetClip == null)
+            {
+                _gestureLookup.TryGetValue("Idle", out targetClip);
+            }
+            if (targetClip == null)
+            {
+                foreach (var kvp in _gestureLookup)
+                {
+                    if (kvp.Value != null)
+                    {
+                        targetClip = kvp.Value;
+                        break;
+                    }
+                }
+            }
+
+            if (targetClip?.tracks == null) return false;
+            bool appliedLowerBodyClip = targetClip.includesLowerBodyPose;
+            for (int i = 0; i < targetClip.tracks.Count; i++)
+            {
+                MiyukiRuntimeBoneTrack tr = targetClip.tracks[i];
+                if (tr?.boneTransform != null && tr.rotations != null && tr.rotations.Length > 0)
+                {
+                    tr.boneTransform.localRotation = tr.rotations[0];
+                }
+                if (tr?.boneTransform != null && tr.localPositions != null && tr.localPositions.Length > 0)
+                {
+                    tr.boneTransform.localPosition = tr.localPositions[0];
+                }
+            }
+            return appliedLowerBodyClip;
+        }
+
+        public void ApplySeatedLowerBodyPoseIfActive(
+            Transform rootTf,
+            Animator characterAnimator,
+            bool isSeatedMode,
+            string currentGesture)
+        {
+            if (!isSeatedMode || _hipsBone == null || rootTf == null) return;
+            if (_activeGestureClip != null && _activeGestureClip.includesLowerBodyPose) return;
+
+            EnsureVrmaTPoseCache(rootTf, characterAnimator);
+
+            if (TryGetBasePose(_hipsBone, out MiyukiBoneRestPose hipsBase))
+            {
+                // Seat cushion top is at y=0.45m, centered around z=-0.10m; boots rest cleanly on rug (y=0.006m)
+                _hipsBone.localPosition = hipsBase.localPosition + new Vector3(0f, -0.370f, -0.10f);
+                if (string.Equals(currentGesture, "Idle", StringComparison.OrdinalIgnoreCase))
+                {
+                    _hipsBone.localRotation = hipsBase.localRotation;
+                }
+            }
+
+            ApplySeatedBoneFromTPose(_leftUpperLegBone, -87f, 3f);
+            ApplySeatedBoneFromTPose(_rightUpperLegBone, -87f, -3f);
+            ApplySeatedBoneFromTPose(_leftLowerLegBone, 87f, 0f);
+            ApplySeatedBoneFromTPose(_rightLowerLegBone, 87f, 0f);
+            if (_leftFootBone != null && TryGetBasePose(_leftFootBone, out MiyukiBoneRestPose lfBase))
+                _leftFootBone.localRotation = lfBase.localRotation;
+            if (_rightFootBone != null && TryGetBasePose(_rightFootBone, out MiyukiBoneRestPose rfBase))
+                _rightFootBone.localRotation = rfBase.localRotation;
+
+            // In default seated Idle, pitch upper arms slightly forward and bend forearms cleanly above the desk mat
+            if (string.Equals(currentGesture, "Idle", StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyCharacterSpaceDeltaOnCurrentPose(rootTf, _leftUpperArmBone, -24f, 0f, -4f);
+                ApplyCharacterSpaceDeltaOnCurrentPose(rootTf, _rightUpperArmBone, -24f, 0f, 4f);
+                ApplyCharacterSpaceDeltaOnCurrentPose(rootTf, _leftLowerArmBone, -76f, 6f, 0f);
+                ApplyCharacterSpaceDeltaOnCurrentPose(rootTf, _rightLowerArmBone, -76f, -6f, 0f);
+            }
+        }
+
+        private bool TryGetBasePose(Transform tf, out MiyukiBoneRestPose pose)
+        {
+            if (_vrmaTPoseByTransform != null && tf != null && _vrmaTPoseByTransform.TryGetValue(tf, out pose)) return true;
+            if (tf != null && _restPoseByTransform.TryGetValue(tf, out pose)) return true;
+            pose = default;
+            return false;
+        }
+
+        private void ApplySeatedBoneFromTPose(Transform bone, float pitchDeg, float yawDeg)
+        {
+            if (bone == null) return;
+            Quaternion qChar = Quaternion.Euler(pitchDeg, yawDeg, 0f);
+            if (TryGetBasePose(bone, out MiyukiBoneRestPose basePose))
+            {
+                Quaternion invWorld = Quaternion.Inverse(basePose.initWorldRotation);
+                bone.localRotation = Quaternion.Normalize(basePose.localRotation * (invWorld * qChar * basePose.initWorldRotation));
+            }
+            else
+            {
+                bone.localRotation = Quaternion.Normalize(bone.localRotation * qChar);
+            }
+        }
+
+        public Vector3 GetHipsWorldPosition(Transform rootTf)
+        {
+            if (_hipsBone != null) return _hipsBone.position;
+            return (rootTf != null ? rootTf.position : Vector3.zero) + Vector3.up * 0.94f;
+        }
+
+        private Vector3 ConvertCharacterOffsetToHipsParentSpace(Transform rootTf, Vector3 hipsOffsetCharSpace)
+        {
+            if (_hipsBone == null || rootTf == null || _hipsBone.parent == null || _hipsBone.parent == rootTf)
+            {
+                return hipsOffsetCharSpace;
+            }
+            Vector3 worldOffset = rootTf.TransformVector(hipsOffsetCharSpace);
+            return _hipsBone.parent.InverseTransformVector(worldOffset);
+        }
+
+        public void ApplyDanceHipsOffset(
+            Transform rootTf,
+            Vector3 hipsOffsetCharSpace,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            if (_hipsBone == null)
+            {
+                _hipsBone = GetHumanoidBoneTransform(HumanBodyBones.Hips, characterAnimator, vrmInstance);
+            }
+            if (_hipsBone == null) return;
+            if (_restPoseByTransform.TryGetValue(_hipsBone, out MiyukiBoneRestPose hipsRest))
+            {
+                Vector3 pos = hipsRest.localPosition + ConvertCharacterOffsetToHipsParentSpace(rootTf, hipsOffsetCharSpace);
+                pos.y = Mathf.Max(0.45f, pos.y);
+                _hipsBone.localPosition = pos;
+            }
+        }
+
+        public void ApplyDanceBoneNormalizedRotation(
+            HumanBodyBones boneId,
+            Quaternion normalizedCharRotation,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            Transform bone = GetHumanoidBoneTransform(boneId, characterAnimator, vrmInstance);
+            if (bone == null) return;
+            if (_restPoseByTransform.TryGetValue(bone, out MiyukiBoneRestPose rest))
+            {
+                Quaternion invWorld = Quaternion.Inverse(rest.initWorldRotation);
+                Quaternion localDelta = invWorld * Quaternion.Normalize(normalizedCharRotation) * rest.initWorldRotation;
+                bone.localRotation = Quaternion.Normalize(rest.localRotation * localDelta);
+            }
+            else
+            {
+                bone.localRotation = Quaternion.Normalize(normalizedCharRotation);
+            }
+        }
+
+        private void EnsureVrmaTPoseCache(Transform rootTf, Animator characterAnimator)
+        {
+            if (_vrmaTPoseCacheBuilt) return;
+            _vrmaTPoseCacheBuilt = true;
+            _vrmaTPoseByTransform ??= new Dictionary<Transform, MiyukiBoneRestPose>(64);
+            _vrmaTPoseByTransform.Clear();
+            if (rootTf == null) return;
+
+            _skelLocalRotScratch.Clear();
+            _skelLocalPosScratch.Clear();
+            if (characterAnimator != null && characterAnimator.avatar != null)
+            {
+                SkeletonBone[] skel = characterAnimator.avatar.humanDescription.skeleton;
+                if (skel != null)
+                {
+                    for (int i = 0; i < skel.Length; i++)
+                    {
+                        if (!string.IsNullOrEmpty(skel[i].name) && !_skelLocalRotScratch.ContainsKey(skel[i].name))
+                        {
+                            _skelLocalRotScratch[skel[i].name] = Quaternion.Normalize(skel[i].rotation);
+                            _skelLocalPosScratch[skel[i].name] = skel[i].position;
+                        }
+                    }
+                }
+            }
+
+            if (_skelLocalRotScratch.Count == 0)
+            {
+                foreach (var kvp in _restPoseByTransform)
+                {
+                    _vrmaTPoseByTransform[kvp.Key] = kvp.Value;
+                }
+                return;
+            }
+
+            WalkTPoseHierarchy(rootTf, Quaternion.identity);
+        }
+
+        private void WalkTPoseHierarchy(Transform node, Quaternion parentWorldRot)
+        {
+            for (int i = 0; i < node.childCount; i++)
+            {
+                Transform child = node.GetChild(i);
+                if (child == null) continue;
+                Quaternion localRot = _skelLocalRotScratch.TryGetValue(child.name, out Quaternion sr)
+                    ? sr
+                    : (_restPoseByTransform.TryGetValue(child, out MiyukiBoneRestPose rp) ? rp.localRotation : child.localRotation);
+                Vector3 localPos = _skelLocalPosScratch.TryGetValue(child.name, out Vector3 sp)
+                    ? sp
+                    : (_restPoseByTransform.TryGetValue(child, out MiyukiBoneRestPose rp2) ? rp2.localPosition : child.localPosition);
+                Quaternion worldRot = Quaternion.Normalize(parentWorldRot * localRot);
+                _vrmaTPoseByTransform[child] = new MiyukiBoneRestPose
+                {
+                    bone = child,
+                    localPosition = localPos,
+                    localRotation = localRot,
+                    initWorldRotation = worldRot
+                };
+                WalkTPoseHierarchy(child, worldRot);
+            }
+        }
+
+        public void ResetHumanoidNonFingerBonesToVrmaTPose(
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            EnsureVrmaTPoseCache(rootTf, characterAnimator);
+            if (_vrmaTPoseByTransform == null || _vrmaTPoseByTransform.Count == 0) return;
+
+            for (int i = 0; i < VrmaCoreHumanoidBones.Length; i++)
+            {
+                Transform tf = GetHumanoidBoneTransform(VrmaCoreHumanoidBones[i], characterAnimator, vrmInstance);
+                if (tf != null && _vrmaTPoseByTransform.TryGetValue(tf, out MiyukiBoneRestPose tPose))
+                {
+                    tf.localRotation = tPose.localRotation;
+                }
+            }
+        }
+
+        public void ApplyVrmaHipsOffset(
+            Transform rootTf,
+            Vector3 hipsOffsetCharSpace,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            if (_hipsBone == null)
+            {
+                _hipsBone = GetHumanoidBoneTransform(HumanBodyBones.Hips, characterAnimator, vrmInstance);
+            }
+            if (_hipsBone == null) return;
+            EnsureVrmaTPoseCache(rootTf, characterAnimator);
+            if (_vrmaTPoseByTransform != null && _vrmaTPoseByTransform.TryGetValue(_hipsBone, out MiyukiBoneRestPose tPose))
+            {
+                Vector3 pos = tPose.localPosition + ConvertCharacterOffsetToHipsParentSpace(rootTf, hipsOffsetCharSpace);
+                pos.y = Mathf.Max(0.45f, pos.y);
+                _hipsBone.localPosition = pos;
+                return;
+            }
+            ApplyDanceHipsOffset(rootTf, hipsOffsetCharSpace, characterAnimator, vrmInstance);
+        }
+
+        public void ApplyVrmaBoneNormalizedRotation(
+            Transform rootTf,
+            HumanBodyBones boneId,
+            Quaternion normalizedCharRotation,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            Transform bone = GetHumanoidBoneTransform(boneId, characterAnimator, vrmInstance);
+            if (bone == null) return;
+            EnsureVrmaTPoseCache(rootTf, characterAnimator);
+            if (_vrmaTPoseByTransform != null && _vrmaTPoseByTransform.TryGetValue(bone, out MiyukiBoneRestPose tPose))
+            {
+                Quaternion invWorld = Quaternion.Inverse(tPose.initWorldRotation);
+                Quaternion localDelta = invWorld * Quaternion.Normalize(normalizedCharRotation) * tPose.initWorldRotation;
+                bone.localRotation = Quaternion.Normalize(tPose.localRotation * localDelta);
+            }
+            else
+            {
+                ApplyDanceBoneNormalizedRotation(boneId, normalizedCharRotation, characterAnimator, vrmInstance);
+            }
+        }
+
+        public bool CaptureCurrentDancePoseSnapshot(
+            Dictionary<Transform, Quaternion> outBoneLocalRots,
+            out Vector3 outHipsLocalPos,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            outHipsLocalPos = Vector3.zero;
+            if (outBoneLocalRots == null) return false;
+            outBoneLocalRots.Clear();
+
+            if (_hipsBone == null) _hipsBone = GetHumanoidBoneTransform(HumanBodyBones.Hips, characterAnimator, vrmInstance);
+
+            for (int i = 0; i < _restPoses.Count; i++)
+            {
+                Transform tf = _restPoses[i].bone;
+                if (tf != null)
+                {
+                    outBoneLocalRots[tf] = tf.localRotation;
+                }
+            }
+            if (_hipsBone != null)
+            {
+                outHipsLocalPos = _hipsBone.localPosition;
+            }
+            return outBoneLocalRots.Count > 0;
+        }
+
+        public void BlendCurrentDancePoseFromSnapshot(
+            Dictionary<Transform, Quaternion> fromBoneLocalRots,
+            Vector3 fromHipsLocalPos,
+            float linearProgress01,
+            bool clampOverlayXZ = false,
+            float maxOverlayXZ = 0.06f)
+        {
+            if (fromBoneLocalRots == null || fromBoneLocalRots.Count == 0) return;
+            float w = Mathf.Lerp(Mathf.Clamp01(linearProgress01), EvaluateQuinticEase01(linearProgress01), 0.35f);
+            foreach (var kvp in fromBoneLocalRots)
+            {
+                if (kvp.Key != null)
+                {
+                    kvp.Key.localRotation = Quaternion.Slerp(kvp.Value, kvp.Key.localRotation, w);
+                }
+            }
+            if (_hipsBone != null)
+            {
+                Vector3 targetPos = _hipsBone.localPosition;
+                Vector3 blendedPos = Vector3.Lerp(fromHipsLocalPos, targetPos, w);
+                // When rising from seated desk posture into standing dance, lift hips Y slightly ahead so knees never fold into floor clamp
+                if (fromHipsLocalPos.y < targetPos.y - 0.12f)
+                {
+                    float wLiftY = EvaluateQuinticEase01(Mathf.Clamp01(linearProgress01 * 1.25f));
+                    blendedPos.y = Mathf.Lerp(fromHipsLocalPos.y, targetPos.y, wLiftY);
+                }
+                if (clampOverlayXZ && _restPoseByTransform.TryGetValue(_hipsBone, out MiyukiBoneRestPose hipsRest))
+                {
+                    blendedPos.x = hipsRest.localPosition.x + Mathf.Clamp(blendedPos.x - hipsRest.localPosition.x, -maxOverlayXZ, maxOverlayXZ);
+                    blendedPos.z = hipsRest.localPosition.z + Mathf.Clamp(blendedPos.z - hipsRest.localPosition.z, -maxOverlayXZ, maxOverlayXZ);
+                }
+                _hipsBone.localPosition = blendedPos;
+            }
+        }
+
+        public void EvaluateBuiltInDanceClipAtTime(
+            string clipName,
+            float timeSec,
+            bool clampOverlayXZ,
+            float maxOverlayXZ)
+        {
+            string target = string.IsNullOrWhiteSpace(clipName) ? "Dance_Crystal_Idol_Step" : clipName.Trim();
+            if (!_gestureLookup.TryGetValue(target, out MiyukiRuntimeGestureClip clip) || clip == null)
+            {
+                _gestureLookup.TryGetValue("Idle", out clip);
+            }
+            if (clip == null || clip.tracks == null) return;
+
+            float t = clip.loop && clip.duration > 1e-4f
+                ? Mathf.Repeat(timeSec, clip.duration)
+                : Mathf.Clamp(timeSec, 0f, Mathf.Max(0f, clip.duration));
+
+            List<MiyukiRuntimeBoneTrack> tracks = clip.tracks;
+            for (int i = 0; i < tracks.Count; i++)
+            {
+                MiyukiRuntimeBoneTrack tr = tracks[i];
+                if (tr?.boneTransform == null) continue;
+                tr.boneTransform.localRotation = SampleTrackRotation(tr, t);
+                if (tr.localPositions != null && tr.localPositions.Length > 0)
+                {
+                    Vector3 pos = SampleTrackPosition(tr, t);
+                    if (clampOverlayXZ &&
+                        string.Equals(tr.humanoidBone, "Hips", StringComparison.OrdinalIgnoreCase) &&
+                        _restPoseByTransform.TryGetValue(tr.boneTransform, out MiyukiBoneRestPose hipsRest))
+                    {
+                        pos.x = hipsRest.localPosition.x + Mathf.Clamp(pos.x - hipsRest.localPosition.x, -maxOverlayXZ, maxOverlayXZ);
+                        pos.z = hipsRest.localPosition.z + Mathf.Clamp(pos.z - hipsRest.localPosition.z, -maxOverlayXZ, maxOverlayXZ);
+                    }
+                    tr.boneTransform.localPosition = pos;
+                }
+            }
+        }
+
+        public void ResetOverlayFootPlantState()
+        {
+            _hasPrevLeftFootPos = false;
+            _hasPrevRightFootPos = false;
+            _leftFootPlanted = false;
+            _rightFootPlanted = false;
+        }
+
+        public void ApplyOverlayFootPlanting(float dt, Transform rootTf)
+        {
+            if (dt <= 1e-5f || _hipsBone == null || rootTf == null) return;
+            float rootY = rootTf.position.y;
+            Vector3 rootFwd = rootTf.forward;
+
+            StepSingleOverlayFootPlant(
+                _leftUpperLegBone, _leftLowerLegBone, _leftFootBone,
+                rootY, rootFwd, dt,
+                ref _hasPrevLeftFootPos, ref _prevLeftFootWorldPos,
+                ref _leftFootPlanted, ref _leftFootPlantedWorldPos);
+            StepSingleOverlayFootPlant(
+                _rightUpperLegBone, _rightLowerLegBone, _rightFootBone,
+                rootY, rootFwd, dt,
+                ref _hasPrevRightFootPos, ref _prevRightFootWorldPos,
+                ref _rightFootPlanted, ref _rightFootPlantedWorldPos);
+        }
+
+        private void StepSingleOverlayFootPlant(
+            Transform upperLeg,
+            Transform lowerLeg,
+            Transform foot,
+            float rootY,
+            Vector3 rootForward,
+            float dt,
+            ref bool hasPrevPos,
+            ref Vector3 prevPos,
+            ref bool isPlanted,
+            ref Vector3 plantedWorldPos)
+        {
+            if (upperLeg == null || lowerLeg == null || foot == null) return;
+            Vector3 curAnkle = foot.position;
+            float invDt = 1f / Mathf.Max(dt, 1e-4f);
+            float speed = hasPrevPos ? Vector3.Distance(curAnkle, prevPos) * invDt : float.MaxValue;
+            prevPos = curAnkle;
+            hasPrevPos = true;
+
+            float heightAboveRest = (curAnkle.y - rootY) - _restFootMinLocalY;
+            bool contactNow = isPlanted
+                ? (heightAboveRest < 0.02f && Vector3.Distance(curAnkle, plantedWorldPos) < 0.18f)
+                : (speed < 0.15f && heightAboveRest < 0.02f);
+            if (contactNow)
+            {
+                if (!isPlanted)
+                {
+                    plantedWorldPos = curAnkle;
+                    plantedWorldPos.y = Mathf.Max(plantedWorldPos.y, rootY + _restFootMinLocalY - 0.002f);
+                    isPlanted = true;
+                }
+                Vector3 kneePoleWorld = lowerLeg.position + rootForward * 0.35f;
+                MiyukiIkController.SolveTwoBoneLegIkWorld(
+                    upperLeg,
+                    lowerLeg,
+                    foot,
+                    plantedWorldPos,
+                    kneePoleWorld,
+                    foot.rotation,
+                    1.0f);
+            }
+            else
+            {
+                isPlanted = false;
+            }
+        }
+
+        public void EnsureDanceFeetAboveFloor(Transform rootTf, float clearanceMeters = 0.002f)
+        {
+            if (rootTf == null || _hipsBone == null || (_leftFootBone == null && _rightFootBone == null)) return;
+            float rootY = rootTf.position.y;
+            float lift = 0f;
+
+            float floorMinAnkleY = rootY + (_restFootMinLocalY - clearanceMeters);
+            float lowestAnkleY = float.MaxValue;
+            if (_leftFootBone != null) lowestAnkleY = Mathf.Min(lowestAnkleY, _leftFootBone.position.y);
+            if (_rightFootBone != null) lowestAnkleY = Mathf.Min(lowestAnkleY, _rightFootBone.position.y);
+            if (lowestAnkleY < floorMinAnkleY)
+            {
+                lift = Mathf.Max(lift, floorMinAnkleY - lowestAnkleY);
+            }
+
+            if (_leftToesBone != null || _rightToesBone != null)
+            {
+                float floorMinToeY = rootY + (_restToeMinLocalY - clearanceMeters);
+                float lowestToeY = float.MaxValue;
+                if (_leftToesBone != null) lowestToeY = Mathf.Min(lowestToeY, _leftToesBone.position.y);
+                if (_rightToesBone != null) lowestToeY = Mathf.Min(lowestToeY, _rightToesBone.position.y);
+                if (lowestToeY < floorMinToeY)
+                {
+                    lift = Mathf.Max(lift, floorMinToeY - lowestToeY);
+                }
+            }
+
+            if (lift > 1e-5f)
+            {
+                _hipsBone.position += new Vector3(0f, lift, 0f);
+            }
+        }
+
+        public void SetTouchSpringWorldPoint(Transform rootTf, Vector3 worldPos, bool active)
+        {
+            _touchColliderActive = active;
+            if (active &&
+                !float.IsNaN(worldPos.x) && !float.IsNaN(worldPos.y) && !float.IsNaN(worldPos.z) &&
+                !float.IsInfinity(worldPos.x) && !float.IsInfinity(worldPos.y) && !float.IsInfinity(worldPos.z))
+            {
+                _touchColliderGoalWorldPos = worldPos;
+            }
+            else if (!active && rootTf != null)
+            {
+                _touchColliderGoalWorldPos = rootTf.position + new Vector3(0f, 10f, 0f);
+            }
+        }
+
+        public void EnsureTouchSpringCollider(
+            Vrm10Instance vrmInstance,
+            float upperChestRadius = 0.076f,
+            float shoulderRadius = 0.056f,
+            float upperChestSphereRadius = -1f)
+        {
+            if (vrmInstance == null) return;
+
+            Transform rootTf = vrmInstance.transform;
+            Transform existingTf = FindDescendantRecursive(rootTf, TouchSpringColliderObjectName);
+            GameObject colGo = existingTf != null ? existingTf.gameObject : null;
+            if (colGo == null)
+            {
+                colGo = new GameObject(TouchSpringColliderObjectName);
+                colGo.transform.SetParent(rootTf, false);
+                colGo.transform.position = rootTf.position + new Vector3(0f, 10f, 0f);
+            }
+
+            _touchSpringColliderTransform = colGo.transform;
+            _touchColliderCurrentWorldPos = colGo.transform.position;
+            _touchColliderGoalWorldPos = colGo.transform.position;
+
+            _touchSpringCollider = colGo.GetComponent<VRM10SpringBoneCollider>()
+                ?? colGo.AddComponent<VRM10SpringBoneCollider>();
+            _touchSpringCollider.ColliderType = VRM10SpringBoneColliderTypes.Sphere;
+            _touchSpringCollider.Radius = 0.068f;
+            _touchSpringCollider.Offset = Vector3.zero;
+
+            _touchSpringColliderGroup = colGo.GetComponent<VRM10SpringBoneColliderGroup>()
+                ?? colGo.AddComponent<VRM10SpringBoneColliderGroup>();
+            _touchSpringColliderGroup.Name = "CG_MiyukiTouchSpring";
+            if (_touchSpringColliderGroup.Colliders == null)
+            {
+                _touchSpringColliderGroup.Colliders = new List<VRM10SpringBoneCollider>();
+            }
+            if (!_touchSpringColliderGroup.Colliders.Contains(_touchSpringCollider))
+            {
+                _touchSpringColliderGroup.Colliders.Add(_touchSpringCollider);
+            }
+
+            if (vrmInstance.SpringBone != null)
+            {
+                if (!vrmInstance.SpringBone.ColliderGroups.Contains(_touchSpringColliderGroup))
+                {
+                    vrmInstance.SpringBone.ColliderGroups.Add(_touchSpringColliderGroup);
+                }
+
+                foreach (Vrm10InstanceSpringBone.Spring spring in vrmInstance.SpringBone.Springs)
+                {
+                    if (spring?.ColliderGroups != null && !spring.ColliderGroups.Contains(_touchSpringColliderGroup))
+                    {
+                        spring.ColliderGroups.Add(_touchSpringColliderGroup);
+                    }
+                }
+            }
+
+            float sphereRad = upperChestSphereRadius > 0f ? upperChestSphereRadius : (upperChestRadius + 0.008f);
+            EnsureSeatedStageSpringColliders(vrmInstance, rootTf, upperChestRadius, sphereRad, shoulderRadius);
+            _touchColliderPendingReconstruct = true;
+        }
+
+        private void EnsureSeatedStageSpringColliders(
+            Vrm10Instance vrmInstance,
+            Transform rootTf,
+            float upperChestCapsuleRadius,
+            float upperChestSphereRadius,
+            float shoulderRadius)
+        {
+            if (vrmInstance == null || vrmInstance.SpringBone == null || rootTf == null) return;
+
+            VRM10SpringBoneColliderGroup CreateStageCollider(
+                string objName,
+                string groupName,
+                VRM10SpringBoneColliderTypes colType,
+                float radius,
+                Vector3 initialLocalPos,
+                Vector3 normalOrTail,
+                out Transform tfOut)
+            {
+                Transform existing = FindDescendantRecursive(rootTf, objName);
+                GameObject go = existing != null ? existing.gameObject : new GameObject(objName);
+                if (existing == null)
+                {
+                    go.transform.SetParent(rootTf, false);
+                    go.transform.localPosition = initialLocalPos;
+                }
+                tfOut = go.transform;
+                var col = go.GetComponent<VRM10SpringBoneCollider>() ?? go.AddComponent<VRM10SpringBoneCollider>();
+                col.ColliderType = colType;
+                col.Radius = radius;
+                col.Offset = Vector3.zero;
+                if (colType == VRM10SpringBoneColliderTypes.Plane)
+                {
+                    col.Normal = normalOrTail.normalized;
+                }
+                else
+                {
+                    col.Tail = normalOrTail;
+                }
+                var grp = go.GetComponent<VRM10SpringBoneColliderGroup>() ?? go.AddComponent<VRM10SpringBoneColliderGroup>();
+                grp.Name = groupName;
+                grp.Colliders ??= new List<VRM10SpringBoneCollider>();
+                if (!grp.Colliders.Contains(col)) grp.Colliders.Add(col);
+                if (!vrmInstance.SpringBone.ColliderGroups.Contains(grp)) vrmInstance.SpringBone.ColliderGroups.Add(grp);
+                return grp;
+            }
+
+            VRM10SpringBoneColliderGroup CreateBoneColliderChain(
+                Transform bone,
+                string objName,
+                string groupName,
+                Vector3[] offsets,
+                Vector3[] tails,
+                float[] radii,
+                VRM10SpringBoneColliderTypes[] types)
+            {
+                if (bone == null) return null;
+                Transform existing = bone.Find(objName);
+                GameObject go = existing != null ? existing.gameObject : new GameObject(objName);
+                if (existing == null)
+                {
+                    go.transform.SetParent(bone, false);
+                    go.transform.localPosition = Vector3.zero;
+                    go.transform.localRotation = Quaternion.identity;
+                }
+
+                var grp = go.GetComponent<VRM10SpringBoneColliderGroup>() ?? go.AddComponent<VRM10SpringBoneColliderGroup>();
+                grp.Name = groupName;
+                grp.Colliders ??= new List<VRM10SpringBoneCollider>();
+
+                VRM10SpringBoneCollider[] existingCols = go.GetComponents<VRM10SpringBoneCollider>();
+                for (int i = 0; i < offsets.Length; i++)
+                {
+                    VRM10SpringBoneCollider col = i < existingCols.Length
+                        ? existingCols[i]
+                        : go.AddComponent<VRM10SpringBoneCollider>();
+                    col.ColliderType = types[i];
+                    col.Offset = offsets[i];
+                    col.Tail = tails[i];
+                    col.Radius = radii[i];
+                    if (!grp.Colliders.Contains(col)) grp.Colliders.Add(col);
+                }
+
+                if (!vrmInstance.SpringBone.ColliderGroups.Contains(grp)) vrmInstance.SpringBone.ColliderGroups.Add(grp);
+                return grp;
+            }
+
+            VRM10SpringBoneColliderGroup deskGrp = CreateStageCollider(
+                "MiyukiDeskSurfaceCollider", "CG_StageDeskSurface",
+                VRM10SpringBoneColliderTypes.Sphere, 0.16f, new Vector3(0f, 12f, 0f), Vector3.zero, out _deskSpringColliderTransform);
+            VRM10SpringBoneColliderGroup deskPlaneGrp = CreateStageCollider(
+                "MiyukiDeskTopPlaneCollider", "CG_StageDeskTopPlane",
+                VRM10SpringBoneColliderTypes.Plane, 0.0f, new Vector3(0f, -10f, 0f), Vector3.up, out _deskTopPlaneColliderTransform);
+            VRM10SpringBoneColliderGroup chairGrp = CreateStageCollider(
+                "MiyukiChairBackCollider", "CG_StageChairBack",
+                VRM10SpringBoneColliderTypes.Sphere, 0.16f, new Vector3(0f, 12f, 0f), Vector3.zero, out _chairBackSpringColliderTransform);
+
+            _bodyHairGroupsScratch.Clear();
+            void AddBodyChain(VRM10SpringBoneColliderGroup g) { if (g != null) _bodyHairGroupsScratch.Add(g); }
+
+            AddBodyChain(CreateBoneColliderChain(
+                _chestBone, "MiyukiChestSpringColliders", "CG_BodyChestChain",
+                new[] { new Vector3(0f, 0.08f, -0.018f), new Vector3(-0.048f, 0.08f, -0.012f) },
+                new[] { new Vector3(0f, -0.08f, -0.022f), new Vector3(0.048f, 0.08f, -0.012f) },
+                new[] { 0.092f, 0.078f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule }));
+
+            AddBodyChain(CreateBoneColliderChain(
+                _upperChestBone, "MiyukiUpperChestSpringColliders", "CG_BodyUpperChestChain",
+                new[] { new Vector3(-0.055f, 0.025f, -0.015f), new Vector3(0f, 0.01f, -0.024f) },
+                new[] { new Vector3(0.055f, 0.025f, -0.015f), Vector3.zero },
+                new[] { upperChestCapsuleRadius, upperChestSphereRadius },
+                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
+
+            AddBodyChain(CreateBoneColliderChain(
+                _leftShoulderBone, "MiyukiLeftShoulderSpringColliders", "CG_BodyLeftShoulder",
+                new[] { new Vector3(0.015f, 0.005f, -0.005f) },
+                new[] { Vector3.zero },
+                new[] { shoulderRadius },
+                new[] { VRM10SpringBoneColliderTypes.Sphere }));
+
+            AddBodyChain(CreateBoneColliderChain(
+                _rightShoulderBone, "MiyukiRightShoulderSpringColliders", "CG_BodyRightShoulder",
+                new[] { new Vector3(-0.015f, 0.005f, -0.005f) },
+                new[] { Vector3.zero },
+                new[] { shoulderRadius },
+                new[] { VRM10SpringBoneColliderTypes.Sphere }));
+
+            if (_leftUpperArmBone != null && _leftLowerArmBone != null)
+            {
+                Vector3 tailL = _leftUpperArmBone.InverseTransformPoint(_leftLowerArmBone.position);
+                AddBodyChain(CreateBoneColliderChain(
+                    _leftUpperArmBone, "MiyukiLeftUpperArmSpringColliders", "CG_BodyLeftUpperArm",
+                    new[] { Vector3.zero, tailL * 0.5f },
+                    new[] { tailL, Vector3.zero },
+                    new[] { 0.060f, 0.062f },
+                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
+            }
+
+            if (_rightUpperArmBone != null && _rightLowerArmBone != null)
+            {
+                Vector3 tailR = _rightUpperArmBone.InverseTransformPoint(_rightLowerArmBone.position);
+                AddBodyChain(CreateBoneColliderChain(
+                    _rightUpperArmBone, "MiyukiRightUpperArmSpringColliders", "CG_BodyRightUpperArm",
+                    new[] { Vector3.zero, tailR * 0.5f },
+                    new[] { tailR, Vector3.zero },
+                    new[] { 0.060f, 0.062f },
+                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
+            }
+
+            if (_leftLowerArmBone != null && _leftHandBone != null)
+            {
+                Vector3 tailLoL = _leftLowerArmBone.InverseTransformPoint(_leftHandBone.position);
+                AddBodyChain(CreateBoneColliderChain(
+                    _leftLowerArmBone, "MiyukiLeftLowerArmSpringColliders", "CG_BodyLeftLowerArm",
+                    new[] { Vector3.zero, tailLoL * 0.80f },
+                    new[] { tailLoL, Vector3.zero },
+                    new[] { 0.056f, 0.058f },
+                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
+            }
+
+            if (_rightLowerArmBone != null && _rightHandBone != null)
+            {
+                Vector3 tailLoR = _rightLowerArmBone.InverseTransformPoint(_rightHandBone.position);
+                AddBodyChain(CreateBoneColliderChain(
+                    _rightLowerArmBone, "MiyukiRightLowerArmSpringColliders", "CG_BodyRightLowerArm",
+                    new[] { Vector3.zero, tailLoR * 0.80f },
+                    new[] { tailLoR, Vector3.zero },
+                    new[] { 0.056f, 0.058f },
+                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
+            }
+
+            AddBodyChain(CreateBoneColliderChain(
+                _leftHandBone, "MiyukiLeftHandSpringColliders", "CG_BodyLeftHand",
+                new[] { new Vector3(0f, 0.045f, 0f) },
+                new[] { new Vector3(0f, 0.09f, 0f) },
+                new[] { 0.044f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule }));
+
+            AddBodyChain(CreateBoneColliderChain(
+                _rightHandBone, "MiyukiRightHandSpringColliders", "CG_BodyRightHand",
+                new[] { new Vector3(0f, 0.045f, 0f) },
+                new[] { new Vector3(0f, 0.09f, 0f) },
+                new[] { 0.044f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule }));
+
+            foreach (Vrm10InstanceSpringBone.Spring spring in vrmInstance.SpringBone.Springs)
+            {
+                if (spring?.ColliderGroups == null) continue;
+                string sName = spring.Name ?? string.Empty;
+                bool hasCordJoint = false;
+                if (spring.Joints != null)
+                {
+                    for (int j = 0; j < spring.Joints.Count; j++)
+                    {
+                        var jnt = spring.Joints[j];
+                        if (jnt != null && jnt.name.IndexOf("J_Sec_Cord", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            hasCordJoint = true;
+                            break;
+                        }
+                    }
+                }
+
+                bool isHairOrCord =
+                    hasCordJoint ||
+                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairWisp", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairBang", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("Cord", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (isHairOrCord)
+                {
+                    for (int g = 0; g < _bodyHairGroupsScratch.Count; g++)
+                    {
+                        if (!spring.ColliderGroups.Contains(_bodyHairGroupsScratch[g]))
+                        {
+                            spring.ColliderGroups.Add(_bodyHairGroupsScratch[g]);
+                        }
+                    }
+                    if (!spring.ColliderGroups.Contains(deskPlaneGrp)) spring.ColliderGroups.Add(deskPlaneGrp);
+                }
+
+                if (sName.IndexOf("Skirt", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("Tie", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    hasCordJoint)
+                {
+                    if (!spring.ColliderGroups.Contains(deskGrp)) spring.ColliderGroups.Add(deskGrp);
+                    if (!spring.ColliderGroups.Contains(chairGrp)) spring.ColliderGroups.Add(chairGrp);
+                }
+            }
+        }
+
+        public void EnsureTouchSpringColliderReconstructedIfReady(Vrm10Instance vrmInstance, bool isVrmRuntimeReady)
+        {
+            if (!_touchColliderPendingReconstruct || !isVrmRuntimeReady || vrmInstance == null) return;
+            _touchColliderPendingReconstruct = false;
+            try
+            {
+                vrmInstance.Runtime?.SpringBone?.ReconstructSpringBone();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiAvatarPoseCompositor] SpringBone touch collider reconstruct warning: {ex.Message}");
+            }
+        }
+
+        public void StepTouchSpringColliderPosition(float dt)
+        {
+            if (_touchSpringColliderTransform == null) return;
+            if (!_touchColliderActive && !_touchSpringColliderTransform.gameObject.activeInHierarchy) return;
+
+            float speedAlpha = _touchColliderActive ? 1f - Mathf.Exp(-24f * Mathf.Clamp(dt, 0f, 0.1f)) : 1f;
+            _touchColliderCurrentWorldPos = Vector3.Lerp(_touchColliderCurrentWorldPos, _touchColliderGoalWorldPos, speedAlpha);
+            _touchSpringColliderTransform.position = _touchColliderCurrentWorldPos;
+        }
+
+        public void StepSeatedStageColliders(Transform rootTf, bool isSeatedMode)
+        {
+            if (rootTf == null) return;
+            if (_deskSpringColliderTransform != null)
+            {
+                _deskSpringColliderTransform.position = isSeatedMode
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.65f, 0.34f))
+                    : rootTf.position + new Vector3(0f, 12f, 0f);
+            }
+            if (_deskTopPlaneColliderTransform != null)
+            {
+                _deskTopPlaneColliderTransform.position = isSeatedMode
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.715f, 0.36f))
+                    : rootTf.position + new Vector3(0f, -10f, 0f);
+                _deskTopPlaneColliderTransform.rotation = Quaternion.identity;
+            }
+            if (_chairBackSpringColliderTransform != null)
+            {
+                _chairBackSpringColliderTransform.position = isSeatedMode
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.74f, -0.24f))
+                    : rootTf.position + new Vector3(0f, 12f, 0f);
+            }
+        }
+
+        public void SettleSpringBonesForEditModePreview(
+            Transform rootTf,
+            Vrm10Instance vrmInstance,
+            bool isSeatedMode,
+            int steps = 48,
+            float dt = 1f / 60f)
+        {
+            if (Application.isPlaying || vrmInstance == null || vrmInstance.SpringBone == null) return;
+
+            for (int i = 0; i < _springBoneInitPoses.Count; i++)
+            {
+                var item = _springBoneInitPoses[i];
+                if (item.bone != null) item.bone.localRotation = item.localRotation;
+            }
+            StepSeatedStageColliders(rootTf, isSeatedMode);
+
+            var springs = vrmInstance.SpringBone.Springs;
+            if (springs == null || springs.Count == 0) return;
+
+            int chainCount = springs.Count;
+            var prevTips = new List<Vector3[]>(chainCount);
+            var curTips = new List<Vector3[]>(chainCount);
+            var boneLens = new List<float[]>(chainCount);
+            var initLocalDirs = new List<Vector3[]>(chainCount);
+
+            for (int s = 0; s < chainCount; s++)
+            {
+                var sp = springs[s];
+                int n = sp?.Joints != null ? sp.Joints.Count : 0;
+                if (n < 2)
+                {
+                    prevTips.Add(null);
+                    curTips.Add(null);
+                    boneLens.Add(null);
+                    initLocalDirs.Add(null);
+                    continue;
+                }
+
+                var pt = new Vector3[n - 1];
+                var ct = new Vector3[n - 1];
+                var bl = new float[n - 1];
+                var ld = new Vector3[n - 1];
+                for (int j = 0; j < n - 1; j++)
+                {
+                    Transform cur = sp.Joints[j]?.transform;
+                    Transform nxt = sp.Joints[j + 1]?.transform;
+                    if (cur != null && nxt != null)
+                    {
+                        pt[j] = nxt.position;
+                        ct[j] = nxt.position;
+                        bl[j] = Mathf.Max(0.01f, Vector3.Distance(cur.position, nxt.position));
+                        ld[j] = cur.InverseTransformPoint(nxt.position).normalized;
+                    }
+                }
+                prevTips.Add(pt);
+                curTips.Add(ct);
+                boneLens.Add(bl);
+                initLocalDirs.Add(ld);
+            }
+
+            for (int step = 0; step < steps; step++)
+            {
+                for (int s = 0; s < chainCount; s++)
+                {
+                    var sp = springs[s];
+                    if (sp?.Joints == null || prevTips[s] == null) continue;
+                    int n = sp.Joints.Count;
+                    for (int j = 0; j < n - 1; j++)
+                    {
+                        var joint = sp.Joints[j];
+                        Transform cur = joint?.transform;
+                        Transform nxt = sp.Joints[j + 1]?.transform;
+                        if (cur == null || nxt == null) continue;
+
+                        float len = boneLens[s][j];
+                        Vector3 head = cur.position;
+                        Vector3 oldTip = curTips[s][j];
+                        Vector3 vel = Vector3.ClampMagnitude((oldTip - prevTips[s][j]) * (1f - Mathf.Clamp01(joint.m_dragForce)), 0.008f);
+
+                        Quaternion parentWorld = cur.parent != null ? cur.parent.rotation : Quaternion.identity;
+                        Quaternion initLocal = _springBoneInitRotByTransform.TryGetValue(cur, out Quaternion ir) ? ir : cur.localRotation;
+                        Vector3 restDir = (parentWorld * initLocal) * initLocalDirs[s][j];
+                        Vector3 stiffnessForce = restDir * (joint.m_stiffnessForce * dt);
+                        Vector3 gravity = joint.m_gravityDir.normalized * (joint.m_gravityPower * dt);
+
+                        Vector3 nextTip = oldTip + vel + (stiffnessForce + gravity);
+                        nextTip = head + (nextTip - head).normalized * len;
+
+                        if (sp.ColliderGroups != null)
+                        {
+                            float jRad = joint.m_jointRadius;
+                            for (int g = 0; g < sp.ColliderGroups.Count; g++)
+                            {
+                                var grp = sp.ColliderGroups[g];
+                                if (grp?.Colliders == null) continue;
+                                for (int c = 0; c < grp.Colliders.Count; c++)
+                                {
+                                    var col = grp.Colliders[c];
+                                    if (col == null) continue;
+                                    nextTip = ResolveColliderConstraint(col, nextTip, jRad);
+                                }
+                            }
+                        }
+
+                        nextTip = head + (nextTip - head).normalized * len;
+                        prevTips[s][j] = oldTip;
+                        curTips[s][j] = nextTip;
+
+                        Vector3 curAim = (nxt.position - head).normalized;
+                        Vector3 wantAim = (nextTip - head).normalized;
+                        if (curAim.sqrMagnitude > 1e-6f && wantAim.sqrMagnitude > 1e-6f)
+                        {
+                            cur.rotation = Quaternion.FromToRotation(curAim, wantAim) * cur.rotation;
+                        }
+                    }
+                }
+            }
+        }
+
+        private static Vector3 ResolveColliderConstraint(VRM10SpringBoneCollider col, Vector3 pos, float jointRadius)
+        {
+            Transform tf = col.transform;
+            if (col.ColliderType == VRM10SpringBoneColliderTypes.Sphere)
+            {
+                Vector3 center = tf.TransformPoint(col.Offset);
+                float minDist = col.Radius + jointRadius;
+                Vector3 diff = pos - center;
+                float d = diff.magnitude;
+                if (d < minDist)
+                {
+                    Vector3 n = d > 1e-5f ? (diff / d) : Vector3.up;
+                    pos = center + n * minDist;
+                }
+            }
+            else if (col.ColliderType == VRM10SpringBoneColliderTypes.Capsule)
+            {
+                Vector3 a = tf.TransformPoint(col.Offset);
+                Vector3 b = tf.TransformPoint(col.Tail);
+                Vector3 ab = b - a;
+                float abLenSq = ab.sqrMagnitude;
+                float t = abLenSq > 1e-6f ? Mathf.Clamp01(Vector3.Dot(pos - a, ab) / abLenSq) : 0f;
+                Vector3 closest = a + ab * t;
+                float minDist = col.Radius + jointRadius;
+                Vector3 diff = pos - closest;
+                float d = diff.magnitude;
+                if (d < minDist)
+                {
+                    Vector3 n = d > 1e-5f ? (diff / d) : Vector3.up;
+                    pos = closest + n * minDist;
+                }
+            }
+            else if (col.ColliderType == VRM10SpringBoneColliderTypes.Plane)
+            {
+                Vector3 origin = tf.TransformPoint(col.Offset);
+                Vector3 normal = tf.TransformDirection(col.Normal).normalized;
+                float signedDist = Vector3.Dot(pos - origin, normal);
+                if (signedDist < jointRadius)
+                {
+                    pos += normal * (jointRadius - signedDist);
+                }
+            }
+            return pos;
+        }
+
+        private static float AdvanceClipTime(MiyukiRuntimeGestureClip clip, float currentTime, float dt)
+        {
+            if (clip == null || clip.duration <= 0.0001f) return 0f;
+            float nextTime = currentTime + dt;
+            if (clip.loop)
+            {
+                return nextTime % clip.duration;
+            }
+            return Mathf.Min(nextTime, clip.duration);
+        }
+
+        private static MiyukiRuntimeBoneTrack FindTrack(MiyukiRuntimeGestureClip clip, string humanoidBone, int hintIndex)
+        {
+            if (clip?.tracks == null) return null;
+            if (hintIndex >= 0 && hintIndex < clip.tracks.Count &&
+                string.Equals(clip.tracks[hintIndex].humanoidBone, humanoidBone, StringComparison.OrdinalIgnoreCase))
+            {
+                return clip.tracks[hintIndex];
+            }
+
+            for (int i = 0; i < clip.tracks.Count; i++)
+            {
+                if (string.Equals(clip.tracks[i].humanoidBone, humanoidBone, StringComparison.OrdinalIgnoreCase))
+                {
+                    return clip.tracks[i];
+                }
+            }
+
+            return null;
+        }
+
+        private static Quaternion SampleTrackRotation(MiyukiRuntimeBoneTrack track, float time)
+        {
+            if (track.rotations == null || track.rotations.Length == 0) return Quaternion.identity;
+            if (track.rotations.Length == 1 || track.times == null || track.times.Length < 2)
+            {
+                return track.rotations[0];
+            }
+
+            int last = track.times.Length - 1;
+            if (time <= track.times[0]) return track.rotations[0];
+            if (time >= track.times[last]) return track.rotations[last];
+
+            int lo = 0;
+            int hi = last;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) >> 1;
+                if (track.times[mid] <= time) lo = mid;
+                else hi = mid;
+            }
+
+            float span = track.times[hi] - track.times[lo];
+            float t = span > 1e-5f ? (time - track.times[lo]) / span : 0f;
+            return Quaternion.Slerp(track.rotations[lo], track.rotations[hi], t);
+        }
+
+        private static Vector3 SampleTrackPosition(MiyukiRuntimeBoneTrack track, float time)
+        {
+            if (track.localPositions == null || track.localPositions.Length == 0) return Vector3.zero;
+            if (track.localPositions.Length == 1 || track.times == null || track.times.Length < 2)
+            {
+                return track.localPositions[0];
+            }
+
+            int last = Math.Min(track.times.Length, track.localPositions.Length) - 1;
+            if (time <= track.times[0]) return track.localPositions[0];
+            if (time >= track.times[last]) return track.localPositions[last];
+
+            int lo = 0;
+            int hi = last;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) >> 1;
+                if (track.times[mid] <= time) lo = mid;
+                else hi = mid;
+            }
+
+            float span = track.times[hi] - track.times[lo];
+            float t = span > 1e-5f ? (time - track.times[lo]) / span : 0f;
+            return Vector3.Lerp(track.localPositions[lo], track.localPositions[hi], t);
+        }
+    }
+}

@@ -610,79 +610,13 @@
     ],
     "MiyukiUnityBridge.cs": [
       {
-        "sig": "b732219a5f5f8307",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "using UniVRM10;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "dbaffc969ff1524d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "using UniVRM10;"
-        ]
-      },
-      {
-        "sig": "b885e8663ab3aa23",
+        "sig": "c0a874e677e880d6",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "/// Unified Avatar Controller for Shiba Miyuki Desktop Companion in Unity 6 URP."
         ],
         "studio": [
-          "/// Unified Native/Web Bridge Controller for Shiba Miyuki Companion in Unity 6 URP.",
-          "/// Exposes the 9 standard bridge methods matching Kotlin (MiyukiBridgeScriptBuilder)",
-          "/// and Three.js JavaScript (window.CompanionBridge in index.html):",
-          "/// 1. SetExpression(emotion)",
-          "/// 2. SetGesture(gesture, durationSec)",
-          "/// 3. SetViseme(vowel, weight)",
-          "/// 4. SetSpeaking(speaking)",
-          "/// 5. SetBodyProportions(bust, waist, hip, thigh)",
-          "/// 6. SetCameraPreset(preset)",
-          "/// 7. SetEnvironmentPreset(preset)",
-          "/// 8. SetLookAtTarget(normX, normY, active)",
-          "/// 9. SetArPassthrough(enabled)",
-          "///"
-        ]
-      },
-      {
-        "sig": "af0ba615d0f8d538",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "// ---------------------------------------------------------------------",
-          "// Whitelists & Allowed Enums",
-          "// ---------------------------------------------------------------------"
-        ]
-      },
-      {
-        "sig": "9c33bb251926eee5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "// ---------------------------------------------------------------------",
-          "// VRM 1.0 BlendShape Mappings (Face.baked.001)",
-          "// ---------------------------------------------------------------------"
-        ]
-      },
-      {
-        "sig": "54d525c2542b24c4",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "private static readonly string[] EmotionKeys = { \"neutral\", \"happy\", \"angry\", \"sad\", \"relaxed\", \"surprised\" };"
-        ]
-      },
-      {
-        "sig": "ce785f268f060f44",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "// ---------------------------------------------------------------------",
-          "// Skeletal Gesture Track Storage",
-          "// ---------------------------------------------------------------------"
+          "/// Unified Native/Web Bridge Controller for Shiba Miyuki Companion in Unity 6 URP."
         ]
       },
       {
@@ -692,16 +626,6 @@
           "public Quaternion[] characterRotations;"
         ],
         "studio": []
-      },
-      {
-        "sig": "532972febe1c78f0",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "// ---------------------------------------------------------------------",
-          "// Component References (auto-wired or Inspector-assigned)",
-          "// ---------------------------------------------------------------------"
-        ]
       },
       {
         "sig": "1ee720c68726c15b",
@@ -737,233 +661,13 @@
         "studio": []
       },
       {
-        "sig": "81ac7889b81ba2cc",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "public string CurrentBackdropPreset => backdropController != null",
-          "? backdropController.ActivePresetId",
-          ": MiyukiBackdropController.NormalizePresetName(currentBackdropPreset);",
-          "public string CurrentEnvironmentPreset => currentEnvironmentPreset;",
-          "public string CurrentCameraPreset => currentCameraPreset;",
-          "public string CurrentGesture => currentGesture;",
-          "public string CurrentEmotion => currentEmotion;",
-          "public bool IsSpeaking => isSpeaking;",
-          "public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(_livelinessPreset);",
-          "public bool IsListening => _isListening;",
-          "public float ListeningIntensity => _listeningIntensity;",
-          "public bool IsThinking => _isThinking;",
-          "public string CurrentWorkPeriod => environmentDirector != null ? environmentDirector.CurrentWorkPeriodName : currentWorkPeriod;",
-          "public string CurrentWeatherPreset => environmentDirector != null ? environmentDirector.CurrentWeatherPresetName : currentWeatherPreset;",
-          "public MiyukiEnvironmentDirector EnvironmentDirector => environmentDirector;",
-          "public MiyukiCameraDirector CameraDirector => cameraDirector;",
-          "public MiyukiActivityController ActivityController => activityController;",
-          "public MiyukiWardrobeController WardrobeController => wardrobeController;",
-          "public MiyukiDanceController DanceController => danceController;",
-          "public GameObject AvatarRoot => gameObject;",
-          "public GameObject AvatarRootGameObject => AvatarRoot;",
-          "public bool IsArPassthrough => isArPassthrough;",
-          "public bool IsSeatedMode => isSeatedMode;",
-          "public bool IsDesktopOverlayMode => false;",
-          "public float RestHipsHeightMeters =>",
-          "(_hipsBone != null && _restPoseByTransform.TryGetValue(_hipsBone, out BoneRestPose hp))",
-          "? Mathf.Max(0.45f, hp.localPosition.y)",
-          ": 0.944f;"
-        ]
-      },
-      {
-        "sig": "42707264e11698e6",
+        "sig": "5a2941474161d899",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "private const string TouchSpringColliderObjectName = \"MiyukiTouchSpringCollider\";",
-          "private float _gestureTimer;"
+          "// Preserved reflection-inspected fields (Phase1314DanceTests)"
         ],
         "studio": [
-          "private float _gestureTimer = 0f;"
-        ]
-      },
-      {
-        "sig": "21753e63fbfa1f82",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private float _gesturePlaybackTime;",
-          "private float _previousPlaybackTime;"
-        ],
-        "studio": [
-          "private float _gesturePlaybackTime = 0f;",
-          "private float _previousPlaybackTime = 0f;"
-        ]
-      },
-      {
-        "sig": "4a4960c504841407",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private float _elapsedDynamicsTime;",
-          "private readonly QuaternionSpringDamper _boneSpringDamper = new QuaternionSpringDamper();",
-          "private readonly OrganicLayerEvaluator _organicEvaluator = new OrganicLayerEvaluator();",
-          "private readonly VisemeCoarticulationDamper _visemeDamper = new VisemeCoarticulationDamper(ValidVisemes);",
-          "private readonly Dictionary<string, float> _visemeWeightsOut = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);",
-          "private readonly Dictionary<string, float> _currentEmotionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);",
-          "private bool _useCoarticulatedVisemes;",
-          "private float _expressionBlendSeconds = 0.16f;",
-          "private float _listeningIntensity;",
-          "private bool _isHeadpatStroking;",
-          "private Vector2 _headpatStrokeDelta;",
-          "private Vector2 _windowDragVelocityPxPerSec;",
-          "private float _eyeYawDeg;",
-          "private float _eyePitchDeg;",
-          "private float _headYawDeg;",
-          "private float _headPitchDeg;",
-          "private float _chestYawDeg;",
-          "private float _chestPitchDeg;"
-        ],
-        "studio": [
-          "private float _lookAtYawDeg = 0f;",
-          "private float _lookAtPitchDeg = 0f;",
-          "private float _eyeLookAtYawDeg = 0f;",
-          "private float _eyeLookAtPitchDeg = 0f;",
-          "private float _chestLookAtYawDeg = 0f;",
-          "private float _chestLookAtPitchDeg = 0f;"
-        ]
-      },
-      {
-        "sig": "f17fa2974beb9db8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "public float CurrentCoupledJawOpenWeight => _coupledJawOpenWeight;",
-          "public float CurrentCoupledCheekSmileWeight => _coupledCheekSmileWeight;",
-          "private const string TouchSpringColliderObjectName = \"MiyukiTouchSpringCollider\";",
-          "private Transform _touchSpringColliderTransform;",
-          "private VRM10SpringBoneCollider _touchSpringCollider;",
-          "private VRM10SpringBoneColliderGroup _touchSpringColliderGroup;",
-          "private bool _touchColliderActive;",
-          "private bool _touchColliderPendingReconstruct;",
-          "private Vector3 _touchColliderGoalWorldPos;",
-          "private Vector3 _touchColliderCurrentWorldPos;"
-        ]
-      },
-      {
-        "sig": "11dd241be94e724d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private float _sitChairDrapeWeight;",
-          "private float _leanDeskDrapeWeight;",
-          "private float _asmrLookUpWeight;",
-          "private float _asmrConvergenceDeg;",
-          "private readonly Dictionary<string, float> _microExpressionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);",
-          "private float _headpatDynamicsWeight;"
-        ],
-        "studio": [
-          "private readonly List<(Transform bone, Quaternion localRotation)> _springBoneInitPoses = new List<(Transform, Quaternion)>();",
-          "private readonly Dictionary<Transform, Quaternion> _springBoneInitRotByTransform = new Dictionary<Transform, Quaternion>();"
-        ]
-      },
-      {
-        "sig": "da2c50d3750752b2",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private readonly List<(Transform bone, Quaternion localRotation)> _springBoneInitPoses = new List<(Transform, Quaternion)>();",
-          "private readonly Dictionary<Transform, Quaternion> _springBoneInitRotByTransform = new Dictionary<Transform, Quaternion>();"
-        ],
-        "studio": [
-          "private float _headpatDynamicsWeight;",
-          "private float _currentBlinkWeight;",
-          "private float _currentBust;",
-          "private float _currentWaist;",
-          "private float _currentHip;",
-          "private float _currentThigh;",
-          "private bool _isOverlayMode;"
-        ]
-      },
-      {
-        "sig": "c5c56f5e9bf082d8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private Transform _touchSpringColliderTransform;",
-          "private VRM10SpringBoneCollider _touchSpringCollider;",
-          "private VRM10SpringBoneColliderGroup _touchSpringColliderGroup;",
-          "private bool _touchColliderPendingReconstruct;",
-          "private bool _touchColliderActive;",
-          "private Vector3 _touchColliderGoalWorldPos = new Vector3(0f, 10f, 0f);",
-          "private Vector3 _touchColliderCurrentWorldPos = new Vector3(0f, 10f, 0f);",
-          "private bool _hasCameraInitialized;",
-          "private Vector3 _camGoalPos = new Vector3(0f, 1.24f, 1.58f);",
-          "private Vector3 _camGoalTarget = new Vector3(0f, 1.16f, 0f);",
-          "private Vector3 _camCurrentTarget = new Vector3(0f, 1.16f, 0f);",
-          "private Vector3 _camPosVelocity;",
-          "private Vector3 _camTargetVelocity;",
-          "private bool _hasLightsInitialized;",
-          "private Color _goalHemiSky = Color.white;",
-          "private Color _goalHemiGround = new Color(0.200f, 0.255f, 0.333f);",
-          "private float _goalHemiIntensity = 0.70f;",
-          "private Color _curHemiSky = Color.white;",
-          "private Color _curHemiGround = new Color(0.200f, 0.255f, 0.333f);",
-          "private float _curHemiIntensity = 0.70f;",
-          "private Color _goalKeyCol = Color.white;",
-          "private float _goalKeyInt = 0.95f;",
-          "private Vector3 _goalKeyPos = new Vector3(1.2f, 2.2f, 2.6f);",
-          "private Color _goalFillCol = Color.white;",
-          "private float _goalFillInt = 0.35f;",
-          "private Vector3 _goalFillPos = new Vector3(-1.6f, 1.5f, 2.0f);",
-          "private Color _goalRimCol = Color.white;",
-          "private float _goalRimInt = 0.45f;",
-          "private Vector3 _goalRimPos = new Vector3(0f, 2.2f, -2.4f);",
-          "private float _currentBlinkWeight;",
-          "private float _currentBust;",
-          "private float _currentWaist;",
-          "private float _currentHip;",
-          "private float _currentThigh;",
-          "private bool _isOverlayMode;",
-          "private bool _studioPoseActivated;"
-        ],
-        "studio": [
-          "public bool IsOverlayMode => _isOverlayMode;",
-          "public RenderTexture OverlaySsaaRenderTexture => _overlaySsaaHdrRt;",
-          "public Camera OverlaySsaaCamera => _overlaySsaaCamera;",
-          "private float _sitChairDrapeWeight;",
-          "private float _leanDeskDrapeWeight;",
-          "private float _asmrLookUpWeight;",
-          "private float _asmrConvergenceDeg;",
-          "private readonly Dictionary<string, float> _microExpressionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);",
-          "private string _livelinessPreset = \"natural\";",
-          "private bool _isListening;",
-          "private float _listeningIntensity;",
-          "private bool _isThinking;",
-          "private bool _isHeadpatStroking;",
-          "private Vector2 _headpatStrokeDelta;",
-          "private Vector2 _windowDragVelocity;",
-          "private float _organicTime;",
-          "private readonly QuaternionSpringDamper _boneSpring = new QuaternionSpringDamper();",
-          "private readonly OrganicLayerEvaluator _organicEvaluator = new OrganicLayerEvaluator();",
-          "private readonly VisemeCoarticulationDamper _visemeDamper = new VisemeCoarticulationDamper(ValidVisemes);",
-          "private readonly Dictionary<string, float> _visemeWeightsScratch = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);",
-          "private string _targetEmotion = \"neutral\";",
-          "private readonly Dictionary<string, float> _emotionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)",
-          "{",
-          "{ \"neutral\", 1f }, { \"happy\", 0f }, { \"angry\", 0f },",
-          "{ \"sad\", 0f }, { \"relaxed\", 0f }, { \"surprised\", 0f }",
-          "};",
-          "private float _expressionBlendSeconds = 0.16f;",
-          "private bool _expressionDirty;",
-          "private bool _visemeDirty;",
-          "private bool _cameraTransitionActive;",
-          "private Vector3 _cameraTargetPos;",
-          "private Quaternion _cameraTargetRot;",
-          "private Vector3 _cameraPosVelocity;",
-          "private bool _lightingTransitionActive;",
-          "private Color _targetHemiSky = Color.white;",
-          "private Color _targetHemiEquator = Color.gray;",
-          "private Color _targetHemiGround = Color.black;",
-          "private Color _targetKeyCol = Color.white;",
-          "private float _targetKeyInt = 1f;",
-          "private Vector3 _targetKeyPos = new Vector3(1.2f, 2.2f, 2.6f);",
-          "private Color _targetFillCol = Color.white;",
-          "private float _targetFillInt = 0.35f;",
-          "private Vector3 _targetFillPos = new Vector3(-1.6f, 1.5f, 2.0f);",
-          "private Color _targetRimCol = Color.white;",
-          "private float _targetRimInt = 0.45f;",
-          "private Vector3 _targetRimPos = new Vector3(0f, 2.2f, -2.4f);"
+          "// Preserved reflection-inspected fields"
         ]
       },
       {
@@ -975,74 +679,101 @@
         "studio": []
       },
       {
-        "sig": "75ed137099c1bb28",
+        "sig": "c2094a57b16568bb",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [],
         "studio": [
-          "public MiyukiContactShadow ContactShadow => contactShadow;"
+          "private string _livelinessPreset = \"natural\";",
+          "private bool _isListening;"
         ]
       },
       {
-        "sig": "cbf9bd6f5b54e786",
+        "sig": "74d9bfb80aa0213a",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [],
+        "studio": [
+          "private bool _isThinking;"
+        ]
+      },
+      {
+        "sig": "63a379d024a2e85d",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "public string CurrentEmotion => currentEmotion;",
-          "public string CurrentGesture => currentGesture;",
-          "public string CurrentCameraPreset => currentCameraPreset;",
-          "public string CurrentEnvironmentPreset => currentEnvironmentPreset;",
-          "public string CurrentBackdropPreset => backdropController != null",
-          "? backdropController.ActivePresetId",
-          ": MiyukiBackdropController.NormalizePresetName(currentBackdropPreset);",
-          "public string CurrentWorkPeriod => environmentDirector != null",
-          "? environmentDirector.CurrentWorkPeriodName",
-          ": currentWorkPeriod;",
-          "public string CurrentWeatherPreset => environmentDirector != null",
-          "? environmentDirector.CurrentWeatherPresetName",
-          ": currentWeatherPreset;",
-          "public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(currentLiveliness);",
-          "public MiyukiBackdropController BackdropController => backdropController;",
-          "public MiyukiEnvironmentDirector EnvironmentDirector => environmentDirector;",
-          "public MiyukiCameraDirector CameraDirector => cameraDirector;",
-          "public MiyukiActivityController ActivityController => activityController;",
-          "public MiyukiWardrobeController WardrobeController => wardrobeController;",
-          "public MiyukiDanceController DanceController => danceController;",
-          "public MiyukiContactShadow ContactShadow => contactShadow;",
-          "public bool IsDesktopOverlayMode => _isOverlayMode;",
-          "public float RestHipsHeightMeters =>",
-          "(_hipsBone != null && _restPoseByTransform.TryGetValue(_hipsBone, out BoneRestPose hp))",
-          "? Mathf.Max(0.45f, hp.localPosition.y)",
-          ": 0.944f;",
-          "public bool IsSpeaking => isSpeaking;",
-          "public bool IsListening => isListening;",
-          "public float ListeningIntensity => _listeningIntensity;",
-          "public bool IsThinking => isThinking;",
-          "public bool IsOverlayMode => _isOverlayMode;",
-          "public bool IsSeatedMode => isSeatedMode;",
-          "public bool IsRuntimeArmIkActive => isSeatedMode && ikController != null;",
-          "public float CurrentHeadpatDynamicsWeight => _headpatDynamicsWeight;",
-          "public float CurrentHeadpatSquintWeight => _headpatDynamicsWeight * 0.48f;",
-          "public float CurrentHeadpatBlushWeight => _headpatDynamicsWeight * 0.65f;",
-          "public float CurrentCoupledJawOpenWeight => _coupledJawOpenWeight;",
-          "public float CurrentCoupledCheekSmileWeight => _coupledCheekSmileWeight;",
-          "public RenderTexture OverlaySsaaRenderTexture => _overlaySsaaHdrRt;",
-          "public Camera OverlaySsaaCamera => _overlaySsaaCamera;",
-          "public MiyukiIkController IkController => ikController;",
-          "public Vrm10Instance ActiveVrmInstance => vrmInstance;",
-          "public Transform HeadBone => _headBone;",
-          "public Transform UpperChestBone => _upperChestBone;",
-          "public Camera MainCamera => mainCamera;",
-          "public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;",
-          "public GameObject AvatarRootGameObject => AvatarRoot;",
+          "private Vector2 _windowDragVelocityPxPerSec;"
+        ],
+        "studio": []
+      },
+      {
+        "sig": "56f5ceaee0bee168",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "private bool _studioPoseActivated;"
+        ],
+        "studio": []
+      },
+      {
+        "sig": "75d24f4e41481c3f",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(currentLiveliness);"
+        ],
+        "studio": [
+          "public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(_livelinessPreset);"
+        ]
+      },
+      {
+        "sig": "5f96f44e7a8e39ea",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "public bool IsDesktopOverlayMode => _isOverlayMode;"
+        ],
+        "studio": [
+          "public bool IsDesktopOverlayMode => false;"
+        ]
+      },
+      {
+        "sig": "41c5a78bd5a35ce7",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "public bool IsListening => isListening;"
+        ],
+        "studio": [
+          "public bool IsListening => _isListening;"
+        ]
+      },
+      {
+        "sig": "df1a9fa47fcc4a64",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "public bool IsThinking => isThinking;"
+        ],
+        "studio": [
+          "public bool IsThinking => _isThinking;"
+        ]
+      },
+      {
+        "sig": "7f75c29e291de12b",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;"
+        ],
+        "studio": [
+          "public GameObject AvatarRoot => gameObject;"
+        ]
+      },
+      {
+        "sig": "51407ae3536d2441",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
           "public IReadOnlyList<GestureClipData> GestureClipTemplates =>",
           "(_templateGestureClips != null ? _templateGestureClips : gestureClips);"
         ],
         "studio": []
       },
       {
-        "sig": "7db4985b22751f97",
+        "sig": "b4ae88459b3e8caf",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "InitializeEmotionWeights();",
           "CacheTemplateClipsIfNeeded();"
         ],
         "studio": []
@@ -1071,23 +802,21 @@
         ]
       },
       {
-        "sig": "50ea28217b978b8b",
+        "sig": "d9e6d431a4e7afee",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "ApplyEnvironmentPreset(currentEnvironmentPreset, immediate: true);",
           "ApplyCameraPreset(currentCameraPreset, immediate: true);",
           "ActivateGestureClip(currentGesture, crossFade: false);",
           "if (_isOverlayMode)"
         ],
         "studio": [
-          "ApplyEnvironmentPreset(currentEnvironmentPreset);",
           "SyncSeatedStateToActivePreset();",
           "if (environmentDirector != null && !isArPassthrough &&",
           "string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))"
         ]
       },
       {
-        "sig": "edf54c0e55566cb4",
+        "sig": "928a139f16157024",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "SetDesktopOverlayMode(true);"
@@ -1096,8 +825,8 @@
           "environmentDirector.SetWorkPeriod(currentWorkPeriod, immediate: true);",
           "environmentDirector.SetWeatherPreset(currentWeatherPreset, immediate: true);",
           "}",
-          "ApplyCameraPreset(currentCameraPreset);",
-          "string startClip = isSeatedMode && _gestureLookup.ContainsKey(\"Seated_Idle_Breathe\")",
+          "ApplyCameraPreset(currentCameraPreset, immediate: !Application.isPlaying);",
+          "string startClip = isSeatedMode && PoseCompositor.HasGestureClip(\"Seated_Idle_Breathe\")",
           "? \"Seated_Idle_Breathe\"",
           ": currentGesture;",
           "ActivateGestureClip(startClip, crossFade: false);",
@@ -1107,85 +836,51 @@
         ]
       },
       {
-        "sig": "c6864f23845a0235",
+        "sig": "8f2c89a8c0289915",
         "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
+        "desktop": [
+          "isListening,"
+        ],
         "studio": [
-          "float dt = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);",
-          "_organicTime += dt;"
+          "_isListening,"
         ]
       },
       {
-        "sig": "274d154295915ee5",
+        "sig": "f2e784b9d92875b8",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "_gestureTimer -= Time.deltaTime;"
+          "isThinking,"
         ],
         "studio": [
-          "_gestureTimer -= dt;"
+          "_isThinking,"
         ]
       },
       {
-        "sig": "470d27398921257b",
+        "sig": "3fc50b8ff8631661",
         "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
+        "desktop": [
+          "_windowDragVelocityPxPerSec);"
+        ],
         "studio": [
-          "bool dancing = danceController != null && danceController.IsDanceActive;",
-          "if (!dancing)",
-          "{",
-          "StepExpressionBlend(dt);",
-          "StepVisemeBlend(dt);",
-          "}",
-          "StepCameraTransition(dt);",
-          "StepLightingTransition(dt);"
+          "Vector2.zero);"
         ]
       },
       {
-        "sig": "f766592c56cc104e",
+        "sig": "23e1beeae97547b9",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "_elapsedDynamicsTime += dt;"
+          "PoseCompositor.ApplyLookAtOverlay(dt, rootTf, ikController, CurrentLiveliness, isThinking);"
         ],
-        "studio": []
+        "studio": [
+          "PoseCompositor.ApplyLookAtOverlay(dt, rootTf, ikController, CurrentLiveliness, _isThinking);"
+        ]
       },
       {
-        "sig": "d23d2ca1a8be5286",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "StepExpressionBlending(dt);"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "a1001d546c03ae88",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "StepVisemeCoarticulation(dt);"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "f5581c845fd4a9ca",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "StepCameraTransition(dt);",
-          "StepLightingTransition(dt);"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "5b03c9678e8f0da0",
+        "sig": "bd04a336fcb2ded7",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "// Decay transient drag velocity so release settles smoothly",
           "_windowDragVelocityPxPerSec = Vector2.Lerp(_windowDragVelocityPxPerSec, Vector2.zero, 1f - Mathf.Exp(-10f * dt));",
-          "}",
-          "private void InitializeEmotionWeights()",
-          "{",
-          "foreach (string em in ValidEmotions)",
-          "{",
-          "_currentEmotionWeights[em] = string.Equals(em, currentEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;",
-          "}",
           "}",
           "private void CacheTemplateClipsIfNeeded()",
           "{",
@@ -1221,48 +916,38 @@
           "}",
           "}",
           "_templateGestureClips.Add(clone);",
-          "}",
-          "}",
-          "public void ResolveReferences()",
-          "{",
-          "_vrmaTPoseByTransform?.Clear();",
-          "GameObject targetRoot = AvatarRoot;",
-          "if (characterAnimator == null) characterAnimator = targetRoot.GetComponentInChildren<Animator>(true);",
-          "if (vrmInstance == null) vrmInstance = targetRoot.GetComponentInChildren<Vrm10Instance>(true);",
-          "if (characterMeshes == null || characterMeshes.Length == 0)",
-          "{",
-          "characterMeshes = targetRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);",
-          "}",
-          "if (characterMesh == null && characterMeshes != null && characterMeshes.Length > 0)",
-          "{",
-          "characterMesh = SelectPrimaryFaceMesh(characterMeshes);",
-          "}",
+          "}"
+        ],
+        "studio": []
+      },
+      {
+        "sig": "8704ed3ed5d43a3a",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
           "if (ikController == null)",
           "{",
           "ikController = GetComponentInChildren<MiyukiIkController>(true)",
           "?? targetRoot.GetComponentInChildren<MiyukiIkController>(true);",
-          "}",
-          "if (mainCamera == null) mainCamera = Camera.main;",
-          "if (studioVolume == null) studioVolume = FindAnyObjectByType<Volume>();",
-          "if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();",
-          "if (studioBackdrop == null && backdropController != null) studioBackdrop = backdropController.gameObject;",
-          "if (environmentDirector == null) environmentDirector = FindAnyObjectByType<MiyukiEnvironmentDirector>();",
-          "if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();",
-          "if (activityController == null) activityController = GetComponent<MiyukiActivityController>() ?? FindAnyObjectByType<MiyukiActivityController>();",
-          "if (wardrobeController == null) wardrobeController = GetComponent<MiyukiWardrobeController>() ?? FindAnyObjectByType<MiyukiWardrobeController>();",
-          "if (danceController == null) danceController = GetComponent<MiyukiDanceController>() ?? FindAnyObjectByType<MiyukiDanceController>();",
-          "if (contactShadow == null)",
-          "{",
-          "contactShadow = GetComponent<MiyukiContactShadow>();",
-          "if (contactShadow == null) contactShadow = FindAnyObjectByType<MiyukiContactShadow>();",
-          "if (contactShadow == null) contactShadow = gameObject.AddComponent<MiyukiContactShadow>();",
-          "}",
-          "RebindHumanoidBoneReferences();",
-          "ApplyAnimeMToonPolish(targetRoot);",
-          "EnsureVrmExpressionCache();",
-          "wardrobeController?.ApplyWardrobeVisibilityImmediate();",
-          "EnsureTouchSpringCollider();",
-          "ikController?.RebindCharacter(targetRoot.transform, characterAnimator, _headBone);",
+          "}"
+        ],
+        "studio": [
+          "if (ikController == null) ikController = GetComponentInChildren<MiyukiIkController>(true);"
+        ]
+      },
+      {
+        "sig": "58ec8cc4c01a4a41",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "PoseCompositor.EnsureTouchSpringCollider(vrmInstance);"
+        ],
+        "studio": [
+          "PoseCompositor.EnsureTouchSpringCollider(vrmInstance, 0.068f, 0.048f, 0.078f);"
+        ]
+      },
+      {
+        "sig": "be6dd5294304a16c",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
           "}",
           "/// <summary>",
           "/// Rebinds the bridge onto a newly loaded or fallback avatar hierarchy (for runtime VRM hot-swap).",
@@ -1270,8 +955,7 @@
           "public void RebindAvatarRoot(GameObject newAvatarRoot, Vrm10Instance newVrm, List<GestureClipData> rebuiltClips)",
           "{",
           "CacheTemplateClipsIfNeeded();",
-          "_cachedVrmKeysOwner = null;",
-          "_meshBlendShapeIndexCache.Clear();",
+          "ExpressionController.InvalidateCaches();",
           "avatarRoot = newAvatarRoot != null ? newAvatarRoot : gameObject;",
           "vrmInstance = newVrm != null ? newVrm : avatarRoot.GetComponentInChildren<Vrm10Instance>(true);",
           "characterAnimator = avatarRoot.GetComponentInChildren<Animator>(true);",
@@ -1280,959 +964,48 @@
           "gestureClips = rebuiltClips ?? new List<GestureClipData>();",
           "RebindHumanoidBoneReferences();",
           "ApplyAnimeMToonPolish(avatarRoot);",
-          "EnsureVrmExpressionCache();",
+          "ExpressionController.EnsureVrmExpressionCache(vrmInstance);",
           "wardrobeController?.RebindAvatarRoot(avatarRoot);",
-          "EnsureTouchSpringCollider();",
+          "PoseCompositor.EnsureTouchSpringCollider(vrmInstance);",
           "CaptureRestPoses();",
           "BuildGestureLookup();",
-          "_boneSpringDamper.Reset();",
-          "_organicEvaluator.Reset();",
-          "ikController?.RebindCharacter(avatarRoot.transform, characterAnimator, _headBone);",
-          "_activeGestureClip = null;",
-          "_previousGestureClip = null;",
-          "_gesturePlaybackTime = 0f;",
-          "_previousPlaybackTime = 0f;",
-          "_gestureBlendWeight = 1f;",
+          "PoseCompositor.ResetDynamics();",
+          "ikController?.RebindCharacter(avatarRoot.transform, characterAnimator, PoseCompositor.HeadBone);",
+          "PoseCompositor.ResetActiveClipState();",
           "ActivateGestureClip(currentGesture, crossFade: false);",
           "SetExpression(currentEmotion);",
-          "SetBodyProportions(_currentBust, _currentWaist, _currentHip, _currentThigh);",
-          "SetBlinkWeight(_currentBlinkWeight);",
-          "}",
-          "private static SkinnedMeshRenderer SelectPrimaryFaceMesh(SkinnedMeshRenderer[] meshes)",
-          "{",
-          "if (meshes == null || meshes.Length == 0) return null;",
-          "for (int i = 0; i < meshes.Length; i++)",
-          "{",
-          "if (meshes[i] != null && meshes[i].name.IndexOf(\"Face\", StringComparison.OrdinalIgnoreCase) >= 0)",
-          "{",
-          "return meshes[i];",
-          "}",
-          "}",
-          "return meshes[0];"
+          "SetBodyProportions(ExpressionController.CurrentBust, ExpressionController.CurrentWaist, ExpressionController.CurrentHip, ExpressionController.CurrentThigh);",
+          "SetBlinkWeight(ExpressionController.CurrentBlinkWeight);"
         ],
         "studio": []
       },
       {
-        "sig": "3f4e6d620fed1d7c",
+        "sig": "a9dc96a3755575cc",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "Transform rootTf = AvatarRoot.transform;",
-          "Quaternion invRootRot = Quaternion.Inverse(rootTf.rotation);",
-          "Transform[] allTransforms = rootTf.GetComponentsInChildren<Transform>(true);",
-          "for (int i = 0; i < allTransforms.Length; i++)"
-        ],
-        "studio": [
-          "Quaternion invRootRot = Quaternion.Inverse(transform.rotation);",
-          "Transform[] allTransforms = GetComponentsInChildren<Transform>(true);",
-          "foreach (Transform tf in allTransforms)"
-        ]
-      },
-      {
-        "sig": "5dc891e092c5e458",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform tf = allTransforms[i];",
-          "if (tf == null || tf == rootTf) continue;"
-        ],
-        "studio": [
-          "if (tf == null || tf == transform) continue;"
-        ]
-      },
-      {
-        "sig": "12f65e0900cb7808",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Restrict rest-pose capture/restore to the _hipsBone skeletal subtree plus any explicit",
-          "// gesture clip targets (and facial eye/jaw/head extras if outside hips)."
+          "characterRotations = tr.characterRotations,"
         ],
         "studio": []
       },
       {
-        "sig": "7d76b70e03b6fec0",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "(_hipsBone != null && IsTransformInSubtree(tf, _hipsBone, rootTf)) ||"
-        ],
-        "studio": [
-          "(_hipsBone != null && IsTransformInSubtree(tf, _hipsBone, transform)) ||"
-        ]
-      },
-      {
-        "sig": "bc8b6cbf416c322a",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float relY = bt.position.y - rootTf.position.y;"
-        ],
-        "studio": [
-          "float relY = bt.position.y - transform.position.y;"
-        ]
-      },
-      {
-        "sig": "bc8b6cbf416c322a",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float relY = bt.position.y - rootTf.position.y;"
-        ],
-        "studio": [
-          "float relY = bt.position.y - transform.position.y;"
-        ]
-      },
-      {
-        "sig": "36c849fd8dd4ece5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "BoneRestPose p = _restPoses[i];"
-        ],
-        "studio": [
-          "var p = _restPoses[i];"
-        ]
-      },
-      {
-        "sig": "4e43d1f32c1d65a0",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "public void ResolveReferences()",
-          "{",
-          "_vrmaTPoseByTransform?.Clear();",
-          "if (characterAnimator == null) characterAnimator = GetComponentInChildren<Animator>(true);",
-          "if (vrmInstance == null) vrmInstance = GetComponentInChildren<Vrm10Instance>(true);",
-          "if (characterMeshes == null || characterMeshes.Length == 0)",
-          "{",
-          "characterMeshes = GetComponentsInChildren<SkinnedMeshRenderer>(true);",
-          "}",
-          "if (characterMesh == null && characterMeshes != null && characterMeshes.Length > 0)",
-          "{",
-          "foreach (var smr in characterMeshes)",
-          "{",
-          "if (smr != null && smr.name.IndexOf(\"Face\", StringComparison.OrdinalIgnoreCase) >= 0)",
-          "{",
-          "characterMesh = smr;",
-          "break;",
-          "}",
-          "}",
-          "if (characterMesh == null) characterMesh = characterMeshes[0];",
-          "}",
-          "if (ikController == null) ikController = GetComponentInChildren<MiyukiIkController>(true);",
-          "if (mainCamera == null) mainCamera = Camera.main;",
-          "if (studioVolume == null) studioVolume = FindAnyObjectByType<Volume>();",
-          "if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();",
-          "if (studioBackdrop == null && backdropController != null) studioBackdrop = backdropController.gameObject;",
-          "if (environmentDirector == null) environmentDirector = FindAnyObjectByType<MiyukiEnvironmentDirector>();",
-          "if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();",
-          "if (activityController == null) activityController = GetComponent<MiyukiActivityController>() ?? FindAnyObjectByType<MiyukiActivityController>();",
-          "if (wardrobeController == null) wardrobeController = GetComponent<MiyukiWardrobeController>() ?? FindAnyObjectByType<MiyukiWardrobeController>();",
-          "if (danceController == null) danceController = GetComponent<MiyukiDanceController>() ?? FindAnyObjectByType<MiyukiDanceController>();",
-          "if (contactShadow == null)",
-          "{",
-          "contactShadow = GetComponent<MiyukiContactShadow>();",
-          "if (contactShadow == null) contactShadow = FindAnyObjectByType<MiyukiContactShadow>();",
-          "if (contactShadow == null) contactShadow = gameObject.AddComponent<MiyukiContactShadow>();",
-          "}",
-          "RebindHumanoidBoneReferences();",
-          "ApplyAnimeMToonPolish(gameObject);",
-          "EnsureVrmExpressionCache();",
-          "wardrobeController?.ApplyWardrobeVisibilityImmediate();",
-          "EnsureTouchSpringCollider();",
-          "ikController?.RebindCharacter(transform, characterAnimator, _headBone);",
-          "}"
-        ]
-      },
-      {
-        "sig": "56602b3ae97b6a08",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform rootTf = AvatarRoot.transform;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "3e0e1c49acabcb88",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (Enum.TryParse<HumanBodyBones>(vrmBoneName, true, out HumanBodyBones unityBone))"
-        ],
-        "studio": [
-          "if (vrmInstance != null && vrmInstance.Humanoid != null &&",
-          "Enum.TryParse<HumanBodyBones>(vrmBoneName, true, out var unityBone))"
-        ]
-      },
-      {
-        "sig": "cdfcbd7add84279e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "// Prefer Animator's humanoid bone transform if mapped"
-        ]
-      },
-      {
-        "sig": "efd23ecb3e78e3aa",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform animBone = characterAnimator.GetBoneTransform(unityBone);",
-          "if (animBone != null) return animBone;",
-          "}",
-          "if (vrmInstance != null && vrmInstance.TryGetBoneTransform(unityBone, out Transform vrmBone))",
-          "{",
-          "return vrmBone;"
-        ],
-        "studio": [
-          "var t = characterAnimator.GetBoneTransform(unityBone);",
-          "if (t != null) return t;"
-        ]
-      },
-      {
-        "sig": "d7dc24288e1fe0f5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "return FindDescendantRecursive(rootTf, jbipFallback) ?? FindDescendantRecursive(rootTf, vrmBoneName);"
-        ],
-        "studio": [
-          "if (characterAnimator != null && characterAnimator.isHuman &&",
-          "Enum.TryParse<HumanBodyBones>(vrmBoneName, true, out var hb))",
-          "{",
-          "var t = characterAnimator.GetBoneTransform(hb);",
-          "if (t != null) return t;",
-          "}",
-          "return FindDescendantRecursive(transform, jbipFallback) ?? FindDescendantRecursive(transform, vrmBoneName);"
-        ]
-      },
-      {
-        "sig": "8d12e11f168e0ef2",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_ahogeBone = FindDescendantRecursive(rootTf, \"J_Sec_Ahoge1\");"
-        ],
-        "studio": [
-          "_ahogeBone = FindDescendantRecursive(transform, \"J_Sec_Ahoge1\");"
-        ]
-      },
-      {
-        "sig": "d77d431fca8b7d4f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "for (int c = 0; c < gestureClips.Count; c++)"
-        ],
-        "studio": [
-          "foreach (var clip in gestureClips)"
-        ]
-      },
-      {
-        "sig": "d2a7d7db4e5c096f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "GestureClipData clip = gestureClips[c];"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "ceb79d4c54d654f3",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "for (int t = 0; t < clip.tracks.Count; t++)"
-        ],
-        "studio": [
-          "foreach (var track in clip.tracks)"
-        ]
-      },
-      {
-        "sig": "b21618f5d03949cf",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "BonePoseTrack track = clip.tracks[t];"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "73d3f7fcc420deff",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform rootTf = AvatarRoot.transform;",
-          "if (!TryMapVrmBoneToUnity(humanoidBone, out HumanBodyBones unityBone))"
-        ],
-        "studio": [
-          "HumanBodyBones unityBone;",
-          "if (string.Equals(humanoidBone, \"leftThumbMetacarpal\", StringComparison.OrdinalIgnoreCase))"
-        ]
-      },
-      {
-        "sig": "1ed0ee3f7d18e596",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "return FindDescendantRecursive(rootTf, humanoidBone);"
-        ],
-        "studio": [
-          "unityBone = HumanBodyBones.LeftThumbProximal;",
-          "}",
-          "else if (string.Equals(humanoidBone, \"leftThumbProximal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.LeftThumbIntermediate;",
-          "}",
-          "else if (string.Equals(humanoidBone, \"rightThumbMetacarpal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.RightThumbProximal;",
-          "}",
-          "else if (string.Equals(humanoidBone, \"rightThumbProximal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.RightThumbIntermediate;",
-          "}",
-          "else if (!Enum.TryParse<HumanBodyBones>(humanoidBone, true, out unityBone))",
-          "{",
-          "return FindDescendantRecursive(transform, humanoidBone);"
-        ]
-      },
-      {
-        "sig": "eb40828e5c1ef85e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (vrmInstance != null && vrmInstance.TryGetBoneTransform(unityBone, out Transform vrmBone))",
-          "{",
-          "return vrmBone;",
-          "}",
-          "return FindDescendantRecursive(rootTf, humanoidBone);",
-          "}",
-          "public static bool TryMapVrmBoneToUnity(string vrmBoneName, out HumanBodyBones unityBone)",
-          "{",
-          "if (string.Equals(vrmBoneName, \"leftThumbMetacarpal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.LeftThumbProximal;",
-          "return true;",
-          "}",
-          "if (string.Equals(vrmBoneName, \"leftThumbProximal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.LeftThumbIntermediate;",
-          "return true;",
-          "}",
-          "if (string.Equals(vrmBoneName, \"rightThumbMetacarpal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.RightThumbProximal;",
-          "return true;",
-          "}",
-          "if (string.Equals(vrmBoneName, \"rightThumbProximal\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "unityBone = HumanBodyBones.RightThumbIntermediate;",
-          "return true;",
-          "}",
-          "return Enum.TryParse(vrmBoneName, true, out unityBone);"
-        ],
-        "studio": [
-          "return FindDescendantRecursive(transform, humanoidBone);"
-        ]
-      },
-      {
-        "sig": "988d75a68030592f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform found = FindDescendantRecursive(parent.GetChild(i), targetName);"
-        ],
-        "studio": [
-          "var found = FindDescendantRecursive(parent.GetChild(i), targetName);"
-        ]
-      },
-      {
-        "sig": "afcbb1d695d5df2c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "for (int i = 0; i < gestureClips.Count; i++)"
-        ],
-        "studio": [
-          "foreach (var clip in gestureClips)"
-        ]
-      },
-      {
-        "sig": "6e420073de587a6e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "GestureClipData clip = gestureClips[i];"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "e567716541eeccf1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// 1. SetExpression(emotion), TransitionExpression & Blink"
-        ],
-        "studio": [
-          "// 1. SetExpression(emotion) & TransitionExpression(emotion)"
-        ]
-      },
-      {
-        "sig": "8b35545b2db476a1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyAllEmotionWeightsImmediate(clean);"
-        ],
-        "studio": [
-          "_targetEmotion = clean;",
-          "_expressionDirty = false;",
-          "foreach (var kvp in EmotionBlendShapeMap)",
-          "{",
-          "float weight01 = string.Equals(kvp.Key, clean, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;",
-          "_emotionWeights[kvp.Key] = weight01;"
-        ]
-      },
-      {
-        "sig": "e57bac832b67e843",
+        "sig": "03802501de598810",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "/// <summary>",
           "/// Smoothly interpolates toward <paramref name=\"emotion\"/> over subsequent LateUpdate frames.",
           "/// </summary>"
         ],
-        "studio": [
-          "ApplyEmotionWeightsImmediate();",
-          "}"
-        ]
+        "studio": []
       },
       {
-        "sig": "ea0b11a1ff7920a9",
+        "sig": "a55a67277ad759d5",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "currentEmotion = NormalizeEmotionName(emotion);",
-          "_expressionBlendSeconds = Mathf.Clamp(blendSeconds, 0.04f, 0.8f);"
-        ],
-        "studio": [
-          "string clean = NormalizeEmotionName(emotion);",
-          "currentEmotion = clean;",
-          "_targetEmotion = clean;",
-          "_expressionBlendSeconds = Mathf.Clamp(blendSeconds, 0.04f, 1.5f);",
-          "_expressionDirty = true;"
-        ]
-      },
-      {
-        "sig": "3b9358a6bce2d7f8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private void ApplyAllEmotionWeightsImmediate(string clean)"
-        ],
-        "studio": [
-          "private void StepExpressionBlend(float dt)",
-          "{",
-          "if (!_expressionDirty && !(isSpeaking && string.Equals(_targetEmotion, \"neutral\", StringComparison.OrdinalIgnoreCase)))",
-          "{",
-          "return;",
-          "}",
-          "float safeDt = Mathf.Clamp(dt, 0f, 0.1f);",
-          "float alpha = 1f - Mathf.Exp(-safeDt / Mathf.Max(0.04f, _expressionBlendSeconds));",
-          "bool changed = false;",
-          "bool anyRemaining = false;",
-          "var keys = EmotionKeys;",
-          "for (int i = 0; i < keys.Length; i++)",
-          "{",
-          "string key = keys[i];",
-          "float target = string.Equals(key, _targetEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;",
-          "if (isSpeaking &&",
-          "string.Equals(_targetEmotion, \"neutral\", StringComparison.OrdinalIgnoreCase) &&",
-          "string.Equals(key, \"relaxed\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "target = 0.14f;",
-          "}",
-          "float cur = _emotionWeights.TryGetValue(key, out float existing) ? existing : 0f;",
-          "float next = Mathf.Lerp(cur, target, alpha);",
-          "if (Mathf.Abs(next - target) < 0.003f)",
-          "{",
-          "next = target;",
-          "}",
-          "else",
-          "{",
-          "anyRemaining = true;",
-          "}",
-          "if (Mathf.Abs(next - cur) > 0.0005f)",
-          "{",
-          "_emotionWeights[key] = next;",
-          "changed = true;",
-          "}",
-          "}",
-          "if (changed)",
-          "{",
-          "ApplyEmotionWeightsImmediate();",
-          "}",
-          "_expressionDirty = anyRemaining;",
-          "}",
-          "private void ApplyEmotionWeightsImmediate()"
-        ]
-      },
-      {
-        "sig": "125f71b56f3eec5b",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float weight01 = string.Equals(kvp.Key, clean, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;",
-          "_currentEmotionWeights[kvp.Key] = weight01;"
-        ],
-        "studio": [
-          "float weight01 = _emotionWeights.TryGetValue(kvp.Key, out float w) ? w : 0f;"
-        ]
-      },
-      {
-        "sig": "c3d5a25e80f1cfed",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (IsBlinkSuppressedEmotion(clean))",
-          "{",
-          "ApplyBlinkWeights(0f);",
-          "}",
-          "}",
-          "private void StepExpressionBlending(float dt)",
-          "{",
-          "if (dt <= 1e-6f) return;",
-          "float alpha = 1f - Mathf.Exp(-dt / Mathf.Max(0.04f, _expressionBlendSeconds));",
-          "bool addSpeechWarmth = isSpeaking && string.Equals(currentEmotion, \"neutral\", StringComparison.OrdinalIgnoreCase);",
-          "bool changed = false;",
-          "foreach (var kvp in EmotionBlendShapeMap)",
-          "{",
-          "float goal = string.Equals(kvp.Key, currentEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;",
-          "if (addSpeechWarmth && string.Equals(kvp.Key, \"relaxed\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "goal = 0.14f;",
-          "}",
-          "float cur = _currentEmotionWeights.TryGetValue(kvp.Key, out float existing) ? existing : 0f;",
-          "if (Mathf.Abs(cur - goal) > 0.001f)",
-          "{",
-          "cur = Mathf.Lerp(cur, goal, alpha);",
-          "if (Mathf.Abs(cur - goal) < 0.002f) cur = goal;",
-          "_currentEmotionWeights[kvp.Key] = cur;",
-          "changed = true;",
-          "}",
-          "if (changed || addSpeechWarmth)",
-          "{",
-          "ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, cur);",
-          "}",
-          "}",
-          "if (IsBlinkSuppressedEmotion(currentEmotion) && _currentBlinkWeight > 0f)",
-          "{",
-          "_currentBlinkWeight = 0f;",
-          "ApplyBlinkWeights(0f);",
-          "}",
-          "}",
           "/// <summary>",
           "/// Drives eye blink expression weight [0, 1]; skipped while happy or relaxed expressions are active.",
-          "/// </summary>",
-          "public void SetBlinkWeight(float weight01)",
-          "{",
-          "float clamped = (!float.IsNaN(weight01) && !float.IsInfinity(weight01)) ? Mathf.Clamp01(weight01) : 0f;",
-          "_currentBlinkWeight = clamped;",
-          "if (IsBlinkSuppressedEmotion(currentEmotion))",
-          "{",
-          "return;",
-          "}",
-          "ApplyBlinkWeights(clamped);",
-          "}",
-          "private void ApplyBlinkWeights(float weight01)",
-          "{",
-          "ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, weight01);",
-          "}",
-          "private static bool IsBlinkSuppressedEmotion(string emotion)",
-          "{",
-          "return string.Equals(emotion, \"happy\", StringComparison.OrdinalIgnoreCase) ||",
-          "string.Equals(emotion, \"relaxed\", StringComparison.OrdinalIgnoreCase);"
+          "/// </summary>"
         ],
         "studio": []
-      },
-      {
-        "sig": "8dab446bee6506e1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "foreach (string valid in ValidGestures)"
-        ],
-        "studio": [
-          "foreach (var valid in ValidGestures)"
-        ]
-      },
-      {
-        "sig": "e6877d4a251c6980",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "string targetName = gestureName;",
-          "if (isSeatedMode && string.Equals(targetName, \"Idle\", StringComparison.OrdinalIgnoreCase) &&",
-          "_gestureLookup.ContainsKey(\"Seated_Idle_Breathe\"))",
-          "{",
-          "targetName = \"Seated_Idle_Breathe\";",
-          "}",
-          "if (!_gestureLookup.TryGetValue(targetName, out GestureClipData nextClip))",
-          "{",
-          "if (isSeatedMode && _gestureLookup.TryGetValue(\"Seated_Idle_Breathe\", out GestureClipData seatedIdle))",
-          "{",
-          "nextClip = seatedIdle;",
-          "}",
-          "else"
-        ],
-        "studio": [
-          "if (!_gestureLookup.TryGetValue(gestureName, out var nextClip))"
-        ]
-      },
-      {
-        "sig": "2075783d63a58cd5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "}"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "0f79eda16218731c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "InteractionLivelinessProfile liveliness = InteractionLivelinessProfile.ForPreset(currentLiveliness);"
-        ],
-        "studio": [
-          "InteractionLivelinessProfile liveliness = InteractionLivelinessProfile.ForPreset(_livelinessPreset);"
-        ]
-      },
-      {
-        "sig": "8f2c89a8c0289915",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "isListening,"
-        ],
-        "studio": [
-          "_isListening,"
-        ]
-      },
-      {
-        "sig": "f2e784b9d92875b8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "isThinking,"
-        ],
-        "studio": [
-          "_isThinking,"
-        ]
-      },
-      {
-        "sig": "e8483f4edfafd023",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_windowDragVelocityPxPerSec);"
-        ],
-        "studio": [
-          "_windowDragVelocity);"
-        ]
-      },
-      {
-        "sig": "1b57bc765f391f83",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_clipLeftElbowPoleWorld = _leftLowerArmBone != null ? _leftLowerArmBone.position : AvatarRoot.transform.TransformPoint(new Vector3(-0.30f, 0.74f, 0.04f));",
-          "_clipRightElbowPoleWorld = _rightLowerArmBone != null ? _rightLowerArmBone.position : AvatarRoot.transform.TransformPoint(new Vector3(0.30f, 0.74f, 0.04f));"
-        ],
-        "studio": [
-          "_clipLeftElbowPoleWorld = _leftLowerArmBone != null ? _leftLowerArmBone.position : transform.TransformPoint(new Vector3(-0.30f, 0.74f, 0.04f));",
-          "_clipRightElbowPoleWorld = _rightLowerArmBone != null ? _rightLowerArmBone.position : transform.TransformPoint(new Vector3(0.30f, 0.74f, 0.04f));"
-        ]
-      },
-      {
-        "sig": "c614548ab5ad4960",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Layer 0 & Layer 1 additive organic motion (keep resting arms/hands grounded in seated desk clips)"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "df9347bd1e263784",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_elapsedDynamicsTime,"
-        ],
-        "studio": [
-          "_organicTime,"
-        ]
-      },
-      {
-        "sig": "10c7de8405b45dbc",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "bool isFinger = IsFingerBoneName(activeTrack.humanoidBone);"
-        ],
-        "studio": [
-          "bool isFinger = activeTrack.humanoidBone != null &&",
-          "(activeTrack.humanoidBone.IndexOf(\"Thumb\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "activeTrack.humanoidBone.IndexOf(\"Index\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "activeTrack.humanoidBone.IndexOf(\"Middle\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "activeTrack.humanoidBone.IndexOf(\"Ring\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "activeTrack.humanoidBone.IndexOf(\"Little\", StringComparison.OrdinalIgnoreCase) >= 0);"
-        ]
-      },
-      {
-        "sig": "e4f32292979b64b2",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "activeTrack.boneTransform.localRotation = _boneSpringDamper.Step("
-        ],
-        "studio": [
-          "activeTrack.boneTransform.localRotation = _boneSpring.Step("
-        ]
-      },
-      {
-        "sig": "facef1d8b6b3e62b",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Vector3 curL = _leftHandBone != null ? _leftHandBone.position : AvatarRoot.transform.TransformPoint(new Vector3(-0.128f, 0.753f, 0.244f));",
-          "Vector3 curR = _rightHandBone != null ? _rightHandBone.position : AvatarRoot.transform.TransformPoint(new Vector3(0.136f, 0.751f, 0.258f));"
-        ],
-        "studio": [
-          "Vector3 curL = _leftHandBone != null ? _leftHandBone.position : transform.TransformPoint(new Vector3(-0.128f, 0.753f, 0.244f));",
-          "Vector3 curR = _rightHandBone != null ? _rightHandBone.position : transform.TransformPoint(new Vector3(0.136f, 0.751f, 0.258f));"
-        ]
-      },
-      {
-        "sig": "5985815a2fcffda1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float perk = Mathf.Sin(_elapsedDynamicsTime * 7.2f) * 8.5f * _headpatDynamicsWeight;"
-        ],
-        "studio": [
-          "float perk = Mathf.Sin(_organicTime * 7.2f) * 8.5f * _headpatDynamicsWeight;"
-        ]
-      },
-      {
-        "sig": "9e4788ead6b5bb9c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (ikController == null || IsBlinkSuppressedEmotion(currentEmotion)) return;"
-        ],
-        "studio": [
-          "if (ikController == null) return;",
-          "bool suppress = string.Equals(currentEmotion, \"happy\", StringComparison.OrdinalIgnoreCase) ||",
-          "string.Equals(currentEmotion, \"relaxed\", StringComparison.OrdinalIgnoreCase);",
-          "if (suppress) return;"
-        ]
-      },
-      {
-        "sig": "78142a4696b0df3e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "}",
-          "private static bool IsFingerBoneName(string boneName)",
-          "{",
-          "if (string.IsNullOrEmpty(boneName)) return false;",
-          "return boneName.IndexOf(\"Thumb\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "boneName.IndexOf(\"Index\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "boneName.IndexOf(\"Middle\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "boneName.IndexOf(\"Ring\", StringComparison.OrdinalIgnoreCase) >= 0 ||",
-          "boneName.IndexOf(\"Little\", StringComparison.OrdinalIgnoreCase) >= 0;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "6a7580d9e42a09f2",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "return AvatarRoot.transform.position + Vector3.up * 0.94f;"
-        ],
-        "studio": [
-          "return transform.position + Vector3.up * 0.94f;"
-        ]
-      },
-      {
-        "sig": "f72ffedf829e9b26",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (dt <= 1e-5f || _hipsBone == null || AvatarRoot == null) return;",
-          "Transform rootTf = AvatarRoot.transform;"
-        ],
-        "studio": [
-          "if (dt <= 1e-5f || _hipsBone == null) return;",
-          "Transform rootTf = transform;"
-        ]
-      },
-      {
-        "sig": "b070bfd4c18b2c64",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float rootY = AvatarRoot.transform.position.y;"
-        ],
-        "studio": [
-          "float rootY = transform.position.y;"
-        ]
-      },
-      {
-        "sig": "697cb29098e1d3fd",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!isSpeaking && !_useCoarticulatedVisemes)"
-        ],
-        "studio": [
-          "if (!isSpeaking && !_visemeDirty)"
-        ]
-      },
-      {
-        "sig": "c466a4d4502d1e35",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_useCoarticulatedVisemes = false;"
-        ],
-        "studio": [
-          "_visemeDirty = false;"
-        ]
-      },
-      {
-        "sig": "99df1ae7625b8dbf",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_currentEmotionWeights[kvp.Key] = w;"
-        ],
-        "studio": [
-          "_emotionWeights[kvp.Key] = w;"
-        ]
-      },
-      {
-        "sig": "ae57443d5b816588",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyAllEmotionWeightsImmediate(currentEmotion);"
-        ],
-        "studio": [
-          "SetExpression(currentEmotion);"
-        ]
-      },
-      {
-        "sig": "0f79eda16218731c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "InteractionLivelinessProfile liveliness = InteractionLivelinessProfile.ForPreset(currentLiveliness);"
-        ],
-        "studio": [
-          "InteractionLivelinessProfile liveliness = InteractionLivelinessProfile.ForPreset(_livelinessPreset);"
-        ]
-      },
-      {
-        "sig": "ec6c736d7524f8e4",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ikController.isThinking = isThinking;"
-        ],
-        "studio": [
-          "ikController.isThinking = _isThinking;"
-        ]
-      },
-      {
-        "sig": "56602b3ae97b6a08",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform rootTf = AvatarRoot.transform;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "ae7463bda1ddc410",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          ": rootTf.position + Vector3.up * 1.45f;"
-        ],
-        "studio": [
-          ": transform.position + Vector3.up * 1.45f;"
-        ]
-      },
-      {
-        "sig": "75cdbb275e756e35",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Vector3 localDir = Quaternion.Inverse(rootTf.rotation) * worldDir.normalized;"
-        ],
-        "studio": [
-          "Vector3 localDir = Quaternion.Inverse(transform.rotation) * worldDir.normalized;"
-        ]
-      },
-      {
-        "sig": "d2b19a5a088958e7",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_eyeYawDeg = Mathf.Lerp(_eyeYawDeg, goalYaw, eyeAlpha);",
-          "_eyePitchDeg = Mathf.Lerp(_eyePitchDeg, goalPitch, eyeAlpha);",
-          "_headYawDeg = Mathf.Lerp(_headYawDeg, goalYaw, headAlpha);",
-          "_headPitchDeg = Mathf.Lerp(_headPitchDeg, goalPitch, headAlpha);",
-          "_chestYawDeg = Mathf.Lerp(_chestYawDeg, goalYaw, chestAlpha);",
-          "_chestPitchDeg = Mathf.Lerp(_chestPitchDeg, goalPitch, chestAlpha);"
-        ],
-        "studio": [
-          "_eyeLookAtYawDeg = Mathf.Lerp(_eyeLookAtYawDeg, goalYaw, eyeAlpha);",
-          "_eyeLookAtPitchDeg = Mathf.Lerp(_eyeLookAtPitchDeg, goalPitch, eyeAlpha);",
-          "_lookAtYawDeg = Mathf.Lerp(_lookAtYawDeg, goalYaw, headAlpha);",
-          "_lookAtPitchDeg = Mathf.Lerp(_lookAtPitchDeg, goalPitch, headAlpha);",
-          "_chestLookAtYawDeg = Mathf.Lerp(_chestLookAtYawDeg, goalYaw, chestAlpha);",
-          "_chestLookAtPitchDeg = Mathf.Lerp(_chestLookAtPitchDeg, goalPitch, chestAlpha);"
-        ]
-      },
-      {
-        "sig": "b53be375d9c14e92",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float totalEyeYaw = Mathf.Clamp(_eyeYawDeg * ikController.eyesWeight + saccade.x, -16f, 16f);",
-          "float totalEyePitch = Mathf.Clamp(_eyePitchDeg * ikController.eyesWeight + saccade.y, -12f, 12f);",
-          "if (Mathf.Abs(_chestYawDeg) > 0.04f || Mathf.Abs(_chestPitchDeg) > 0.04f)"
-        ],
-        "studio": [
-          "float totalEyeYaw = Mathf.Clamp(_eyeLookAtYawDeg * ikController.eyesWeight + saccade.x, -16f, 16f);",
-          "float totalEyePitch = Mathf.Clamp(_eyeLookAtPitchDeg * ikController.eyesWeight + saccade.y, -12f, 12f);",
-          "if (Mathf.Abs(_chestLookAtYawDeg) > 0.04f || Mathf.Abs(_chestLookAtPitchDeg) > 0.04f)"
-        ]
-      },
-      {
-        "sig": "fb3c5fef4a1fcb9e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyWorldAlignedDeltaRotation(_upperChestBone, -_chestPitchDeg * w, _chestYawDeg * w);"
-        ],
-        "studio": [
-          "ApplyWorldAlignedDeltaRotation(_upperChestBone, -_chestLookAtPitchDeg * w, _chestLookAtYawDeg * w);"
-        ]
-      },
-      {
-        "sig": "fb172d551dc3901f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (Mathf.Abs(_headYawDeg) > 0.04f || Mathf.Abs(_headPitchDeg) > 0.04f)"
-        ],
-        "studio": [
-          "if (Mathf.Abs(_lookAtYawDeg) > 0.04f || Mathf.Abs(_lookAtPitchDeg) > 0.04f)"
-        ]
-      },
-      {
-        "sig": "ab52b5e0fd6a5f6c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyWorldAlignedDeltaRotation(_neckBone, -_headPitchDeg * w, _headYawDeg * w);"
-        ],
-        "studio": [
-          "ApplyWorldAlignedDeltaRotation(_neckBone, -_lookAtPitchDeg * w, _lookAtYawDeg * w);"
-        ]
-      },
-      {
-        "sig": "309a61c73cc9ff76",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyWorldAlignedDeltaRotation(_headBone, -_headPitchDeg * w, _headYawDeg * w);"
-        ],
-        "studio": [
-          "ApplyWorldAlignedDeltaRotation(_headBone, -_lookAtPitchDeg * w, _lookAtYawDeg * w);"
-        ]
-      },
-      {
-        "sig": "84f557d971d2dbb7",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_useCoarticulatedVisemes = false;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "3c70407ff02225cb",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float safeWeight = (!float.IsNaN(weight) && !float.IsInfinity(weight))",
-          "? Mathf.Clamp01(weight)",
-          ": 0.85f;",
-          "_visemeDamper.SetImmediate(cleanVowel, cleanVowel != null ? safeWeight : 0f);",
-          "ApplyVisemeMapImmediate(cleanVowel, safeWeight);"
-        ],
-        "studio": [
-          "float safeWeight = SanitizeVisemeWeight(weight);",
-          "_visemeDamper.SetImmediate(cleanVowel, safeWeight);",
-          "_visemeDirty = false;",
-          "ApplyVisemeWeightsImmediate(cleanVowel, safeWeight);"
-        ]
       },
       {
         "sig": "688500b924e6406a",
@@ -2245,214 +1018,14 @@
         "studio": []
       },
       {
-        "sig": "982b997240204280",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float safeWeight = (!float.IsNaN(weight) && !float.IsInfinity(weight))",
-          "? Mathf.Clamp01(weight)",
-          ": 0.85f;",
-          "_visemeDamper.SetTarget(cleanVowel, cleanVowel != null ? safeWeight : 0f);",
-          "_useCoarticulatedVisemes = true;"
-        ],
-        "studio": [
-          "float safeWeight = SanitizeVisemeWeight(weight);",
-          "_visemeDamper.SetTarget(cleanVowel, safeWeight);",
-          "_visemeDirty = true;"
-        ]
-      },
-      {
-        "sig": "a7b245f77009cc84",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private static string NormalizeVisemeName(string vowel)"
-        ],
-        "studio": [
-          "private string NormalizeVisemeName(string vowel)"
-        ]
-      },
-      {
-        "sig": "a96dacb9d9004d92",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private void ApplyVisemeMapImmediate(string cleanVowel, float safeWeight)"
-        ],
-        "studio": [
-          "private static float SanitizeVisemeWeight(float weight)",
-          "{",
-          "return (!float.IsNaN(weight) && !float.IsInfinity(weight)) ? Mathf.Clamp01(weight) : 0.85f;",
-          "}",
-          "private void StepVisemeBlend(float dt)",
-          "{",
-          "if (!_visemeDirty) return;",
-          "_visemeDamper.Step(dt, _visemeWeightsScratch);",
-          "bool anyActive = false;",
-          "float aaW = 0f, ihW = 0f, ouW = 0f, eeW = 0f, ohW = 0f;",
-          "foreach (var kvp in VisemeBlendShapeMap)",
-          "{",
-          "float w01 = _visemeWeightsScratch.TryGetValue(kvp.Key, out float val) ? val : 0f;",
-          "if (w01 > 0.001f) anyActive = true;",
-          "if (string.Equals(kvp.Key, \"aa\", StringComparison.OrdinalIgnoreCase)) aaW = w01;",
-          "else if (string.Equals(kvp.Key, \"ih\", StringComparison.OrdinalIgnoreCase)) ihW = w01;",
-          "else if (string.Equals(kvp.Key, \"ou\", StringComparison.OrdinalIgnoreCase)) ouW = w01;",
-          "else if (string.Equals(kvp.Key, \"ee\", StringComparison.OrdinalIgnoreCase)) eeW = w01;",
-          "else if (string.Equals(kvp.Key, \"oh\", StringComparison.OrdinalIgnoreCase)) ohW = w01;",
-          "ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01);",
-          "}",
-          "UpdateCoupledJawAndCheekWeights(aaW, ihW, ouW, eeW, ohW);",
-          "if (!anyActive && !isSpeaking)",
-          "{",
-          "_visemeDirty = false;",
-          "_coupledJawOpenWeight = 0f;",
-          "_coupledCheekSmileWeight = 0f;",
-          "}",
-          "}",
-          "private void ApplyVisemeWeightsImmediate(string cleanVowel, float safeWeight)"
-        ]
-      },
-      {
-        "sig": "a9e6d0aff0a72faa",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "}",
-          "private void StepVisemeCoarticulation(float dt)",
-          "{",
-          "if (!_useCoarticulatedVisemes || dt <= 1e-6f) return;",
-          "_visemeDamper.Step(dt, _visemeWeightsOut);",
-          "bool anyActive = false;",
-          "float aaW = 0f, ihW = 0f, ouW = 0f, eeW = 0f, ohW = 0f;",
-          "foreach (var kvp in VisemeBlendShapeMap)",
-          "{",
-          "float w01 = _visemeWeightsOut.TryGetValue(kvp.Key, out float val) ? val : 0f;",
-          "if (w01 > 0.002f) anyActive = true;",
-          "if (string.Equals(kvp.Key, \"aa\", StringComparison.OrdinalIgnoreCase)) aaW = w01;",
-          "else if (string.Equals(kvp.Key, \"ih\", StringComparison.OrdinalIgnoreCase)) ihW = w01;",
-          "else if (string.Equals(kvp.Key, \"ou\", StringComparison.OrdinalIgnoreCase)) ouW = w01;",
-          "else if (string.Equals(kvp.Key, \"ee\", StringComparison.OrdinalIgnoreCase)) eeW = w01;",
-          "else if (string.Equals(kvp.Key, \"oh\", StringComparison.OrdinalIgnoreCase)) ohW = w01;",
-          "ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01);",
-          "}",
-          "UpdateCoupledJawAndCheekWeights(aaW, ihW, ouW, eeW, ohW);",
-          "if (!isSpeaking && !anyActive)",
-          "{",
-          "_useCoarticulatedVisemes = false;",
-          "_coupledJawOpenWeight = 0f;",
-          "_coupledCheekSmileWeight = 0f;",
-          "}"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "91b96f0d882d2196",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "bool prev = isSpeaking;"
-        ]
-      },
-      {
-        "sig": "5b19fdc71233dc1c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "if (prev != speaking && string.Equals(_targetEmotion, \"neutral\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "_expressionDirty = true;",
-          "}"
-        ]
-      },
-      {
-        "sig": "58f753cfd21c0630",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_visemeDamper.SetTarget(null, 0f);",
-          "if (!_useCoarticulatedVisemes)"
-        ],
-        "studio": [
-          "SetCoarticulatedVisemeTarget(null, 0f);",
-          "if (!Application.isPlaying)"
-        ]
-      },
-      {
-        "sig": "a7531c76cf7a3671",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "val = bool.TryParse(trimmed, out bool parsed) ? parsed : (trimmed == \"1\");"
-        ],
-        "studio": [
-          "val = bool.TryParse(trimmed, out var parsed) ? parsed : (trimmed == \"1\");"
-        ]
-      },
-      {
-        "sig": "f7b7d37c472a5954",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_currentBust = ClampProportion(bust);",
-          "_currentWaist = ClampProportion(waist);",
-          "_currentHip = ClampProportion(hip);",
-          "_currentThigh = ClampProportion(thigh);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Bust_Size\", _currentBust * 100f);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Waist_Slim\", _currentWaist * 100f);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Hip_Width\", _currentHip * 100f);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Thigh_Full\", _currentThigh * 100f);"
-        ],
-        "studio": [
-          "float safeBust = ClampProportion(bust);",
-          "float safeWaist = ClampProportion(waist);",
-          "float safeHip = ClampProportion(hip);",
-          "float safeThigh = ClampProportion(thigh);",
-          "_currentBust = safeBust;",
-          "_currentWaist = safeWaist;",
-          "_currentHip = safeHip;",
-          "_currentThigh = safeThigh;",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Bust_Size\", safeBust * 100f);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Waist_Slim\", safeWaist * 100f);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Hip_Width\", safeHip * 100f);",
-          "ApplyBlendShapeWeightToAllMeshes(\"Body_Thigh_Full\", safeThigh * 100f);"
-        ]
-      },
-      {
-        "sig": "db9667cf88cd8f18",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "for (int i = 0; i < characterMeshes.Length; i++)"
-        ],
-        "studio": [
-          "foreach (var smr in characterMeshes)"
-        ]
-      },
-      {
-        "sig": "7f0e8cde53b303b1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyBlendShapeWeight(characterMeshes[i], shapeName, weight);"
-        ],
-        "studio": [
-          "ApplyBlendShapeWeight(smr, shapeName, weight);"
-        ]
-      },
-      {
-        "sig": "c029e446b32bbf3b",
+        "sig": "b24b76b3a47759a6",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "/// <summary>",
           "/// Drives one of the 5 Character 2.0 micro-expressions (cheekBlush, softCatSmile, sleepyHalfLid, curiousPout, yawnOpen).",
           "/// </summary>"
         ],
-        "studio": [
-          "public void SetBlinkWeight(float weight01)",
-          "{",
-          "float clamped = (!float.IsNaN(weight01) && !float.IsInfinity(weight01)) ? Mathf.Clamp01(weight01) : 0f;",
-          "_currentBlinkWeight = clamped;",
-          "bool suppress = string.Equals(currentEmotion, \"happy\", StringComparison.OrdinalIgnoreCase) ||",
-          "string.Equals(currentEmotion, \"relaxed\", StringComparison.OrdinalIgnoreCase);",
-          "float effective = suppress ? 0f : clamped;",
-          "ApplyBlinkWeights(effective);",
-          "}",
-          "private void ApplyBlinkWeights(float effective)",
-          "{",
-          "ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, effective);",
-          "}"
-        ]
+        "studio": []
       },
       {
         "sig": "4bd05f1686165795",
@@ -2475,22 +1048,6 @@
         "studio": []
       },
       {
-        "sig": "4f58a75a8d5f3967",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_sitChairDrapeWeight = (!float.IsNaN(sitChairWeight01) && !float.IsInfinity(sitChairWeight01))",
-          "? Mathf.Clamp01(sitChairWeight01)",
-          ": 0f;",
-          "_leanDeskDrapeWeight = (!float.IsNaN(leanDeskWeight01) && !float.IsInfinity(leanDeskWeight01))",
-          "? Mathf.Clamp01(leanDeskWeight01)",
-          ": 0f;"
-        ],
-        "studio": [
-          "_sitChairDrapeWeight = (!float.IsNaN(sitChairWeight01) && !float.IsInfinity(sitChairWeight01)) ? Mathf.Clamp01(sitChairWeight01) : 0f;",
-          "_leanDeskDrapeWeight = (!float.IsNaN(leanDeskWeight01) && !float.IsInfinity(leanDeskWeight01)) ? Mathf.Clamp01(leanDeskWeight01) : 0f;"
-        ]
-      },
-      {
         "sig": "e8f86351017db98d",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
@@ -2501,55 +1058,12 @@
         "studio": []
       },
       {
-        "sig": "2a96641eb279d264",
+        "sig": "cd21024f0ddfc08f",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "if (seated && string.Equals(currentGesture, \"Idle\", StringComparison.OrdinalIgnoreCase))"
-        ],
-        "studio": [
-          "if (seated && string.Equals(currentGesture, \"Idle\", StringComparison.OrdinalIgnoreCase) &&",
-          "_gestureLookup.ContainsKey(\"Seated_Idle_Breathe\"))"
-        ]
-      },
-      {
-        "sig": "eeffbb61ecef89aa",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_boneSpringDamper.Reset();"
-        ],
-        "studio": [
-          "_boneSpring.Reset();"
-        ]
-      },
-      {
-        "sig": "5839ebcece148e61",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "else if (!seated && currentGesture != null && currentGesture.StartsWith(\"Seated_\", StringComparison.OrdinalIgnoreCase))"
-        ],
-        "studio": [
-          "else if (!seated &&",
-          "(currentGesture.StartsWith(\"Seated_\", StringComparison.OrdinalIgnoreCase) ||",
-          "currentGesture.StartsWith(\"Desk_\", StringComparison.OrdinalIgnoreCase)))"
-        ]
-      },
-      {
-        "sig": "eeffbb61ecef89aa",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_boneSpringDamper.Reset();"
-        ],
-        "studio": [
-          "_boneSpring.Reset();"
-        ]
-      },
-      {
-        "sig": "5f2295de5d1ab8c2",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "else if (!seated && _activeGestureClip != null && _activeGestureClip.includesLowerBodyPose)",
+          "else if (!seated && PoseCompositor.ActiveClipIncludesLowerBodyPose)",
           "{",
-          "_boneSpringDamper.Reset();",
+          "PoseCompositor.ResetDynamics();",
           "currentGesture = \"Idle\";",
           "ActivateGestureClip(\"Idle\", crossFade: false);",
           "EvaluateClipPoseImmediate(\"Idle\", 0f);",
@@ -2561,330 +1075,31 @@
         ]
       },
       {
-        "sig": "fbb02c53940d9c85",
+        "sig": "fb1e3d546112b8c2",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "ApplyCameraPreset(currentCameraPreset, immediate: !Application.isPlaying || !_hasCameraInitialized);"
-        ],
-        "studio": [
-          "ApplyCameraPreset(currentCameraPreset);"
-        ]
-      },
-      {
-        "sig": "8491687b66e7d284",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Seat cushion top is at y=0.45m, centered around z=-0.10m; boots rest cleanly on rug (y=0.006m)"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "4dda7fd7bcdf84af",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// In default seated Idle, pitch upper arms slightly forward and bend forearms cleanly above the desk mat"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "82c80405eda1eebf",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform rootTf = AvatarRoot.transform;",
-          "Quaternion invRoot = Quaternion.Inverse(rootTf.rotation);"
-        ],
-        "studio": [
-          "Quaternion invRoot = Quaternion.Inverse(transform.rotation);"
-        ]
-      },
-      {
-        "sig": "3b46dac78647f465",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyCameraPreset(clean, immediate: !Application.isPlaying || !_hasCameraInitialized);"
-        ],
-        "studio": [
-          "ApplyCameraPreset(clean);"
-        ]
-      },
-      {
-        "sig": "76468c1375b1ed03",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private void ApplyCameraPreset(string preset, bool immediate = false)"
-        ],
-        "studio": [
-          "private void ApplyCameraPreset(string preset)"
-        ]
-      },
-      {
-        "sig": "9fbcd535c70f4fec",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "cameraDirector.SetView(preset, isSeatedMode, immediate);",
-          "_hasCameraInitialized = true;"
-        ],
-        "studio": [
-          "cameraDirector.SetView(preset, isSeatedMode, immediate: !Application.isPlaying);"
-        ]
-      },
-      {
-        "sig": "884e2ce7b85c7b41",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_camGoalPos = pos;",
-          "_camGoalTarget = target;",
-          "if (immediate || !Application.isPlaying)"
-        ],
-        "studio": [
-          "Vector3 forward = (target - pos).sqrMagnitude > 1e-5f ? (target - pos).normalized : Vector3.forward;",
-          "Quaternion targetRot = Quaternion.LookRotation(forward, Vector3.up);",
-          "if (!Application.isPlaying)"
-        ]
-      },
-      {
-        "sig": "30fc9c2d12e89ca6",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_hasCameraInitialized = true;",
-          "_camCurrentTarget = target;",
-          "_camPosVelocity = Vector3.zero;",
-          "_camTargetVelocity = Vector3.zero;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "b769545dabc0686d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "mainCamera.transform.LookAt(target);"
-        ],
-        "studio": [
-          "mainCamera.transform.rotation = targetRot;",
-          "_cameraTransitionActive = false;",
+          "if (wantsArPassthrough)",
+          "{",
+          "SetPassthroughInternal(true);",
           "}",
-          "else",
+          "else if (!_isOverlayMode)",
           "{",
-          "_cameraTargetPos = pos;",
-          "_cameraTargetRot = targetRot;",
-          "_cameraTransitionActive = true;"
-        ]
-      },
-      {
-        "sig": "0926dea291f3f4c3",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (mainCamera == null || !_hasCameraInitialized || dt <= 1e-6f) return;",
-          "if ((mainCamera.transform.position - _camGoalPos).sqrMagnitude < 1e-7f &&",
-          "(_camCurrentTarget - _camGoalTarget).sqrMagnitude < 1e-7f)",
-          "{",
-          "return;",
-          "}",
-          "const float smoothTime = 0.22f;"
-        ],
-        "studio": [
-          "if (!_cameraTransitionActive || mainCamera == null) return;",
-          "float safeDt = Mathf.Clamp(dt, 0f, 0.1f);"
-        ]
-      },
-      {
-        "sig": "463221105a836325",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "_camGoalPos,",
-          "ref _camPosVelocity,",
-          "smoothTime,"
-        ],
-        "studio": [
-          "_cameraTargetPos,",
-          "ref _cameraPosVelocity,",
-          "0.22f,"
-        ]
-      },
-      {
-        "sig": "9bcc841bf9068a5c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "dt);",
-          "_camCurrentTarget = Vector3.SmoothDamp(",
-          "_camCurrentTarget,",
-          "_camGoalTarget,",
-          "ref _camTargetVelocity,",
-          "smoothTime,",
-          "Mathf.Infinity,",
-          "dt);",
-          "mainCamera.transform.LookAt(_camCurrentTarget);"
-        ],
-        "studio": [
-          "safeDt);",
-          "mainCamera.transform.rotation = Quaternion.Slerp(",
-          "mainCamera.transform.rotation,",
-          "_cameraTargetRot,",
-          "1f - Mathf.Exp(-safeDt / 0.18f));",
-          "if ((mainCamera.transform.position - _cameraTargetPos).sqrMagnitude < 1e-5f &&",
-          "Quaternion.Angle(mainCamera.transform.rotation, _cameraTargetRot) < 0.08f)",
-          "{",
-          "mainCamera.transform.position = _cameraTargetPos;",
-          "mainCamera.transform.rotation = _cameraTargetRot;",
-          "_cameraTransitionActive = false;",
-          "}"
-        ]
-      },
-      {
-        "sig": "020c55c47fccac44",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "foreach (string valid in ValidEnvironmentPresets)"
-        ],
-        "studio": [
-          "foreach (var valid in ValidEnvironmentPresets)"
-        ]
-      },
-      {
-        "sig": "b49fdad82eedd500",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ApplyEnvironmentPreset(clean, immediate: !Application.isPlaying || !_hasLightsInitialized);"
-        ],
-        "studio": [
-          "ApplyEnvironmentPreset(clean);"
-        ]
-      },
-      {
-        "sig": "8fe851188493f91c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private void ApplyEnvironmentPreset(string preset, bool immediate = false)"
-        ],
-        "studio": [
-          "private void ApplyEnvironmentPreset(string preset)"
-        ]
-      },
-      {
-        "sig": "35e209ab5a164a9b",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "rimCol: new Color(0.996f, 0.941f, 0.541f), rimInt: 0.52f, rimPos: new Vector3(0f, 2.2f, -2.4f),",
-          "immediate: immediate"
-        ],
-        "studio": [
-          "rimCol: new Color(0.996f, 0.941f, 0.541f), rimInt: 0.52f, rimPos: new Vector3(0f, 2.2f, -2.4f)"
-        ]
-      },
-      {
-        "sig": "0a0976ee0cdf2371",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!_isOverlayMode) SetPassthroughInternal(false);"
-        ],
-        "studio": [
-          "isArPassthrough = false;",
-          "SetPassthroughInternal(false);"
-        ]
-      },
-      {
-        "sig": "a438588529fe7b48",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "rimCol: new Color(0.984f, 0.749f, 0.141f), rimInt: 0.78f, rimPos: new Vector3(0f, 2.0f, -2.4f),",
-          "immediate: immediate"
-        ],
-        "studio": [
-          "rimCol: new Color(0.984f, 0.749f, 0.141f), rimInt: 0.78f, rimPos: new Vector3(0f, 2.0f, -2.4f)"
-        ]
-      },
-      {
-        "sig": "0a0976ee0cdf2371",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!_isOverlayMode) SetPassthroughInternal(false);"
-        ],
-        "studio": [
-          "isArPassthrough = false;",
-          "SetPassthroughInternal(false);"
-        ]
-      },
-      {
-        "sig": "c60451317a23472e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "rimCol: new Color(0.957f, 0.247f, 0.369f), rimInt: 0.92f, rimPos: new Vector3(0f, 2.0f, -2.2f),",
-          "immediate: immediate"
-        ],
-        "studio": [
-          "rimCol: new Color(0.957f, 0.247f, 0.369f), rimInt: 0.92f, rimPos: new Vector3(0f, 2.0f, -2.2f)"
-        ]
-      },
-      {
-        "sig": "0a0976ee0cdf2371",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!_isOverlayMode) SetPassthroughInternal(false);"
-        ],
-        "studio": [
-          "isArPassthrough = false;",
-          "SetPassthroughInternal(false);"
-        ]
-      },
-      {
-        "sig": "528d6f34ab6123a1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "rimCol: new Color(0.431f, 0.906f, 0.718f), rimInt: 0.55f, rimPos: new Vector3(0f, 2.2f, -2.4f),",
-          "immediate: immediate"
-        ],
-        "studio": [
-          "rimCol: new Color(0.431f, 0.906f, 0.718f), rimInt: 0.55f, rimPos: new Vector3(0f, 2.2f, -2.4f)"
-        ]
-      },
-      {
-        "sig": "e3d844f2f171a47e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "isArPassthrough = true;"
-        ]
-      },
-      {
-        "sig": "e6dd7e10aab2ef8e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "// Canonical 3-point studio lighting rig balanced for URP MToon10"
-        ]
-      },
-      {
-        "sig": "e7358a9f243e5c31",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "rimCol: new Color(0.431f, 0.906f, 0.718f), rimInt: 0.58f, rimPos: new Vector3(0f, 2.2f, -2.4f),",
-          "immediate: immediate"
-        ],
-        "studio": [
-          "rimCol: new Color(0.431f, 0.906f, 0.718f), rimInt: 0.58f, rimPos: new Vector3(0f, 2.2f, -2.4f)"
-        ]
-      },
-      {
-        "sig": "dca0d705cec9591e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!_isOverlayMode) SetPassthroughInternal(false);",
-          "if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&"
-        ],
-        "studio": [
-          "isArPassthrough = false;",
           "SetPassthroughInternal(false);",
-          "if (environmentDirector != null &&"
+          "}"
+        ],
+        "studio": [
+          "isArPassthrough = wantsArPassthrough;",
+          "SetPassthroughInternal(wantsArPassthrough);"
         ]
       },
       {
-        "sig": "c0f89e4f81bf515a",
+        "sig": "37adba7487dfc4ed",
         "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
+        "desktop": [
+          "environmentDirector != null && !_isOverlayMode && !isArPassthrough &&"
+        ],
         "studio": [
-          "// ---------------------------------------------------------------------",
-          "// 7b. Switchable Studio Backdrop Preset (\"Anime Room\" <-> \"Studio Stage\")",
-          "// ---------------------------------------------------------------------"
+          "environmentDirector != null &&"
         ]
       },
       {
@@ -2928,243 +1143,6 @@
         ]
       },
       {
-        "sig": "b6600ef986175ffb",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Color rimCol, float rimInt, Vector3 rimPos,",
-          "bool immediate = false)"
-        ],
-        "studio": [
-          "Color rimCol, float rimInt, Vector3 rimPos)"
-        ]
-      },
-      {
-        "sig": "60878e58b7fab8d8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (_isOverlayMode)"
-        ],
-        "studio": [
-          "Color targetSky = hemiSky * hemiIntensity;",
-          "Color targetEq = Color.Lerp(hemiSky, hemiGround, 0.5f) * hemiIntensity;",
-          "Color targetGround = hemiGround * hemiIntensity;",
-          "if (!Application.isPlaying)"
-        ]
-      },
-      {
-        "sig": "290f4c59b9ef6c6d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Deepen cel shadow trough & rim contrast over bright/dark desktop wallpapers",
-          "// while keeping foreground luminance & saturation well within 10% of opaque Studio Dark.",
-          "hemiGround = Color.Lerp(hemiGround, new Color(0.14f, 0.18f, 0.27f), 0.35f);",
-          "hemiIntensity *= 0.78f;",
-          "fillInt *= 0.74f;",
-          "keyInt *= 1.06f;",
-          "rimInt *= 1.08f;"
-        ],
-        "studio": [
-          "Color fillBounce = fillCol * (fillInt * 0.42f);",
-          "RenderSettings.ambientMode = AmbientMode.Trilight;",
-          "RenderSettings.ambientSkyColor = targetSky + fillBounce * 0.4f;",
-          "RenderSettings.ambientEquatorColor = targetEq + fillBounce;",
-          "RenderSettings.ambientGroundColor = targetGround + fillBounce * 0.6f;",
-          "if (keyLight != null)",
-          "{",
-          "keyLight.color = keyCol;",
-          "keyLight.intensity = keyInt;",
-          "keyLight.transform.position = keyPos;",
-          "keyLight.transform.LookAt(Vector3.up * 1.2f);"
-        ]
-      },
-      {
-        "sig": "52bd49aec08de2c5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float overlayScale = 1.0f;",
-          "_goalHemiSky = hemiSky;",
-          "_goalHemiGround = hemiGround;",
-          "_goalHemiIntensity = hemiIntensity * overlayScale;",
-          "_goalKeyCol = keyCol;",
-          "_goalKeyInt = keyInt * overlayScale;",
-          "_goalKeyPos = keyPos;",
-          "_goalFillCol = fillCol;",
-          "_goalFillInt = fillInt * overlayScale;",
-          "_goalFillPos = fillPos;",
-          "_goalRimCol = rimCol;",
-          "_goalRimInt = rimInt * overlayScale;",
-          "_goalRimPos = rimPos;",
-          "if (immediate || !Application.isPlaying)",
-          "{",
-          "_hasLightsInitialized = true;",
-          "_curHemiSky = hemiSky;",
-          "_curHemiGround = hemiGround;",
-          "_curHemiIntensity = _goalHemiIntensity;",
-          "Color fillBounce = fillCol * (_goalFillInt * 0.42f);",
-          "RenderSettings.ambientMode = AmbientMode.Trilight;",
-          "RenderSettings.ambientSkyColor = hemiSky * _goalHemiIntensity + fillBounce * 0.4f;",
-          "RenderSettings.ambientEquatorColor = Color.Lerp(hemiSky, hemiGround, 0.5f) * _goalHemiIntensity + fillBounce;",
-          "RenderSettings.ambientGroundColor = hemiGround * _goalHemiIntensity + fillBounce * 0.6f;",
-          "ConfigureLight(keyLight, keyCol, _goalKeyInt, keyPos, Vector3.up * 1.2f);"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "f147f960d13d66ae",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Shader.SetGlobalFloat(ShaderIdMiyukiRimIntensity, Mathf.Clamp(_goalRimInt * 1.45f, 0.2f, 1.35f));",
-          "Shader.SetGlobalColor(ShaderIdMiyukiFillColor, fillCol * _goalFillInt);"
-        ],
-        "studio": [
-          "Shader.SetGlobalFloat(ShaderIdMiyukiRimIntensity, Mathf.Clamp(rimInt * 1.45f, 0.2f, 1.35f));",
-          "Shader.SetGlobalColor(ShaderIdMiyukiFillColor, fillCol * fillInt);",
-          "_lightingTransitionActive = false;",
-          "return;"
-        ]
-      },
-      {
-        "sig": "10bbd4bf18242515",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "_targetHemiSky = targetSky + fillCol * (fillInt * 0.168f);",
-          "_targetHemiEquator = targetEq + fillCol * (fillInt * 0.42f);",
-          "_targetHemiGround = targetGround + fillCol * (fillInt * 0.252f);",
-          "_targetKeyCol = keyCol;",
-          "_targetKeyInt = keyInt;",
-          "_targetKeyPos = keyPos;",
-          "_targetFillCol = fillCol;",
-          "_targetFillInt = fillInt;",
-          "_targetFillPos = fillPos;",
-          "_targetRimCol = rimCol;",
-          "_targetRimInt = rimInt;",
-          "_targetRimPos = rimPos;",
-          "_lightingTransitionActive = true;"
-        ]
-      },
-      {
-        "sig": "8f48d132bd491d12",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "_lightingTransitionActive = false;"
-        ]
-      },
-      {
-        "sig": "ff54a7fc2b1a7a95",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!_hasLightsInitialized || dt <= 1e-6f) return;",
-          "float alpha = 1f - Mathf.Exp(-dt / 0.18f);",
-          "_curHemiSky = Color.Lerp(_curHemiSky, _goalHemiSky, alpha);",
-          "_curHemiGround = Color.Lerp(_curHemiGround, _goalHemiGround, alpha);",
-          "_curHemiIntensity = Mathf.Lerp(_curHemiIntensity, _goalHemiIntensity, alpha);",
-          "Color fillBounce = _goalFillCol * (_goalFillInt * 0.42f);"
-        ],
-        "studio": [
-          "if (!_lightingTransitionActive) return;",
-          "float safeDt = Mathf.Clamp(dt, 0f, 0.1f);",
-          "float alpha = 1f - Mathf.Exp(-safeDt / 0.18f);"
-        ]
-      },
-      {
-        "sig": "cb7ad1b1030ddce8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "RenderSettings.ambientSkyColor = _curHemiSky * _curHemiIntensity + fillBounce * 0.4f;",
-          "RenderSettings.ambientEquatorColor = Color.Lerp(_curHemiSky, _curHemiGround, 0.5f) * _curHemiIntensity + fillBounce;",
-          "RenderSettings.ambientGroundColor = _curHemiGround * _curHemiIntensity + fillBounce * 0.6f;",
-          "LerpLight(keyLight, _goalKeyCol, _goalKeyInt, _goalKeyPos, Vector3.up * 1.2f, alpha);"
-        ],
-        "studio": [
-          "RenderSettings.ambientSkyColor = Color.Lerp(RenderSettings.ambientSkyColor, _targetHemiSky, alpha);",
-          "RenderSettings.ambientEquatorColor = Color.Lerp(RenderSettings.ambientEquatorColor, _targetHemiEquator, alpha);",
-          "RenderSettings.ambientGroundColor = Color.Lerp(RenderSettings.ambientGroundColor, _targetHemiGround, alpha);",
-          "bool anyRemaining =",
-          "Vector4.Distance((Vector4)RenderSettings.ambientSkyColor, (Vector4)_targetHemiSky) > 0.005f;",
-          "if (keyLight != null)",
-          "{",
-          "keyLight.color = Color.Lerp(keyLight.color, _targetKeyCol, alpha);",
-          "keyLight.intensity = Mathf.Lerp(keyLight.intensity, _targetKeyInt, alpha);",
-          "keyLight.transform.position = Vector3.Lerp(keyLight.transform.position, _targetKeyPos, alpha);",
-          "keyLight.transform.LookAt(Vector3.up * 1.2f);",
-          "if (Mathf.Abs(keyLight.intensity - _targetKeyInt) > 0.005f) anyRemaining = true;",
-          "}"
-        ]
-      },
-      {
-        "sig": "08171c3b42fbb5a8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Color curRimCol = Color.Lerp(Shader.GetGlobalColor(ShaderIdMiyukiRimColor), _goalRimCol, alpha);",
-          "float curRimInt = Mathf.Lerp(Shader.GetGlobalFloat(ShaderIdMiyukiRimIntensity), Mathf.Clamp(_goalRimInt * 1.45f, 0.2f, 1.35f), alpha);"
-        ],
-        "studio": [
-          "Color curRimCol = Color.Lerp(Shader.GetGlobalColor(ShaderIdMiyukiRimColor), _targetRimCol, alpha);",
-          "float curRimInt = Mathf.Lerp(Shader.GetGlobalFloat(ShaderIdMiyukiRimIntensity), Mathf.Clamp(_targetRimInt * 1.45f, 0.2f, 1.35f), alpha);"
-        ]
-      },
-      {
-        "sig": "6b328067b3562482",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Shader.SetGlobalColor(ShaderIdMiyukiFillColor, _goalFillCol * _goalFillInt);"
-        ],
-        "studio": [
-          "Shader.SetGlobalColor(ShaderIdMiyukiFillColor, _targetFillCol * _targetFillInt);",
-          "if (!anyRemaining)",
-          "{",
-          "_lightingTransitionActive = false;",
-          "}"
-        ]
-      },
-      {
-        "sig": "dc46694d1d91a04e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform rootTf = AvatarRoot.transform;"
-        ],
-        "studio": [
-          "Transform rootTf = transform;"
-        ]
-      },
-      {
-        "sig": "ed4bab058ff43bff",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float happy = _currentEmotionWeights.TryGetValue(\"happy\", out float hVal) ? hVal : 0f;",
-          "float sparklePulse = 0.88f + 0.12f * Mathf.Sin(_elapsedDynamicsTime * 2.6f) + happy * 0.18f;"
-        ],
-        "studio": [
-          "float happy = _emotionWeights.TryGetValue(\"happy\", out float hVal) ? hVal : 0f;",
-          "float sparklePulse = 0.88f + 0.12f * Mathf.Sin(_organicTime * 2.6f) + happy * 0.18f;"
-        ]
-      },
-      {
-        "sig": "c70a72972f41b0db",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private static void LerpLight(Light light, Color goalCol, float goalInt, Vector3 goalPos, Vector3 lookTarget, float alpha)",
-          "{",
-          "if (light == null) return;",
-          "light.color = Color.Lerp(light.color, goalCol, alpha);",
-          "light.intensity = Mathf.Lerp(light.intensity, goalInt, alpha);",
-          "light.transform.position = Vector3.Lerp(light.transform.position, goalPos, alpha);",
-          "light.transform.LookAt(lookTarget);",
-          "}",
-          "private static void ConfigureLight(Light light, Color color, float intensity, Vector3 pos, Vector3 target)",
-          "{",
-          "if (light == null) return;",
-          "light.color = color;",
-          "light.intensity = intensity;",
-          "light.transform.position = pos;",
-          "light.transform.LookAt(target);",
-          "}"
-        ],
-        "studio": []
-      },
-      {
         "sig": "04220aa1ed074326",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
@@ -3172,401 +1150,6 @@
         ],
         "studio": [
           "// 8. SetLookAtTarget(normX, normY, active)"
-        ]
-      },
-      {
-        "sig": "97cee62ea96aec1c",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "float clampedX = (!float.IsNaN(normX) && !float.IsInfinity(normX)) ? Mathf.Clamp(normX, -1f, 1f) : 0f;",
-          "float clampedY = (!float.IsNaN(normY) && !float.IsInfinity(normY)) ? Mathf.Clamp(normY, -1f, 1f) : 0f;",
-          "ikController?.SetLookAtTarget(clampedX, clampedY, active);"
-        ],
-        "studio": [
-          "float clampedX = 0f;",
-          "if (!float.IsNaN(normX) && !float.IsInfinity(normX))",
-          "{",
-          "clampedX = Mathf.Clamp(normX, -1f, 1f);",
-          "}",
-          "float clampedY = 0f;",
-          "if (!float.IsNaN(normY) && !float.IsInfinity(normY))",
-          "{",
-          "clampedY = Mathf.Clamp(normY, -1f, 1f);",
-          "}",
-          "if (ikController != null)",
-          "{",
-          "ikController.SetLookAtTarget(clampedX, clampedY, active);",
-          "}",
-          "}",
-          "public void SetDesktopOverlayMode(bool overlay)",
-          "{",
-          "_isOverlayMode = overlay;",
-          "isArPassthrough = overlay;",
-          "if (mainCamera != null)",
-          "{",
-          "mainCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "mainCamera.backgroundColor = overlay",
-          "? new Color(0f, 0f, 0f, 0f)",
-          ": new Color(0.031f, 0.047f, 0.082f, 1f);",
-          "mainCamera.allowHDR = !overlay;",
-          "mainCamera.allowMSAA = !overlay;",
-          "var urpCam = mainCamera.GetComponent<UniversalAdditionalCameraData>();",
-          "if (urpCam != null)",
-          "{",
-          "urpCam.renderPostProcessing = !overlay;",
-          "urpCam.antialiasing = overlay",
-          "? AntialiasingMode.None",
-          ": AntialiasingMode.SubpixelMorphologicalAntiAliasing;",
-          "urpCam.antialiasingQuality = AntialiasingQuality.High;",
-          "}",
-          "if (Application.isPlaying)",
-          "{",
-          "if (overlay)",
-          "{",
-          "if (!_hasSavedMainCamCullingMask)",
-          "{",
-          "_savedMainCamCullingMask = mainCamera.cullingMask;",
-          "_hasSavedMainCamCullingMask = true;",
-          "}",
-          "EnsureOverlaySsaaResources();",
-          "if (_overlaySsaaCamera != null && _overlaySsaaHdrRt != null)",
-          "{",
-          "mainCamera.cullingMask = 1 << 5;",
-          "}",
-          "}",
-          "else",
-          "{",
-          "if (_hasSavedMainCamCullingMask)",
-          "{",
-          "mainCamera.cullingMask = _savedMainCamCullingMask;",
-          "}",
-          "Shader.SetGlobalFloat(ShaderIdOverlaySsaaActive, 0f);",
-          "}",
-          "}",
-          "}",
-          "if (cameraDirector != null)",
-          "{",
-          "cameraDirector.SetOverlayFraming(overlay);",
-          "}",
-          "bool hideBackdrop = overlay || string.Equals(currentEnvironmentPreset, \"AR Desk Mode\", StringComparison.OrdinalIgnoreCase);",
-          "if (backdropController != null)",
-          "{",
-          "backdropController.SetArHidden(hideBackdrop);",
-          "}",
-          "if (studioBackdrop != null)",
-          "{",
-          "studioBackdrop.SetActive(!hideBackdrop);",
-          "}",
-          "if (shadowCatcherPlane != null)",
-          "{",
-          "shadowCatcherPlane.SetActive(false);",
-          "}",
-          "SyncSeatedStateToActivePreset();",
-          "UpdateContactShadowsPublic();",
-          "}",
-          "public void UpdateContactShadowsPublic()",
-          "{",
-          "if (contactShadow == null) return;",
-          "Transform rootTf = transform;",
-          "bool isOverlayOrAr = _isOverlayMode || isArPassthrough;",
-          "bool isDancing = danceController != null && danceController.IsDanceActive;",
-          "contactShadow.UpdateContactShadows(",
-          "rootTf,",
-          "_leftFootBone,",
-          "_rightFootBone,",
-          "_leftToesBone,",
-          "_rightToesBone,",
-          "isOverlayOrAr,",
-          "isSeatedMode && !isDancing,",
-          "_restFootMinLocalY);",
-          "}",
-          "private void EnsureOverlaySsaaResources()",
-          "{",
-          "if (mainCamera == null || !Application.isPlaying) return;",
-          "if (_overlaySsaaHdrRt == null || _overlaySsaaHdrRt.width != 920 || _overlaySsaaHdrRt.height != 1280)",
-          "{",
-          "if (_overlaySsaaHdrRt != null)",
-          "{",
-          "_overlaySsaaHdrRt.Release();",
-          "Destroy(_overlaySsaaHdrRt);",
-          "}",
-          "var desc = new RenderTextureDescriptor(920, 1280)",
-          "{",
-          "graphicsFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat,",
-          "depthBufferBits = 24,",
-          "msaaSamples = 4,",
-          "useMipMap = false,",
-          "autoGenerateMips = false",
-          "};",
-          "_overlaySsaaHdrRt = new RenderTexture(desc)",
-          "{",
-          "name = \"MiyukiOverlaySsaa920x1280_HDR\",",
-          "filterMode = FilterMode.Bilinear,",
-          "wrapMode = TextureWrapMode.Clamp",
-          "};",
-          "_overlaySsaaHdrRt.Create();",
-          "}",
-          "if (_overlaySsaaCamera == null)",
-          "{",
-          "Transform existing = mainCamera.transform.Find(\"MiyukiOverlaySsaaCamera\");",
-          "GameObject camGo = existing != null ? existing.gameObject : new GameObject(\"MiyukiOverlaySsaaCamera\");",
-          "if (existing == null)",
-          "{",
-          "camGo.transform.SetParent(mainCamera.transform, false);",
-          "}",
-          "camGo.transform.localPosition = Vector3.zero;",
-          "camGo.transform.localRotation = Quaternion.identity;",
-          "_overlaySsaaCamera = camGo.GetComponent<Camera>();",
-          "if (_overlaySsaaCamera == null)",
-          "{",
-          "_overlaySsaaCamera = camGo.AddComponent<Camera>();",
-          "}",
-          "_overlaySsaaCamera.enabled = false;",
-          "}",
-          "_overlaySsaaCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "_overlaySsaaCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);",
-          "_overlaySsaaCamera.allowHDR = true;",
-          "_overlaySsaaCamera.allowMSAA = true;",
-          "_overlaySsaaCamera.fieldOfView = mainCamera.fieldOfView;",
-          "_overlaySsaaCamera.nearClipPlane = mainCamera.nearClipPlane;",
-          "_overlaySsaaCamera.farClipPlane = mainCamera.farClipPlane;",
-          "int baseMask = _hasSavedMainCamCullingMask ? _savedMainCamCullingMask : mainCamera.cullingMask;",
-          "_overlaySsaaCamera.cullingMask = baseMask & ~(1 << 5);",
-          "var urpSsaa = _overlaySsaaCamera.GetComponent<UniversalAdditionalCameraData>();",
-          "if (urpSsaa == null)",
-          "{",
-          "urpSsaa = _overlaySsaaCamera.gameObject.AddComponent<UniversalAdditionalCameraData>();",
-          "}",
-          "urpSsaa.renderType = CameraRenderType.Base;",
-          "urpSsaa.renderPostProcessing = false;",
-          "urpSsaa.antialiasing = AntialiasingMode.None;",
-          "urpSsaa.requiresColorOption = CameraOverrideOption.Off;",
-          "urpSsaa.requiresDepthOption = CameraOverrideOption.UsePipelineSettings;",
-          "}",
-          "private void HandleBeginCameraRendering(ScriptableRenderContext context, Camera cam)",
-          "{",
-          "if (!_isOverlayMode || !Application.isPlaying || _isRenderingOverlaySsaa) return;",
-          "if (mainCamera == null || cam != mainCamera) return;",
-          "EnsureOverlaySsaaResources();",
-          "if (_overlaySsaaCamera == null || _overlaySsaaHdrRt == null) return;",
-          "_isRenderingOverlaySsaa = true;",
-          "try",
-          "{",
-          "_overlaySsaaCamera.fieldOfView = mainCamera.fieldOfView;",
-          "_overlaySsaaCamera.nearClipPlane = mainCamera.nearClipPlane;",
-          "_overlaySsaaCamera.farClipPlane = mainCamera.farClipPlane;",
-          "int baseMask = _hasSavedMainCamCullingMask ? _savedMainCamCullingMask : ~0;",
-          "_overlaySsaaCamera.cullingMask = baseMask & ~(1 << 5);",
-          "_overlaySsaaCamera.targetTexture = _overlaySsaaHdrRt;",
-          "_overlaySsaaCamera.Render();",
-          "_overlaySsaaCamera.targetTexture = null;",
-          "Shader.SetGlobalTexture(ShaderIdOverlaySsaaTex, _overlaySsaaHdrRt);",
-          "Shader.SetGlobalVector(ShaderIdOverlaySsaaTexelSize, new Vector4(1f / 920f, 1f / 1280f, 920f, 1280f));",
-          "Shader.SetGlobalFloat(ShaderIdOverlaySsaaActive, 1f);",
-          "}",
-          "finally",
-          "{",
-          "_isRenderingOverlaySsaa = false;",
-          "}",
-          "}",
-          "private void ReleaseOverlaySsaaResources()",
-          "{",
-          "Shader.SetGlobalFloat(ShaderIdOverlaySsaaActive, 0f);",
-          "if (_overlaySsaaCamera != null)",
-          "{",
-          "_overlaySsaaCamera.targetTexture = null;",
-          "Destroy(_overlaySsaaCamera.gameObject);",
-          "_overlaySsaaCamera = null;",
-          "}",
-          "if (_overlaySsaaHdrRt != null)",
-          "{",
-          "_overlaySsaaHdrRt.Release();",
-          "Destroy(_overlaySsaaHdrRt);",
-          "_overlaySsaaHdrRt = null;",
-          "}",
-          "}",
-          "// ---------------------------------------------------------------------",
-          "// 9. SetArPassthrough(enabled)",
-          "// ---------------------------------------------------------------------",
-          "public void SetArPassthrough(bool enabled)",
-          "{",
-          "isArPassthrough = enabled;",
-          "SetPassthroughInternal(enabled);",
-          "}",
-          "public void SetArPassthrough(string enabled)",
-          "{",
-          "bool val = false;",
-          "if (!string.IsNullOrWhiteSpace(enabled))",
-          "{",
-          "string trimmed = enabled.Trim();",
-          "val = bool.TryParse(trimmed, out var parsed) ? parsed : (trimmed == \"1\");",
-          "}",
-          "SetArPassthrough(val);",
-          "}",
-          "private void SetPassthroughInternal(bool enabled)",
-          "{",
-          "if (mainCamera != null)",
-          "{",
-          "if (enabled)",
-          "{",
-          "mainCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "mainCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);",
-          "}",
-          "else",
-          "{",
-          "mainCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "mainCamera.backgroundColor = new Color(0.031f, 0.047f, 0.082f, 1f);",
-          "}",
-          "}",
-          "if (backdropController != null)",
-          "{",
-          "backdropController.SetArHidden(enabled);",
-          "}",
-          "if (studioBackdrop != null)",
-          "{",
-          "studioBackdrop.SetActive(!enabled);",
-          "}",
-          "if (shadowCatcherPlane != null)",
-          "{",
-          "shadowCatcherPlane.SetActive(enabled);",
-          "}",
-          "if (environmentDirector != null && !enabled &&",
-          "string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "environmentDirector.ApplyImmediate();",
-          "}",
-          "SyncSeatedStateToActivePreset();",
-          "UpdateContactShadowsPublic();",
-          "}",
-          "// ---------------------------------------------------------------------",
-          "// JSON Dispatcher & String Overloads",
-          "// ---------------------------------------------------------------------",
-          "public void SetBodyProportionsJson(string json)",
-          "{",
-          "if (string.IsNullOrWhiteSpace(json)) return;",
-          "try",
-          "{",
-          "var envelope = JsonUtility.FromJson<BodyProportionsPayload>(json);",
-          "if (envelope != null)",
-          "{",
-          "SetBodyProportions(envelope.bust, envelope.waist, envelope.hip, envelope.thigh);",
-          "}",
-          "}",
-          "catch (Exception ex)",
-          "{",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] SetBodyProportionsJson parsing failed: {ex.Message}\");",
-          "}",
-          "}",
-          "public void SetLookAtTargetJson(string json)",
-          "{",
-          "if (string.IsNullOrWhiteSpace(json)) return;",
-          "try",
-          "{",
-          "var envelope = JsonUtility.FromJson<LookAtPayload>(json);",
-          "if (envelope != null)",
-          "{",
-          "SetLookAtTarget(envelope.normX, envelope.normY, envelope.active);",
-          "}",
-          "}",
-          "catch (Exception ex)",
-          "{",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] SetLookAtTargetJson parsing failed: {ex.Message}\");",
-          "}",
-          "}",
-          "/// <summary>",
-          "/// Unified JSON Command Dispatcher supporting envelopes:",
-          "/// {\"method\": \"setExpression\", \"args\": {\"emotion\": \"happy\"}}",
-          "/// </summary>",
-          "public void DispatchCommand(string jsonEnvelope)",
-          "{",
-          "if (string.IsNullOrWhiteSpace(jsonEnvelope)) return;",
-          "try",
-          "{",
-          "var header = JsonUtility.FromJson<CommandHeader>(jsonEnvelope);",
-          "if (header == null || string.IsNullOrWhiteSpace(header.method)) return;",
-          "string method = header.method.Trim().ToLowerInvariant();",
-          "switch (method)",
-          "{",
-          "case \"setexpression\":",
-          "var exprArgs = JsonUtility.FromJson<ExpressionArgsEnvelope>(jsonEnvelope);",
-          "SetExpression(exprArgs?.args?.emotion ?? exprArgs?.args?.value);",
-          "break;",
-          "case \"setgesture\":",
-          "var gestureArgs = JsonUtility.FromJson<GestureArgsEnvelope>(jsonEnvelope);",
-          "SetGesture(gestureArgs?.args?.gesture ?? \"Idle\", gestureArgs?.args?.durationSec ?? 0f);",
-          "break;",
-          "case \"setviseme\":",
-          "var visemeArgs = JsonUtility.FromJson<VisemeArgsEnvelope>(jsonEnvelope);",
-          "SetViseme(visemeArgs?.args?.vowel, visemeArgs?.args?.weight ?? 0.85f);",
-          "break;",
-          "case \"setspeaking\":",
-          "var speakArgs = JsonUtility.FromJson<SpeakingArgsEnvelope>(jsonEnvelope);",
-          "SetSpeaking(speakArgs?.args?.speaking ?? false);",
-          "break;",
-          "case \"setbodyproportions\":",
-          "var propArgs = JsonUtility.FromJson<BodyPropsArgsEnvelope>(jsonEnvelope);",
-          "if (propArgs?.args != null)",
-          "{",
-          "SetBodyProportions(propArgs.args.bust, propArgs.args.waist, propArgs.args.hip, propArgs.args.thigh);",
-          "}",
-          "break;",
-          "case \"setcamerapreset\":",
-          "case \"setcameraview\":",
-          "var camArgs = JsonUtility.FromJson<CameraArgsEnvelope>(jsonEnvelope);",
-          "SetCameraPreset(camArgs?.args?.preset);",
-          "break;",
-          "case \"setenvironmentpreset\":",
-          "var envArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);",
-          "SetEnvironmentPreset(envArgs?.args?.preset);",
-          "break;",
-          "case \"setbackdroppreset\":",
-          "var bgArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);",
-          "SetBackdropPreset(bgArgs?.args?.preset);",
-          "break;",
-          "case \"setworkperiod\":",
-          "var workArgs = JsonUtility.FromJson<WorkPeriodArgsEnvelope>(jsonEnvelope);",
-          "SetWorkPeriod(workArgs?.args?.period ?? workArgs?.args?.preset);",
-          "break;",
-          "case \"setweatherpreset\":",
-          "var weatherArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);",
-          "SetWeatherPreset(weatherArgs?.args?.preset);",
-          "break;",
-          "case \"setactivity\":",
-          "var actArgs = JsonUtility.FromJson<ActivityArgsEnvelope>(jsonEnvelope);",
-          "SetActivity(actArgs?.args?.activity, actArgs?.args?.syncCamera ?? false);",
-          "break;",
-          "case \"setlookattarget\":",
-          "var lookArgs = JsonUtility.FromJson<LookAtArgsEnvelope>(jsonEnvelope);",
-          "if (lookArgs?.args != null)",
-          "{",
-          "SetLookAtTarget(lookArgs.args.normX, lookArgs.args.normY, lookArgs.args.active);",
-          "}",
-          "break;",
-          "case \"setarpassthrough\":",
-          "var arArgs = JsonUtility.FromJson<ArArgsEnvelope>(jsonEnvelope);",
-          "SetArPassthrough(arArgs?.args?.enabled ?? false);",
-          "break;",
-          "case \"setliveliness\":",
-          "var liveArgs = JsonUtility.FromJson<LivelinessArgsEnvelope>(jsonEnvelope);",
-          "SetLiveliness(liveArgs?.args?.preset);",
-          "break;",
-          "case \"setlistening\":",
-          "var listenArgs = JsonUtility.FromJson<ListeningArgsEnvelope>(jsonEnvelope);",
-          "SetListening(listenArgs?.args?.listening ?? false, listenArgs?.args?.intensity ?? 0.5f);",
-          "break;",
-          "case \"setthinking\":",
-          "var thinkArgs = JsonUtility.FromJson<ThinkingArgsEnvelope>(jsonEnvelope);",
-          "SetThinking(thinkArgs?.args?.thinking ?? false);",
-          "break;",
-          "default:",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] Unknown dispatch command method: {header.method}\");",
-          "break;",
-          "}",
-          "}",
-          "catch (Exception ex)",
-          "{",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] DispatchCommand failed: {ex.Message}\");",
-          "}"
         ]
       },
       {
@@ -3616,143 +1199,36 @@
         "studio": []
       },
       {
-        "sig": "609ae2d1d67ab2b8",
+        "sig": "3861da9274411f24",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "_touchColliderGoalWorldPos = AvatarRoot.transform.position + new Vector3(0f, 10f, 0f);"
-        ],
-        "studio": [
-          "_touchColliderGoalWorldPos = transform.position + new Vector3(0f, 10f, 0f);"
-        ]
-      },
-      {
-        "sig": "7890b59a57f81aad",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Multi-sphere capsule collider chains along Chest, UpperChest, Shoulders, UpperArm, LowerArm, Hand"
+          "if (!overlay) _studioPoseActivated = true;"
         ],
         "studio": []
       },
       {
-        "sig": "44438b99db23be19",
+        "sig": "d3252c9ca38f1f21",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "new[] { 0.076f, 0.084f },"
-        ],
-        "studio": [
-          "new[] { 0.068f, 0.078f },"
-        ]
-      },
-      {
-        "sig": "1593e0026c130518",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "new[] { 0.056f },"
-        ],
-        "studio": [
-          "new[] { 0.048f },"
-        ]
-      },
-      {
-        "sig": "1593e0026c130518",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "new[] { 0.056f },"
-        ],
-        "studio": [
-          "new[] { 0.048f },"
-        ]
-      },
-      {
-        "sig": "dc46694d1d91a04e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Transform rootTf = AvatarRoot.transform;"
-        ],
-        "studio": [
-          "Transform rootTf = transform;"
-        ]
-      },
-      {
-        "sig": "f55a278de410ea64",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Deterministically settles VRM10 SpringBone hair, wisps, back-hair, and gold cords",
-          "/// against all sphere/capsule/plane colliders when capturing EditMode previews.",
-          "/// </summary>"
+          "// Main camera draws UI over the premultiplied 2x SSAA HDR composite"
         ],
         "studio": []
       },
       {
-        "sig": "7733dc2519e152a0",
+        "sig": "8a230a4e06f4a738",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [],
+        "studio": [
+          "}",
+          "if (cameraDirector != null)",
+          "{",
+          "cameraDirector.SetOverlayFraming(overlay);"
+        ]
+      },
+      {
+        "sig": "f7deb9f65f76e27c",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "// ---------------------------------------------------------------------",
-          "// 9. Desktop Overlay Mode & Passthrough",
-          "// ---------------------------------------------------------------------",
-          "public void SetDesktopOverlayMode(bool overlay)",
-          "{",
-          "_isOverlayMode = overlay;",
-          "if (!overlay) _studioPoseActivated = true;",
-          "isArPassthrough = overlay;",
-          "if (mainCamera != null)",
-          "{",
-          "mainCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "mainCamera.backgroundColor = overlay",
-          "? new Color(0f, 0f, 0f, 0f)",
-          ": new Color(0.031f, 0.047f, 0.082f, 1f);",
-          "mainCamera.allowHDR = !overlay;",
-          "mainCamera.allowMSAA = !overlay;",
-          "var urpCam = mainCamera.GetComponent<UniversalAdditionalCameraData>();",
-          "if (urpCam != null)",
-          "{",
-          "urpCam.renderPostProcessing = !overlay;",
-          "urpCam.antialiasing = overlay",
-          "? AntialiasingMode.None",
-          ": AntialiasingMode.SubpixelMorphologicalAntiAliasing;",
-          "urpCam.antialiasingQuality = AntialiasingQuality.High;",
-          "}",
-          "if (Application.isPlaying)",
-          "{",
-          "if (overlay)",
-          "{",
-          "if (!_hasSavedMainCamCullingMask)",
-          "{",
-          "_savedMainCamCullingMask = mainCamera.cullingMask;",
-          "_hasSavedMainCamCullingMask = true;",
-          "}",
-          "EnsureOverlaySsaaResources();",
-          "if (_overlaySsaaCamera != null && _overlaySsaaHdrRt != null)",
-          "{",
-          "// Main camera draws UI over the premultiplied 2x SSAA HDR composite",
-          "mainCamera.cullingMask = 1 << 5;",
-          "}",
-          "}",
-          "else",
-          "{",
-          "if (_hasSavedMainCamCullingMask)",
-          "{",
-          "mainCamera.cullingMask = _savedMainCamCullingMask;",
-          "}",
-          "Shader.SetGlobalFloat(ShaderIdOverlaySsaaActive, 0f);",
-          "}",
-          "}",
-          "}",
-          "bool hideBackdrop = overlay || string.Equals(currentEnvironmentPreset, \"AR Desk Mode\", StringComparison.OrdinalIgnoreCase);",
-          "if (backdropController != null)",
-          "{",
-          "backdropController.SetArHidden(hideBackdrop);",
-          "}",
-          "if (studioBackdrop != null)",
-          "{",
-          "studioBackdrop.SetActive(!hideBackdrop);",
-          "}",
-          "if (shadowCatcherPlane != null)",
-          "{",
-          "shadowCatcherPlane.SetActive(false);",
-          "}",
-          "SyncSeatedStateToActivePreset();",
           "if (cameraDirector != null)",
           "{",
           "cameraDirector.SetOverlayFraming(overlay);",
@@ -3771,7 +1247,7 @@
           "}",
           "if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
           "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);",
-          "if (Application.isPlaying && _hasLightsInitialized)",
+          "if (Application.isPlaying && LightRig.HasLightsInitialized)",
           "{",
           "ApplyEnvironmentPreset(currentEnvironmentPreset, immediate: true);",
           "if (environmentDirector != null && !overlay && !isArPassthrough &&",
@@ -3779,318 +1255,50 @@
           "{",
           "environmentDirector.ApplyImmediate();",
           "}",
-          "}",
-          "UpdateContactShadowsPublic();",
-          "}",
-          "public void UpdateContactShadowsPublic()",
-          "{",
-          "if (contactShadow == null) return;",
-          "Transform rootTf = AvatarRoot != null ? AvatarRoot.transform : transform;",
-          "bool isOverlayOrAr = _isOverlayMode || isArPassthrough;",
-          "bool isDancing = danceController != null && danceController.IsDanceActive;",
-          "contactShadow.UpdateContactShadows(",
-          "rootTf,",
-          "_leftFootBone,",
-          "_rightFootBone,",
-          "_leftToesBone,",
-          "_rightToesBone,",
-          "isOverlayOrAr,",
-          "isSeatedMode && !isDancing,",
-          "_restFootMinLocalY);",
-          "}",
-          "private void EnsureOverlaySsaaResources()",
-          "{",
-          "if (mainCamera == null || !Application.isPlaying) return;",
-          "if (_overlaySsaaHdrRt == null || _overlaySsaaHdrRt.width != 920 || _overlaySsaaHdrRt.height != 1280)",
-          "{",
-          "if (_overlaySsaaHdrRt != null)",
-          "{",
-          "_overlaySsaaHdrRt.Release();",
-          "Destroy(_overlaySsaaHdrRt);",
-          "}",
-          "var desc = new RenderTextureDescriptor(920, 1280)",
-          "{",
-          "graphicsFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat,",
-          "depthBufferBits = 24,",
-          "msaaSamples = 4,",
-          "useMipMap = false,",
-          "autoGenerateMips = false",
-          "};",
-          "_overlaySsaaHdrRt = new RenderTexture(desc)",
-          "{",
-          "name = \"MiyukiOverlaySsaa920x1280_HDR\",",
-          "filterMode = FilterMode.Bilinear,",
-          "wrapMode = TextureWrapMode.Clamp",
-          "};",
-          "_overlaySsaaHdrRt.Create();",
-          "}",
-          "if (_overlaySsaaCamera == null)",
-          "{",
-          "Transform existing = mainCamera.transform.Find(\"MiyukiOverlaySsaaCamera\");",
-          "GameObject camGo = existing != null ? existing.gameObject : new GameObject(\"MiyukiOverlaySsaaCamera\");",
-          "if (existing == null)",
-          "{",
-          "camGo.transform.SetParent(mainCamera.transform, false);",
-          "}",
-          "camGo.transform.localPosition = Vector3.zero;",
-          "camGo.transform.localRotation = Quaternion.identity;",
-          "_overlaySsaaCamera = camGo.GetComponent<Camera>();",
-          "if (_overlaySsaaCamera == null)",
-          "{",
-          "_overlaySsaaCamera = camGo.AddComponent<Camera>();",
-          "}",
-          "_overlaySsaaCamera.enabled = false;",
-          "}",
-          "_overlaySsaaCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "_overlaySsaaCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);",
-          "_overlaySsaaCamera.allowHDR = true;",
-          "_overlaySsaaCamera.allowMSAA = true;",
-          "_overlaySsaaCamera.fieldOfView = mainCamera.fieldOfView;",
-          "_overlaySsaaCamera.nearClipPlane = mainCamera.nearClipPlane;",
-          "_overlaySsaaCamera.farClipPlane = mainCamera.farClipPlane;",
-          "int baseMask = _hasSavedMainCamCullingMask ? _savedMainCamCullingMask : mainCamera.cullingMask;",
-          "_overlaySsaaCamera.cullingMask = baseMask & ~(1 << 5);",
-          "var urpSsaa = _overlaySsaaCamera.GetComponent<UniversalAdditionalCameraData>();",
-          "if (urpSsaa == null)",
-          "{",
-          "urpSsaa = _overlaySsaaCamera.gameObject.AddComponent<UniversalAdditionalCameraData>();",
-          "}",
-          "urpSsaa.renderType = CameraRenderType.Base;",
-          "urpSsaa.renderPostProcessing = false;",
-          "urpSsaa.antialiasing = AntialiasingMode.None;",
-          "urpSsaa.requiresColorOption = CameraOverrideOption.Off;",
-          "urpSsaa.requiresDepthOption = CameraOverrideOption.UsePipelineSettings;",
-          "}",
-          "private void HandleBeginCameraRendering(ScriptableRenderContext context, Camera cam)",
-          "{",
-          "if (!_isOverlayMode || !Application.isPlaying || _isRenderingOverlaySsaa) return;",
-          "if (mainCamera == null || cam != mainCamera) return;",
-          "EnsureOverlaySsaaResources();",
-          "if (_overlaySsaaCamera == null || _overlaySsaaHdrRt == null) return;",
-          "_isRenderingOverlaySsaa = true;",
-          "try",
-          "{",
-          "_overlaySsaaCamera.fieldOfView = mainCamera.fieldOfView;",
-          "_overlaySsaaCamera.nearClipPlane = mainCamera.nearClipPlane;",
-          "_overlaySsaaCamera.farClipPlane = mainCamera.farClipPlane;",
-          "int baseMask = _hasSavedMainCamCullingMask ? _savedMainCamCullingMask : ~0;",
-          "_overlaySsaaCamera.cullingMask = baseMask & ~(1 << 5);",
-          "_overlaySsaaCamera.targetTexture = _overlaySsaaHdrRt;",
-          "_overlaySsaaCamera.Render();",
-          "_overlaySsaaCamera.targetTexture = null;",
-          "Shader.SetGlobalTexture(ShaderIdOverlaySsaaTex, _overlaySsaaHdrRt);",
-          "Shader.SetGlobalVector(ShaderIdOverlaySsaaTexelSize, new Vector4(1f / 920f, 1f / 1280f, 920f, 1280f));",
-          "Shader.SetGlobalFloat(ShaderIdOverlaySsaaActive, 1f);",
-          "}",
-          "finally",
-          "{",
-          "_isRenderingOverlaySsaa = false;",
-          "}",
-          "}",
-          "private void ReleaseOverlaySsaaResources()",
-          "{",
-          "Shader.SetGlobalFloat(ShaderIdOverlaySsaaActive, 0f);",
-          "if (_overlaySsaaCamera != null)",
-          "{",
-          "_overlaySsaaCamera.targetTexture = null;",
-          "Destroy(_overlaySsaaCamera.gameObject);",
-          "_overlaySsaaCamera = null;",
-          "}",
-          "if (_overlaySsaaHdrRt != null)",
-          "{",
-          "_overlaySsaaHdrRt.Release();",
-          "Destroy(_overlaySsaaHdrRt);",
-          "_overlaySsaaHdrRt = null;",
-          "}",
-          "}",
-          "public void SetArPassthrough(bool enabled)",
-          "{",
-          "isArPassthrough = enabled;",
-          "SetPassthroughInternal(enabled);",
-          "}",
-          "public void SetArPassthrough(string enabled)",
-          "{",
-          "bool val = false;",
-          "if (!string.IsNullOrWhiteSpace(enabled))",
-          "{",
-          "string trimmed = enabled.Trim();",
-          "val = bool.TryParse(trimmed, out bool parsed) ? parsed : (trimmed == \"1\");",
-          "}",
-          "SetArPassthrough(val);",
-          "}",
-          "private void SetPassthroughInternal(bool enabled)",
-          "{",
-          "if (mainCamera != null)",
-          "{",
-          "mainCamera.clearFlags = CameraClearFlags.SolidColor;",
-          "mainCamera.backgroundColor = enabled",
-          "? new Color(0f, 0f, 0f, 0f)",
-          ": new Color(0.031f, 0.047f, 0.082f, 1f);",
-          "}",
-          "if (backdropController != null)",
-          "{",
-          "backdropController.SetArHidden(enabled);",
-          "}",
-          "if (studioBackdrop != null)",
-          "{",
-          "studioBackdrop.SetActive(!enabled);",
-          "}",
-          "if (shadowCatcherPlane != null)",
-          "{",
-          "shadowCatcherPlane.SetActive(enabled && !_isOverlayMode);",
-          "}",
-          "if (environmentDirector != null && !enabled && !_isOverlayMode &&",
-          "string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
-          "{",
-          "environmentDirector.ApplyImmediate();",
-          "}",
-          "SyncSeatedStateToActivePreset();",
-          "if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
-          "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);",
-          "}",
-          "// ---------------------------------------------------------------------",
-          "// JSON Dispatcher & String Overloads (Bridge Contract v2 Parity)",
-          "// ---------------------------------------------------------------------",
-          "public void SetBodyProportionsJson(string json)",
-          "{",
-          "if (string.IsNullOrWhiteSpace(json)) return;",
-          "try",
-          "{",
-          "var envelope = JsonUtility.FromJson<BodyProportionsPayload>(json);",
-          "if (envelope != null)",
-          "{",
-          "SetBodyProportions(envelope.bust, envelope.waist, envelope.hip, envelope.thigh);",
-          "}",
-          "}",
-          "catch (Exception ex)",
-          "{",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] SetBodyProportionsJson parsing failed: {ex.Message}\");",
-          "}",
-          "}",
-          "public void SetLookAtTargetJson(string json)",
-          "{",
-          "if (string.IsNullOrWhiteSpace(json)) return;",
-          "try",
-          "{",
-          "var envelope = JsonUtility.FromJson<LookAtPayload>(json);",
-          "if (envelope != null)",
-          "{",
-          "SetLookAtTarget(envelope.normX, envelope.normY, envelope.active);",
-          "}",
-          "}",
-          "catch (Exception ex)",
-          "{",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] SetLookAtTargetJson parsing failed: {ex.Message}\");",
-          "}",
-          "}",
-          "/// <summary>",
-          "/// Unified JSON Command Dispatcher supporting envelopes:",
-          "/// {\"method\": \"setExpression\", \"args\": {\"emotion\": \"happy\"}}",
-          "/// </summary>",
-          "public void DispatchCommand(string jsonEnvelope)",
-          "{",
-          "if (string.IsNullOrWhiteSpace(jsonEnvelope)) return;",
-          "try",
-          "{",
-          "var header = JsonUtility.FromJson<CommandHeader>(jsonEnvelope);",
-          "if (header == null || string.IsNullOrWhiteSpace(header.method)) return;",
-          "string method = header.method.Trim().ToLowerInvariant();",
-          "switch (method)",
-          "{",
-          "case \"setexpression\":",
-          "var exprArgs = JsonUtility.FromJson<ExpressionArgsEnvelope>(jsonEnvelope);",
-          "SetExpression(exprArgs?.args?.emotion ?? exprArgs?.args?.value);",
-          "break;",
-          "case \"setgesture\":",
-          "var gestureArgs = JsonUtility.FromJson<GestureArgsEnvelope>(jsonEnvelope);",
-          "SetGesture(gestureArgs?.args?.gesture ?? \"Idle\", gestureArgs?.args?.durationSec ?? 0f);",
-          "break;",
-          "case \"setviseme\":",
-          "var visemeArgs = JsonUtility.FromJson<VisemeArgsEnvelope>(jsonEnvelope);",
-          "SetViseme(visemeArgs?.args?.vowel, visemeArgs?.args?.weight ?? 0.85f);",
-          "break;",
-          "case \"setspeaking\":",
-          "var speakArgs = JsonUtility.FromJson<SpeakingArgsEnvelope>(jsonEnvelope);",
-          "SetSpeaking(speakArgs?.args?.speaking ?? false);",
-          "break;",
-          "case \"setbodyproportions\":",
-          "var propArgs = JsonUtility.FromJson<BodyPropsArgsEnvelope>(jsonEnvelope);",
-          "if (propArgs?.args != null)",
-          "{",
-          "SetBodyProportions(propArgs.args.bust, propArgs.args.waist, propArgs.args.hip, propArgs.args.thigh);",
-          "}",
-          "break;",
-          "case \"setcamerapreset\":",
-          "case \"setcameraview\":",
-          "var camArgs = JsonUtility.FromJson<CameraArgsEnvelope>(jsonEnvelope);",
-          "SetCameraPreset(camArgs?.args?.preset);",
-          "break;",
-          "case \"setenvironmentpreset\":",
-          "var envArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);",
-          "SetEnvironmentPreset(envArgs?.args?.preset);",
-          "break;",
-          "case \"setbackdroppreset\":",
-          "var bgArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);",
-          "SetBackdropPreset(bgArgs?.args?.preset);",
-          "break;",
-          "case \"setworkperiod\":",
-          "var workArgs = JsonUtility.FromJson<WorkPeriodArgsEnvelope>(jsonEnvelope);",
-          "SetWorkPeriod(workArgs?.args?.period ?? workArgs?.args?.preset);",
-          "break;",
-          "case \"setweatherpreset\":",
-          "var weatherArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);",
-          "SetWeatherPreset(weatherArgs?.args?.preset);",
-          "break;",
-          "case \"setactivity\":",
-          "var actArgs = JsonUtility.FromJson<ActivityArgsEnvelope>(jsonEnvelope);",
-          "SetActivity(actArgs?.args?.activity, actArgs?.args?.syncCamera ?? false);",
-          "break;",
-          "case \"setlookattarget\":",
-          "var lookArgs = JsonUtility.FromJson<LookAtArgsEnvelope>(jsonEnvelope);",
-          "if (lookArgs?.args != null)",
-          "{",
-          "SetLookAtTarget(lookArgs.args.normX, lookArgs.args.normY, lookArgs.args.active);",
-          "}",
-          "break;",
-          "case \"setarpassthrough\":",
-          "var arArgs = JsonUtility.FromJson<ArArgsEnvelope>(jsonEnvelope);",
-          "SetArPassthrough(arArgs?.args?.enabled ?? false);",
-          "break;",
-          "case \"setliveliness\":",
-          "var liveArgs = JsonUtility.FromJson<LivelinessArgsEnvelope>(jsonEnvelope);",
-          "SetLiveliness(liveArgs?.args?.preset);",
-          "break;",
-          "case \"setlistening\":",
-          "var listenArgs = JsonUtility.FromJson<ListeningArgsEnvelope>(jsonEnvelope);",
-          "SetListening(listenArgs?.args?.listening ?? false, listenArgs?.args?.intensity ?? 0.5f);",
-          "break;",
-          "case \"setthinking\":",
-          "var thinkArgs = JsonUtility.FromJson<ThinkingArgsEnvelope>(jsonEnvelope);",
-          "SetThinking(thinkArgs?.args?.thinking ?? false);",
-          "break;",
-          "default:",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] Unknown dispatch command method: {header.method}\");",
-          "break;",
-          "}",
-          "}",
-          "catch (Exception ex)",
-          "{",
-          "Debug.LogWarning($\"[MiyukiUnityBridge] DispatchCommand failed: {ex.Message}\");",
-          "}",
           "}"
         ],
         "studio": []
       },
       {
-        "sig": "9e5335c52a525877",
+        "sig": "56323c45f713cb50",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "/// <summary>",
-          "/// Applies crisp anime MToon10 outlines, cel-step tuning, and subtle rim fresnel across",
-          "/// all MToon10 materials on the given avatar root without breaking alpha-blended cards.",
-          "/// </summary>"
+          "shadowCatcherPlane.SetActive(enabled && !_isOverlayMode);"
         ],
-        "studio": []
+        "studio": [
+          "shadowCatcherPlane.SetActive(enabled);"
+        ]
+      },
+      {
+        "sig": "5221690a19a08e8d",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "if (environmentDirector != null && !enabled && !_isOverlayMode &&"
+        ],
+        "studio": [
+          "if (environmentDirector != null && !enabled &&"
+        ]
+      },
+      {
+        "sig": "3901a0f8058b5492",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
+          "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);"
+        ],
+        "studio": [
+          "UpdateContactShadowsPublic();"
+        ]
+      },
+      {
+        "sig": "4f5a18a5a896f57a",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "// JSON Dispatcher & String Overloads (Bridge Contract v2 Parity)"
+        ],
+        "studio": [
+          "// JSON Dispatcher & String Overloads"
+        ]
       }
     ]
   }
