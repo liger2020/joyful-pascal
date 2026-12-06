@@ -1,73 +1,50 @@
-# Project: Shiba Miyuki Companion — Unity & Android Integration SDLC
+# Project: Shiba Miyuki Companion — 4-Pillar Desktop, Studio, Android & Blender/Mocap Architecture
 
-## Architecture
-- **Dual Runtime Pipeline**:
-  - **Android WebView 3D Viewport**: High-performance Three.js r170 + `@pixiv/three-vrm` 1.0 engine rendering in `android-companion-app` on Google Pixel 10 Pro XL (Tensor G5, 120Hz LTPO display).
-  - **Unity 6 Studio (`unity-miyuki-studio`)**: Unity 6000.6.5f1 URP project for asset authoring, GPU BlendShape baking, multi-layer humanoid animation controllers, and native runtime preview.
-- **Unified Bridge Contract**:
-  - 9 standard methods across Kotlin (`VrmViewportController.kt`), JavaScript (`window.CompanionBridge` in `index.html`), and C# (`MiyukiUnityBridge.cs` in Unity):
-    `setExpression`, `setGesture`, `setViseme`, `setSpeaking`, `setBodyProportions`, `setCameraPreset`, `setEnvironmentPreset`, `setLookAtTarget`, `setArPassthrough`.
-- **Concurrency & Serialization Guardrails**:
-  - Exclusive filesystem lock on `unity-miyuki-studio` (`Temp/UnityLockfile`): strictly serialized Unity CLI/batchmode commands; zero concurrent `unity.exe` processes.
-  - Exclusive Gradle lock: serialized `./gradlew` execution with Adoptium JDK 17 (`$env:JAVA_HOME = "C:\Users\super\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"`).
-  - Exclusive file ownership partitions per worker.
+> **Product Roadmap & Inventory:** [Shiba Miyuki Companion — Feature Inventory & Product Roadmap](https://docs.google.com/document/d/1_upYwiQQFFDCq7YxIPuGFR0pOpnLzaBO4ANnFAdJMbI/edit)
 
-## Feature Inventory
-| # | Feature | Description | Milestone | Source |
-|---|---------|-------------|-----------|--------|
-| F1 | Unity 6 Studio Setup | Initialize `unity-miyuki-studio` with Unity 6000.6.5f1, configure `com.unity.pipeline` & batch scripts | M1 | Survey E1 |
-| F2 | GPU BlendShapes Baking | Bake 4 body proportion deformers (`Body_Bust_Size`, `Body_Waist_Slim`, `Body_Hip_Width`, `Body_Thigh_Full`) into native glTF/VRM morph targets on `shiba_miyuki.vrm` | M1 | Survey E1 |
-| F3 | GPU Morph Target Viewport | Upgrade `index.html` to update `mesh.morphTargetInfluences` in O(1) with CPU sculptor fallback | M1 | Survey E1 |
-| F4 | SpringBone Physics Tuning | Configure sphere colliders (including missing node 130 hips) and tune stiffness/drag on all 15 VRMC_springBone chains | M1 | Survey E1 |
-| F5 | Humanoid Rig & AnimatorController | Configure 54-bone rig with multi-layer AnimatorController (Base, Upper-Body Mask, Additive Head/Breathing, Visemes) | M2 | Survey E1 |
-| F6 | Skeletal Animation Clips | Author and bake 7 keyframed clips (`Idle`, `Wave`, `Peace`, `Nod`, `Think`, `Bow`, `Headpat_React`) into `miyuki_animations.glb` | M2 | Survey E1 |
-| F7 | Viewport AnimationMixer | Upgrade `index.html` with `THREE.AnimationMixer` and `fadeToAction(name, 0.25)` cross-fading | M2 | Survey E1 |
-| F8 | Unity MiyukiIkController | Implement C# `OnAnimatorIK` Look-At / Touch IK solver in Unity | M2 | Survey E1 |
-| F9 | Viewport Look-At & Touch IK | Implement damped bone-space Look-At IK + continuous touch drag + headpat detection in `index.html` | M2 | Survey E1 |
-| F10 | Unity URP Toon Studio | Configure URP profile (Neutral tonemapping, Bloom 0.88/0.65, Vignette 0.24, DoF) & 3-point light rig | M3 | Survey E2 |
-| F11 | Viewport Lighting Parity | Configure `index.html` Three.js NeutralToneMapping, MToon parametric rim fresnel glow, and CSS vignette | M3 | Survey E2 |
-| F12 | Unified C# MiyukiUnityBridge | Implement `Assets/Scripts/MiyukiUnityBridge.cs` exposing the 9-method contract matching Kotlin & JS | M3 | Survey E2 |
-| F13 | Bridge Sanitization & Clamping | Implement parameter clamping matrix, enum whitelists, and `JSONObject.quote` sanitization against script injection | M3 | Survey E2 |
-| F14 | 3D Companion Room Backdrop | Author lightweight low-draw-call `miyuki_studio_room.glb` (<500KB) in `assets/models/` | M4 | Survey E3 |
-| F15 | 5 Environment Mood Presets | Implement Studio Dark, Daylight Sun, Sunset Warmth, Midnight Neon, AR Desk Mode in Tab 0 & persist in `CompanionSettings` | M4 | Survey E3 |
-| F16 | AR Camera Pass-Through Mode | Render camera preview behind transparent WebView with Three.js ground shadowcatcher plane | M4 | Survey E3 |
-| F17 | Camera Privacy & Lifecycle | Declare CAMERA permission, prompt only on AR Desk Mode toggle, HUD privacy badge, immediate release on exit/pause/stop, fallback banner | M4 | Survey E3 |
-| F18 | Production QA & APK Sync | Verify 100% unit tests pass, 0 lint errors/warnings, assembleDebug producing `Miyuki-Companion-Pixel10ProXL-debug.apk` | M4 | Survey E3 |
+## 4-Pillar Architecture
 
-## Milestones
-| # | Name | Scope | Dependencies | Status |
-|---|------|-------|-------------|--------|
-| M1 | Unity 6 Studio Setup & GPU Asset Baking Pipeline | Features F1, F2, F3, F4 | none | DONE |
-| M2 | Humanoid Animator State Machine, Clips & IK | Features F5, F6, F7, F8, F9 | M1 | IN_PROGRESS (Remediation Complete) |
-| M3 | URP Toon/Post-Processing & Unified Bridge | Features F10, F11, F12, F13 | M1, M2 | PLANNED |
-| M4 | 3D Room Environment, AR Desk Mode & Final QA | Features F14, F15, F16, F17, F18 | M3 | PLANNED |
+1. **Unity 6 Windows Desktop Companion (`unity-miyuki-desktop`) — Unity `6000.6.11f1` (URP + D3D11):**
+   - Standalone transparent Windows x64 desktop companion (`Builds/MiyukiDesktopCompanion/MiyukiCompanion.exe`) and multi-backdrop studio viewports (`Cozy Study Desk`, `Anime Room`, `Studio Stage`, `Transparent Overlay`).
+   - Features 2x SSAA HDR overlay compositing, custom AAA MToon/URP cel shaders (`MiyukiAAAAnimeFace`, `MiyukiAAAAnimeHair`, `MiyukiAAAAnimeToon`), Pomodoro/time-of-day/weather environment director, wardrobe presets (`Uniform`, `Cozy Knit`, `Crystal Idol`, `Dress Shirt`), synchronized dance & karaoke stage (`Dance_Cozy_Pop_Groove`, `Dance_Crystal_Idol_Step`, `Dance_Mellow_Sway`), binaural ASMR audio filter + foley, and local LM Studio / TTS integration.
+   - Shares core runtime contracts via `packages-shared/com.joyfulpascal.miyuki.core/` (`VrmaMotionLoader`, `CompanionEventBus`, etc.) and enforces `UI/*.cs` free of `DllImport`.
+
+2. **Unity 6 Studio (`unity-miyuki-studio`) — Unity `6000.6.11f1` (URP):**
+   - Authoring, GPU BlendShape baking, URP look-dev (`MiyukiUrpSetup.cs` preserving all 11 `Baseline*` constants), and cross-project parity target synchronized with `unity-miyuki-desktop` via `tools/parity/check_parity.py` and `tools/parity/parity_allowlist.json`.
+
+3. **Android Companion App (`android-companion-app`) — Kotlin + Jetpack Compose + Three.js r170 (`@pixiv/three-vrm` 1.0):**
+   - Pixel 10 Pro XL WebView 3D viewport + AR Desk camera passthrough, encrypted `CompanionSettings`, and Kotlin ↔ JS `window.CompanionBridge` 9-method contract.
+   - Built with **JDK 21** (`C:\Program Files\JetBrains\PyCharm 2025.2.3\jbr`), `ANDROID_HOME = C:\Users\super\AppData\Local\Android\Sdk`, and Windows-ROOT SSL truststore options.
+   - **Option A Android VRM Lock Policy:** `android-companion-app/app/src/main/assets/models/shiba_miyuki.vrm` is intentionally frozen and MUST NOT be modified (expected `SHA256`: `2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF`).
+
+4. **Blender 5.3 Authoring & Mocap Pipeline (`scripts/`, `tools/mocap/`, `tools/comfy3d/`):**
+   - Data-driven Anime Motion 2.0 authoring (`scripts/anime_motion_core.py`, `scripts/clip_specs/*.json`, `scripts/author_mellow_animations.py`, `scripts/author_dance_animations.py`) exporting synchronized GLBs (`miyuki_mellow_animations.glb`, `miyuki_dance_animations.glb`) to both Desktop and Studio.
+   - Motion QA metrics (`scripts/motion_metrics.py`) tracking `max_dOmega`, `non_hit_max_dOmega`, dead-stops, loop seam error, and ankle stance slide against frozen golden baselines (`renders/motion_qa/motion_metrics_v2_1_golden.json`).
+   - Video-to-VRMA mocap pipeline (`tools/mocap/`: `extract_video_pose3d.py`, `clean_and_solve_motion.py`, `blender_retarget_to_vrma.py`, `vrma_inject_expressions.py`, `video_to_vrma.py`) and ComfyUI 3D prop integration (`tools/comfy3d/`). Note: `C:\Users\super\Documents\ComfyUI\.venv` must remain untouched; Python scripts use `C:\Users\super\Documents\ComfyUI_3D_env\Scripts\python.exe` or `py -3.12`.
 
 ## Interface Contracts
 
-### Kotlin `VrmViewportController.kt` ↔ JavaScript `window.CompanionBridge` ↔ C# `MiyukiUnityBridge.cs`
+### Unified 9-Method Companion Bridge (`VrmViewportController.kt` ↔ `window.CompanionBridge` ↔ `MiyukiUnityBridge.cs`)
 1. `setExpression(emotion: String)`: Whitelist `[neutral, happy, angry, sad, relaxed, surprised]`, default `neutral`.
-2. `setGesture(gesture: String, durationSec: Float = 0f)`: Whitelist `[Idle, Wave, Peace, Nod, Think, Bow, Headpat_React]`, duration clamped `[0f, 60f]`.
+2. `setGesture(gesture: String, durationSec: Float = 0f)`: Whitelist `[Idle, Wave, Peace, Nod, Think, Bow, Headpat_React]` (plus seated/ASMR activity states on Desktop/Studio), duration clamped `[0f, 60f]`.
 3. `setViseme(vowel: String?, weight: Float = 0.85f)`: Whitelist `[aa, ih, ou, ee, oh, null]`, weight clamped `[0f, 1f]`.
-4. `setSpeaking(speaking: Boolean)`: Boolean flag toggling lip-sync viseme generator.
+4. `setSpeaking(speaking: Boolean)`: Toggles lip-sync viseme generator and rests ASMR limb sway during live speech.
 5. `setBodyProportions(bust: Float, waist: Float, hip: Float, thigh: Float)`: All 4 clamped `[0f, 1.5f]`.
 6. `setCameraPreset(preset: String)`: Whitelist `[face, upper, full]`, default `upper`.
 7. `setEnvironmentPreset(preset: String)`: Whitelist `[Studio Dark, Daylight Sun, Sunset Warmth, Midnight Neon, AR Desk Mode]`.
 8. `setLookAtTarget(normX: Float, normY: Float, active: Boolean)`: Coordinates clamped `[-1f, 1f]`, boolean active flag.
-9. `setArPassthrough(enabled: Boolean)`: Boolean flag toggling transparent background and shadowcatcher.
+9. `setArPassthrough(enabled: Boolean)`: Toggles transparent background and shadowcatcher (`ShadowCatcher` disabled in Desktop Transparent Overlay mode).
+
+## Verification & Concurrency Guardrails
+- **Single Unity Process Only:** Strictly serialize all `Unity.exe` runs (`@(Get-Process Unity -ErrorAction SilentlyContinue).Count -eq 0`). Never pass `-nographics` to PlayMode tests, builds, or GPU captures. Direct all `-logFile` and `-testResults` to `$env:TEMP`.
+- **Canonical Full Verification:** Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify_all.ps1` (parity check, `pytest tests/python`, all 4 sequential Unity EditMode/PlayMode suites, uncached Android `testDebugUnitTest lintDebug`, XML freshness, and workspace guardrails).
+- **Standalone Smoke Test:** Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_test_exe.ps1` after building `unity-miyuki-desktop/Builds/MiyukiDesktopCompanion/MiyukiCompanion.exe`.
 
 ## Code Layout
-- `unity-miyuki-studio/`: Unity 6000.6.5f1 studio project
-  - `Assets/Scripts/`: `MiyukiUnityBridge.cs`, `MiyukiIkController.cs`, `Editor/MiyukiStudioBaker.cs`
-  - `Assets/Models/`: Model assets, AnimatorControllers, AvatarMasks
-  - `Assets/Settings/`: URP Assets, Volume Profiles
-- `android-companion-app/app/src/main/`:
-  - `assets/models/`: ONLY `shiba_miyuki.vrm` (with baked GPU BlendShapes), `miyuki_animations.glb`, `miyuki_studio_room.glb`
-  - `assets/viewer/`: `index.html`, Three.js viewport and shaders
-  - `kotlin/com/joyfulpascal/companion/`:
-    - `ui/components/`: `VrmWebViewViewport.kt` (WebView bridge, transparent AR support)
-    - `ui/main/`: `MainScreen.kt`, `MainScreenViewModel.kt` (Studio Tab 0, AR Desk Mode, camera privacy HUD)
-    - `data/model/`: `CompanionModels.kt` (`CompanionSettings`)
-    - `data/repository/`: `DataRepository.kt` (encrypted SharedPreferences persistence)
-  - `AndroidManifest.xml`: CAMERA permission & optional camera feature
-- `android-companion-app/app/src/test/java/`:
-  - `com/joyfulpascal/companion/`: Unit tests, security adversarial tests, bridge contract tests
+- `packages-shared/com.joyfulpascal.miyuki.core/`: Shared UPM runtime & tests referenced by both Unity projects.
+- `unity-miyuki-desktop/`: Unity `6000.6.11f1` Windows Desktop Companion (`Assets/Scripts/`, `Assets/Shaders/`, `Assets/Models/`, `Assets/Tests/`, `Builds/`).
+- `unity-miyuki-studio/`: Unity `6000.6.11f1` Studio authoring & verification project (`Assets/Scripts/`, `Assets/Shaders/`, `Assets/Models/`, `Assets/Tests/`).
+- `android-companion-app/`: Android Kotlin/Compose + WebView Three.js app (`app/src/main/assets/models/shiba_miyuki.vrm` locked under Option A).
+- `scripts/`: Blender 5.3 motion authoring (`author_*.py`, `anime_motion_core.py`, `clip_specs/`), `motion_metrics.py`, `verify_all.ps1`, `smoke_test_exe.ps1`.
+- `tools/`: `tools/parity/` (cross-project parity guard), `tools/mocap/` (video-to-VRMA), `tools/comfy3d/`.
+- `tests/python/`: Python unit/integration tests (`test_anime_motion_core.py`, `test_motion_metrics.py`, `test_parity.py`, `test_mocap_extraction.py`, `test_mocap_solver.py`).

@@ -1,49 +1,69 @@
 # E2E Test Infra: Shiba Miyuki Companion
 
+> **Product Roadmap & Inventory:** [Shiba Miyuki Companion — Feature Inventory & Product Roadmap](https://docs.google.com/document/d/1_upYwiQQFFDCq7YxIPuGFR0pOpnLzaBO4ANnFAdJMbI/edit)
+
 ## Test Philosophy
-- Opaque-box, requirement-driven SDLC verification.
-- Methodology: Category-Partition + Boundary Value Analysis (BVA) + Pairwise Combinatorial Testing + Real-World Workload Testing on Google Pixel 10 Pro XL.
-- Verification commands:
-  - Unit tests: `$env:JAVA_HOME = "C:\Users\super\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"; cd android-companion-app; .\gradlew.bat testDebugUnitTest`
-  - Lint: `$env:JAVA_HOME = "C:\Users\super\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"; cd android-companion-app; .\gradlew.bat lintDebug`
-  - APK build: `$env:JAVA_HOME = "C:\Users\super\.gradle\jdks\eclipse_adoptium-17-amd64-windows.2"; cd android-companion-app; .\gradlew.bat assembleDebug`
-  - Unity batchmode: `& "C:\Program Files\Unity\Hub\Editor\6000.6.5f1\Editor\Unity.exe" -projectPath "c:\Users\super\Documents\antigravity\joyful-pascal\unity-miyuki-studio" -batchmode -nographics -quit -logFile -`
+- Opaque-box, requirement-driven SDLC verification across all 4 pillars: **Desktop (Unity `6000.6.11f1`)**, **Studio (Unity `6000.6.11f1`)**, **Android (JDK 21 + Gradle)**, and **Blender 5.3 + Mocap / Motion QA**.
+- Methodology: Category-Partition + Boundary Value Analysis (BVA) + Pairwise Combinatorial Testing + GPU render/pixel QA + automated motion continuity verification.
+
+## Canonical Verification Pipeline (`scripts/verify_all.ps1`)
+Run the full verification pipeline from repository root:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify_all.ps1
+```
+Optional convenience switches: `-SkipAndroid`, `-SkipUnity`.
+
+### Pipeline Stages Executed Sequentially
+1. **Pre-Flight & Cross-Project Parity + Python Unit Tests**:
+   - Single-Unity process check: `@(Get-Process Unity -ErrorAction SilentlyContinue).Count -eq 0`
+   - Parity guard: `& "C:\Users\super\Documents\ComfyUI_3D_env\Scripts\python.exe" tools\parity\check_parity.py`
+   - Python suite: `& "C:\Users\super\Documents\ComfyUI_3D_env\Scripts\python.exe" -m pytest tests\python -q`
+2. **4 Sequential Unity `6000.6.11f1` Test Suites** (GPU context enabled — **never** pass `-nographics` to PlayMode; all `-testResults` XML and `-logFile` paths under `$env:TEMP`):
+   - `JoyfulPascal.Desktop.EditModeTests` (`unity-miyuki-desktop`, `EditMode`)
+   - `JoyfulPascal.Desktop.PlayModeTests` (`unity-miyuki-desktop`, `PlayMode` GPU)
+   - `JoyfulPascal.Studio.EditModeTests` (`unity-miyuki-studio`, `EditMode`)
+   - `JoyfulPascal.Studio.PlayModeTests` (`unity-miyuki-studio`, `PlayMode` GPU)
+3. **Uncached Android Unit Tests & Lint** (`android-companion-app` with JDK 21):
+   ```powershell
+   $env:JAVA_HOME = "C:\Program Files\JetBrains\PyCharm 2025.2.3\jbr"
+   $env:JAVA_OPTS = "-Djavax.net.ssl.trustStoreType=Windows-ROOT"
+   $env:GRADLE_OPTS = "-Djavax.net.ssl.trustStoreType=Windows-ROOT"
+   $env:ANDROID_HOME = "C:\Users\super\AppData\Local\Android\Sdk"
+   cd android-companion-app; .\gradlew.bat testDebugUnitTest lintDebug --rerun-tasks --no-daemon
+   ```
+4. **Post-Edit Freshness & Guardrail Audit**:
+   - Every test XML `mtime >= latest edited source/asset mtime` in its project + `packages-shared/com.joyfulpascal.miyuki.core/`, with `failed="0"` and `skipped="0"`.
+   - `0` `DllImport` occurrences in `unity-miyuki-desktop/Assets/Scripts/UI/*.cs`.
+   - `0` root `unity_*.log` files.
+   - **Option A Android VRM Lock**: `android-companion-app/app/src/main/assets/models/shiba_miyuki.vrm` SHA-256 equals `2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF`.
+   - All 11 `Baseline*` constants intact in `unity-miyuki-studio/Assets/Scripts/MiyukiUrpSetup.cs`.
+   - `C:\Users\super\Documents\ComfyUI\.venv` untouched.
+
+## Standalone Windows x64 Build & Smoke Test
+1. **Batchmode Build** (single Unity process, live GPU context, log in `$env:TEMP`):
+   ```powershell
+   & "C:\Program Files\Unity\Hub\Editor\6000.6.11f1\Editor\Unity.exe" -batchmode -projectPath "C:\Users\super\Documents\Antigravity\joyful-pascal\unity-miyuki-desktop" -executeMethod JoyfulPascal.Desktop.Editor.DesktopPlayerBuilder.BuildWindowsX64 -logFile "$env:TEMP\desktop_build_x64.log"
+   ```
+2. **Executable Smoke Test**:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\smoke_test_exe.ps1
+   ```
+   Verifies `MiyukiCompanion.exe` launches, stays alive 8 seconds with valid `MainWindowHandle` and responsive UI, shuts down cleanly, initializes D3D11, and produces `0` unhandled exceptions, `Shader error`, `MissingReferenceException`, `MissingComponentException`, or `Fatal` log lines.
+
+## Blender Motion & Mocap QA
+- Rebake dance animations: `& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python scripts\author_dance_animations.py`
+- Motion QA comparison against frozen v2.1 golden baseline:
+  ```powershell
+  & "C:\Users\super\Documents\ComfyUI_3D_env\Scripts\python.exe" scripts\motion_metrics.py --compare renders\motion_qa\motion_metrics_v2_1_golden.json --out renders\motion_qa\motion_metrics_latest.json
+  ```
+  Protected `*_baseline.json` and `*_golden.json` files are write-protected by default (`--protect-baseline`).
 
 ## Feature Inventory & Test Mapping
-| # | Feature | Milestone | Tier 1 (Feature) | Tier 2 (Boundary) | Tier 3 (Cross-Feature) | Tier 4 (Real-World) |
-|---|---------|-----------|:----------------:|:-----------------:|:----------------------:|:-------------------:|
-| F1 | Unity 6 Studio Setup | M1 | ✓ | ✓ | ✓ | ✓ |
-| F2 | GPU BlendShapes Baking | M1 | ✓ | ✓ | ✓ | ✓ |
-| F3 | GPU Morph Target Viewport | M1 | ✓ | ✓ | ✓ | ✓ |
-| F4 | SpringBone Physics Tuning | M1 | ✓ | ✓ | ✓ | ✓ |
-| F5 | Humanoid Rig & Animator | M2 | ✓ | ✓ | ✓ | ✓ |
-| F6 | Skeletal Animation Clips | M2 | ✓ | ✓ | ✓ | ✓ |
-| F7 | Viewport AnimationMixer | M2 | ✓ | ✓ | ✓ | ✓ |
-| F8 | Unity MiyukiIkController | M2 | ✓ | ✓ | ✓ | ✓ |
-| F9 | Viewport Look-At & Touch IK | M2 | ✓ | ✓ | ✓ | ✓ |
-| F10 | Unity URP Toon Studio | M3 | ✓ | ✓ | ✓ | ✓ |
-| F11 | Viewport Lighting Parity | M3 | ✓ | ✓ | ✓ | ✓ |
-| F12 | Unified C# MiyukiUnityBridge | M3 | ✓ | ✓ | ✓ | ✓ |
-| F13 | Bridge Sanitization & Clamping | M3 | ✓ | ✓ | ✓ | ✓ |
-| F14 | 3D Room Backdrop Asset | M4 | ✓ | ✓ | ✓ | ✓ |
-| F15 | 5 Environment Mood Presets | M4 | ✓ | ✓ | ✓ | ✓ |
-| F16 | AR Camera Pass-Through Mode | M4 | ✓ | ✓ | ✓ | ✓ |
-| F17 | Camera Privacy & Lifecycle | M4 | ✓ | ✓ | ✓ | ✓ |
-| F18 | Production QA & APK Sync | M4 | ✓ | ✓ | ✓ | ✓ |
-
-## Test Architecture
-- **Tier 1 (Feature Coverage)**: Validates each bridge method, morph target, animation state, and environment preset with nominal inputs.
-- **Tier 2 (Boundary & Corner Cases)**: Validates boundary values (0.0f, 1.0f, 1.5f), numeric anomalies (`NaN`, `Infinity`, negative durations), invalid enums, and rapid switching.
-- **Tier 3 (Cross-Feature Interactions)**: Validates concurrent gesture + viseme speaking + look-at touch tracking + environment switching + body deformation without crashing or clipping.
-- **Tier 4 (Real-World Application Scenarios)**:
-  1. Full companion interaction session: Idle -> User touches head -> Look-at tracks touch -> Headpat_React gesture triggers -> Viseme speech responds.
-  2. Studio customization session: Adjust all 4 body sliders -> Switch through all 5 environment presets -> Switch camera views (`face`, `upper`, `full`).
-  3. AR Desk Mode session: Toggle AR Desk Mode -> Camera preview activates -> Ground shadowcatcher visible -> App backgrounded (`ON_PAUSE`) -> Camera immediately released -> App restored -> Camera reconnects -> Toggle off -> Reverts to Studio Dark.
-  4. Privacy & Security session: Deny camera permission -> Status banner displayed -> Fallback to Studio Dark -> Verify 0 disk frames written and 0 network packets sent.
-  5. Cold start & persistence: Save settings -> Kill process -> Re-launch app -> Verify AES-256-GCM decryption restores environment preset and body sliders accurately.
-
-## Coverage Thresholds
-- Tier 1: ≥5 test cases per feature area.
-- Tier 2: ≥5 boundary/corner test cases per feature area.
-- Tier 3: Pairwise coverage across major feature interactions.
-- Tier 4: ≥5 realistic end-user companion scenarios.
+| # | Feature Area | Desktop | Studio | Android | Python / Blender |
+|---|--------------|---------|--------|---------|------------------|
+| 1 | VRM Rig, Morphs, SpringBones & Wardrobe | EditMode + PlayMode | EditMode + PlayMode | Three.js + Unit | `test_anime_motion_core.py` |
+| 2 | MToon10 / AAA Anime Shaders & Overlay Contrast | EditMode + GPU PlayMode | EditMode + GPU PlayMode | WebView Parity | `check_parity.py` |
+| 3 | Unified 9-Method Companion Bridge & Security | EditMode + PlayMode | EditMode + PlayMode | Unit + Lint | — |
+| 4 | Seated Activities, ASMR Option 1 & Audio Foley | EditMode + PlayMode | EditMode + PlayMode | — | `motion_metrics.py` |
+| 5 | Dance Stage, Head-Spotting & Mocap Retargeting | EditMode + PlayMode | EditMode + PlayMode | — | `test_mocap_*.py`, `test_motion_metrics.py` |
+| 6 | Standalone Windows x64 Player & Overlay SSAA | `DesktopPlayerBuilder` + `smoke_test_exe.ps1` | — | `assembleDebug` | — |

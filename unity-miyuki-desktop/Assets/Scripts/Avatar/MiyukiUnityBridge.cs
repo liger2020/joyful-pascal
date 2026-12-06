@@ -3170,6 +3170,17 @@ namespace JoyfulPascal.Desktop.Avatar
             Color rimCol, float rimInt, Vector3 rimPos,
             bool immediate = false)
         {
+            if (_isOverlayMode)
+            {
+                // Deepen cel shadow trough & rim contrast over bright/dark desktop wallpapers
+                // while keeping foreground luminance & saturation well within 10% of opaque Studio Dark.
+                hemiGround = Color.Lerp(hemiGround, new Color(0.14f, 0.18f, 0.27f), 0.35f);
+                hemiIntensity *= 0.78f;
+                fillInt *= 0.74f;
+                keyInt *= 1.06f;
+                rimInt *= 1.08f;
+            }
+
             float overlayScale = 1.0f;
             _goalHemiSky = hemiSky;
             _goalHemiGround = hemiGround;

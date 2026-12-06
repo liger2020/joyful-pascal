@@ -237,6 +237,24 @@ def _spec_hold_hit_times(spec_meta: Optional[Dict[str, Any]]) -> List[float]:
     return times
 
 
+def _spec_hit_times(spec_meta: Optional[Dict[str, Any]]) -> List[float]:
+    if not spec_meta:
+        return []
+    bpm = float(spec_meta.get("bpm", 120.0))
+    times: List[float] = []
+    for tdef in spec_meta.get("tracks", {}).values():
+        for k in tdef.get("keys", []):
+            if str(k.get("mode", "auto")) == "hit":
+                kt = k.get("t")
+                if isinstance(kt, dict) and "beat" in kt:
+                    times.append(float(kt["beat"]) * (60.0 / bpm))
+                elif isinstance(kt, dict) and "sec" in kt:
+                    times.append(float(kt["sec"]))
+                elif kt is not None:
+                    times.append(float(kt))
+    return times
+
+
 def compute_clip_metrics(
     clip_name: str,
     bone_quats: Dict[str, np.ndarray],
@@ -245,6 +263,7 @@ def compute_clip_metrics(
     fps: float = FPS,
     is_loop: Optional[bool] = None,
     hold_mask_by_bone: Optional[Dict[str, np.ndarray]] = None,
+    spec_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Computes QA metrics for one clip given sampled quaternions (N, 4) per exported bone
@@ -253,17 +272,21 @@ def compute_clip_metrics(
     if is_loop is None:
         is_loop = clip_name in LOOPING_CLIPS
 
-    spec_meta = _load_clip_spec_meta(clip_name)
+    if spec_meta is None:
+        spec_meta = _load_clip_spec_meta(clip_name)
     hold_hit_times = _spec_hold_hit_times(spec_meta)
+    hit_times = _spec_hit_times(spec_meta)
     tol_s = (1.5 / max(fps, 1.0))
 
     typing_hit_windows: Dict[str, List[Tuple[float, float]]] = {}
     if clip_name == "Seated_Typing_CAD":
-        dur_hint = float(spec_meta.get("duration", 4.0)) if spec_meta else 4.0
+        bpm_hint = float(spec_meta.get("bpm", 120.0)) if spec_meta else 120.0
+        dur_hint = core.resolve_time(spec_meta.get("duration", 4.0), bpm=bpm_hint) if spec_meta else 4.0
         typing_hit_windows = core.get_typing_hit_windows(duration=dur_hint, seed="Seated_Typing_CAD")
 
     all_omega: List[np.ndarray] = []
     all_d_omega: List[np.ndarray] = []
+    all_non_hit_d_omega: List[np.ndarray] = []
     dead_stop_events: List[Dict[str, Any]] = []
     per_bone_summary: Dict[str, Dict[str, float]] = {}
     loop_seam_error_deg = 0.0
@@ -346,6 +369,28 @@ def compute_clip_metrics(
 
         all_omega.append(omega)
         all_d_omega.append(d_omega_full)
+
+        n_do = len(d_omega_full)
+        non_hit_mask = np.ones((n_do,), dtype=bool)
+        if hit_times or b_hit_windows:
+            for j in range(n_do):
+                if is_loop and j == n_do - 1:
+                    t_candidates = (0.0, (len(q) - 1) / fps)
+                else:
+                    t_candidates = ((j + 1) / fps,)
+                in_hit = False
+                for tc in t_candidates:
+                    if any((ht - 0.10) - 1e-9 <= tc <= (ht + 0.22) + 1e-9 for ht in hit_times):
+                        in_hit = True
+                        break
+                    if b_hit_windows and any(w0 - 1e-9 <= tc <= w1 + 1e-9 for w0, w1 in b_hit_windows):
+                        in_hit = True
+                        break
+                if in_hit:
+                    non_hit_mask[j] = False
+        if non_hit_mask.any():
+            all_non_hit_d_omega.append(d_omega_full[non_hit_mask])
+
         per_bone_summary[bname] = {
             "max_omega": round(float(omega.max()), 2),
             "max_dOmega": round(float(d_omega_full.max()), 2),
@@ -353,6 +398,7 @@ def compute_clip_metrics(
         }
 
     concat_do = np.concatenate(all_d_omega) if all_d_omega else np.zeros((1,), dtype=np.float64)
+    concat_non_hit_do = np.concatenate(all_non_hit_d_omega) if all_non_hit_d_omega else np.zeros((1,), dtype=np.float64)
     concat_om = np.concatenate(all_omega) if all_omega else np.zeros((1,), dtype=np.float64)
 
     max_ankle_slide_m = 0.0
@@ -380,6 +426,7 @@ def compute_clip_metrics(
         "is_loop": bool(is_loop),
         "max_omega": round(float(concat_om.max()), 2),
         "max_dOmega": round(float(concat_do.max()), 2),
+        "non_hit_max_dOmega": round(float(concat_non_hit_do.max()), 2),
         "max_dOmega_frame": int(best_do_frame),
         "max_dOmega_t": round(float(best_do_frame / max(fps, 1.0)), 4),
         "preview_peak_dOmega_frame": int(preview_best_do_frame),
@@ -647,7 +694,7 @@ def main() -> None:
         "--out",
         type=Path,
         default=None,
-        help="Output JSON report path (defaults to motion_metrics_baseline.json only when --compare is omitted).",
+        help="Output JSON report path (defaults to renders/motion_qa/motion_metrics_latest.json when --compare is omitted).",
     )
     parser.add_argument(
         "--compare",
@@ -655,11 +702,35 @@ def main() -> None:
         default=None,
         help="Optional baseline JSON path to print deltas against.",
     )
+    parser.add_argument(
+        "--protect-baseline",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Refuse to overwrite existing *_baseline.json or *_golden.json outputs unless --force-overwrite-baseline or --no-protect-baseline is passed.",
+    )
+    parser.add_argument(
+        "--force-overwrite-baseline",
+        action="store_true",
+        help="Allow overwriting an existing *_baseline.json or *_golden.json output file.",
+    )
     args = parser.parse_args(argv)
 
     out_path = args.out
     if out_path is None and args.compare is None:
-        out_path = REPO_ROOT / "renders" / "motion_qa" / "motion_metrics_baseline.json"
+        out_path = REPO_ROOT / "renders" / "motion_qa" / "motion_metrics_latest.json"
+
+    out_name_lower = out_path.name.lower() if out_path is not None else ""
+    if (
+        out_path is not None
+        and args.protect_baseline
+        and not args.force_overwrite_baseline
+        and out_path.exists()
+        and (out_name_lower.endswith("_baseline.json") or out_name_lower.endswith("_golden.json"))
+    ):
+        raise SystemExit(
+            f"[MotionMetrics] Refusing to overwrite protected baseline/golden file: {out_path}. "
+            "Pass --force-overwrite-baseline or --no-protect-baseline to override."
+        )
 
     report = _run_in_blender() if args.blender else analyze_glbs(args.glbs)
     if out_path is not None:
@@ -676,6 +747,7 @@ def main() -> None:
     for cname, m in report["clips"].items():
         line = (
             f"  {cname:30s} max_dOmega={m['max_dOmega']:8.1f}  "
+            f"nonHit_max_dOmega={m.get('non_hit_max_dOmega', m['max_dOmega']):8.1f}  "
             f"p99_dOmega={m['p99_dOmega']:7.1f}  "
             f"deadStops={m['dead_stop_count']:3d}  "
             f"seamErr={m['loop_seam_error_deg']:.4f}deg  "

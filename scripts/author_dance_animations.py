@@ -206,13 +206,8 @@ def eval_dance_crystal_idol_step(arm, t: float, duration: float, spec: Dict[str,
     sway_yaw = 13.0 * sw0 * (1.0 - 0.85 * spin_env)
     body_yaw = spin_yaw + sway_yaw
 
-    # Real pirouette spot curve: hold gaze toward front until ~50% turn, whip ahead over 0.12s, settle with overshoot
-    spot_mask = core.envelope(t, 4.05, 4.22, 7.28, 7.48)
-    hold_ramp = core.smooth_step_range(t, 4.125, 4.95) * (1.0 - core.smooth_step_range(t, 5.42, 5.54))
-    whip_up = core.smooth_step_range(t, 5.42, 5.54)
-    lead_settle = 1.0 - core.smooth_step_range(t, 5.70, 6.80)
-    overshoot = -3.0 * math.sin(math.pi * core.clamp01((t - 6.60) / 0.72))
-    spot_yaw = (-14.0 * hold_ramp + 10.0 * whip_up * lead_settle + overshoot) * spot_mask
+    # Full pirouette head-spotting curve driven by hit-tagged spot_yaw track
+    spot_yaw = tracks["spot_yaw"].evaluate(t)
 
     core.set_hips_offset_unity(
         arm,
@@ -224,9 +219,9 @@ def eval_dance_crystal_idol_step(arm, t: float, duration: float, spec: Dict[str,
     )
     core.apply_char_euler(arm, "J_Bip_C_Spine", 0.8 + 1.8 * b_sin(1) - 3.0 * finale_w - 2.0 * spin_env, -7.5 * sw1 * (1.0 - 0.7 * spin_env), 5.4 * sw1, facing_yaw_deg=body_yaw)
     core.apply_char_euler(arm, "J_Bip_C_Chest", 0.2 + 2.0 * b_sin(2) - 2.5 * finale_w - 1.8 * spin_env, -6.5 * sw2 * (1.0 - 0.7 * spin_env), 4.6 * sw2, facing_yaw_deg=body_yaw)
-    core.apply_char_euler(arm, "J_Bip_C_UpperChest", -0.5 + 1.4 * b_sin(3), 4.5 * math.sin(w_bar * core.seg_time(t, 3, duration, True, lag)) * (1.0 - spin_env), 2.8 * sw2, facing_yaw_deg=body_yaw)
-    core.apply_char_euler(arm, "J_Bip_C_Neck", -3.2 - 1.6 * b_sin(4), 6.5 * sw4 + spot_yaw * 0.42, -4.5 * sw4, facing_yaw_deg=body_yaw)
-    core.apply_char_euler(arm, "J_Bip_C_Head", -5.8 - 2.4 * b_sin(5), 10.5 * sw5 + spot_yaw * 0.58, -8.2 * sw5 + 7.5 * finale_w, facing_yaw_deg=body_yaw)
+    core.apply_char_euler(arm, "J_Bip_C_UpperChest", -0.5 + 1.4 * b_sin(3), 4.5 * math.sin(w_bar * core.seg_time(t, 3, duration, True, lag)) * (1.0 - spin_env) + 0.20 * spot_yaw, 2.8 * sw2, facing_yaw_deg=body_yaw)
+    core.apply_char_euler(arm, "J_Bip_C_Neck", -3.2 - 1.6 * b_sin(4), 6.5 * sw4 + 0.35 * spot_yaw, -4.5 * sw4, facing_yaw_deg=body_yaw)
+    core.apply_char_euler(arm, "J_Bip_C_Head", -5.8 - 2.4 * b_sin(5), 10.5 * sw5 + 0.45 * spot_yaw, -8.2 * sw5 + 7.5 * finale_w, facing_yaw_deg=body_yaw)
     bpy.context.view_layer.update()
 
     l_ankle_u, l_yaw, l_toe, _ = core.solve_grounded_footstep(foot["left"], t, duration, REST_ANKLE_Y, is_loop=True)

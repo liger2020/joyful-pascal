@@ -780,6 +780,85 @@
         }
       ]
     },
+    "spot_yaw": {
+      "type": "scalar",
+      "loop": true,
+      "duration": {
+        "beat": 32
+      },
+      "keys": [
+        {
+          "t": {
+            "beat": 8.0
+          },
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 8.25
+          },
+          "v": -10.0,
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 9.6
+          },
+          "v": -88.0,
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 10.5
+          },
+          "v": -116.0,
+          "mode": "hit"
+        },
+        {
+          "t": {
+            "beat": 10.8
+          },
+          "v": 88.0,
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 11.45
+          },
+          "v": 32.0,
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 12.6
+          },
+          "v": 4.0,
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 13.5
+          },
+          "v": -3.5,
+          "mode": "auto"
+        },
+        {
+          "t": {
+            "beat": 14.25
+          },
+          "v": 0.0,
+          "mode": "hold"
+        },
+        {
+          "t": {
+            "beat": 32.0
+          },
+          "v": 0.0,
+          "mode": "hold"
+        }
+      ]
+    },
     "hips_xz": {
       "type": "vec3",
       "loop": true,

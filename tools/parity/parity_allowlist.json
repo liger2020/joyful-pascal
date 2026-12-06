@@ -4394,7 +4394,46 @@
         ]
       },
       {
-        "sig": "7f38f4fc5945da49",
+        "sig": "60878e58b7fab8d8",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "if (_isOverlayMode)"
+        ],
+        "studio": [
+          "Color targetSky = hemiSky * hemiIntensity;",
+          "Color targetEq = Color.Lerp(hemiSky, hemiGround, 0.5f) * hemiIntensity;",
+          "Color targetGround = hemiGround * hemiIntensity;",
+          "if (!Application.isPlaying)"
+        ]
+      },
+      {
+        "sig": "290f4c59b9ef6c6d",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "// Deepen cel shadow trough & rim contrast over bright/dark desktop wallpapers",
+          "// while keeping foreground luminance & saturation well within 10% of opaque Studio Dark.",
+          "hemiGround = Color.Lerp(hemiGround, new Color(0.14f, 0.18f, 0.27f), 0.35f);",
+          "hemiIntensity *= 0.78f;",
+          "fillInt *= 0.74f;",
+          "keyInt *= 1.06f;",
+          "rimInt *= 1.08f;"
+        ],
+        "studio": [
+          "Color fillBounce = fillCol * (fillInt * 0.42f);",
+          "RenderSettings.ambientMode = AmbientMode.Trilight;",
+          "RenderSettings.ambientSkyColor = targetSky + fillBounce * 0.4f;",
+          "RenderSettings.ambientEquatorColor = targetEq + fillBounce;",
+          "RenderSettings.ambientGroundColor = targetGround + fillBounce * 0.6f;",
+          "if (keyLight != null)",
+          "{",
+          "keyLight.color = keyCol;",
+          "keyLight.intensity = keyInt;",
+          "keyLight.transform.position = keyPos;",
+          "keyLight.transform.LookAt(Vector3.up * 1.2f);"
+        ]
+      },
+      {
+        "sig": "52bd49aec08de2c5",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "float overlayScale = 1.0f;",
@@ -4410,50 +4449,20 @@
           "_goalRimCol = rimCol;",
           "_goalRimInt = rimInt * overlayScale;",
           "_goalRimPos = rimPos;",
-          "if (immediate || !Application.isPlaying)"
-        ],
-        "studio": [
-          "Color targetSky = hemiSky * hemiIntensity;",
-          "Color targetEq = Color.Lerp(hemiSky, hemiGround, 0.5f) * hemiIntensity;",
-          "Color targetGround = hemiGround * hemiIntensity;",
-          "if (!Application.isPlaying)"
-        ]
-      },
-      {
-        "sig": "3ee26cf7f0a3556f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
+          "if (immediate || !Application.isPlaying)",
+          "{",
           "_hasLightsInitialized = true;",
           "_curHemiSky = hemiSky;",
           "_curHemiGround = hemiGround;",
           "_curHemiIntensity = _goalHemiIntensity;",
-          "Color fillBounce = fillCol * (_goalFillInt * 0.42f);"
-        ],
-        "studio": [
-          "Color fillBounce = fillCol * (fillInt * 0.42f);"
-        ]
-      },
-      {
-        "sig": "eab7a104fedc40b1",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
+          "Color fillBounce = fillCol * (_goalFillInt * 0.42f);",
+          "RenderSettings.ambientMode = AmbientMode.Trilight;",
           "RenderSettings.ambientSkyColor = hemiSky * _goalHemiIntensity + fillBounce * 0.4f;",
           "RenderSettings.ambientEquatorColor = Color.Lerp(hemiSky, hemiGround, 0.5f) * _goalHemiIntensity + fillBounce;",
           "RenderSettings.ambientGroundColor = hemiGround * _goalHemiIntensity + fillBounce * 0.6f;",
           "ConfigureLight(keyLight, keyCol, _goalKeyInt, keyPos, Vector3.up * 1.2f);"
         ],
-        "studio": [
-          "RenderSettings.ambientSkyColor = targetSky + fillBounce * 0.4f;",
-          "RenderSettings.ambientEquatorColor = targetEq + fillBounce;",
-          "RenderSettings.ambientGroundColor = targetGround + fillBounce * 0.6f;",
-          "if (keyLight != null)",
-          "{",
-          "keyLight.color = keyCol;",
-          "keyLight.intensity = keyInt;",
-          "keyLight.transform.position = keyPos;",
-          "keyLight.transform.LookAt(Vector3.up * 1.2f);",
-          "}"
-        ]
+        "studio": []
       },
       {
         "sig": "f147f960d13d66ae",
