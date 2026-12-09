@@ -58,6 +58,33 @@ data class CompanionSettings(
 }
 
 @Serializable
+enum class MemoryCategory {
+  Identity,
+  Preferences,
+  Projects,
+  Milestones
+}
+
+@Serializable
+data class MemoryBlock(
+  val id: String,
+  val category: MemoryCategory = MemoryCategory.Preferences,
+  val content: String,
+  val confidence: Float = 0.85f,
+  val createdAtMs: Long = 0L,
+  val updatedAtMs: Long = 0L,
+  val sourceSessionId: String = "",
+  val isPinned: Boolean = false
+)
+
+@Serializable
+data class DailyFocusBucket(
+  val dateIso: String,
+  val focusMinutes: Int = 0,
+  val sessions: Int = 0
+)
+
+@Serializable
 data class ModelStats(
   val fileName: String = "shiba_miyuki.vrm",
   val format: String = "VRM 1.0 (MToon + SpringBone)",

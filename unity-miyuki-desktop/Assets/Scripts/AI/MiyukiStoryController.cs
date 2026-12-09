@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
@@ -16,7 +17,25 @@ namespace JoyfulPascal.Desktop.AI
         ManualIndicator = 0,
         FocusMilestone = 1,
         TimeOfDay = 2,
-        AsmrCompanion = 3
+        AsmrCompanion = 3,
+        MultiDayArc = 4,
+        UserStoryPack = 5
+    }
+
+    public sealed class StoryPackLoadDiagnostic
+    {
+        public string FileName { get; }
+        public bool Success { get; }
+        public int EpisodesLoaded { get; }
+        public string ErrorMessage { get; }
+
+        public StoryPackLoadDiagnostic(string fileName, bool success, int episodesLoaded, string errorMessage)
+        {
+            FileName = fileName ?? string.Empty;
+            Success = success;
+            EpisodesLoaded = episodesLoaded;
+            ErrorMessage = errorMessage ?? string.Empty;
+        }
     }
 
     public sealed class StoryChoiceOption
@@ -28,6 +47,7 @@ namespace JoyfulPascal.Desktop.AI
         public string ReactionEmotion { get; }
         public string ReactionGesture { get; }
         public string ReactionCameraAngle { get; }
+        public string UnlockFlag { get; }
 
         public StoryChoiceOption(
             string label,
@@ -36,7 +56,8 @@ namespace JoyfulPascal.Desktop.AI
             string llmContinuationPrompt = null,
             string reactionEmotion = "happy",
             string reactionGesture = "Nod",
-            string reactionCameraAngle = null)
+            string reactionCameraAngle = null,
+            string unlockFlag = null)
         {
             Label = label ?? string.Empty;
             NextBeatIndex = nextBeatIndex;
@@ -45,6 +66,7 @@ namespace JoyfulPascal.Desktop.AI
             ReactionEmotion = reactionEmotion ?? "happy";
             ReactionGesture = reactionGesture ?? "Nod";
             ReactionCameraAngle = reactionCameraAngle;
+            UnlockFlag = unlockFlag ?? string.Empty;
         }
     }
 
@@ -143,8 +165,34 @@ namespace JoyfulPascal.Desktop.AI
     /// </summary>
     public sealed class MiyukiStoryController : ICompanionModule
     {
+        public const string ResearchWeekArcId = "arc_academy_research_week";
+        public const int MaxStoryPackBytes = 512 * 1024;
+        public const int MaxUserStoryPacks = 20;
+        public const int MaxEpisodesPerPack = 10;
+        public const int MaxBeatsPerEpisode = 30;
+        public const int MaxChoicesPerBeat = 4;
+
+        private static readonly string[] ResearchWeekChapterIds =
+        {
+            "arc_research_day1",
+            "arc_research_day2",
+            "arc_research_day3"
+        };
+
+        private static readonly HashSet<string> ValidPackCameraAngles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Front Seated", "3/4 Side Work", "Desk Head-Rest ASMR Close-Up", "Standing", "face", "upper", "full"
+        };
+
+        private static readonly HashSet<string> ValidPackActivities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "SeatedIdle", "WorkingFocus", "SipTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest"
+        };
+
         private readonly List<StoryEpisode> _episodes = new List<StoryEpisode>();
         private readonly Dictionary<string, StoryEpisode> _episodeById = new Dictionary<string, StoryEpisode>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> _loadedUserEpisodeIds = new List<string>();
+        private readonly List<StoryPackLoadDiagnostic> _packDiagnostics = new List<StoryPackLoadDiagnostic>();
 
         private CompanionContext _context;
         private CompanionEventBus _eventBus;
@@ -163,6 +211,7 @@ namespace JoyfulPascal.Desktop.AI
 
         public string ModuleId => nameof(MiyukiStoryController);
         public IReadOnlyList<StoryEpisode> Episodes => _episodes;
+        public IReadOnlyList<StoryPackLoadDiagnostic> UserPackDiagnostics => _packDiagnostics;
         public StoryEpisode ActiveEpisode => _activeEpisode;
         public int CurrentBeatIndex => _currentBeatIndex;
         public StoryBeat CurrentBeat => (_activeEpisode != null && _currentBeatIndex >= 0 && _currentBeatIndex < _activeEpisode.Beats.Count)
@@ -175,6 +224,11 @@ namespace JoyfulPascal.Desktop.AI
         public MiyukiStoryController()
         {
             BuildCuratedEpisodes();
+        }
+
+        public static string GetDefaultStoryPacksDirectory()
+        {
+            return Path.Combine(DesktopStateRepository.GetDefaultStorageDirectory(), "StoryPacks");
         }
 
         public void Initialize(CompanionContext context)
@@ -190,6 +244,7 @@ namespace JoyfulPascal.Desktop.AI
             _hasPendingIndicator = true;
 
             _eventBus?.Subscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
+            LoadUserStoryPacks();
             _initialized = true;
             PublishStoryState();
         }
@@ -274,9 +329,19 @@ namespace JoyfulPascal.Desktop.AI
                 _bridge?.SetGesture(choice.ReactionGesture, 2.5f);
             }
 
+            if (!string.IsNullOrWhiteSpace(choice.UnlockFlag))
+            {
+                UnlockArcFlag(ResearchWeekArcId, choice.UnlockFlag);
+            }
+
+            bool isArcEpisode = IsArcEpisodeId(_activeEpisode.EpisodeId);
             if (choice.ContinueIntoLlmChat)
             {
                 string epId = _activeEpisode.EpisodeId;
+                if (isArcEpisode)
+                {
+                    MarkArcChapterCompleted(ResearchWeekArcId, epId);
+                }
                 string enrichedPrompt = BuildEnrichedContinuationPrompt(epId, beat, choice);
                 DismissStory();
                 _eventBus?.Publish(new StoryChatContinuationRequestedEvent(epId, choice.Label, enrichedPrompt));
@@ -291,8 +356,301 @@ namespace JoyfulPascal.Desktop.AI
                 return true;
             }
 
+            if (isArcEpisode)
+            {
+                MarkArcChapterCompleted(ResearchWeekArcId, _activeEpisode.EpisodeId);
+            }
             DismissStory();
             return true;
+        }
+
+        public StoryArcProgressDto GetArcProgress(string arcId = ResearchWeekArcId)
+        {
+            string targetId = string.IsNullOrWhiteSpace(arcId) ? ResearchWeekArcId : arcId.Trim();
+            if (_storage != null)
+            {
+                IReadOnlyList<StoryArcProgressDto> all = _storage.LoadStoryArcProgress();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (string.Equals(all[i].arcId, targetId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return all[i].Clone();
+                    }
+                }
+            }
+
+            return new StoryArcProgressDto { arcId = targetId, currentChapterIndex = 0 };
+        }
+
+        public bool StartOrResumeStoryArc(string arcId = ResearchWeekArcId)
+        {
+            string targetId = string.IsNullOrWhiteSpace(arcId) ? ResearchWeekArcId : arcId.Trim();
+            StoryArcProgressDto progress = GetArcProgress(targetId);
+            string todayIso = (_clock != null ? _clock.LocalNow : DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            if (!string.IsNullOrEmpty(progress.lastChapterDateIso) &&
+                !string.Equals(progress.lastChapterDateIso, todayIso, StringComparison.Ordinal) &&
+                progress.completedChapterIds.Contains(ResearchWeekChapterIds[Math.Clamp(progress.currentChapterIndex, 0, ResearchWeekChapterIds.Length - 1)]))
+            {
+                progress.currentChapterIndex = Math.Min(ResearchWeekChapterIds.Length - 1, progress.currentChapterIndex + 1);
+                SaveSingleArcProgress(progress);
+            }
+
+            int idx = Math.Clamp(progress.currentChapterIndex, 0, ResearchWeekChapterIds.Length - 1);
+            return StartEpisode(ResearchWeekChapterIds[idx]);
+        }
+
+        public StoryArcProgressDto AdvanceStoryArcDayForSession(string arcId = ResearchWeekArcId, string simulatedDateIso = null)
+        {
+            string targetId = string.IsNullOrWhiteSpace(arcId) ? ResearchWeekArcId : arcId.Trim();
+            StoryArcProgressDto progress = GetArcProgress(targetId);
+            string todayIso = !string.IsNullOrWhiteSpace(simulatedDateIso)
+                ? simulatedDateIso.Trim()
+                : (_clock != null ? _clock.LocalNow : DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            string currentChap = ResearchWeekChapterIds[Math.Clamp(progress.currentChapterIndex, 0, ResearchWeekChapterIds.Length - 1)];
+            if (!progress.completedChapterIds.Contains(currentChap))
+            {
+                progress.completedChapterIds.Add(currentChap);
+            }
+            if (!string.Equals(progress.lastChapterDateIso, todayIso, StringComparison.Ordinal) ||
+                progress.currentChapterIndex < ResearchWeekChapterIds.Length - 1)
+            {
+                progress.currentChapterIndex = Math.Min(ResearchWeekChapterIds.Length - 1, progress.currentChapterIndex + 1);
+                progress.lastChapterDateIso = todayIso;
+            }
+            SaveSingleArcProgress(progress);
+            return progress;
+        }
+
+        public void UnlockArcFlag(string arcId, string flag)
+        {
+            if (string.IsNullOrWhiteSpace(flag)) return;
+            StoryArcProgressDto progress = GetArcProgress(arcId);
+            string cleanFlag = flag.Trim();
+            if (!progress.unlockedFlags.Contains(cleanFlag))
+            {
+                progress.unlockedFlags.Add(cleanFlag);
+                SaveSingleArcProgress(progress);
+            }
+        }
+
+        private void MarkArcChapterCompleted(string arcId, string chapterId)
+        {
+            StoryArcProgressDto progress = GetArcProgress(arcId);
+            string todayIso = (_clock != null ? _clock.LocalNow : DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (!progress.completedChapterIds.Contains(chapterId))
+            {
+                progress.completedChapterIds.Add(chapterId);
+            }
+            progress.lastChapterDateIso = todayIso;
+            SaveSingleArcProgress(progress);
+        }
+
+        private void SaveSingleArcProgress(StoryArcProgressDto updated)
+        {
+            if (_storage == null || updated == null) return;
+            var all = new List<StoryArcProgressDto>(_storage.LoadStoryArcProgress());
+            bool replaced = false;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (string.Equals(all[i].arcId, updated.arcId, StringComparison.OrdinalIgnoreCase))
+                {
+                    all[i] = updated;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) all.Add(updated);
+            _storage.SaveStoryArcProgress(all);
+        }
+
+        private static bool IsArcEpisodeId(string episodeId)
+        {
+            for (int i = 0; i < ResearchWeekChapterIds.Length; i++)
+            {
+                if (string.Equals(ResearchWeekChapterIds[i], episodeId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public IReadOnlyList<StoryPackLoadDiagnostic> LoadUserStoryPacks(string directoryOverride = null)
+        {
+            _packDiagnostics.Clear();
+            for (int i = 0; i < _loadedUserEpisodeIds.Count; i++)
+            {
+                string oldId = _loadedUserEpisodeIds[i];
+                if (_episodeById.TryGetValue(oldId, out StoryEpisode oldEp))
+                {
+                    _episodes.Remove(oldEp);
+                    _episodeById.Remove(oldId);
+                }
+            }
+            _loadedUserEpisodeIds.Clear();
+
+            string dir = string.IsNullOrWhiteSpace(directoryOverride)
+                ? GetDefaultStoryPacksDirectory()
+                : directoryOverride.Trim();
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            {
+                return _packDiagnostics;
+            }
+
+            string[] files = Directory.GetFiles(dir, "*.json", SearchOption.TopDirectoryOnly);
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            int packLimit = Math.Min(MaxUserStoryPacks, files.Length);
+
+            for (int f = 0; f < packLimit; f++)
+            {
+                string filePath = files[f];
+                string fileName = Path.GetFileName(filePath);
+                try
+                {
+                    var info = new FileInfo(filePath);
+                    if (info.Length <= 0 || info.Length > MaxStoryPackBytes)
+                    {
+                        _packDiagnostics.Add(new StoryPackLoadDiagnostic(
+                            fileName,
+                            false,
+                            0,
+                            $"Story pack '{fileName}' exceeds {MaxStoryPackBytes} byte safety limit or is empty."));
+                        continue;
+                    }
+
+                    string json = File.ReadAllText(filePath, Encoding.UTF8);
+                    if (!MiniJson.TryDeserialize(json, out object rootRaw, out string parseError) ||
+                        rootRaw is not Dictionary<string, object> rootObj)
+                    {
+                        _packDiagnostics.Add(new StoryPackLoadDiagnostic(
+                            fileName,
+                            false,
+                            0,
+                            $"Malformed story pack JSON: {parseError}"));
+                        continue;
+                    }
+
+                    if (!rootObj.TryGetValue("episodes", out object epsRaw) || epsRaw is not List<object> epsList)
+                    {
+                        _packDiagnostics.Add(new StoryPackLoadDiagnostic(
+                            fileName,
+                            false,
+                            0,
+                            "Story pack missing 'episodes' array."));
+                        continue;
+                    }
+
+                    int loadedInPack = 0;
+                    int epLimit = Math.Min(MaxEpisodesPerPack, epsList.Count);
+                    for (int e = 0; e < epLimit; e++)
+                    {
+                        if (epsList[e] is not Dictionary<string, object> epObj) continue;
+                        StoryEpisode parsedEp = ParseUserStoryEpisode(epObj, fileName, e);
+                        if (parsedEp != null && !_episodeById.ContainsKey(parsedEp.EpisodeId))
+                        {
+                            AddEpisode(parsedEp);
+                            _loadedUserEpisodeIds.Add(parsedEp.EpisodeId);
+                            loadedInPack++;
+                        }
+                    }
+
+                    _packDiagnostics.Add(new StoryPackLoadDiagnostic(
+                        fileName,
+                        loadedInPack > 0,
+                        loadedInPack,
+                        loadedInPack > 0 ? string.Empty : "No valid episodes found in story pack."));
+                }
+                catch (Exception ex)
+                {
+                    _packDiagnostics.Add(new StoryPackLoadDiagnostic(fileName, false, 0, ex.Message));
+                }
+            }
+
+            return _packDiagnostics;
+        }
+
+        private static StoryEpisode ParseUserStoryEpisode(Dictionary<string, object> epObj, string fileName, int index)
+        {
+            string id = ReadSafePackString(epObj, "episodeId", $"user_{Path.GetFileNameWithoutExtension(fileName)}_{index}", 64);
+            string title = ReadSafePackString(epObj, "title", "Custom Story", 80);
+            if (!epObj.TryGetValue("beats", out object beatsRaw) || beatsRaw is not List<object> beatsList || beatsList.Count == 0)
+            {
+                return null;
+            }
+
+            var beats = new List<StoryBeat>();
+            int beatLimit = Math.Min(MaxBeatsPerEpisode, beatsList.Count);
+            for (int b = 0; b < beatLimit; b++)
+            {
+                if (beatsList[b] is not Dictionary<string, object> beatObj) continue;
+                string en = ReadSafePackString(beatObj, "englishLine", string.Empty, 400);
+                if (en.Length == 0) continue;
+
+                string jp = ReadSafePackString(beatObj, "japaneseLine", string.Empty, 400);
+                string emotion = EmotionGestureParser.NormalizeEmotion(ReadSafePackString(beatObj, "emotion", "neutral", 32));
+                string gesture = EmotionGestureParser.NormalizeGesture(ReadSafePackString(beatObj, "gesture", "Idle", 48));
+
+                string rawCam = ReadSafePackString(beatObj, "cameraAngle", string.Empty, 48);
+                string cameraAngle = ValidPackCameraAngles.Contains(rawCam) ? rawCam : null;
+
+                string rawAct = ReadSafePackString(beatObj, "activity", string.Empty, 32);
+                string activity = ValidPackActivities.Contains(rawAct) ? rawAct : null;
+
+                bool isAsmr = beatObj.TryGetValue("isAsmrWhisper", out object asmrObj) && asmrObj is bool ab && ab;
+
+                var choices = new List<StoryChoiceOption>();
+                if (beatObj.TryGetValue("choices", out object chRaw) && chRaw is List<object> chList)
+                {
+                    int chLimit = Math.Min(MaxChoicesPerBeat, chList.Count);
+                    for (int c = 0; c < chLimit; c++)
+                    {
+                        if (chList[c] is not Dictionary<string, object> chObj) continue;
+                        string cLabel = ReadSafePackString(chObj, "label", string.Empty, 64);
+                        if (cLabel.Length == 0) continue;
+
+                        int nextIdx = -1;
+                        if (chObj.TryGetValue("nextBeatIndex", out object nextObj))
+                        {
+                            if (nextObj is long nl) nextIdx = (int)Math.Clamp(nl, -1, MaxBeatsPerEpisode - 1);
+                            else if (nextObj is int ni) nextIdx = Math.Clamp(ni, -1, MaxBeatsPerEpisode - 1);
+                        }
+                        bool contLlm = chObj.TryGetValue("continueIntoLlmChat", out object llmObj) && llmObj is bool lb && lb;
+                        string llmPrompt = ReadSafePackString(chObj, "llmContinuationPrompt", string.Empty, 300);
+                        string rEmotion = EmotionGestureParser.NormalizeEmotion(ReadSafePackString(chObj, "reactionEmotion", "happy", 32));
+                        string rGesture = EmotionGestureParser.NormalizeGesture(ReadSafePackString(chObj, "reactionGesture", "Nod", 48));
+                        choices.Add(new StoryChoiceOption(cLabel, nextIdx, contLlm, llmPrompt, rEmotion, rGesture));
+                    }
+                }
+
+                if (choices.Count == 0)
+                {
+                    choices.Add(new StoryChoiceOption("Continue", b + 1 < beatLimit ? b + 1 : -1));
+                }
+
+                beats.Add(new StoryBeat(en, jp, emotion, gesture, cameraAngle, activity, isAsmr, choices));
+            }
+
+            return beats.Count > 0 ? new StoryEpisode(id, title, StoryTriggerKind.UserStoryPack, beats) : null;
+        }
+
+        private static string ReadSafePackString(Dictionary<string, object> obj, string key, string fallback, int maxLen)
+        {
+            if (obj == null || !obj.TryGetValue(key, out object val) || val is not string raw || string.IsNullOrWhiteSpace(raw))
+            {
+                return fallback;
+            }
+
+            var sb = new StringBuilder(Math.Min(raw.Length, maxLen));
+            for (int i = 0; i < raw.Length && sb.Length < maxLen; i++)
+            {
+                char ch = raw[i];
+                if (ch < 0x20 || ch == 0x7F) continue;
+                sb.Append(ch);
+            }
+            string cleaned = sb.ToString().Trim();
+            return cleaned.Length > 0 ? cleaned : fallback;
         }
 
         public void DismissStory()
@@ -358,22 +716,50 @@ namespace JoyfulPascal.Desktop.AI
                 contextParts.Add($"Weather={weatherPreset}");
             }
 
+            var seenMem = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var memList = new List<string>(8);
             IReadOnlyList<string> memories = _storage?.LoadPinnedMemories();
             if (memories != null && memories.Count > 0)
             {
-                var memList = new List<string>(5);
                 for (int i = 0; i < memories.Count && memList.Count < 5; i++)
                 {
                     if (!string.IsNullOrWhiteSpace(memories[i]))
                     {
-                        memList.Add(memories[i].Trim());
+                        string clean = memories[i].Trim();
+                        if (seenMem.Add(clean)) memList.Add(clean);
                     }
                 }
+            }
 
-                if (memList.Count > 0)
+            IReadOnlyList<MemoryBlockDto> mindMapBlocks = _storage?.LoadMemoryBlocks();
+            if (mindMapBlocks != null && mindMapBlocks.Count > 0)
+            {
+                var categorized = new List<string>(6);
+                for (int i = 0; i < mindMapBlocks.Count && categorized.Count < 6; i++)
                 {
-                    contextParts.Add($"PinnedMemories=[{string.Join(" | ", memList)}]");
+                    MemoryBlockDto b = mindMapBlocks[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.content)) continue;
+                    string clean = b.content.Trim();
+                    if (!seenMem.Contains(clean))
+                    {
+                        categorized.Add($"[{MemoryCategoryHelper.Normalize(b.category)}] {clean}");
+                    }
                 }
+                if (categorized.Count > 0)
+                {
+                    contextParts.Add($"MemoryMindMap=[{string.Join(" | ", categorized)}]");
+                }
+            }
+
+            if (memList.Count > 0)
+            {
+                contextParts.Add($"PinnedMemories=[{string.Join(" | ", memList)}]");
+            }
+
+            StoryArcProgressDto arcProg = GetArcProgress(ResearchWeekArcId);
+            if (arcProg != null && arcProg.unlockedFlags != null && arcProg.unlockedFlags.Count > 0)
+            {
+                contextParts.Add($"ArcFlags=[{string.Join(", ", arcProg.unlockedFlags)}]");
             }
 
             if (contextParts.Count == 0)
@@ -398,10 +784,30 @@ namespace JoyfulPascal.Desktop.AI
             }
         }
 
+        public string GetDisplayEnglishLine(StoryBeat beat)
+        {
+            if (beat == null) return string.Empty;
+            string enLine = beat.EnglishLine;
+            if (_activeEpisode != null &&
+                IsArcEpisodeId(_activeEpisode.EpisodeId) &&
+                !string.Equals(_activeEpisode.EpisodeId, "arc_research_day1", StringComparison.OrdinalIgnoreCase) &&
+                _currentBeatIndex == 0)
+            {
+                StoryArcProgressDto prog = GetArcProgress(ResearchWeekArcId);
+                if (prog != null && prog.unlockedFlags != null && prog.unlockedFlags.Count > 0 &&
+                    !string.IsNullOrEmpty(enLine))
+                {
+                    enLine = BuildArcFlagAwareLine(_activeEpisode.EpisodeId, enLine, prog.unlockedFlags);
+                }
+            }
+            return enLine;
+        }
+
         private void ApplyBeatPresentation(StoryBeat beat)
         {
             if (beat == null) return;
 
+            string enLine = GetDisplayEnglishLine(beat);
             if (!string.IsNullOrWhiteSpace(beat.Activity))
             {
                 _bridge?.SetActivity(beat.Activity, syncCamera: false);
@@ -424,12 +830,39 @@ namespace JoyfulPascal.Desktop.AI
             }
 
             _eventBus?.Publish(new CompanionSpeechRequestedEvent(
-                beat.EnglishLine,
+                enLine,
                 beat.Emotion,
                 beat.Gesture,
                 speakVoice: true,
                 isAmbient: false,
                 spokenJapaneseText: beat.JapaneseLine));
+        }
+
+        private static string BuildArcFlagAwareLine(string episodeId, string baseLine, IReadOnlyList<string> flags)
+        {
+            bool isDay3 = string.Equals(episodeId, "arc_research_day3", StringComparison.OrdinalIgnoreCase);
+            if (isDay3)
+            {
+                for (int i = 0; i < flags.Count; i++)
+                {
+                    if (string.Equals(flags[i], "flag_prototype_tested", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return baseLine + " (Your verified prototype from Day 2 looks sharp!)";
+                    }
+                }
+            }
+            for (int i = 0; i < flags.Count; i++)
+            {
+                if (string.Equals(flags[i], "flag_tea_ritual", StringComparison.OrdinalIgnoreCase))
+                {
+                    return baseLine + " (I already warmed your favorite tea cup!)";
+                }
+                if (string.Equals(flags[i], "flag_outline_ready", StringComparison.OrdinalIgnoreCase))
+                {
+                    return baseLine + " (Building cleanly on Day 1's outline!)";
+                }
+            }
+            return baseLine;
         }
 
         private void PublishStoryState()
@@ -622,6 +1055,90 @@ namespace JoyfulPascal.Desktop.AI
                         {
                             new StoryChoiceOption("Continue in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "I feel much calmer now. What should we focus on next?", reactionEmotion: "happy", reactionGesture: "Nod"),
                             new StoryChoiceOption("Done", -1, reactionEmotion: "happy", reactionGesture: "Seated_Idle_Breathe", reactionCameraAngle: "Front Seated")
+                        })
+                }));
+
+            // Round 2.4-A Multi-Day Branching Arc: arc_academy_research_week (3 Days)
+            AddEpisode(new StoryEpisode(
+                "arc_research_day1",
+                "Day 1: Morning Strategy",
+                StoryTriggerKind.MultiDayArc,
+                new[]
+                {
+                    new StoryBeat(
+                        "Day 1 of our research week! Let's sketch a calm milestone outline or start with warm tea before diving in.",
+                        "研究ウィークの1日目ですわ！まずは落ち着いた計画を立てますか、それとも温かいお茶から始めましょうか？",
+                        "happy",
+                        "Wave",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Draft clear outline", 1, reactionEmotion: "happy", reactionGesture: "Seated_Typing_CAD", unlockFlag: "flag_outline_ready"),
+                            new StoryChoiceOption("Begin with sencha tea", 1, reactionEmotion: "relaxed", reactionGesture: "Seated_Sip_Tea", unlockFlag: "flag_tea_ritual"),
+                            new StoryChoiceOption("Plan Day 1 in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "Let's plan Day 1 of my research week together.", reactionEmotion: "happy", reactionGesture: "Nod", unlockFlag: "flag_outline_ready")
+                        }),
+                    new StoryBeat(
+                        "Wonderful start! I've saved our Day 1 notes—tomorrow we will build on this momentum.",
+                        "素晴らしい始まりですね。1日目の記録を残しておきましたので、明日もこの調子で進めましょう。",
+                        "happy",
+                        "Nod",
+                        cameraAngle: "3/4 Side Work",
+                        activity: "WorkingFocus",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Save Day 1 progress", -1, reactionEmotion: "happy", reactionGesture: "Nod")
+                        })
+                }));
+
+            AddEpisode(new StoryEpisode(
+                "arc_research_day2",
+                "Day 2: Midweek Momentum",
+                StoryTriggerKind.MultiDayArc,
+                new[]
+                {
+                    new StoryBeat(
+                        "Welcome to Day 2! Yesterday's prep is paying off—shall we prototype steadily or verify our toughest test case?",
+                        "2日目へようこそ！昨日の準備が活きていますわね。試作を進めますか、それとも検証を固めましょうか？",
+                        "happy",
+                        "Seated_Typing_CAD",
+                        cameraAngle: "3/4 Side Work",
+                        activity: "WorkingFocus",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Polish core prototype", 1, reactionEmotion: "happy", reactionGesture: "Seated_Typing_CAD", unlockFlag: "flag_prototype_tested"),
+                            new StoryChoiceOption("Reflect midweek in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "Let's review my Day 2 midweek research momentum.", reactionEmotion: "relaxed", reactionGesture: "Seated_Chat_Listen", unlockFlag: "flag_prototype_tested")
+                        }),
+                    new StoryBeat(
+                        "Steady and sharp! Tomorrow evening will be our presentation dusk wrap-up.",
+                        "着実で鮮やかですわね！明日の夕方はいよいよ仕上げのプレゼン準備です。",
+                        "relaxed",
+                        "Seated_Idle_Breathe",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Complete Day 2", -1, reactionEmotion: "happy", reactionGesture: "Bow")
+                        })
+                }));
+
+            AddEpisode(new StoryEpisode(
+                "arc_research_day3",
+                "Day 3: Presentation Dusk",
+                StoryTriggerKind.MultiDayArc,
+                new[]
+                {
+                    new StoryBeat(
+                        "Day 3 dusk is here! Every step from Day 1 and Day 2 brought us right to the finish line—ready for our final polish?",
+                        "いよいよ3日目の夕暮れですね！1日目と2日目の積み重ねが実を結ぶ時です。最後の仕上げをいたしましょうか？",
+                        "happy",
+                        "Wave",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Rehearse final summary", -1, continueIntoLlmChat: true, llmContinuationPrompt: "It's Day 3 Presentation Dusk! Help me polish my final summary.", reactionEmotion: "happy", reactionGesture: "Peace", unlockFlag: "flag_confident_pitch"),
+                            new StoryChoiceOption("Celebrate with tea", -1, reactionEmotion: "happy", reactionGesture: "Seated_Sip_Tea", unlockFlag: "flag_confident_pitch")
                         })
                 }));
         }

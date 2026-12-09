@@ -59,6 +59,8 @@ namespace JoyfulPascal.Desktop
         public PomodoroFocusController PomodoroController { get; private set; }
         public ReminderAndTodoController ReminderController { get; private set; }
         public MiyukiStoryController StoryController { get; private set; }
+        public MemoryDistillationService MemoryDistillationService { get; private set; }
+        public LocalMcpBridgeService McpBridgeService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -165,6 +167,8 @@ namespace JoyfulPascal.Desktop
             PomodoroController = new PomodoroFocusController(WindowController);
             ReminderController = new ReminderAndTodoController(Storage);
             StoryController = new MiyukiStoryController();
+            MemoryDistillationService = new MemoryDistillationService();
+            McpBridgeService = new LocalMcpBridgeService();
             CompanionUi = new DesktopCompanionUi();
 
             Context.RegisterService(WindowController);
@@ -176,6 +180,8 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(PomodoroController);
             Context.RegisterService(ReminderController);
             Context.RegisterService(StoryController);
+            Context.RegisterService(MemoryDistillationService);
+            Context.RegisterService(McpBridgeService);
             Context.RegisterService(CompanionUi);
 
             _modules.Clear();
@@ -195,6 +201,8 @@ namespace JoyfulPascal.Desktop
             _extensionModules.Add(SoundscapeMixer);
             _extensionModules.Add(StoryController);
             _extensionModules.Add(PushToTalkController);
+            _extensionModules.Add(MemoryDistillationService);
+            _extensionModules.Add(McpBridgeService);
 
             for (int i = 0; i < _extensionModules.Count; i++)
             {
@@ -361,6 +369,12 @@ namespace JoyfulPascal.Desktop
             PushToTalkController?.ApplySettings(desktop);
             SoundscapeMixer?.ApplySettings(desktop);
             Context?.Bridge?.WardrobeController?.ApplyFromSettings(desktop);
+            if (Context?.Bridge?.BackdropController != null)
+            {
+                Context.Bridge.BackdropController.SetDeskKeepsake(desktop.deskKeepsakeSlot, desktop.totalFocusSessions);
+                Context.Bridge.BackdropController.SetDeskTeacupStyle(desktop.deskTeacupStyle);
+                Context.Bridge.BackdropController.SetDeskWallArt(desktop.deskWallArtPreset, desktop.deskWallArtCustomPath);
+            }
             if (Context?.Bridge?.EnvironmentDirector != null)
             {
                 Context.Bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = desktop.quietCompanionReactionsEnabled;

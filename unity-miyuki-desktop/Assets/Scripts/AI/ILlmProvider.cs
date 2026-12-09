@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Storage;
 
 namespace JoyfulPascal.Desktop.AI
 {
@@ -83,6 +84,7 @@ namespace JoyfulPascal.Desktop.AI
         public string SystemPrompt { get; set; } = string.Empty;
         public string UserMessage { get; set; } = string.Empty;
         public IReadOnlyList<string> PinnedMemories { get; set; }
+        public IReadOnlyList<MemoryBlockDto> MemoryBlocks { get; set; }
         public IReadOnlyList<LlmChatTurn> History { get; set; }
         public float Temperature { get; set; } = 0.65f;
         public int MaxTokens { get; set; } = 256;

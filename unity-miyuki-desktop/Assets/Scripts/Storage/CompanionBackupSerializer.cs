@@ -17,12 +17,16 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxBackupUtf8Bytes = 5 * 1024 * 1024;
         public const int MaxChatMessages = 200;
         public const int MaxPinnedMemories = 50;
+        public const int MaxMemoryBlocks = 80;
+        public const int MaxDailyFocusDays = 28;
+        public const int MaxMcpAuditEntries = 100;
         public const int MaxTodos = 30;
         public const int MaxReminders = 20;
 
         private const int MaxShortStringLength = 64;
         private const int MaxTitleLength = 200;
         private const int MaxMemoryLength = 500;
+        private const int MaxPathLength = 512;
         private const int MaxLongTextLength = 4000;
 
         private static readonly HashSet<string> ValidRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -58,6 +62,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "settings", SerializeCompanionSettings(safe.settings) },
                 { "desktopSettings", SerializeDesktopSettings(safe.desktopSettings) },
                 { "pinnedMemories", new List<object>(safe.pinnedMemories) },
+                { "memoryBlocks", SerializeMemoryBlocks(safe.memoryBlocks) },
                 { "chatHistory", SerializeChatHistory(safe.chatHistory) },
                 { "todos", SerializeTodos(safe.todos) },
                 { "reminders", SerializeReminders(safe.reminders) }
@@ -115,6 +120,7 @@ namespace JoyfulPascal.Desktop.Storage
                 settings = ParseCompanionSettings(GetObject(root, "settings")),
                 desktopSettings = ParseDesktopSettings(GetObject(root, "desktopSettings")),
                 pinnedMemories = ParseStringList(GetArray(root, "pinnedMemories")),
+                memoryBlocks = ParseMemoryBlocks(GetArray(root, "memoryBlocks")),
                 chatHistory = ParseChatHistory(GetArray(root, "chatHistory")),
                 todos = ParseTodos(GetArray(root, "todos")),
                 reminders = ParseReminders(GetArray(root, "reminders"))
@@ -128,13 +134,47 @@ namespace JoyfulPascal.Desktop.Storage
         public static CompanionBackupBundleDto SanitizeBundle(CompanionBackupBundleDto input)
         {
             CompanionBackupBundleDto src = input ?? new CompanionBackupBundleDto();
+            List<string> pinned = SanitizePinnedMemories(src.pinnedMemories);
+            List<MemoryBlockDto> blocks = SanitizeMemoryBlocks(src.memoryBlocks);
+
+            // Sync v1 pinnedMemories <-> v2 memoryBlocks losslessly
+            var blockContents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                blockContents.Add(blocks[i].content);
+                if (blocks[i].isPinned && !pinned.Contains(blocks[i].content) && pinned.Count < MaxPinnedMemories)
+                {
+                    pinned.Add(blocks[i].content);
+                }
+            }
+
+            long nowMs = Math.Max(0L, src.exportedAtMs);
+            for (int i = 0; i < pinned.Count && blocks.Count < MaxMemoryBlocks; i++)
+            {
+                if (blockContents.Add(pinned[i]))
+                {
+                    blocks.Add(new MemoryBlockDto
+                    {
+                        id = Guid.NewGuid().ToString("N"),
+                        category = MemoryCategoryHelper.ToDisplayString(MemoryCategoryHelper.InferCategoryFromText(pinned[i])),
+                        content = pinned[i],
+                        confidence = 1.0f,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs,
+                        sourceSessionId = "backup",
+                        isPinned = true
+                    });
+                }
+            }
+
             return new CompanionBackupBundleDto
             {
                 schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
-                exportedAtMs = Math.Max(0L, src.exportedAtMs),
+                exportedAtMs = nowMs,
                 settings = SanitizeCompanionSettings(src.settings),
                 desktopSettings = SanitizeDesktopSettings(src.desktopSettings),
-                pinnedMemories = SanitizePinnedMemories(src.pinnedMemories),
+                pinnedMemories = pinned,
+                memoryBlocks = blocks,
                 chatHistory = SanitizeChatHistory(src.chatHistory),
                 todos = SanitizeTodos(src.todos),
                 reminders = SanitizeReminders(src.reminders)
@@ -234,6 +274,20 @@ namespace JoyfulPascal.Desktop.Storage
             string safeEnPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.English, src.englishVoicePreset);
             string safeJaPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.Japanese, src.japaneseVoicePreset);
 
+            string safeKeepsake = DeskSlotHelper.ToKeepsakeId(DeskSlotHelper.ParseKeepsake(src.deskKeepsakeSlot));
+            string safeTeacup = DeskSlotHelper.ToTeacupStyleId(DeskSlotHelper.ParseTeacupStyle(src.deskTeacupStyle));
+            string safeWallPreset = DeskSlotHelper.ToWallArtPresetId(DeskSlotHelper.ParseWallArtPreset(src.deskWallArtPreset));
+            string safeWallCustom = CleanPathString(src.deskWallArtCustomPath);
+            if (safeWallPreset == "CustomImage" && !DeskSlotHelper.IsSafeWallArtPath(safeWallCustom, out string canonicalWallArt, out _))
+            {
+                safeWallPreset = "AcademyCrestArt";
+                safeWallCustom = string.Empty;
+            }
+            else if (safeWallCustom.Length > 0 && DeskSlotHelper.IsSafeWallArtPath(safeWallCustom, out string validCanonical, out _))
+            {
+                safeWallCustom = validCanonical;
+            }
+
             return new DesktopSettingsDto
             {
                 windowMode = mode,
@@ -294,7 +348,21 @@ namespace JoyfulPascal.Desktop.Storage
                 deepStudyModel = safeDeepModel,
                 whisperUrl = safeWhisperUrl,
                 pushToTalkEnabled = src.pushToTalkEnabled,
-                quietCompanionReactionsEnabled = src.quietCompanionReactionsEnabled
+                quietCompanionReactionsEnabled = src.quietCompanionReactionsEnabled,
+                memoryDistillationEnabled = src.memoryDistillationEnabled,
+                mcpCalendarIcsPath = CleanPathString(src.mcpCalendarIcsPath),
+                mcpGitRepoPath = CleanPathString(src.mcpGitRepoPath),
+                mcpStudyNotesDir = CleanPathString(src.mcpStudyNotesDir),
+                dailyBriefingEnabled = src.dailyBriefingEnabled,
+                dailyBriefingMorningHour = Math.Clamp(src.dailyBriefingMorningHour, 0, 23),
+                dailyBriefingEveningHour = Math.Clamp(src.dailyBriefingEveningHour, 0, 23),
+                lastMorningBriefingDateIso = CleanDateIso(src.lastMorningBriefingDateIso),
+                lastEveningBriefingDateIso = CleanDateIso(src.lastEveningBriefingDateIso),
+                deskKeepsakeSlot = safeKeepsake,
+                deskTeacupStyle = safeTeacup,
+                deskWallArtPreset = safeWallPreset,
+                deskWallArtCustomPath = safeWallCustom,
+                dailyFocusHistory = SanitizeDailyFocusHistory(src.dailyFocusHistory)
             };
         }
 
@@ -360,6 +428,183 @@ namespace JoyfulPascal.Desktop.Storage
             }
 
             return result;
+        }
+
+        public static List<MemoryBlockDto> SanitizeMemoryBlocks(IEnumerable<MemoryBlockDto> input)
+        {
+            var result = new List<MemoryBlockDto>();
+            if (input == null) return result;
+
+            var seenContent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (MemoryBlockDto item in input)
+            {
+                if (result.Count >= MaxMemoryBlocks) break;
+                if (item == null) continue;
+
+                string content = CleanString(item.content, string.Empty, MaxMemoryLength, allowNewlines: false);
+                if (content.Length == 0 || !seenContent.Add(content)) continue;
+
+                string category = MemoryCategoryHelper.Normalize(item.category);
+                result.Add(new MemoryBlockDto
+                {
+                    id = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false),
+                    category = category,
+                    content = content,
+                    confidence = SanitizeFloat(item.confidence <= 0f ? 0.85f : item.confidence, 0.85f, 0.05f, 1.0f),
+                    createdAtMs = Math.Max(0L, item.createdAtMs),
+                    updatedAtMs = Math.Max(0L, item.updatedAtMs),
+                    sourceSessionId = CleanString(item.sourceSessionId, string.Empty, MaxShortStringLength, allowNewlines: false),
+                    isPinned = item.isPinned
+                });
+            }
+
+            return result;
+        }
+
+        public static List<DailyFocusBucketDto> SanitizeDailyFocusHistory(IEnumerable<DailyFocusBucketDto> input)
+        {
+            var merged = new Dictionary<string, DailyFocusBucketDto>(StringComparer.Ordinal);
+            if (input != null)
+            {
+                foreach (DailyFocusBucketDto item in input)
+                {
+                    if (item == null) continue;
+                    string dateIso = CleanDateIso(item.dateIso);
+                    if (dateIso.Length == 0) continue;
+
+                    int mins = Math.Clamp(item.focusMinutes, 0, 1440);
+                    int sess = Math.Clamp(item.sessions, 0, 200);
+                    if (merged.TryGetValue(dateIso, out DailyFocusBucketDto existing))
+                    {
+                        existing.focusMinutes = Math.Clamp(existing.focusMinutes + mins, 0, 1440);
+                        existing.sessions = Math.Clamp(existing.sessions + sess, 0, 200);
+                    }
+                    else
+                    {
+                        merged[dateIso] = new DailyFocusBucketDto
+                        {
+                            dateIso = dateIso,
+                            focusMinutes = mins,
+                            sessions = sess
+                        };
+                    }
+                }
+            }
+
+            var list = new List<DailyFocusBucketDto>(merged.Values);
+            list.Sort((a, b) => string.CompareOrdinal(a.dateIso, b.dateIso));
+            if (list.Count > MaxDailyFocusDays)
+            {
+                list.RemoveRange(0, list.Count - MaxDailyFocusDays);
+            }
+            return list;
+        }
+
+        public static List<StoryArcProgressDto> SanitizeStoryArcProgress(IEnumerable<StoryArcProgressDto> input)
+        {
+            var result = new List<StoryArcProgressDto>();
+            if (input == null) return result;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (StoryArcProgressDto item in input)
+            {
+                if (item == null) continue;
+                string arcId = CleanString(item.arcId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                if (arcId.Length == 0 || !seen.Add(arcId)) continue;
+
+                result.Add(new StoryArcProgressDto
+                {
+                    arcId = arcId,
+                    currentChapterIndex = Math.Clamp(item.currentChapterIndex, 0, 50),
+                    completedChapterIds = SanitizePinnedMemories(item.completedChapterIds),
+                    lastChapterDateIso = CleanDateIso(item.lastChapterDateIso),
+                    unlockedFlags = SanitizePinnedMemories(item.unlockedFlags)
+                });
+            }
+
+            return result;
+        }
+
+        public static McpBridgeStoreDto SanitizeMcpStore(McpBridgeStoreDto input)
+        {
+            McpBridgeStoreDto src = input ?? new McpBridgeStoreDto();
+            var clean = new McpBridgeStoreDto();
+
+            var seenTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (src.permissions != null)
+            {
+                for (int i = 0; i < src.permissions.Count; i++)
+                {
+                    McpToolPermissionDto p = src.permissions[i];
+                    if (p == null) continue;
+                    string toolName = CleanString(p.toolName, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    if (toolName.Length == 0 || !seenTools.Add(toolName)) continue;
+
+                    string dec = NormalizeMcpDecision(p.decision);
+                    string scope = string.Equals(p.allowedScope, "ReadWrite", StringComparison.OrdinalIgnoreCase)
+                        ? "ReadWrite"
+                        : "ReadOnly";
+                    clean.permissions.Add(new McpToolPermissionDto
+                    {
+                        toolName = toolName,
+                        decision = dec,
+                        allowedScope = scope,
+                        updatedAtMs = Math.Max(0L, p.updatedAtMs)
+                    });
+                }
+            }
+
+            if (src.auditLog != null)
+            {
+                for (int i = 0; i < src.auditLog.Count; i++)
+                {
+                    McpAuditEntryDto e = src.auditLog[i];
+                    if (e == null) continue;
+                    string toolName = CleanString(e.toolName, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    if (toolName.Length == 0) continue;
+
+                    clean.auditLog.Add(new McpAuditEntryDto
+                    {
+                        timestampMs = Math.Max(0L, e.timestampMs),
+                        toolName = toolName,
+                        scope = string.Equals(e.scope, "ReadWrite", StringComparison.OrdinalIgnoreCase) ? "ReadWrite" : "ReadOnly",
+                        decision = CleanString(e.decision, "AskBeforeRun", 32, allowNewlines: false),
+                        summary = CleanString(e.summary, string.Empty, MaxTitleLength, allowNewlines: false)
+                    });
+                }
+
+                if (clean.auditLog.Count > MaxMcpAuditEntries)
+                {
+                    clean.auditLog.RemoveRange(0, clean.auditLog.Count - MaxMcpAuditEntries);
+                }
+            }
+
+            return clean;
+        }
+
+        private static string NormalizeMcpDecision(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "AskBeforeRun";
+            string n = raw.Trim().ToLowerInvariant();
+            if (n == "allowreadonly" || n == "allow_readonly" || n == "allow") return "AllowReadOnly";
+            if (n == "deny" || n == "denied") return "Deny";
+            return "AskBeforeRun";
+        }
+
+        private static string CleanPathString(string raw)
+        {
+            string cleaned = CleanString(raw, string.Empty, MaxPathLength, allowNewlines: false);
+            if (cleaned.Contains("..")) return string.Empty;
+            return cleaned;
+        }
+
+        private static string CleanDateIso(string raw)
+        {
+            string cleaned = CleanString(raw, string.Empty, 16, allowNewlines: false);
+            if (cleaned.Length != 10) return string.Empty;
+            return DateTime.TryParseExact(cleaned, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                ? cleaned
+                : string.Empty;
         }
 
         public static TasksAndRemindersStateDto SanitizeTasksAndReminders(TasksAndRemindersStateDto input)
@@ -612,7 +857,62 @@ namespace JoyfulPascal.Desktop.Storage
             dto.whisperUrl = ReadString(obj, "whisperUrl", dto.whisperUrl);
             dto.pushToTalkEnabled = ReadBool(obj, "pushToTalkEnabled", dto.pushToTalkEnabled);
             dto.quietCompanionReactionsEnabled = ReadBool(obj, "quietCompanionReactionsEnabled", dto.quietCompanionReactionsEnabled);
+            dto.memoryDistillationEnabled = ReadBool(obj, "memoryDistillationEnabled", dto.memoryDistillationEnabled);
+            dto.mcpCalendarIcsPath = ReadString(obj, "mcpCalendarIcsPath", dto.mcpCalendarIcsPath);
+            dto.mcpGitRepoPath = ReadString(obj, "mcpGitRepoPath", dto.mcpGitRepoPath);
+            dto.mcpStudyNotesDir = ReadString(obj, "mcpStudyNotesDir", dto.mcpStudyNotesDir);
+            dto.dailyBriefingEnabled = ReadBool(obj, "dailyBriefingEnabled", dto.dailyBriefingEnabled);
+            dto.dailyBriefingMorningHour = ReadInt(obj, "dailyBriefingMorningHour", dto.dailyBriefingMorningHour, 0, 23);
+            dto.dailyBriefingEveningHour = ReadInt(obj, "dailyBriefingEveningHour", dto.dailyBriefingEveningHour, 0, 23);
+            dto.lastMorningBriefingDateIso = ReadString(obj, "lastMorningBriefingDateIso", dto.lastMorningBriefingDateIso);
+            dto.lastEveningBriefingDateIso = ReadString(obj, "lastEveningBriefingDateIso", dto.lastEveningBriefingDateIso);
+            dto.deskKeepsakeSlot = ReadString(obj, "deskKeepsakeSlot", dto.deskKeepsakeSlot);
+            dto.deskTeacupStyle = ReadString(obj, "deskTeacupStyle", dto.deskTeacupStyle);
+            dto.deskWallArtPreset = ReadString(obj, "deskWallArtPreset", dto.deskWallArtPreset);
+            dto.deskWallArtCustomPath = ReadString(obj, "deskWallArtCustomPath", dto.deskWallArtCustomPath);
+            dto.dailyFocusHistory = ParseDailyFocusHistory(GetArray(obj, "dailyFocusHistory"));
             return dto;
+        }
+
+        private static List<MemoryBlockDto> ParseMemoryBlocks(List<object> arr)
+        {
+            var list = new List<MemoryBlockDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new MemoryBlockDto
+                {
+                    id = ReadString(item, "id", string.Empty),
+                    category = ReadString(item, "category", "Preferences"),
+                    content = ReadString(item, "content", string.Empty),
+                    confidence = ReadFloat(item, "confidence", 0.85f),
+                    createdAtMs = ReadLong(item, "createdAtMs", 0L, 0L, long.MaxValue),
+                    updatedAtMs = ReadLong(item, "updatedAtMs", 0L, 0L, long.MaxValue),
+                    sourceSessionId = ReadString(item, "sourceSessionId", string.Empty),
+                    isPinned = ReadBool(item, "isPinned", false)
+                });
+            }
+            return list;
+        }
+
+        private static List<DailyFocusBucketDto> ParseDailyFocusHistory(List<object> arr)
+        {
+            var list = new List<DailyFocusBucketDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new DailyFocusBucketDto
+                {
+                    dateIso = ReadString(item, "dateIso", string.Empty),
+                    focusMinutes = ReadInt(item, "focusMinutes", 0, 0, int.MaxValue),
+                    sessions = ReadInt(item, "sessions", 0, 0, int.MaxValue)
+                });
+            }
+            return list;
         }
 
         private static List<string> ParseStringList(List<object> arr)
@@ -860,8 +1160,63 @@ namespace JoyfulPascal.Desktop.Storage
                 { "deepStudyModel", d.deepStudyModel },
                 { "whisperUrl", d.whisperUrl },
                 { "pushToTalkEnabled", d.pushToTalkEnabled },
-                { "quietCompanionReactionsEnabled", d.quietCompanionReactionsEnabled }
+                { "quietCompanionReactionsEnabled", d.quietCompanionReactionsEnabled },
+                { "memoryDistillationEnabled", d.memoryDistillationEnabled },
+                { "mcpCalendarIcsPath", d.mcpCalendarIcsPath ?? string.Empty },
+                { "mcpGitRepoPath", d.mcpGitRepoPath ?? string.Empty },
+                { "mcpStudyNotesDir", d.mcpStudyNotesDir ?? string.Empty },
+                { "dailyBriefingEnabled", d.dailyBriefingEnabled },
+                { "dailyBriefingMorningHour", d.dailyBriefingMorningHour },
+                { "dailyBriefingEveningHour", d.dailyBriefingEveningHour },
+                { "lastMorningBriefingDateIso", d.lastMorningBriefingDateIso ?? string.Empty },
+                { "lastEveningBriefingDateIso", d.lastEveningBriefingDateIso ?? string.Empty },
+                { "deskKeepsakeSlot", d.deskKeepsakeSlot ?? "CrystalSnowflake" },
+                { "deskTeacupStyle", d.deskTeacupStyle ?? "PorcelainSnowflake" },
+                { "deskWallArtPreset", d.deskWallArtPreset ?? "AcademyCrestArt" },
+                { "deskWallArtCustomPath", d.deskWallArtCustomPath ?? string.Empty },
+                { "dailyFocusHistory", SerializeDailyFocusHistory(d.dailyFocusHistory) }
             };
+        }
+
+        private static List<object> SerializeMemoryBlocks(IReadOnlyList<MemoryBlockDto> blocks)
+        {
+            var list = new List<object>(blocks != null ? blocks.Count : 0);
+            if (blocks == null) return list;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                MemoryBlockDto b = blocks[i];
+                if (b == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "id", b.id },
+                    { "category", b.category },
+                    { "content", b.content },
+                    { "confidence", b.confidence },
+                    { "createdAtMs", b.createdAtMs },
+                    { "updatedAtMs", b.updatedAtMs },
+                    { "sourceSessionId", b.sourceSessionId },
+                    { "isPinned", b.isPinned }
+                });
+            }
+            return list;
+        }
+
+        private static List<object> SerializeDailyFocusHistory(IReadOnlyList<DailyFocusBucketDto> history)
+        {
+            var list = new List<object>(history != null ? history.Count : 0);
+            if (history == null) return list;
+            for (int i = 0; i < history.Count; i++)
+            {
+                DailyFocusBucketDto b = history[i];
+                if (b == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "dateIso", b.dateIso },
+                    { "focusMinutes", b.focusMinutes },
+                    { "sessions", b.sessions }
+                });
+            }
+            return list;
         }
 
         private static List<object> SerializeChatHistory(IReadOnlyList<ChatMessageDto> messages)

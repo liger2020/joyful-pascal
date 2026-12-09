@@ -52,7 +52,9 @@ namespace JoyfulPascal.Desktop.UI
             Environment = 6,
             Playlist = 7,
             Wardrobe = 8,
-            SetupWizard = 9
+            SetupWizard = 9,
+            MemoryMindMap = 10,
+            McpBridge = 11
         }
 
         private CompanionContext _context;
@@ -72,6 +74,8 @@ namespace JoyfulPascal.Desktop.UI
         private PomodoroFocusController _pomodoroController;
         private ReminderAndTodoController _reminderController;
         private WindowsStartupManager _startupManager;
+        private MemoryDistillationService _memoryDistillationService;
+        private LocalMcpBridgeService _mcpBridgeService;
 
         private DesktopUiThemeResources _theme;
         private DesktopUiView _view;
@@ -136,6 +140,8 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out _pomodoroController);
             context.TryGetService(out _reminderController);
             context.TryGetService(out _startupManager);
+            context.TryGetService(out _memoryDistillationService);
+            context.TryGetService(out _mcpBridgeService);
 
             if (_voiceSidecarManager != null)
             {
@@ -249,6 +255,8 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenPlaylistModal() => SetActiveDrawer(ActiveDrawer.Playlist);
         public void OpenWardrobeModal() => SetActiveDrawer(ActiveDrawer.Wardrobe);
         public void OpenSetupWizard() => SetActiveDrawer(ActiveDrawer.SetupWizard);
+        public void OpenMemoryMindMapModal() => SetActiveDrawer(ActiveDrawer.MemoryMindMap);
+        public void OpenMcpBridgeModal() => SetActiveDrawer(ActiveDrawer.McpBridge);
 
         public void InterruptActiveSpeechAndChat()
         {
@@ -903,6 +911,7 @@ namespace JoyfulPascal.Desktop.UI
 
             // Chat Drawer
             _view.ChatCloseButton.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            _view.ChatMemoryMapButton?.onClick.AddListener(() => ToggleDrawer(ActiveDrawer.MemoryMindMap));
             _view.ChatConnectLlmButton.onClick.AddListener(OnConnectLmStudioClicked);
             _view.ChatSendButton.onClick.AddListener(OnSendChatClicked);
             _view.ChatInputField.onSubmit.AddListener(_ => OnSendChatClicked());
@@ -1167,6 +1176,8 @@ namespace JoyfulPascal.Desktop.UI
             _view.StartupToggle.onValueChanged.AddListener(OnStartupToggleChanged);
             _view.OpenSetupWizardAiButton?.onClick.AddListener(OpenSetupWizard);
             _view.OpenSetupWizardDesktopButton?.onClick.AddListener(OpenSetupWizard);
+            _view.OpenMemoryMapAiButton?.onClick.AddListener(OpenMemoryMindMapModal);
+            _view.OpenMcpBridgeAiButton?.onClick.AddListener(OpenMcpBridgeModal);
 
             BindSetupWizardCallbacks();
         }
@@ -1396,6 +1407,8 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.PlaylistModalRoot != null) _view.PlaylistModalRoot.SetActive(drawer == ActiveDrawer.Playlist);
             if (_view.WardrobeModalRoot != null) _view.WardrobeModalRoot.SetActive(drawer == ActiveDrawer.Wardrobe);
             if (_view.SetupWizardRoot != null) _view.SetupWizardRoot.SetActive(drawer == ActiveDrawer.SetupWizard);
+            if (_view.MemoryMindMapModalRoot != null) _view.MemoryMindMapModalRoot.SetActive(drawer == ActiveDrawer.MemoryMindMap);
+            if (_view.McpBridgeModalRoot != null) _view.McpBridgeModalRoot.SetActive(drawer == ActiveDrawer.McpBridge);
 
             bool isStudioMode = _windowController == null || _windowController.CurrentMode == DesktopWindowMode.Studio;
             UpdateCameraModalFraming(drawer, isStudioMode);
@@ -2674,6 +2687,7 @@ namespace JoyfulPascal.Desktop.UI
                 SystemPrompt = _companionSettings?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
                 UserMessage = userPrompt,
                 PinnedMemories = _storage?.LoadPinnedMemories(),
+                MemoryBlocks = _storage?.LoadMemoryBlocks(),
                 History = turns,
                 Temperature = _companionSettings != null ? _companionSettings.temperature : 0.65f,
                 MaxTokens = _companionSettings != null ? _companionSettings.maxOutputTokens : 256,

@@ -23,6 +23,16 @@ namespace JoyfulPascal.Desktop.Storage
         IReadOnlyList<string> LoadPinnedMemories();
         void SavePinnedMemories(IEnumerable<string> memories);
 
+        IReadOnlyList<MemoryBlockDto> LoadMemoryBlocks();
+        void SaveMemoryBlocks(IEnumerable<MemoryBlockDto> blocks);
+
+        IReadOnlyList<StoryArcProgressDto> LoadStoryArcProgress();
+        void SaveStoryArcProgress(IEnumerable<StoryArcProgressDto> arcs);
+
+        McpBridgeStoreDto LoadMcpStore();
+        void SaveMcpStore(McpBridgeStoreDto store);
+        void AppendMcpAuditEntry(McpAuditEntryDto entry);
+
         TasksAndRemindersStateDto LoadTasksAndReminders();
         void SaveTasksAndReminders(TasksAndRemindersStateDto state);
 

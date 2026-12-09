@@ -1170,6 +1170,21 @@ namespace JoyfulPascal.Desktop.Avatar
             }
         }
 
+        public void SetDeskKeepsake(string slotId, int totalFocusSessions = 0)
+        {
+            backdropController?.SetDeskKeepsake(slotId, totalFocusSessions);
+        }
+
+        public void SetDeskTeacupStyle(string styleId)
+        {
+            backdropController?.SetDeskTeacupStyle(styleId);
+        }
+
+        public bool SetDeskWallArt(string presetId, string customImagePath = null)
+        {
+            return backdropController != null && backdropController.SetDeskWallArt(presetId, customImagePath);
+        }
+
         public void CycleBackdropPreset()
         {
             string cur = CurrentBackdropPreset;

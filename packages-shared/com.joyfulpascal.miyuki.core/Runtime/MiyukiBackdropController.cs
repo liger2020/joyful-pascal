@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 namespace JoyfulPascal.Miyuki.Core
@@ -15,6 +16,186 @@ namespace JoyfulPascal.Miyuki.Core
     {
         CozyRoomOpenFloor = 0,
         CrystalHoloStage = 1
+    }
+
+    public enum DeskKeepsakeKind
+    {
+        CrystalSnowflake = 0,
+        SakuraPrism = 1,
+        StarlightOrrery = 2,
+        AcademyCrest = 3
+    }
+
+    public enum DeskTeacupStyle
+    {
+        PorcelainSnowflake = 0,
+        SakuraBlush = 1,
+        MidnightGold = 2,
+        MatchaCeramic = 3
+    }
+
+    public enum DeskWallArtPreset
+    {
+        AcademyCrestArt = 0,
+        WinterGardenArt = 1,
+        StarlightChartArt = 2,
+        CustomImage = 3
+    }
+
+    public static class DeskSlotHelper
+    {
+        public const int MaxCustomWallArtBytes = 10 * 1024 * 1024;
+
+        public static DeskKeepsakeKind ParseKeepsake(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return DeskKeepsakeKind.CrystalSnowflake;
+            string n = raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
+            if (n.Contains("sakura") || n.Contains("prism")) return DeskKeepsakeKind.SakuraPrism;
+            if (n.Contains("starlight") || n.Contains("orrery")) return DeskKeepsakeKind.StarlightOrrery;
+            if (n.Contains("academy") || n.Contains("crest")) return DeskKeepsakeKind.AcademyCrest;
+            return DeskKeepsakeKind.CrystalSnowflake;
+        }
+
+        public static string ToKeepsakeId(DeskKeepsakeKind kind) => kind switch
+        {
+            DeskKeepsakeKind.SakuraPrism => "SakuraPrism",
+            DeskKeepsakeKind.StarlightOrrery => "StarlightOrrery",
+            DeskKeepsakeKind.AcademyCrest => "AcademyCrest",
+            _ => "CrystalSnowflake"
+        };
+
+        public static string ToKeepsakeDisplayName(DeskKeepsakeKind kind) => kind switch
+        {
+            DeskKeepsakeKind.SakuraPrism => "Sakura Prism",
+            DeskKeepsakeKind.StarlightOrrery => "Starlight Orrery",
+            DeskKeepsakeKind.AcademyCrest => "Academy Crest",
+            _ => "Crystal Snowflake"
+        };
+
+        public static DeskKeepsakeKind CycleNextKeepsake(string currentRaw)
+        {
+            DeskKeepsakeKind cur = ParseKeepsake(currentRaw);
+            return (DeskKeepsakeKind)(((int)cur + 1) % 4);
+        }
+
+        public static DeskTeacupStyle ParseTeacupStyle(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return DeskTeacupStyle.PorcelainSnowflake;
+            string n = raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
+            if (n.Contains("sakura") || n.Contains("blush")) return DeskTeacupStyle.SakuraBlush;
+            if (n.Contains("midnight") || n.Contains("gold")) return DeskTeacupStyle.MidnightGold;
+            if (n.Contains("matcha") || n.Contains("ceramic")) return DeskTeacupStyle.MatchaCeramic;
+            return DeskTeacupStyle.PorcelainSnowflake;
+        }
+
+        public static string ToTeacupStyleId(DeskTeacupStyle style) => style switch
+        {
+            DeskTeacupStyle.SakuraBlush => "SakuraBlush",
+            DeskTeacupStyle.MidnightGold => "MidnightGold",
+            DeskTeacupStyle.MatchaCeramic => "MatchaCeramic",
+            _ => "PorcelainSnowflake"
+        };
+
+        public static string ToTeacupDisplayName(DeskTeacupStyle style) => style switch
+        {
+            DeskTeacupStyle.SakuraBlush => "Sakura Blush",
+            DeskTeacupStyle.MidnightGold => "Midnight Gold",
+            DeskTeacupStyle.MatchaCeramic => "Matcha Ceramic",
+            _ => "Porcelain Snowflake"
+        };
+
+        public static DeskTeacupStyle CycleNextTeacupStyle(string currentRaw)
+        {
+            DeskTeacupStyle cur = ParseTeacupStyle(currentRaw);
+            return (DeskTeacupStyle)(((int)cur + 1) % 4);
+        }
+
+        public static DeskWallArtPreset ParseWallArtPreset(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return DeskWallArtPreset.AcademyCrestArt;
+            string n = raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
+            if (n.Contains("winter") || n.Contains("garden")) return DeskWallArtPreset.WinterGardenArt;
+            if (n.Contains("starlight") || n.Contains("chart")) return DeskWallArtPreset.StarlightChartArt;
+            if (n.Contains("custom")) return DeskWallArtPreset.CustomImage;
+            return DeskWallArtPreset.AcademyCrestArt;
+        }
+
+        public static string ToWallArtPresetId(DeskWallArtPreset preset) => preset switch
+        {
+            DeskWallArtPreset.WinterGardenArt => "WinterGardenArt",
+            DeskWallArtPreset.StarlightChartArt => "StarlightChartArt",
+            DeskWallArtPreset.CustomImage => "CustomImage",
+            _ => "AcademyCrestArt"
+        };
+
+        public static string ToWallArtDisplayName(DeskWallArtPreset preset) => preset switch
+        {
+            DeskWallArtPreset.WinterGardenArt => "Winter Garden",
+            DeskWallArtPreset.StarlightChartArt => "Starlight Chart",
+            DeskWallArtPreset.CustomImage => "Custom Art",
+            _ => "Academy Crest"
+        };
+
+        public static DeskWallArtPreset CycleNextWallArtPreset(string currentRaw)
+        {
+            DeskWallArtPreset cur = ParseWallArtPreset(currentRaw);
+            return cur switch
+            {
+                DeskWallArtPreset.AcademyCrestArt => DeskWallArtPreset.WinterGardenArt,
+                DeskWallArtPreset.WinterGardenArt => DeskWallArtPreset.StarlightChartArt,
+                _ => DeskWallArtPreset.AcademyCrestArt
+            };
+        }
+
+        public static bool IsSafeWallArtPath(string path, out string canonicalPath, out string error)
+        {
+            canonicalPath = string.Empty;
+            error = string.Empty;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                error = "Empty wall art path.";
+                return false;
+            }
+
+            string trimmed = path.Trim();
+            if (trimmed.Contains(".."))
+            {
+                error = "Path traversal ('..') is not allowed.";
+                return false;
+            }
+
+            try
+            {
+                canonicalPath = Path.GetFullPath(trimmed);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+
+            string ext = Path.GetExtension(canonicalPath).ToLowerInvariant();
+            if (ext != ".png" && ext != ".jpg" && ext != ".jpeg")
+            {
+                error = "Only .png, .jpg, or .jpeg files are supported.";
+                return false;
+            }
+
+            if (!File.Exists(canonicalPath))
+            {
+                error = "Wall art image file not found.";
+                return false;
+            }
+
+            var info = new FileInfo(canonicalPath);
+            if (info.Length <= 0 || info.Length > MaxCustomWallArtBytes)
+            {
+                error = $"Wall art image must be between 1 byte and {MaxCustomWallArtBytes} bytes.";
+                return false;
+            }
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -74,6 +255,26 @@ namespace JoyfulPascal.Miyuki.Core
 
         private GameObject _snowflakeKeepsakeRoot;
         private bool _snowflakeKeepsakeUnlocked;
+        private DeskKeepsakeKind _activeKeepsakeKind = DeskKeepsakeKind.CrystalSnowflake;
+        private GameObject _sakuraKeepsakeRoot;
+        private GameObject _orreryKeepsakeRoot;
+        private GameObject _crestKeepsakeRoot;
+
+        private DeskTeacupStyle _activeTeacupStyle = DeskTeacupStyle.PorcelainSnowflake;
+        private DeskTeacupStyle _appliedTeacupStyle = DeskTeacupStyle.PorcelainSnowflake;
+        private bool _hasAppliedTeacupStyle;
+        private readonly Dictionary<MeshRenderer, Material[]> _originalTeacupMats = new Dictionary<MeshRenderer, Material[]>();
+        private readonly Dictionary<MeshRenderer, Material[]> _runtimeTeacupMats = new Dictionary<MeshRenderer, Material[]>();
+
+        private DeskWallArtPreset _activeWallArtPreset = DeskWallArtPreset.AcademyCrestArt;
+        private DeskWallArtPreset _appliedWallArtPreset = DeskWallArtPreset.AcademyCrestArt;
+        private string _activeWallArtCustomPath = string.Empty;
+        private string _appliedWallArtCustomPath = string.Empty;
+        private bool _hasAppliedWallArt;
+        private GameObject _wallArtRoot;
+        private Material _wallArtCanvasMat;
+        private Texture2D _wallArtCurrentTex;
+        private readonly List<UnityEngine.Object> _runtimeOwnedAssets = new List<UnityEngine.Object>();
 
         private bool _isDanceMode;
         private readonly Dictionary<GameObject, bool> _savedDeskPropStates = new Dictionary<GameObject, bool>();
@@ -104,6 +305,10 @@ namespace JoyfulPascal.Miyuki.Core
             "DeskLampLightAnchor",
             "DeskLampLight",
             "Keepsake_SnowflakePaperweight",
+            "Keepsake_SakuraPrism",
+            "Keepsake_StarlightOrrery",
+            "Keepsake_AcademyCrest",
+            "Prop_FramedWallArt",
             "ForearmShadow_L",
             "ForearmShadow_R",
             "SaucerContactShadow",
@@ -120,6 +325,18 @@ namespace JoyfulPascal.Miyuki.Core
         public Vector2 CurrentParallaxOffset => _smoothedParallaxOffset;
         public bool IsSnowflakeKeepsakeUnlocked => _snowflakeKeepsakeUnlocked;
         public GameObject SnowflakeKeepsakeRoot => _snowflakeKeepsakeRoot;
+        public DeskKeepsakeKind ActiveKeepsakeKind => _activeKeepsakeKind;
+        public DeskTeacupStyle ActiveTeacupStyle => _activeTeacupStyle;
+        public DeskWallArtPreset ActiveWallArtPreset => _activeWallArtPreset;
+        public string ActiveWallArtCustomPath => _activeWallArtCustomPath;
+        public GameObject WallArtRoot => _wallArtRoot;
+        public GameObject ActiveKeepsakeRoot => _activeKeepsakeKind switch
+        {
+            DeskKeepsakeKind.SakuraPrism => _sakuraKeepsakeRoot,
+            DeskKeepsakeKind.StarlightOrrery => _orreryKeepsakeRoot,
+            DeskKeepsakeKind.AcademyCrest => _crestKeepsakeRoot,
+            _ => _snowflakeKeepsakeRoot
+        };
         public bool IsDanceMode => _isDanceMode;
         public DanceStageMode ActiveDanceStageMode => danceStageMode;
         public GameObject CrystalHoloStageRoot => crystalHoloStageRoot;
@@ -147,6 +364,51 @@ namespace JoyfulPascal.Miyuki.Core
             ApplyMoodImmediate(currentMoodPreset);
             OnPresetChanged?.Invoke(activePreset);
             OnMoodChanged?.Invoke(currentMoodPreset);
+        }
+
+        private void OnDestroy()
+        {
+            ReleaseRuntimeOwnedAssets();
+        }
+
+        private void RegisterOwnedAsset(UnityEngine.Object asset)
+        {
+            if (asset != null && !_runtimeOwnedAssets.Contains(asset))
+            {
+                _runtimeOwnedAssets.Add(asset);
+            }
+        }
+
+        private void DestroyObjectSafe(UnityEngine.Object asset)
+        {
+            if (asset == null) return;
+            if (Application.isPlaying) Destroy(asset);
+            else DestroyImmediate(asset);
+        }
+
+        private void ReleaseRuntimeOwnedAssets()
+        {
+            foreach (var kvp in _originalTeacupMats)
+            {
+                if (kvp.Key != null && kvp.Value != null)
+                {
+                    kvp.Key.sharedMaterials = kvp.Value;
+                }
+            }
+            _originalTeacupMats.Clear();
+            _runtimeTeacupMats.Clear();
+
+            for (int i = _runtimeOwnedAssets.Count - 1; i >= 0; i--)
+            {
+                DestroyObjectSafe(_runtimeOwnedAssets[i]);
+            }
+            _runtimeOwnedAssets.Clear();
+            _wallArtCurrentTex = null;
+            _wallArtCanvasMat = null;
+            _crystalFloorMat = null;
+            _crystalBackdropMat = null;
+            _crystalEqMats = null;
+            _crystalSpotCones = null;
         }
 
         private void LateUpdate()
@@ -331,14 +593,195 @@ namespace JoyfulPascal.Miyuki.Core
         public void SetSnowflakeKeepsakeUnlocked(bool unlocked)
         {
             _snowflakeKeepsakeUnlocked = unlocked;
-            if (unlocked && _snowflakeKeepsakeRoot == null && cozyStudyDeskRoot != null)
+            if (_activeKeepsakeKind == DeskKeepsakeKind.CrystalSnowflake)
+            {
+                if (unlocked && _snowflakeKeepsakeRoot == null && cozyStudyDeskRoot != null)
+                {
+                    EnsureSnowflakeKeepsakeBuilt();
+                }
+                if (_snowflakeKeepsakeRoot != null)
+                {
+                    _snowflakeKeepsakeRoot.SetActive(unlocked);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Slot 1 — Keepsake Pedestal: keeps CrystalSnowflake Keepsake_SnowflakePaperweight untouched
+        /// when selected/unlocked at >= 1, or swaps visual pedestal variant cleanly at the same spot.
+        /// </summary>
+        public void SetDeskKeepsake(string slotId, int totalFocusSessions = 0)
+        {
+            DeskKeepsakeKind target = DeskSlotHelper.ParseKeepsake(slotId);
+            _activeKeepsakeKind = target;
+            if (totalFocusSessions >= 1)
+            {
+                _snowflakeKeepsakeUnlocked = true;
+            }
+
+            if (cozyStudyDeskRoot == null) return;
+
+            bool showSnowflake = target == DeskKeepsakeKind.CrystalSnowflake && (_snowflakeKeepsakeUnlocked || totalFocusSessions >= 1);
+            if (showSnowflake && _snowflakeKeepsakeRoot == null)
             {
                 EnsureSnowflakeKeepsakeBuilt();
             }
             if (_snowflakeKeepsakeRoot != null)
             {
-                _snowflakeKeepsakeRoot.SetActive(unlocked);
+                _snowflakeKeepsakeRoot.SetActive(showSnowflake);
             }
+
+            if (target == DeskKeepsakeKind.SakuraPrism && _sakuraKeepsakeRoot == null)
+            {
+                _sakuraKeepsakeRoot = BuildCustomKeepsakeVariant(DeskKeepsakeKind.SakuraPrism);
+            }
+            if (target == DeskKeepsakeKind.StarlightOrrery && _orreryKeepsakeRoot == null)
+            {
+                _orreryKeepsakeRoot = BuildCustomKeepsakeVariant(DeskKeepsakeKind.StarlightOrrery);
+            }
+            if (target == DeskKeepsakeKind.AcademyCrest && _crestKeepsakeRoot == null)
+            {
+                _crestKeepsakeRoot = BuildCustomKeepsakeVariant(DeskKeepsakeKind.AcademyCrest);
+            }
+
+            if (_sakuraKeepsakeRoot != null) _sakuraKeepsakeRoot.SetActive(target == DeskKeepsakeKind.SakuraPrism);
+            if (_orreryKeepsakeRoot != null) _orreryKeepsakeRoot.SetActive(target == DeskKeepsakeKind.StarlightOrrery);
+            if (_crestKeepsakeRoot != null) _crestKeepsakeRoot.SetActive(target == DeskKeepsakeKind.AcademyCrest);
+
+            if (_isDanceMode && danceStageMode == DanceStageMode.CozyRoomOpenFloor)
+            {
+                ApplyCozyOpenFloorDeskVisibility(true);
+            }
+        }
+
+        /// <summary>
+        /// Slot 2 — Teacup Ceramic Style: applies runtime material instance tint/smoothness/metallic
+        /// on Prop_Teacup and Prop_Saucer ONLY without ever touching their transforms.
+        /// </summary>
+        public void SetDeskTeacupStyle(string styleId)
+        {
+            DeskTeacupStyle target = DeskSlotHelper.ParseTeacupStyle(styleId);
+            _activeTeacupStyle = target;
+            if (cozyStudyDeskRoot == null) return;
+            if (_hasAppliedTeacupStyle && _appliedTeacupStyle == target && _runtimeTeacupMats.Count > 0)
+            {
+                return;
+            }
+
+            Transform teacupTf = FindDescendantRecursive(cozyStudyDeskRoot.transform, "Prop_Teacup");
+            Transform saucerTf = FindDescendantRecursive(cozyStudyDeskRoot.transform, "Prop_Saucer");
+            ApplyTeacupStyleToHierarchy(teacupTf, target);
+            ApplyTeacupStyleToHierarchy(saucerTf, target);
+            _appliedTeacupStyle = target;
+            _hasAppliedTeacupStyle = true;
+        }
+
+        /// <summary>
+        /// Slot 3 — Framed Wall-Art Slot (Prop_FramedWallArt): places a framed canvas on the study wall
+        /// beside the window with procedural preset art or a validated custom PNG/JPG texture.
+        /// </summary>
+        public bool SetDeskWallArt(string presetId, string customImagePath = null)
+        {
+            DeskWallArtPreset target = DeskSlotHelper.ParseWallArtPreset(presetId);
+            bool requestedCustom = target == DeskWallArtPreset.CustomImage ||
+                (!string.IsNullOrWhiteSpace(customImagePath) && string.IsNullOrWhiteSpace(presetId));
+
+            if (cozyStudyDeskRoot != null &&
+                _hasAppliedWallArt &&
+                _wallArtRoot != null &&
+                _wallArtCurrentTex != null &&
+                _appliedWallArtPreset == target)
+            {
+                string requestedPath = (customImagePath ?? string.Empty).Trim();
+                if (target != DeskWallArtPreset.CustomImage ||
+                    string.Equals(requestedPath, _appliedWallArtCustomPath, StringComparison.OrdinalIgnoreCase) ||
+                    (requestedPath.Length == 0 && _appliedWallArtCustomPath.Length > 0))
+                {
+                    bool shouldHideForDance = _isDanceMode && danceStageMode == DanceStageMode.CozyRoomOpenFloor;
+                    _wallArtRoot.SetActive(!shouldHideForDance);
+                    if (shouldHideForDance) _savedDeskPropStates[_wallArtRoot] = true;
+                    return true;
+                }
+            }
+
+            bool usedCustom = false;
+            Texture2D loadedCustomTex = null;
+
+            if (!string.IsNullOrWhiteSpace(customImagePath) &&
+                (target == DeskWallArtPreset.CustomImage || string.IsNullOrWhiteSpace(presetId)))
+            {
+                if (TryLoadValidatedWallArtTexture(customImagePath, out loadedCustomTex, out string canonical))
+                {
+                    target = DeskWallArtPreset.CustomImage;
+                    _activeWallArtCustomPath = canonical;
+                    usedCustom = true;
+                }
+                else
+                {
+                    target = DeskWallArtPreset.AcademyCrestArt;
+                    _activeWallArtCustomPath = string.Empty;
+                }
+            }
+            else if (target == DeskWallArtPreset.CustomImage)
+            {
+                if (TryLoadValidatedWallArtTexture(_activeWallArtCustomPath, out loadedCustomTex, out string canonical))
+                {
+                    _activeWallArtCustomPath = canonical;
+                    usedCustom = true;
+                }
+                else
+                {
+                    target = DeskWallArtPreset.AcademyCrestArt;
+                    _activeWallArtCustomPath = string.Empty;
+                }
+            }
+            else
+            {
+                _activeWallArtCustomPath = string.Empty;
+            }
+
+            _activeWallArtPreset = target;
+
+            if (cozyStudyDeskRoot == null)
+            {
+                if (loadedCustomTex != null) DestroyObjectSafe(loadedCustomTex);
+                return usedCustom || !requestedCustom;
+            }
+
+            EnsureWallArtBuilt();
+            if (_wallArtCanvasMat != null)
+            {
+                Texture2D nextTex = loadedCustomTex != null ? loadedCustomTex : GenerateProceduralWallArtTexture(target);
+                if (nextTex != null)
+                {
+                    if (_wallArtCurrentTex != null && _wallArtCurrentTex != nextTex)
+                    {
+                        _runtimeOwnedAssets.Remove(_wallArtCurrentTex);
+                        DestroyObjectSafe(_wallArtCurrentTex);
+                    }
+                    _wallArtCurrentTex = nextTex;
+                    RegisterOwnedAsset(nextTex);
+                    _wallArtCanvasMat.mainTexture = nextTex;
+                    if (_wallArtCanvasMat.HasProperty("_BaseMap")) _wallArtCanvasMat.SetTexture("_BaseMap", nextTex);
+                    if (_wallArtCanvasMat.HasProperty("_EmissionMap")) _wallArtCanvasMat.SetTexture("_EmissionMap", nextTex);
+                }
+            }
+
+            _appliedWallArtPreset = _activeWallArtPreset;
+            _appliedWallArtCustomPath = _activeWallArtCustomPath;
+            _hasAppliedWallArt = true;
+
+            if (_wallArtRoot != null)
+            {
+                bool shouldHideForDance = _isDanceMode && danceStageMode == DanceStageMode.CozyRoomOpenFloor;
+                _wallArtRoot.SetActive(!shouldHideForDance);
+                if (shouldHideForDance)
+                {
+                    _savedDeskPropStates[_wallArtRoot] = true;
+                }
+            }
+
+            return usedCustom || !requestedCustom;
         }
 
         private void EnsureSnowflakeKeepsakeBuilt()
@@ -348,7 +791,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (existing != null)
             {
                 _snowflakeKeepsakeRoot = existing.gameObject;
-                _snowflakeKeepsakeRoot.SetActive(_snowflakeKeepsakeUnlocked);
+                _snowflakeKeepsakeRoot.SetActive(_snowflakeKeepsakeUnlocked && _activeKeepsakeKind == DeskKeepsakeKind.CrystalSnowflake);
                 return;
             }
 
@@ -366,6 +809,7 @@ namespace JoyfulPascal.Miyuki.Core
                 brassMat.SetColor("_BaseColor", new Color(0.84f, 0.70f, 0.42f, 1f));
                 brassMat.SetColor("_ShadeColor", new Color(0.52f, 0.40f, 0.22f, 1f));
                 brassMat.SetFloat("_SpecIntensity", 0.55f);
+                RegisterOwnedAsset(brassMat);
 
                 crystalMat = new Material(celShader) { hideFlags = HideFlags.HideAndDontSave };
                 crystalMat.SetColor("_BaseColor", new Color(0.72f, 0.94f, 1.0f, 1f));
@@ -374,6 +818,7 @@ namespace JoyfulPascal.Miyuki.Core
                 crystalMat.SetFloat("_RimIntensity", 1.1f);
                 crystalMat.SetColor("_EmissionColor", new Color(0.14f, 0.46f, 0.72f, 1f));
                 crystalMat.SetFloat("_SpecIntensity", 0.95f);
+                RegisterOwnedAsset(crystalMat);
             }
 
             CreateKeepsakePrimitive(PrimitiveType.Cylinder, "BaseRim", root.transform, new Vector3(0f, 0.003f, 0f), Quaternion.identity, new Vector3(0.056f, 0.003f, 0.056f), brassMat);
@@ -384,7 +829,325 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             _snowflakeKeepsakeRoot = root;
-            _snowflakeKeepsakeRoot.SetActive(_snowflakeKeepsakeUnlocked);
+            _snowflakeKeepsakeRoot.SetActive(_snowflakeKeepsakeUnlocked && _activeKeepsakeKind == DeskKeepsakeKind.CrystalSnowflake);
+        }
+
+        private GameObject BuildCustomKeepsakeVariant(DeskKeepsakeKind kind)
+        {
+            if (cozyStudyDeskRoot == null) return null;
+            string goName = kind switch
+            {
+                DeskKeepsakeKind.SakuraPrism => "Keepsake_SakuraPrism",
+                DeskKeepsakeKind.StarlightOrrery => "Keepsake_StarlightOrrery",
+                DeskKeepsakeKind.AcademyCrest => "Keepsake_AcademyCrest",
+                _ => "Keepsake_SnowflakePaperweight"
+            };
+            Transform existing = cozyStudyDeskRoot.transform.Find(goName);
+            if (existing != null) return existing.gameObject;
+
+            var root = new GameObject(goName);
+            root.transform.SetParent(cozyStudyDeskRoot.transform, false);
+            root.transform.localPosition = new Vector3(-0.270f, 0.716f, 0.445f);
+            root.transform.localRotation = Quaternion.Euler(0f, 22f, 0f);
+
+            Shader celShader = Shader.Find("JoyfulPascal/AnimeCelToon") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Material baseMat = CreateKeepsakeMaterial(celShader, new Color(0.84f, 0.70f, 0.42f, 1f), new Color(0.52f, 0.40f, 0.22f, 1f), Color.black, 0.55f);
+
+            if (kind == DeskKeepsakeKind.SakuraPrism)
+            {
+                Material sakuraMat = CreateKeepsakeMaterial(celShader, new Color(0.98f, 0.72f, 0.84f, 1f), new Color(0.76f, 0.42f, 0.58f, 1f), new Color(0.32f, 0.12f, 0.20f, 1f), 0.92f);
+                CreateKeepsakePrimitive(PrimitiveType.Cylinder, "BaseRim", root.transform, new Vector3(0f, 0.003f, 0f), Quaternion.identity, new Vector3(0.054f, 0.003f, 0.054f), baseMat);
+                CreateKeepsakePrimitive(PrimitiveType.Cube, "PrismCore", root.transform, new Vector3(0f, 0.032f, 0f), Quaternion.Euler(22f, 35f, 18f), new Vector3(0.034f, 0.052f, 0.034f), sakuraMat);
+                CreateKeepsakePrimitive(PrimitiveType.Sphere, "PetalOrb", root.transform, new Vector3(0f, 0.062f, 0f), Quaternion.identity, new Vector3(0.016f, 0.016f, 0.016f), sakuraMat);
+            }
+            else if (kind == DeskKeepsakeKind.StarlightOrrery)
+            {
+                Material starMat = CreateKeepsakeMaterial(celShader, new Color(0.54f, 0.86f, 1.0f, 1f), new Color(0.24f, 0.48f, 0.86f, 1f), new Color(0.18f, 0.42f, 0.78f, 1f), 0.96f);
+                CreateKeepsakePrimitive(PrimitiveType.Cylinder, "Pedestal", root.transform, new Vector3(0f, 0.004f, 0f), Quaternion.identity, new Vector3(0.056f, 0.004f, 0.056f), baseMat);
+                CreateKeepsakePrimitive(PrimitiveType.Cylinder, "Stem", root.transform, new Vector3(0f, 0.022f, 0f), Quaternion.identity, new Vector3(0.008f, 0.018f, 0.008f), baseMat);
+                CreateKeepsakePrimitive(PrimitiveType.Sphere, "StarCore", root.transform, new Vector3(0f, 0.045f, 0f), Quaternion.identity, new Vector3(0.024f, 0.024f, 0.024f), starMat);
+                CreateOrbitTorus("OrbitRingA", root.transform, new Vector3(0f, 0.045f, 0f), Quaternion.Euler(28f, 15f, 0f), 0.032f, 0.0026f, baseMat);
+                CreateOrbitTorus("OrbitRingB", root.transform, new Vector3(0f, 0.045f, 0f), Quaternion.Euler(-34f, 55f, 0f), 0.026f, 0.0024f, starMat);
+            }
+            else
+            {
+                Material crestMat = CreateKeepsakeMaterial(celShader, new Color(0.20f, 0.56f, 0.74f, 1f), new Color(0.10f, 0.30f, 0.48f, 1f), new Color(0.08f, 0.24f, 0.38f, 1f), 0.88f);
+                CreateKeepsakePrimitive(PrimitiveType.Cylinder, "Plinth", root.transform, new Vector3(0f, 0.004f, 0f), Quaternion.identity, new Vector3(0.058f, 0.004f, 0.058f), baseMat);
+                CreateKeepsakePrimitive(PrimitiveType.Cube, "ShieldPlate", root.transform, new Vector3(0f, 0.032f, 0f), Quaternion.Euler(-8f, 0f, 0f), new Vector3(0.044f, 0.050f, 0.010f), crestMat);
+                CreateKeepsakePrimitive(PrimitiveType.Sphere, "EmblemGem", root.transform, new Vector3(0f, 0.034f, 0.006f), Quaternion.identity, new Vector3(0.018f, 0.018f, 0.010f), baseMat);
+            }
+
+            return root;
+        }
+
+        private Material CreateKeepsakeMaterial(Shader shader, Color baseCol, Color shadeCol, Color emCol, float spec)
+        {
+            if (shader == null) return null;
+            var mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
+            if (mat.HasProperty("_ShadeColor")) mat.SetColor("_ShadeColor", shadeCol);
+            if (mat.HasProperty("_RimColor")) mat.SetColor("_RimColor", Color.Lerp(baseCol, Color.white, 0.45f));
+            if (mat.HasProperty("_RimIntensity")) mat.SetFloat("_RimIntensity", 0.75f);
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emCol);
+            if (mat.HasProperty("_SpecIntensity")) mat.SetFloat("_SpecIntensity", spec);
+            RegisterOwnedAsset(mat);
+            return mat;
+        }
+
+        private void ApplyTeacupStyleToHierarchy(Transform rootTf, DeskTeacupStyle style)
+        {
+            if (rootTf == null) return;
+
+            Color baseTint;
+            Color shadeTint;
+            Color rimCol;
+            float specInt;
+            float smoothness;
+            float metallic;
+
+            switch (style)
+            {
+                case DeskTeacupStyle.SakuraBlush:
+                    baseTint = new Color(0.98f, 0.76f, 0.85f, 1f);
+                    shadeTint = new Color(0.76f, 0.48f, 0.62f, 1f);
+                    rimCol = new Color(1.00f, 0.84f, 0.92f, 1f);
+                    specInt = 0.62f;
+                    smoothness = 0.82f;
+                    metallic = 0.05f;
+                    break;
+                case DeskTeacupStyle.MidnightGold:
+                    baseTint = new Color(0.15f, 0.21f, 0.36f, 1f);
+                    shadeTint = new Color(0.07f, 0.10f, 0.20f, 1f);
+                    rimCol = new Color(0.98f, 0.82f, 0.36f, 1f);
+                    specInt = 0.88f;
+                    smoothness = 0.90f;
+                    metallic = 0.35f;
+                    break;
+                case DeskTeacupStyle.MatchaCeramic:
+                    baseTint = new Color(0.60f, 0.80f, 0.63f, 1f);
+                    shadeTint = new Color(0.34f, 0.52f, 0.38f, 1f);
+                    rimCol = new Color(0.84f, 0.95f, 0.80f, 1f);
+                    specInt = 0.42f;
+                    smoothness = 0.68f;
+                    metallic = 0.0f;
+                    break;
+                default:
+                    baseTint = new Color(0.96f, 0.98f, 1.00f, 1f);
+                    shadeTint = new Color(0.76f, 0.82f, 0.92f, 1f);
+                    rimCol = new Color(0.55f, 0.88f, 0.98f, 1f);
+                    specInt = 0.54f;
+                    smoothness = 0.78f;
+                    metallic = 0.0f;
+                    break;
+            }
+
+            MeshRenderer[] renderers = rootTf.GetComponentsInChildren<MeshRenderer>(true);
+            for (int r = 0; r < renderers.Length; r++)
+            {
+                MeshRenderer mr = renderers[r];
+                if (mr == null) continue;
+
+                if (!_originalTeacupMats.TryGetValue(mr, out Material[] origMats))
+                {
+                    origMats = mr.sharedMaterials;
+                    _originalTeacupMats[mr] = origMats;
+                }
+                if (origMats == null || origMats.Length == 0) continue;
+
+                if (!_runtimeTeacupMats.TryGetValue(mr, out Material[] rtMats) || rtMats == null || rtMats.Length != origMats.Length)
+                {
+                    rtMats = new Material[origMats.Length];
+                    for (int i = 0; i < origMats.Length; i++)
+                    {
+                        if (origMats[i] == null) continue;
+                        var clone = new Material(origMats[i])
+                        {
+                            name = $"{origMats[i].name}_TeacupRuntime",
+                            hideFlags = HideFlags.HideAndDontSave
+                        };
+                        RegisterOwnedAsset(clone);
+                        rtMats[i] = clone;
+                    }
+                    _runtimeTeacupMats[mr] = rtMats;
+                }
+
+                for (int i = 0; i < rtMats.Length; i++)
+                {
+                    Material mat = rtMats[i];
+                    if (mat == null) continue;
+                    string matLower = (origMats[i] != null ? origMats[i].name : mat.name).ToLowerInvariant();
+                    if (matLower.Contains("tea_amber") || matLower.Contains("steam")) continue;
+
+                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseTint);
+                    if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseTint);
+                    if (mat.HasProperty("_ShadeColor")) mat.SetColor("_ShadeColor", shadeTint);
+                    if (mat.HasProperty("_RimColor")) mat.SetColor("_RimColor", rimCol);
+                    if (mat.HasProperty("_SpecIntensity")) mat.SetFloat("_SpecIntensity", specInt);
+                    if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
+                    if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+                }
+
+                mr.sharedMaterials = rtMats;
+            }
+        }
+
+        private void EnsureWallArtBuilt()
+        {
+            if (_wallArtRoot != null || cozyStudyDeskRoot == null) return;
+            Transform existing = cozyStudyDeskRoot.transform.Find("Prop_FramedWallArt");
+            if (existing != null)
+            {
+                _wallArtRoot = existing.gameObject;
+                Transform existingCanvas = existing.Find("WallArtCanvas");
+                if (existingCanvas != null)
+                {
+                    var mr = existingCanvas.GetComponent<MeshRenderer>();
+                    if (mr != null) _wallArtCanvasMat = mr.sharedMaterial;
+                }
+                return;
+            }
+
+            // Place cleanly on study wall to the right of the window (outside [-1.16, 1.16] window bounds, clear of clock pill & shelf occlusion)
+            var root = new GameObject("Prop_FramedWallArt");
+            root.transform.SetParent(cozyStudyDeskRoot.transform, false);
+            root.transform.localPosition = new Vector3(-1.28f, 1.16f, -1.84f);
+            root.transform.localRotation = Quaternion.Euler(0f, 194f, 0f);
+
+            Shader celShader = Shader.Find("JoyfulPascal/AnimeCelToon") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Material frameMat = CreateKeepsakeMaterial(celShader, new Color(0.42f, 0.26f, 0.15f, 1f), new Color(0.24f, 0.14f, 0.08f, 1f), new Color(0.10f, 0.06f, 0.03f, 1f), 0.30f);
+            Material matBoardMat = CreateKeepsakeMaterial(celShader, new Color(0.95f, 0.93f, 0.89f, 1f), new Color(0.80f, 0.78f, 0.74f, 1f), new Color(0.18f, 0.17f, 0.16f, 1f), 0.05f);
+
+            CreateKeepsakePrimitive(PrimitiveType.Cube, "WallArtFrame", root.transform, new Vector3(0f, 0f, 0.014f), Quaternion.identity, new Vector3(0.36f, 0.44f, 0.022f), frameMat);
+            CreateKeepsakePrimitive(PrimitiveType.Cube, "WallArtMatte", root.transform, new Vector3(0f, 0f, 0.002f), Quaternion.identity, new Vector3(0.31f, 0.39f, 0.008f), matBoardMat);
+
+            Shader artShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture") ?? celShader;
+            if (artShader != null)
+            {
+                _wallArtCanvasMat = new Material(artShader) { name = "WallArtCanvasMat", hideFlags = HideFlags.HideAndDontSave };
+                if (_wallArtCanvasMat.HasProperty("_BaseColor")) _wallArtCanvasMat.SetColor("_BaseColor", Color.white);
+                if (_wallArtCanvasMat.HasProperty("_Color")) _wallArtCanvasMat.SetColor("_Color", Color.white);
+                RegisterOwnedAsset(_wallArtCanvasMat);
+            }
+
+            CreateKeepsakePrimitive(PrimitiveType.Quad, "WallArtCanvas", root.transform, new Vector3(0f, 0f, -0.004f), Quaternion.identity, new Vector3(0.27f, 0.35f, 1f), _wallArtCanvasMat);
+            _wallArtRoot = root;
+        }
+
+        private static bool TryLoadValidatedWallArtTexture(string rawPath, out Texture2D tex, out string canonicalPath)
+        {
+            tex = null;
+            canonicalPath = string.Empty;
+            if (!DeskSlotHelper.IsSafeWallArtPath(rawPath, out canonicalPath, out _))
+            {
+                return false;
+            }
+
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(canonicalPath);
+                if (bytes == null || bytes.Length == 0 || bytes.Length > DeskSlotHelper.MaxCustomWallArtBytes)
+                {
+                    return false;
+                }
+
+                var candidate = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (!ImageConversion.LoadImage(candidate, bytes) || candidate.width < 8 || candidate.height < 8)
+                {
+                    if (Application.isPlaying) Destroy(candidate);
+                    else DestroyImmediate(candidate);
+                    return false;
+                }
+
+                tex = candidate;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static Texture2D GenerateProceduralWallArtTexture(DeskWallArtPreset preset)
+        {
+            const int w = 128;
+            const int h = 160;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, mipChain: false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float ny = y / (float)(h - 1);
+                for (int x = 0; x < w; x++)
+                {
+                    float nx = x / (float)(w - 1);
+                    float dx = (nx - 0.5f) * 2f;
+                    float dy = (ny - 0.5f) * 2f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    Color c;
+
+                    if (preset == DeskWallArtPreset.WinterGardenArt)
+                    {
+                        c = Color.Lerp(new Color(0.10f, 0.24f, 0.34f), new Color(0.76f, 0.90f, 0.98f), ny * 0.85f);
+                        float petal = Mathf.Sin(nx * 14f) * Mathf.Cos(ny * 12f);
+                        if (r < 0.55f && petal > 0.35f)
+                        {
+                            c = Color.Lerp(c, new Color(0.98f, 0.76f, 0.86f), 0.85f);
+                        }
+                        if (ny < 0.26f)
+                        {
+                            c = Color.Lerp(c, new Color(0.92f, 0.97f, 1.0f), 0.7f);
+                        }
+                    }
+                    else if (preset == DeskWallArtPreset.StarlightChartArt)
+                    {
+                        c = Color.Lerp(new Color(0.04f, 0.06f, 0.18f), new Color(0.14f, 0.20f, 0.44f), ny);
+                        float ring = Mathf.Abs(r - 0.58f);
+                        float innerRing = Mathf.Abs(r - 0.32f);
+                        if (ring < 0.03f || innerRing < 0.025f)
+                        {
+                            c = new Color(0.45f, 0.90f, 1.0f);
+                        }
+                        else if (Mathf.Abs(dx) < 0.025f || Mathf.Abs(dy) < 0.025f)
+                        {
+                            c = Color.Lerp(c, new Color(0.95f, 0.82f, 0.48f), 0.65f);
+                        }
+                    }
+                    else
+                    {
+                        // AcademyCrestArt
+                        c = Color.Lerp(new Color(0.07f, 0.16f, 0.28f), new Color(0.14f, 0.38f, 0.52f), ny);
+                        float diamond = Mathf.Abs(dx) + Mathf.Abs(dy);
+                        if (diamond < 0.62f && diamond > 0.52f)
+                        {
+                            c = new Color(0.94f, 0.78f, 0.38f);
+                        }
+                        else if (diamond <= 0.52f)
+                        {
+                            c = Color.Lerp(new Color(0.16f, 0.54f, 0.72f), new Color(0.38f, 0.88f, 0.96f), 1f - diamond);
+                            if (Mathf.Abs(dx) < 0.04f || Mathf.Abs(dy) < 0.04f)
+                            {
+                                c = new Color(0.95f, 0.98f, 1.0f);
+                            }
+                        }
+                    }
+
+                    pixels[y * w + x] = (Color32)c;
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            return tex;
         }
 
         private static void CreateKeepsakePrimitive(PrimitiveType type, string name, Transform parent, Vector3 localPos, Quaternion localRot, Vector3 localScale, Material mat)
@@ -407,6 +1170,72 @@ namespace JoyfulPascal.Miyuki.Core
                 mr.sharedMaterial = mat;
                 mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
+        }
+
+        private void CreateOrbitTorus(string name, Transform parent, Vector3 localPos, Quaternion localRot, float majorRadius, float minorRadius, Material mat)
+        {
+            const int majorSegs = 28;
+            const int minorSegs = 10;
+            var vertices = new Vector3[(majorSegs + 1) * (minorSegs + 1)];
+            var normals = new Vector3[vertices.Length];
+            var triangles = new int[majorSegs * minorSegs * 6];
+
+            for (int i = 0; i <= majorSegs; i++)
+            {
+                float u = (i / (float)majorSegs) * Mathf.PI * 2f;
+                float cu = Mathf.Cos(u);
+                float su = Mathf.Sin(u);
+                var ringCenter = new Vector3(cu * majorRadius, 0f, su * majorRadius);
+
+                for (int j = 0; j <= minorSegs; j++)
+                {
+                    float v = (j / (float)minorSegs) * Mathf.PI * 2f;
+                    float cv = Mathf.Cos(v);
+                    float sv = Mathf.Sin(v);
+                    int idx = i * (minorSegs + 1) + j;
+                    var normal = new Vector3(cu * cv, sv, su * cv).normalized;
+                    normals[idx] = normal;
+                    vertices[idx] = ringCenter + normal * minorRadius;
+                }
+            }
+
+            int t = 0;
+            for (int i = 0; i < majorSegs; i++)
+            {
+                for (int j = 0; j < minorSegs; j++)
+                {
+                    int a = i * (minorSegs + 1) + j;
+                    int b = (i + 1) * (minorSegs + 1) + j;
+                    int c = (i + 1) * (minorSegs + 1) + (j + 1);
+                    int d = i * (minorSegs + 1) + (j + 1);
+                    triangles[t++] = a;
+                    triangles[t++] = b;
+                    triangles[t++] = d;
+                    triangles[t++] = b;
+                    triangles[t++] = c;
+                    triangles[t++] = d;
+                }
+            }
+
+            var mesh = new Mesh
+            {
+                name = $"{name}_Mesh",
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            mesh.vertices = vertices;
+            mesh.normals = normals;
+            mesh.triangles = triangles;
+            mesh.RecalculateBounds();
+            RegisterOwnedAsset(mesh);
+
+            var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = localRot;
+            go.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mat != null) mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         public static StudioBackdropPreset ParsePreset(string raw)

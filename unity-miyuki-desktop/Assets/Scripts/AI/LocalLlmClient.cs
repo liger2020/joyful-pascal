@@ -710,6 +710,7 @@ namespace JoyfulPascal.Desktop.AI
             string systemContent = ComposeSystemPrompt(
                 request.SystemPrompt,
                 request.PinnedMemories,
+                request.MemoryBlocks,
                 request.PreferBilingualJapanese);
             var messages = new List<object>
             {
@@ -935,17 +936,27 @@ namespace JoyfulPascal.Desktop.AI
             IReadOnlyList<string> pinnedMemories,
             bool preferBilingualJapanese = false)
         {
+            return ComposeSystemPrompt(systemPrompt, pinnedMemories, null, preferBilingualJapanese);
+        }
+
+        private static string ComposeSystemPrompt(
+            string systemPrompt,
+            IReadOnlyList<string> pinnedMemories,
+            IReadOnlyList<MemoryBlockDto> memoryBlocks,
+            bool preferBilingualJapanese = false)
+        {
             string basePrompt = string.IsNullOrWhiteSpace(systemPrompt)
                 ? CompanionSettingsDto.DefaultSystemPrompt
                 : systemPrompt.Trim();
 
-            bool hasMemories = pinnedMemories != null && pinnedMemories.Count > 0;
-            if (!hasMemories && !preferBilingualJapanese)
+            bool hasPinned = pinnedMemories != null && pinnedMemories.Count > 0;
+            bool hasBlocks = memoryBlocks != null && memoryBlocks.Count > 0;
+            if (!hasPinned && !hasBlocks && !preferBilingualJapanese)
             {
                 return basePrompt;
             }
 
-            var sb = new StringBuilder(basePrompt.Length + 320);
+            var sb = new StringBuilder(basePrompt.Length + 360);
             sb.Append(basePrompt);
 
             if (preferBilingualJapanese)
@@ -953,13 +964,16 @@ namespace JoyfulPascal.Desktop.AI
                 sb.Append("\n\nBilingual Voice Mode: Include a natural, polite Japanese spoken version in [jp:...] right after the emotion and gesture tags, followed by the concise English subtitle, e.g. [emotion:happy][gesture:Wave][jp:おはようございます。] Good morning!");
             }
 
-            if (hasMemories)
+            var seenContent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (hasPinned)
             {
                 bool wroteHeader = false;
                 for (int i = 0; i < pinnedMemories.Count && i < 50; i++)
                 {
                     string mem = pinnedMemories[i];
                     if (string.IsNullOrWhiteSpace(mem)) continue;
+                    string clean = mem.Trim();
+                    seenContent.Add(clean);
 
                     if (!wroteHeader)
                     {
@@ -967,7 +981,43 @@ namespace JoyfulPascal.Desktop.AI
                         wroteHeader = true;
                     }
 
-                    sb.Append("\n- ").Append(mem.Trim());
+                    sb.Append("\n- ").Append(clean);
+                }
+            }
+
+            if (hasBlocks)
+            {
+                var prioritized = new List<MemoryBlockDto>(memoryBlocks.Count);
+                for (int i = 0; i < memoryBlocks.Count; i++)
+                {
+                    MemoryBlockDto b = memoryBlocks[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.content)) continue;
+                    if (!seenContent.Contains(b.content.Trim()))
+                    {
+                        prioritized.Add(b);
+                    }
+                }
+
+                prioritized.Sort((a, b) =>
+                {
+                    int pinCmp = b.isPinned.CompareTo(a.isPinned);
+                    if (pinCmp != 0) return pinCmp;
+                    int confCmp = b.confidence.CompareTo(a.confidence);
+                    if (confCmp != 0) return confCmp;
+                    return b.updatedAtMs.CompareTo(a.updatedAtMs);
+                });
+
+                bool wroteBlockHeader = false;
+                for (int i = 0; i < prioritized.Count && i < 16; i++)
+                {
+                    MemoryBlockDto b = prioritized[i];
+                    string cat = MemoryCategoryHelper.Normalize(b.category);
+                    if (!wroteBlockHeader)
+                    {
+                        sb.Append("\n\nMemory Mind Map:");
+                        wroteBlockHeader = true;
+                    }
+                    sb.Append("\n- [").Append(cat).Append("] ").Append(b.content.Trim());
                 }
             }
 

@@ -193,6 +193,22 @@ namespace JoyfulPascal.Desktop.Storage
         public bool pushToTalkEnabled = false;
         public bool quietCompanionReactionsEnabled = false;
 
+        // Round 2.4-A Agentic Memory, Local MCP Bridge, Daily Briefings, Modular Desk Slots & Weekly Focus Heatmap
+        public bool memoryDistillationEnabled = true;
+        public string mcpCalendarIcsPath = string.Empty;
+        public string mcpGitRepoPath = string.Empty;
+        public string mcpStudyNotesDir = string.Empty;
+        public bool dailyBriefingEnabled = false;
+        public int dailyBriefingMorningHour = 8;
+        public int dailyBriefingEveningHour = 20;
+        public string lastMorningBriefingDateIso = string.Empty;
+        public string lastEveningBriefingDateIso = string.Empty;
+        public string deskKeepsakeSlot = "CrystalSnowflake";
+        public string deskTeacupStyle = "PorcelainSnowflake";
+        public string deskWallArtPreset = "AcademyCrestArt";
+        public string deskWallArtCustomPath = string.Empty;
+        public List<DailyFocusBucketDto> dailyFocusHistory = new List<DailyFocusBucketDto>();
+
         public LlmBackendKind ResolveLlmBackendKind()
         {
             return LlmBackendHelper.ParseBackendKind(llmBackend);
@@ -285,8 +301,33 @@ namespace JoyfulPascal.Desktop.Storage
                 deepStudyModel = deepStudyModel,
                 whisperUrl = whisperUrl,
                 pushToTalkEnabled = pushToTalkEnabled,
-                quietCompanionReactionsEnabled = quietCompanionReactionsEnabled
+                quietCompanionReactionsEnabled = quietCompanionReactionsEnabled,
+                memoryDistillationEnabled = memoryDistillationEnabled,
+                mcpCalendarIcsPath = mcpCalendarIcsPath,
+                mcpGitRepoPath = mcpGitRepoPath,
+                mcpStudyNotesDir = mcpStudyNotesDir,
+                dailyBriefingEnabled = dailyBriefingEnabled,
+                dailyBriefingMorningHour = dailyBriefingMorningHour,
+                dailyBriefingEveningHour = dailyBriefingEveningHour,
+                lastMorningBriefingDateIso = lastMorningBriefingDateIso,
+                lastEveningBriefingDateIso = lastEveningBriefingDateIso,
+                deskKeepsakeSlot = deskKeepsakeSlot,
+                deskTeacupStyle = deskTeacupStyle,
+                deskWallArtPreset = deskWallArtPreset,
+                deskWallArtCustomPath = deskWallArtCustomPath,
+                dailyFocusHistory = CloneFocusHistory(dailyFocusHistory)
             };
+        }
+
+        private static List<DailyFocusBucketDto> CloneFocusHistory(List<DailyFocusBucketDto> source)
+        {
+            var copy = new List<DailyFocusBucketDto>(source != null ? source.Count : 0);
+            if (source == null) return copy;
+            for (int i = 0; i < source.Count; i++)
+            {
+                if (source[i] != null) copy.Add(source[i].Clone());
+            }
+            return copy;
         }
     }
 
@@ -370,19 +411,237 @@ namespace JoyfulPascal.Desktop.Storage
         }
     }
 
+    public enum MemoryCategory
+    {
+        Identity = 0,
+        Preferences = 1,
+        Projects = 2,
+        Milestones = 3
+    }
+
+    public static class MemoryCategoryHelper
+    {
+        public static MemoryCategory Parse(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return MemoryCategory.Preferences;
+            switch (raw.Trim().ToLowerInvariant())
+            {
+                case "identity": return MemoryCategory.Identity;
+                case "projects":
+                case "project": return MemoryCategory.Projects;
+                case "milestones":
+                case "milestone": return MemoryCategory.Milestones;
+                default: return MemoryCategory.Preferences;
+            }
+        }
+
+        public static string Normalize(string raw)
+        {
+            return ToDisplayString(Parse(raw));
+        }
+
+        public static string ToDisplayString(MemoryCategory category)
+        {
+            return category switch
+            {
+                MemoryCategory.Identity => "Identity",
+                MemoryCategory.Projects => "Projects",
+                MemoryCategory.Milestones => "Milestones",
+                _ => "Preferences"
+            };
+        }
+
+        public static MemoryCategory InferCategoryFromText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return MemoryCategory.Preferences;
+            string lower = text.Trim().ToLowerInvariant();
+            if (lower.Contains("my name") || lower.Contains("call me") || lower.Contains("i am a ") ||
+                lower.Contains("i'm a ") || lower.Contains("live in") || lower.Contains("timezone") ||
+                lower.Contains("major in") || lower.Contains("role is"))
+            {
+                return MemoryCategory.Identity;
+            }
+            if (lower.Contains("finished") || lower.Contains("shipped") || lower.Contains("completed") ||
+                lower.Contains("graduated") || lower.Contains("milestone") || lower.Contains("achieved") ||
+                lower.Contains("unlocked"))
+            {
+                return MemoryCategory.Milestones;
+            }
+            if (lower.Contains("working on") || lower.Contains("project") || lower.Contains("building") ||
+                lower.Contains("repo") || lower.Contains("studying") || lower.Contains("developing") ||
+                lower.Contains("research"))
+            {
+                return MemoryCategory.Projects;
+            }
+            return MemoryCategory.Preferences;
+        }
+    }
+
+    [Serializable]
+    public sealed class MemoryBlockDto
+    {
+        public string id = string.Empty;
+        public string category = "Preferences";
+        public string content = string.Empty;
+        public float confidence = 0.85f;
+        public long createdAtMs;
+        public long updatedAtMs;
+        public string sourceSessionId = string.Empty;
+        public bool isPinned;
+
+        public MemoryBlockDto Clone()
+        {
+            return new MemoryBlockDto
+            {
+                id = id,
+                category = category,
+                content = content,
+                confidence = confidence,
+                createdAtMs = createdAtMs,
+                updatedAtMs = updatedAtMs,
+                sourceSessionId = sourceSessionId,
+                isPinned = isPinned
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class MemoryMindMapStoreDto
+    {
+        public bool hasSeeded;
+        public List<MemoryBlockDto> blocks = new List<MemoryBlockDto>();
+        public long lastDistilledAtMs;
+    }
+
+    [Serializable]
+    public sealed class DailyFocusBucketDto
+    {
+        public string dateIso = string.Empty;
+        public int focusMinutes;
+        public int sessions;
+
+        public DailyFocusBucketDto Clone()
+        {
+            return new DailyFocusBucketDto
+            {
+                dateIso = dateIso,
+                focusMinutes = focusMinutes,
+                sessions = sessions
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class StoryArcProgressDto
+    {
+        public string arcId = string.Empty;
+        public int currentChapterIndex;
+        public List<string> completedChapterIds = new List<string>();
+        public string lastChapterDateIso = string.Empty;
+        public List<string> unlockedFlags = new List<string>();
+
+        public StoryArcProgressDto Clone()
+        {
+            return new StoryArcProgressDto
+            {
+                arcId = arcId,
+                currentChapterIndex = currentChapterIndex,
+                completedChapterIds = completedChapterIds != null ? new List<string>(completedChapterIds) : new List<string>(),
+                lastChapterDateIso = lastChapterDateIso,
+                unlockedFlags = unlockedFlags != null ? new List<string>(unlockedFlags) : new List<string>()
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class StoryArcStoreDto
+    {
+        public List<StoryArcProgressDto> arcs = new List<StoryArcProgressDto>();
+    }
+
+    [Serializable]
+    public sealed class McpToolPermissionDto
+    {
+        public string toolName = string.Empty;
+        public string decision = "AskBeforeRun";
+        public string allowedScope = "ReadOnly";
+        public long updatedAtMs;
+
+        public McpToolPermissionDto Clone()
+        {
+            return new McpToolPermissionDto
+            {
+                toolName = toolName,
+                decision = decision,
+                allowedScope = allowedScope,
+                updatedAtMs = updatedAtMs
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class McpAuditEntryDto
+    {
+        public long timestampMs;
+        public string toolName = string.Empty;
+        public string scope = "ReadOnly";
+        public string decision = "AskBeforeRun";
+        public string summary = string.Empty;
+
+        public McpAuditEntryDto Clone()
+        {
+            return new McpAuditEntryDto
+            {
+                timestampMs = timestampMs,
+                toolName = toolName,
+                scope = scope,
+                decision = decision,
+                summary = summary
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class McpBridgeStoreDto
+    {
+        public List<McpToolPermissionDto> permissions = new List<McpToolPermissionDto>();
+        public List<McpAuditEntryDto> auditLog = new List<McpAuditEntryDto>();
+
+        public McpBridgeStoreDto Clone()
+        {
+            var copy = new McpBridgeStoreDto();
+            if (permissions != null)
+            {
+                for (int i = 0; i < permissions.Count; i++)
+                {
+                    if (permissions[i] != null) copy.permissions.Add(permissions[i].Clone());
+                }
+            }
+            if (auditLog != null)
+            {
+                for (int i = 0; i < auditLog.Count; i++)
+                {
+                    if (auditLog[i] != null) copy.auditLog.Add(auditLog[i].Clone());
+                }
+            }
+            return copy;
+        }
+    }
+
     /// <summary>
     /// Portable JSON backup bundle compatible with Android CompanionModels exports.
     /// </summary>
     [Serializable]
     public sealed class CompanionBackupBundleDto
     {
-        public const int CurrentSchemaVersion = 1;
+        public const int CurrentSchemaVersion = 2;
 
         public int schemaVersion = CurrentSchemaVersion;
         public long exportedAtMs;
         public CompanionSettingsDto settings = new CompanionSettingsDto();
         public DesktopSettingsDto desktopSettings = new DesktopSettingsDto();
         public List<string> pinnedMemories = new List<string>();
+        public List<MemoryBlockDto> memoryBlocks = new List<MemoryBlockDto>();
         public List<ChatMessageDto> chatHistory = new List<ChatMessageDto>();
         public List<TodoItemDto> todos = new List<TodoItemDto>();
         public List<CompanionReminderDto> reminders = new List<CompanionReminderDto>();
@@ -463,6 +722,19 @@ namespace JoyfulPascal.Desktop.Storage
         public TasksAndRemindersUpdatedEvent(TasksAndRemindersStateDto state)
         {
             State = state;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when the categorized Memory Mind Map is updated.
+    /// </summary>
+    public readonly struct MemoryMindMapUpdatedEvent
+    {
+        public readonly IReadOnlyList<MemoryBlockDto> Blocks;
+
+        public MemoryMindMapUpdatedEvent(IReadOnlyList<MemoryBlockDto> blocks)
+        {
+            Blocks = blocks;
         }
     }
 }

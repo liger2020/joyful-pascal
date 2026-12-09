@@ -173,7 +173,7 @@ namespace JoyfulPascal.Desktop.UI
                 _desktopSettings.keepsakeSnowflakeUnlocked = true;
                 SaveDesktopSettings();
             }
-            SyncKeepsakeToBackdrop();
+            SyncBackdropCustomizations();
 
             SetZenMode(_desktopSettings != null && _desktopSettings.hudZenMode);
             UpdateStudioClock(force: true);
@@ -181,6 +181,7 @@ namespace JoyfulPascal.Desktop.UI
             UpdateStudioEnvButtons();
             UpdateStudioPillDockHighlights();
             UpdateScheduleStatsText();
+            RebuildWeeklyHeatmap();
             RebuildCalendarGrid();
             RebuildPlaylistTracks();
             UpdateStoryUi();
@@ -234,6 +235,7 @@ namespace JoyfulPascal.Desktop.UI
 
             // Schedule & To-Do Modal
             _view.ScheduleCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            _view.ScheduleMcpButton?.onClick.AddListener(() => ToggleDrawer(ActiveDrawer.McpBridge));
             _view.SchedulePrevMonthButton?.onClick.AddListener(() => ShiftCalendarMonth(-1));
             _view.ScheduleNextMonthButton?.onClick.AddListener(() => ShiftCalendarMonth(1));
             _view.ScheduleTodoAddButton?.onClick.AddListener(OnScheduleAddTodoClicked);
@@ -274,6 +276,17 @@ namespace JoyfulPascal.Desktop.UI
             _view.EnvSnowSlider?.onValueChanged.AddListener(v => OnAmbientSliderChanged(AmbientLayerKind.SnowWind, v, _view.EnvSnowValueText));
             _view.EnvChimesSlider?.onValueChanged.AddListener(v => OnAmbientSliderChanged(AmbientLayerKind.WindChimes, v, _view.EnvChimesValueText));
             _view.EnvNightSlider?.onValueChanged.AddListener(v => OnAmbientSliderChanged(AmbientLayerKind.NightAmbience, v, _view.EnvNightValueText));
+
+            // Round 2.4-A Modular Study Desk Personalization Controls
+            _view.EnvKeepsakeButton?.onClick.AddListener(OnCycleDeskKeepsakeClicked);
+            _view.EnvTeacupButton?.onClick.AddListener(OnCycleDeskTeacupClicked);
+            _view.EnvWallArtButton?.onClick.AddListener(OnCycleDeskWallArtClicked);
+            _view.EnvWallArtApplyButton?.onClick.AddListener(OnApplyCustomWallArtClicked);
+            _view.EnvWallArtCustomInput?.onSubmit.AddListener(_ => OnApplyCustomWallArtClicked());
+
+            // Round 2.4-A Memory Mind Map & Local MCP Bridge Modals
+            BindMemoryMindMapCallbacks();
+            BindMcpBridgeCallbacks();
 
             // Playlist Modal
             _view.PlaylistCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
@@ -375,6 +388,9 @@ namespace JoyfulPascal.Desktop.UI
             _eventBus.Subscribe<PomodoroSettingsUpdatedEvent>(HandlePomodoroSettingsUpdated);
             _eventBus.Subscribe<WardrobeChangedEvent>(HandleWardrobeChanged);
             _eventBus.Subscribe<AvatarChangedEvent>(HandleStudioAvatarChanged);
+            _eventBus.Subscribe<MemoryMindMapUpdatedEvent>(HandleMemoryMindMapUpdated);
+            _eventBus.Subscribe<McpConsentRequestedEvent>(HandleMcpConsentRequested);
+            _eventBus.Subscribe<McpBridgeStateChangedEvent>(HandleMcpBridgeStateChanged);
         }
 
         private void UnsubscribeStudioBusEvents()
@@ -393,6 +409,9 @@ namespace JoyfulPascal.Desktop.UI
             _eventBus.Unsubscribe<PomodoroSettingsUpdatedEvent>(HandlePomodoroSettingsUpdated);
             _eventBus.Unsubscribe<WardrobeChangedEvent>(HandleWardrobeChanged);
             _eventBus.Unsubscribe<AvatarChangedEvent>(HandleStudioAvatarChanged);
+            _eventBus.Unsubscribe<MemoryMindMapUpdatedEvent>(HandleMemoryMindMapUpdated);
+            _eventBus.Unsubscribe<McpConsentRequestedEvent>(HandleMcpConsentRequested);
+            _eventBus.Unsubscribe<McpBridgeStateChangedEvent>(HandleMcpBridgeStateChanged);
         }
 
         private float _lastUiHoverTickRealtime = -10f;
@@ -429,7 +448,9 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.Settings ||
                 drawer == ActiveDrawer.Chat ||
                 drawer == ActiveDrawer.Tasks ||
-                drawer == ActiveDrawer.SetupWizard);
+                drawer == ActiveDrawer.SetupWizard ||
+                drawer == ActiveDrawer.MemoryMindMap ||
+                drawer == ActiveDrawer.McpBridge);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _bridge.CameraDirector.SetScreenHorizontalOffset(offset);
@@ -611,9 +632,25 @@ namespace JoyfulPascal.Desktop.UI
 
         private void SyncKeepsakeToBackdrop()
         {
+            SyncBackdropCustomizations();
+        }
+
+        public void SyncBackdropCustomizations()
+        {
+            if (_bridge?.BackdropController == null) return;
+
             bool unlocked = _desktopSettings != null &&
                             (_desktopSettings.keepsakeSnowflakeUnlocked || _desktopSettings.totalFocusSessions >= 1);
-            _bridge?.BackdropController?.SetSnowflakeKeepsakeUnlocked(unlocked);
+            string keepsakeSlot = _desktopSettings != null ? _desktopSettings.deskKeepsakeSlot : "CrystalSnowflake";
+            int sessions = _desktopSettings != null ? _desktopSettings.totalFocusSessions : 0;
+            if (unlocked && sessions < 1) sessions = 1;
+
+            _bridge.BackdropController.SetSnowflakeKeepsakeUnlocked(unlocked);
+            _bridge.BackdropController.SetDeskKeepsake(keepsakeSlot, sessions);
+            _bridge.BackdropController.SetDeskTeacupStyle(_desktopSettings != null ? _desktopSettings.deskTeacupStyle : "PorcelainSnowflake");
+            _bridge.BackdropController.SetDeskWallArt(
+                _desktopSettings != null ? _desktopSettings.deskWallArtPreset : "AcademyCrestArt",
+                _desktopSettings?.deskWallArtCustomPath);
         }
 
         private void ApplyStudioSettingsToServices()
@@ -622,7 +659,7 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _soundscapeMixer.ApplySettings(_desktopSettings);
             }
-            SyncKeepsakeToBackdrop();
+            SyncBackdropCustomizations();
         }
 
         private void SyncStudioControlsFromDto()
@@ -650,10 +687,12 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.PlaylistVolumeValueText != null) _view.PlaylistVolumeValueText.text = _desktopSettings.musicVolume.ToString("0.00");
 
             UpdateStudioEnvButtons();
+            UpdateDeskSlotControls();
             UpdateMusicControls();
             UpdateScheduleStatsText();
+            RebuildWeeklyHeatmap();
             UpdateWardrobeControls();
-            SyncKeepsakeToBackdrop();
+            SyncBackdropCustomizations();
         }
 
         private void OnStudioDrawerActivated(ActiveDrawer drawer)
@@ -661,6 +700,7 @@ namespace JoyfulPascal.Desktop.UI
             if (drawer == ActiveDrawer.Schedule)
             {
                 UpdateScheduleStatsText();
+                RebuildWeeklyHeatmap();
                 RebuildCalendarGrid();
                 RebuildScheduleTodoList();
                 _view.ScheduleModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
@@ -668,6 +708,7 @@ namespace JoyfulPascal.Desktop.UI
             else if (drawer == ActiveDrawer.Environment)
             {
                 UpdateStudioEnvButtons();
+                UpdateDeskSlotControls();
                 SyncStudioControlsFromDto();
                 _view.EnvironmentModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
             }
@@ -682,6 +723,16 @@ namespace JoyfulPascal.Desktop.UI
                 UpdateWardrobeControls();
                 RebuildWardrobeSlotsList();
                 _view.WardrobeModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+            }
+            else if (drawer == ActiveDrawer.MemoryMindMap)
+            {
+                RebuildMemoryMindMapList();
+                _view.MemoryMindMapModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+            }
+            else if (drawer == ActiveDrawer.McpBridge)
+            {
+                SyncMcpBridgeControls();
+                _view.McpBridgeModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
             }
         }
 
@@ -904,8 +955,8 @@ namespace JoyfulPascal.Desktop.UI
             SetDockActive(_view.PillDockEnvButton, _activeDrawer == ActiveDrawer.Environment);
             SetDockActive(_view.PillDockWardrobeButton, _activeDrawer == ActiveDrawer.Wardrobe);
             SetDockActive(_view.PillDockDanceButton, danceActive);
-            SetDockActive(_view.PillDockStoryChatButton, storyActive || _activeDrawer == ActiveDrawer.Chat);
-            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard);
+            SetDockActive(_view.PillDockStoryChatButton, storyActive || _activeDrawer == ActiveDrawer.Chat || _activeDrawer == ActiveDrawer.MemoryMindMap);
+            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard || _activeDrawer == ActiveDrawer.McpBridge);
         }
 
         private void UpdateStudioEnvButtons()
@@ -1202,7 +1253,7 @@ namespace JoyfulPascal.Desktop.UI
             }
             if (_view.StoryEnglishText != null)
             {
-                _view.StoryEnglishText.text = beat.EnglishLine;
+                _view.StoryEnglishText.text = _storyController.GetDisplayEnglishLine(beat);
             }
             if (_view.StoryJapaneseText != null)
             {
@@ -1301,9 +1352,481 @@ namespace JoyfulPascal.Desktop.UI
                 _desktopSettings.totalFocusMinutes += addMinutes;
                 _desktopSettings.totalFocusSessions++;
                 _desktopSettings.keepsakeSnowflakeUnlocked = true;
+                _desktopSettings.dailyFocusHistory ??= new List<DailyFocusBucketDto>();
+                FocusAnalyticsUtility.RecordFocusSession(_desktopSettings.dailyFocusHistory, todayIso, addMinutes, 1);
                 SaveDesktopSettings();
                 UpdateScheduleStatsText();
-                SyncKeepsakeToBackdrop();
+                RebuildWeeklyHeatmap();
+                SyncBackdropCustomizations();
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Round 2.4-A Weekly Focus Heatmap, Desk Slots, Memory Mind Map & MCP UI
+        // ---------------------------------------------------------------------
+
+        private MemoryCategory? _memoryMapFilter;
+        private MemoryCategory _memoryMapAddCategory = MemoryCategory.Preferences;
+        private string _activePendingConsentId = string.Empty;
+
+        public void RebuildWeeklyHeatmap()
+        {
+            if (_view == null || _desktopSettings == null) return;
+            DateTime today = _context?.Clock != null ? _context.Clock.LocalNow : DateTime.Now;
+            WeeklyFocusHeatmapSummary summary = FocusAnalyticsUtility.BuildWeeklyHeatmap(_desktopSettings.dailyFocusHistory, today);
+
+            if (_view.ScheduleHeatmapStatsText != null)
+            {
+                _view.ScheduleHeatmapStatsText.text =
+                    $"7-Day Focus: {summary.WeeklyTotalMinutes}m ({summary.WeeklyTotalSessions} sessions)  •  Streak: {summary.CurrentStreakDays}d";
+            }
+
+            if (_view.ScheduleHeatmapDayBgs != null && _view.ScheduleHeatmapDayLabels != null)
+            {
+                int count = Math.Min(summary.Days.Count, Math.Min(_view.ScheduleHeatmapDayBgs.Count, _view.ScheduleHeatmapDayLabels.Count));
+                for (int i = 0; i < count; i++)
+                {
+                    WeeklyFocusDaySummary day = summary.Days[i];
+                    Image bg = _view.ScheduleHeatmapDayBgs[i];
+                    TextMeshProUGUI lbl = _view.ScheduleHeatmapDayLabels[i];
+                    if (bg != null) bg.color = ResolveHeatmapTierColor(day.IntensityTier);
+                    if (lbl != null)
+                    {
+                        lbl.text = day.FocusMinutes > 0 ? $"{day.ShortDayLabel}\n{day.FocusMinutes}m" : day.ShortDayLabel;
+                        lbl.color = day.IntensityTier >= 2 ? DesktopUiTheme.TextPrimary : DesktopUiTheme.TextMuted;
+                    }
+                }
+            }
+        }
+
+        private static Color ResolveHeatmapTierColor(int tier)
+        {
+            return tier switch
+            {
+                1 => new Color(0.11f, 0.27f, 0.42f, 0.94f),
+                2 => new Color(0.13f, 0.42f, 0.58f, 0.95f),
+                3 => new Color(0.16f, 0.62f, 0.68f, 0.96f),
+                4 => new Color(0.22f, 0.80f, 0.64f, 0.98f),
+                _ => new Color(0.10f, 0.14f, 0.22f, 0.90f)
+            };
+        }
+
+        private void OnCycleDeskKeepsakeClicked()
+        {
+            if (_desktopSettings == null) return;
+            DeskKeepsakeKind next = DeskSlotHelper.CycleNextKeepsake(_desktopSettings.deskKeepsakeSlot);
+            _desktopSettings.deskKeepsakeSlot = DeskSlotHelper.ToKeepsakeId(next);
+            SaveDesktopSettings();
+            SyncBackdropCustomizations();
+            UpdateDeskSlotControls();
+        }
+
+        private void OnCycleDeskTeacupClicked()
+        {
+            if (_desktopSettings == null) return;
+            DeskTeacupStyle next = DeskSlotHelper.CycleNextTeacupStyle(_desktopSettings.deskTeacupStyle);
+            _desktopSettings.deskTeacupStyle = DeskSlotHelper.ToTeacupStyleId(next);
+            SaveDesktopSettings();
+            SyncBackdropCustomizations();
+            UpdateDeskSlotControls();
+        }
+
+        private void OnCycleDeskWallArtClicked()
+        {
+            if (_desktopSettings == null) return;
+            DeskWallArtPreset next = DeskSlotHelper.CycleNextWallArtPreset(_desktopSettings.deskWallArtPreset);
+            _desktopSettings.deskWallArtPreset = DeskSlotHelper.ToWallArtPresetId(next);
+            _desktopSettings.deskWallArtCustomPath = string.Empty;
+            SaveDesktopSettings();
+            SyncBackdropCustomizations();
+            UpdateDeskSlotControls();
+        }
+
+        private void OnApplyCustomWallArtClicked()
+        {
+            if (_desktopSettings == null || _view?.EnvWallArtCustomInput == null) return;
+            string rawPath = _view.EnvWallArtCustomInput.text;
+            if (DeskSlotHelper.IsSafeWallArtPath(rawPath, out string canonical, out string err))
+            {
+                _desktopSettings.deskWallArtPreset = "CustomImage";
+                _desktopSettings.deskWallArtCustomPath = canonical;
+                SaveDesktopSettings();
+                SyncBackdropCustomizations();
+                UpdateDeskSlotControls();
+                SetSettingsFeedback("Applied custom study wall-art texture.", isError: false);
+            }
+            else
+            {
+                SetSettingsFeedback($"Wall art rejected: {err}", isError: true);
+            }
+        }
+
+        private void UpdateDeskSlotControls()
+        {
+            if (_view == null || _desktopSettings == null) return;
+            if (_view.EnvKeepsakeLabel != null)
+            {
+                DeskKeepsakeKind k = DeskSlotHelper.ParseKeepsake(_desktopSettings.deskKeepsakeSlot);
+                _view.EnvKeepsakeLabel.text = $"Keepsake: {DeskSlotHelper.ToKeepsakeDisplayName(k)}";
+            }
+            if (_view.EnvTeacupLabel != null)
+            {
+                DeskTeacupStyle t = DeskSlotHelper.ParseTeacupStyle(_desktopSettings.deskTeacupStyle);
+                _view.EnvTeacupLabel.text = $"Teacup: {DeskSlotHelper.ToTeacupDisplayName(t)}";
+            }
+            if (_view.EnvWallArtLabel != null)
+            {
+                DeskWallArtPreset w = DeskSlotHelper.ParseWallArtPreset(_desktopSettings.deskWallArtPreset);
+                _view.EnvWallArtLabel.text = $"Wall Art: {DeskSlotHelper.ToWallArtDisplayName(w)}";
+            }
+            if (_view.EnvWallArtCustomInput != null && !string.Equals(_view.EnvWallArtCustomInput.text, _desktopSettings.deskWallArtCustomPath ?? string.Empty, StringComparison.Ordinal))
+            {
+                _view.EnvWallArtCustomInput.SetTextWithoutNotify(_desktopSettings.deskWallArtCustomPath ?? string.Empty);
+            }
+        }
+
+        private void BindMemoryMindMapCallbacks()
+        {
+            if (_view == null) return;
+            _view.MemoryMapCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            foreach (var kvp in _view.MemoryMapFilterButtons)
+            {
+                string filterKey = kvp.Key;
+                kvp.Value?.onClick.AddListener(() =>
+                {
+                    _memoryMapFilter = string.Equals(filterKey, "All", StringComparison.OrdinalIgnoreCase)
+                        ? (MemoryCategory?)null
+                        : MemoryCategoryHelper.Parse(filterKey);
+                    RebuildMemoryMindMapList();
+                });
+            }
+
+            _view.MemoryMapAddCategoryButton?.onClick.AddListener(() =>
+            {
+                _memoryMapAddCategory = (MemoryCategory)(((int)_memoryMapAddCategory + 1) % 4);
+                if (_view.MemoryMapAddCategoryLabel != null)
+                {
+                    _view.MemoryMapAddCategoryLabel.text = MemoryCategoryHelper.ToDisplayString(_memoryMapAddCategory);
+                }
+            });
+
+            _view.MemoryMapAddButton?.onClick.AddListener(OnAddMemoryBlockClicked);
+            _view.MemoryMapInputField?.onSubmit.AddListener(_ => OnAddMemoryBlockClicked());
+            _view.MemoryMapDistillButton?.onClick.AddListener(OnDistillMemoryNowClicked);
+        }
+
+        private void OnAddMemoryBlockClicked()
+        {
+            if (_view?.MemoryMapInputField == null) return;
+            string text = _view.MemoryMapInputField.text;
+            if (string.IsNullOrWhiteSpace(text)) return;
+
+            if (_memoryDistillationService != null)
+            {
+                _memoryDistillationService.AddBlock(_memoryMapAddCategory, text, isPinned: true);
+            }
+            else if (_storage != null)
+            {
+                var list = new List<MemoryBlockDto>(_storage.LoadMemoryBlocks());
+                long nowMs = _context?.Clock != null ? _context.Clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                list.Add(new MemoryBlockDto
+                {
+                    id = Guid.NewGuid().ToString("N"),
+                    category = MemoryCategoryHelper.ToDisplayString(_memoryMapAddCategory),
+                    content = text.Trim(),
+                    confidence = 1.0f,
+                    createdAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                    sourceSessionId = "manual",
+                    isPinned = true
+                });
+                _storage.SaveMemoryBlocks(list);
+            }
+
+            _view.MemoryMapInputField.text = string.Empty;
+            RebuildMemoryMindMapList();
+            RebuildMemoriesList();
+        }
+
+        private async void OnDistillMemoryNowClicked()
+        {
+            if (_memoryDistillationService == null || _isShutdown) return;
+            try
+            {
+                await _memoryDistillationService.DistillNowAsync(_shutdownCts != null ? _shutdownCts.Token : System.Threading.CancellationToken.None);
+                if (!_isShutdown && _view != null)
+                {
+                    RebuildMemoryMindMapList();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown)
+                {
+                    Debug.LogWarning($"[DesktopCompanionUi] DistillNow failed: {ex.Message}");
+                }
+            }
+        }
+
+        private void HandleMemoryMindMapUpdated(MemoryMindMapUpdatedEvent evt)
+        {
+            if (_isShutdown || _view == null) return;
+            RebuildMemoriesList();
+            if (_view.MemoryMindMapModalRoot != null && _view.MemoryMindMapModalRoot.activeSelf)
+            {
+                RebuildMemoryMindMapList();
+            }
+        }
+
+        public void RebuildMemoryMindMapList()
+        {
+            if (_view?.MemoryMapListContent == null || _theme == null || _storage == null) return;
+
+            foreach (var kvp in _view.MemoryMapFilterButtons)
+            {
+                bool active = (!_memoryMapFilter.HasValue && string.Equals(kvp.Key, "All", StringComparison.OrdinalIgnoreCase)) ||
+                              (_memoryMapFilter.HasValue && string.Equals(kvp.Key, MemoryCategoryHelper.ToDisplayString(_memoryMapFilter.Value), StringComparison.OrdinalIgnoreCase));
+                Image img = kvp.Value != null ? kvp.Value.GetComponent<Image>() : null;
+                if (img != null) img.color = active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            }
+
+            IReadOnlyList<MemoryBlockDto> all = _storage.LoadMemoryBlocks();
+            if (_view.MemoryMapStatsText != null)
+            {
+                bool autoOn = _desktopSettings == null || _desktopSettings.memoryDistillationEnabled;
+                _view.MemoryMapStatsText.text = $"{all.Count} memory block(s)  •  Idle distillation: {(autoOn ? "On" : "Off")}";
+            }
+
+            ClearChildren(_view.MemoryMapListContent);
+            int shown = 0;
+            for (int i = 0; i < all.Count; i++)
+            {
+                MemoryBlockDto b = all[i];
+                if (b == null) continue;
+                if (_memoryMapFilter.HasValue &&
+                    !string.Equals(b.category, MemoryCategoryHelper.ToDisplayString(_memoryMapFilter.Value), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                shown++;
+                string blockId = b.id;
+                RectTransform row = DesktopUiTheme.CreateRow($"MemBlock_{i}", _view.MemoryMapListContent, 4f, 28f);
+                Image rowBg = row.gameObject.AddComponent<Image>();
+                rowBg.color = DesktopUiTheme.PanelCardBg;
+
+                string label = $"[{MemoryCategoryHelper.Normalize(b.category)}] {b.content}";
+                TextMeshProUGUI txt = DesktopUiTheme.CreateText("Txt", row, _theme, label, 10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, wrap: true);
+                txt.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+                Button pinBtn = DesktopUiTheme.CreateButton("PinBtn", row, _theme, b.isPinned ? "Pinned" : "Pin", b.isPinned ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg, b.isPinned ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextMuted, 9f, 44f, 22f, true, out _);
+                pinBtn.onClick.AddListener(() =>
+                {
+                    if (_memoryDistillationService != null)
+                    {
+                        _memoryDistillationService.TogglePin(blockId);
+                    }
+                    else
+                    {
+                        var list = new List<MemoryBlockDto>(_storage.LoadMemoryBlocks());
+                        for (int k = 0; k < list.Count; k++)
+                        {
+                            if (string.Equals(list[k].id, blockId, StringComparison.Ordinal))
+                            {
+                                list[k].isPinned = !list[k].isPinned;
+                                break;
+                            }
+                        }
+                        _storage.SaveMemoryBlocks(list);
+                    }
+                    RebuildMemoryMindMapList();
+                    RebuildMemoriesList();
+                });
+
+                Button delBtn = DesktopUiTheme.CreateButton("DelBtn", row, _theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9.5f, 22f, 22f, true, out _);
+                delBtn.onClick.AddListener(() =>
+                {
+                    if (_memoryDistillationService != null)
+                    {
+                        _memoryDistillationService.DeleteBlock(blockId);
+                    }
+                    else
+                    {
+                        var list = new List<MemoryBlockDto>(_storage.LoadMemoryBlocks());
+                        list.RemoveAll(item => string.Equals(item.id, blockId, StringComparison.Ordinal));
+                        _storage.SaveMemoryBlocks(list);
+                    }
+                    RebuildMemoryMindMapList();
+                    RebuildMemoriesList();
+                });
+            }
+
+            if (shown == 0)
+            {
+                DesktopUiTheme.CreateText("EmptyMemMap", _view.MemoryMapListContent, _theme, "No memory blocks in this category yet.", 10.5f, DesktopUiTheme.TextMuted);
+            }
+        }
+
+        private void BindMcpBridgeCallbacks()
+        {
+            if (_view == null) return;
+            _view.McpCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            _view.McpApproveOnceButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.ApproveOnce));
+            _view.McpAllowReadOnlyButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.AllowReadOnly));
+            _view.McpDenyButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.Deny));
+
+            _view.McpIcsPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+            _view.McpGitPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+            _view.McpNotesDirInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+
+            _view.McpIcsTestButton?.onClick.AddListener(() => RunMcpToolFromUi(LocalIcsCalendarAdapter.ToolName));
+            _view.McpGitTestButton?.onClick.AddListener(() => RunMcpToolFromUi(LocalGitAndBuildLogAdapter.ToolName));
+            _view.McpNotesTestButton?.onClick.AddListener(() => RunMcpToolFromUi(LocalStudyNotesAdapter.ListSearchToolName));
+
+            _view.McpDailyBriefingToggle?.onValueChanged.AddListener(val =>
+            {
+                if (_suppressUiEvents || _desktopSettings == null) return;
+                _desktopSettings.dailyBriefingEnabled = val;
+                SaveDesktopSettings();
+                SyncMcpBridgeControls();
+            });
+            _view.McpMorningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUi(DailyBriefingKind.Morning));
+            _view.McpEveningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUi(DailyBriefingKind.Evening));
+        }
+
+        private void SaveMcpPathsFromInputs()
+        {
+            if (_suppressUiEvents || _desktopSettings == null || _view == null) return;
+            if (_view.McpIcsPathInput != null) _desktopSettings.mcpCalendarIcsPath = _view.McpIcsPathInput.text?.Trim() ?? string.Empty;
+            if (_view.McpGitPathInput != null) _desktopSettings.mcpGitRepoPath = _view.McpGitPathInput.text?.Trim() ?? string.Empty;
+            if (_view.McpNotesDirInput != null) _desktopSettings.mcpStudyNotesDir = _view.McpNotesDirInput.text?.Trim() ?? string.Empty;
+            SaveDesktopSettings();
+        }
+
+        private async void RunMcpToolFromUi(string toolName)
+        {
+            if (_mcpBridgeService == null || _isShutdown) return;
+            SaveMcpPathsFromInputs();
+            try
+            {
+                McpToolExecutionResult res = await _mcpBridgeService.InvokeToolAsync(toolName);
+                if (_isShutdown || _view == null) return;
+                if (_view.McpStatusText != null)
+                {
+                    _view.McpStatusText.text = res.Summary;
+                    _view.McpStatusText.color = res.Success ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentAmber;
+                }
+                SyncMcpBridgeControls();
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown && _view?.McpStatusText != null)
+                {
+                    _view.McpStatusText.text = $"Tool error: {ex.Message}";
+                    _view.McpStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+            }
+        }
+
+        private async void TriggerBriefingFromUi(DailyBriefingKind kind)
+        {
+            if (_mcpBridgeService == null || _isShutdown) return;
+            SaveMcpPathsFromInputs();
+            try
+            {
+                string summary = await _mcpBridgeService.BuildDailyBriefingAsync(kind, forceManual: true);
+                if (!_isShutdown && _view?.McpStatusText != null)
+                {
+                    _view.McpStatusText.text = summary;
+                    _view.McpStatusText.color = DesktopUiTheme.AccentCyan;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown && _view?.McpStatusText != null)
+                {
+                    _view.McpStatusText.text = $"Briefing error: {ex.Message}";
+                    _view.McpStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+            }
+        }
+
+        private void ResolvePendingUiConsent(McpConsentResolution resolution)
+        {
+            if (_mcpBridgeService == null || string.IsNullOrEmpty(_activePendingConsentId)) return;
+            _mcpBridgeService.ResolvePendingConsent(_activePendingConsentId, resolution);
+            _activePendingConsentId = string.Empty;
+            SyncMcpBridgeControls();
+        }
+
+        private void HandleMcpConsentRequested(McpConsentRequestedEvent evt)
+        {
+            if (_isShutdown || _view == null) return;
+            _activePendingConsentId = evt.Request?.RequestId ?? string.Empty;
+            SyncMcpBridgeControls();
+        }
+
+        private void HandleMcpBridgeStateChanged(McpBridgeStateChangedEvent evt)
+        {
+            if (_isShutdown || _view == null) return;
+            if (_view.McpBridgeModalRoot != null && _view.McpBridgeModalRoot.activeSelf)
+            {
+                SyncMcpBridgeControls();
+            }
+        }
+
+        public void SyncMcpBridgeControls()
+        {
+            if (_view == null) return;
+            bool prevSuppress = _suppressUiEvents;
+            _suppressUiEvents = true;
+            try
+            {
+                if (_desktopSettings != null)
+                {
+                    if (_view.McpIcsPathInput != null) _view.McpIcsPathInput.text = _desktopSettings.mcpCalendarIcsPath ?? string.Empty;
+                    if (_view.McpGitPathInput != null) _view.McpGitPathInput.text = _desktopSettings.mcpGitRepoPath ?? string.Empty;
+                    if (_view.McpNotesDirInput != null) _view.McpNotesDirInput.text = _desktopSettings.mcpStudyNotesDir ?? string.Empty;
+                    if (_view.McpDailyBriefingToggle != null) _view.McpDailyBriefingToggle.isOn = _desktopSettings.dailyBriefingEnabled;
+                }
+
+                PendingMcpConsentRequest pending = _mcpBridgeService != null && _mcpBridgeService.PendingConsents.Count > 0
+                    ? _mcpBridgeService.PendingConsents[0]
+                    : null;
+                _activePendingConsentId = pending != null ? pending.RequestId : string.Empty;
+                if (_view.McpConsentCardRoot != null)
+                {
+                    _view.McpConsentCardRoot.SetActive(pending != null);
+                }
+                if (pending != null && _view.McpConsentSummaryText != null)
+                {
+                    _view.McpConsentSummaryText.text = $"Consent Required: {pending.ToolName} ({pending.Scope}) — {pending.ArgumentsSummary}";
+                }
+
+                if (_view.McpAuditListContent != null && _theme != null)
+                {
+                    ClearChildren(_view.McpAuditListContent);
+                    IReadOnlyList<McpAuditEntryDto> entries = _mcpBridgeService != null
+                        ? _mcpBridgeService.GetRecentAuditEntries(8)
+                        : (_storage != null ? _storage.LoadMcpStore().auditLog : Array.Empty<McpAuditEntryDto>());
+                    if (entries.Count == 0)
+                    {
+                        DesktopUiTheme.CreateText("EmptyAudit", _view.McpAuditListContent, _theme, "No MCP tool calls recorded yet.", 9.5f, DesktopUiTheme.TextMuted);
+                    }
+                    else
+                    {
+                        for (int i = 0; i < entries.Count; i++)
+                        {
+                            McpAuditEntryDto e = entries[i];
+                            string line = $"[{e.decision}] {e.toolName}: {e.summary}";
+                            DesktopUiTheme.CreateText($"Audit_{i}", _view.McpAuditListContent, _theme, line, 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, wrap: true);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _suppressUiEvents = prevSuppress;
             }
         }
 

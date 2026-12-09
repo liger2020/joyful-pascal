@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Desktop.Storage;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
@@ -72,6 +73,7 @@ namespace JoyfulPascal.Desktop.UI
         public Image ChatStatusBadgeBg;
         public Button ChatConnectLlmButton;
         public TextMeshProUGUI ChatConnectLlmLabel;
+        public Button ChatMemoryMapButton;
         public Button ChatCloseButton;
         public ScrollRect ChatScrollRect;
         public RectTransform ChatHistoryContent;
@@ -160,6 +162,8 @@ namespace JoyfulPascal.Desktop.UI
         public Button ImportBackupButton;
         public Button ClearChatButton;
         public Button OpenSetupWizardAiButton;
+        public Button OpenMemoryMapAiButton;
+        public Button OpenMcpBridgeAiButton;
 
         // Settings - Voice & Desktop Tab
         public Button VoiceLanguageButton;
@@ -282,8 +286,12 @@ namespace JoyfulPascal.Desktop.UI
         // Schedule & To-Do Modal
         public GameObject ScheduleModalRoot;
         public RectTransform ScheduleModalRect;
+        public Button ScheduleMcpButton;
         public Button ScheduleCloseButton;
         public TextMeshProUGUI ScheduleFocusStatsText;
+        public TextMeshProUGUI ScheduleHeatmapStatsText;
+        public readonly List<Image> ScheduleHeatmapDayBgs = new List<Image>(7);
+        public readonly List<TextMeshProUGUI> ScheduleHeatmapDayLabels = new List<TextMeshProUGUI>(7);
         public Button SchedulePrevMonthButton;
         public TextMeshProUGUI ScheduleMonthTitleText;
         public Button ScheduleNextMonthButton;
@@ -312,6 +320,14 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI EnvChimesValueText;
         public Slider EnvNightSlider;
         public TextMeshProUGUI EnvNightValueText;
+        public Button EnvKeepsakeButton;
+        public TextMeshProUGUI EnvKeepsakeLabel;
+        public Button EnvTeacupButton;
+        public TextMeshProUGUI EnvTeacupLabel;
+        public Button EnvWallArtButton;
+        public TextMeshProUGUI EnvWallArtLabel;
+        public TMP_InputField EnvWallArtCustomInput;
+        public Button EnvWallArtApplyButton;
 
         // Expandable Music Playlist Modal
         public GameObject PlaylistModalRoot;
@@ -390,6 +406,40 @@ namespace JoyfulPascal.Desktop.UI
         public Toggle WizardPushToTalkToggle;
         public Toggle WizardQuietReactionsToggle;
         public TextMeshProUGUI WizardTipsText;
+
+        // Round 2.4-A Memory Mind Map Drawer (ActiveDrawer.MemoryMindMap = 10)
+        public GameObject MemoryMindMapModalRoot;
+        public RectTransform MemoryMindMapModalRect;
+        public Button MemoryMapCloseButton;
+        public readonly Dictionary<string, Button> MemoryMapFilterButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        public RectTransform MemoryMapListContent;
+        public Button MemoryMapAddCategoryButton;
+        public TextMeshProUGUI MemoryMapAddCategoryLabel;
+        public TMP_InputField MemoryMapInputField;
+        public Button MemoryMapAddButton;
+        public Button MemoryMapDistillButton;
+        public TextMeshProUGUI MemoryMapStatsText;
+
+        // Round 2.4-A Local MCP Tools & Consent Drawer (ActiveDrawer.McpBridge = 11)
+        public GameObject McpBridgeModalRoot;
+        public RectTransform McpBridgeModalRect;
+        public Button McpCloseButton;
+        public GameObject McpConsentCardRoot;
+        public TextMeshProUGUI McpConsentSummaryText;
+        public Button McpApproveOnceButton;
+        public Button McpAllowReadOnlyButton;
+        public Button McpDenyButton;
+        public TMP_InputField McpIcsPathInput;
+        public Button McpIcsTestButton;
+        public TMP_InputField McpGitPathInput;
+        public Button McpGitTestButton;
+        public TMP_InputField McpNotesDirInput;
+        public Button McpNotesTestButton;
+        public Toggle McpDailyBriefingToggle;
+        public Button McpMorningBriefingButton;
+        public Button McpEveningBriefingButton;
+        public TextMeshProUGUI McpStatusText;
+        public RectTransform McpAuditListContent;
 
         public void ShowTooltip(string text, RectTransform anchor)
         {
@@ -511,6 +561,8 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(SettingsDrawerRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(376f, 456f));
             PositionDrawer(WardrobeModalRect, studio, overlaySize: new Vector2(412f, 432f), studioSize: new Vector2(404f, 524f));
             PositionDrawer(SetupWizardRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(MemoryMindMapModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(McpBridgeModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)
@@ -577,6 +629,8 @@ namespace JoyfulPascal.Desktop.UI
             BuildSettingsDrawer(root, theme, view);
             StudioUiBuilder.BuildWardrobeModal(root, theme, view);
             StudioUiBuilder.BuildSetupWizardModal(root, theme, view);
+            StudioUiBuilder.BuildMemoryMindMapModal(root, theme, view);
+            StudioUiBuilder.BuildMcpBridgeModal(root, theme, view);
             BuildTooltip(root, theme, view);
 
             view.SpeechBubbleRoot.SetActive(false);
@@ -586,6 +640,8 @@ namespace JoyfulPascal.Desktop.UI
             view.SettingsDrawerRoot.SetActive(false);
             view.WardrobeModalRoot.SetActive(false);
             if (view.SetupWizardRoot != null) view.SetupWizardRoot.SetActive(false);
+            if (view.MemoryMindMapModalRoot != null) view.MemoryMindMapModalRoot.SetActive(false);
+            if (view.McpBridgeModalRoot != null) view.McpBridgeModalRoot.SetActive(false);
             view.TooltipRoot.SetActive(false);
             view.ApplyWindowLayout(DesktopWindowMode.Overlay);
             SetLayerRecursively(canvasGo, 5); // Unity built-in "UI" layer
@@ -899,12 +955,13 @@ namespace JoyfulPascal.Desktop.UI
 
             view.ChatStatusBadgeBg = DesktopUiTheme.CreatePanel("StatusBadge", header, theme.PillSprite, DesktopUiTheme.AccentCyanSoft, raycastTarget: false);
             var badgeLe = view.ChatStatusBadgeBg.gameObject.AddComponent<LayoutElement>();
-            badgeLe.preferredWidth = 122f;
+            badgeLe.preferredWidth = 102f;
             badgeLe.preferredHeight = 20f;
             view.ChatStatusBadgeText = DesktopUiTheme.CreateText("StatusText", view.ChatStatusBadgeBg.transform, theme, "Offline Persona", 9f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.Center, FontStyles.Bold);
             DesktopUiTheme.StretchFill(view.ChatStatusBadgeText.rectTransform, 6f, 0f);
 
-            view.ChatConnectLlmButton = DesktopUiTheme.CreateButton("ConnectLlmBtn", header, theme, "Connect LLM", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9f, 78f, 20f, true, out view.ChatConnectLlmLabel);
+            view.ChatConnectLlmButton = DesktopUiTheme.CreateButton("ConnectLlmBtn", header, theme, "Connect LLM", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9f, 68f, 20f, true, out view.ChatConnectLlmLabel);
+            view.ChatMemoryMapButton = DesktopUiTheme.CreateButton("MemoryMapBtn", header, theme, "Mind Map", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9f, 56f, 20f, true, out _);
             view.ChatCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 22f, 20f, true, out _);
 
             view.ChatScrollRect = DesktopUiTheme.CreateScrollView("ChatHistoryScroll", rt, theme, DesktopUiTheme.InputBg, out view.ChatHistoryContent);
@@ -1174,6 +1231,11 @@ namespace JoyfulPascal.Desktop.UI
 
             view.AiTabLlmStatusText = DesktopUiTheme.CreateText("AiTabStatus", col, theme, "Status: Offline Persona", 11f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
             view.OpenSetupWizardAiButton = DesktopUiTheme.CreateButton("OpenSetupWizardAiBtn", col, theme, "Setup & Health Wizard", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, true, out _);
+            RectTransform round24AiRow = DesktopUiTheme.CreateRow("Round24AiRow", col, 4f, 26f);
+            view.OpenMemoryMapAiButton = DesktopUiTheme.CreateButton("OpenMemoryMapAiBtn", round24AiRow, theme, "Memory Map", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10.5f, null, 26f, true, out _);
+            view.OpenMemoryMapAiButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.OpenMcpBridgeAiButton = DesktopUiTheme.CreateButton("OpenMcpBridgeAiBtn", round24AiRow, theme, "Local Tools & Briefings", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 26f, true, out _);
+            view.OpenMcpBridgeAiButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             view.ConnectLmStudioButton = DesktopUiTheme.CreateButton("ConnectLmStudioBtn", col, theme, "Connect / Load LM Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out view.ConnectLmStudioLabel);
             view.AutoStartLmStudioToggle = DesktopUiTheme.CreateToggle("AutoStartLmStudioToggle", col, theme, "Auto-Start LM Studio on Launch", 11f, false);
 

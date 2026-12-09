@@ -746,5 +746,72 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             yield return new WaitForSeconds(0.45f);
             yield return CaptureAndSave(mainCam, 460, 640, Path.Combine(tempDir, "setup_wizard_overlay_qa.png"));
         }
+
+        [UnityTest]
+        public IEnumerator Round24A_CaptureStudioMemoryHeatmapAndModularDeskRenders()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Camera mainCam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(mainCam, Is.Not.Null);
+
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string round24aDir = Path.Combine(repoRoot, "renders", "round24a");
+            Directory.CreateDirectory(round24aDir);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            bridge.SetCameraPreset("Front Seated");
+            bridge.SetExpression("happy");
+
+            // 1. Memory Mind Map drawer populated with all 4 categories
+            app.Storage.SaveMemoryBlocks(Array.Empty<MemoryBlockDto>());
+            app.MemoryDistillationService.AddBlock(MemoryCategory.Identity, "Name is Sora; graphics engineer working in Tokyo", isPinned: true);
+            app.MemoryDistillationService.AddBlock(MemoryCategory.Preferences, "Prefers concise technical reviews and dark Frosted Glass UI", isPinned: false);
+            app.MemoryDistillationService.AddBlock(MemoryCategory.Projects, "Building Joyful Pascal Round 2.4-A memory & MCP studio suite", isPinned: true);
+            app.MemoryDistillationService.AddBlock(MemoryCategory.Milestones, "Shipped URP 17 Dual-Kawase Frosted Glass & Voice Sidecars", isPinned: false);
+            app.CompanionUi.OpenMemoryMindMapModal();
+            yield return new WaitForSeconds(0.45f);
+            yield return CaptureAndSave(mainCam, 1280, 720, Path.Combine(round24aDir, "memory_mindmap_studio.png"));
+
+            // 2. Weekly Focus Heatmap inside Schedule Modal + MCP bridge button
+            DesktopSettingsDto ds = app.Storage.LoadDesktopSettings();
+            ds.dailyFocusHistory.Clear();
+            DateTime today = DateTime.Now.Date;
+            int[] sampleMins = { 20, 45, 75, 110, 30, 65, 95 };
+            int[] sampleSess = { 1, 2, 3, 4, 1, 2, 4 };
+            for (int i = 0; i < 7; i++)
+            {
+                string iso = today.AddDays(-(6 - i)).ToString("yyyy-MM-dd");
+                FocusAnalyticsUtility.RecordFocusSession(ds.dailyFocusHistory, iso, sampleMins[i], sampleSess[i]);
+            }
+            ds.lastFocusDateIso = today.ToString("yyyy-MM-dd");
+            ds.todayFocusMinutes = 95;
+            ds.totalFocusMinutes = 440;
+            ds.totalFocusSessions = 17;
+            app.Storage.SaveDesktopSettings(ds);
+            app.CompanionUi.RefreshAllFromStorage();
+            app.CompanionUi.OpenScheduleModal();
+            yield return new WaitForSeconds(0.45f);
+            yield return CaptureAndSave(mainCam, 1280, 720, Path.Combine(round24aDir, "focus_heatmap_mcp_studio.png"));
+
+            // 3. Modular Desk Slots showcase (StarlightOrrery, SakuraBlush teacup, StarlightChartArt)
+            app.CompanionUi.CloseAllDrawers();
+            bridge.SetDeskKeepsake("StarlightOrrery", 17);
+            bridge.SetDeskTeacupStyle("SakuraBlush");
+            bridge.SetDeskWallArt("StarlightChartArt");
+            bridge.SetActivity("Typing", syncCamera: false);
+            bridge.SetCameraPreset("Front Seated");
+            yield return new WaitForSeconds(0.45f);
+            yield return CaptureAndSave(mainCam, 1280, 720, Path.Combine(round24aDir, "modular_desk_slots_studio.png"));
+        }
     }
 }

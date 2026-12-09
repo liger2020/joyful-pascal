@@ -17,6 +17,9 @@ namespace JoyfulPascal.Desktop.Storage
         public const string DesktopSettingsFileName = "desktop_settings.dat";
         public const string ChatHistoryFileName = "chat_history.dat";
         public const string PinnedMemoriesFileName = "pinned_memories.dat";
+        public const string MemoryMindMapFileName = "memory_mindmap.dat";
+        public const string StoryArcsFileName = "story_arcs.dat";
+        public const string McpBridgeFileName = "mcp_bridge.dat";
         public const string TasksAndRemindersFileName = "tasks_and_reminders.dat";
 
         private readonly object _gate = new object();
@@ -178,15 +181,153 @@ namespace JoyfulPascal.Desktop.Storage
 
         public void SavePinnedMemories(IEnumerable<string> memories)
         {
+            List<string> safePinned = CompanionBackupSerializer.SanitizePinnedMemories(memories);
             var store = new PinnedMemoriesStoreDto
             {
                 hasSeeded = true,
-                memories = CompanionBackupSerializer.SanitizePinnedMemories(memories)
+                memories = safePinned
+            };
+
+            List<MemoryBlockDto> syncedBlocks;
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, store);
+                syncedBlocks = SyncPinnedMemoriesIntoMindMapInternal(safePinned);
+            }
+
+            _eventBus?.Publish(new MemoryMindMapUpdatedEvent(syncedBlocks));
+        }
+
+        public IReadOnlyList<MemoryBlockDto> LoadMemoryBlocks()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(MemoryMindMapFileName, out MemoryMindMapStoreDto store) &&
+                    store != null &&
+                    store.hasSeeded)
+                {
+                    return CompanionBackupSerializer.SanitizeMemoryBlocks(store.blocks);
+                }
+
+                List<string> legacyPinned = LoadPinnedMemoriesInternal();
+                var migrated = new List<MemoryBlockDto>(legacyPinned.Count);
+                long nowMs = _clock.UtcNowMs;
+                for (int i = 0; i < legacyPinned.Count; i++)
+                {
+                    string text = legacyPinned[i];
+                    migrated.Add(new MemoryBlockDto
+                    {
+                        id = Guid.NewGuid().ToString("N"),
+                        category = MemoryCategoryHelper.ToDisplayString(MemoryCategoryHelper.InferCategoryFromText(text)),
+                        content = text,
+                        confidence = 1.0f,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs,
+                        sourceSessionId = "migrated",
+                        isPinned = true
+                    });
+                }
+
+                List<MemoryBlockDto> sanitized = CompanionBackupSerializer.SanitizeMemoryBlocks(migrated);
+                WriteEncryptedJsonAtomic(MemoryMindMapFileName, new MemoryMindMapStoreDto
+                {
+                    hasSeeded = true,
+                    blocks = sanitized,
+                    lastDistilledAtMs = nowMs
+                });
+                return sanitized;
+            }
+        }
+
+        public void SaveMemoryBlocks(IEnumerable<MemoryBlockDto> blocks)
+        {
+            List<MemoryBlockDto> safeBlocks = CompanionBackupSerializer.SanitizeMemoryBlocks(blocks);
+            var pinnedContents = new List<string>();
+            for (int i = 0; i < safeBlocks.Count; i++)
+            {
+                if (safeBlocks[i].isPinned)
+                {
+                    pinnedContents.Add(safeBlocks[i].content);
+                }
+            }
+
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(MemoryMindMapFileName, new MemoryMindMapStoreDto
+                {
+                    hasSeeded = true,
+                    blocks = safeBlocks,
+                    lastDistilledAtMs = _clock.UtcNowMs
+                });
+                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, new PinnedMemoriesStoreDto
+                {
+                    hasSeeded = true,
+                    memories = CompanionBackupSerializer.SanitizePinnedMemories(pinnedContents)
+                });
+            }
+
+            _eventBus?.Publish(new MemoryMindMapUpdatedEvent(safeBlocks));
+        }
+
+        public IReadOnlyList<StoryArcProgressDto> LoadStoryArcProgress()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(StoryArcsFileName, out StoryArcStoreDto store) && store != null)
+                {
+                    return CompanionBackupSerializer.SanitizeStoryArcProgress(store.arcs);
+                }
+
+                return new List<StoryArcProgressDto>();
+            }
+        }
+
+        public void SaveStoryArcProgress(IEnumerable<StoryArcProgressDto> arcs)
+        {
+            var store = new StoryArcStoreDto
+            {
+                arcs = CompanionBackupSerializer.SanitizeStoryArcProgress(arcs)
             };
 
             lock (_gate)
             {
-                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, store);
+                WriteEncryptedJsonAtomic(StoryArcsFileName, store);
+            }
+        }
+
+        public McpBridgeStoreDto LoadMcpStore()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto store) && store != null)
+                {
+                    return CompanionBackupSerializer.SanitizeMcpStore(store);
+                }
+
+                return new McpBridgeStoreDto();
+            }
+        }
+
+        public void SaveMcpStore(McpBridgeStoreDto store)
+        {
+            McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(store);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
+            }
+        }
+
+        public void AppendMcpAuditEntry(McpAuditEntryDto entry)
+        {
+            if (entry == null) return;
+            lock (_gate)
+            {
+                McpBridgeStoreDto current = TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto loaded) && loaded != null
+                    ? CompanionBackupSerializer.SanitizeMcpStore(loaded)
+                    : new McpBridgeStoreDto();
+                current.auditLog.Add(entry.Clone());
+                McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(current);
+                WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
             }
         }
 
@@ -226,6 +367,7 @@ namespace JoyfulPascal.Desktop.Storage
                     settings = LoadCompanionSettings(),
                     desktopSettings = LoadDesktopSettings(),
                     pinnedMemories = new List<string>(LoadPinnedMemories()),
+                    memoryBlocks = new List<MemoryBlockDto>(LoadMemoryBlocks()),
                     chatHistory = new List<ChatMessageDto>(LoadChatHistory()),
                     todos = tasks.todos,
                     reminders = tasks.reminders
@@ -256,11 +398,93 @@ namespace JoyfulPascal.Desktop.Storage
                     hasSeeded = true,
                     memories = safe.pinnedMemories
                 });
+                WriteEncryptedJsonAtomic(MemoryMindMapFileName, new MemoryMindMapStoreDto
+                {
+                    hasSeeded = true,
+                    blocks = safe.memoryBlocks,
+                    lastDistilledAtMs = _clock.UtcNowMs
+                });
                 WriteEncryptedJsonAtomic(TasksAndRemindersFileName, tasks);
             }
 
             _eventBus?.Publish(new SettingsUpdatedEvent(safe.settings.Clone(), safe.desktopSettings.Clone()));
             _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(tasks.Clone()));
+            _eventBus?.Publish(new MemoryMindMapUpdatedEvent(safe.memoryBlocks));
+        }
+
+        private List<string> LoadPinnedMemoriesInternal()
+        {
+            if (TryReadEncryptedJson(PinnedMemoriesFileName, out PinnedMemoriesStoreDto store) && store != null && store.hasSeeded)
+            {
+                return CompanionBackupSerializer.SanitizePinnedMemories(store.memories);
+            }
+
+            var seeded = new PinnedMemoriesStoreDto
+            {
+                hasSeeded = true,
+                memories = CreateDefaultPinnedMemories()
+            };
+            WriteEncryptedJsonAtomic(PinnedMemoriesFileName, seeded);
+            return CompanionBackupSerializer.SanitizePinnedMemories(seeded.memories);
+        }
+
+        private List<MemoryBlockDto> SyncPinnedMemoriesIntoMindMapInternal(List<string> safePinned)
+        {
+            var existingByContent = new Dictionary<string, MemoryBlockDto>(StringComparer.OrdinalIgnoreCase);
+            var merged = new List<MemoryBlockDto>();
+
+            if (TryReadEncryptedJson(MemoryMindMapFileName, out MemoryMindMapStoreDto existingStore) &&
+                existingStore != null &&
+                existingStore.hasSeeded &&
+                existingStore.blocks != null)
+            {
+                for (int i = 0; i < existingStore.blocks.Count; i++)
+                {
+                    MemoryBlockDto b = existingStore.blocks[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.content)) continue;
+                    existingByContent[b.content.Trim()] = b;
+                    if (!b.isPinned)
+                    {
+                        merged.Add(b);
+                    }
+                }
+            }
+
+            long nowMs = _clock.UtcNowMs;
+            for (int i = 0; i < safePinned.Count; i++)
+            {
+                string text = safePinned[i];
+                if (existingByContent.TryGetValue(text, out MemoryBlockDto prev))
+                {
+                    MemoryBlockDto copy = prev.Clone();
+                    copy.isPinned = true;
+                    copy.updatedAtMs = nowMs;
+                    merged.Add(copy);
+                }
+                else
+                {
+                    merged.Add(new MemoryBlockDto
+                    {
+                        id = Guid.NewGuid().ToString("N"),
+                        category = MemoryCategoryHelper.ToDisplayString(MemoryCategoryHelper.InferCategoryFromText(text)),
+                        content = text,
+                        confidence = 1.0f,
+                        createdAtMs = nowMs,
+                        updatedAtMs = nowMs,
+                        sourceSessionId = "pinned",
+                        isPinned = true
+                    });
+                }
+            }
+
+            List<MemoryBlockDto> sanitized = CompanionBackupSerializer.SanitizeMemoryBlocks(merged);
+            WriteEncryptedJsonAtomic(MemoryMindMapFileName, new MemoryMindMapStoreDto
+            {
+                hasSeeded = true,
+                blocks = sanitized,
+                lastDistilledAtMs = existingStore != null ? existingStore.lastDistilledAtMs : nowMs
+            });
+            return sanitized;
         }
 
         private List<ChatMessageDto> LoadChatHistoryInternal()
