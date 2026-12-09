@@ -38,6 +38,23 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 return Task.FromResult(ModelsToDiscover);
             }
 
+            public Task<IReadOnlyList<string>> DiscoverModelsAsync(
+                string baseUrl,
+                LlmBackendKind backend,
+                CancellationToken ct = default)
+            {
+                return Task.FromResult(ModelsToDiscover);
+            }
+
+            public Task<bool> WarmupAsync(
+                string baseUrl,
+                LlmBackendKind backend = LlmBackendKind.LmStudio,
+                string model = null,
+                CancellationToken ct = default)
+            {
+                return Task.FromResult(true);
+            }
+
             public Task<LlmChatResponse> StreamChatAsync(
                 LlmChatRequest request,
                 Action<string> onPartialCleanText,

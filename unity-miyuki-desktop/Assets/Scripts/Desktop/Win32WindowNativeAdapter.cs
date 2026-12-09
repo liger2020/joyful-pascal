@@ -20,6 +20,7 @@ namespace JoyfulPascal.Desktop.Desktop
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         public event Action<TrayMenuCommand> OnTrayCommand;
         public event Action OnSummonHotkeyPressed;
+        public event Action OnPushToTalkHotkeyPressed;
         public event Action OnDisplayChanged;
 
         private const int GwlStyle = -16;
@@ -84,7 +85,9 @@ namespace JoyfulPascal.Desktop.Desktop
         private const uint ModShift = 0x0004u;
         private const uint ModNoRepeat = 0x4000u;
         private const uint VkM = 0x4Du;
+        private const uint VkSpace = 0x20u;
         private const int SummonHotkeyId = 0x4D4B;
+        private const int PushToTalkHotkeyId = 0x4D50;
         private const uint TrayIconId = 1u;
 
         private const uint MonitorDefaultToNearest = 2u;
@@ -128,12 +131,14 @@ namespace JoyfulPascal.Desktop.Desktop
         private bool _trayClickThroughLocked;
         private bool _trayFocusTimerRunning;
         private bool _hotkeyRegistered;
+        private bool _pttHotkeyRegistered;
         private bool _disposed;
 
         private readonly object _queueGate = new object();
         private readonly Queue<TrayMenuCommand> _pendingTrayCommands = new Queue<TrayMenuCommand>();
         private bool _pendingShowContextMenu;
         private int _pendingHotkeyCount;
+        private int _pendingPttHotkeyCount;
         private bool _pendingDisplayChange;
         private readonly List<MonitorWorkArea> _monitorScratch = new List<MonitorWorkArea>();
 
@@ -527,6 +532,22 @@ namespace JoyfulPascal.Desktop.Desktop
             _hotkeyRegistered = false;
         }
 
+        public bool RegisterPushToTalkHotkey()
+        {
+            if (!EnsureWindowAndHook()) return false;
+            if (_pttHotkeyRegistered) return true;
+
+            _pttHotkeyRegistered = NativeMethods.RegisterHotKey(_hwnd, PushToTalkHotkeyId, ModControl | ModShift | ModNoRepeat, VkSpace);
+            return _pttHotkeyRegistered;
+        }
+
+        public void UnregisterPushToTalkHotkey()
+        {
+            if (!_pttHotkeyRegistered || _hwnd == IntPtr.Zero) return;
+            NativeMethods.UnregisterHotKey(_hwnd, PushToTalkHotkeyId);
+            _pttHotkeyRegistered = false;
+        }
+
         public string OpenFileDialog(string title, string filter, string defaultExt)
         {
             return RunFileDialog(isSave: false, title, filter, defaultExt, null);
@@ -609,6 +630,7 @@ namespace JoyfulPascal.Desktop.Desktop
 
             bool showMenu;
             int hotkeyCount;
+            int pttHotkeyCount;
             bool displayChanged;
             TrayMenuCommand[] commands = null;
 
@@ -619,6 +641,9 @@ namespace JoyfulPascal.Desktop.Desktop
 
                 hotkeyCount = _pendingHotkeyCount;
                 _pendingHotkeyCount = 0;
+
+                pttHotkeyCount = _pendingPttHotkeyCount;
+                _pendingPttHotkeyCount = 0;
 
                 displayChanged = _pendingDisplayChange;
                 _pendingDisplayChange = false;
@@ -650,6 +675,13 @@ namespace JoyfulPascal.Desktop.Desktop
             {
                 if (_disposed) return;
                 OnSummonHotkeyPressed?.Invoke();
+                if (_disposed) return;
+            }
+
+            for (int i = 0; i < pttHotkeyCount; i++)
+            {
+                if (_disposed) return;
+                OnPushToTalkHotkeyPressed?.Invoke();
                 if (_disposed) return;
             }
 
@@ -772,13 +804,25 @@ namespace JoyfulPascal.Desktop.Desktop
                 return IntPtr.Zero;
             }
 
-            if (msg == WmHotKey && wParam.ToInt64() == SummonHotkeyId)
+            if (msg == WmHotKey)
             {
-                lock (_queueGate)
+                long hotkeyId = wParam.ToInt64();
+                if (hotkeyId == SummonHotkeyId)
                 {
-                    _pendingHotkeyCount++;
+                    lock (_queueGate)
+                    {
+                        _pendingHotkeyCount++;
+                    }
+                    return IntPtr.Zero;
                 }
-                return IntPtr.Zero;
+                if (hotkeyId == PushToTalkHotkeyId)
+                {
+                    lock (_queueGate)
+                    {
+                        _pendingPttHotkeyCount++;
+                    }
+                    return IntPtr.Zero;
+                }
             }
 
             if (msg == WmDisplayChange)
@@ -815,6 +859,7 @@ namespace JoyfulPascal.Desktop.Desktop
             _disposed = true;
 
             UnregisterSummonHotkey();
+            UnregisterPushToTalkHotkey();
             HideTrayIcon();
             RestoreWndProc();
         }
@@ -1109,6 +1154,7 @@ namespace JoyfulPascal.Desktop.Desktop
 #else
         public event Action<TrayMenuCommand> OnTrayCommand { add { } remove { } }
         public event Action OnSummonHotkeyPressed { add { } remove { } }
+        public event Action OnPushToTalkHotkeyPressed { add { } remove { } }
         public event Action OnDisplayChanged { add { } remove { } }
 
         private DesktopWindowMode _mode = DesktopWindowMode.Overlay;
@@ -1116,6 +1162,7 @@ namespace JoyfulPascal.Desktop.Desktop
         private bool _visible = true;
         private WindowRect _rect = new WindowRect(100, 100, 460, 640);
         private bool _hotkeyRegistered;
+        private bool _pttHotkeyRegistered;
         private bool _disposed;
 
         public void SetWindowModeStyle(DesktopWindowMode mode, bool clickThrough)
@@ -1178,6 +1225,8 @@ namespace JoyfulPascal.Desktop.Desktop
         public void HideTrayIcon() { }
         public bool RegisterSummonHotkey() { if (_disposed) return false; _hotkeyRegistered = true; return _hotkeyRegistered; }
         public void UnregisterSummonHotkey() { _hotkeyRegistered = false; }
+        public bool RegisterPushToTalkHotkey() { if (_disposed) return false; _pttHotkeyRegistered = true; return _pttHotkeyRegistered; }
+        public void UnregisterPushToTalkHotkey() { _pttHotkeyRegistered = false; }
         public string OpenFileDialog(string title, string filter, string defaultExt) => null;
         public string SaveFileDialog(string title, string filter, string defaultExt, string defaultFileName) => null;
         public void ProcessNativeMessages() { }
@@ -1187,6 +1236,7 @@ namespace JoyfulPascal.Desktop.Desktop
             if (_disposed) return;
             _disposed = true;
             _hotkeyRegistered = false;
+            _pttHotkeyRegistered = false;
             _mode = DesktopWindowMode.Overlay;
             _clickThrough = false;
         }

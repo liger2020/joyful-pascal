@@ -28,12 +28,15 @@ namespace JoyfulPascal.Desktop.Desktop
         void HideTrayIcon();
         bool RegisterSummonHotkey();
         void UnregisterSummonHotkey();
+        bool RegisterPushToTalkHotkey();
+        void UnregisterPushToTalkHotkey();
         string OpenFileDialog(string title, string filter, string defaultExt);
         string SaveFileDialog(string title, string filter, string defaultExt, string defaultFileName);
         void ProcessNativeMessages();
 
         event Action<TrayMenuCommand> OnTrayCommand;
         event Action OnSummonHotkeyPressed;
+        event Action OnPushToTalkHotkeyPressed;
         event Action OnDisplayChanged;
     }
 }

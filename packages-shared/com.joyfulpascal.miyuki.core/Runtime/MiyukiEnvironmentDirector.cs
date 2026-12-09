@@ -100,6 +100,7 @@ namespace JoyfulPascal.Miyuki.Core
         [SerializeField] private WorkPeriod workPeriod = WorkPeriod.Auto;
         [SerializeField] private WeatherPreset weatherPreset = WeatherPreset.Clear;
         [SerializeField] private float crossFadeSeconds = DefaultCrossFadeSeconds;
+        [SerializeField] private bool quietLateNightWarmthEnabled;
 
         [Header("Scene References")]
         [SerializeField] private MonoBehaviour urpSetup;
@@ -136,6 +137,7 @@ namespace JoyfulPascal.Miyuki.Core
         private EnvironmentLookState _blendFromState;
         private EnvironmentLookState _currentState;
         private EnvironmentLookState _targetState;
+        private EnvironmentLookState _lastAppliedLookState;
         private WorkPeriod _lastAutoPeriod = WorkPeriod.Night;
         private Texture2D _vistaFromTex;
         private Texture2D _vistaToTex;
@@ -159,8 +161,23 @@ namespace JoyfulPascal.Miyuki.Core
             ? ResolveWorkPeriodForHour(GetCurrentLocalHour())
             : workPeriod;
         public EnvironmentLookState CurrentEvaluatedState => _currentState;
+        public EnvironmentLookState LastAppliedLookState => _lastAppliedLookState;
         public float CurrentRainGlassIntensity => _rainGlassWeight;
         public float CrossFadeSeconds => crossFadeSeconds;
+
+        public bool QuietLateNightWarmthEnabled
+        {
+            get => quietLateNightWarmthEnabled;
+            set
+            {
+                if (quietLateNightWarmthEnabled == value) return;
+                quietLateNightWarmthEnabled = value;
+                if (_hasInitializedState)
+                {
+                    ApplyLookState(_currentState);
+                }
+            }
+        }
 
         private void OnEnable()
         {
@@ -673,8 +690,20 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        private void ApplyLookState(in EnvironmentLookState s)
+        private void ApplyLookState(in EnvironmentLookState rawState)
         {
+            EnvironmentLookState s = rawState;
+            if (quietLateNightWarmthEnabled && ResolvedWorkPeriod == WorkPeriod.Night)
+            {
+                s.deskLampColor = Color.Lerp(s.deskLampColor, new Color(1.00f, 0.78f, 0.42f, 1f), 0.35f);
+                s.deskLampIntensity *= 1.28f;
+                s.keyColor = Color.Lerp(s.keyColor, new Color(0.96f, 0.78f, 0.56f, 1f), 0.25f);
+                s.ambientSky = Color.Lerp(s.ambientSky, new Color(0.42f, 0.36f, 0.32f, 1f), 0.18f);
+                s.ambientEquator = Color.Lerp(s.ambientEquator, new Color(0.32f, 0.28f, 0.28f, 1f), 0.18f);
+                s.mtoonGlobalRimTint = Color.Lerp(s.mtoonGlobalRimTint, new Color(0.76f, 0.64f, 0.52f, 1f), 0.22f);
+            }
+            _lastAppliedLookState = s;
+
             bool driveSceneLights = backdropController == null ||
                 (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk && backdropController.gameObject.activeInHierarchy);
 

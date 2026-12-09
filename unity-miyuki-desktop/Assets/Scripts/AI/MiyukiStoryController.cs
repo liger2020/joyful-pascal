@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.AI
 {
@@ -147,6 +151,7 @@ namespace JoyfulPascal.Desktop.AI
         private ISystemClock _clock;
         private MiyukiUnityBridge _bridge;
         private DesktopVoiceManager _voiceManager;
+        private ICompanionStorage _storage;
 
         private StoryEpisode _activeEpisode;
         private int _currentBeatIndex = -1;
@@ -179,6 +184,7 @@ namespace JoyfulPascal.Desktop.AI
             _clock = context.Clock;
             _bridge = context.Bridge;
             context.TryGetService(out _voiceManager);
+            context.TryGetService(out _storage);
 
             _pendingEpisodeId = ResolveTimeOfDayEpisodeId(_clock != null ? _clock.LocalNow : DateTime.Now);
             _hasPendingIndicator = true;
@@ -271,11 +277,9 @@ namespace JoyfulPascal.Desktop.AI
             if (choice.ContinueIntoLlmChat)
             {
                 string epId = _activeEpisode.EpisodeId;
-                string prompt = string.IsNullOrWhiteSpace(choice.LlmContinuationPrompt)
-                    ? choice.Label
-                    : choice.LlmContinuationPrompt;
+                string enrichedPrompt = BuildEnrichedContinuationPrompt(epId, beat, choice);
                 DismissStory();
-                _eventBus?.Publish(new StoryChatContinuationRequestedEvent(epId, choice.Label, prompt));
+                _eventBus?.Publish(new StoryChatContinuationRequestedEvent(epId, choice.Label, enrichedPrompt));
                 return true;
             }
 
@@ -306,6 +310,82 @@ namespace JoyfulPascal.Desktop.AI
             _pendingEpisodeId = episodeId.Trim();
             _hasPendingIndicator = true;
             PublishStoryState();
+        }
+
+        public string BuildEnrichedContinuationPrompt(string episodeId, StoryBeat beat, StoryChoiceOption choice)
+        {
+            string basePrompt = !string.IsNullOrWhiteSpace(choice?.LlmContinuationPrompt)
+                ? choice.LlmContinuationPrompt.Trim()
+                : (choice?.Label ?? string.Empty).Trim();
+
+            var contextParts = new List<string>(5);
+            if (!string.IsNullOrWhiteSpace(episodeId))
+            {
+                contextParts.Add($"Episode={episodeId.Trim()}");
+            }
+
+            DesktopSettingsDto desktop = _storage?.LoadDesktopSettings();
+            CompanionSettingsDto companion = _storage?.LoadCompanionSettings();
+
+            string todayIso = (_clock != null ? _clock.LocalNow : DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (desktop != null)
+            {
+                int todayMinutes = string.Equals(desktop.lastFocusDateIso, todayIso, StringComparison.Ordinal)
+                    ? Math.Max(0, desktop.todayFocusMinutes)
+                    : 0;
+                int totalSessions = Math.Max(0, desktop.totalFocusSessions);
+                contextParts.Add($"TodayFocus={todayMinutes}m");
+                contextParts.Add($"TotalFocusSessions={totalSessions}");
+            }
+
+            string workPeriod = _bridge?.EnvironmentDirector != null
+                ? MiyukiEnvironmentDirector.ToWorkPeriodName(_bridge.EnvironmentDirector.ResolvedWorkPeriod)
+                : (!string.IsNullOrWhiteSpace(_bridge?.CurrentWorkPeriod)
+                    ? _bridge.CurrentWorkPeriod
+                    : companion?.workPeriod);
+            if (!string.IsNullOrWhiteSpace(workPeriod))
+            {
+                contextParts.Add($"WorkPeriod={workPeriod}");
+            }
+
+            string weatherPreset = _bridge?.EnvironmentDirector != null
+                ? _bridge.EnvironmentDirector.CurrentWeatherPresetName
+                : (!string.IsNullOrWhiteSpace(_bridge?.CurrentWeatherPreset)
+                    ? _bridge.CurrentWeatherPreset
+                    : companion?.weatherPreset);
+            if (!string.IsNullOrWhiteSpace(weatherPreset))
+            {
+                contextParts.Add($"Weather={weatherPreset}");
+            }
+
+            IReadOnlyList<string> memories = _storage?.LoadPinnedMemories();
+            if (memories != null && memories.Count > 0)
+            {
+                var memList = new List<string>(5);
+                for (int i = 0; i < memories.Count && memList.Count < 5; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(memories[i]))
+                    {
+                        memList.Add(memories[i].Trim());
+                    }
+                }
+
+                if (memList.Count > 0)
+                {
+                    contextParts.Add($"PinnedMemories=[{string.Join(" | ", memList)}]");
+                }
+            }
+
+            if (contextParts.Count == 0)
+            {
+                return basePrompt;
+            }
+
+            var sb = new StringBuilder(basePrompt.Length + 180);
+            sb.Append(basePrompt);
+            if (sb.Length > 0) sb.Append("\n");
+            sb.Append("[Story Context: ").Append(string.Join("; ", contextParts)).Append("]");
+            return sb.ToString();
         }
 
         private void HandlePomodoroPhaseChanged(PomodoroPhaseChangedEvent evt)

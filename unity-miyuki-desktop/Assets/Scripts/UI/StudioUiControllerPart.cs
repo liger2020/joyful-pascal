@@ -428,7 +428,8 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.Wardrobe ||
                 drawer == ActiveDrawer.Settings ||
                 drawer == ActiveDrawer.Chat ||
-                drawer == ActiveDrawer.Tasks);
+                drawer == ActiveDrawer.Tasks ||
+                drawer == ActiveDrawer.SetupWizard);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _bridge.CameraDirector.SetScreenHorizontalOffset(offset);
@@ -904,7 +905,7 @@ namespace JoyfulPascal.Desktop.UI
             SetDockActive(_view.PillDockWardrobeButton, _activeDrawer == ActiveDrawer.Wardrobe);
             SetDockActive(_view.PillDockDanceButton, danceActive);
             SetDockActive(_view.PillDockStoryChatButton, storyActive || _activeDrawer == ActiveDrawer.Chat);
-            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings);
+            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard);
         }
 
         private void UpdateStudioEnvButtons()

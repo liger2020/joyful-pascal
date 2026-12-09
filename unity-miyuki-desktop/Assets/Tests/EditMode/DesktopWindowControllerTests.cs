@@ -39,11 +39,13 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
 
             public bool TrayShown { get; private set; }
             public bool HotkeyRegistered { get; private set; }
+            public bool PushToTalkHotkeyRegistered { get; private set; }
             public bool Disposed { get; private set; }
             public int ShowWindowCallCount { get; private set; }
 
             public event Action<TrayMenuCommand> OnTrayCommand;
             public event Action OnSummonHotkeyPressed;
+            public event Action OnPushToTalkHotkeyPressed;
             public event Action OnDisplayChanged;
 
             public void SetWindowModeStyle(DesktopWindowMode mode, bool clickThrough)
@@ -106,6 +108,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             public void HideTrayIcon() => TrayShown = false;
             public bool RegisterSummonHotkey() { HotkeyRegistered = true; return true; }
             public void UnregisterSummonHotkey() => HotkeyRegistered = false;
+            public bool RegisterPushToTalkHotkey() { PushToTalkHotkeyRegistered = true; return true; }
+            public void UnregisterPushToTalkHotkey() => PushToTalkHotkeyRegistered = false;
             public string OpenFileDialog(string title, string filter, string defaultExt) => null;
             public string SaveFileDialog(string title, string filter, string defaultExt, string defaultFileName) => null;
             public void ProcessNativeMessages() { }
@@ -113,6 +117,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
 
             public void SimulateTray(TrayMenuCommand cmd) => OnTrayCommand?.Invoke(cmd);
             public void SimulateHotkey() => OnSummonHotkeyPressed?.Invoke();
+            public void SimulatePushToTalkHotkey() => OnPushToTalkHotkeyPressed?.Invoke();
             public void SimulateDisplayChange() => OnDisplayChanged?.Invoke();
         }
 

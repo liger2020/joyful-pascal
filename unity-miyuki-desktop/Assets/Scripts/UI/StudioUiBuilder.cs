@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using JoyfulPascal.Desktop.AI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -1003,6 +1004,111 @@ namespace JoyfulPascal.Desktop.UI
 
             view.WardrobeModalRoot = modal.gameObject;
             view.WardrobeModalRect = rt;
+        }
+
+        internal static void BuildSetupWizardModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "SetupWizardModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 10f);
+            rt.sizeDelta = new Vector2(404f, 456f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 6f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText(
+                "Title",
+                header,
+                theme,
+                "Setup & Health Wizard",
+                13f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.SetupWizardCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            ScrollRect scroll = DesktopUiTheme.CreateScrollView("SetupWizardScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform content);
+            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            var contentVlg = content.GetComponent<VerticalLayoutGroup>();
+            if (contentVlg != null) contentVlg.spacing = 3f;
+
+            // Section 1: Local LLM Engine
+            DesktopUiTheme.CreateText("LlmHdr", content, theme, "1. Local LLM Engine (Loopback Only)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            RectTransform backendRow = DesktopUiTheme.CreateRow("BackendRow", content, 4f, 23f);
+            view.WizardBackendButtons.Clear();
+            var backends = new[]
+            {
+                ("LM Studio", LlmBackendKind.LmStudio),
+                ("Ollama", LlmBackendKind.Ollama),
+                ("llama.cpp", LlmBackendKind.LlamaCpp)
+            };
+            for (int i = 0; i < backends.Length; i++)
+            {
+                (string lbl, LlmBackendKind kind) = backends[i];
+                Button b = DesktopUiTheme.CreateButton($"Btn_{kind}", backendRow, theme, lbl, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 22f, true, out _);
+                b.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                view.WizardBackendButtons[kind] = b;
+            }
+
+            view.WizardModelModeButton = DesktopUiTheme.CreateButton("ModelModeBtn", content, theme, "Model Mode: Fast Chat", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10.5f, null, 22f, true, out view.WizardModelModeLabel);
+            view.WizardLlmStatusText = DesktopUiTheme.CreateText("WizardLlmStatus", content, theme, "LLM: Offline Persona", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
+            view.WizardLlmUrlInput = DesktopUiTheme.CreateInputField("WizardLlmUrlInput", content, theme, "http://127.0.0.1:1234", 11f, false, 24f);
+            view.WizardLlmUrlStatusText = DesktopUiTheme.CreateText("WizardLlmUrlStatus", content, theme, "Valid loopback URL", 9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, true);
+            view.WizardDiscoverWarmupButton = DesktopUiTheme.CreateButton("DiscoverWarmupBtn", content, theme, "Discover & Warmup (<500ms)", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, null, 23f, true, out _);
+
+            // Section 2: Voice TTS Engine
+            DesktopUiTheme.CreateText("VoiceHdr", content, theme, "2. Voice TTS Engine (Kokoro / VOICEVOX / SAPI)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            RectTransform voiceRow = DesktopUiTheme.CreateRow("VoiceRow", content, 6f, 24f);
+            view.WizardVoiceStatusText = DesktopUiTheme.CreateText("WizardVoiceStatus", voiceRow, theme, "Voice: EN • Kokoro", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
+            view.WizardVoiceStatusText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.WizardTestVoiceButton = DesktopUiTheme.CreateButton("WizardTestVoiceBtn", voiceRow, theme, "Test Voice", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 88f, 22f, true, out _);
+
+            // Section 3: Whisper STT & Push-to-Talk
+            DesktopUiTheme.CreateText("WhisperHdr", content, theme, "3. Whisper STT & Push-to-Talk", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            view.WizardWhisperStatusText = DesktopUiTheme.CreateText("WizardWhisperStatus", content, theme, "Whisper STT: Idle", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
+            view.WizardWhisperUrlInput = DesktopUiTheme.CreateInputField("WizardWhisperUrlInput", content, theme, "http://127.0.0.1:8178", 11f, false, 24f);
+            view.WizardWhisperUrlStatusText = DesktopUiTheme.CreateText("WizardWhisperUrlStatus", content, theme, "Valid loopback URL", 9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, true);
+            view.WizardCheckWhisperButton = DesktopUiTheme.CreateButton("CheckWhisperBtn", content, theme, "Check Whisper", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 22f, true, out _);
+            view.WizardPushToTalkToggle = DesktopUiTheme.CreateToggle("WizardPttToggle", content, theme, "Push-to-Talk (Ctrl+Shift+Space) + Barge-In", 11f, false);
+
+            // Section 4: Quiet Companion Reactions & Tips
+            DesktopUiTheme.CreateText("QuietHdr", content, theme, "4. Quiet Companion Reactions", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            view.WizardQuietReactionsToggle = DesktopUiTheme.CreateToggle("WizardQuietToggle", content, theme, "Quiet Focus Stretch & Late-Night Warmth", 11f, false);
+            view.WizardTipsText = DesktopUiTheme.CreateText(
+                "WizardTips",
+                content,
+                theme,
+                "Offline Setup Tips: LM Studio (127.0.0.1:1234), Ollama (127.0.0.1:11434), llama.cpp (127.0.0.1:8080), Whisper (127.0.0.1:8178). Zero cloud telemetry.",
+                9.5f,
+                DesktopUiTheme.TextMuted,
+                TextAlignmentOptions.TopLeft,
+                FontStyles.Normal,
+                wrap: true);
+
+            view.SetupWizardRoot = modal.gameObject;
+            view.SetupWizardRect = rt;
         }
     }
 }

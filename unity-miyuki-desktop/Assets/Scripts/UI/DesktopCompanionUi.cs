@@ -51,7 +51,8 @@ namespace JoyfulPascal.Desktop.UI
             Schedule = 5,
             Environment = 6,
             Playlist = 7,
-            Wardrobe = 8
+            Wardrobe = 8,
+            SetupWizard = 9
         }
 
         private CompanionContext _context;
@@ -65,6 +66,8 @@ namespace JoyfulPascal.Desktop.UI
         private DesktopWindowController _windowController;
         private DesktopVoiceManager _voiceManager;
         private IVoiceSidecarManager _voiceSidecarManager;
+        private ISttProvider _sttProvider;
+        private DesktopPushToTalkController _pushToTalkController;
         private IdleAutonomyController _autonomyController;
         private PomodoroFocusController _pomodoroController;
         private ReminderAndTodoController _reminderController;
@@ -93,18 +96,22 @@ namespace JoyfulPascal.Desktop.UI
         private bool _lastDisplayedPomoPaused;
         private VoiceEngineStatus _lastVoiceEngineStatus = VoiceEngineStatus.Stopped;
         private string _lastVoiceEngineDetail = string.Empty;
+        private WhisperSttStatus _lastWhisperStatus = WhisperSttStatus.Stopped;
+        private string _lastWhisperDetail = string.Empty;
 
         private GameObject _streamingRowGo;
         private TextMeshProUGUI _streamingRowText;
 
         private CancellationTokenSource _shutdownCts;
         private CancellationTokenSource _activeChatCts;
+        private long _activeChatGeneration;
         private bool _initialized;
         private bool _isShutdown;
 
         public string ModuleId => nameof(DesktopCompanionUi);
         public DesktopUiView View => _view;
         public bool IsSpeechBubbleVisible => _view != null && _view.SpeechBubbleRoot != null && _view.SpeechBubbleRoot.activeSelf;
+        public bool IsStreamingChat => _isStreamingChat;
 
         public void Initialize(CompanionContext context)
         {
@@ -123,6 +130,8 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out _windowController);
             context.TryGetService(out _voiceManager);
             context.TryGetService(out _voiceSidecarManager);
+            context.TryGetService(out _sttProvider);
+            context.TryGetService(out _pushToTalkController);
             context.TryGetService(out _autonomyController);
             context.TryGetService(out _pomodoroController);
             context.TryGetService(out _reminderController);
@@ -132,6 +141,11 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _lastVoiceEngineStatus = _voiceSidecarManager.ActiveStatus;
                 _lastVoiceEngineDetail = _voiceSidecarManager.ActiveStatusDetail;
+            }
+            if (_sttProvider != null)
+            {
+                _lastWhisperStatus = _sttProvider.Status;
+                _lastWhisperDetail = _sttProvider.LastStatusDetail;
             }
 
             _isShutdown = false;
@@ -234,6 +248,19 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenEnvironmentModal() => SetActiveDrawer(ActiveDrawer.Environment);
         public void OpenPlaylistModal() => SetActiveDrawer(ActiveDrawer.Playlist);
         public void OpenWardrobeModal() => SetActiveDrawer(ActiveDrawer.Wardrobe);
+        public void OpenSetupWizard() => SetActiveDrawer(ActiveDrawer.SetupWizard);
+
+        public void InterruptActiveSpeechAndChat()
+        {
+            CancelActiveChat();
+            if (_view?.SpeechBubbleRoot != null &&
+                _view.SpeechBubbleRoot.activeSelf &&
+                _view.SpeechBodyText != null &&
+                string.Equals(_view.SpeechBodyText.text, "...", StringComparison.Ordinal))
+            {
+                HideSpeechBubble();
+            }
+        }
 
         public void OpenSettingsDrawer(int tabIndex = 0)
         {
@@ -328,6 +355,11 @@ namespace JoyfulPascal.Desktop.UI
             }
 
             _voiceManager?.UpdateSettings(_companionSettings, _desktopSettings);
+            _pushToTalkController?.ApplySettings(_desktopSettings);
+            if (_bridge?.EnvironmentDirector != null)
+            {
+                _bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = _desktopSettings.quietCompanionReactionsEnabled;
+            }
             _voiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(_desktopSettings.voiceLanguage),
                 _desktopSettings.autoManageVoiceEngines,
@@ -376,6 +408,7 @@ namespace JoyfulPascal.Desktop.UI
             string shownUser = string.IsNullOrWhiteSpace(displayUserSummary) ? trimmedPrompt : displayUserSummary.Trim();
 
             CancelActiveChat();
+            long chatGeneration = ++_activeChatGeneration;
             _activeChatCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
             CancellationToken ct = _activeChatCts.Token;
 
@@ -396,6 +429,7 @@ namespace JoyfulPascal.Desktop.UI
             CreateStreamingAssistantRow();
             _isStreamingChat = true;
             _bridge?.SetThinking(true);
+            _bridge?.SetGesture("Think", 2.0f);
             ShowSpeechBubble("...", "relaxed", "Think", autoHide: false);
 
             var sentenceExtractor = new StreamingSentenceExtractor();
@@ -413,14 +447,14 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     Action<string> handlePartialText = partialText =>
                     {
-                        if (_isShutdown || ct.IsCancellationRequested) return;
+                        if (_isShutdown || ct.IsCancellationRequested || _activeChatGeneration != chatGeneration) return;
                         UpdateStreamingAssistantRow(partialText);
                         ShowSpeechBubble(partialText, streamedEmotion, streamedGesture, autoHide: false);
                     };
 
                     Action<ParsedCompanionReply> handlePartialParsed = partialParsed =>
                     {
-                        if (_isShutdown || ct.IsCancellationRequested) return;
+                        if (_isShutdown || ct.IsCancellationRequested || _activeChatGeneration != chatGeneration) return;
 
                         if (!clearedThinking &&
                             (!string.IsNullOrWhiteSpace(partialParsed.CleanText) ||
@@ -501,26 +535,35 @@ namespace JoyfulPascal.Desktop.UI
             }
             catch (OperationCanceledException)
             {
-                _bridge?.SetThinking(false);
-                RemoveStreamingAssistantRow();
-                _isStreamingChat = false;
+                if (_activeChatGeneration == chatGeneration)
+                {
+                    _bridge?.SetThinking(false);
+                    RemoveStreamingAssistantRow();
+                    _isStreamingChat = false;
+                }
                 return null;
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[DesktopCompanionUi] Chat request failed: {ex.Message}");
-                _bridge?.SetThinking(false);
-                RemoveStreamingAssistantRow();
-                _isStreamingChat = false;
-                ShowSpeechBubble("I encountered a momentary hiccup while responding.", "sad", "Think", autoHide: true);
+                if (_activeChatGeneration == chatGeneration)
+                {
+                    _bridge?.SetThinking(false);
+                    RemoveStreamingAssistantRow();
+                    _isStreamingChat = false;
+                    ShowSpeechBubble("I encountered a momentary hiccup while responding.", "sad", "Think", autoHide: true);
+                }
                 return null;
             }
 
-            if (_isShutdown || ct.IsCancellationRequested || response == null)
+            if (_isShutdown || ct.IsCancellationRequested || _activeChatGeneration != chatGeneration || response == null)
             {
-                _bridge?.SetThinking(false);
-                RemoveStreamingAssistantRow();
-                _isStreamingChat = false;
+                if (_activeChatGeneration == chatGeneration)
+                {
+                    _bridge?.SetThinking(false);
+                    RemoveStreamingAssistantRow();
+                    _isStreamingChat = false;
+                }
                 return null;
             }
 
@@ -1122,6 +1165,53 @@ namespace JoyfulPascal.Desktop.UI
             });
 
             _view.StartupToggle.onValueChanged.AddListener(OnStartupToggleChanged);
+            _view.OpenSetupWizardAiButton?.onClick.AddListener(OpenSetupWizard);
+            _view.OpenSetupWizardDesktopButton?.onClick.AddListener(OpenSetupWizard);
+
+            BindSetupWizardCallbacks();
+        }
+
+        private void BindSetupWizardCallbacks()
+        {
+            if (_view == null) return;
+
+            _view.SetupWizardCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+
+            foreach (var kvp in _view.WizardBackendButtons)
+            {
+                LlmBackendKind backend = kvp.Key;
+                kvp.Value?.onClick.AddListener(() => OnWizardBackendSelected(backend));
+            }
+
+            _view.WizardModelModeButton?.onClick.AddListener(OnWizardModelModeToggled);
+            _view.WizardLlmUrlInput?.onValueChanged.AddListener(url => ValidateUrlFieldStatus(_view.WizardLlmUrlStatusText, url));
+            _view.WizardLlmUrlInput?.onEndEdit.AddListener(_ => SaveWizardLlmUrl());
+            _view.WizardDiscoverWarmupButton?.onClick.AddListener(OnWizardDiscoverAndWarmupClicked);
+            _view.WizardTestVoiceButton?.onClick.AddListener(() =>
+            {
+                float rate = _view.SpeechRateSlider != null ? _view.SpeechRateSlider.value : 1.04f;
+                float vol = _view.SpeechVolumeSlider != null ? _view.SpeechVolumeSlider.value : 0.90f;
+                _voiceManager?.TestVoice(rate, vol);
+            });
+            _view.WizardWhisperUrlInput?.onValueChanged.AddListener(url => ValidateUrlFieldStatus(_view.WizardWhisperUrlStatusText, url));
+            _view.WizardWhisperUrlInput?.onEndEdit.AddListener(_ => SaveWizardWhisperUrl());
+            _view.WizardCheckWhisperButton?.onClick.AddListener(OnWizardCheckWhisperClicked);
+            _view.WizardPushToTalkToggle?.onValueChanged.AddListener(val =>
+            {
+                if (_suppressUiEvents) return;
+                _desktopSettings.pushToTalkEnabled = val;
+                SaveDesktopSettings();
+                _pushToTalkController?.ApplySettings(_desktopSettings);
+                SyncSetupWizardControls();
+            });
+            _view.WizardQuietReactionsToggle?.onValueChanged.AddListener(val =>
+            {
+                if (_suppressUiEvents) return;
+                _desktopSettings.quietCompanionReactionsEnabled = val;
+                SaveDesktopSettings();
+                ApplyAllSettingsToServices();
+                SyncSetupWizardControls();
+            });
         }
 
         private void SubscribeBusEvents()
@@ -1130,6 +1220,7 @@ namespace JoyfulPascal.Desktop.UI
             _eventBus.Subscribe<ChatMessageAddedEvent>(HandleChatMessageAdded);
             _eventBus.Subscribe<LlmStatusChangedEvent>(HandleLlmStatusChanged);
             _eventBus.Subscribe<VoiceEngineStatusChangedEvent>(HandleVoiceEngineStatusChanged);
+            _eventBus.Subscribe<WhisperSttStatusChangedEvent>(HandleWhisperSttStatusChanged);
             _eventBus.Subscribe<SettingsUpdatedEvent>(HandleSettingsUpdated);
             _eventBus.Subscribe<TasksAndRemindersUpdatedEvent>(HandleTasksUpdated);
             _eventBus.Subscribe<CompanionSpeechRequestedEvent>(HandleSpeechRequested);
@@ -1147,6 +1238,7 @@ namespace JoyfulPascal.Desktop.UI
             _eventBus.Unsubscribe<ChatMessageAddedEvent>(HandleChatMessageAdded);
             _eventBus.Unsubscribe<LlmStatusChangedEvent>(HandleLlmStatusChanged);
             _eventBus.Unsubscribe<VoiceEngineStatusChangedEvent>(HandleVoiceEngineStatusChanged);
+            _eventBus.Unsubscribe<WhisperSttStatusChangedEvent>(HandleWhisperSttStatusChanged);
             _eventBus.Unsubscribe<SettingsUpdatedEvent>(HandleSettingsUpdated);
             _eventBus.Unsubscribe<TasksAndRemindersUpdatedEvent>(HandleTasksUpdated);
             _eventBus.Unsubscribe<CompanionSpeechRequestedEvent>(HandleSpeechRequested);
@@ -1180,6 +1272,14 @@ namespace JoyfulPascal.Desktop.UI
             _lastVoiceEngineStatus = evt.Status;
             _lastVoiceEngineDetail = evt.Detail;
             UpdateVoiceEngineStatusReadout();
+        }
+
+        private void HandleWhisperSttStatusChanged(WhisperSttStatusChangedEvent evt)
+        {
+            if (_isShutdown || _view == null) return;
+            _lastWhisperStatus = evt.Status;
+            _lastWhisperDetail = evt.Detail;
+            UpdateWhisperStatusReadout();
         }
 
         private void HandleSettingsUpdated(SettingsUpdatedEvent evt)
@@ -1295,6 +1395,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.EnvironmentModalRoot != null) _view.EnvironmentModalRoot.SetActive(drawer == ActiveDrawer.Environment);
             if (_view.PlaylistModalRoot != null) _view.PlaylistModalRoot.SetActive(drawer == ActiveDrawer.Playlist);
             if (_view.WardrobeModalRoot != null) _view.WardrobeModalRoot.SetActive(drawer == ActiveDrawer.Wardrobe);
+            if (_view.SetupWizardRoot != null) _view.SetupWizardRoot.SetActive(drawer == ActiveDrawer.SetupWizard);
 
             bool isStudioMode = _windowController == null || _windowController.CurrentMode == DesktopWindowMode.Studio;
             UpdateCameraModalFraming(drawer, isStudioMode);
@@ -1320,6 +1421,11 @@ namespace JoyfulPascal.Desktop.UI
             else if (drawer == ActiveDrawer.Clipboard)
             {
                 _view.ClipboardMenuRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+            }
+            else if (drawer == ActiveDrawer.SetupWizard)
+            {
+                SyncSetupWizardControls();
+                _view.SetupWizardRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
             }
             else
             {
@@ -1976,6 +2082,12 @@ namespace JoyfulPascal.Desktop.UI
                 _view.AiTabLlmStatusText.color = badgeColor;
             }
 
+            if (_view.WizardLlmStatusText != null)
+            {
+                _view.WizardLlmStatusText.text = $"LLM: {safeLabel}";
+                _view.WizardLlmStatusText.color = badgeColor;
+            }
+
             if (_view.ChatConnectLlmButton != null)
             {
                 _view.ChatConnectLlmButton.gameObject.SetActive(state != LlmConnectionState.Connected);
@@ -2133,6 +2245,44 @@ namespace JoyfulPascal.Desktop.UI
 
             _view.VoiceEngineStatusText.text = text;
             _view.VoiceEngineStatusText.color = color;
+
+            if (_view.WizardVoiceStatusText != null)
+            {
+                _view.WizardVoiceStatusText.text = $"Voice ({(lang == VoiceLanguage.Japanese ? "JP" : "EN")}): {text}";
+                _view.WizardVoiceStatusText.color = color;
+            }
+        }
+
+        private void UpdateWhisperStatusReadout()
+        {
+            if (_view?.WizardWhisperStatusText == null) return;
+
+            string text;
+            Color color;
+            switch (_lastWhisperStatus)
+            {
+                case WhisperSttStatus.Ready:
+                    text = "Whisper STT: Ready (Loopback)";
+                    color = DesktopUiTheme.AccentEmerald;
+                    break;
+                case WhisperSttStatus.Probing:
+                    text = "Whisper STT: Checking...";
+                    color = DesktopUiTheme.AccentCyan;
+                    break;
+                case WhisperSttStatus.Unavailable:
+                    text = string.IsNullOrWhiteSpace(_lastWhisperDetail)
+                        ? "Whisper STT: Unavailable"
+                        : $"Whisper STT: {_lastWhisperDetail}";
+                    color = DesktopUiTheme.AccentDanger;
+                    break;
+                default:
+                    text = "Whisper STT: Idle";
+                    color = DesktopUiTheme.AccentAmber;
+                    break;
+            }
+
+            _view.WizardWhisperStatusText.text = text;
+            _view.WizardWhisperStatusText.color = color;
         }
 
         private string GetActiveVoicePresetDisplayName(VoiceLanguage lang)
@@ -2253,6 +2403,8 @@ namespace JoyfulPascal.Desktop.UI
 
                 UpdateLanguageControls();
                 UpdateVoiceEngineStatusReadout();
+                UpdateWhisperStatusReadout();
+                SyncSetupWizardControls();
                 SyncStudioControlsFromDto();
             }
             finally
@@ -2516,8 +2668,9 @@ namespace JoyfulPascal.Desktop.UI
 
             return new LlmChatRequest
             {
-                BaseUrl = _desktopSettings?.lmStudioUrl ?? DesktopSettingsDto.DefaultLmStudioUrl,
-                Model = _desktopSettings?.selectedModel ?? string.Empty,
+                BaseUrl = _desktopSettings != null ? _desktopSettings.ResolveActiveLlmUrl() : DesktopSettingsDto.DefaultLmStudioUrl,
+                BackendKind = _desktopSettings != null ? _desktopSettings.ResolveLlmBackendKind() : LlmBackendKind.LmStudio,
+                Model = _desktopSettings != null ? _desktopSettings.ResolveActiveChatModel() : string.Empty,
                 SystemPrompt = _companionSettings?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
                 UserMessage = userPrompt,
                 PinnedMemories = _storage?.LoadPinnedMemories(),
@@ -2527,6 +2680,225 @@ namespace JoyfulPascal.Desktop.UI
                 LlmEnabled = true,
                 PreferBilingualJapanese = IsJapaneseLanguageActive()
             };
+        }
+
+        private void OnWizardBackendSelected(LlmBackendKind backend)
+        {
+            if (_suppressUiEvents || _desktopSettings == null) return;
+            _desktopSettings.llmBackend = LlmBackendHelper.ToConfigString(backend);
+            SaveDesktopSettings();
+            SyncSetupWizardControls();
+
+            if (_llmProvider != null)
+            {
+                string url = _desktopSettings.ResolveActiveLlmUrl();
+                string model = _desktopSettings.ResolveActiveChatModel();
+                _ = _llmProvider.WarmupAsync(url, backend, model, _shutdownCts != null ? _shutdownCts.Token : CancellationToken.None);
+            }
+        }
+
+        private void OnWizardModelModeToggled()
+        {
+            if (_suppressUiEvents || _desktopSettings == null) return;
+            _desktopSettings.useDeepModelMode = !_desktopSettings.useDeepModelMode;
+            SaveDesktopSettings();
+            SyncSetupWizardControls();
+        }
+
+        private void SaveWizardLlmUrl()
+        {
+            if (_suppressUiEvents || _view?.WizardLlmUrlInput == null || _desktopSettings == null) return;
+            string url = _view.WizardLlmUrlInput.text;
+            if (!LoopbackUrlValidator.TryValidate(url, out _, out _)) return;
+
+            string trimmed = url.Trim();
+            switch (_desktopSettings.ResolveLlmBackendKind())
+            {
+                case LlmBackendKind.Ollama:
+                    _desktopSettings.ollamaUrl = trimmed;
+                    break;
+                case LlmBackendKind.LlamaCpp:
+                    _desktopSettings.llamaCppUrl = trimmed;
+                    break;
+                default:
+                    _desktopSettings.lmStudioUrl = trimmed;
+                    (_lmStudioManager as LmStudioProcessManager)?.ConfigureBaseUrl(trimmed);
+                    break;
+            }
+            SaveDesktopSettings();
+        }
+
+        private void SaveWizardWhisperUrl()
+        {
+            if (_suppressUiEvents || _view?.WizardWhisperUrlInput == null || _desktopSettings == null) return;
+            string url = _view.WizardWhisperUrlInput.text;
+            if (!LoopbackUrlValidator.TryValidate(url, out _, out _)) return;
+
+            _desktopSettings.whisperUrl = url.Trim();
+            SaveDesktopSettings();
+            _pushToTalkController?.ApplySettings(_desktopSettings);
+        }
+
+        private async void OnWizardDiscoverAndWarmupClicked()
+        {
+            if (_isShutdown || _view == null || _llmProvider == null) return;
+
+            string url = _view.WizardLlmUrlInput != null && !string.IsNullOrWhiteSpace(_view.WizardLlmUrlInput.text)
+                ? _view.WizardLlmUrlInput.text.Trim()
+                : _desktopSettings.ResolveActiveLlmUrl();
+
+            if (!LoopbackUrlValidator.TryValidate(url, out _, out string err))
+            {
+                ValidateUrlFieldStatus(_view.WizardLlmUrlStatusText, url);
+                if (_view.WizardLlmStatusText != null)
+                {
+                    _view.WizardLlmStatusText.text = $"LLM Blocked: {err}";
+                    _view.WizardLlmStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+                return;
+            }
+
+            SaveWizardLlmUrl();
+            LlmBackendKind backend = _desktopSettings.ResolveLlmBackendKind();
+
+            try
+            {
+                IReadOnlyList<string> models = await _llmProvider.DiscoverModelsAsync(url, backend, _shutdownCts.Token);
+                if (_isShutdown || _view == null) return;
+
+                _discoveredModels.Clear();
+                if (models != null)
+                {
+                    _discoveredModels.AddRange(models);
+                }
+                RebuildModelsList();
+
+                string targetModel = _desktopSettings.ResolveActiveChatModel();
+                if (string.IsNullOrWhiteSpace(targetModel) && _discoveredModels.Count > 0)
+                {
+                    targetModel = _discoveredModels[0];
+                }
+
+                await _llmProvider.WarmupAsync(url, backend, targetModel, _shutdownCts.Token);
+                if (!_isShutdown && _view != null)
+                {
+                    SyncSetupWizardControls();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown && _view?.WizardLlmStatusText != null)
+                {
+                    _view.WizardLlmStatusText.text = $"LLM Error: {ex.Message}";
+                    _view.WizardLlmStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+            }
+        }
+
+        private async void OnWizardCheckWhisperClicked()
+        {
+            if (_isShutdown || _view == null || _sttProvider == null) return;
+
+            string url = _view.WizardWhisperUrlInput != null && !string.IsNullOrWhiteSpace(_view.WizardWhisperUrlInput.text)
+                ? _view.WizardWhisperUrlInput.text.Trim()
+                : _desktopSettings.whisperUrl;
+
+            if (!LoopbackUrlValidator.TryValidate(url, out _, out string err))
+            {
+                ValidateUrlFieldStatus(_view.WizardWhisperUrlStatusText, url);
+                if (_view.WizardWhisperStatusText != null)
+                {
+                    _view.WizardWhisperStatusText.text = $"Whisper Blocked: {err}";
+                    _view.WizardWhisperStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+                return;
+            }
+
+            SaveWizardWhisperUrl();
+            try
+            {
+                await _sttProvider.ProbeHealthAsync(url, _shutdownCts.Token);
+                if (!_isShutdown && _view != null)
+                {
+                    UpdateWhisperStatusReadout();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown && _view?.WizardWhisperStatusText != null)
+                {
+                    _view.WizardWhisperStatusText.text = $"Whisper Error: {ex.Message}";
+                    _view.WizardWhisperStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+            }
+        }
+
+        private void SyncSetupWizardControls()
+        {
+            if (_view == null || _desktopSettings == null) return;
+
+            bool prevSuppress = _suppressUiEvents;
+            _suppressUiEvents = true;
+            try
+            {
+                LlmBackendKind activeBackend = _desktopSettings.ResolveLlmBackendKind();
+                foreach (var kvp in _view.WizardBackendButtons)
+                {
+                    bool selected = kvp.Key == activeBackend;
+                    Image img = kvp.Value != null ? kvp.Value.GetComponent<Image>() : null;
+                    if (img != null) img.color = selected ? DesktopUiTheme.ButtonSelectedBg : DesktopUiTheme.ButtonBg;
+                }
+
+                if (_view.WizardModelModeLabel != null)
+                {
+                    _view.WizardModelModeLabel.text = _desktopSettings.useDeepModelMode
+                        ? "Model Mode: Deep Study"
+                        : "Model Mode: Fast Chat";
+                }
+
+                string activeUrl = _desktopSettings.ResolveActiveLlmUrl();
+                if (_view.WizardLlmUrlInput != null)
+                {
+                    _view.WizardLlmUrlInput.text = activeUrl;
+                    ValidateUrlFieldStatus(_view.WizardLlmUrlStatusText, activeUrl);
+                }
+
+                if (_view.WizardWhisperUrlInput != null)
+                {
+                    string wUrl = string.IsNullOrWhiteSpace(_desktopSettings.whisperUrl)
+                        ? DesktopSettingsDto.DefaultWhisperUrl
+                        : _desktopSettings.whisperUrl;
+                    _view.WizardWhisperUrlInput.text = wUrl;
+                    ValidateUrlFieldStatus(_view.WizardWhisperUrlStatusText, wUrl);
+                }
+
+                if (_view.WizardPushToTalkToggle != null)
+                {
+                    _view.WizardPushToTalkToggle.isOn = _desktopSettings.pushToTalkEnabled;
+                }
+                if (_view.WizardQuietReactionsToggle != null)
+                {
+                    _view.WizardQuietReactionsToggle.isOn = _desktopSettings.quietCompanionReactionsEnabled;
+                }
+
+                UpdateLlmStatusBadge(
+                    _llmProvider != null ? _llmProvider.LastConnectionState : LlmConnectionState.Unknown,
+                    _llmProvider != null ? _llmProvider.ActiveBackendLabel : "Offline Persona");
+                UpdateVoiceEngineStatusReadout();
+                UpdateWhisperStatusReadout();
+            }
+            finally
+            {
+                _suppressUiEvents = prevSuppress;
+            }
         }
 
         private bool TryGetUnityClientPointer(out Vector2 unityClientPos)
@@ -2576,6 +2948,7 @@ namespace JoyfulPascal.Desktop.UI
 
         private void CancelActiveChat()
         {
+            _activeChatGeneration++;
             if (_activeChatCts != null)
             {
                 _activeChatCts.Cancel();

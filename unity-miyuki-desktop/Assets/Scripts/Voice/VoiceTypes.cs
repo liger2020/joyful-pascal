@@ -249,4 +249,77 @@ namespace JoyfulPascal.Desktop.Voice
             Enabled = enabled;
         }
     }
+
+    /// <summary>
+    /// Runtime readiness state of the local loopback Whisper speech-to-text server.
+    /// </summary>
+    public enum WhisperSttStatus
+    {
+        Stopped = 0,
+        Probing = 1,
+        Ready = 2,
+        Unavailable = 3
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when the local Whisper STT server status changes.
+    /// </summary>
+    public readonly struct WhisperSttStatusChangedEvent
+    {
+        public readonly WhisperSttStatus Status;
+        public readonly string Detail;
+
+        public WhisperSttStatusChangedEvent(WhisperSttStatus status, string detail = null)
+        {
+            Status = status;
+            Detail = detail ?? string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when global Push-to-Talk microphone capture starts or stops.
+    /// </summary>
+    public readonly struct PushToTalkStateChangedEvent
+    {
+        public readonly bool IsRecording;
+        public readonly float InputLevel01;
+        public readonly string StatusText;
+
+        public PushToTalkStateChangedEvent(bool isRecording, float inputLevel01 = 0f, string statusText = null)
+        {
+            IsRecording = isRecording;
+            InputLevel01 = inputLevel01;
+            StatusText = statusText ?? string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Whisper STT produces a non-empty user transcript.
+    /// </summary>
+    public readonly struct SttTranscriptReadyEvent
+    {
+        public readonly string Transcript;
+        public readonly string Language;
+        public readonly bool AutoSubmit;
+
+        public SttTranscriptReadyEvent(string transcript, string language = null, bool autoSubmit = true)
+        {
+            Transcript = transcript ?? string.Empty;
+            Language = language ?? string.Empty;
+            AutoSubmit = autoSubmit;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Push-to-Talk or user barge-in interrupts active speech/chat.
+    /// </summary>
+    public readonly struct BargeInRequestedEvent
+    {
+        public readonly string Source;
+
+        public BargeInRequestedEvent(string source = null)
+        {
+            Source = source ?? string.Empty;
+        }
+    }
 }

@@ -204,6 +204,32 @@ namespace JoyfulPascal.Desktop.Storage
                 ? src.voiceVoxUrl.Trim()
                 : DesktopSettingsDto.DefaultVoiceVoxUrl;
 
+            string safeOllamaUrl = LoopbackUrlValidator.IsValidLoopbackUrl(src.ollamaUrl)
+                ? src.ollamaUrl.Trim()
+                : DesktopSettingsDto.DefaultOllamaUrl;
+
+            string safeLlamaCppUrl = LoopbackUrlValidator.IsValidLoopbackUrl(src.llamaCppUrl)
+                ? src.llamaCppUrl.Trim()
+                : DesktopSettingsDto.DefaultLlamaCppUrl;
+
+            string safeWhisperUrl = LoopbackUrlValidator.IsValidLoopbackUrl(src.whisperUrl)
+                ? src.whisperUrl.Trim()
+                : DesktopSettingsDto.DefaultWhisperUrl;
+
+            string safeLlmBackend = LlmBackendHelper.ToConfigString(LlmBackendHelper.ParseBackendKind(src.llmBackend));
+
+            string safeFastModel = CleanString(src.fastChatModel, string.Empty, 256, allowNewlines: false);
+            if (safeFastModel.Length > 0 && !LmStudioProcessManager.IsSafeModelIdentifier(safeFastModel))
+            {
+                safeFastModel = string.Empty;
+            }
+
+            string safeDeepModel = CleanString(src.deepStudyModel, string.Empty, 256, allowNewlines: false);
+            if (safeDeepModel.Length > 0 && !LmStudioProcessManager.IsSafeModelIdentifier(safeDeepModel))
+            {
+                safeDeepModel = string.Empty;
+            }
+
             string safeVoiceLanguage = VoiceProsodyMapper.ToLanguageCode(VoiceProsodyMapper.ParseLanguage(src.voiceLanguage));
             string safeEnPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.English, src.englishVoicePreset);
             string safeJaPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.Japanese, src.japaneseVoicePreset);
@@ -259,7 +285,16 @@ namespace JoyfulPascal.Desktop.Storage
                 accessoryGlassesEnabled = src.accessoryGlassesEnabled,
                 accessoryHeadphonesEnabled = src.accessoryHeadphonesEnabled,
                 smartAutoAttireEnabled = src.smartAutoAttireEnabled,
-                activeWardrobeSlotId = CleanString(src.activeWardrobeSlotId, string.Empty, 128, allowNewlines: false)
+                activeWardrobeSlotId = CleanString(src.activeWardrobeSlotId, string.Empty, 128, allowNewlines: false),
+                llmBackend = safeLlmBackend,
+                ollamaUrl = safeOllamaUrl,
+                llamaCppUrl = safeLlamaCppUrl,
+                useDeepModelMode = src.useDeepModelMode,
+                fastChatModel = safeFastModel,
+                deepStudyModel = safeDeepModel,
+                whisperUrl = safeWhisperUrl,
+                pushToTalkEnabled = src.pushToTalkEnabled,
+                quietCompanionReactionsEnabled = src.quietCompanionReactionsEnabled
             };
         }
 
@@ -562,6 +597,21 @@ namespace JoyfulPascal.Desktop.Storage
             dto.todayFocusMinutes = ReadInt(obj, "todayFocusMinutes", dto.todayFocusMinutes, 0, 1440);
             dto.lastFocusDateIso = ReadString(obj, "lastFocusDateIso", dto.lastFocusDateIso);
             dto.hudZenMode = ReadBool(obj, "hudZenMode", dto.hudZenMode);
+            dto.keepsakeSnowflakeUnlocked = ReadBool(obj, "keepsakeSnowflakeUnlocked", dto.keepsakeSnowflakeUnlocked);
+            dto.activeOutfitId = ReadString(obj, "activeOutfitId", dto.activeOutfitId);
+            dto.accessoryGlassesEnabled = ReadBool(obj, "accessoryGlassesEnabled", dto.accessoryGlassesEnabled);
+            dto.accessoryHeadphonesEnabled = ReadBool(obj, "accessoryHeadphonesEnabled", dto.accessoryHeadphonesEnabled);
+            dto.smartAutoAttireEnabled = ReadBool(obj, "smartAutoAttireEnabled", dto.smartAutoAttireEnabled);
+            dto.activeWardrobeSlotId = ReadString(obj, "activeWardrobeSlotId", dto.activeWardrobeSlotId);
+            dto.llmBackend = ReadString(obj, "llmBackend", dto.llmBackend);
+            dto.ollamaUrl = ReadString(obj, "ollamaUrl", dto.ollamaUrl);
+            dto.llamaCppUrl = ReadString(obj, "llamaCppUrl", dto.llamaCppUrl);
+            dto.useDeepModelMode = ReadBool(obj, "useDeepModelMode", dto.useDeepModelMode);
+            dto.fastChatModel = ReadString(obj, "fastChatModel", dto.fastChatModel);
+            dto.deepStudyModel = ReadString(obj, "deepStudyModel", dto.deepStudyModel);
+            dto.whisperUrl = ReadString(obj, "whisperUrl", dto.whisperUrl);
+            dto.pushToTalkEnabled = ReadBool(obj, "pushToTalkEnabled", dto.pushToTalkEnabled);
+            dto.quietCompanionReactionsEnabled = ReadBool(obj, "quietCompanionReactionsEnabled", dto.quietCompanionReactionsEnabled);
             return dto;
         }
 
@@ -795,7 +845,22 @@ namespace JoyfulPascal.Desktop.Storage
                 { "totalFocusSessions", d.totalFocusSessions },
                 { "todayFocusMinutes", d.todayFocusMinutes },
                 { "lastFocusDateIso", d.lastFocusDateIso },
-                { "hudZenMode", d.hudZenMode }
+                { "hudZenMode", d.hudZenMode },
+                { "keepsakeSnowflakeUnlocked", d.keepsakeSnowflakeUnlocked },
+                { "activeOutfitId", d.activeOutfitId },
+                { "accessoryGlassesEnabled", d.accessoryGlassesEnabled },
+                { "accessoryHeadphonesEnabled", d.accessoryHeadphonesEnabled },
+                { "smartAutoAttireEnabled", d.smartAutoAttireEnabled },
+                { "activeWardrobeSlotId", d.activeWardrobeSlotId },
+                { "llmBackend", d.llmBackend },
+                { "ollamaUrl", d.ollamaUrl },
+                { "llamaCppUrl", d.llamaCppUrl },
+                { "useDeepModelMode", d.useDeepModelMode },
+                { "fastChatModel", d.fastChatModel },
+                { "deepStudyModel", d.deepStudyModel },
+                { "whisperUrl", d.whisperUrl },
+                { "pushToTalkEnabled", d.pushToTalkEnabled },
+                { "quietCompanionReactionsEnabled", d.quietCompanionReactionsEnabled }
             };
         }
 

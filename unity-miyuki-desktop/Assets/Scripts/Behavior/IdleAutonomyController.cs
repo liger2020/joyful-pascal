@@ -3,6 +3,7 @@ using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Behavior
@@ -20,6 +21,7 @@ namespace JoyfulPascal.Desktop.Behavior
         public const double DoubleBlinkProbability = 0.18;
         public const float DefaultMinThoughtIntervalSeconds = 240f; // 4 min
         public const float DefaultMaxThoughtIntervalSeconds = 480f; // 8 min
+        public const float DefaultQuietStretchIntervalSeconds = 2700f; // 45 min
 
         private static readonly (string LineId, string Text, string JapaneseText, string Emotion, string Gesture)[] AmbientNudges =
         {
@@ -61,7 +63,11 @@ namespace JoyfulPascal.Desktop.Behavior
         private int _nudgeIndex;
         private bool _isUserTyping;
         private bool _isFocusWorkActive;
+        private bool _isFocusPaused;
         private bool _isDndSuppressed;
+        private bool _quietCompanionReactionsEnabled;
+        private float _quietStretchIntervalSeconds = DefaultQuietStretchIntervalSeconds;
+        private float _uninterruptedFocusSeconds;
 
         public string ModuleId => nameof(IdleAutonomyController);
         public bool IsAutonomyEnabled => _autonomyEnabled;
@@ -70,6 +76,9 @@ namespace JoyfulPascal.Desktop.Behavior
         public float CurrentBlinkWeight => _currentBlinkWeight;
         public float MinThoughtIntervalSeconds => _minThoughtIntervalSeconds;
         public float MaxThoughtIntervalSeconds => _maxThoughtIntervalSeconds;
+        public bool QuietCompanionReactionsEnabled => _quietCompanionReactionsEnabled;
+        public float QuietStretchIntervalSeconds => _quietStretchIntervalSeconds;
+        public float UninterruptedFocusSeconds => _uninterruptedFocusSeconds;
 
         public IdleAutonomyController(
             Func<string> emotionReader = null,
@@ -109,6 +118,7 @@ namespace JoyfulPascal.Desktop.Behavior
             float dt = ComputeStepDelta(deltaTime);
             UpdateBlink(dt);
             UpdateAmbientThoughts(dt);
+            UpdateQuietCompanionReactions(dt);
         }
 
         public void Shutdown()
@@ -158,6 +168,12 @@ namespace JoyfulPascal.Desktop.Behavior
         {
             if (settings == null) return;
 
+            _quietCompanionReactionsEnabled = settings.quietCompanionReactionsEnabled;
+            if (!_quietCompanionReactionsEnabled)
+            {
+                _uninterruptedFocusSeconds = 0f;
+            }
+
             if (settings.idleThoughtIntervalMinutes <= 0)
             {
                 Configure(settings.idleAutonomyEnabled, DefaultMinThoughtIntervalSeconds, DefaultMaxThoughtIntervalSeconds);
@@ -166,6 +182,16 @@ namespace JoyfulPascal.Desktop.Behavior
 
             float targetSec = Math.Clamp(settings.idleThoughtIntervalMinutes, 1, 240) * 60f;
             Configure(settings.idleAutonomyEnabled, targetSec * 0.75f, targetSec);
+        }
+
+        public void ConfigureQuietReactions(bool enabled, float stretchIntervalSeconds = DefaultQuietStretchIntervalSeconds)
+        {
+            _quietCompanionReactionsEnabled = enabled;
+            _quietStretchIntervalSeconds = Mathf.Max(1f, float.IsNaN(stretchIntervalSeconds) ? DefaultQuietStretchIntervalSeconds : stretchIntervalSeconds);
+            if (!enabled)
+            {
+                _uninterruptedFocusSeconds = 0f;
+            }
         }
 
         private float ComputeStepDelta(float deltaTime)
@@ -262,6 +288,48 @@ namespace JoyfulPascal.Desktop.Behavior
             EmitAmbientNudge();
         }
 
+        private void UpdateQuietCompanionReactions(float dt)
+        {
+            if (!_quietCompanionReactionsEnabled || !_isFocusWorkActive || _isFocusPaused)
+            {
+                _uninterruptedFocusSeconds = 0f;
+                return;
+            }
+
+            _uninterruptedFocusSeconds += dt;
+            if (_uninterruptedFocusSeconds < _quietStretchIntervalSeconds)
+            {
+                return;
+            }
+
+            if (_isDndSuppressed || _isUserTyping || IsCurrentlySpeaking())
+            {
+                return;
+            }
+
+            if (_bridge == null || !_bridge.IsSeatedMode)
+            {
+                return;
+            }
+
+            if (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive)
+            {
+                return;
+            }
+
+            if (_bridge.ActivityController != null)
+            {
+                MiyukiActivityState act = _bridge.ActivityController.CurrentActivity;
+                if (act != MiyukiActivityState.SeatedIdle && act != MiyukiActivityState.WorkingFocus)
+                {
+                    return;
+                }
+            }
+
+            _uninterruptedFocusSeconds = 0f;
+            _bridge.SetActivity("BreakStretch", syncCamera: false);
+        }
+
         private void EmitAmbientNudge()
         {
             if (_bridge != null && string.Equals(_bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase))
@@ -343,6 +411,11 @@ namespace JoyfulPascal.Desktop.Behavior
         private void HandlePomodoroPhaseChanged(PomodoroPhaseChangedEvent evt)
         {
             _isFocusWorkActive = evt.Phase == PomodoroPhase.FocusWork;
+            _isFocusPaused = evt.IsPaused;
+            if (!_isFocusWorkActive || _isFocusPaused)
+            {
+                _uninterruptedFocusSeconds = 0f;
+            }
         }
 
         private void HandleSettingsUpdated(SettingsUpdatedEvent evt)
@@ -353,6 +426,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private void HandleAvatarInteraction(AvatarInteractionEvent evt)
         {
             ScheduleNextThought();
+            _uninterruptedFocusSeconds = 0f;
         }
     }
 }

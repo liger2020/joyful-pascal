@@ -122,41 +122,53 @@ namespace JoyfulPascal.Desktop.AI
         {
             if (IsDone || string.IsNullOrWhiteSpace(line)) return;
 
-            if (!LocalLlmClient.TryParseSseLine(line, out string deltaContent, out bool isDone))
+            if (!LocalLlmClient.TryParseSseLine(line, out string deltaContent, out bool isDone) &&
+                !LocalLlmClient.TryParseOllamaNdjsonLine(line, out deltaContent, out isDone))
             {
                 return;
+            }
+
+            if (!string.IsNullOrEmpty(deltaContent))
+            {
+                ChunkEventCount++;
+                _rawText.Append(deltaContent);
+                ParsedCompanionReply parsed = EmotionGestureParser.Parse(_rawText.ToString());
+                onPartialParsed?.Invoke(parsed);
+                if (parsed.CleanText.Length > 0 &&
+                    !string.Equals(parsed.CleanText, LatestCleanText, StringComparison.Ordinal))
+                {
+                    LatestCleanText = parsed.CleanText;
+                    onPartialCleanText?.Invoke(LatestCleanText);
+                }
             }
 
             if (isDone)
             {
                 IsDone = true;
-                return;
-            }
-
-            if (string.IsNullOrEmpty(deltaContent)) return;
-
-            ChunkEventCount++;
-            _rawText.Append(deltaContent);
-            ParsedCompanionReply parsed = EmotionGestureParser.Parse(_rawText.ToString());
-            onPartialParsed?.Invoke(parsed);
-            if (parsed.CleanText.Length > 0 &&
-                !string.Equals(parsed.CleanText, LatestCleanText, StringComparison.Ordinal))
-            {
-                LatestCleanText = parsed.CleanText;
-                onPartialCleanText?.Invoke(LatestCleanText);
             }
         }
     }
 
     /// <summary>
-    /// Local loopback OpenAI-compatible LM Studio client with strict URL allowlist enforcement,
-    /// redirect refusal, streaming SSE delta parsing, and seamless offline persona fallback.
+    /// Local loopback multi-backend LLM client (LM Studio, Ollama, llama.cpp) with strict URL allowlist
+    /// enforcement, redirect refusal, SSE/NDJSON streaming, pre-warm, and offline persona fallback.
     /// </summary>
     public sealed class LocalLlmClient : ILlmProvider
     {
         public const int DiscoverTimeoutSeconds = 3;
         public const int ChatTimeoutSeconds = 30;
+        public const int WarmupTimeoutMilliseconds = 500;
         public const int MaxAllowedHistoryTurns = 40;
+
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+        public delegate Task<(bool Ok, long StatusCode, string Body, string Error)> LlmHttpOverride(
+            string method,
+            string url,
+            string jsonBody,
+            CancellationToken ct);
+
+        private readonly LlmHttpOverride _httpOverrideForTests;
+#endif
 
         private readonly ISystemClock _clock;
         private readonly LocalPersonaFallback _fallback;
@@ -176,52 +188,148 @@ namespace JoyfulPascal.Desktop.AI
             _eventBus = eventBus;
         }
 
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+        public LocalLlmClient(
+            ISystemClock clock,
+            LocalPersonaFallback fallback,
+            CompanionEventBus eventBus,
+            LlmHttpOverride httpOverrideForTests)
+            : this(clock, fallback, eventBus)
+        {
+            _httpOverrideForTests = httpOverrideForTests;
+        }
+#endif
+
         /// <summary>
-        /// Discovers loaded models from a validated loopback /v1/models endpoint.
+        /// Discovers loaded models from a validated loopback /v1/models endpoint (LM Studio default).
         /// Never issues outbound requests to non-loopback addresses.
         /// </summary>
-        public async Task<IReadOnlyList<string>> DiscoverModelsAsync(string baseUrl, CancellationToken ct = default)
+        public Task<IReadOnlyList<string>> DiscoverModelsAsync(string baseUrl, CancellationToken ct = default)
+        {
+            return DiscoverModelsAsync(baseUrl, LlmBackendKind.LmStudio, ct);
+        }
+
+        /// <summary>
+        /// Discovers loaded models for the specified loopback backend (LM Studio, Ollama, or llama.cpp).
+        /// </summary>
+        public async Task<IReadOnlyList<string>> DiscoverModelsAsync(
+            string baseUrl,
+            LlmBackendKind backend,
+            CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (!TryBuildV1Endpoint(baseUrl, "/v1/models", out Uri endpointUri, out string urlError))
+            string backendName = LlmBackendHelper.ToDisplayName(backend);
+            if (!LoopbackUrlValidator.TryValidate(baseUrl, out _, out string urlError))
             {
                 UpdateStatus(LlmConnectionState.Error, "Offline Persona", $"Blocked non-loopback LLM URL: {urlError}");
                 return Array.Empty<string>();
             }
 
-            UpdateStatus(LlmConnectionState.Discovering, ActiveBackendLabel, "Checking local LM Studio models...");
+            UpdateStatus(LlmConnectionState.Discovering, ActiveBackendLabel, $"Checking local {backendName} models...");
 
-            using (UnityWebRequest request = UnityWebRequest.Get(endpointUri.AbsoluteUri))
+            if (backend == LlmBackendKind.Ollama)
             {
-                request.redirectLimit = 0;
-                request.timeout = DiscoverTimeoutSeconds;
-
-                await SendAndWaitAsync(request, ct);
-                ct.ThrowIfCancellationRequested();
-
-                if (request.result != UnityWebRequest.Result.Success ||
-                    request.responseCode < 200 ||
-                    request.responseCode >= 300)
+                if (TryBuildV1Endpoint(baseUrl, "/api/tags", out Uri tagsUri, out _))
                 {
-                    string reason = !string.IsNullOrEmpty(request.error)
-                        ? request.error
-                        : $"HTTP {request.responseCode}";
-                    UpdateStatus(LlmConnectionState.FallbackOffline, "Offline Persona", $"LM Studio unreachable ({reason}).");
-                    return Array.Empty<string>();
+                    (bool tagsOk, long tagsCode, string tagsBody, _) = await SendGetAsync(tagsUri.AbsoluteUri, DiscoverTimeoutSeconds, ct);
+                    ct.ThrowIfCancellationRequested();
+
+                    if (tagsOk && tagsCode >= 200 && tagsCode < 300)
+                    {
+                        IReadOnlyList<string> ollamaModels = ParseOllamaTagsJson(tagsBody);
+                        if (ollamaModels.Count > 0)
+                        {
+                            UpdateStatus(LlmConnectionState.Connected, $"{backendName} ({ollamaModels[0]})", $"Discovered {ollamaModels.Count} local model(s).");
+                            return ollamaModels;
+                        }
+                    }
+                }
+            }
+
+            if (!TryBuildV1Endpoint(baseUrl, "/v1/models", out Uri endpointUri, out string v1Err))
+            {
+                UpdateStatus(LlmConnectionState.Error, "Offline Persona", $"Blocked non-loopback LLM URL: {v1Err}");
+                return Array.Empty<string>();
+            }
+
+            (bool ok, long code, string body, string err) = await SendGetAsync(endpointUri.AbsoluteUri, DiscoverTimeoutSeconds, ct);
+            ct.ThrowIfCancellationRequested();
+
+            if (!ok || code < 200 || code >= 300)
+            {
+                string reason = !string.IsNullOrEmpty(err) ? err : $"HTTP {code}";
+                UpdateStatus(LlmConnectionState.FallbackOffline, "Offline Persona", $"{backendName} unreachable ({reason}).");
+                return Array.Empty<string>();
+            }
+
+            IReadOnlyList<string> models = ParseModelsResponseJson(body);
+            if (models.Count == 0)
+            {
+                UpdateStatus(LlmConnectionState.FallbackOffline, "Offline Persona", $"{backendName} returned 0 loaded models.");
+            }
+            else
+            {
+                UpdateStatus(LlmConnectionState.Connected, $"{backendName} ({models[0]})", $"Discovered {models.Count} local model(s).");
+            }
+
+            return models;
+        }
+
+        /// <summary>
+        /// Performs a bounded <=500ms pre-warm probe/keep-alive on loopback without throwing on timeout.
+        /// </summary>
+        public async Task<bool> WarmupAsync(
+            string baseUrl,
+            LlmBackendKind backend = LlmBackendKind.LmStudio,
+            string model = null,
+            CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested || !LoopbackUrlValidator.TryValidate(baseUrl, out _, out _))
+            {
+                return false;
+            }
+
+            using var timeoutCts = new CancellationTokenSource(WarmupTimeoutMilliseconds);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+
+            try
+            {
+                if (backend == LlmBackendKind.Ollama && !string.IsNullOrWhiteSpace(model))
+                {
+                    if (!TryBuildV1Endpoint(baseUrl, "/api/chat", out Uri ollamaUri, out _))
+                    {
+                        return false;
+                    }
+
+                    var warmupPayload = new Dictionary<string, object>
+                    {
+                        { "model", model.Trim() },
+                        { "messages", new List<object>() },
+                        { "stream", false },
+                        { "keep_alive", "5m" }
+                    };
+                    string json = MiniJson.Serialize(warmupPayload, prettyPrint: false);
+                    (bool ok, long code, string _, string _) = await SendPostWarmupAsync(ollamaUri.AbsoluteUri, json, linkedCts.Token).ConfigureAwait(false);
+                    return ok && code >= 200 && code < 300;
                 }
 
-                IReadOnlyList<string> models = ParseModelsResponseJson(request.downloadHandler?.text);
-                if (models.Count == 0)
+                string path = backend == LlmBackendKind.Ollama ? "/api/tags" : "/v1/models";
+                if (!TryBuildV1Endpoint(baseUrl, path, out Uri probeUri, out _))
                 {
-                    UpdateStatus(LlmConnectionState.FallbackOffline, "Offline Persona", "LM Studio returned 0 loaded models.");
-                }
-                else
-                {
-                    UpdateStatus(LlmConnectionState.Connected, $"LM Studio ({models[0]})", $"Discovered {models.Count} local model(s).");
+                    return false;
                 }
 
-                return models;
+                (bool getOk, long getCode, string _, string _) = await SendGetAsync(probeUri.AbsoluteUri, timeoutSeconds: 1, linkedCts.Token).ConfigureAwait(false);
+                return getOk && getCode >= 200 && getCode < 300;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -255,6 +363,8 @@ namespace JoyfulPascal.Desktop.AI
                     "Local LLM disabled; using offline Shiba Miyuki persona.");
             }
 
+            string backendName = LlmBackendHelper.ToDisplayName(request.BackendKind);
+
             if (!TryBuildV1Endpoint(request.BaseUrl, "/v1/chat/completions", out Uri chatUri, out string urlError))
             {
                 return RunOfflineFallback(
@@ -268,7 +378,7 @@ namespace JoyfulPascal.Desktop.AI
             string resolvedModel = (request.Model ?? string.Empty).Trim();
             if (resolvedModel.Length == 0)
             {
-                IReadOnlyList<string> discovered = await DiscoverModelsAsync(request.BaseUrl, ct);
+                IReadOnlyList<string> discovered = await DiscoverModelsAsync(request.BaseUrl, request.BackendKind, ct);
                 if (discovered.Count == 0)
                 {
                     return RunOfflineFallback(
@@ -276,53 +386,56 @@ namespace JoyfulPascal.Desktop.AI
                         onPartialCleanText,
                         onPartialParsed,
                         LlmConnectionState.FallbackOffline,
-                        "LM Studio unreachable or 0 models loaded; using offline Shiba Miyuki persona.");
+                        $"{backendName} unreachable or 0 models loaded; using offline Shiba Miyuki persona.");
                 }
 
                 resolvedModel = discovered[0];
             }
 
             string payloadJson = BuildChatCompletionsPayloadJson(request, resolvedModel);
-            byte[] payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
             var accumulator = new SseStreamAccumulator();
             float startSeconds = _clock.RealtimeSinceStartup;
 
-            using (var uploadHandler = new UploadHandlerRaw(payloadBytes))
-            using (var sseHandler = new SseDownloadHandler(accumulator, onPartialCleanText, onPartialParsed))
-            using (var webRequest = new UnityWebRequest(chatUri.AbsoluteUri, UnityWebRequest.kHttpVerbPOST))
+            (bool requestSucceeded, long responseCode, string errorMsg) = await StreamPostAsync(
+                chatUri.AbsoluteUri,
+                payloadJson,
+                accumulator,
+                onPartialCleanText,
+                onPartialParsed,
+                ct);
+            ct.ThrowIfCancellationRequested();
+
+            if ((!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText)) &&
+                request.BackendKind == LlmBackendKind.Ollama &&
+                string.IsNullOrEmpty(accumulator.LatestCleanText) &&
+                TryBuildV1Endpoint(request.BaseUrl, "/api/chat", out Uri ollamaUri, out _))
             {
-                uploadHandler.contentType = "application/json";
-                webRequest.uploadHandler = uploadHandler;
-                webRequest.downloadHandler = sseHandler;
-                webRequest.disposeUploadHandlerOnDispose = false;
-                webRequest.disposeDownloadHandlerOnDispose = false;
-                webRequest.redirectLimit = 0;
-                webRequest.timeout = ChatTimeoutSeconds;
-
-                await SendAndWaitAsync(webRequest, ct);
+                string ollamaJson = BuildOllamaChatPayloadJson(request, resolvedModel);
+                accumulator = new SseStreamAccumulator();
+                (requestSucceeded, responseCode, errorMsg) = await StreamPostAsync(
+                    ollamaUri.AbsoluteUri,
+                    ollamaJson,
+                    accumulator,
+                    onPartialCleanText,
+                    onPartialParsed,
+                    ct);
                 ct.ThrowIfCancellationRequested();
+            }
 
-                accumulator.Complete(onPartialCleanText, onPartialParsed);
+            if (!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText))
+            {
+                string reason = !requestSucceeded
+                    ? (!string.IsNullOrEmpty(errorMsg) ? errorMsg : $"HTTP {responseCode}")
+                    : "Empty response stream";
 
-                bool requestSucceeded = webRequest.result == UnityWebRequest.Result.Success &&
-                                        webRequest.responseCode >= 200 &&
-                                        webRequest.responseCode < 300;
-
-                if (!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText))
+                if (string.IsNullOrEmpty(accumulator.LatestCleanText))
                 {
-                    string reason = !requestSucceeded
-                        ? (!string.IsNullOrEmpty(webRequest.error) ? webRequest.error : $"HTTP {webRequest.responseCode}")
-                        : "Empty response stream";
-
-                    if (string.IsNullOrEmpty(accumulator.LatestCleanText))
-                    {
-                        return RunOfflineFallback(
-                            request,
-                            onPartialCleanText,
-                            onPartialParsed,
-                            LlmConnectionState.FallbackOffline,
-                            $"LM Studio error ({reason}); using offline Shiba Miyuki persona.");
-                    }
+                    return RunOfflineFallback(
+                        request,
+                        onPartialCleanText,
+                        onPartialParsed,
+                        LlmConnectionState.FallbackOffline,
+                        $"{backendName} error ({reason}); using offline Shiba Miyuki persona.");
                 }
             }
 
@@ -340,8 +453,8 @@ namespace JoyfulPascal.Desktop.AI
                 : Math.Max(1f, finalParsed.CleanText.Length / 4f);
             float tokensPerSec = estimatedTokens / elapsed;
 
-            string backendLabel = $"LM Studio ({resolvedModel})";
-            UpdateStatus(LlmConnectionState.Connected, backendLabel, "Connected to local LM Studio.");
+            string backendLabel = $"{backendName} ({resolvedModel})";
+            UpdateStatus(LlmConnectionState.Connected, backendLabel, $"Connected to local {backendName}.");
 
             return new LlmChatResponse(
                 accumulator.RawText,
@@ -349,7 +462,7 @@ namespace JoyfulPascal.Desktop.AI
                 finalParsed.Emotion,
                 finalParsed.Gesture,
                 usedFallback: false,
-                statusNote: "Local LM Studio",
+                statusNote: $"Local {backendName}",
                 tokensPerSec: tokensPerSec,
                 modelUsed: resolvedModel,
                 spokenJapaneseText: finalParsed.SpokenJapaneseText);
@@ -453,10 +566,146 @@ namespace JoyfulPascal.Desktop.AI
         }
 
         /// <summary>
+        /// Parses Ollama /api/tags JSON ("models": [{"name": "..."}]) cleanly.
+        /// </summary>
+        public static IReadOnlyList<string> ParseOllamaTagsJson(string json)
+        {
+            if (!MiniJson.TryDeserialize(json, out object root, out _))
+            {
+                return Array.Empty<string>();
+            }
+
+            if (root is not Dictionary<string, object> rootObj ||
+                !rootObj.TryGetValue("models", out object modelsRaw) ||
+                modelsRaw is not List<object> modelsList)
+            {
+                return Array.Empty<string>();
+            }
+
+            var models = new List<string>(modelsList.Count);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < modelsList.Count; i++)
+            {
+                if (modelsList[i] is not Dictionary<string, object> entry) continue;
+
+                string candidate = null;
+                if (entry.TryGetValue("name", out object nameObj) && nameObj is string nameStr)
+                {
+                    candidate = nameStr;
+                }
+                else if (entry.TryGetValue("model", out object modelObj) && modelObj is string modelStr)
+                {
+                    candidate = modelStr;
+                }
+
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    string trimmed = candidate.Trim();
+                    if (seen.Add(trimmed))
+                    {
+                        models.Add(trimmed);
+                    }
+                }
+            }
+
+            return models;
+        }
+
+        /// <summary>
+        /// Parses a single Ollama /api/chat NDJSON line ({"message":{"content":"..."},"done":false}).
+        /// </summary>
+        public static bool TryParseOllamaNdjsonLine(string line, out string deltaContent, out bool isDone)
+        {
+            deltaContent = null;
+            isDone = false;
+
+            if (string.IsNullOrWhiteSpace(line)) return false;
+
+            string trimmed = line.Trim();
+            if (!trimmed.StartsWith("{", StringComparison.Ordinal)) return false;
+
+            if (!MiniJson.TryDeserialize(trimmed, out object root, out _) ||
+                root is not Dictionary<string, object> rootObj)
+            {
+                return false;
+            }
+
+            bool hasDone = rootObj.TryGetValue("done", out object doneObj) && doneObj is bool b && b;
+            isDone = hasDone;
+
+            if (rootObj.TryGetValue("message", out object msgRaw) &&
+                msgRaw is Dictionary<string, object> msgObj &&
+                msgObj.TryGetValue("content", out object contentObj) &&
+                contentObj is string contentStr)
+            {
+                deltaContent = contentStr;
+                return contentStr.Length > 0 || isDone;
+            }
+
+            if (rootObj.TryGetValue("response", out object respObj) && respObj is string respStr)
+            {
+                deltaContent = respStr;
+                return respStr.Length > 0 || isDone;
+            }
+
+            return isDone;
+        }
+
+        /// <summary>
+        /// Serializes an Ollama /api/chat streaming request payload with options and keep_alive.
+        /// </summary>
+        public static string BuildOllamaChatPayloadJson(LlmChatRequest request, string resolvedModel)
+        {
+            List<object> messages = BuildChatMessagesList(request);
+            float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
+                ? 0.65f
+                : Math.Clamp(request.Temperature, 0f, 2f);
+            int maxTokens = Math.Clamp(request.MaxTokens, 32, 2048);
+
+            var options = new Dictionary<string, object>
+            {
+                { "temperature", Math.Round(temp, 3, MidpointRounding.AwayFromZero) },
+                { "num_predict", maxTokens }
+            };
+
+            var payload = new Dictionary<string, object>
+            {
+                { "model", string.IsNullOrWhiteSpace(resolvedModel) ? "llama3.2" : resolvedModel.Trim() },
+                { "messages", messages },
+                { "stream", true },
+                { "options", options },
+                { "keep_alive", "5m" }
+            };
+
+            return MiniJson.Serialize(payload, prettyPrint: false);
+        }
+
+        /// <summary>
         /// Serializes an OpenAI /v1/chat/completions streaming request payload containing
         /// system prompt + pinned memories + trimmed conversation history + current user message.
         /// </summary>
         public static string BuildChatCompletionsPayloadJson(LlmChatRequest request, string resolvedModel)
+        {
+            List<object> messages = BuildChatMessagesList(request);
+
+            float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
+                ? 0.65f
+                : Math.Clamp(request.Temperature, 0f, 2f);
+            int maxTokens = Math.Clamp(request.MaxTokens, 32, 2048);
+
+            var payload = new Dictionary<string, object>
+            {
+                { "model", string.IsNullOrWhiteSpace(resolvedModel) ? "local-model" : resolvedModel.Trim() },
+                { "messages", messages },
+                { "temperature", Math.Round(temp, 3, MidpointRounding.AwayFromZero) },
+                { "max_tokens", maxTokens },
+                { "stream", true }
+            };
+
+            return MiniJson.Serialize(payload, prettyPrint: false);
+        }
+
+        private static List<object> BuildChatMessagesList(LlmChatRequest request)
         {
             string systemContent = ComposeSystemPrompt(
                 request.SystemPrompt,
@@ -498,21 +747,113 @@ namespace JoyfulPascal.Desktop.AI
                 });
             }
 
-            float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
-                ? 0.65f
-                : Math.Clamp(request.Temperature, 0f, 2f);
-            int maxTokens = Math.Clamp(request.MaxTokens, 32, 2048);
+            return messages;
+        }
 
-            var payload = new Dictionary<string, object>
+        private async Task<(bool Ok, long StatusCode, string Body, string Error)> SendGetAsync(
+            string url,
+            int timeoutSeconds,
+            CancellationToken ct)
+        {
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+            if (_httpOverrideForTests != null)
             {
-                { "model", string.IsNullOrWhiteSpace(resolvedModel) ? "local-model" : resolvedModel.Trim() },
-                { "messages", messages },
-                { "temperature", Math.Round(temp, 3, MidpointRounding.AwayFromZero) },
-                { "max_tokens", maxTokens },
-                { "stream", true }
-            };
+                return await _httpOverrideForTests("GET", url, null, ct);
+            }
+#endif
+            using (UnityWebRequest request = UnityWebRequest.Get(url))
+            {
+                request.redirectLimit = 0;
+                request.timeout = Math.Max(1, timeoutSeconds);
 
-            return MiniJson.Serialize(payload, prettyPrint: false);
+                await SendAndWaitAsync(request, ct);
+                ct.ThrowIfCancellationRequested();
+
+                bool ok = request.result == UnityWebRequest.Result.Success &&
+                          request.responseCode >= 200 &&
+                          request.responseCode < 300;
+                string err = !string.IsNullOrEmpty(request.error) ? request.error : $"HTTP {request.responseCode}";
+                return (ok, request.responseCode, request.downloadHandler?.text ?? string.Empty, err);
+            }
+        }
+
+        private async Task<(bool Ok, long StatusCode, string Body, string Error)> SendPostWarmupAsync(
+            string url,
+            string jsonBody,
+            CancellationToken ct)
+        {
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+            if (_httpOverrideForTests != null)
+            {
+                return await _httpOverrideForTests("POST", url, jsonBody, ct).ConfigureAwait(false);
+            }
+#endif
+            byte[] payloadBytes = Encoding.UTF8.GetBytes(jsonBody ?? "{}");
+            using (var uploadHandler = new UploadHandlerRaw(payloadBytes))
+            using (var downloadHandler = new DownloadHandlerBuffer())
+            using (var webRequest = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            {
+                uploadHandler.contentType = "application/json";
+                webRequest.uploadHandler = uploadHandler;
+                webRequest.downloadHandler = downloadHandler;
+                webRequest.disposeUploadHandlerOnDispose = false;
+                webRequest.disposeDownloadHandlerOnDispose = false;
+                webRequest.redirectLimit = 0;
+                webRequest.timeout = 1;
+
+                await SendAndWaitAsync(webRequest, ct);
+                ct.ThrowIfCancellationRequested();
+
+                bool ok = webRequest.result == UnityWebRequest.Result.Success &&
+                          webRequest.responseCode >= 200 &&
+                          webRequest.responseCode < 300;
+                string err = !string.IsNullOrEmpty(webRequest.error) ? webRequest.error : $"HTTP {webRequest.responseCode}";
+                return (ok, webRequest.responseCode, downloadHandler.text ?? string.Empty, err);
+            }
+        }
+
+        private async Task<(bool Succeeded, long ResponseCode, string Error)> StreamPostAsync(
+            string url,
+            string payloadJson,
+            SseStreamAccumulator accumulator,
+            Action<string> onPartialCleanText,
+            Action<ParsedCompanionReply> onPartialParsed,
+            CancellationToken ct)
+        {
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+            if (_httpOverrideForTests != null)
+            {
+                (bool ok, long code, string body, string err) = await _httpOverrideForTests("POST", url, payloadJson, ct);
+                if (ok && code >= 200 && code < 300 && !string.IsNullOrEmpty(body))
+                {
+                    accumulator.FeedTextChunk(body, onPartialCleanText, onPartialParsed);
+                    accumulator.Complete(onPartialCleanText, onPartialParsed);
+                }
+                return (ok && code >= 200 && code < 300, code, err);
+            }
+#endif
+            byte[] payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
+            using (var uploadHandler = new UploadHandlerRaw(payloadBytes))
+            using (var sseHandler = new SseDownloadHandler(accumulator, onPartialCleanText, onPartialParsed))
+            using (var webRequest = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            {
+                uploadHandler.contentType = "application/json";
+                webRequest.uploadHandler = uploadHandler;
+                webRequest.downloadHandler = sseHandler;
+                webRequest.disposeUploadHandlerOnDispose = false;
+                webRequest.disposeDownloadHandlerOnDispose = false;
+                webRequest.redirectLimit = 0;
+                webRequest.timeout = ChatTimeoutSeconds;
+
+                await SendAndWaitAsync(webRequest, ct);
+                ct.ThrowIfCancellationRequested();
+
+                accumulator.Complete(onPartialCleanText, onPartialParsed);
+                bool requestSucceeded = webRequest.result == UnityWebRequest.Result.Success &&
+                                        webRequest.responseCode >= 200 &&
+                                        webRequest.responseCode < 300;
+                return (requestSucceeded, webRequest.responseCode, webRequest.error);
+            }
         }
 
         private LlmChatResponse RunOfflineFallback(

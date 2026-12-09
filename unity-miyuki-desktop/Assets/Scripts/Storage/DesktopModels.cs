@@ -120,6 +120,10 @@ namespace JoyfulPascal.Desktop.Storage
     public sealed class DesktopSettingsDto
     {
         public const string DefaultLmStudioUrl = "http://127.0.0.1:1234";
+        public const string DefaultOllamaUrl = "http://127.0.0.1:11434";
+        public const string DefaultLlamaCppUrl = "http://127.0.0.1:8080";
+        public const string DefaultWhisperUrl = "http://127.0.0.1:8178";
+        public const string DefaultLlmBackend = "LmStudio";
         public const string DefaultNeuralTtsUrl = "http://127.0.0.1:5002/v1/audio/speech";
         public const string DefaultVoiceVoxUrl = "http://127.0.0.1:50021";
         public const string DefaultVoiceLanguage = "en";
@@ -178,6 +182,51 @@ namespace JoyfulPascal.Desktop.Storage
         public bool smartAutoAttireEnabled = false;
         public string activeWardrobeSlotId = string.Empty;
 
+        // Round 2.3-B Multi-Backend LLM, Whisper STT/PTT, & Quiet Companion Reactions
+        public string llmBackend = DefaultLlmBackend;
+        public string ollamaUrl = DefaultOllamaUrl;
+        public string llamaCppUrl = DefaultLlamaCppUrl;
+        public bool useDeepModelMode = false;
+        public string fastChatModel = string.Empty;
+        public string deepStudyModel = string.Empty;
+        public string whisperUrl = DefaultWhisperUrl;
+        public bool pushToTalkEnabled = false;
+        public bool quietCompanionReactionsEnabled = false;
+
+        public LlmBackendKind ResolveLlmBackendKind()
+        {
+            return LlmBackendHelper.ParseBackendKind(llmBackend);
+        }
+
+        public string ResolveActiveLlmUrl()
+        {
+            return ResolveLlmBackendKind() switch
+            {
+                LlmBackendKind.Ollama => string.IsNullOrWhiteSpace(ollamaUrl) ? DefaultOllamaUrl : ollamaUrl.Trim(),
+                LlmBackendKind.LlamaCpp => string.IsNullOrWhiteSpace(llamaCppUrl) ? DefaultLlamaCppUrl : llamaCppUrl.Trim(),
+                _ => string.IsNullOrWhiteSpace(lmStudioUrl) ? DefaultLmStudioUrl : lmStudioUrl.Trim()
+            };
+        }
+
+        public string ResolveActiveChatModel()
+        {
+            if (useDeepModelMode && !string.IsNullOrWhiteSpace(deepStudyModel))
+            {
+                return deepStudyModel.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(fastChatModel))
+            {
+                return fastChatModel.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(selectedModel))
+            {
+                return selectedModel.Trim();
+            }
+            return !string.IsNullOrWhiteSpace(preferredLmStudioModel)
+                ? preferredLmStudioModel.Trim()
+                : string.Empty;
+        }
+
         public DesktopSettingsDto Clone()
         {
             return new DesktopSettingsDto
@@ -227,7 +276,16 @@ namespace JoyfulPascal.Desktop.Storage
                 accessoryGlassesEnabled = accessoryGlassesEnabled,
                 accessoryHeadphonesEnabled = accessoryHeadphonesEnabled,
                 smartAutoAttireEnabled = smartAutoAttireEnabled,
-                activeWardrobeSlotId = activeWardrobeSlotId
+                activeWardrobeSlotId = activeWardrobeSlotId,
+                llmBackend = llmBackend,
+                ollamaUrl = ollamaUrl,
+                llamaCppUrl = llamaCppUrl,
+                useDeepModelMode = useDeepModelMode,
+                fastChatModel = fastChatModel,
+                deepStudyModel = deepStudyModel,
+                whisperUrl = whisperUrl,
+                pushToTalkEnabled = pushToTalkEnabled,
+                quietCompanionReactionsEnabled = quietCompanionReactionsEnabled
             };
         }
     }

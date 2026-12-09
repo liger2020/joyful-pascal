@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Desktop;
 using TMPro;
 using UnityEngine;
@@ -158,6 +159,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button ExportBackupButton;
         public Button ImportBackupButton;
         public Button ClearChatButton;
+        public Button OpenSetupWizardAiButton;
 
         // Settings - Voice & Desktop Tab
         public Button VoiceLanguageButton;
@@ -194,6 +196,7 @@ namespace JoyfulPascal.Desktop.UI
         public Toggle ClickThroughLockToggle;
         public TextMeshProUGUI HotkeyDisplayText;
         public Toggle StartupToggle;
+        public Button OpenSetupWizardDesktopButton;
         public TextMeshProUGUI SettingsFeedbackText;
 
         // Phase 5-8 Studio 16:9 Frosted-Glass Cozy HUD
@@ -367,6 +370,27 @@ namespace JoyfulPascal.Desktop.UI
         public readonly List<Button> StoryChoiceButtons = new List<Button>(3);
         public readonly List<TextMeshProUGUI> StoryChoiceLabels = new List<TextMeshProUGUI>(3);
 
+        // Round 2.3-B Frosted-Glass Setup & Health Wizard Modal
+        public GameObject SetupWizardRoot;
+        public RectTransform SetupWizardRect;
+        public Button SetupWizardCloseButton;
+        public readonly Dictionary<LlmBackendKind, Button> WizardBackendButtons = new Dictionary<LlmBackendKind, Button>();
+        public Button WizardModelModeButton;
+        public TextMeshProUGUI WizardModelModeLabel;
+        public TextMeshProUGUI WizardLlmStatusText;
+        public TMP_InputField WizardLlmUrlInput;
+        public TextMeshProUGUI WizardLlmUrlStatusText;
+        public Button WizardDiscoverWarmupButton;
+        public TextMeshProUGUI WizardVoiceStatusText;
+        public Button WizardTestVoiceButton;
+        public TextMeshProUGUI WizardWhisperStatusText;
+        public TMP_InputField WizardWhisperUrlInput;
+        public TextMeshProUGUI WizardWhisperUrlStatusText;
+        public Button WizardCheckWhisperButton;
+        public Toggle WizardPushToTalkToggle;
+        public Toggle WizardQuietReactionsToggle;
+        public TextMeshProUGUI WizardTipsText;
+
         public void ShowTooltip(string text, RectTransform anchor)
         {
             if (TooltipRoot == null || TooltipRect == null || TooltipText == null || anchor == null || Canvas == null) return;
@@ -486,6 +510,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(TasksPopoverRect, studio, overlaySize: new Vector2(412f, 376f), studioSize: new Vector2(376f, 440f));
             PositionDrawer(SettingsDrawerRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(376f, 456f));
             PositionDrawer(WardrobeModalRect, studio, overlaySize: new Vector2(412f, 432f), studioSize: new Vector2(404f, 524f));
+            PositionDrawer(SetupWizardRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)
@@ -551,6 +576,7 @@ namespace JoyfulPascal.Desktop.UI
             BuildTasksPopover(root, theme, view);
             BuildSettingsDrawer(root, theme, view);
             StudioUiBuilder.BuildWardrobeModal(root, theme, view);
+            StudioUiBuilder.BuildSetupWizardModal(root, theme, view);
             BuildTooltip(root, theme, view);
 
             view.SpeechBubbleRoot.SetActive(false);
@@ -559,6 +585,7 @@ namespace JoyfulPascal.Desktop.UI
             view.TasksPopoverRoot.SetActive(false);
             view.SettingsDrawerRoot.SetActive(false);
             view.WardrobeModalRoot.SetActive(false);
+            if (view.SetupWizardRoot != null) view.SetupWizardRoot.SetActive(false);
             view.TooltipRoot.SetActive(false);
             view.ApplyWindowLayout(DesktopWindowMode.Overlay);
             SetLayerRecursively(canvasGo, 5); // Unity built-in "UI" layer
@@ -1146,6 +1173,7 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform col = DesktopUiTheme.CreateColumn("TabAiBody", parent, 6f, new RectOffset(4, 4, 4, 6));
 
             view.AiTabLlmStatusText = DesktopUiTheme.CreateText("AiTabStatus", col, theme, "Status: Offline Persona", 11f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
+            view.OpenSetupWizardAiButton = DesktopUiTheme.CreateButton("OpenSetupWizardAiBtn", col, theme, "Setup & Health Wizard", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, true, out _);
             view.ConnectLmStudioButton = DesktopUiTheme.CreateButton("ConnectLmStudioBtn", col, theme, "Connect / Load LM Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out view.ConnectLmStudioLabel);
             view.AutoStartLmStudioToggle = DesktopUiTheme.CreateToggle("AutoStartLmStudioToggle", col, theme, "Auto-Start LM Studio on Launch", 11f, false);
 
@@ -1237,7 +1265,8 @@ namespace JoyfulPascal.Desktop.UI
             AddEnumButtonRows(col, theme, snapSpecs, 3, DesktopUiTheme.TextPrimary, view.SnapAnchorButtons);
 
             view.CycleMonitorButton = DesktopUiTheme.CreateButton("CycleMonitorBtn", col, theme, "Cycle Monitor", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out _);
-            view.HotkeyDisplayText = DesktopUiTheme.CreateText("HotkeyInfo", col, theme, "Global Summon Hotkey: Ctrl + Shift + M", 11f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
+            view.OpenSetupWizardDesktopButton = DesktopUiTheme.CreateButton("OpenSetupWizardDesktopBtn", col, theme, "Setup & Health Wizard", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, true, out _);
+            view.HotkeyDisplayText = DesktopUiTheme.CreateText("HotkeyInfo", col, theme, "Hotkeys: Ctrl+Shift+M (Summon) • Ctrl+Shift+Space (PTT)", 10.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
             view.StartupToggle = DesktopUiTheme.CreateToggle("StartupToggle", col, theme, "Launch on Windows Startup", 12f, false);
 
             return col.gameObject;

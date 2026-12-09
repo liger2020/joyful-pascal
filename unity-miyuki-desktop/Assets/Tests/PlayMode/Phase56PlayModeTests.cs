@@ -1,9 +1,16 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
+using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.UI;
@@ -26,6 +33,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             public WindowRect Rect { get; private set; } = new WindowRect(100, 100, 460, 640);
             public event Action<TrayMenuCommand> OnTrayCommand { add { } remove { } }
             public event Action OnSummonHotkeyPressed { add { } remove { } }
+            public event Action OnPushToTalkHotkeyPressed { add { } remove { } }
             public event Action OnDisplayChanged { add { } remove { } }
             public void SetWindowModeStyle(DesktopWindowMode mode, bool clickThrough) { }
             public void SetClickThrough(bool clickThrough) { }
@@ -45,6 +53,8 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             public void HideTrayIcon() { }
             public bool RegisterSummonHotkey() => true;
             public void UnregisterSummonHotkey() { }
+            public bool RegisterPushToTalkHotkey() => true;
+            public void UnregisterPushToTalkHotkey() { }
             public string OpenFileDialog(string title, string filter, string defaultExt) => null;
             public string SaveFileDialog(string title, string filter, string defaultExt, string defaultFileName) => null;
             public void ProcessNativeMessages() { }
@@ -501,6 +511,240 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             {
                 UnityEngine.Object.Destroy(tex);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator Round23B_RealLoopbackHttp_WhisperStt_OllamaNdjson_AndSetupWizardVisualCapture()
+        {
+            // 1. Real in-process HttpListener testing UnityWebRequest paths (no test overrides)
+            var probeSocket = new TcpListener(IPAddress.Loopback, 0);
+            probeSocket.Start();
+            int port = ((IPEndPoint)probeSocket.LocalEndpoint).Port;
+            probeSocket.Stop();
+
+            string basePrefix = $"http://127.0.0.1:{port}/";
+            bool forceWhisper404OnV1 = false;
+            bool redirectAll = false;
+            bool hangWarmup = false;
+            int redirectHits = 0;
+            bool sawValidWavUpload = false;
+
+            var listener = new HttpListener();
+            listener.Prefixes.Add(basePrefix);
+            listener.Start();
+
+            using var cts = new CancellationTokenSource();
+            var serverThread = new Thread(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    HttpListenerContext httpCtx;
+                    try
+                    {
+                        httpCtx = listener.GetContext();
+                    }
+                    catch
+                    {
+                        break;
+                    }
+
+                    string path = httpCtx.Request.Url.AbsolutePath;
+                    try
+                    {
+                        if (string.Equals(path, "/redirected", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Interlocked.Increment(ref redirectHits);
+                            httpCtx.Response.StatusCode = 200;
+                        }
+                        else if (redirectAll)
+                        {
+                            httpCtx.Response.StatusCode = 302;
+                            httpCtx.Response.RedirectLocation = $"{basePrefix}redirected";
+                        }
+                        else if (string.Equals(path, "/health", StringComparison.OrdinalIgnoreCase))
+                        {
+                            byte[] b = Encoding.UTF8.GetBytes("{\"status\":\"ok\"}");
+                            httpCtx.Response.StatusCode = 200;
+                            httpCtx.Response.ContentType = "application/json";
+                            httpCtx.Response.OutputStream.Write(b, 0, b.Length);
+                        }
+                        else if (string.Equals(path, "/v1/audio/transcriptions", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (forceWhisper404OnV1)
+                            {
+                                httpCtx.Response.StatusCode = 404;
+                            }
+                            else
+                            {
+                                using var ms = new MemoryStream();
+                                httpCtx.Request.InputStream.CopyTo(ms);
+                                string bodyStr = Encoding.ASCII.GetString(ms.ToArray());
+                                if (bodyStr.Contains("RIFF") && bodyStr.Contains("WAVE"))
+                                {
+                                    sawValidWavUpload = true;
+                                }
+                                byte[] b = Encoding.UTF8.GetBytes("{\"text\":\"Real HTTP Whisper ok\"}");
+                                httpCtx.Response.StatusCode = 200;
+                                httpCtx.Response.ContentType = "application/json";
+                                httpCtx.Response.OutputStream.Write(b, 0, b.Length);
+                            }
+                        }
+                        else if (string.Equals(path, "/inference", StringComparison.OrdinalIgnoreCase))
+                        {
+                            byte[] b = Encoding.UTF8.GetBytes("{\"text\":\"Real HTTP whisper.cpp ok\"}");
+                            httpCtx.Response.StatusCode = 200;
+                            httpCtx.Response.ContentType = "application/json";
+                            httpCtx.Response.OutputStream.Write(b, 0, b.Length);
+                        }
+                        else if (string.Equals(path, "/api/tags", StringComparison.OrdinalIgnoreCase))
+                        {
+                            byte[] b = Encoding.UTF8.GetBytes("{\"models\":[{\"name\":\"gemma3:4b\"}]}");
+                            httpCtx.Response.StatusCode = 200;
+                            httpCtx.Response.ContentType = "application/json";
+                            httpCtx.Response.OutputStream.Write(b, 0, b.Length);
+                        }
+                        else if (string.Equals(path, "/v1/chat/completions", StringComparison.OrdinalIgnoreCase))
+                        {
+                            httpCtx.Response.StatusCode = 404;
+                        }
+                        else if (string.Equals(path, "/api/chat", StringComparison.OrdinalIgnoreCase))
+                        {
+                            using var sr = new StreamReader(httpCtx.Request.InputStream, Encoding.UTF8);
+                            string reqJson = sr.ReadToEnd();
+                            if (reqJson.Contains("\"stream\":false") && hangWarmup)
+                            {
+                                Thread.Sleep(1800);
+                            }
+
+                            if (reqJson.Contains("\"stream\":false"))
+                            {
+                                byte[] b = Encoding.UTF8.GetBytes("{\"done\":true}");
+                                httpCtx.Response.StatusCode = 200;
+                                httpCtx.Response.ContentType = "application/json";
+                                httpCtx.Response.OutputStream.Write(b, 0, b.Length);
+                            }
+                            else
+                            {
+                                string ndjson =
+                                    "{\"message\":{\"role\":\"assistant\",\"content\":\"[emotion:happy][gesture:Wave] \"},\"done\":false}\n" +
+                                    "{\"message\":{\"role\":\"assistant\",\"content\":\"Real Ollama NDJSON ok!\"},\"done\":false}\n" +
+                                    "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n";
+                                byte[] b = Encoding.UTF8.GetBytes(ndjson);
+                                httpCtx.Response.StatusCode = 200;
+                                httpCtx.Response.ContentType = "application/x-ndjson";
+                                httpCtx.Response.OutputStream.Write(b, 0, b.Length);
+                            }
+                        }
+                        else if (string.Equals(path, "/redirect", StringComparison.OrdinalIgnoreCase))
+                        {
+                            httpCtx.Response.StatusCode = 302;
+                            httpCtx.Response.RedirectLocation = $"{basePrefix}redirected";
+                        }
+                        else
+                        {
+                            httpCtx.Response.StatusCode = 404;
+                        }
+
+                        httpCtx.Response.OutputStream.Close();
+                    }
+                    catch
+                    {
+                        // Ignore client abort on 500ms warmup timeout
+                    }
+                }
+            })
+            { IsBackground = true };
+            serverThread.Start();
+
+            try
+            {
+                var bus = new CompanionEventBus();
+                var stt = new LocalWhisperSttClient(bus);
+                var pcm = new float[640];
+                for (int i = 0; i < pcm.Length; i++) pcm[i] = Mathf.Sin(i * 0.2f) * 0.35f;
+
+                Task<bool> probeTask = stt.ProbeHealthAsync(basePrefix);
+                while (!probeTask.IsCompleted) yield return null;
+                Assert.That(probeTask.Result, Is.True);
+                Assert.That(stt.Status, Is.EqualTo(WhisperSttStatus.Ready));
+
+                Task<string> txTask = stt.TranscribePcmAsync(basePrefix, pcm, 1, 16000, "en");
+                while (!txTask.IsCompleted) yield return null;
+                Assert.That(txTask.Result, Is.EqualTo("Real HTTP Whisper ok"));
+                Assert.That(sawValidWavUpload, Is.True, "Multipart upload must carry valid RIFF/WAVE payload.");
+
+                forceWhisper404OnV1 = true;
+                Task<string> cppTask = stt.TranscribePcmAsync(basePrefix, pcm, 1, 16000, "en");
+                while (!cppTask.IsCompleted) yield return null;
+                Assert.That(cppTask.Result, Is.EqualTo("Real HTTP whisper.cpp ok"));
+
+                redirectAll = true;
+                Task<bool> redirTask = stt.ProbeHealthAsync(basePrefix);
+                while (!redirTask.IsCompleted) yield return null;
+                Assert.That(redirTask.Result, Is.False);
+                Assert.That(redirectHits, Is.EqualTo(0), "redirectLimit = 0 must refuse 302 redirect.");
+                redirectAll = false;
+
+                var llm = new LocalLlmClient(new SystemClock(), new LocalPersonaFallback(new SystemClock()), bus);
+                Task<IReadOnlyList<string>> modelsTask = llm.DiscoverModelsAsync(basePrefix, LlmBackendKind.Ollama);
+                while (!modelsTask.IsCompleted) yield return null;
+                Assert.That(modelsTask.Result, Is.EqualTo(new[] { "gemma3:4b" }));
+
+                Task<LlmChatResponse> chatTask = llm.StreamChatAsync(new LlmChatRequest
+                {
+                    BaseUrl = basePrefix,
+                    BackendKind = LlmBackendKind.Ollama,
+                    Model = "gemma3:4b",
+                    UserMessage = "Hello Ollama",
+                    LlmEnabled = true
+                }, null);
+                while (!chatTask.IsCompleted) yield return null;
+                Assert.That(chatTask.Result.UsedFallback, Is.False);
+                Assert.That(chatTask.Result.CleanText, Is.EqualTo("Real Ollama NDJSON ok!"));
+
+                Task<bool> warmOkTask = llm.WarmupAsync(basePrefix, LlmBackendKind.Ollama, "gemma3:4b");
+                while (!warmOkTask.IsCompleted) yield return null;
+                Assert.That(warmOkTask.Result, Is.True);
+
+                hangWarmup = true;
+                Task<bool> warmTimeoutTask = llm.WarmupAsync(basePrefix, LlmBackendKind.Ollama, "gemma3:4b");
+                while (!warmTimeoutTask.IsCompleted) yield return null;
+                Assert.That(warmTimeoutTask.Result, Is.False);
+            }
+            finally
+            {
+                cts.Cancel();
+                try { listener.Stop(); } catch { }
+                try { listener.Close(); } catch { }
+                serverThread.Join(1000);
+            }
+
+            // 2. Capture open SetupWizard in Studio (1280x720) & Overlay (460x640) to $env:TEMP for visual inspection
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Camera mainCam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(mainCam, Is.Not.Null);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetCameraPreset("Front Seated");
+            app.CompanionUi.OpenSetupWizard();
+            yield return new WaitForSeconds(0.45f);
+
+            string tempDir = Path.GetTempPath();
+            yield return CaptureAndSave(mainCam, 1280, 720, Path.Combine(tempDir, "setup_wizard_studio_qa.png"));
+
+            app.WindowController.SetMode(DesktopWindowMode.Overlay);
+            app.CompanionUi.OpenSetupWizard();
+            yield return new WaitForSeconds(0.45f);
+            yield return CaptureAndSave(mainCam, 460, 640, Path.Combine(tempDir, "setup_wizard_overlay_qa.png"));
         }
     }
 }

@@ -32,6 +32,7 @@ namespace JoyfulPascal.Desktop
         public static ILlmProvider LlmProviderOverrideForTests { get; set; }
         public static IVoiceSidecarManager SidecarManagerOverrideForTests { get; set; }
         public static ILmStudioProcessManager LmStudioManagerOverrideForTests { get; set; }
+        public static ISttProvider SttProviderOverrideForTests { get; set; }
 
         private readonly List<ICompanionModule> _modules = new List<ICompanionModule>(8);
         private readonly List<ICompanionModule> _extensionModules = new List<ICompanionModule>(4);
@@ -47,9 +48,11 @@ namespace JoyfulPascal.Desktop
         public ILlmProvider LlmProvider { get; private set; }
         public IVoiceSidecarManager VoiceSidecarManager { get; private set; }
         public ILmStudioProcessManager LmStudioManager { get; private set; }
+        public ISttProvider SttProvider { get; private set; }
         public IAvatarRuntimeLoader AvatarLoader { get; private set; }
         public DesktopWindowController WindowController { get; private set; }
         public DesktopVoiceManager VoiceManager { get; private set; }
+        public DesktopPushToTalkController PushToTalkController { get; private set; }
         public MiyukiSoundscapeMixer SoundscapeMixer { get; private set; }
         public DesktopCursorAndTouchController CursorController { get; private set; }
         public IdleAutonomyController AutonomyController { get; private set; }
@@ -133,6 +136,7 @@ namespace JoyfulPascal.Desktop
             LlmProvider = LlmProviderOverrideForTests ?? new LocalLlmClient(clock, new LocalPersonaFallback(clock), eventBus);
             VoiceSidecarManager = SidecarManagerOverrideForTests ?? new LocalVoiceSidecarManager();
             LmStudioManager = LmStudioManagerOverrideForTests ?? new LmStudioProcessManager(LlmProvider, startupDesktop.lmStudioUrl);
+            SttProvider = SttProviderOverrideForTests ?? new LocalWhisperSttClient(eventBus);
 
             VoiceSidecarManager.Configure(
                 VoiceProsodyMapper.ParseLanguage(startupDesktop.voiceLanguage),
@@ -145,6 +149,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService<ILlmProvider>(LlmProvider);
             Context.RegisterService<IVoiceSidecarManager>(VoiceSidecarManager);
             Context.RegisterService<ILmStudioProcessManager>(LmStudioManager);
+            Context.RegisterService<ISttProvider>(SttProvider);
             Context.RegisterService<WindowsStartupManager>(StartupManager);
 
             WindowController = new DesktopWindowController();
@@ -153,6 +158,7 @@ namespace JoyfulPascal.Desktop
                 companionSettings: startupCompanion,
                 desktopSettings: startupDesktop,
                 sidecarManager: VoiceSidecarManager);
+            PushToTalkController = new DesktopPushToTalkController();
             SoundscapeMixer = new MiyukiSoundscapeMixer();
             CursorController = new DesktopCursorAndTouchController(WindowController);
             AutonomyController = new IdleAutonomyController();
@@ -163,6 +169,7 @@ namespace JoyfulPascal.Desktop
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);
+            Context.RegisterService(PushToTalkController);
             Context.RegisterService(SoundscapeMixer);
             Context.RegisterService(CursorController);
             Context.RegisterService(AutonomyController);
@@ -187,6 +194,7 @@ namespace JoyfulPascal.Desktop
             _extensionModules.Clear();
             _extensionModules.Add(SoundscapeMixer);
             _extensionModules.Add(StoryController);
+            _extensionModules.Add(PushToTalkController);
 
             for (int i = 0; i < _extensionModules.Count; i++)
             {
@@ -264,9 +272,11 @@ namespace JoyfulPascal.Desktop
             }
 
             DisposeSafe(SoundscapeMixer);
+            DisposeSafe(PushToTalkController);
             DisposeSafe(_windowAdapter);
             DisposeSafe(_voiceProvider);
             ShutdownAndDisposeVoiceSidecar();
+            DisposeSafe(SttProvider as IDisposable);
             DisposeSafe(LlmProvider as IDisposable);
             DisposeSafe(LmStudioManager as IDisposable);
 
@@ -348,8 +358,13 @@ namespace JoyfulPascal.Desktop
             CompanionUi.RefreshAllFromStorage();
             CompanionUi.ApplyAllSettingsToServices();
             VoiceManager?.UpdateSettings(companion, desktop);
+            PushToTalkController?.ApplySettings(desktop);
             SoundscapeMixer?.ApplySettings(desktop);
             Context?.Bridge?.WardrobeController?.ApplyFromSettings(desktop);
+            if (Context?.Bridge?.EnvironmentDirector != null)
+            {
+                Context.Bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = desktop.quietCompanionReactionsEnabled;
+            }
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),
                 desktop.autoManageVoiceEngines,
@@ -395,26 +410,35 @@ namespace JoyfulPascal.Desktop
                 _ = RestoreCustomAvatarAsync(companion.activeModelSource, _appCts.Token);
             }
 
-            if (desktop.autoStartLmStudio)
+            LlmBackendKind activeBackend = desktop.ResolveLlmBackendKind();
+            string activeLlmUrl = desktop.ResolveActiveLlmUrl();
+            string activeModel = desktop.ResolveActiveChatModel();
+
+            if (desktop.autoStartLmStudio && activeBackend == LlmBackendKind.LmStudio)
             {
                 _ = ConnectAndLoadLmStudioAsync(desktop.preferredLmStudioModel, _appCts.Token);
             }
             else
             {
-                _ = ProbeLmStudioOnBootAsync(desktop.lmStudioUrl, _appCts.Token);
+                _ = ProbeAndWarmupLlmOnBootAsync(activeLlmUrl, activeBackend, activeModel, _appCts.Token);
             }
         }
 
-        private async Task ProbeLmStudioOnBootAsync(string lmStudioUrl, CancellationToken ct)
+        private async Task ProbeAndWarmupLlmOnBootAsync(
+            string baseUrl,
+            LlmBackendKind backend,
+            string model,
+            CancellationToken ct)
         {
-            if (_isShutDown || LlmProvider == null || !LoopbackUrlValidator.IsValidLoopbackUrl(lmStudioUrl))
+            if (_isShutDown || LlmProvider == null || !LoopbackUrlValidator.IsValidLoopbackUrl(baseUrl))
             {
                 return;
             }
 
             try
             {
-                await LlmProvider.DiscoverModelsAsync(lmStudioUrl, ct);
+                await LlmProvider.DiscoverModelsAsync(baseUrl, backend, ct);
+                await LlmProvider.WarmupAsync(baseUrl, backend, model, ct);
             }
             catch (OperationCanceledException)
             {
@@ -422,7 +446,7 @@ namespace JoyfulPascal.Desktop
             }
             catch
             {
-                // Passive startup probe fails silently when LM Studio is offline
+                // Passive startup probe fails silently when local LLM is offline
             }
         }
 

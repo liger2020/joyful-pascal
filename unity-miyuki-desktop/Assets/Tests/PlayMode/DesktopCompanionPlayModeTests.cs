@@ -96,6 +96,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
 
             public event Action<TrayMenuCommand> OnTrayCommand { add { } remove { } }
             public event Action OnSummonHotkeyPressed { add { } remove { } }
+            public event Action OnPushToTalkHotkeyPressed { add { } remove { } }
             public event Action OnDisplayChanged { add { } remove { } }
 
             public void SetWindowModeStyle(DesktopWindowMode mode, bool clickThrough) { }
@@ -136,6 +137,8 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             public void HideTrayIcon() { }
             public bool RegisterSummonHotkey() => true;
             public void UnregisterSummonHotkey() { }
+            public bool RegisterPushToTalkHotkey() => true;
+            public void UnregisterPushToTalkHotkey() { }
             public string OpenFileDialog(string t, string f, string e) => null;
             public string SaveFileDialog(string t, string f, string e, string n) => null;
             public void ProcessNativeMessages() { }

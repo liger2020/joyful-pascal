@@ -6,6 +6,45 @@ using System.Threading.Tasks;
 namespace JoyfulPascal.Desktop.AI
 {
     /// <summary>
+    /// Supported local loopback LLM inference server backends.
+    /// </summary>
+    public enum LlmBackendKind
+    {
+        LmStudio = 0,
+        Ollama = 1,
+        LlamaCpp = 2
+    }
+
+    public static class LlmBackendHelper
+    {
+        public static LlmBackendKind ParseBackendKind(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return LlmBackendKind.LmStudio;
+            string n = raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(".", "").Replace(" ", "");
+            return n switch
+            {
+                "ollama" => LlmBackendKind.Ollama,
+                "llamacpp" => LlmBackendKind.LlamaCpp,
+                _ => LlmBackendKind.LmStudio
+            };
+        }
+
+        public static string ToConfigString(LlmBackendKind kind) => kind switch
+        {
+            LlmBackendKind.Ollama => "Ollama",
+            LlmBackendKind.LlamaCpp => "LlamaCpp",
+            _ => "LmStudio"
+        };
+
+        public static string ToDisplayName(LlmBackendKind kind) => kind switch
+        {
+            LlmBackendKind.Ollama => "Ollama",
+            LlmBackendKind.LlamaCpp => "llama.cpp",
+            _ => "LM Studio"
+        };
+    }
+
+    /// <summary>
     /// Connection state for the local loopback LLM provider.
     /// </summary>
     public enum LlmConnectionState
@@ -39,6 +78,7 @@ namespace JoyfulPascal.Desktop.AI
     public sealed class LlmChatRequest
     {
         public string BaseUrl { get; set; } = "http://127.0.0.1:1234";
+        public LlmBackendKind BackendKind { get; set; } = LlmBackendKind.LmStudio;
         public string Model { get; set; } = string.Empty;
         public string SystemPrompt { get; set; } = string.Empty;
         public string UserMessage { get; set; } = string.Empty;
@@ -111,6 +151,17 @@ namespace JoyfulPascal.Desktop.AI
         string ActiveBackendLabel { get; }
 
         Task<IReadOnlyList<string>> DiscoverModelsAsync(string baseUrl, CancellationToken ct = default);
+
+        Task<IReadOnlyList<string>> DiscoverModelsAsync(
+            string baseUrl,
+            LlmBackendKind backend,
+            CancellationToken ct = default);
+
+        Task<bool> WarmupAsync(
+            string baseUrl,
+            LlmBackendKind backend = LlmBackendKind.LmStudio,
+            string model = null,
+            CancellationToken ct = default);
 
         Task<LlmChatResponse> StreamChatAsync(
             LlmChatRequest request,
