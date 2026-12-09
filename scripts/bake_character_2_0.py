@@ -2692,11 +2692,26 @@ def parse_args():
     parser.add_argument("--input", required=True, help="Intermediate VRM path from Blender")
     parser.add_argument("--output", required=True, help="Final output VRM path")
     parser.add_argument("--aaa-bakes-dir", default="", help="Optional Stage 2 Cycles bakes directory")
+    parser.add_argument(
+        "--profile",
+        choices=("desktop", "mobile"),
+        default="desktop",
+        help="Target profile: 'desktop' (Unity Desktop/Studio) or 'mobile' (<12 MB Android Mobile VRM)",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
+    import tempfile
+    from pathlib import Path
+
     args = parse_args()
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from export_mobile_vrm import assert_output_not_locked_android_vrm, export_mobile_vrm
+
+    assert_output_not_locked_android_vrm(Path(args.output))
     gltf, bin_data = load_glb(args.input)
 
     matcap_idx = append_png_image_and_texture(gltf, bin_data, "aaa_hair_angelring_matcap_256.png", make_hair_angelring_matcap_png())
@@ -2715,6 +2730,16 @@ def main() -> int:
     bake_tangents_and_smooth_outline_normals(gltf, bin_data)
     register_custom_vrm_expressions(gltf)
     ensure_seated_chair_desk_colliders(gltf)
+
+    if args.profile == "mobile":
+        with tempfile.TemporaryDirectory(prefix="bake_mobile_") as tmp_dir:
+            tmp_desktop = os.path.join(tmp_dir, "shiba_miyuki_desktop_tmp.vrm")
+            total_len = save_glb(tmp_desktop, gltf, bin_data)
+            print(f"[Bake2.0] Intermediate desktop bake {tmp_desktop} ({total_len} bytes, {upgraded} MToon10 materials upgraded)")
+            verify_vrm_integrity(tmp_desktop)
+            export_mobile_vrm(Path(tmp_desktop), Path(args.output))
+        print(f"[Bake2.0] Mobile profile complete -> {args.output} (skipped Unity Desktop/Studio copy)")
+        return 0
 
     total_len = save_glb(args.output, gltf, bin_data)
     print(f"[Bake2.0] Wrote {args.output} ({total_len} bytes, {upgraded} MToon10 materials upgraded)")

@@ -475,6 +475,35 @@ class MiyukiBridgeContractAndSanitizationTest {
     for (method in requiredBridgeMethods) {
       assertTrue("window.CompanionBridge must implement $method", content.contains(method))
     }
+
+    // 7. Mellow seated/prop clips, drape morphs, and Character 2.0 micro-expressions
+    assertTrue("index.html must load miyuki_mellow_animations.glb", content.contains("miyuki_mellow_animations.glb"))
+    val mellowClips = listOf(
+      "Seated_Idle_Breathe",
+      "Seated_Typing_CAD",
+      "Seated_Sip_Tea",
+      "Seated_Overhead_Stretch_Yawn",
+      "StandUp_Wave_And_Sit",
+      "Seated_Chat_Listen",
+      "Desk_HeadRest_ASMR_Loop"
+    )
+    for (clip in mellowClips) {
+      assertTrue("index.html must register Mellow clip $clip", content.contains(clip))
+    }
+    for (drape in listOf("Sit_Chair_Drape", "Lean_Desk_Drape")) {
+      assertTrue("index.html must drive drape morph $drape", content.contains(drape))
+    }
+    for (micro in listOf("cheekBlush", "softCatSmile", "sleepyHalfLid", "curiousPout", "yawnOpen", "setMicroExpression(")) {
+      assertTrue("index.html must wire micro-expression $micro", content.contains(micro))
+    }
+    assertTrue(
+      "finished listener must ignore stale fading-out actions",
+      content.contains("e.action !== currentAction")
+    )
+    assertTrue(
+      "finished listener must restore SeatedIdle drape state after one-shot Mellow clips",
+      content.contains("applyActivityState('SeatedIdle')")
+    )
   }
 
   // =========================================================================

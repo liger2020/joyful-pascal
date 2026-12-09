@@ -40,6 +40,7 @@ data class CompanionUiState(
   val activeGesture: String = "Idle",
   val activeViseme: String = "silent",
   val activeCameraPreset: String = "upper",
+  val activeActivity: String = "SeatedIdle",
   val isGenerating: Boolean = false,
   val isSpeaking: Boolean = false,
   val isAutoTalkEnabled: Boolean = false,
@@ -71,6 +72,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
   private var gestureResetJob: Job? = null
   private var memoryExtractionJob: Job? = null
   private var lastTouchReactionMs: Long = 0L
+  private var hasExplicitActivity: Boolean = false
 
   private val voiceManager = VoiceAndLipSyncManager(
     context = application.applicationContext,
@@ -170,7 +172,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     viewportController.setLiveliness(currentSettings.interactionLiveliness)
     viewportController.setCameraView(state.activeCameraPreset)
     viewportController.setExpression(state.activeEmotion)
-    viewportController.setGesture(state.activeGesture)
+    if (hasExplicitActivity) {
+      viewportController.setActivity(state.activeActivity)
+    } else {
+      viewportController.setGesture(state.activeGesture)
+    }
     viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled)
   }
 
@@ -542,9 +548,44 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun switchBundledModel(fileName: String) {
-    val url = "https://appassets.androidplatform.net/assets/models/$fileName"
-    viewportController.loadModelUrl(url, fileName)
-    updateSettings(_uiState.value.settings.copy(activeModelSource = fileName))
+    val safeName = if (fileName == DataRepository.MOBILE_V2_BUNDLED_MODEL) {
+      DataRepository.MOBILE_V2_BUNDLED_MODEL
+    } else {
+      DataRepository.DEFAULT_BUNDLED_MODEL
+    }
+    val url = "https://appassets.androidplatform.net/assets/models/$safeName"
+    viewportController.loadModelUrl(url, safeName)
+    updateSettings(_uiState.value.settings.copy(activeModelSource = safeName))
+  }
+
+  private fun normalizeToken(raw: String): String {
+    return raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()
+  }
+
+  fun setWorkPeriod(period: String) {
+    val norm = normalizeToken(period)
+    val clean = MiyukiBridgeScriptBuilder.VALID_WORK_PERIODS.firstOrNull { normalizeToken(it) == norm } ?: "Auto"
+    val updated = _uiState.value.settings.copy(workPeriod = clean)
+    _uiState.update { it.copy(settings = updated) }
+    viewportController.setWorkPeriod(clean)
+    scheduleSaveSettings(updated)
+  }
+
+  fun setWeatherPreset(preset: String) {
+    val norm = normalizeToken(preset)
+    val clean = MiyukiBridgeScriptBuilder.VALID_WEATHER_PRESETS.firstOrNull { normalizeToken(it) == norm } ?: "Clear"
+    val updated = _uiState.value.settings.copy(weatherPreset = clean)
+    _uiState.update { it.copy(settings = updated) }
+    viewportController.setWeatherPreset(clean)
+    scheduleSaveSettings(updated)
+  }
+
+  fun setActivity(activity: String) {
+    val norm = normalizeToken(activity)
+    val clean = MiyukiBridgeScriptBuilder.VALID_ACTIVITIES.firstOrNull { normalizeToken(it) == norm } ?: "SeatedIdle"
+    hasExplicitActivity = true
+    _uiState.update { it.copy(activeActivity = clean) }
+    viewportController.setActivity(clean)
   }
 
   fun loadCustomModelFromUri(uri: Uri) {

@@ -194,11 +194,15 @@
     let mtoonOutlineMaterials = [];
     let boneMap = {};
     let boneInitQuats = {};
+    let boneInitPositions = {};
     let boneWorldQuats = {};
 
     const EMOTIONS = ['neutral', 'happy', 'angry', 'sad', 'relaxed', 'surprised'];
     const VISEMES = ['aa', 'ih', 'ou', 'ee', 'oh'];
     const BODY_MORPHS = ['Body_Bust_Size', 'Body_Waist_Slim', 'Body_Hip_Width', 'Body_Thigh_Full'];
+    const MICRO_EXPRESSIONS = ['cheekBlush', 'softCatSmile', 'sleepyHalfLid', 'curiousPout', 'yawnOpen'];
+    const DRAPE_MORPHS = ['Sit_Chair_Drape', 'Lean_Desk_Drape'];
+    const microExpressionOverrides = {};
 
     // Maps canonical VRM 1.0 preset names to Shiba Miyuki V9.1 VRoid Face.baked.001 morph target names
     const MORPH_ALIASES = {
@@ -300,7 +304,7 @@
 
     const morphTargetsCurrent = {};
     const morphTargetsGoal = {};
-    [...EMOTIONS, 'blink', ...VISEMES, ...BODY_MORPHS].forEach((k) => {
+    [...EMOTIONS, 'blink', ...VISEMES, ...BODY_MORPHS, ...MICRO_EXPRESSIONS, ...DRAPE_MORPHS].forEach((k) => {
       morphTargetsCurrent[k] = 0.0;
       morphTargetsGoal[k] = 0.0;
     });
@@ -357,6 +361,7 @@
       }
       for (const k of Object.keys(animationActions)) delete animationActions[k];
       for (const k of Object.keys(clipFingerCoverage)) delete clipFingerCoverage[k];
+      for (const k of Object.keys(clipHasHipsPosition)) delete clipHasHipsPosition[k];
       currentAction = null;
       currentActionName = 'Idle';
       if (currentModelRoot) {
@@ -370,6 +375,7 @@
       mtoonOutlineMaterials = [];
       boneMap = {};
       boneInitQuats = {};
+      boneInitPositions = {};
       boneWorldQuats = {};
       for (const k of Object.keys(boneAnglesCurrent)) delete boneAnglesCurrent[k];
       for (const k of Object.keys(boneAnglesGoal)) delete boneAnglesGoal[k];
@@ -596,6 +602,7 @@
 
       for (const [bName, boneObj] of Object.entries(boneMap)) {
         boneInitQuats[bName] = boneObj.quaternion.clone();
+        boneInitPositions[bName] = boneObj.position.clone();
         const wq = new THREE.Quaternion();
         boneObj.getWorldQuaternion(wq);
         boneWorldQuats[bName] = wq;
@@ -686,8 +693,22 @@
     let animationMixer = null;
     const animationActions = {};
     const clipFingerCoverage = {};
+    const clipHasHipsPosition = {};
     let currentAction = null;
     let currentActionName = 'Idle';
+
+    const MELLOW_REPEAT_CLIPS = new Set([
+      'Seated_Idle_Breathe',
+      'Seated_Typing_CAD',
+      'Seated_Chat_Listen',
+      'Desk_HeadRest_ASMR_Loop',
+    ]);
+    const MELLOW_ONCE_CLIPS = new Set([
+      'Seated_Sip_Tea',
+      'Seated_Overhead_Stretch_Yawn',
+      'StandUp_Wave_And_Sit',
+    ]);
+    const MELLOW_ALL_CLIPS = new Set([...MELLOW_REPEAT_CLIPS, ...MELLOW_ONCE_CLIPS]);
 
     function retargetClipToVRM(clip, vrm, boneMapRef) {
       const newTracks = [];
@@ -695,6 +716,11 @@
         const parts = track.name.split('.');
         const targetBoneName = parts[0];
         const prop = parts.slice(1).join('.');
+
+        // Let VRMSpringBone own secondary hair/skirt physics and avoid scale track overrides
+        if (prop === 'scale' || /^J_Sec_/i.test(targetBoneName)) {
+          continue;
+        }
 
         const targetNode = boneMapRef[targetBoneName] ||
           (vrm && vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(targetBoneName)) ||
@@ -720,6 +746,10 @@
       const nextAction = animationActions[name];
       if (currentAction === nextAction && nextAction.isRunning()) return;
 
+      if (!clipHasHipsPosition[name] && boneMap['hips'] && boneInitPositions['hips']) {
+        boneMap['hips'].position.copy(boneInitPositions['hips']);
+      }
+
       if (currentAction && currentAction !== nextAction) {
         currentAction.fadeOut(duration);
       }
@@ -735,6 +765,43 @@
       currentActionName = name;
     }
 
+    function registerAnimationClips(animGltf, mixer, sourceUrl) {
+      if (!animGltf || !animGltf.animations || animGltf.animations.length === 0) return;
+      console.log(`[Animation] Loaded ${animGltf.animations.length} animation clips from ${sourceUrl}`);
+      for (const clip of animGltf.animations) {
+        const retargeted = retargetClipToVRM(clip, currentVRM, boneMap);
+        let hasLeftFingers = false;
+        let hasRightFingers = false;
+        let hasHipsPos = false;
+        for (const track of retargeted.tracks) {
+          const tn = track.name || '';
+          if (/^(hips|J_Bip_C_Hips)\.position$/i.test(tn)) {
+            hasHipsPos = true;
+          }
+          const isFinger = /Thumb|Index|Middle|Ring|Little/i.test(tn);
+          if (!isFinger) continue;
+          if (/left|_L_/i.test(tn)) hasLeftFingers = true;
+          if (/right|_R_/i.test(tn)) hasRightFingers = true;
+        }
+        clipFingerCoverage[clip.name] = { left: hasLeftFingers, right: hasRightFingers };
+        clipHasHipsPosition[clip.name] = hasHipsPos;
+        const action = mixer.clipAction(retargeted);
+        if (
+          clip.name === 'Idle' ||
+          clip.name === 'Wave' ||
+          clip.name === 'Peace' ||
+          clip.name === 'Think' ||
+          MELLOW_REPEAT_CLIPS.has(clip.name)
+        ) {
+          action.setLoop(THREE.LoopRepeat);
+        } else {
+          action.setLoop(THREE.LoopOnce);
+          action.clampWhenFinished = true;
+        }
+        animationActions[clip.name] = action;
+      }
+    }
+
     async function loadSkeletalAnimations(vrmOrGltf) {
       const root = (vrmOrGltf && vrmOrGltf.scene) || currentModelRoot;
       if (!root) return;
@@ -745,49 +812,48 @@
       const mixer = new THREE.AnimationMixer(root);
       animationMixer = mixer;
 
+      mixer.addEventListener('finished', (e) => {
+        if (e && e.action && e.action !== currentAction) return;
+        if (MELLOW_ONCE_CLIPS.has(currentActionName)) {
+          if (animationActions['Seated_Idle_Breathe']) {
+            applyActivityState('SeatedIdle');
+          } else if (animationActions['Idle']) {
+            fadeToAction('Idle', 0.25);
+          }
+        } else if (currentActionName !== 'Idle' && !MELLOW_ALL_CLIPS.has(currentActionName)) {
+          if (hasExplicitActivity) {
+            applyActivityState(currentActivity);
+          } else if (animationActions['Idle']) {
+            fadeToAction('Idle', 0.25);
+          }
+        }
+      });
+
       const animLoader = new GLTFLoader();
       const animUrl = 'https://appassets.androidplatform.net/assets/models/miyuki_animations.glb';
+      const mellowUrl = 'https://appassets.androidplatform.net/assets/models/miyuki_mellow_animations.glb';
 
-      try {
-        const animGltf = await animLoader.loadAsync(animUrl);
-        if (root !== currentModelRoot || animationMixer !== mixer) {
-          return;
-        }
-        if (animGltf && animGltf.animations && animGltf.animations.length > 0) {
-          console.log(`[Animation] Loaded ${animGltf.animations.length} animation clips from ${animUrl}`);
-          for (const clip of animGltf.animations) {
-            const retargeted = retargetClipToVRM(clip, currentVRM, boneMap);
-            let hasLeftFingers = false;
-            let hasRightFingers = false;
-            for (const track of clip.tracks) {
-              const tn = track.name || '';
-              const isFinger = /Thumb|Index|Middle|Ring|Little/i.test(tn);
-              if (!isFinger) continue;
-              if (/left|_L_/i.test(tn)) hasLeftFingers = true;
-              if (/right|_R_/i.test(tn)) hasRightFingers = true;
-            }
-            clipFingerCoverage[clip.name] = { left: hasLeftFingers, right: hasRightFingers };
-            const action = animationMixer.clipAction(retargeted);
-            if (clip.name === 'Idle' || clip.name === 'Wave' || clip.name === 'Peace' || clip.name === 'Think') {
-              action.setLoop(THREE.LoopRepeat);
-            } else {
-              action.setLoop(THREE.LoopOnce);
-              action.clampWhenFinished = true;
-            }
-            animationActions[clip.name] = action;
-          }
-
-          animationMixer.addEventListener('finished', (e) => {
-            if (currentActionName !== 'Idle') {
-              fadeToAction('Idle', 0.25);
-            }
-          });
-
+      const loadBase = animLoader.loadAsync(animUrl).then((animGltf) => {
+        if (root !== currentModelRoot || animationMixer !== mixer) return;
+        registerAnimationClips(animGltf, mixer, animUrl);
+        if (!hasExplicitActivity && !currentAction && animationActions['Idle']) {
           fadeToAction('Idle', 0.25);
         }
-      } catch (err) {
+      }).catch((err) => {
         console.warn('[Animation] Failed to load miyuki_animations.glb, using procedural fallback:', err);
-      }
+      });
+
+      const loadMellow = animLoader.loadAsync(mellowUrl).then((mellowGltf) => {
+        if (root !== currentModelRoot || animationMixer !== mixer) return;
+        registerAnimationClips(mellowGltf, mixer, mellowUrl);
+        if (hasExplicitActivity) {
+          applyActivityState(currentActivity);
+        }
+      }).catch((err) => {
+        console.warn('[Animation] Failed to load miyuki_mellow_animations.glb:', err);
+      });
+
+      await Promise.allSettled([loadBase, loadMellow]);
     }
 
     // Look-At / Touch IK variables with anatomical constraints & staggered damping
@@ -1053,6 +1119,7 @@
     let currentWorkPeriod = 'Auto';
     let currentWeatherPreset = 'Clear';
     let currentActivity = 'SeatedIdle';
+    let hasExplicitActivity = false;
     let isArPassthrough = false;
     let studioRoomRoot = null;
 
@@ -1067,6 +1134,32 @@
     const VALID_WORK_PERIODS = ['Auto', 'Morning', 'Noon', 'Sunset', 'Night'];
     const VALID_WEATHER_PRESETS = ['Clear', 'LightRain', 'Snowflakes', 'CherryBlossoms', 'ShootingStars', 'Fireworks'];
     const VALID_ACTIVITIES = ['SeatedIdle', 'WorkingFocus', 'SippingTea', 'BreakStretch', 'GreetingWave', 'ChatListening', 'AsmrHeadRest'];
+
+    const ACTIVITY_CONFIG = {
+      SeatedIdle: { clip: 'Seated_Idle_Breathe', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 0.0 },
+      WorkingFocus: { clip: 'Seated_Typing_CAD', fallbackGesture: 'Nod', duration: 2.0, sitDrape: 1.0, leanDrape: 0.35 },
+      SippingTea: { clip: 'Seated_Sip_Tea', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 0.25 },
+      BreakStretch: { clip: 'Seated_Overhead_Stretch_Yawn', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 0.0 },
+      GreetingWave: { clip: 'StandUp_Wave_And_Sit', fallbackGesture: 'Wave', duration: 3.0, sitDrape: 0.35, leanDrape: 0.0 },
+      ChatListening: { clip: 'Seated_Chat_Listen', fallbackGesture: 'Nod', duration: 1.5, sitDrape: 1.0, leanDrape: 0.20 },
+      AsmrHeadRest: { clip: 'Desk_HeadRest_ASMR_Loop', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 1.0 },
+    };
+
+    function applyActivityState(activity) {
+      currentActivity = matchBridgeEnum(activity, VALID_ACTIVITIES, 'SeatedIdle');
+      const cfg = ACTIVITY_CONFIG[currentActivity] || ACTIVITY_CONFIG.SeatedIdle;
+      morphTargetsGoal['Sit_Chair_Drape'] = cfg.sitDrape;
+      morphTargetsGoal['Lean_Desk_Drape'] = cfg.leanDrape;
+      if (animationActions[cfg.clip]) {
+        activeGesture = cfg.fallbackGesture;
+        gestureAutoResetTimer = 0;
+        fadeToAction(cfg.clip, 0.28);
+      } else {
+        window.CompanionBridge.setGesture(cfg.fallbackGesture, cfg.duration);
+        morphTargetsGoal['Sit_Chair_Drape'] = cfg.sitDrape;
+        morphTargetsGoal['Lean_Desk_Drape'] = cfg.leanDrape;
+      }
+    }
 
     function matchBridgeEnum(raw, validList, fallback) {
       const norm = String(raw || '').trim().replace(/[\s_-]+/g, '').toLowerCase();
@@ -1383,6 +1476,8 @@
         const safeDur = (Number.isFinite(numDur) && numDur > 0) ? Math.min(60, Math.max(0, numDur)) : 0;
         activeGesture = clean;
         gestureAutoResetTimer = safeDur;
+        morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
+        morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
         if (animationActions[activeGesture]) {
           fadeToAction(activeGesture, 0.25);
         }
@@ -1526,16 +1621,19 @@
       },
 
       setActivity(activity) {
-        currentActivity = matchBridgeEnum(activity, VALID_ACTIVITIES, 'SeatedIdle');
-        if (currentActivity === 'GreetingWave') {
-          this.setGesture('Wave', 3.0);
-        } else if (currentActivity === 'WorkingFocus') {
-          this.setGesture('Nod', 2.0);
-        } else if (currentActivity === 'ChatListening') {
-          this.setGesture('Nod', 1.5);
-        } else {
-          this.setGesture('Idle', 0);
+        hasExplicitActivity = true;
+        applyActivityState(activity);
+      },
+
+      setMicroExpression(name, weight) {
+        const clean = MICRO_EXPRESSIONS.find((m) => m.toLowerCase() === String(name || '').trim().toLowerCase());
+        if (!clean) return;
+        if (weight === null || weight === undefined) {
+          delete microExpressionOverrides[clean];
+          return;
         }
+        const num = Number(weight);
+        microExpressionOverrides[clean] = Number.isFinite(num) ? THREE.MathUtils.clamp(num, 0.0, 1.0) : 0.0;
       }
     };
     notifyAndroid('onBridgeReady', '');
@@ -1689,7 +1787,9 @@
         gestureAutoResetTimer -= dt;
         if (gestureAutoResetTimer <= 0) {
           activeGesture = 'Idle';
-          if (animationActions['Idle']) {
+          if (hasExplicitActivity) {
+            applyActivityState(currentActivity);
+          } else if (animationActions['Idle']) {
             fadeToAction('Idle', 0.25);
           }
         }
@@ -1971,6 +2071,24 @@
         });
       }
 
+      // Character 2.0 micro-expressions (safe no-op on locked v1 VRM)
+      const isHeadpat = headPatTimer > 0 || activeGesture === 'Headpat_React';
+      const isAsmr = (hasExplicitActivity && currentActivity === 'AsmrHeadRest') || currentActionName === 'Desk_HeadRest_ASMR_Loop';
+      const isBreakStretch = currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
+        (hasExplicitActivity && currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']);
+      const proceduralMicro = {
+        cheekBlush: isHeadpat ? 0.65 : (activeEmotion === 'happy' || isAsmr) ? 0.38 : (activeEmotion === 'relaxed' || activeEmotion === 'surprised') ? 0.18 : 0.0,
+        softCatSmile: isHeadpat ? 0.55 : (activeEmotion === 'happy') ? 0.45 : (activeEmotion === 'relaxed' || isAsmr) ? 0.30 : 0.0,
+        sleepyHalfLid: isAsmr ? 0.55 : isBreakStretch ? 0.45 : (activeEmotion === 'relaxed') ? 0.25 : 0.0,
+        curiousPout: (isThinking || activeGesture === 'Think') ? 0.40 : (activeEmotion === 'angry' || activeEmotion === 'sad') ? 0.32 : 0.0,
+        yawnOpen: isBreakStretch ? (0.45 + 0.25 * Math.sin(t * 2.0)) : 0.0,
+      };
+      for (const mName of MICRO_EXPRESSIONS) {
+        morphTargetsGoal[mName] = microExpressionOverrides[mName] !== undefined
+          ? microExpressionOverrides[mName]
+          : proceduralMicro[mName];
+      }
+
       const morphLerp = Math.min(1.0, dt * 15.0);
       const visemeOpenLerp = Math.min(1.0, dt * 25.0);
       const visemeCloseLerp = Math.min(1.0, dt * 11.8);
@@ -1987,7 +2105,7 @@
       morphTargetsCurrent['blink'] = morphTargetsGoal['blink'];
 
       if (currentVRM && currentVRM.expressionManager) {
-        [...EMOTIONS, 'blink', ...VISEMES].forEach((expName) => {
+        [...EMOTIONS, 'blink', ...VISEMES, ...MICRO_EXPRESSIONS, ...DRAPE_MORPHS].forEach((expName) => {
           currentVRM.expressionManager.setValue(expName, morphTargetsCurrent[expName]);
         });
       }
@@ -2009,6 +2127,12 @@
               if (idx !== undefined) {
                 infl[idx] = val;
               }
+            }
+          }
+          for (const extraName of [...MICRO_EXPRESSIONS, ...DRAPE_MORPHS]) {
+            const idx = dict[extraName];
+            if (idx !== undefined) {
+              infl[idx] = morphTargetsCurrent[extraName] || 0.0;
             }
           }
         }

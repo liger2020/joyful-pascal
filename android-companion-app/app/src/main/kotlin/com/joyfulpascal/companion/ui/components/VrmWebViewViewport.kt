@@ -201,7 +201,7 @@ class VrmViewportController {
     }
 
   private var isPageLoaded: Boolean = false
-  private val pendingScripts = mutableListOf<String>()
+  internal val pendingScripts = mutableListOf<String>()
 
   fun attachWebView(view: WebView) {
     synchronized(lock) {

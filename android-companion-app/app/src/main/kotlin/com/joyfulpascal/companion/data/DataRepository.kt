@@ -45,6 +45,36 @@ class DataRepository(
     private const val KEY_DEFAULT_MEMORIES_SEEDED = "default_memories_seeded"
     private const val INITIAL_WELCOME_MESSAGE_ID = "initial_welcome_msg"
     private const val CORRUPTED_MESSAGE_PLACEHOLDER = "[Encrypted message could not be restored]"
+    internal const val DEFAULT_BUNDLED_MODEL = "shiba_miyuki.vrm"
+    internal const val MOBILE_V2_BUNDLED_MODEL = "shiba_miyuki_v2_mobile.vrm"
+
+    internal fun resolveModelLoadTarget(
+      activeModelSource: String,
+      customModelsDir: File?
+    ): Pair<String, String>? {
+      if (activeModelSource.isBlank() || activeModelSource == DEFAULT_BUNDLED_MODEL) {
+        return null
+      }
+      if (activeModelSource == MOBILE_V2_BUNDLED_MODEL) {
+        return Pair(
+          "https://appassets.androidplatform.net/assets/models/$MOBILE_V2_BUNDLED_MODEL",
+          MOBILE_V2_BUNDLED_MODEL
+        )
+      }
+      if (customModelsDir == null) {
+        return null
+      }
+      val preferredExt = if (activeModelSource.lowercase().endsWith(".glb")) "glb" else "vrm"
+      val file = File(customModelsDir, "user_loaded_model.$preferredExt")
+      return if (file.exists()) {
+        Pair(
+          "https://appassets.androidplatform.net/custom-models/user_loaded_model.$preferredExt?t=${file.lastModified()}",
+          activeModelSource
+        )
+      } else {
+        null
+      }
+    }
 
     /**
      * Validates a glTF/VRM binary stream against the 4-byte little-endian "glTF" magic header
@@ -418,24 +448,13 @@ class DataRepository(
   }
 
   /**
-   * Resolves the WebView asset-loader URL and display label for a previously imported custom model,
-   * or returns null if the bundled default model should be loaded instead.
+   * Resolves the WebView asset-loader URL and display label for bundled alternate models
+   * (such as shiba_miyuki_v2_mobile.vrm) or a previously imported custom model,
+   * or returns null if the locked default bundled model (shiba_miyuki.vrm) should load at boot.
    */
   fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? {
-    if (activeModelSource.isBlank() || activeModelSource == "shiba_miyuki.vrm") {
-      return null
-    }
-    val dir = File(context.filesDir, "custom_models")
-    val preferredExt = if (activeModelSource.lowercase().endsWith(".glb")) "glb" else "vrm"
-    val file = File(dir, "user_loaded_model.$preferredExt")
-    return if (file.exists()) {
-      Pair(
-        "https://appassets.androidplatform.net/custom-models/user_loaded_model.$preferredExt?t=${file.lastModified()}",
-        activeModelSource
-      )
-    } else {
-      null
-    }
+    val dir = context.filesDir?.let { File(it, "custom_models") }
+    return resolveModelLoadTarget(activeModelSource, dir)
   }
 
   /**

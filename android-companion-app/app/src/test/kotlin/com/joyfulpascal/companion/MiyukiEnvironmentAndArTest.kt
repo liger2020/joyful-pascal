@@ -7,9 +7,12 @@ import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -183,17 +186,69 @@ class MiyukiEnvironmentAndArTest {
     assertTrue("models directory must exist", modelsDir.exists())
     val allowedModels = setOf(
       "shiba_miyuki.vrm",
+      "shiba_miyuki_v2_mobile.vrm",
       "miyuki_animations.glb",
+      "miyuki_mellow_animations.glb",
       "miyuki_studio_room.glb"
     )
     val files = modelsDir.listFiles() ?: emptyArray()
     val actualNames = files.map { it.name }.toSet()
 
     assertEquals(
-      "assets/models must contain strictly the 3 required companion assets (no duplicates)",
+      "assets/models must contain strictly the 5 required companion assets (no duplicates)",
       allowedModels,
       actualNames
     )
+  }
+
+  @Test
+  fun testMobileCharacter2VrmAndMellowAnimationsAndLockedV1Integrity() {
+    val lockedVrm = File(modelsDir, "shiba_miyuki.vrm")
+    assertTrue("Locked shiba_miyuki.vrm must exist", lockedVrm.exists())
+    val digest = MessageDigest.getInstance("SHA-256").digest(lockedVrm.readBytes())
+    val shaHex = digest.joinToString("") { "%02X".format(it) }
+    assertEquals(
+      "Option A VRM lock violated: shiba_miyuki.vrm SHA-256 mismatch",
+      "2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF",
+      shaHex
+    )
+
+    val mobileVrm = File(modelsDir, "shiba_miyuki_v2_mobile.vrm")
+    assertTrue("shiba_miyuki_v2_mobile.vrm must exist", mobileVrm.exists())
+    val mobileBytes = mobileVrm.length()
+    assertTrue(
+      "shiba_miyuki_v2_mobile.vrm ($mobileBytes bytes) must be < 12 MB (12,582,912 bytes)",
+      mobileBytes in 1_000_000L until 12_582_912L
+    )
+    val vrmHeader = ByteBuffer.wrap(mobileVrm.readBytes().copyOfRange(0, 12)).order(ByteOrder.LITTLE_ENDIAN)
+    assertEquals("Mobile VRM magic must be 0x46546C67", 0x46546C67, vrmHeader.int)
+    assertEquals("Mobile VRM version must be 2", 2, vrmHeader.int)
+
+    val mellowGlb = File(modelsDir, "miyuki_mellow_animations.glb")
+    assertTrue("miyuki_mellow_animations.glb must exist", mellowGlb.exists())
+    val mellowBytes = mellowGlb.readBytes()
+    val mBuf = ByteBuffer.wrap(mellowBytes).order(ByteOrder.LITTLE_ENDIAN)
+    assertEquals(0x46546C67, mBuf.int)
+    assertEquals(2, mBuf.int)
+    assertEquals(mellowBytes.size, mBuf.int)
+    val jLen = mBuf.int
+    assertEquals(0x4E4F534A, mBuf.int)
+    val jBytes = ByteArray(jLen)
+    mBuf.get(jBytes)
+    val mellowJson = Json.parseToJsonElement(String(jBytes, Charsets.UTF_8).trim()).jsonObject
+    val clipNames = mellowJson["animations"]!!.jsonArray
+      .mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.content }
+      .toSet()
+    val expectedMellowClips = setOf(
+      "Seated_Idle_Breathe",
+      "Seated_Typing_CAD",
+      "Seated_Sip_Tea",
+      "Seated_Overhead_Stretch_Yawn",
+      "StandUp_Wave_And_Sit",
+      "Seated_Chat_Listen",
+      "Desk_HeadRest_ASMR_Loop"
+    )
+    assertEquals("All 7 Mellow animation clips must exist", expectedMellowClips, clipNames)
   }
 
   @Test
@@ -311,7 +366,7 @@ class MiyukiEnvironmentAndArTest {
       content.contains("AR Camera Active Privacy Indicator")
     )
 
-    // ArCameraPreview integration behind VrmWebViewViewport
+    // VrmWebViewViewport integration
     assertTrue(
       "MainScreen.kt must instantiate ArCameraPreview",
       content.contains("ArCameraPreview")
@@ -320,5 +375,19 @@ class MiyukiEnvironmentAndArTest {
       "VrmWebViewViewport must receive isTransparent parameter",
       content.contains("isTransparent = isArDeskMode")
     )
+
+    // Tab 0 Bundled Avatar pills, Work Period, Weather, Companion Activity controls
+    assertTrue(content.contains("Character 1.0 (Classic)"))
+    assertTrue(content.contains("Character 2.0 (Mobile <12MB)"))
+    assertTrue(content.contains("shiba_miyuki_v2_mobile.vrm"))
+    for (period in MiyukiBridgeScriptBuilder.VALID_WORK_PERIODS) {
+      assertTrue("MainScreen.kt must include Work Period $period", content.contains("\"$period\""))
+    }
+    for (weather in MiyukiBridgeScriptBuilder.VALID_WEATHER_PRESETS) {
+      assertTrue("MainScreen.kt must include Weather $weather", content.contains("\"$weather\""))
+    }
+    for (activity in MiyukiBridgeScriptBuilder.VALID_ACTIVITIES) {
+      assertTrue("MainScreen.kt must include Activity $activity", content.contains("\"$activity\""))
+    }
   }
 }

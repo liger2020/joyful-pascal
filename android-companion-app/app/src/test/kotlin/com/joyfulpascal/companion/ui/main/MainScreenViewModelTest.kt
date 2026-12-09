@@ -1,10 +1,49 @@
 package com.joyfulpascal.companion.ui.main
 
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.EmotionGestureParser
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MainScreenViewModelTest {
+
+  private val testDispatcher = UnconfinedTestDispatcher()
+  private lateinit var tempDir: File
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(testDispatcher)
+    tempDir = Files.createTempDirectory("miyuki_vm_test_").toFile()
+  }
+
+  @After
+  fun tearDown() {
+    Dispatchers.resetMain()
+    tempDir.deleteRecursively()
+  }
+
+  private fun createTestApplication(): Application {
+    val prefs = InMemorySharedPreferences()
+    return object : Application() {
+      override fun getApplicationContext(): Context = this
+      override fun getFilesDir(): File = tempDir
+      override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+    }
+  }
 
   @Test
   fun parseExplicitEmotionAndGestureTags() {
@@ -20,5 +59,140 @@ class MainScreenViewModelTest {
     val raw = "Oh! You really surprised me with that question!"
     val parsed = EmotionGestureParser.parse(raw)
     assertEquals("surprised", parsed.emotion)
+  }
+
+  @Test
+  fun resolveModelLoadTarget_handlesBundledV1V2AndCustomModels() {
+    val customDir = File(tempDir, "custom_models").apply { mkdirs() }
+
+    assertNull(DataRepository.resolveModelLoadTarget("", customDir))
+    assertNull(DataRepository.resolveModelLoadTarget("shiba_miyuki.vrm", customDir))
+
+    val mobileV2 = DataRepository.resolveModelLoadTarget("shiba_miyuki_v2_mobile.vrm", customDir)
+    assertEquals(
+      Pair(
+        "https://appassets.androidplatform.net/assets/models/shiba_miyuki_v2_mobile.vrm",
+        "shiba_miyuki_v2_mobile.vrm"
+      ),
+      mobileV2
+    )
+
+    assertNull(DataRepository.resolveModelLoadTarget("custom_avatar.vrm", customDir))
+
+    val customFile = File(customDir, "user_loaded_model.vrm").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+    val resolvedCustom = DataRepository.resolveModelLoadTarget("custom_avatar.vrm", customDir)
+    assertEquals("custom_avatar.vrm", resolvedCustom?.second)
+    assertEquals(
+      "https://appassets.androidplatform.net/custom-models/user_loaded_model.vrm?t=${customFile.lastModified()}",
+      resolvedCustom?.first
+    )
+  }
+
+  @Test
+  fun viewModel_studioControlsUpdateStateAndValidateEnums() {
+    val vm = MainScreenViewModel(createTestApplication())
+
+    assertEquals("shiba_miyuki.vrm", vm.uiState.value.settings.activeModelSource)
+    assertEquals("Auto", vm.uiState.value.settings.workPeriod)
+    assertEquals("Clear", vm.uiState.value.settings.weatherPreset)
+    assertEquals("SeatedIdle", vm.uiState.value.activeActivity)
+
+    vm.switchBundledModel("shiba_miyuki_v2_mobile.vrm")
+    assertEquals("shiba_miyuki_v2_mobile.vrm", vm.uiState.value.settings.activeModelSource)
+
+    vm.switchBundledModel("unknown_model.vrm")
+    assertEquals("shiba_miyuki.vrm", vm.uiState.value.settings.activeModelSource)
+
+    vm.setWorkPeriod("sunset")
+    assertEquals("Sunset", vm.uiState.value.settings.workPeriod)
+    vm.setWorkPeriod("invalid_period")
+    assertEquals("Auto", vm.uiState.value.settings.workPeriod)
+
+    vm.setWeatherPreset("cherry_blossoms")
+    assertEquals("CherryBlossoms", vm.uiState.value.settings.weatherPreset)
+    vm.setWeatherPreset("invalid_weather")
+    assertEquals("Clear", vm.uiState.value.settings.weatherPreset)
+
+    vm.setActivity("asmr_head_rest")
+    assertEquals("AsmrHeadRest", vm.uiState.value.activeActivity)
+    vm.setActivity("working-focus")
+    assertEquals("WorkingFocus", vm.uiState.value.activeActivity)
+    vm.setActivity("bogus_activity")
+    assertEquals("SeatedIdle", vm.uiState.value.activeActivity)
+  }
+
+  @Test
+  fun viewModel_onModelLoadedRestoresExplicitActivityAndPersistsSettings() {
+    val sharedPrefs = InMemorySharedPreferences()
+    val app = object : Application() {
+      override fun getApplicationContext(): Context = this
+      override fun getFilesDir(): File = tempDir
+      override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = sharedPrefs
+    }
+    val vm = MainScreenViewModel(app)
+    vm.switchBundledModel("shiba_miyuki_v2_mobile.vrm")
+    vm.setWorkPeriod("Sunset")
+    vm.setWeatherPreset("CherryBlossoms")
+    vm.setActivity("AsmrHeadRest")
+
+    vm.viewportController.pendingScripts.clear()
+    vm.onModelLoaded(com.joyfulpascal.companion.data.ModelStats(fileName = "shiba_miyuki_v2_mobile.vrm"))
+
+    val dispatched = vm.viewportController.pendingScripts.joinToString("\n")
+    org.junit.Assert.assertTrue(
+      "onModelLoaded must restore active explicit activity AsmrHeadRest",
+      dispatched.contains("""setActivity("AsmrHeadRest")""")
+    )
+    org.junit.Assert.assertFalse(
+      "onModelLoaded must not overwrite explicit activity with setGesture(\"Idle\")",
+      dispatched.contains("""setGesture("Idle"""")
+    )
+
+    // Verify DataRepository instance resolves mobile v2 bundled URL
+    val repo = DataRepository(app)
+    assertEquals(
+      Pair(
+        "https://appassets.androidplatform.net/assets/models/shiba_miyuki_v2_mobile.vrm",
+        "shiba_miyuki_v2_mobile.vrm"
+      ),
+      repo.resolveModelLoadTarget("shiba_miyuki_v2_mobile.vrm")
+    )
+    assertNull(repo.resolveModelLoadTarget("shiba_miyuki.vrm"))
+  }
+
+  private class InMemorySharedPreferences : SharedPreferences {
+    private val data = mutableMapOf<String, Any?>()
+
+    override fun getAll(): MutableMap<String, *> = data.toMutableMap()
+    override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+      (data[key] as? MutableSet<String>) ?: defValues
+    override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+    override fun contains(key: String?): Boolean = data.containsKey(key)
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+      private val pending = mutableMapOf<String, Any?>()
+      private val removals = mutableSetOf<String>()
+      private var clearAll = false
+      override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply { if (key != null) pending[key] = values }
+      override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun remove(key: String?): SharedPreferences.Editor = apply { if (key != null) removals.add(key) }
+      override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+      override fun commit(): Boolean { apply(); return true }
+      override fun apply() {
+        if (clearAll) data.clear()
+        removals.forEach { data.remove(it) }
+        data.putAll(pending)
+      }
+    }
   }
 }

@@ -330,6 +330,9 @@ fun MainScreen(
               viewModel.setEnvironmentPreset(preset)
             }
           },
+          onSelectWorkPeriod = viewModel::setWorkPeriod,
+          onSelectWeatherPreset = viewModel::setWeatherPreset,
+          onSelectActivity = viewModel::setActivity,
           onAddMemory = viewModel::addPinnedMemory,
           onRemoveMemory = viewModel::removePinnedMemory,
           onExtractMemoryNano = viewModel::extractMemoryFromChatWithNano,
@@ -1150,6 +1153,9 @@ private fun StudioBottomSheetContent(
   onToggleAutoTalk: () -> Unit,
   onUpdateSettings: (com.joyfulpascal.companion.data.CompanionSettings) -> Unit,
   onSelectEnvironmentPreset: (String) -> Unit = {},
+  onSelectWorkPeriod: (String) -> Unit = {},
+  onSelectWeatherPreset: (String) -> Unit = {},
+  onSelectActivity: (String) -> Unit = {},
   onAddMemory: (String) -> Unit,
   onRemoveMemory: (String) -> Unit,
   onExtractMemoryNano: () -> Unit,
@@ -1266,15 +1272,51 @@ private fun StudioBottomSheetContent(
                 )
               }
 
-              OutlinedButton(
-                onClick = { onSwitchBundledModel("shiba_miyuki.vrm") },
-                border = BorderStroke(
-                  1.dp,
-                  if (state.settings.activeModelSource == "shiba_miyuki.vrm") MintAccent else Color.Gray
-                ),
-                modifier = Modifier.fillMaxWidth()
+              Text("Bundled Avatar", color = TextMuted, fontSize = 12.sp)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                Text("Reload Bundled Shiba Miyuki V9.1 (shiba_miyuki.vrm)", color = TextPrimary, fontSize = 12.sp)
+                listOf(
+                  "shiba_miyuki.vrm" to "Character 1.0 (Classic)",
+                  "shiba_miyuki_v2_mobile.vrm" to "Character 2.0 (Mobile <12MB)"
+                ).forEach { (modelFile, label) ->
+                  val isSelected = state.settings.activeModelSource == modelFile
+                  Surface(
+                    color = if (isSelected) RoyalBlue.copy(alpha = 0.85f) else Color(0xFF17223B),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                      1.dp,
+                      if (isSelected) MintAccent else Color.White.copy(alpha = 0.16f)
+                    ),
+                    modifier = Modifier
+                      .weight(1f)
+                      .defaultMinSize(minHeight = 48.dp)
+                      .clickable(
+                        role = Role.RadioButton,
+                        onClickLabel = "Switch bundled avatar to $label",
+                        onClick = { onSwitchBundledModel(modelFile) }
+                      )
+                      .semantics {
+                        contentDescription = "Select bundled avatar $label"
+                      }
+                  ) {
+                    Box(
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                      contentAlignment = Alignment.Center
+                    ) {
+                      Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    }
+                  }
+                }
               }
 
               Button(
@@ -1416,6 +1458,93 @@ private fun StudioBottomSheetContent(
                       .defaultMinSize(minHeight = 48.dp)
                       .semantics {
                         contentDescription = "Select $label environment preset"
+                      },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+
+              Text("Work Period", color = TextMuted, fontSize = 12.sp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                listOf("Auto", "Morning", "Noon", "Sunset", "Night").forEach { period ->
+                  val isSelected = state.settings.workPeriod == period
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectWorkPeriod(period) },
+                    label = { Text(period, fontSize = 11.5.sp) },
+                    modifier = Modifier
+                      .defaultMinSize(minHeight = 48.dp)
+                      .semantics {
+                        contentDescription = "Select $period work period"
+                      },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+
+              Text("Weather", color = TextMuted, fontSize = 12.sp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                listOf(
+                  "Clear" to "Clear",
+                  "LightRain" to "Light Rain",
+                  "Snowflakes" to "Snowflakes",
+                  "CherryBlossoms" to "Cherry Blossoms",
+                  "ShootingStars" to "Shooting Stars",
+                  "Fireworks" to "Fireworks"
+                ).forEach { (presetId, label) ->
+                  val isSelected = state.settings.weatherPreset == presetId
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectWeatherPreset(presetId) },
+                    label = { Text(label, fontSize = 11.5.sp) },
+                    modifier = Modifier
+                      .defaultMinSize(minHeight = 48.dp)
+                      .semantics {
+                        contentDescription = "Select $label weather preset"
+                      },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+
+              Text("Companion Activity", color = TextMuted, fontSize = 12.sp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                listOf(
+                  "SeatedIdle" to "Seated Idle",
+                  "WorkingFocus" to "Working Focus",
+                  "SippingTea" to "Sipping Tea",
+                  "BreakStretch" to "Break Stretch",
+                  "GreetingWave" to "Greeting Wave",
+                  "ChatListening" to "Chat Listening",
+                  "AsmrHeadRest" to "ASMR Head Rest"
+                ).forEach { (activityId, label) ->
+                  val isSelected = state.activeActivity == activityId
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectActivity(activityId) },
+                    label = { Text(label, fontSize = 11.5.sp) },
+                    modifier = Modifier
+                      .defaultMinSize(minHeight = 48.dp)
+                      .semantics {
+                        contentDescription = "Select $label companion activity"
                       },
                     colors = FilterChipDefaults.filterChipColors(
                       selectedContainerColor = RoyalBlue,

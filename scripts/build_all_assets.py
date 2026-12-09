@@ -3,9 +3,10 @@
 Steps in dependency order:
   1. face_sdf     -> scripts/generate_face_sdf_map.py
   2. character    -> blender_character_2_0.py -> blender_wardrobe_3_0.py -> bake_character_2_0.py + SpecMasks sync
-  3. cozy_desk    -> scripts/author_cozy_study_desk.py
-  4. mellow_anims -> scripts/author_mellow_animations.py
-  5. dance_anims  -> scripts/author_dance_animations.py
+  3. mobile_vrm   -> scripts/export_mobile_vrm.py (<12 MB Mobile Character 2.0 VRM)
+  4. cozy_desk    -> scripts/author_cozy_study_desk.py
+  5. mellow_anims -> scripts/author_mellow_animations.py
+  6. dance_anims  -> scripts/author_dance_animations.py
 
 Enforces Option A Android VRM Lock:
   android-companion-app/app/src/main/assets/models/shiba_miyuki.vrm is NEVER overwritten.
@@ -30,13 +31,17 @@ DEFAULT_BLENDER_PATH = r"C:\Program Files\Blender Foundation\Blender 5.3\blender
 STEPS_ORDER: Tuple[str, ...] = (
     "face_sdf",
     "character",
+    "mobile_vrm",
     "cozy_desk",
     "mellow_anims",
     "dance_anims",
 )
 VALID_TARGETS: Tuple[str, ...] = ("desktop", "studio", "android")
+VALID_PROFILES: Tuple[str, ...] = ("all", "desktop", "studio", "mobile")
 MANIFEST_REL_PATH = Path("backups") / "asset_manifest.json"
 ANDROID_VRM_REL_PATH = Path("android-companion-app") / "app" / "src" / "main" / "assets" / "models" / "shiba_miyuki.vrm"
+ANDROID_MOBILE_VRM_REL_PATH = Path("android-companion-app") / "app" / "src" / "main" / "assets" / "models" / "shiba_miyuki_v2_mobile.vrm"
+ANDROID_MELLOW_ANIMS_REL_PATH = Path("android-companion-app") / "app" / "src" / "main" / "assets" / "models" / "miyuki_mellow_animations.glb"
 ANDROID_VRM_EXPECTED_SHA256 = "2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF"
 
 EXPECTED_SPECMASK_NAMES: Tuple[str, ...] = (
@@ -137,6 +142,13 @@ def _step_input_paths(repo_root: Path, step: str) -> List[Path]:
         if spec_dir.is_dir():
             paths.extend(sorted(spec_dir.glob("*_specmask.png")))
         return paths
+    if step == "mobile_vrm":
+        desktop_vrm = repo_root / "unity-miyuki-desktop" / "Assets" / "Models" / "shiba_miyuki.vrm"
+        src_vrm = desktop_vrm if desktop_vrm.is_file() else (repo_root / "shiba_miyuki.vrm")
+        return [
+            repo_root / "scripts" / "export_mobile_vrm.py",
+            src_vrm,
+        ]
     if step == "cozy_desk":
         paths = [
             repo_root / "scripts" / "author_cozy_study_desk.py",
@@ -183,10 +195,15 @@ def _step_output_paths(repo_root: Path, step: str, targets: Sequence[str]) -> Li
             for name in EXPECTED_SPECMASK_NAMES:
                 out.append(r / "Assets" / "Resources" / "Textures" / "SpecMasks" / name)
         return out
+    if step == "mobile_vrm":
+        return [repo_root / ANDROID_MOBILE_VRM_REL_PATH]
     if step == "cozy_desk":
         return [r / "Assets" / "Models" / "miyuki_cozy_study_desk.glb" for r in unity_roots]
     if step == "mellow_anims":
-        return [r / "Assets" / "Models" / "miyuki_mellow_animations.glb" for r in unity_roots]
+        out = [r / "Assets" / "Models" / "miyuki_mellow_animations.glb" for r in unity_roots]
+        if "android" in targets:
+            out.append(repo_root / ANDROID_MELLOW_ANIMS_REL_PATH)
+        return out
     if step == "dance_anims":
         return [r / "Assets" / "Models" / "miyuki_dance_animations.glb" for r in unity_roots]
     raise ValueError(f"Unknown step: {step}")
@@ -203,6 +220,13 @@ def validate_step_preconditions(repo_root: Path, step: str, blender_exe: str, dr
         for name in EXPECTED_SPECMASK_NAMES:
             if not (spec_dir / name).is_file():
                 raise FileNotFoundError(f"Missing required SpecMask: {spec_dir / name}")
+    elif step == "mobile_vrm":
+        desktop_vrm = repo_root / "unity-miyuki-desktop" / "Assets" / "Models" / "shiba_miyuki.vrm"
+        root_vrm = repo_root / "shiba_miyuki.vrm"
+        if not dry_run and not desktop_vrm.is_file() and not root_vrm.is_file():
+            raise FileNotFoundError(
+                f"Missing Desktop/root shiba_miyuki.vrm required by mobile_vrm: {desktop_vrm}"
+            )
     elif step == "cozy_desk":
         manifest = repo_root / "renders" / "aaa_stage2_bakes" / "desk_props" / "desk_props_manifest.json"
         if not manifest.is_file():
@@ -301,6 +325,16 @@ def build_step_commands(
                 "--aaa-bakes-dir", str(bakes_dir),
             ],
         ]
+    if step == "mobile_vrm":
+        desktop_vrm = repo_root / "unity-miyuki-desktop" / "Assets" / "Models" / "shiba_miyuki.vrm"
+        src_vrm = desktop_vrm if desktop_vrm.is_file() else (repo_root / "shiba_miyuki.vrm")
+        out_mobile = repo_root / ANDROID_MOBILE_VRM_REL_PATH
+        return [[
+            python_exe,
+            str(repo_root / "scripts" / "export_mobile_vrm.py"),
+            "--input", str(src_vrm),
+            "--output", str(out_mobile),
+        ]]
     if step == "cozy_desk":
         return [[blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_cozy_study_desk.py")]]
     if step == "mellow_anims":
@@ -308,6 +342,19 @@ def build_step_commands(
     if step == "dance_anims":
         return [[blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_dance_animations.py")]]
     raise ValueError(f"Unknown step: {step}")
+
+
+def sync_mellow_animations_to_android(repo_root: Path) -> Optional[Path]:
+    for candidate in (
+        repo_root / "unity-miyuki-desktop" / "Assets" / "Models" / "miyuki_mellow_animations.glb",
+        repo_root / "unity-miyuki-studio" / "Assets" / "Models" / "miyuki_mellow_animations.glb",
+    ):
+        if candidate.is_file():
+            dst = repo_root / ANDROID_MELLOW_ANIMS_REL_PATH
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(candidate, dst)
+            return dst
+    return None
 
 
 def run_build(
@@ -319,13 +366,26 @@ def run_build(
     blender_exe: str = DEFAULT_BLENDER_PATH,
     python_exe: Optional[str] = None,
     command_runner: Optional[Callable[[List[str], Path], None]] = None,
+    profile: str = "all",
 ) -> Dict[str, str]:
     py_exe = python_exe or sys.executable
-    selected_steps = [s for s in STEPS_ORDER if only_steps is None or s in only_steps]
+    if profile not in VALID_PROFILES:
+        raise ValueError(f"Unknown profile '{profile}'. Allowed: {', '.join(VALID_PROFILES)}")
+
+    if only_steps is not None:
+        selected_steps = [s for s in STEPS_ORDER if s in only_steps]
+    elif profile == "mobile":
+        selected_steps = ["mobile_vrm", "mellow_anims"]
+    elif profile in ("desktop", "studio") and "android" not in targets:
+        selected_steps = [s for s in STEPS_ORDER if s != "mobile_vrm"]
+    else:
+        selected_steps = list(STEPS_ORDER)
+
     manifest_path = repo_root / MANIFEST_REL_PATH
     manifest = _load_manifest(manifest_path)
 
-    if "android" in targets:
+    enforce_android_lock = ("android" in targets) or ("mobile_vrm" in selected_steps) or (profile == "mobile")
+    if enforce_android_lock:
         verify_android_vrm_lock(repo_root)
         print("[BuildAssets] Option A VRM Lock: keeping android shiba_miyuki.vrm untouched")
 
@@ -354,6 +414,10 @@ def run_build(
                     print("  " + " ".join(cmd))
                 if step == "character":
                     print("  [dry-run] sync 9 *_specmask.png + shiba_miyuki.vrm to Unity targets (never Android)")
+                elif step == "mobile_vrm":
+                    print("  [dry-run] export shiba_miyuki_v2_mobile.vrm (<12 MB) and keep shiba_miyuki.vrm locked")
+                elif step == "mellow_anims" and "android" in targets:
+                    print("  [dry-run] sync miyuki_mellow_animations.glb -> android-companion-app/app/src/main/assets/models/")
                 continue
 
             print(f"[BuildAssets] RUN {step}...")
@@ -373,6 +437,10 @@ def run_build(
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(root_vrm, dst)
                 sync_specmasks(repo_root, targets, dry_run=False)
+            elif step in ("mobile_vrm", "mellow_anims") and "android" in targets:
+                synced_mellow = sync_mellow_animations_to_android(repo_root)
+                if synced_mellow is not None:
+                    print(f"[BuildAssets] Synced {synced_mellow}")
 
             current_inputs = _hash_paths(repo_root, _step_input_paths(repo_root, step))
             current_outputs = _hash_paths(repo_root, _step_output_paths(repo_root, step, targets))
@@ -389,7 +457,7 @@ def run_build(
             _save_manifest(manifest_path, manifest)
             statuses[step] = "ran"
 
-    if "android" in targets:
+    if enforce_android_lock:
         verify_android_vrm_lock(repo_root)
 
     return statuses
@@ -405,8 +473,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument(
         "--targets",
-        default="desktop,studio",
-        help=f"Comma-separated targets: {', '.join(VALID_TARGETS)}",
+        default="",
+        help=f"Comma-separated targets: {', '.join(VALID_TARGETS)} (default: desktop,studio or android for --profile mobile)",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=VALID_PROFILES,
+        default="all",
+        help="Build profile ('all', 'desktop', 'studio', or 'mobile')",
     )
     parser.add_argument("--force", action="store_true", help="Rebuild selected steps even if manifest cache matches.")
     parser.add_argument("--blender", default=DEFAULT_BLENDER_PATH, help="Path to Blender executable.")
@@ -414,8 +488,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        only_steps = parse_csv_selection(args.only, STEPS_ORDER, STEPS_ORDER, "--only") if args.only.strip() else list(STEPS_ORDER)
-        targets = parse_csv_selection(args.targets, VALID_TARGETS, ("desktop", "studio"), "--targets")
+        only_steps = parse_csv_selection(args.only, STEPS_ORDER, STEPS_ORDER, "--only") if args.only.strip() else None
+        if args.targets.strip():
+            targets = parse_csv_selection(args.targets, VALID_TARGETS, ("desktop", "studio"), "--targets")
+        elif args.profile == "mobile":
+            targets = ["android"]
+        elif args.profile in ("desktop", "studio"):
+            targets = [args.profile]
+        else:
+            targets = ["desktop", "studio"]
         run_build(
             repo_root=args.repo_root.resolve(),
             only_steps=only_steps,
@@ -423,6 +504,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             force=args.force,
             dry_run=args.dry_run,
             blender_exe=args.blender,
+            profile=args.profile,
         )
         return 0
     except Exception as ex:
