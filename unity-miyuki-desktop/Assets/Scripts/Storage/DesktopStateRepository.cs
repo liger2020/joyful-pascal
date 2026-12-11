@@ -377,6 +377,11 @@ namespace JoyfulPascal.Desktop.Storage
 
         public void ApplyBackupBundle(CompanionBackupBundleDto bundle)
         {
+            ApplyBackupBundle(bundle, publishEvents: true);
+        }
+
+        public void ApplyBackupBundle(CompanionBackupBundleDto bundle, bool publishEvents)
+        {
             CompanionBackupBundleDto safe = CompanionBackupSerializer.SanitizeBundle(bundle);
             var tasks = new TasksAndRemindersStateDto
             {
@@ -407,9 +412,12 @@ namespace JoyfulPascal.Desktop.Storage
                 WriteEncryptedJsonAtomic(TasksAndRemindersFileName, tasks);
             }
 
-            _eventBus?.Publish(new SettingsUpdatedEvent(safe.settings.Clone(), safe.desktopSettings.Clone()));
-            _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(tasks.Clone()));
-            _eventBus?.Publish(new MemoryMindMapUpdatedEvent(safe.memoryBlocks));
+            if (publishEvents)
+            {
+                _eventBus?.Publish(new SettingsUpdatedEvent(safe.settings.Clone(), safe.desktopSettings.Clone()));
+                _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(tasks.Clone()));
+                _eventBus?.Publish(new MemoryMindMapUpdatedEvent(safe.memoryBlocks));
+            }
         }
 
         private List<string> LoadPinnedMemoriesInternal()

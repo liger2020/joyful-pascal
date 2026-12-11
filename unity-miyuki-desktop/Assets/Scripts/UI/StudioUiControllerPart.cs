@@ -7,6 +7,7 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.Voice;
 using TMPro;
 using UnityEngine;
@@ -287,6 +288,7 @@ namespace JoyfulPascal.Desktop.UI
             // Round 2.4-A Memory Mind Map & Local MCP Bridge Modals
             BindMemoryMindMapCallbacks();
             BindMcpBridgeCallbacks();
+            BindLanSyncCallbacks();
 
             // Playlist Modal
             _view.PlaylistCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
@@ -391,6 +393,7 @@ namespace JoyfulPascal.Desktop.UI
             _eventBus.Subscribe<MemoryMindMapUpdatedEvent>(HandleMemoryMindMapUpdated);
             _eventBus.Subscribe<McpConsentRequestedEvent>(HandleMcpConsentRequested);
             _eventBus.Subscribe<McpBridgeStateChangedEvent>(HandleMcpBridgeStateChanged);
+            _eventBus.Subscribe<LanSyncStateChangedEvent>(HandleLanSyncStateChanged);
         }
 
         private void UnsubscribeStudioBusEvents()
@@ -412,6 +415,7 @@ namespace JoyfulPascal.Desktop.UI
             _eventBus.Unsubscribe<MemoryMindMapUpdatedEvent>(HandleMemoryMindMapUpdated);
             _eventBus.Unsubscribe<McpConsentRequestedEvent>(HandleMcpConsentRequested);
             _eventBus.Unsubscribe<McpBridgeStateChangedEvent>(HandleMcpBridgeStateChanged);
+            _eventBus.Unsubscribe<LanSyncStateChangedEvent>(HandleLanSyncStateChanged);
         }
 
         private float _lastUiHoverTickRealtime = -10f;
@@ -434,6 +438,7 @@ namespace JoyfulPascal.Desktop.UI
             UpdateStoryTypewriter(dt);
             UpdateStudioCinemaAndZenPeekFade(dt);
             UpdatePomodoroTipGlowPulse(dt);
+            UpdateLanSyncExpiryCountdown();
         }
 
         private void UpdateCameraModalFraming(ActiveDrawer drawer, bool isStudioMode)
@@ -450,7 +455,8 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.Tasks ||
                 drawer == ActiveDrawer.SetupWizard ||
                 drawer == ActiveDrawer.MemoryMindMap ||
-                drawer == ActiveDrawer.McpBridge);
+                drawer == ActiveDrawer.McpBridge ||
+                drawer == ActiveDrawer.LanSync);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _bridge.CameraDirector.SetScreenHorizontalOffset(offset);
@@ -734,6 +740,11 @@ namespace JoyfulPascal.Desktop.UI
                 SyncMcpBridgeControls();
                 _view.McpBridgeModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
             }
+            else if (drawer == ActiveDrawer.LanSync)
+            {
+                SyncLanSyncModalControls();
+                _view.LanSyncModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+            }
         }
 
         private void UpdateStudioPomodoroRing(PomodoroPhase phase, bool paused, int totalSeconds, string clockStr)
@@ -956,7 +967,7 @@ namespace JoyfulPascal.Desktop.UI
             SetDockActive(_view.PillDockWardrobeButton, _activeDrawer == ActiveDrawer.Wardrobe);
             SetDockActive(_view.PillDockDanceButton, danceActive);
             SetDockActive(_view.PillDockStoryChatButton, storyActive || _activeDrawer == ActiveDrawer.Chat || _activeDrawer == ActiveDrawer.MemoryMindMap);
-            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard || _activeDrawer == ActiveDrawer.McpBridge);
+            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard || _activeDrawer == ActiveDrawer.McpBridge || _activeDrawer == ActiveDrawer.LanSync);
         }
 
         private void UpdateStudioEnvButtons()
@@ -1773,6 +1784,107 @@ namespace JoyfulPascal.Desktop.UI
             {
                 SyncMcpBridgeControls();
             }
+        }
+
+        private void BindLanSyncCallbacks()
+        {
+            if (_view == null) return;
+            _view.LanSyncCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            _view.LanSyncStartRefreshButton?.onClick.AddListener(() =>
+            {
+                ResetPointerIdle();
+                _lanQrSyncService?.StartPairingSession();
+                SyncLanSyncModalControls();
+            });
+            _view.LanSyncStopButton?.onClick.AddListener(() =>
+            {
+                ResetPointerIdle();
+                _lanQrSyncService?.StopPairingSession();
+                SyncLanSyncModalControls();
+            });
+            _view.LanSyncCopyUriButton?.onClick.AddListener(() =>
+            {
+                ResetPointerIdle();
+                string uri = _lanQrSyncService != null ? _lanQrSyncService.PairingUri : string.Empty;
+                if (!string.IsNullOrEmpty(uri))
+                {
+                    GUIUtility.systemCopyBuffer = uri;
+                    SetSettingsFeedback("Copied pairing URI to clipboard.", isError: false);
+                }
+            });
+        }
+
+        private int _lastAppliedLanSyncCount;
+
+        private void HandleLanSyncStateChanged(LanSyncStateChangedEvent evt)
+        {
+            if (_isShutdown || _view == null) return;
+            if (evt.LastReport != null && evt.CompletedSyncCount > _lastAppliedLanSyncCount)
+            {
+                _lastAppliedLanSyncCount = evt.CompletedSyncCount;
+                RefreshAllFromStorage();
+                ApplyAllSettingsToServices();
+            }
+            if (_view.LanSyncModalRoot != null && _view.LanSyncModalRoot.activeSelf)
+            {
+                SyncLanSyncModalControls();
+            }
+        }
+
+        private void UpdateLanSyncExpiryCountdown()
+        {
+            if (_view == null || _view.LanSyncModalRoot == null || !_view.LanSyncModalRoot.activeSelf || _view.LanSyncExpiryText == null)
+            {
+                return;
+            }
+            if (_lanQrSyncService == null || !_lanQrSyncService.IsListening)
+            {
+                _view.LanSyncExpiryText.text = "TTL: --:--";
+                return;
+            }
+            long nowMs = _context?.Clock != null ? _context.Clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long remSec = Math.Max(0L, (_lanQrSyncService.ExpiresAtUtcMs - nowMs) / 1000L);
+            _view.LanSyncExpiryText.text = $"TTL: {remSec / 60:00}:{remSec % 60:00}";
+        }
+
+        public void SyncLanSyncModalControls()
+        {
+            if (_view == null) return;
+            bool listening = _lanQrSyncService != null && _lanQrSyncService.IsListening;
+            if (_view.LanSyncStatusText != null)
+            {
+                _view.LanSyncStatusText.text = _lanQrSyncService != null
+                    ? _lanQrSyncService.StatusText
+                    : "LAN Sync service unavailable.";
+                _view.LanSyncStatusText.color = listening ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentCyan;
+            }
+            if (_view.LanSyncStartRefreshLabel != null)
+            {
+                _view.LanSyncStartRefreshLabel.text = listening ? "Refresh QR" : "Start QR Session";
+            }
+            if (_view.LanSyncStopButton != null)
+            {
+                _view.LanSyncStopButton.interactable = listening;
+            }
+            if (_view.LanSyncQrRawImage != null)
+            {
+                Texture2D qrTex = _lanQrSyncService != null ? _lanQrSyncService.QrTexture : null;
+                _view.LanSyncQrRawImage.texture = qrTex;
+                _view.LanSyncQrRawImage.color = qrTex != null ? Color.white : new Color(0.92f, 0.94f, 0.98f, 1f);
+            }
+            if (_view.LanSyncUriInput != null)
+            {
+                _view.LanSyncUriInput.SetTextWithoutNotify(_lanQrSyncService != null ? _lanQrSyncService.PairingUri : string.Empty);
+            }
+            if (_view.LanSyncSummaryText != null)
+            {
+                LanSyncMergeReport r = _lanQrSyncService?.LastReport;
+                string counts = r != null
+                    ? r.ToSummaryString()
+                    : "Synced: 0 memories, 0 chat msgs, 0 focus days";
+                _view.LanSyncSummaryText.text = $"{counts}\nAES-256-CBC + HMAC-SHA256 • Private LAN Only";
+            }
+            UpdateLanSyncExpiryCountdown();
         }
 
         public void SyncMcpBridgeControls()

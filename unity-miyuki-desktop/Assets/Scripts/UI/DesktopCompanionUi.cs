@@ -11,6 +11,7 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.Voice;
 using TMPro;
 using UnityEngine;
@@ -54,7 +55,8 @@ namespace JoyfulPascal.Desktop.UI
             Wardrobe = 8,
             SetupWizard = 9,
             MemoryMindMap = 10,
-            McpBridge = 11
+            McpBridge = 11,
+            LanSync = 12
         }
 
         private CompanionContext _context;
@@ -76,6 +78,7 @@ namespace JoyfulPascal.Desktop.UI
         private WindowsStartupManager _startupManager;
         private MemoryDistillationService _memoryDistillationService;
         private LocalMcpBridgeService _mcpBridgeService;
+        private LanQrSyncService _lanQrSyncService;
 
         private DesktopUiThemeResources _theme;
         private DesktopUiView _view;
@@ -142,6 +145,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out _startupManager);
             context.TryGetService(out _memoryDistillationService);
             context.TryGetService(out _mcpBridgeService);
+            context.TryGetService(out _lanQrSyncService);
 
             if (_voiceSidecarManager != null)
             {
@@ -257,6 +261,7 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenSetupWizard() => SetActiveDrawer(ActiveDrawer.SetupWizard);
         public void OpenMemoryMindMapModal() => SetActiveDrawer(ActiveDrawer.MemoryMindMap);
         public void OpenMcpBridgeModal() => SetActiveDrawer(ActiveDrawer.McpBridge);
+        public void OpenLanSyncModal() => SetActiveDrawer(ActiveDrawer.LanSync);
 
         public void InterruptActiveSpeechAndChat()
         {
@@ -1178,6 +1183,7 @@ namespace JoyfulPascal.Desktop.UI
             _view.OpenSetupWizardDesktopButton?.onClick.AddListener(OpenSetupWizard);
             _view.OpenMemoryMapAiButton?.onClick.AddListener(OpenMemoryMindMapModal);
             _view.OpenMcpBridgeAiButton?.onClick.AddListener(OpenMcpBridgeModal);
+            _view.OpenLanSyncAiButton?.onClick.AddListener(OpenLanSyncModal);
 
             BindSetupWizardCallbacks();
         }
@@ -1409,6 +1415,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.SetupWizardRoot != null) _view.SetupWizardRoot.SetActive(drawer == ActiveDrawer.SetupWizard);
             if (_view.MemoryMindMapModalRoot != null) _view.MemoryMindMapModalRoot.SetActive(drawer == ActiveDrawer.MemoryMindMap);
             if (_view.McpBridgeModalRoot != null) _view.McpBridgeModalRoot.SetActive(drawer == ActiveDrawer.McpBridge);
+            if (_view.LanSyncModalRoot != null) _view.LanSyncModalRoot.SetActive(drawer == ActiveDrawer.LanSync);
 
             bool isStudioMode = _windowController == null || _windowController.CurrentMode == DesktopWindowMode.Studio;
             UpdateCameraModalFraming(drawer, isStudioMode);

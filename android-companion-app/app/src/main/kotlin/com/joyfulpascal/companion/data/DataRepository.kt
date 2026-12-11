@@ -43,10 +43,64 @@ class DataRepository(
     private const val KEY_SETTINGS_ENCRYPTED = "companion_settings_encrypted"
     private const val KEY_SETTINGS_LEGACY_JSON = "companion_settings_json"
     private const val KEY_DEFAULT_MEMORIES_SEEDED = "default_memories_seeded"
+    private const val KEY_MEMORY_BLOCKS_ENCRYPTED = "memory_blocks_encrypted"
+    private const val KEY_DAILY_FOCUS_HISTORY_ENCRYPTED = "daily_focus_history_encrypted"
+    private const val KEY_STORY_ARC_PROGRESS_ENCRYPTED = "story_arc_progress_encrypted"
+    private const val KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED = "soundscape_settings_encrypted"
+    private const val MAX_MEMORY_BLOCKS = 80
+    private const val MAX_PINNED_MEMORIES = 50
+    private const val MAX_CHAT_HISTORY = 200
+    private const val MAX_DAILY_FOCUS_DAYS = 28
     private const val INITIAL_WELCOME_MESSAGE_ID = "initial_welcome_msg"
     private const val CORRUPTED_MESSAGE_PLACEHOLDER = "[Encrypted message could not be restored]"
     internal const val DEFAULT_BUNDLED_MODEL = "shiba_miyuki.vrm"
     internal const val MOBILE_V2_BUNDLED_MODEL = "shiba_miyuki_v2_mobile.vrm"
+
+    internal fun normalizeWeatherPreset(raw: String): String {
+      val norm = raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()
+      return when {
+        norm.contains("rain") -> "LightRain"
+        norm.contains("snow") -> "Snowflakes"
+        norm.contains("cherry") || norm.contains("sakura") || norm.contains("blossom") -> "CherryBlossoms"
+        norm.contains("star") || norm.contains("meteor") -> "ShootingStars"
+        norm.contains("firework") -> "Fireworks"
+        else -> "Clear"
+      }
+    }
+
+    internal fun normalizeWorkPeriod(raw: String): String {
+      return when (raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()) {
+        "morning" -> "Morning"
+        "noon", "day", "daylight" -> "Noon"
+        "sunset", "evening", "dusk" -> "Sunset"
+        "night", "midnight" -> "Night"
+        else -> "Auto"
+      }
+    }
+
+    internal fun sanitizeImportedChatMessage(msg: ChatMessage): ChatMessage {
+      val safeTps = msg.tokensPerSec?.takeIf { it.isFinite() && it > 0f }
+      return msg.copy(
+        isStreaming = false,
+        tokensPerSec = safeTps
+      )
+    }
+
+    internal fun inferMemoryCategory(text: String): MemoryCategory {
+      val lower = text.trim().lowercase()
+      return when {
+        lower.contains("my name") || lower.contains("call me") || lower.contains("i am a ") ||
+          lower.contains("i'm a ") || lower.contains("live in") || lower.contains("timezone") ||
+          lower.contains("pixel") || lower.contains("miyuki") -> MemoryCategory.Identity
+        lower.contains("finished") || lower.contains("shipped") || lower.contains("completed") ||
+          lower.contains("graduated") || lower.contains("milestone") || lower.contains("achieved") ||
+          lower.contains("unlocked") -> MemoryCategory.Milestones
+        lower.contains("working on") || lower.contains("project") || lower.contains("building") ||
+          lower.contains("repo") || lower.contains("studying") || lower.contains("developing") ||
+          lower.contains("research") -> MemoryCategory.Projects
+        else -> MemoryCategory.Preferences
+      }
+    }
 
     internal fun resolveModelLoadTarget(
       activeModelSource: String,
@@ -135,13 +189,17 @@ class DataRepository(
    * If legacy unencrypted settings are encountered, they are automatically migrated
    * to encrypted storage.
    */
-  fun loadSettings(): CompanionSettings {
+  fun loadSettings(): CompanionSettings = synchronized(repoLock) {
     // 1. Try reading AES-256-GCM encrypted settings
     val encrypted = prefs.getString(KEY_SETTINGS_ENCRYPTED, null)
     if (encrypted != null) {
-      return try {
+      return@synchronized try {
         val decrypted = cryptoManager.decrypt(encrypted)
-        json.decodeFromString<CompanionSettings>(decrypted)
+        val decoded = json.decodeFromString<CompanionSettings>(decrypted)
+        decoded.copy(
+          workPeriod = normalizeWorkPeriod(decoded.workPeriod),
+          weatherPreset = normalizeWeatherPreset(decoded.weatherPreset)
+        )
       } catch (e: Exception) {
         safeLogW(TAG, "Failed to decode encrypted companion settings, falling back to defaults", e)
         CompanionSettings()
@@ -151,31 +209,43 @@ class DataRepository(
     // 2. Backward compatibility: read legacy unencrypted settings and migrate
     val legacyRaw = prefs.getString(KEY_SETTINGS_LEGACY_JSON, null)
     if (legacyRaw != null) {
-      return try {
+      return@synchronized try {
         val jsonStr = if (cryptoManager.isEncrypted(legacyRaw)) {
           cryptoManager.decrypt(legacyRaw)
         } else {
           legacyRaw
         }
         val settings = json.decodeFromString<CompanionSettings>(jsonStr)
+        val normalized = settings.copy(
+          workPeriod = normalizeWorkPeriod(settings.workPeriod),
+          weatherPreset = normalizeWeatherPreset(settings.weatherPreset)
+        )
         // Automatically migrate to encrypted storage
-        saveSettings(settings)
-        settings
+        saveSettingsLocked(normalized)
+        normalized
       } catch (e: Exception) {
         safeLogW(TAG, "Failed to decode legacy companion settings", e)
         CompanionSettings()
       }
     }
 
-    return CompanionSettings()
+    CompanionSettings()
   }
 
   /**
    * Saves companion settings encrypted with AES-256-GCM authenticated encryption.
    * Cleans up legacy plaintext preferences.
    */
-  fun saveSettings(settings: CompanionSettings) {
-    val jsonString = json.encodeToString(settings)
+  fun saveSettings(settings: CompanionSettings) = synchronized(repoLock) {
+    saveSettingsLocked(settings)
+  }
+
+  private fun saveSettingsLocked(settings: CompanionSettings) {
+    val normalized = settings.copy(
+      workPeriod = normalizeWorkPeriod(settings.workPeriod),
+      weatherPreset = normalizeWeatherPreset(settings.weatherPreset)
+    )
+    val jsonString = json.encodeToString(normalized)
     val encrypted = cryptoManager.encrypt(jsonString)
     prefs.edit {
       putString(KEY_SETTINGS_ENCRYPTED, encrypted)
@@ -184,16 +254,17 @@ class DataRepository(
   }
 
   private fun buildMessageContentValues(msg: ChatMessage): ContentValues {
-    val encryptedText = cryptoManager.encrypt(msg.text)
+    val safeMsg = sanitizeImportedChatMessage(msg)
+    val encryptedText = cryptoManager.encrypt(safeMsg.text)
     return ContentValues().apply {
-      put("id", msg.id)
-      put("role", msg.role.name)
+      put("id", safeMsg.id)
+      put("role", safeMsg.role.name)
       put("text", encryptedText)
-      put("emotion", msg.emotion)
-      put("gesture", msg.gesture)
-      put("timestamp_ms", msg.timestampMs)
-      if (msg.tokensPerSec != null) {
-        put("tokens_per_sec", msg.tokensPerSec)
+      put("emotion", safeMsg.emotion)
+      put("gesture", safeMsg.gesture)
+      put("timestamp_ms", safeMsg.timestampMs)
+      if (safeMsg.tokensPerSec != null) {
+        put("tokens_per_sec", safeMsg.tokensPerSec)
       } else {
         putNull("tokens_per_sec")
       }
@@ -206,82 +277,87 @@ class DataRepository(
    */
   suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
-      val db = dbHelper.writableDatabase
-      val list = mutableListOf<ChatMessage>()
-      val legacyMigrations = mutableListOf<Pair<String, String>>()
-      db.query(
-        "chat_messages",
-        arrayOf("id", "role", "text", "emotion", "gesture", "timestamp_ms", "tokens_per_sec"),
-        null,
-        null,
-        null,
-        null,
-        "timestamp_ms DESC",
-        limit.toString()
-      ).use { cursor ->
-        while (cursor.moveToNext()) {
-          val id = cursor.getString(0)
-          val roleStr = cursor.getString(1)
-          val rawText = cursor.getString(2)
-          val text = if (!cryptoManager.isEncrypted(rawText)) {
-            val encrypted = cryptoManager.encrypt(rawText)
-            if (cryptoManager.isEncrypted(encrypted)) {
-              legacyMigrations.add(id to encrypted)
-            }
-            rawText
+      loadChatHistoryLocked(limit)
+    }
+  }
+
+  private fun loadChatHistoryLocked(limit: Int = 60): List<ChatMessage> {
+    val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return emptyList()
+    val list = mutableListOf<ChatMessage>()
+    val legacyMigrations = mutableListOf<Pair<String, String>>()
+    db.query(
+      "chat_messages",
+      arrayOf("id", "role", "text", "emotion", "gesture", "timestamp_ms", "tokens_per_sec"),
+      null,
+      null,
+      null,
+      null,
+      "timestamp_ms DESC",
+      limit.toString()
+    ).use { cursor ->
+      while (cursor.moveToNext()) {
+        val id = cursor.getString(0)
+        val roleStr = cursor.getString(1)
+        val rawText = cursor.getString(2)
+        val text = if (!cryptoManager.isEncrypted(rawText)) {
+          val encrypted = cryptoManager.encrypt(rawText)
+          if (cryptoManager.isEncrypted(encrypted)) {
+            legacyMigrations.add(id to encrypted)
+          }
+          rawText
+        } else {
+          val decrypted = cryptoManager.decrypt(rawText)
+          if (cryptoManager.isEncrypted(decrypted)) {
+            CORRUPTED_MESSAGE_PLACEHOLDER
           } else {
-            val decrypted = cryptoManager.decrypt(rawText)
-            if (cryptoManager.isEncrypted(decrypted)) {
-              CORRUPTED_MESSAGE_PLACEHOLDER
-            } else {
-              decrypted
-            }
+            decrypted
           }
-          val emotion = cursor.getString(3) ?: "neutral"
-          val gesture = cursor.getString(4) ?: "Idle"
-          val ts = cursor.getLong(5)
-          val tps = if (cursor.isNull(6)) null else cursor.getFloat(6)
-          val role = runCatching { MessageRole.valueOf(roleStr) }.getOrDefault(MessageRole.ASSISTANT)
-          list.add(
-            ChatMessage(
-              id = id,
-              role = role,
-              text = text,
-              emotion = emotion,
-              gesture = gesture,
-              timestampMs = ts,
-              isStreaming = false,
-              tokensPerSec = tps
-            )
+        }
+        val emotion = cursor.getString(3) ?: "neutral"
+        val gesture = cursor.getString(4) ?: "Idle"
+        val ts = cursor.getLong(5)
+        val rawTps = if (cursor.isNull(6)) null else cursor.getFloat(6)
+        val tps = rawTps?.takeIf { it.isFinite() && it > 0f }
+        val role = runCatching { MessageRole.valueOf(roleStr) }.getOrDefault(MessageRole.ASSISTANT)
+        list.add(
+          ChatMessage(
+            id = id,
+            role = role,
+            text = text,
+            emotion = emotion,
+            gesture = gesture,
+            timestampMs = ts,
+            isStreaming = false,
+            tokensPerSec = tps
           )
-        }
-      }
-
-      if (legacyMigrations.isNotEmpty()) {
-        db.transaction {
-          for ((id, encryptedText) in legacyMigrations) {
-            val cv = ContentValues().apply {
-              put("text", encryptedText)
-            }
-            update("chat_messages", cv, "id = ?", arrayOf(id))
-          }
-        }
-      }
-
-      if (list.isEmpty()) {
-        val welcome = ChatMessage(
-          id = INITIAL_WELCOME_MESSAGE_ID,
-          role = MessageRole.ASSISTANT,
-          text = "Welcome back! I'm Miyuki, running directly on your Pixel 10 Pro XL's built-in Gemini Nano. Tap on me, use your voice, or type below whenever you'd like to talk.",
-          emotion = "happy",
-          gesture = "Wave",
-          timestampMs = System.currentTimeMillis()
         )
-        db.insertWithOnConflict("chat_messages", null, buildMessageContentValues(welcome), SQLiteDatabase.CONFLICT_IGNORE)
-        listOf(welcome)
-      } else {
-        list.reversed()
       }
+    }
+
+    if (legacyMigrations.isNotEmpty()) {
+      db.transaction {
+        for ((id, encryptedText) in legacyMigrations) {
+          val cv = ContentValues().apply {
+            put("text", encryptedText)
+          }
+          update("chat_messages", cv, "id = ?", arrayOf(id))
+        }
+      }
+    }
+
+    return if (list.isEmpty()) {
+      val welcome = ChatMessage(
+        id = INITIAL_WELCOME_MESSAGE_ID,
+        role = MessageRole.ASSISTANT,
+        text = "Welcome back! I'm Miyuki, running directly on your Pixel 10 Pro XL's built-in Gemini Nano. Tap on me, use your voice, or type below whenever you'd like to talk.",
+        emotion = "happy",
+        gesture = "Wave",
+        timestampMs = System.currentTimeMillis()
+      )
+      db.insertWithOnConflict("chat_messages", null, buildMessageContentValues(welcome), SQLiteDatabase.CONFLICT_IGNORE)
+      listOf(welcome)
+    } else {
+      list.reversed()
     }
   }
 
@@ -289,30 +365,35 @@ class DataRepository(
    * Inserts or updates a chat message with AES-256-GCM encrypted message body.
    */
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = withContext(Dispatchers.IO) {
-    val db = dbHelper.writableDatabase
-    db.insertWithOnConflict("chat_messages", null, buildMessageContentValues(msg), SQLiteDatabase.CONFLICT_REPLACE)
+    synchronized(repoLock) {
+      val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return@synchronized
+      db.insertWithOnConflict("chat_messages", null, buildMessageContentValues(msg), SQLiteDatabase.CONFLICT_REPLACE)
+    }
   }
 
   /**
    * Atomically clears chat history and writes a fresh greeting within a single database transaction.
    */
   suspend fun clearChatHistory(): List<ChatMessage> = withContext(Dispatchers.IO) {
-    val db = dbHelper.writableDatabase
-    val fresh = ChatMessage(
-      id = UUID.randomUUID().toString(),
-      role = MessageRole.ASSISTANT,
-      text = "Our conversation log has been cleared. How may I assist you today?",
-      emotion = "relaxed",
-      gesture = "Bow",
-      timestampMs = System.currentTimeMillis()
-    )
-    val cv = buildMessageContentValues(fresh)
-
-    db.transaction {
-      delete("chat_messages", null, null)
-      insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    synchronized(repoLock) {
+      val fresh = ChatMessage(
+        id = UUID.randomUUID().toString(),
+        role = MessageRole.ASSISTANT,
+        text = "Our conversation log has been cleared. How may I assist you today?",
+        emotion = "relaxed",
+        gesture = "Bow",
+        timestampMs = System.currentTimeMillis()
+      )
+      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      if (db != null) {
+        val cv = buildMessageContentValues(fresh)
+        db.transaction {
+          delete("chat_messages", null, null)
+          insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+      }
+      listOf(fresh)
     }
-    listOf(fresh)
   }
 
   private fun readAndMigratePinnedMemoriesLocked(db: SQLiteDatabase): MutableList<String> {
@@ -385,7 +466,12 @@ class DataRepository(
    */
   suspend fun loadPinnedMemories(): List<String> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
-      readAndMigratePinnedMemoriesLocked(dbHelper.writableDatabase)
+      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      if (db != null) {
+        readAndMigratePinnedMemoriesLocked(db)
+      } else {
+        loadMemoryBlocksLocked().filter { it.isPinned }.map { it.content }
+      }
     }
   }
 
@@ -394,19 +480,29 @@ class DataRepository(
    */
   suspend fun addPinnedMemory(fact: String): List<String> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
-      val db = dbHelper.writableDatabase
-      val existing = readAndMigratePinnedMemoriesLocked(db)
       val trimmed = fact.trim()
-      if (trimmed.isNotEmpty() && !existing.contains(trimmed)) {
-        val cv = ContentValues().apply {
-          put("fact", cryptoManager.encrypt(trimmed))
-          put("created_at", System.currentTimeMillis())
+      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      val updatedPinned = if (db != null) {
+        val existing = readAndMigratePinnedMemoriesLocked(db)
+        if (trimmed.isNotEmpty() && !existing.contains(trimmed)) {
+          val cv = ContentValues().apply {
+            put("fact", cryptoManager.encrypt(trimmed))
+            put("created_at", System.currentTimeMillis())
+          }
+          db.insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+          existing + trimmed
+        } else {
+          existing
         }
-        db.insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
-        existing + trimmed
       } else {
-        existing
+        val current = loadMemoryBlocksLocked().filter { it.isPinned }.map { it.content }.toMutableList()
+        if (trimmed.isNotEmpty() && !current.contains(trimmed)) current.add(trimmed)
+        current
       }
+      if (trimmed.isNotEmpty()) {
+        syncPinnedFactIntoMemoryBlocksLocked(trimmed, isPinned = true)
+      }
+      updatedPinned
     }
   }
 
@@ -416,34 +512,252 @@ class DataRepository(
    */
   suspend fun removePinnedMemory(fact: String): List<String> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
-      val db = dbHelper.writableDatabase
-      val idsToDelete = mutableListOf<Long>()
-      db.query(
-        "pinned_memories",
-        arrayOf("id", "fact"),
-        null,
-        null,
-        null,
-        null,
-        null
-      ).use { cursor ->
-        while (cursor.moveToNext()) {
-          val id = cursor.getLong(0)
-          val rawFact = cursor.getString(1)
-          val decrypted = cryptoManager.decrypt(rawFact)
-          if (decrypted == fact || rawFact == fact) {
-            idsToDelete.add(id)
+      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      val remaining = if (db != null) {
+        val idsToDelete = mutableListOf<Long>()
+        db.query(
+          "pinned_memories",
+          arrayOf("id", "fact"),
+          null,
+          null,
+          null,
+          null,
+          null
+        ).use { cursor ->
+          while (cursor.moveToNext()) {
+            val id = cursor.getLong(0)
+            val rawFact = cursor.getString(1)
+            val decrypted = cryptoManager.decrypt(rawFact)
+            if (decrypted == fact || rawFact == fact) {
+              idsToDelete.add(id)
+            }
           }
         }
-      }
-      if (idsToDelete.isNotEmpty()) {
-        db.transaction {
-          for (id in idsToDelete) {
-            delete("pinned_memories", "id = ?", arrayOf(id.toString()))
+        if (idsToDelete.isNotEmpty()) {
+          db.transaction {
+            for (id in idsToDelete) {
+              delete("pinned_memories", "id = ?", arrayOf(id.toString()))
+            }
           }
         }
+        readAndMigratePinnedMemoriesLocked(db)
+      } else {
+        loadMemoryBlocksLocked().filter { it.isPinned && it.content != fact }.map { it.content }
       }
+      syncPinnedFactIntoMemoryBlocksLocked(fact.trim(), isPinned = false)
+      remaining
+    }
+  }
+
+  fun loadMemoryBlocks(): List<MemoryBlock> = synchronized(repoLock) {
+    loadMemoryBlocksLocked()
+  }
+
+  private fun loadMemoryBlocksLocked(): List<MemoryBlock> {
+    val encrypted = prefs.getString(KEY_MEMORY_BLOCKS_ENCRYPTED, null)
+    if (encrypted != null) {
+      val decoded = runCatching {
+        val rawJson = cryptoManager.decrypt(encrypted)
+        json.decodeFromString<List<MemoryBlock>>(rawJson)
+      }.getOrNull()
+      if (decoded != null) {
+        return decoded.take(MAX_MEMORY_BLOCKS)
+      }
+    }
+
+    val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+    val legacyPinned = if (db != null) readAndMigratePinnedMemoriesLocked(db) else emptyList()
+    val now = System.currentTimeMillis()
+    val migrated = legacyPinned.take(MAX_MEMORY_BLOCKS).map { text ->
+      MemoryBlock(
+        id = UUID.randomUUID().toString(),
+        category = inferMemoryCategory(text),
+        content = text,
+        confidence = 1.0f,
+        createdAtMs = now,
+        updatedAtMs = now,
+        sourceSessionId = "migrated",
+        isPinned = true
+      )
+    }
+    if (migrated.isNotEmpty() || encrypted == null) {
+      saveMemoryBlocksPrefsLocked(migrated)
+    }
+    return migrated
+  }
+
+  fun saveMemoryBlocks(blocks: List<MemoryBlock>) = synchronized(repoLock) {
+    val safe = blocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)
+    saveMemoryBlocksPrefsLocked(safe)
+    syncPinnedMemoriesTableFromBlocksLocked(safe)
+  }
+
+  private fun saveMemoryBlocksPrefsLocked(blocks: List<MemoryBlock>) {
+    val jsonString = json.encodeToString(blocks.take(MAX_MEMORY_BLOCKS))
+    val encrypted = cryptoManager.encrypt(jsonString)
+    prefs.edit { putString(KEY_MEMORY_BLOCKS_ENCRYPTED, encrypted) }
+  }
+
+  private fun syncPinnedFactIntoMemoryBlocksLocked(fact: String, isPinned: Boolean) {
+    if (fact.isBlank()) return
+    val current = loadMemoryBlocksLocked().toMutableList()
+    val now = System.currentTimeMillis()
+    val idx = current.indexOfFirst { it.content.equals(fact, ignoreCase = true) }
+    if (idx >= 0) {
+      if (isPinned) {
+        current[idx] = current[idx].copy(isPinned = true, updatedAtMs = now)
+      } else {
+        current.removeAt(idx)
+      }
+    } else if (isPinned && current.size < MAX_MEMORY_BLOCKS) {
+      current.add(
+        MemoryBlock(
+          id = UUID.randomUUID().toString(),
+          category = inferMemoryCategory(fact),
+          content = fact,
+          confidence = 1.0f,
+          createdAtMs = now,
+          updatedAtMs = now,
+          sourceSessionId = "pinned",
+          isPinned = true
+        )
+      )
+    }
+    saveMemoryBlocksPrefsLocked(current)
+  }
+
+  private fun syncPinnedMemoriesTableFromBlocksLocked(blocks: List<MemoryBlock>) {
+    val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return
+    val pinned = blocks.filter { it.isPinned }.map { it.content.trim() }.distinct().take(MAX_PINNED_MEMORIES)
+    val now = System.currentTimeMillis()
+    db.transaction {
+      delete("pinned_memories", null, null)
+      for (fact in pinned) {
+        val cv = ContentValues().apply {
+          put("fact", cryptoManager.encrypt(fact))
+          put("created_at", now)
+        }
+        insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+      }
+    }
+    prefs.edit { putBoolean(KEY_DEFAULT_MEMORIES_SEEDED, true) }
+  }
+
+  fun loadDailyFocusHistory(): List<DailyFocusBucket> = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, null) ?: return@synchronized emptyList()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<List<DailyFocusBucket>>(raw)
+        .sortedBy { it.dateIso }
+        .takeLast(MAX_DAILY_FOCUS_DAYS)
+    }.getOrDefault(emptyList())
+  }
+
+  fun saveDailyFocusHistory(history: List<DailyFocusBucket>) = synchronized(repoLock) {
+    val safe = history
+      .filter { it.dateIso.isNotBlank() }
+      .associateBy { it.dateIso }
+      .values
+      .sortedBy { it.dateIso }
+      .takeLast(MAX_DAILY_FOCUS_DAYS)
+    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
+    prefs.edit { putString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, encrypted) }
+  }
+
+  fun loadStoryArcProgress(): List<StoryArcProgress> = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_STORY_ARC_PROGRESS_ENCRYPTED, null) ?: return@synchronized emptyList()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<List<StoryArcProgress>>(raw)
+    }.getOrDefault(emptyList())
+  }
+
+  fun saveStoryArcProgress(arcs: List<StoryArcProgress>) = synchronized(repoLock) {
+    val encrypted = cryptoManager.encrypt(json.encodeToString(arcs))
+    prefs.edit { putString(KEY_STORY_ARC_PROGRESS_ENCRYPTED, encrypted) }
+  }
+
+  fun loadSoundscapeSettings(): SoundscapeSettings = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED, null) ?: return@synchronized SoundscapeSettings()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<SoundscapeSettings>(raw)
+    }.getOrDefault(SoundscapeSettings())
+  }
+
+  fun saveSoundscapeSettings(settings: SoundscapeSettings) = synchronized(repoLock) {
+    val clamped = settings.copy(
+      masterVolume = settings.masterVolume.coerceIn(0f, 1f),
+      rainVolume = settings.rainVolume.coerceIn(0f, 1f),
+      snowWindVolume = settings.snowWindVolume.coerceIn(0f, 1f),
+      windChimesVolume = settings.windChimesVolume.coerceIn(0f, 1f),
+      nightAmbienceVolume = settings.nightAmbienceVolume.coerceIn(0f, 1f)
+    )
+    val encrypted = cryptoManager.encrypt(json.encodeToString(clamped))
+    prefs.edit { putString(KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED, encrypted) }
+  }
+
+  fun exportSyncBundle(nowMs: Long = System.currentTimeMillis()): CompanionSyncBundle = synchronized(repoLock) {
+    val settings = loadSettings()
+    val blocks = loadMemoryBlocksLocked()
+    val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+    val pinned = if (db != null) {
       readAndMigratePinnedMemoriesLocked(db)
+    } else {
+      blocks.filter { it.isPinned }.map { it.content }
+    }
+    val chat = loadChatHistoryLocked(MAX_CHAT_HISTORY).map { sanitizeImportedChatMessage(it) }
+    val focus = loadDailyFocusHistory()
+    val arcs = loadStoryArcProgress()
+
+    CompanionSyncBundle(
+      schemaVersion = 2,
+      exportedAtMs = nowMs,
+      settings = settings,
+      pinnedMemories = pinned.take(MAX_PINNED_MEMORIES),
+      memoryBlocks = blocks.take(MAX_MEMORY_BLOCKS),
+      chatHistory = chat.takeLast(MAX_CHAT_HISTORY),
+      dailyFocusHistory = focus.takeLast(MAX_DAILY_FOCUS_DAYS),
+      storyArcs = arcs
+    )
+  }
+
+  fun applyMergedSyncBundle(merged: CompanionSyncBundle) = synchronized(repoLock) {
+    val normalizedSettings = merged.settings.copy(
+      workPeriod = normalizeWorkPeriod(merged.settings.workPeriod),
+      weatherPreset = normalizeWeatherPreset(merged.settings.weatherPreset)
+    )
+    saveSettingsLocked(normalizedSettings)
+
+    val safeBlocks = merged.memoryBlocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)
+    saveMemoryBlocksPrefsLocked(safeBlocks)
+    syncPinnedMemoriesTableFromBlocksLocked(safeBlocks)
+
+    val safeFocus = merged.resolveDailyFocusHistory()
+      .filter { it.dateIso.isNotBlank() }
+      .sortedBy { it.dateIso }
+      .takeLast(MAX_DAILY_FOCUS_DAYS)
+    val focusEncrypted = cryptoManager.encrypt(json.encodeToString(safeFocus))
+    prefs.edit { putString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, focusEncrypted) }
+
+    if (merged.storyArcs.isNotEmpty()) {
+      val arcsEncrypted = cryptoManager.encrypt(json.encodeToString(merged.storyArcs))
+      prefs.edit { putString(KEY_STORY_ARC_PROGRESS_ENCRYPTED, arcsEncrypted) }
+    }
+
+    val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+    if (db != null) {
+      val safeChat = merged.chatHistory
+        .filter { it.text.isNotBlank() }
+        .sortedBy { it.timestampMs }
+        .takeLast(MAX_CHAT_HISTORY)
+        .map { sanitizeImportedChatMessage(it) }
+      db.transaction {
+        delete("chat_messages", null, null)
+        for (msg in safeChat) {
+          insertWithOnConflict("chat_messages", null, buildMessageContentValues(msg), SQLiteDatabase.CONFLICT_REPLACE)
+        }
+      }
     }
   }
 

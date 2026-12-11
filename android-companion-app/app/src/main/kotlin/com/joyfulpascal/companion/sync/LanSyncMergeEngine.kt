@@ -1,0 +1,279 @@
+package com.joyfulpascal.companion.sync
+
+import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.CompanionSyncBundle
+import com.joyfulpascal.companion.data.DailyFocusBucket
+import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.data.MemoryBlock
+import com.joyfulpascal.companion.data.StoryArcProgress
+
+import java.util.UUID
+
+data class LanSyncMergeReport(
+  val memoriesCount: Int,
+  val chatMessagesCount: Int,
+  val focusDaysCount: Int,
+  val adoptedRemoteSettings: Boolean
+) {
+  fun toSummaryString(): String =
+    "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days"
+}
+
+/**
+ * Deterministic, conflict-safe DTO v2 merge engine matching Desktop LanSyncMergeEngine.cs.
+ */
+object LanSyncMergeEngine {
+  private const val MAX_MEMORY_BLOCKS = 80
+  private const val MAX_PINNED_MEMORIES = 50
+  private const val MAX_CHAT_MESSAGES = 200
+  private const val MAX_DAILY_FOCUS_DAYS = 28
+
+  fun mergeBundles(
+    local: CompanionSyncBundle,
+    remote: CompanionSyncBundle
+  ): Pair<CompanionSyncBundle, LanSyncMergeReport> {
+    val mergedBlocks = mergeMemoryBlocks(
+      local.memoryBlocks,
+      remote.memoryBlocks,
+      local.pinnedMemories,
+      remote.pinnedMemories,
+      maxOf(local.exportedAtMs, remote.exportedAtMs)
+    )
+    val mergedPinned = mergePinnedMemories(mergedBlocks, local.pinnedMemories, remote.pinnedMemories)
+    val mergedChat = mergeChatHistory(local.chatHistory, remote.chatHistory)
+    val mergedFocus = mergeDailyFocusHistory(local.resolveDailyFocusHistory(), remote.resolveDailyFocusHistory())
+    val mergedArcs = mergeStoryArcs(local.storyArcs, remote.storyArcs)
+
+    val adoptRemote = remote.exportedAtMs > local.exportedAtMs && remote.exportedAtMs > 0L
+    val mergedSettings = mergeSettings(local.settings, remote.settings, adoptRemote)
+
+    val mergedBundle = CompanionSyncBundle(
+      schemaVersion = 2,
+      exportedAtMs = maxOf(local.exportedAtMs, remote.exportedAtMs),
+      settings = mergedSettings,
+      pinnedMemories = mergedPinned,
+      memoryBlocks = mergedBlocks,
+      chatHistory = mergedChat,
+      dailyFocusHistory = mergedFocus,
+      storyArcs = mergedArcs
+    )
+
+    val report = LanSyncMergeReport(
+      memoriesCount = mergedBlocks.size,
+      chatMessagesCount = mergedChat.size,
+      focusDaysCount = mergedFocus.size,
+      adoptedRemoteSettings = adoptRemote
+    )
+    return Pair(mergedBundle, report)
+  }
+
+  private fun mergeMemoryBlocks(
+    localBlocks: List<MemoryBlock>,
+    remoteBlocks: List<MemoryBlock>,
+    localPinned: List<String> = emptyList(),
+    remotePinned: List<String> = emptyList(),
+    fallbackTimestampMs: Long = 0L
+  ): List<MemoryBlock> {
+    val byKey = LinkedHashMap<String, MemoryBlock>()
+
+    fun upsert(src: MemoryBlock) {
+      val cleanContent = src.content.trim()
+      if (cleanContent.isEmpty()) return
+      val normContent = "${src.category.name}|${cleanContent.lowercase()}"
+      val idKey = if (src.id.isNotBlank()) "id:${src.id.trim()}" else "txt:$normContent"
+
+      val matchKey = when {
+        byKey.containsKey(idKey) -> idKey
+        else -> byKey.entries.firstOrNull { (_, v) ->
+          "${v.category.name}|${v.content.trim().lowercase()}" == normContent
+        }?.key
+      }
+
+      if (matchKey == null) {
+        byKey[idKey] = src.copy(content = cleanContent)
+        return
+      }
+
+      val cur = byKey.getValue(matchKey)
+      val winner = if (src.updatedAtMs > cur.updatedAtMs) src else cur
+      val createdMin = if (cur.createdAtMs > 0L && src.createdAtMs > 0L) {
+        minOf(cur.createdAtMs, src.createdAtMs)
+      } else {
+        maxOf(cur.createdAtMs, src.createdAtMs)
+      }
+      byKey[matchKey] = winner.copy(
+        id = winner.id.ifBlank { cur.id.ifBlank { src.id } },
+        content = winner.content.trim(),
+        isPinned = cur.isPinned || src.isPinned,
+        confidence = maxOf(cur.confidence, src.confidence).coerceIn(0.05f, 1.0f),
+        createdAtMs = createdMin,
+        updatedAtMs = maxOf(cur.updatedAtMs, src.updatedAtMs)
+      )
+    }
+
+    localBlocks.forEach(::upsert)
+    remoteBlocks.forEach(::upsert)
+
+    val existingContents = byKey.values.map { it.content.trim().lowercase() }.toMutableSet()
+    val safeTs = maxOf(0L, fallbackTimestampMs)
+    for (rawPin in localPinned + remotePinned) {
+      if (byKey.size >= MAX_MEMORY_BLOCKS) break
+      val clean = rawPin.trim()
+      if (clean.isNotEmpty() && existingContents.add(clean.lowercase())) {
+        val cat = DataRepository.inferMemoryCategory(clean)
+        val block = MemoryBlock(
+          id = UUID.randomUUID().toString(),
+          category = cat,
+          content = clean,
+          confidence = 1.0f,
+          createdAtMs = safeTs,
+          updatedAtMs = safeTs,
+          sourceSessionId = "pinned",
+          isPinned = true
+        )
+        byKey["id:${block.id}"] = block
+      }
+    }
+
+    return byKey.values
+      .sortedWith(compareByDescending<MemoryBlock> { it.isPinned }.thenByDescending { it.updatedAtMs })
+      .take(MAX_MEMORY_BLOCKS)
+  }
+
+  private fun mergePinnedMemories(
+    mergedBlocks: List<MemoryBlock>,
+    localPinned: List<String>,
+    remotePinned: List<String>
+  ): List<String> {
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<String>()
+
+    fun addIfNew(raw: String) {
+      val clean = raw.trim()
+      if (clean.isNotEmpty() && result.size < MAX_PINNED_MEMORIES && seen.add(clean.lowercase())) {
+        result.add(clean)
+      }
+    }
+
+    mergedBlocks.filter { it.isPinned }.forEach { addIfNew(it.content) }
+    localPinned.forEach(::addIfNew)
+    remotePinned.forEach(::addIfNew)
+    return result
+  }
+
+  private fun mergeChatHistory(
+    localChat: List<ChatMessage>,
+    remoteChat: List<ChatMessage>
+  ): List<ChatMessage> {
+    val byId = LinkedHashMap<String, ChatMessage>()
+
+    fun addList(list: List<ChatMessage>) {
+      for (msg in list) {
+        if (msg.text.isBlank()) continue
+        val sanitized = DataRepository.sanitizeImportedChatMessage(msg)
+        val key = sanitized.id.ifBlank { "${sanitized.role.name}|${sanitized.timestampMs}|${sanitized.text}" }
+        val existing = byId[key]
+        if (existing == null || sanitized.timestampMs >= existing.timestampMs) {
+          byId[key] = sanitized
+        }
+      }
+    }
+
+    addList(localChat)
+    addList(remoteChat)
+
+    return byId.values
+      .sortedWith(compareBy<ChatMessage> { it.timestampMs }.thenBy { it.id })
+      .takeLast(MAX_CHAT_MESSAGES)
+  }
+
+  private fun mergeDailyFocusHistory(
+    localHistory: List<DailyFocusBucket>,
+    remoteHistory: List<DailyFocusBucket>
+  ): List<DailyFocusBucket> {
+    val byDate = LinkedHashMap<String, DailyFocusBucket>()
+
+    fun fold(list: List<DailyFocusBucket>) {
+      for (bucket in list) {
+        val date = bucket.dateIso.trim()
+        if (date.isEmpty()) continue
+        val mins = bucket.focusMinutes.coerceIn(0, 1440)
+        val sess = bucket.sessions.coerceIn(0, 200)
+        val existing = byDate[date]
+        if (existing == null) {
+          byDate[date] = DailyFocusBucket(dateIso = date, focusMinutes = mins, sessions = sess)
+        } else {
+          byDate[date] = DailyFocusBucket(
+            dateIso = date,
+            focusMinutes = maxOf(existing.focusMinutes, mins),
+            sessions = maxOf(existing.sessions, sess)
+          )
+        }
+      }
+    }
+
+    fold(localHistory)
+    fold(remoteHistory)
+
+    return byDate.values
+      .sortedBy { it.dateIso }
+      .takeLast(MAX_DAILY_FOCUS_DAYS)
+  }
+
+  private fun mergeStoryArcs(
+    localArcs: List<StoryArcProgress>,
+    remoteArcs: List<StoryArcProgress>
+  ): List<StoryArcProgress> {
+    val byId = LinkedHashMap<String, StoryArcProgress>()
+
+    fun fold(list: List<StoryArcProgress>) {
+      for (arc in list) {
+        val id = arc.arcId.trim()
+        if (id.isEmpty()) continue
+        val existing = byId[id]
+        if (existing == null) {
+          byId[id] = arc.copy(arcId = id)
+        } else {
+          val latestDate = maxOf(existing.lastChapterDateIso, arc.lastChapterDateIso)
+          byId[id] = StoryArcProgress(
+            arcId = id,
+            currentChapterIndex = maxOf(existing.currentChapterIndex, arc.currentChapterIndex),
+            completedChapterIds = (existing.completedChapterIds + arc.completedChapterIds).distinct(),
+            lastChapterDateIso = latestDate,
+            unlockedFlags = (existing.unlockedFlags + arc.unlockedFlags).distinct()
+          )
+        }
+      }
+    }
+
+    fold(localArcs)
+    fold(remoteArcs)
+    return byId.values.toList()
+  }
+
+  private fun mergeSettings(
+    local: CompanionSettings,
+    remote: CompanionSettings,
+    adoptRemote: Boolean
+  ): CompanionSettings {
+    val chosen = if (adoptRemote) remote else local
+    // Never let a Windows desktop filesystem path overwrite Android's activeModelSource
+    val safeModel = if (isValidAndroidModelSource(local.activeModelSource)) {
+      local.activeModelSource
+    } else {
+      DataRepository.DEFAULT_BUNDLED_MODEL
+    }
+    return chosen.copy(
+      activeModelSource = safeModel,
+      workPeriod = DataRepository.normalizeWorkPeriod(chosen.workPeriod),
+      weatherPreset = DataRepository.normalizeWeatherPreset(chosen.weatherPreset)
+    )
+  }
+
+  private fun isValidAndroidModelSource(source: String): Boolean {
+    if (source.isBlank()) return false
+    if (source.contains(':') || source.contains('\\') || source.contains('/')) return false
+    return true
+  }
+}

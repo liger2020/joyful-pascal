@@ -5,17 +5,25 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
+import com.joyfulpascal.companion.ai.MiyukiStoryEngine
+import com.joyfulpascal.companion.ai.StoryBeatPresentation
+import com.joyfulpascal.companion.ai.StoryUiState
 import com.joyfulpascal.companion.ai.StreamingSentenceExtractor
 import com.joyfulpascal.companion.data.BodyProportions
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.EmotionGestureParser
+import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.ModelStats
 import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.sync.LanSyncClient
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import com.joyfulpascal.companion.ui.components.VrmViewportController
+import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
+import com.joyfulpascal.companion.voice.SoundscapeUiState
 import com.joyfulpascal.companion.voice.VoiceAndLipSyncManager
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -52,13 +60,22 @@ data class CompanionUiState(
   val isStudioSheetOpen: Boolean = false,
   val selectedStudioTab: Int = 0,
   val statusBannerMessage: String? = null,
-  val lastTokensPerSec: Float? = null
+  val lastTokensPerSec: Float? = null,
+  val memoryBlocks: List<MemoryBlock> = emptyList(),
+  val dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
+  val soundscapeState: SoundscapeUiState = SoundscapeUiState(),
+  val storyState: StoryUiState = StoryUiState(),
+  val lanSyncUriDraft: String = "",
+  val isLanSyncing: Boolean = false,
+  val lanSyncStatusText: String = "Paste a miyuki-sync://v2 URI from Desktop",
+  val lanSyncLastSummary: String? = null
 )
 
 class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repository = DataRepository(application.applicationContext)
   private val geminiNanoEngine = GeminiNanoEngine()
+  private val lanSyncClient = LanSyncClient()
   val viewportController = VrmViewportController()
 
   private val _uiState = MutableStateFlow(CompanionUiState())
@@ -69,10 +86,31 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
   private var nanoStatusJob: Job? = null
   private var hasInitiatedNanoCheck: Boolean = false
   private var saveSettingsJob: Job? = null
+  private var saveSoundscapeJob: Job? = null
   private var gestureResetJob: Job? = null
   private var memoryExtractionJob: Job? = null
+  private var lanSyncJob: Job? = null
   private var lastTouchReactionMs: Long = 0L
   private var hasExplicitActivity: Boolean = false
+
+  private val soundscapeEngine = MiyukiSoundscapeEngine(
+    scope = viewModelScope,
+    onSettingsPersist = { soundSettings ->
+      saveSoundscapeJob?.cancel()
+      saveSoundscapeJob = viewModelScope.launch(Dispatchers.IO) {
+        delay(200L)
+        repository.saveSoundscapeSettings(soundSettings)
+      }
+    }
+  )
+
+  private val storyEngine = MiyukiStoryEngine(
+    onArcProgressPersist = { arcs ->
+      viewModelScope.launch(Dispatchers.IO) {
+        repository.saveStoryArcProgress(arcs)
+      }
+    }
+  )
 
   private val voiceManager = VoiceAndLipSyncManager(
     context = application.applicationContext,
@@ -80,6 +118,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     onSpeakingStateChanged = { speaking ->
       _uiState.update { it.copy(isSpeaking = speaking, activeViseme = if (speaking) it.activeViseme else "silent") }
       viewportController.setSpeaking(speaking || _uiState.value.isAutoTalkEnabled)
+      soundscapeEngine.setTtsDucking(speaking)
     },
     onVisemeChanged = { vowel, weight ->
       _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
@@ -124,11 +163,35 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
       val history = repository.loadChatHistory()
       val memories = repository.loadPinnedMemories()
+      val blocks = repository.loadMemoryBlocks()
+      val focusHistory = repository.loadDailyFocusHistory()
+      val savedSoundscape = repository.loadSoundscapeSettings()
+      val savedArcs = repository.loadStoryArcProgress()
+
+      soundscapeEngine.updateSettings(savedSoundscape, persist = false)
+      storyEngine.replaceStoredArcs(savedArcs)
+
       _uiState.update {
         it.copy(
           messages = history,
-          pinnedMemories = memories
+          pinnedMemories = memories,
+          memoryBlocks = blocks,
+          dailyFocusHistory = focusHistory,
+          soundscapeState = soundscapeEngine.uiState.value,
+          storyState = storyEngine.uiState.value
         )
+      }
+    }
+
+    viewModelScope.launch {
+      soundscapeEngine.uiState.collect { sState ->
+        _uiState.update { it.copy(soundscapeState = sState) }
+      }
+    }
+
+    viewModelScope.launch {
+      storyEngine.uiState.collect { stState ->
+        _uiState.update { it.copy(storyState = stState) }
       }
     }
 
@@ -661,14 +724,16 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
   fun addPinnedMemory(fact: String) {
     viewModelScope.launch {
       val updated = repository.addPinnedMemory(fact)
-      _uiState.update { it.copy(pinnedMemories = updated) }
+      val blocks = withContext(Dispatchers.IO) { repository.loadMemoryBlocks() }
+      _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks) }
     }
   }
 
   fun removePinnedMemory(fact: String) {
     viewModelScope.launch {
       val updated = repository.removePinnedMemory(fact)
-      _uiState.update { it.copy(pinnedMemories = updated) }
+      val blocks = withContext(Dispatchers.IO) { repository.loadMemoryBlocks() }
+      _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks) }
     }
   }
 
@@ -678,9 +743,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
       val fact = geminiNanoEngine.extractMemoryFact(_uiState.value.messages)
       if (!fact.isNullOrBlank()) {
         val updated = repository.addPinnedMemory(fact)
+        val blocks = withContext(Dispatchers.IO) { repository.loadMemoryBlocks() }
         _uiState.update {
           it.copy(
             pinnedMemories = updated,
+            memoryBlocks = blocks,
             statusBannerMessage = "Pinned new memory: $fact"
           )
         }
@@ -719,9 +786,166 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update { it.copy(statusBannerMessage = null) }
   }
 
+  // ---------------------------------------------------------------------------
+  // Round 2.4-B Soundscape Mixer Controls
+  // ---------------------------------------------------------------------------
+
+  fun toggleSoundscapePlayPause() {
+    soundscapeEngine.togglePlayPause()
+  }
+
+  fun selectSoundscapeTrack(trackId: String) {
+    soundscapeEngine.selectTrack(trackId, autoPlay = true)
+  }
+
+  fun setSoundscapeMasterVolume(volume: Float) {
+    soundscapeEngine.setMasterVolume(volume)
+  }
+
+  fun setSoundscapeAmbientVolumes(
+    rain: Float = _uiState.value.soundscapeState.settings.rainVolume,
+    snowWind: Float = _uiState.value.soundscapeState.settings.snowWindVolume,
+    windChimes: Float = _uiState.value.soundscapeState.settings.windChimesVolume,
+    nightAmbience: Float = _uiState.value.soundscapeState.settings.nightAmbienceVolume
+  ) {
+    soundscapeEngine.setAmbientVolumes(
+      rain = rain,
+      snowWind = snowWind,
+      windChimes = windChimes,
+      nightAmbience = nightAmbience
+    )
+  }
+
+  // ---------------------------------------------------------------------------
+  // Round 2.4-B Bilingual Story & 3-Day Arc Controls
+  // ---------------------------------------------------------------------------
+
+  fun startStoryEpisode(episodeId: String) {
+    val presentation = storyEngine.startEpisode(episodeId) ?: return
+    applyStoryPresentation(presentation)
+  }
+
+  fun startTimeOfDayStory() {
+    val presentation = storyEngine.startTimeOfDayEpisode() ?: return
+    applyStoryPresentation(presentation)
+  }
+
+  fun startOrResumeResearchArc() {
+    val presentation = storyEngine.startOrResumeStoryArc() ?: return
+    applyStoryPresentation(presentation)
+  }
+
+  fun selectStoryChoice(choiceIndex: Int) {
+    val state = _uiState.value
+    val outcome = storyEngine.selectChoice(
+      choiceIndex = choiceIndex,
+      settings = state.settings,
+      memoryBlocks = state.memoryBlocks,
+      pinnedMemories = state.pinnedMemories,
+      dailyFocusHistory = state.dailyFocusHistory
+    ) ?: return
+
+    setEmotion(outcome.reactionEmotion)
+    setGesture(outcome.reactionGesture, durationSec = 2.6f)
+    outcome.reactionCameraPreset?.let { setCameraPreset(it) }
+    outcome.reactionActivity?.let { setActivity(it) }
+
+    outcome.presentation?.let { applyStoryPresentation(it) }
+    outcome.continuation?.let { cont ->
+      sendMessage(cont.enrichedPrompt)
+    }
+  }
+
+  fun dismissStory() {
+    storyEngine.dismissStory()
+  }
+
+  private fun applyStoryPresentation(presentation: StoryBeatPresentation) {
+    setEmotion(presentation.emotion)
+    setGesture(presentation.gesture, durationSec = 3.0f)
+    presentation.cameraPreset?.let { setCameraPreset(it) }
+    presentation.activity?.let { setActivity(it) }
+
+    val settings = _uiState.value.settings
+    if (settings.ttsEnabled && presentation.englishLine.isNotBlank()) {
+      val rate = if (presentation.isAsmrWhisper) (settings.speechRate * 0.90f).coerceIn(0.6f, 1.4f) else settings.speechRate
+      val pitch = if (presentation.isAsmrWhisper) (settings.speechPitch * 0.96f).coerceIn(0.6f, 1.4f) else settings.speechPitch
+      voiceManager.speak(presentation.englishLine, rate = rate, pitch = pitch)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Round 2.4-B Encrypted LAN QR Sync Controls
+  // ---------------------------------------------------------------------------
+
+  fun updateLanSyncUriDraft(uri: String) {
+    _uiState.update { it.copy(lanSyncUriDraft = uri) }
+  }
+
+  fun performLanSync(rawUri: String = _uiState.value.lanSyncUriDraft) {
+    if (_uiState.value.isLanSyncing) return
+    val trimmed = rawUri.trim()
+    if (trimmed.isEmpty()) {
+      _uiState.update { it.copy(lanSyncStatusText = "Enter or paste a miyuki-sync://v2 URI first.") }
+      return
+    }
+
+    lanSyncJob?.cancel()
+    lanSyncJob = viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isLanSyncing = true,
+          lanSyncStatusText = "Connecting & authenticating via AES-256-CBC + HMAC-SHA256..."
+        )
+      }
+
+      val result = withContext(Dispatchers.IO) {
+        val localBundle = repository.exportSyncBundle()
+        lanSyncClient.syncWithDesktop(trimmed, localBundle).onSuccess { syncRes ->
+          repository.applyMergedSyncBundle(syncRes.mergedBundle)
+        }
+      }
+
+      result.onSuccess { syncRes ->
+        val merged = syncRes.mergedBundle
+        val summary = syncRes.report.toSummaryString()
+        storyEngine.replaceStoredArcs(merged.storyArcs)
+        _uiState.update {
+          it.copy(
+            isLanSyncing = false,
+            settings = merged.settings,
+            messages = merged.chatHistory,
+            pinnedMemories = merged.pinnedMemories,
+            memoryBlocks = merged.memoryBlocks,
+            dailyFocusHistory = merged.resolveDailyFocusHistory(),
+            storyState = storyEngine.uiState.value,
+            lanSyncStatusText = "Sync complete! $summary",
+            lanSyncLastSummary = summary,
+            statusBannerMessage = "LAN Sync complete: $summary"
+          )
+        }
+        viewportController.applyBodyProportions(merged.settings.bodyProportions)
+        viewportController.setOutline(merged.settings.outlineEnabled)
+        viewportController.setWorkPeriod(merged.settings.workPeriod)
+        viewportController.setWeatherPreset(merged.settings.weatherPreset)
+        viewportController.setLiveliness(merged.settings.interactionLiveliness)
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isLanSyncing = false,
+            lanSyncStatusText = "Sync failed: ${err.message ?: "Unknown error"}",
+            statusBannerMessage = "LAN Sync failed: ${err.message ?: "Connection error"}"
+          )
+        }
+      }
+    }
+  }
+
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel()
+    lanSyncJob?.cancel()
+    soundscapeEngine.shutdown()
     voiceManager.shutdown()
     geminiNanoEngine.close()
     viewportController.detachWebView()

@@ -1,0 +1,398 @@
+using System;
+using System.Collections.Generic;
+using JoyfulPascal.Desktop.Storage;
+
+namespace JoyfulPascal.Desktop.Sync
+{
+    public sealed class LanSyncMergeReport
+    {
+        public int MemoriesMerged { get; set; }
+        public int ChatMessagesMerged { get; set; }
+        public int FocusDaysMerged { get; set; }
+        public int TodosMerged { get; set; }
+        public int RemindersMerged { get; set; }
+        public bool AdoptedRemoteSettings { get; set; }
+
+        public string ToSummaryString()
+        {
+            return $"Synced: {MemoriesMerged} memories, {ChatMessagesMerged} chat msgs, {FocusDaysMerged} focus days";
+        }
+    }
+
+    /// <summary>
+    /// Deterministic, idempotent DTO v2 merge engine shared in logic with Android LanSyncMergeEngine.kt.
+    /// </summary>
+    public static class LanSyncMergeEngine
+    {
+        public static CompanionBackupBundleDto MergeBundles(
+            CompanionBackupBundleDto desktopLocal,
+            CompanionBackupBundleDto remoteIncoming,
+            out LanSyncMergeReport report)
+        {
+            CompanionBackupBundleDto local = CompanionBackupSerializer.SanitizeBundle(desktopLocal);
+            CompanionBackupBundleDto remote = CompanionBackupSerializer.SanitizeBundle(remoteIncoming);
+
+            report = new LanSyncMergeReport();
+
+            // 1. Memory blocks + pinned memories
+            List<MemoryBlockDto> mergedBlocks = MergeMemoryBlocks(local.memoryBlocks, remote.memoryBlocks);
+            List<string> mergedPinned = MergePinnedMemories(mergedBlocks, local.pinnedMemories, remote.pinnedMemories);
+            report.MemoriesMerged = mergedBlocks.Count;
+
+            // 2. Chat history (union by id, sorted ascending by timestampMs, capped at 200)
+            List<ChatMessageDto> mergedChat = MergeChatHistory(local.chatHistory, remote.chatHistory);
+            report.ChatMessagesMerged = mergedChat.Count;
+
+            // 3. Daily focus history (idempotent max by dateIso, never double counts)
+            DesktopSettingsDto mergedDesktop = MergeDesktopSettings(local.desktopSettings, remote.desktopSettings, out int focusDays);
+            report.FocusDaysMerged = focusDays;
+
+            // 4. Todos & Reminders
+            List<TodoItemDto> mergedTodos = MergeTodos(local.todos, remote.todos);
+            List<CompanionReminderDto> mergedReminders = MergeReminders(local.reminders, remote.reminders);
+            report.TodosMerged = mergedTodos.Count;
+            report.RemindersMerged = mergedReminders.Count;
+
+            // 5. Companion settings (adopt newer exportedAtMs fields, NEVER overwrite Desktop activeModelSource)
+            bool adoptRemote = remote.exportedAtMs > local.exportedAtMs && remote.exportedAtMs > 0;
+            report.AdoptedRemoteSettings = adoptRemote;
+            CompanionSettingsDto mergedCompanion = MergeCompanionSettings(local.settings, remote.settings, adoptRemote);
+
+            long mergedExportedAt = Math.Max(local.exportedAtMs, remote.exportedAtMs);
+
+            return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
+            {
+                schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
+                exportedAtMs = mergedExportedAt,
+                settings = mergedCompanion,
+                desktopSettings = mergedDesktop,
+                pinnedMemories = mergedPinned,
+                memoryBlocks = mergedBlocks,
+                chatHistory = mergedChat,
+                todos = mergedTodos,
+                reminders = mergedReminders
+            });
+        }
+
+        private static List<MemoryBlockDto> MergeMemoryBlocks(
+            List<MemoryBlockDto> localBlocks,
+            List<MemoryBlockDto> remoteBlocks)
+        {
+            var byKey = new Dictionary<string, MemoryBlockDto>(StringComparer.OrdinalIgnoreCase);
+            var orderedKeys = new List<string>();
+
+            void Upsert(MemoryBlockDto src)
+            {
+                if (src == null || string.IsNullOrWhiteSpace(src.content)) return;
+                string normContent = MemoryCategoryHelper.Normalize(src.category) + "|" + src.content.Trim().ToLowerInvariant();
+                string idKey = !string.IsNullOrWhiteSpace(src.id) ? "id:" + src.id.Trim() : "txt:" + normContent;
+
+                // Prefer matching by id first, or fallback by normalized category|content
+                string matchKey = null;
+                if (byKey.ContainsKey(idKey))
+                {
+                    matchKey = idKey;
+                }
+                else
+                {
+                    foreach (var kvp in byKey)
+                    {
+                        string existingNorm = MemoryCategoryHelper.Normalize(kvp.Value.category) + "|" +
+                                              kvp.Value.content.Trim().ToLowerInvariant();
+                        if (string.Equals(existingNorm, normContent, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchKey = kvp.Key;
+                            break;
+                        }
+                    }
+                }
+
+                if (matchKey == null)
+                {
+                    byKey[idKey] = src.Clone();
+                    orderedKeys.Add(idKey);
+                    return;
+                }
+
+                MemoryBlockDto cur = byKey[matchKey];
+                bool incomingNewer = src.updatedAtMs > cur.updatedAtMs;
+                MemoryBlockDto winner = incomingNewer ? src.Clone() : cur.Clone();
+                winner.isPinned = cur.isPinned || src.isPinned;
+                winner.confidence = Math.Max(cur.confidence, src.confidence);
+                winner.createdAtMs = (cur.createdAtMs > 0 && src.createdAtMs > 0)
+                    ? Math.Min(cur.createdAtMs, src.createdAtMs)
+                    : Math.Max(cur.createdAtMs, src.createdAtMs);
+                winner.updatedAtMs = Math.Max(cur.updatedAtMs, src.updatedAtMs);
+                if (string.IsNullOrWhiteSpace(winner.id))
+                {
+                    winner.id = !string.IsNullOrWhiteSpace(cur.id) ? cur.id : src.id;
+                }
+                byKey[matchKey] = winner;
+            }
+
+            if (localBlocks != null)
+            {
+                for (int i = 0; i < localBlocks.Count; i++) Upsert(localBlocks[i]);
+            }
+            if (remoteBlocks != null)
+            {
+                for (int i = 0; i < remoteBlocks.Count; i++) Upsert(remoteBlocks[i]);
+            }
+
+            var merged = new List<MemoryBlockDto>(orderedKeys.Count);
+            for (int i = 0; i < orderedKeys.Count; i++)
+            {
+                merged.Add(byKey[orderedKeys[i]]);
+            }
+
+            merged.Sort((a, b) =>
+            {
+                int pinCmp = b.isPinned.CompareTo(a.isPinned);
+                if (pinCmp != 0) return pinCmp;
+                return b.updatedAtMs.CompareTo(a.updatedAtMs);
+            });
+
+            if (merged.Count > CompanionBackupSerializer.MaxMemoryBlocks)
+            {
+                merged.RemoveRange(CompanionBackupSerializer.MaxMemoryBlocks, merged.Count - CompanionBackupSerializer.MaxMemoryBlocks);
+            }
+            return merged;
+        }
+
+        private static List<string> MergePinnedMemories(
+            List<MemoryBlockDto> mergedBlocks,
+            List<string> localPinned,
+            List<string> remotePinned)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < mergedBlocks.Count && result.Count < CompanionBackupSerializer.MaxPinnedMemories; i++)
+            {
+                MemoryBlockDto b = mergedBlocks[i];
+                if (b.isPinned && !string.IsNullOrWhiteSpace(b.content) && seen.Add(b.content.Trim()))
+                {
+                    result.Add(b.content.Trim());
+                }
+            }
+
+            void AddList(List<string> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count && result.Count < CompanionBackupSerializer.MaxPinnedMemories; i++)
+                {
+                    string s = list[i];
+                    if (!string.IsNullOrWhiteSpace(s) && seen.Add(s.Trim()))
+                    {
+                        result.Add(s.Trim());
+                    }
+                }
+            }
+
+            AddList(localPinned);
+            AddList(remotePinned);
+            return result;
+        }
+
+        private static List<ChatMessageDto> MergeChatHistory(
+            List<ChatMessageDto> localChat,
+            List<ChatMessageDto> remoteChat)
+        {
+            var byId = new Dictionary<string, ChatMessageDto>(StringComparer.Ordinal);
+            void AddRange(List<ChatMessageDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    ChatMessageDto m = list[i];
+                    if (m == null || string.IsNullOrWhiteSpace(m.text)) continue;
+                    string key = !string.IsNullOrWhiteSpace(m.id)
+                        ? m.id
+                        : $"{m.role}|{m.timestampMs}|{m.text}";
+                    if (!byId.TryGetValue(key, out ChatMessageDto existing) || m.timestampMs > existing.timestampMs)
+                    {
+                        byId[key] = m.Clone();
+                    }
+                }
+            }
+
+            AddRange(localChat);
+            AddRange(remoteChat);
+
+            var sorted = new List<ChatMessageDto>(byId.Values);
+            sorted.Sort((a, b) =>
+            {
+                int tsCmp = a.timestampMs.CompareTo(b.timestampMs);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+            });
+
+            if (sorted.Count > CompanionBackupSerializer.MaxChatMessages)
+            {
+                sorted.RemoveRange(0, sorted.Count - CompanionBackupSerializer.MaxChatMessages);
+            }
+            return sorted;
+        }
+
+        private static DesktopSettingsDto MergeDesktopSettings(
+            DesktopSettingsDto localDesktop,
+            DesktopSettingsDto remoteDesktop,
+            out int mergedFocusDays)
+        {
+            DesktopSettingsDto merged = localDesktop != null ? localDesktop.Clone() : new DesktopSettingsDto();
+            DesktopSettingsDto remote = remoteDesktop ?? new DesktopSettingsDto();
+
+            var byDate = new Dictionary<string, DailyFocusBucketDto>(StringComparer.Ordinal);
+            void Fold(List<DailyFocusBucketDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    DailyFocusBucketDto b = list[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.dateIso)) continue;
+                    string iso = b.dateIso.Trim();
+                    if (byDate.TryGetValue(iso, out DailyFocusBucketDto existing))
+                    {
+                        existing.focusMinutes = Math.Max(existing.focusMinutes, b.focusMinutes);
+                        existing.sessions = Math.Max(existing.sessions, b.sessions);
+                    }
+                    else
+                    {
+                        byDate[iso] = new DailyFocusBucketDto
+                        {
+                            dateIso = iso,
+                            focusMinutes = Math.Max(0, b.focusMinutes),
+                            sessions = Math.Max(0, b.sessions)
+                        };
+                    }
+                }
+            }
+
+            Fold(merged.dailyFocusHistory);
+            Fold(remote.dailyFocusHistory);
+
+            var history = new List<DailyFocusBucketDto>(byDate.Values);
+            history.Sort((a, b) => string.CompareOrdinal(a.dateIso, b.dateIso));
+            if (history.Count > CompanionBackupSerializer.MaxDailyFocusDays)
+            {
+                history.RemoveRange(0, history.Count - CompanionBackupSerializer.MaxDailyFocusDays);
+            }
+
+            int sumMinutes = 0;
+            int sumSessions = 0;
+            for (int i = 0; i < history.Count; i++)
+            {
+                sumMinutes += history[i].focusMinutes;
+                sumSessions += history[i].sessions;
+            }
+
+            merged.dailyFocusHistory = history;
+            merged.totalFocusMinutes = Math.Max(merged.totalFocusMinutes, Math.Max(remote.totalFocusMinutes, sumMinutes));
+            merged.totalFocusSessions = Math.Max(merged.totalFocusSessions, Math.Max(remote.totalFocusSessions, sumSessions));
+            merged.keepsakeSnowflakeUnlocked = merged.keepsakeSnowflakeUnlocked || remote.keepsakeSnowflakeUnlocked || merged.totalFocusSessions >= 1;
+
+            if (history.Count > 0)
+            {
+                DailyFocusBucketDto latest = history[history.Count - 1];
+                if (string.IsNullOrEmpty(merged.lastFocusDateIso) ||
+                    string.CompareOrdinal(latest.dateIso, merged.lastFocusDateIso) >= 0)
+                {
+                    bool sameDateAsLocal = string.Equals(latest.dateIso, merged.lastFocusDateIso, StringComparison.Ordinal);
+                    merged.lastFocusDateIso = latest.dateIso;
+                    merged.todayFocusMinutes = sameDateAsLocal
+                        ? Math.Max(merged.todayFocusMinutes, latest.focusMinutes)
+                        : latest.focusMinutes;
+                }
+            }
+
+            mergedFocusDays = history.Count;
+            return merged;
+        }
+
+        private static List<TodoItemDto> MergeTodos(List<TodoItemDto> localTodos, List<TodoItemDto> remoteTodos)
+        {
+            var byId = new Dictionary<string, TodoItemDto>(StringComparer.Ordinal);
+            void Add(List<TodoItemDto> list, bool preferOverwrite)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    TodoItemDto t = list[i];
+                    if (t == null || string.IsNullOrWhiteSpace(t.title)) continue;
+                    string id = !string.IsNullOrWhiteSpace(t.id) ? t.id : t.title.Trim();
+                    if (!byId.TryGetValue(id, out TodoItemDto existing))
+                    {
+                        byId[id] = t.Clone();
+                    }
+                    else if (preferOverwrite || t.createdAtMs > existing.createdAtMs)
+                    {
+                        TodoItemDto copy = t.Clone();
+                        copy.completed = existing.completed || t.completed;
+                        byId[id] = copy;
+                    }
+                }
+            }
+
+            Add(localTodos, false);
+            Add(remoteTodos, false);
+
+            var list = new List<TodoItemDto>(byId.Values);
+            if (list.Count > CompanionBackupSerializer.MaxTodos)
+            {
+                list.RemoveRange(CompanionBackupSerializer.MaxTodos, list.Count - CompanionBackupSerializer.MaxTodos);
+            }
+            return list;
+        }
+
+        private static List<CompanionReminderDto> MergeReminders(
+            List<CompanionReminderDto> localReminders,
+            List<CompanionReminderDto> remoteReminders)
+        {
+            var byId = new Dictionary<string, CompanionReminderDto>(StringComparer.Ordinal);
+            void Add(List<CompanionReminderDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    CompanionReminderDto r = list[i];
+                    if (r == null || string.IsNullOrWhiteSpace(r.title)) continue;
+                    string id = !string.IsNullOrWhiteSpace(r.id) ? r.id : r.title.Trim();
+                    if (!byId.TryGetValue(id, out CompanionReminderDto existing) || r.dueAtMs > existing.dueAtMs)
+                    {
+                        byId[id] = r.Clone();
+                    }
+                }
+            }
+
+            Add(localReminders);
+            Add(remoteReminders);
+
+            var list = new List<CompanionReminderDto>(byId.Values);
+            if (list.Count > CompanionBackupSerializer.MaxReminders)
+            {
+                list.RemoveRange(CompanionBackupSerializer.MaxReminders, list.Count - CompanionBackupSerializer.MaxReminders);
+            }
+            return list;
+        }
+
+        private static CompanionSettingsDto MergeCompanionSettings(
+            CompanionSettingsDto local,
+            CompanionSettingsDto remote,
+            bool adoptRemote)
+        {
+            CompanionSettingsDto baseLocal = local != null ? local.Clone() : new CompanionSettingsDto();
+            if (!adoptRemote || remote == null)
+            {
+                return baseLocal;
+            }
+
+            CompanionSettingsDto merged = remote.Clone();
+            // Always preserve Desktop activeModelSource and Desktop backdropPreset if remote came from Android default
+            merged.activeModelSource = baseLocal.activeModelSource;
+            if (!string.IsNullOrWhiteSpace(baseLocal.backdropPreset))
+            {
+                merged.backdropPreset = baseLocal.backdropPreset;
+            }
+            return merged;
+        }
+    }
+}

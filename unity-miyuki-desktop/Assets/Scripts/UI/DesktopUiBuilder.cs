@@ -164,6 +164,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button OpenSetupWizardAiButton;
         public Button OpenMemoryMapAiButton;
         public Button OpenMcpBridgeAiButton;
+        public Button OpenLanSyncAiButton;
 
         // Settings - Voice & Desktop Tab
         public Button VoiceLanguageButton;
@@ -441,6 +442,21 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI McpStatusText;
         public RectTransform McpAuditListContent;
 
+        // Round 2.4-B Encrypted LAN QR Sync Drawer (ActiveDrawer.LanSync = 12)
+        public GameObject LanSyncModalRoot;
+        public RectTransform LanSyncModalRect;
+        public Button LanSyncCloseButton;
+        public TextMeshProUGUI LanSyncStatusText;
+        public TextMeshProUGUI LanSyncExpiryText;
+        public GameObject LanSyncQrCardRoot;
+        public RawImage LanSyncQrRawImage;
+        public TMP_InputField LanSyncUriInput;
+        public Button LanSyncCopyUriButton;
+        public Button LanSyncStartRefreshButton;
+        public TextMeshProUGUI LanSyncStartRefreshLabel;
+        public Button LanSyncStopButton;
+        public TextMeshProUGUI LanSyncSummaryText;
+
         public void ShowTooltip(string text, RectTransform anchor)
         {
             if (TooltipRoot == null || TooltipRect == null || TooltipText == null || anchor == null || Canvas == null) return;
@@ -563,6 +579,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(SetupWizardRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(MemoryMindMapModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(McpBridgeModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(LanSyncModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)
@@ -631,6 +648,7 @@ namespace JoyfulPascal.Desktop.UI
             StudioUiBuilder.BuildSetupWizardModal(root, theme, view);
             StudioUiBuilder.BuildMemoryMindMapModal(root, theme, view);
             StudioUiBuilder.BuildMcpBridgeModal(root, theme, view);
+            StudioUiBuilder.BuildLanSyncModal(root, theme, view);
             BuildTooltip(root, theme, view);
 
             view.SpeechBubbleRoot.SetActive(false);
@@ -642,6 +660,7 @@ namespace JoyfulPascal.Desktop.UI
             if (view.SetupWizardRoot != null) view.SetupWizardRoot.SetActive(false);
             if (view.MemoryMindMapModalRoot != null) view.MemoryMindMapModalRoot.SetActive(false);
             if (view.McpBridgeModalRoot != null) view.McpBridgeModalRoot.SetActive(false);
+            if (view.LanSyncModalRoot != null) view.LanSyncModalRoot.SetActive(false);
             view.TooltipRoot.SetActive(false);
             view.ApplyWindowLayout(DesktopWindowMode.Overlay);
             SetLayerRecursively(canvasGo, 5); // Unity built-in "UI" layer
@@ -1232,10 +1251,12 @@ namespace JoyfulPascal.Desktop.UI
             view.AiTabLlmStatusText = DesktopUiTheme.CreateText("AiTabStatus", col, theme, "Status: Offline Persona", 11f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, true);
             view.OpenSetupWizardAiButton = DesktopUiTheme.CreateButton("OpenSetupWizardAiBtn", col, theme, "Setup & Health Wizard", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, true, out _);
             RectTransform round24AiRow = DesktopUiTheme.CreateRow("Round24AiRow", col, 4f, 26f);
-            view.OpenMemoryMapAiButton = DesktopUiTheme.CreateButton("OpenMemoryMapAiBtn", round24AiRow, theme, "Memory Map", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10.5f, null, 26f, true, out _);
+            view.OpenMemoryMapAiButton = DesktopUiTheme.CreateButton("OpenMemoryMapAiBtn", round24AiRow, theme, "Memory", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10.5f, null, 26f, true, out _);
             view.OpenMemoryMapAiButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.OpenMcpBridgeAiButton = DesktopUiTheme.CreateButton("OpenMcpBridgeAiBtn", round24AiRow, theme, "Local Tools & Briefings", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 26f, true, out _);
+            view.OpenMcpBridgeAiButton = DesktopUiTheme.CreateButton("OpenMcpBridgeAiBtn", round24AiRow, theme, "MCP Tools", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 26f, true, out _);
             view.OpenMcpBridgeAiButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.OpenLanSyncAiButton = DesktopUiTheme.CreateButton("OpenLanSyncAiBtn", round24AiRow, theme, "Sync QR", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10.5f, null, 26f, true, out _);
+            view.OpenLanSyncAiButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             view.ConnectLmStudioButton = DesktopUiTheme.CreateButton("ConnectLmStudioBtn", col, theme, "Connect / Load LM Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out view.ConnectLmStudioLabel);
             view.AutoStartLmStudioToggle = DesktopUiTheme.CreateToggle("AutoStartLmStudioToggle", col, theme, "Auto-Start LM Studio on Launch", 11f, false);
 

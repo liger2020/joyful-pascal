@@ -85,6 +85,52 @@ data class DailyFocusBucket(
 )
 
 @Serializable
+data class StoryArcProgress(
+  val arcId: String,
+  val currentChapterIndex: Int = 0,
+  val completedChapterIds: List<String> = emptyList(),
+  val lastChapterDateIso: String = "",
+  val unlockedFlags: List<String> = emptyList()
+)
+
+@Serializable
+data class SoundscapeSettings(
+  val isPlaying: Boolean = false,
+  val activeTrackId: String = "proc_lofi_rhodes",
+  val masterVolume: Float = 0.45f,
+  val rainVolume: Float = 0.0f,
+  val snowWindVolume: Float = 0.0f,
+  val windChimesVolume: Float = 0.0f,
+  val nightAmbienceVolume: Float = 0.0f
+)
+
+@Serializable
+data class DesktopFocusBridge(
+  val dailyFocusHistory: List<DailyFocusBucket> = emptyList()
+)
+
+@Serializable
+data class CompanionSyncBundle(
+  val schemaVersion: Int = 2,
+  val exportedAtMs: Long = 0L,
+  val settings: CompanionSettings = CompanionSettings(),
+  val desktopSettings: DesktopFocusBridge? = null,
+  val pinnedMemories: List<String> = emptyList(),
+  val memoryBlocks: List<MemoryBlock> = emptyList(),
+  val chatHistory: List<ChatMessage> = emptyList(),
+  val dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
+  val storyArcs: List<StoryArcProgress> = emptyList()
+) {
+  fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
+    return if (dailyFocusHistory.isNotEmpty()) {
+      dailyFocusHistory
+    } else {
+      desktopSettings?.dailyFocusHistory.orEmpty()
+    }
+  }
+}
+
+@Serializable
 data class ModelStats(
   val fileName: String = "shiba_miyuki.vrm",
   val format: String = "VRM 1.0 (MToon + SpringBone)",

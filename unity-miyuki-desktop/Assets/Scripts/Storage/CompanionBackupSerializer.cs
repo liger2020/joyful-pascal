@@ -113,12 +113,19 @@ namespace JoyfulPascal.Desktop.Storage
                 return false;
             }
 
+            DesktopSettingsDto parsedDesktop = ParseDesktopSettings(GetObject(root, "desktopSettings"));
+            if ((parsedDesktop.dailyFocusHistory == null || parsedDesktop.dailyFocusHistory.Count == 0) &&
+                GetArray(root, "dailyFocusHistory") is List<object> topLevelFocusArr)
+            {
+                parsedDesktop.dailyFocusHistory = ParseDailyFocusHistory(topLevelFocusArr);
+            }
+
             var rawBundle = new CompanionBackupBundleDto
             {
                 schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
                 exportedAtMs = ReadLong(root, "exportedAtMs", 0L, 0L, long.MaxValue),
                 settings = ParseCompanionSettings(GetObject(root, "settings")),
-                desktopSettings = ParseDesktopSettings(GetObject(root, "desktopSettings")),
+                desktopSettings = parsedDesktop,
                 pinnedMemories = ParseStringList(GetArray(root, "pinnedMemories")),
                 memoryBlocks = ParseMemoryBlocks(GetArray(root, "memoryBlocks")),
                 chatHistory = ParseChatHistory(GetArray(root, "chatHistory")),

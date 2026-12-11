@@ -13,6 +13,7 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
 using NUnit.Framework;
@@ -812,6 +813,54 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             bridge.SetCameraPreset("Front Seated");
             yield return new WaitForSeconds(0.45f);
             yield return CaptureAndSave(mainCam, 1280, 720, Path.Combine(round24aDir, "modular_desk_slots_studio.png"));
+        }
+
+        [UnityTest]
+        public IEnumerator Round24B_CaptureLanQrSyncStudioRender()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Camera mainCam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(mainCam, Is.Not.Null);
+            Assert.That(app.LanQrSyncService, Is.Not.Null);
+
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string round24bDir = Path.Combine(repoRoot, "renders", "round24b");
+            Directory.CreateDirectory(round24bDir);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            bridge.SetCameraPreset("Front Seated");
+            bridge.SetExpression("happy");
+
+            LanSyncSession session = app.LanQrSyncService.StartPairingSession(
+                ttlSeconds: 300,
+                bindAddressOverride: IPAddress.Loopback,
+                advertisedHostOverride: "127.0.0.1");
+            Assert.That(session, Is.Not.Null);
+            Assert.That(app.LanQrSyncService.IsListening, Is.True);
+            Assert.That(app.LanQrSyncService.QrTexture, Is.Not.Null);
+
+            app.CompanionUi.OpenLanSyncModal();
+            yield return new WaitForSeconds(0.45f);
+
+            Assert.That(app.CompanionUi.View.LanSyncModalRoot.activeSelf, Is.True);
+            Assert.That(app.CompanionUi.View.LanSyncQrRawImage.texture, Is.Not.Null);
+
+            string outPath = Path.Combine(round24bDir, "lan_qr_sync_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, outPath);
+            AssertHudHasVisiblePixels(outPath);
+
+            app.LanQrSyncService.StopPairingSession();
+            Assert.That(app.LanQrSyncService.IsListening, Is.False);
         }
     }
 }

@@ -4,6 +4,9 @@
     <!-- Required only for the on-device voice microphone button (SpeechRecognizer) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Strictly private RFC-1918 LAN / loopback encrypted companion sync (TCP + Encrypt-then-MAC; usesCleartextTraffic remains false) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Optional rear camera pass-through feed for AR Desk Mode -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

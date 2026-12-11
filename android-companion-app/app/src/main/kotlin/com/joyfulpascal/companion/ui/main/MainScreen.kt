@@ -54,16 +54,22 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -248,7 +254,13 @@ fun MainScreen(
           .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        if (state.isPureAvatarMode) {
+        if (state.storyState.isActive) {
+          StoryCinemaLowerThirdBar(
+            state = state,
+            onSelectChoice = viewModel::selectStoryChoice,
+            onDismiss = viewModel::dismissStory
+          )
+        } else if (state.isPureAvatarMode) {
           PureAvatarSubtitleCard(
             latestAssistantMessage = state.messages.lastOrNull { it.role == MessageRole.ASSISTANT },
             isListening = state.isListeningVoice,
@@ -338,6 +350,15 @@ fun MainScreen(
           onExtractMemoryNano = viewModel::extractMemoryFromChatWithNano,
           onClearChat = viewModel::clearChatHistory,
           onRefreshNano = viewModel::refreshGeminiNanoStatus,
+          onToggleSoundscapePlay = viewModel::toggleSoundscapePlayPause,
+          onSelectSoundscapeTrack = viewModel::selectSoundscapeTrack,
+          onSoundscapeMasterVolume = viewModel::setSoundscapeMasterVolume,
+          onSoundscapeAmbient = viewModel::setSoundscapeAmbientVolumes,
+          onStartStoryEpisode = viewModel::startStoryEpisode,
+          onStartTimeOfDayStory = viewModel::startTimeOfDayStory,
+          onStartResearchArc = viewModel::startOrResumeResearchArc,
+          onLanSyncUriChanged = viewModel::updateLanSyncUriDraft,
+          onPerformLanSync = { viewModel.performLanSync() },
           onDismissBanner = viewModel::dismissStatusBanner,
           onClose = { viewModel.setStudioSheetOpen(false) }
         )
@@ -860,6 +881,58 @@ private fun GlassmorphicChatOverlay(
               }
             }
           }
+          item {
+            Surface(
+              color = GlassCardBg,
+              shape = RoundedCornerShape(999.dp),
+              border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.5f)),
+              modifier = Modifier
+                .defaultMinSize(minHeight = 40.dp)
+                .clickable(
+                  role = Role.Button,
+                  onClickLabel = "Open Soundscape and Story studio tab",
+                  onClick = { onOpenStudioTab(3) }
+                )
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+              ) {
+                Text(
+                  text = "🎵 Sound & Story",
+                  color = TextPrimary,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Medium
+                )
+              }
+            }
+          }
+          item {
+            Surface(
+              color = GlassCardBg,
+              shape = RoundedCornerShape(999.dp),
+              border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.7f)),
+              modifier = Modifier
+                .defaultMinSize(minHeight = 40.dp)
+                .clickable(
+                  role = Role.Button,
+                  onClickLabel = "Open Encrypted LAN Sync studio tab",
+                  onClick = { onOpenStudioTab(4) }
+                )
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+              ) {
+                Text(
+                  text = "🔗 LAN Sync",
+                  color = TextPrimary,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Medium
+                )
+              }
+            }
+          }
         }
 
         IconButton(
@@ -1161,10 +1234,25 @@ private fun StudioBottomSheetContent(
   onExtractMemoryNano: () -> Unit,
   onClearChat: () -> Unit,
   onRefreshNano: () -> Unit,
+  onToggleSoundscapePlay: () -> Unit = {},
+  onSelectSoundscapeTrack: (String) -> Unit = {},
+  onSoundscapeMasterVolume: (Float) -> Unit = {},
+  onSoundscapeAmbient: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+  onStartStoryEpisode: (String) -> Unit = {},
+  onStartTimeOfDayStory: () -> Unit = {},
+  onStartResearchArc: () -> Unit = {},
+  onLanSyncUriChanged: (String) -> Unit = {},
+  onPerformLanSync: () -> Unit = {},
   onDismissBanner: () -> Unit,
   onClose: () -> Unit
 ) {
-  val tabs = listOf("1. Body & 3D Model", "2. Expressions & Rig", "3. Nano & Memory")
+  val tabs = listOf(
+    "1. Body & 3D Model",
+    "2. Expressions & Rig",
+    "3. Nano & Memory",
+    "4. Sound & Story",
+    "5. LAN Sync"
+  )
   var personaNameDraft by remember(state.settings.characterName) {
     mutableStateOf(state.settings.characterName)
   }
@@ -1176,7 +1264,7 @@ private fun StudioBottomSheetContent(
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .fillMaxHeight(if (state.selectedStudioTab == 2) 0.78f else 0.50f)
+      .fillMaxHeight(if (state.selectedStudioTab >= 2) 0.78f else 0.50f)
       .padding(horizontal = 16.dp)
       .padding(bottom = 24.dp)
   ) {
@@ -1966,6 +2054,425 @@ private fun StudioBottomSheetContent(
                 )
               }
             }
+          }
+        }
+
+        3 -> {
+          // TAB 3: SOUNDSCAPE MIXER & BILINGUAL STORY ENGINE
+          val soundSettings = state.soundscapeState.settings
+          Surface(
+            color = GlassCardBg,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.28f))
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f)
+                ) {
+                  Icon(Icons.Default.MusicNote, contentDescription = null, tint = MintAccent)
+                  Column {
+                    Text(
+                      text = state.soundscapeState.activeTrackTitle,
+                      color = TextPrimary,
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                      text = when {
+                        state.soundscapeState.isDucking -> "TTS Ducking (30% gain)"
+                        soundSettings.isPlaying -> "Procedural Lo-Fi Playing"
+                        else -> "Soundscape Paused"
+                      },
+                      color = if (state.soundscapeState.isDucking) Color(0xFFFBBF24) else TextMuted,
+                      fontSize = 11.sp
+                    )
+                  }
+                }
+                Button(
+                  onClick = onToggleSoundscapePlay,
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = if (soundSettings.isPlaying) RoyalBlue else Color(0xFF17223B)
+                  ),
+                  modifier = Modifier.defaultMinSize(minWidth = 96.dp, minHeight = 48.dp)
+                ) {
+                  Icon(
+                    imageVector = if (soundSettings.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (soundSettings.isPlaying) "Pause Soundscape" else "Play Soundscape",
+                    modifier = Modifier.size(18.dp)
+                  )
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text(if (soundSettings.isPlaying) "Pause" else "Play", fontSize = 12.sp)
+                }
+              }
+
+              Text("Procedural Lo-Fi Tracks", color = TextMuted, fontSize = 12.sp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                state.soundscapeState.tracks.forEach { track ->
+                  val selected = soundSettings.activeTrackId == track.id
+                  FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSoundscapeTrack(track.id) },
+                    label = { Text(track.title, fontSize = 11.5.sp) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+
+              ProportionSliderRow(
+                label = "Music Master Volume",
+                value = soundSettings.masterVolume,
+                valueRange = 0.0f..1.0f,
+                onValueChange = onSoundscapeMasterVolume
+              )
+              ProportionSliderRow(
+                label = "Ambient: Rain on Glass",
+                value = soundSettings.rainVolume,
+                valueRange = 0.0f..1.0f,
+                onValueChange = {
+                  onSoundscapeAmbient(
+                    it,
+                    soundSettings.snowWindVolume,
+                    soundSettings.windChimesVolume,
+                    soundSettings.nightAmbienceVolume
+                  )
+                }
+              )
+              ProportionSliderRow(
+                label = "Ambient: Winter Snow Wind",
+                value = soundSettings.snowWindVolume,
+                valueRange = 0.0f..1.0f,
+                onValueChange = {
+                  onSoundscapeAmbient(
+                    soundSettings.rainVolume,
+                    it,
+                    soundSettings.windChimesVolume,
+                    soundSettings.nightAmbienceVolume
+                  )
+                }
+              )
+              ProportionSliderRow(
+                label = "Ambient: Glass Wind Chimes",
+                value = soundSettings.windChimesVolume,
+                valueRange = 0.0f..1.0f,
+                onValueChange = {
+                  onSoundscapeAmbient(
+                    soundSettings.rainVolume,
+                    soundSettings.snowWindVolume,
+                    it,
+                    soundSettings.nightAmbienceVolume
+                  )
+                }
+              )
+              ProportionSliderRow(
+                label = "Ambient: Night Crickets",
+                value = soundSettings.nightAmbienceVolume,
+                valueRange = 0.0f..1.0f,
+                onValueChange = {
+                  onSoundscapeAmbient(
+                    soundSettings.rainVolume,
+                    soundSettings.snowWindVolume,
+                    soundSettings.windChimesVolume,
+                    it
+                  )
+                }
+              )
+            }
+          }
+
+          Surface(
+            color = GlassCardBg,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Icon(Icons.Default.AutoStories, contentDescription = null, tint = MintAccent)
+                Text(
+                  text = "Bilingual Companion Stories & 3-Day Arc",
+                  color = TextPrimary,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+
+              val arc = state.storyState.arcProgress
+              Text(
+                text = "Academy Research Week: Day ${arc.currentChapterIndex + 1}/3 • Completed: ${arc.completedChapterIds.size}",
+                color = TextMuted,
+                fontSize = 11.5.sp
+              )
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Button(
+                  onClick = onStartTimeOfDayStory,
+                  colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                  modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                ) {
+                  Text("Time-of-Day Story", fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                  onClick = onStartResearchArc,
+                  modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                ) {
+                  Text("3-Day Arc", fontSize = 11.5.sp, color = MintAccent, maxLines = 1)
+                }
+              }
+
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                listOf(
+                  "morning_desk_greeting" to "Morning Check-In",
+                  "sunset_window_reflection" to "Sunset Stretch",
+                  "late_night_asmr_rest" to "ASMR Desk Whisper",
+                  "cozy_study_check_in" to "Study Check-In"
+                ).forEach { (epId, label) ->
+                  FilterChip(
+                    selected = state.storyState.isActive && state.storyState.episodeId == epId,
+                    onClick = { onStartStoryEpisode(epId) },
+                    label = { Text(label, fontSize = 11.5.sp) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        4 -> {
+          // TAB 4: ENCRYPTED LAN QR SYNC (DESKTOP <-> ANDROID)
+          Surface(
+            color = GlassCardBg,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.35f))
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Icon(Icons.Default.Sync, contentDescription = null, tint = MintAccent)
+                Text(
+                  text = "Encrypted LAN Sync (Desktop ↔ Android)",
+                  color = TextPrimary,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+
+              Text(
+                text = "Open Desktop Settings → Sync QR (or Encrypted LAN QR Sync) and paste the pairing URI below. Strictly private RFC-1918 LAN / loopback only; zero cloud servers.",
+                color = TextMuted,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp
+              )
+
+              OutlinedTextField(
+                value = state.lanSyncUriDraft,
+                onValueChange = onLanSyncUriChanged,
+                label = { Text("miyuki-sync://v2 Pairing URI") },
+                placeholder = { Text("miyuki-sync://v2?host=192.168.1.42&port=...", fontSize = 11.5.sp) },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+              )
+
+              Button(
+                onClick = onPerformLanSync,
+                enabled = !state.isLanSyncing && state.lanSyncUriDraft.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .defaultMinSize(minHeight = 48.dp)
+              ) {
+                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                  text = if (state.isLanSyncing) "Syncing Encrypted Bundle..." else "Sync Now with Desktop",
+                  fontSize = 12.5.sp
+                )
+              }
+
+              Surface(
+                color = Color(0xFF0B1120),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Text(
+                    text = state.lanSyncStatusText,
+                    color = if (state.lanSyncStatusText.contains("failed", ignoreCase = true)) {
+                      MaterialTheme.colorScheme.error
+                    } else {
+                      MintAccent
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                  Text(
+                    text = "Local Data: ${state.memoryBlocks.size} memory blocks • ${state.messages.size} chat msgs • ${state.dailyFocusHistory.size} focus days",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                  )
+                  if (state.lanSyncLastSummary != null) {
+                    Text(
+                      text = "Last Sync: ${state.lanSyncLastSummary}",
+                      color = TextPrimary,
+                      fontSize = 11.sp
+                    )
+                  }
+                  Text(
+                    text = "Crypto: AES-256-CBC + HMAC-SHA256 (Encrypt-then-MAC)",
+                    color = TextMuted,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StoryCinemaLowerThirdBar(
+  state: CompanionUiState,
+  onSelectChoice: (Int) -> Unit,
+  onDismiss: () -> Unit
+) {
+  val beat = state.storyState.currentBeat ?: return
+  Surface(
+    color = GlassBg,
+    shape = RoundedCornerShape(20.dp),
+    border = BorderStroke(1.dp, if (beat.isAsmrWhisper) Color(0xFFF472B6) else MintAccent.copy(alpha = 0.7f)),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          Text(
+            text = state.storyState.episodeTitle,
+            color = MintAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          if (beat.isAsmrWhisper) {
+            Surface(
+              color = Color(0x33F472B6),
+              shape = RoundedCornerShape(999.dp),
+              border = BorderStroke(1.dp, Color(0xFFF472B6))
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Icon(Icons.Default.Headphones, contentDescription = null, tint = Color(0xFFF9A8D4), modifier = Modifier.size(12.dp))
+                Text("ASMR", color = Color(0xFFF9A8D4), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+          Icon(Icons.Default.Close, contentDescription = "Close Story", tint = TextMuted, modifier = Modifier.size(20.dp))
+        }
+      }
+
+      Text(
+        text = state.storyState.displayEnglishLine.ifEmpty { beat.englishLine },
+        color = TextPrimary,
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp
+      )
+      if (beat.japaneseLine.isNotBlank()) {
+        Text(
+          text = beat.japaneseLine,
+          color = TextMuted,
+          fontSize = 11.5.sp,
+          lineHeight = 16.sp
+        )
+      }
+
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        beat.choices.forEachIndexed { idx, choice ->
+          Button(
+            onClick = { onSelectChoice(idx) },
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (choice.continueIntoLlmChat) RoyalBlue else Color(0xFF17223B)
+            ),
+            border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.45f)),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+          ) {
+            Text(
+              text = choice.label,
+              color = Color.White,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold
+            )
           }
         }
       }

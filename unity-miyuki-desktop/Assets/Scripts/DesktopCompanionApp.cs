@@ -9,6 +9,7 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
 using UnityEngine;
@@ -61,6 +62,7 @@ namespace JoyfulPascal.Desktop
         public MiyukiStoryController StoryController { get; private set; }
         public MemoryDistillationService MemoryDistillationService { get; private set; }
         public LocalMcpBridgeService McpBridgeService { get; private set; }
+        public LanQrSyncService LanQrSyncService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -169,6 +171,7 @@ namespace JoyfulPascal.Desktop
             StoryController = new MiyukiStoryController();
             MemoryDistillationService = new MemoryDistillationService();
             McpBridgeService = new LocalMcpBridgeService();
+            LanQrSyncService = new LanQrSyncService();
             CompanionUi = new DesktopCompanionUi();
 
             Context.RegisterService(WindowController);
@@ -182,6 +185,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(StoryController);
             Context.RegisterService(MemoryDistillationService);
             Context.RegisterService(McpBridgeService);
+            Context.RegisterService(LanQrSyncService);
             Context.RegisterService(CompanionUi);
 
             _modules.Clear();
@@ -203,6 +207,7 @@ namespace JoyfulPascal.Desktop
             _extensionModules.Add(PushToTalkController);
             _extensionModules.Add(MemoryDistillationService);
             _extensionModules.Add(McpBridgeService);
+            _extensionModules.Add(LanQrSyncService);
 
             for (int i = 0; i < _extensionModules.Count; i++)
             {
@@ -279,6 +284,7 @@ namespace JoyfulPascal.Desktop
                 }
             }
 
+            DisposeSafe(LanQrSyncService);
             DisposeSafe(SoundscapeMixer);
             DisposeSafe(PushToTalkController);
             DisposeSafe(_windowAdapter);
