@@ -862,5 +862,60 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             app.LanQrSyncService.StopPairingSession();
             Assert.That(app.LanQrSyncService.IsListening, Is.False);
         }
+
+        [UnityTest]
+        public IEnumerator Round24C_CaptureCustomDanceStudioRender()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Camera mainCam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(mainCam, Is.Not.Null);
+            Assert.That(app.TextToDanceService, Is.Not.Null);
+
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string round24cDir = Path.Combine(repoRoot, "renders", "round24c");
+            Directory.CreateDirectory(round24cDir);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetWeatherPreset("CherryBlossoms", immediate: true);
+
+            app.CompanionUi.OpenDanceStudioModal();
+            if (app.CompanionUi.View.DanceStudioPromptInput != null)
+            {
+                app.CompanionUi.View.DanceStudioPromptInput.text = "sparkling crystal idol spin";
+            }
+
+            ChoreographySequenceDto seq = app.TextToDanceService.BuildDeterministicChoreographyFromPrompt(
+                "sparkling crystal idol spin",
+                128f,
+                16);
+            bridge.DanceController.PlayCustomChoreography(seq, autoPlayMusic: false);
+            app.CompanionUi.UpdateDanceUiControls();
+
+            yield return new WaitForSeconds(0.95f);
+
+            Assert.That(app.CompanionUi.View.DanceStudioModalRoot.activeSelf, Is.True);
+            Assert.That(app.CompanionUi.View.StudioDanceBarRoot.activeSelf, Is.True);
+            Assert.That(app.CompanionUi.View.DanceStudioBpmLabel.text, Is.EqualTo("128 BPM"));
+            StringAssert.Contains("Spin", app.CompanionUi.View.DanceStudioBeatLabels[1].text);
+            Assert.That(bridge.DanceController.IsDanceActive, Is.True);
+            Assert.That(bridge.DanceController.ActiveKind, Is.EqualTo(DanceRoutineKind.CustomChoreography));
+            Assert.That(bridge.DanceController.ActiveChoreographyBeatIndex, Is.GreaterThanOrEqualTo(1));
+
+            string outPath = Path.Combine(round24cDir, "custom_dance_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, outPath);
+            AssertHudHasVisiblePixels(outPath);
+
+            bridge.DanceController.ExitDanceMode();
+            app.CompanionUi.CloseAllDrawers();
+        }
     }
 }

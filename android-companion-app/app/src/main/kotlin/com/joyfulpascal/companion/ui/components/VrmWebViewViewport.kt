@@ -43,6 +43,34 @@ object MiyukiBridgeScriptBuilder {
   val VALID_WEATHER_PRESETS = setOf("Clear", "LightRain", "Snowflakes", "CherryBlossoms", "ShootingStars", "Fireworks")
   val VALID_ACTIVITIES = setOf("SeatedIdle", "WorkingFocus", "SippingTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest")
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
+  const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
+
+  fun isValidCustomDanceUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    if (!url.startsWith(CUSTOM_DANCE_URL_PREFIX)) return false
+    if (!url.endsWith(".vrma", ignoreCase = true)) return false
+    if (url.contains("..") || url.contains('?') || url.contains('#') || url.contains('\\')) return false
+    if (url.any { it.isWhitespace() || it.code < 32 }) return false
+    val filePart = url.removePrefix(CUSTOM_DANCE_URL_PREFIX)
+    return filePart.isNotEmpty() && !filePart.contains('/')
+  }
+
+  fun buildLoadVrmaDance(url: String, name: String, loop: Boolean = true): String {
+    require(isValidCustomDanceUrl(url)) { "Invalid custom dance URL." }
+    val cleanName = name.replace("\r", " ").replace("\n", " ").trim().ifEmpty { "Custom Dance" }
+    val qUrl = quote(url)
+    val qName = quote(cleanName)
+    return "window.CompanionBridge && window.CompanionBridge.loadVrmaDance($qUrl, $qName, $loop);"
+  }
+
+  fun buildStopVrmaDance(): String {
+    return "window.CompanionBridge && window.CompanionBridge.stopVrmaDance();"
+  }
+
+  fun buildSetVrmaDanceSpeed(speed: Float): String {
+    val safeSpeed = sanitizeFloat(speed, 0.25f, 2.0f, 1.0f)
+    return "window.CompanionBridge && window.CompanionBridge.setVrmaDanceSpeed($safeSpeed);"
+  }
 
   fun sanitizeFloat(value: Float, min: Float, max: Float, default: Float): Float {
     return if (value.isFinite()) value.coerceIn(min, max) else default
@@ -354,6 +382,19 @@ class VrmViewportController {
     val jsonName = MiyukiBridgeScriptBuilder.quote(displayName)
     evalJs("window.CompanionBridge && window.CompanionBridge.loadModelUrl($jsonUrl, $jsonName);")
   }
+
+  fun loadVrmaDance(url: String, displayName: String, loop: Boolean = true) {
+    if (!MiyukiBridgeScriptBuilder.isValidCustomDanceUrl(url)) return
+    evalJs(MiyukiBridgeScriptBuilder.buildLoadVrmaDance(url, displayName, loop))
+  }
+
+  fun stopVrmaDance() {
+    evalJs(MiyukiBridgeScriptBuilder.buildStopVrmaDance())
+  }
+
+  fun setVrmaDanceSpeed(speed: Float) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetVrmaDanceSpeed(speed))
+  }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -394,11 +435,16 @@ fun VrmWebViewViewport(
       modifier = modifier,
       factory = { context ->
         val customModelsDir = File(context.filesDir, "custom_models").apply { mkdirs() }
+        val customDancesDir = File(context.filesDir, "custom_dances").apply { mkdirs() }
         val assetLoader = WebViewAssetLoader.Builder()
           .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
           .addPathHandler(
             "/custom-models/",
             WebViewAssetLoader.InternalStoragePathHandler(context, customModelsDir)
+          )
+          .addPathHandler(
+            "/custom-dances/",
+            WebViewAssetLoader.InternalStoragePathHandler(context, customDancesDir)
           )
           .build()
 

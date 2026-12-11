@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -517,18 +518,19 @@ namespace JoyfulPascal.Desktop.UI
             hlg.childControlWidth = true;
             hlg.childControlHeight = true;
 
-            Button bCozy = DesktopUiTheme.CreateButton("DanceCozyBtn", rt, theme, "Cozy Pop", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 68f, 26f, true, out _);
-            Button bCrystal = DesktopUiTheme.CreateButton("DanceCrystalBtn", rt, theme, "Crystal Idol", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 80f, 26f, true, out _);
-            Button bMellow = DesktopUiTheme.CreateButton("DanceMellowBtn", rt, theme, "Mellow Sway", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 82f, 26f, true, out _);
+            Button bCozy = DesktopUiTheme.CreateButton("DanceCozyBtn", rt, theme, "Cozy Pop", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 62f, 26f, true, out _);
+            Button bCrystal = DesktopUiTheme.CreateButton("DanceCrystalBtn", rt, theme, "Crystal Idol", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 72f, 26f, true, out _);
+            Button bMellow = DesktopUiTheme.CreateButton("DanceMellowBtn", rt, theme, "Mellow Sway", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 74f, 26f, true, out _);
             view.DanceRoutineButtons.Clear();
             view.DanceRoutineButtons["Dance_Cozy_Pop_Groove"] = bCozy;
             view.DanceRoutineButtons["Dance_Crystal_Idol_Step"] = bCrystal;
             view.DanceRoutineButtons["Dance_Mellow_Sway"] = bMellow;
 
-            view.DanceImportButton = DesktopUiTheme.CreateButton("DanceImportBtn", rt, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 84f, 26f, true, out _);
-            view.DanceStageButton = DesktopUiTheme.CreateButton("DanceStageBtn", rt, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 94f, 26f, true, out view.DanceStageLabel);
-            view.DanceMvCamButton = DesktopUiTheme.CreateButton("DanceMvCamBtn", rt, theme, "MV Cam: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10f, 86f, 26f, true, out view.DanceMvCamLabel);
-            view.DanceExitButton = DesktopUiTheme.CreateButton("DanceExitBtn", rt, theme, "Exit", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 44f, 26f, true, out _);
+            view.DanceStudioOpenButton = DesktopUiTheme.CreateButton("DanceStudioOpenBtn", rt, theme, "Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 10f, 54f, 26f, true, out _);
+            view.DanceImportButton = DesktopUiTheme.CreateButton("DanceImportBtn", rt, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 78f, 26f, true, out _);
+            view.DanceStageButton = DesktopUiTheme.CreateButton("DanceStageBtn", rt, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 82f, 26f, true, out view.DanceStageLabel);
+            view.DanceMvCamButton = DesktopUiTheme.CreateButton("DanceMvCamBtn", rt, theme, "MV Cam: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10f, 76f, 26f, true, out view.DanceMvCamLabel);
+            view.DanceExitButton = DesktopUiTheme.CreateButton("DanceExitBtn", rt, theme, "Exit", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 42f, 26f, true, out _);
 
             view.StudioDanceBarRoot = bar.gameObject;
             view.StudioDanceBarRect = rt;
@@ -1461,6 +1463,148 @@ namespace JoyfulPascal.Desktop.UI
 
             view.LanSyncModalRoot = modal.gameObject;
             view.LanSyncModalRect = rt;
+        }
+
+        internal static void BuildDanceStudioModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "DanceStudioModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 10f);
+            rt.sizeDelta = new Vector2(404f, 456f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 5f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 4f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText(
+                "Title",
+                header,
+                theme,
+                "Custom Dance Studio",
+                13f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.DanceStudioBpmDownButton = DesktopUiTheme.CreateButton("BpmDownBtn", header, theme, "-", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 22f, 22f, true, out _);
+            view.DanceStudioBpmLabel = DesktopUiTheme.CreateText("BpmLabel", header, theme, "120 BPM", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.Center, FontStyles.Bold, tabularNumerals: true);
+            view.DanceStudioBpmLabel.gameObject.AddComponent<LayoutElement>().preferredWidth = 64f;
+            view.DanceStudioBpmUpButton = DesktopUiTheme.CreateButton("BpmUpBtn", header, theme, "+", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, 22f, 22f, true, out _);
+            view.DanceStudioCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            RectTransform promptRow = DesktopUiTheme.CreateRow("PromptRow", rt, 6f, 28f);
+            view.DanceStudioPromptInput = DesktopUiTheme.CreateInputField("DancePromptInput", promptRow, theme, "e.g. sparkling crystal idol spin", 10.5f, false, 28f);
+            view.DanceStudioGenerateButton = DesktopUiTheme.CreateButton("GenerateBtn", promptRow, theme, "Generate", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 72f, 28f, true, out _);
+
+            view.DanceStudioStatusText = DesktopUiTheme.CreateText(
+                "StatusText",
+                rt,
+                theme,
+                "Select a move brush & tap beats, or generate from text.",
+                10f,
+                DesktopUiTheme.AccentEmerald,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Normal,
+                wrap: false);
+            view.DanceStudioStatusText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
+
+            DesktopUiTheme.CreateText("BrushHeader", rt, theme, "Move Brushes", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold)
+                .gameObject.AddComponent<LayoutElement>().preferredHeight = 15f;
+
+            view.DanceStudioBrushButtons.Clear();
+            IReadOnlyList<ChoreographyMoveDefinition> moves = ChoreographyMoveCatalog.Moves;
+            RectTransform brushRow1 = DesktopUiTheme.CreateRow("BrushRow1", rt, 4f, 24f);
+            RectTransform brushRow2 = DesktopUiTheme.CreateRow("BrushRow2", rt, 4f, 24f);
+            for (int i = 0; i < moves.Count; i++)
+            {
+                ChoreographyMoveDefinition def = moves[i];
+                RectTransform targetRow = i < 5 ? brushRow1 : brushRow2;
+                Color tint = ColorUtility.TryParseHtmlString(def.ColorHex, out Color parsedCol)
+                    ? parsedCol
+                    : DesktopUiTheme.AccentCyan;
+                Button brushBtn = DesktopUiTheme.CreateButton(
+                    $"Brush_{def.Id}",
+                    targetRow,
+                    theme,
+                    def.ShortLabel,
+                    i == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg,
+                    tint,
+                    10f,
+                    null,
+                    24f,
+                    true,
+                    out _);
+                brushBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                view.DanceStudioBrushButtons[def.Id] = brushBtn;
+            }
+
+            DesktopUiTheme.CreateText("GridHeader", rt, theme, "4x4 Beat Grid (16 Beats)", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold)
+                .gameObject.AddComponent<LayoutElement>().preferredHeight = 15f;
+
+            var gridGo = new GameObject("BeatGrid", typeof(RectTransform), typeof(GridLayoutGroup), typeof(LayoutElement));
+            gridGo.transform.SetParent(rt, false);
+            var gridLe = gridGo.GetComponent<LayoutElement>();
+            gridLe.preferredHeight = 204f;
+            gridLe.minHeight = 204f;
+            var glg = gridGo.GetComponent<GridLayoutGroup>();
+            glg.cellSize = new Vector2(90f, 46f);
+            glg.spacing = new Vector2(6f, 6f);
+            glg.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            glg.constraintCount = 4;
+            glg.childAlignment = TextAnchor.UpperCenter;
+
+            view.DanceStudioBeatButtons.Clear();
+            view.DanceStudioBeatLabels.Clear();
+            for (int beat = 0; beat < 16; beat++)
+            {
+                ChoreographyMoveDefinition initialMove = moves[beat % moves.Count];
+                Button cellBtn = DesktopUiTheme.CreateButton(
+                    $"BeatCell_{beat}",
+                    gridGo.transform,
+                    theme,
+                    $"{beat + 1}\n{initialMove.ShortLabel}",
+                    DesktopUiTheme.ButtonBg,
+                    DesktopUiTheme.TextPrimary,
+                    10f,
+                    null,
+                    null,
+                    false,
+                    out TextMeshProUGUI cellLabel);
+                cellLabel.alignment = TextAlignmentOptions.Center;
+                cellLabel.textWrappingMode = TextWrappingModes.NoWrap;
+                view.DanceStudioBeatButtons.Add(cellBtn);
+                view.DanceStudioBeatLabels.Add(cellLabel);
+            }
+
+            RectTransform footerRow = DesktopUiTheme.CreateRow("FooterRow", rt, 5f, 28f);
+            view.DanceStudioPlayButton = DesktopUiTheme.CreateButton("PlayGridBtn", footerRow, theme, "Play Grid", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10.5f, null, 28f, true, out _);
+            view.DanceStudioPlayButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.DanceStudioSaveButton = DesktopUiTheme.CreateButton("SaveChoreoBtn", footerRow, theme, "Save .choreo", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 86f, 28f, true, out _);
+            view.DanceStudioMixamoImportButton = DesktopUiTheme.CreateButton("MixamoImportBtn", footerRow, theme, "+ Mixamo .fbx", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 10f, 94f, 28f, true, out _);
+            view.DanceStudioExitDanceButton = DesktopUiTheme.CreateButton("ExitDanceBtn", footerRow, theme, "Exit Dance", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 70f, 28f, true, out _);
+
+            view.DanceStudioModalRoot = modal.gameObject;
+            view.DanceStudioModalRect = rt;
         }
     }
 }

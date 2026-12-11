@@ -353,6 +353,7 @@ namespace JoyfulPascal.Desktop.UI
         public RectTransform StudioDanceBarRect;
         public readonly Dictionary<string, Button> DanceRoutineButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public Button DanceImportButton;
+        public Button DanceStudioOpenButton;
         public Button DanceStageButton;
         public TextMeshProUGUI DanceStageLabel;
         public Button DanceMvCamButton;
@@ -456,6 +457,24 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI LanSyncStartRefreshLabel;
         public Button LanSyncStopButton;
         public TextMeshProUGUI LanSyncSummaryText;
+
+        // Round 2.4-C Custom Dance Studio Drawer (ActiveDrawer.DanceStudio = 13)
+        public GameObject DanceStudioModalRoot;
+        public RectTransform DanceStudioModalRect;
+        public Button DanceStudioCloseButton;
+        public Button DanceStudioBpmDownButton;
+        public Button DanceStudioBpmUpButton;
+        public TextMeshProUGUI DanceStudioBpmLabel;
+        public TMP_InputField DanceStudioPromptInput;
+        public Button DanceStudioGenerateButton;
+        public TextMeshProUGUI DanceStudioStatusText;
+        public readonly Dictionary<string, Button> DanceStudioBrushButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<Button> DanceStudioBeatButtons = new List<Button>(16);
+        public readonly List<TextMeshProUGUI> DanceStudioBeatLabels = new List<TextMeshProUGUI>(16);
+        public Button DanceStudioPlayButton;
+        public Button DanceStudioSaveButton;
+        public Button DanceStudioMixamoImportButton;
+        public Button DanceStudioExitDanceButton;
 
         public void ShowTooltip(string text, RectTransform anchor)
         {
@@ -580,6 +599,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(MemoryMindMapModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(McpBridgeModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(LanSyncModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(DanceStudioModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)
@@ -649,6 +669,7 @@ namespace JoyfulPascal.Desktop.UI
             StudioUiBuilder.BuildMemoryMindMapModal(root, theme, view);
             StudioUiBuilder.BuildMcpBridgeModal(root, theme, view);
             StudioUiBuilder.BuildLanSyncModal(root, theme, view);
+            StudioUiBuilder.BuildDanceStudioModal(root, theme, view);
             BuildTooltip(root, theme, view);
 
             view.SpeechBubbleRoot.SetActive(false);
@@ -661,6 +682,7 @@ namespace JoyfulPascal.Desktop.UI
             if (view.MemoryMindMapModalRoot != null) view.MemoryMindMapModalRoot.SetActive(false);
             if (view.McpBridgeModalRoot != null) view.McpBridgeModalRoot.SetActive(false);
             if (view.LanSyncModalRoot != null) view.LanSyncModalRoot.SetActive(false);
+            if (view.DanceStudioModalRoot != null) view.DanceStudioModalRoot.SetActive(false);
             view.TooltipRoot.SetActive(false);
             view.ApplyWindowLayout(DesktopWindowMode.Overlay);
             SetLayerRecursively(canvasGo, 5); // Unity built-in "UI" layer

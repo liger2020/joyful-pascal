@@ -182,6 +182,14 @@ fun MainScreen(
     }
   }
 
+  val vrmaFilePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri != null) {
+      viewModel.importVrmaDanceFromUri(uri)
+    }
+  }
+
   // Runtime permission launcher for Camera (AR Desk Mode)
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission()
@@ -357,6 +365,11 @@ fun MainScreen(
           onStartStoryEpisode = viewModel::startStoryEpisode,
           onStartTimeOfDayStory = viewModel::startTimeOfDayStory,
           onStartResearchArc = viewModel::startOrResumeResearchArc,
+          onImportVrmaDance = { vrmaFilePickerLauncher.launch(arrayOf("*/*")) },
+          onPlayVrmaDance = viewModel::playVrmaDance,
+          onStopVrmaDance = viewModel::stopVrmaDance,
+          onVrmaDanceSpeed = viewModel::setVrmaDanceSpeed,
+          onDeleteVrmaDance = viewModel::deleteVrmaDance,
           onLanSyncUriChanged = viewModel::updateLanSyncUriDraft,
           onPerformLanSync = { viewModel.performLanSync() },
           onDismissBanner = viewModel::dismissStatusBanner,
@@ -1241,6 +1254,11 @@ private fun StudioBottomSheetContent(
   onStartStoryEpisode: (String) -> Unit = {},
   onStartTimeOfDayStory: () -> Unit = {},
   onStartResearchArc: () -> Unit = {},
+  onImportVrmaDance: () -> Unit = {},
+  onPlayVrmaDance: (com.joyfulpascal.companion.data.ImportedVrmaDance) -> Unit = {},
+  onStopVrmaDance: () -> Unit = {},
+  onVrmaDanceSpeed: (Float) -> Unit = {},
+  onDeleteVrmaDance: (com.joyfulpascal.companion.data.ImportedVrmaDance) -> Unit = {},
   onLanSyncUriChanged: (String) -> Unit = {},
   onPerformLanSync: () -> Unit = {},
   onDismissBanner: () -> Unit,
@@ -1250,7 +1268,7 @@ private fun StudioBottomSheetContent(
     "1. Body & 3D Model",
     "2. Expressions & Rig",
     "3. Nano & Memory",
-    "4. Sound & Story",
+    "4. Sound, Story & Dance",
     "5. LAN Sync"
   )
   var personaNameDraft by remember(state.settings.characterName) {
@@ -2270,6 +2288,121 @@ private fun StudioBottomSheetContent(
                   )
                 }
               }
+            }
+          }
+
+          Surface(
+            color = GlassCardBg,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Custom Dance (.vrma)",
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                  )
+                  Text(
+                    text = if (state.isVrmaDancePlaying) {
+                      "Playing: ${state.activeVrmaDanceName ?: "Custom Dance"}"
+                    } else {
+                      "Import VRMC_vrm_animation 1.0 files (${state.importedVrmaDances.size} saved)"
+                    },
+                    color = if (state.isVrmaDancePlaying) MintAccent else TextMuted,
+                    fontSize = 11.sp
+                  )
+                }
+                Button(
+                  onClick = onImportVrmaDance,
+                  colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                  modifier = Modifier.defaultMinSize(minWidth = 112.dp, minHeight = 48.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.FolderOpen,
+                    contentDescription = "Import .vrma dance",
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Import .vrma", fontSize = 12.sp)
+                }
+              }
+
+              if (state.isVrmaDancePlaying) {
+                OutlinedButton(
+                  onClick = onStopVrmaDance,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Stop,
+                    contentDescription = "Stop custom dance",
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Stop Dance", fontSize = 12.sp)
+                }
+              }
+
+              if (state.importedVrmaDances.isNotEmpty()) {
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  state.importedVrmaDances.forEach { dance ->
+                    val isPlayingThis = state.isVrmaDancePlaying && state.activeVrmaDanceId == dance.id
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      FilterChip(
+                        selected = isPlayingThis,
+                        onClick = {
+                          if (isPlayingThis) onStopVrmaDance() else onPlayVrmaDance(dance)
+                        },
+                        label = { Text(dance.displayName, fontSize = 11.5.sp) },
+                        leadingIcon = {
+                          Icon(
+                            imageVector = if (isPlayingThis) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlayingThis) "Stop ${dance.displayName}" else "Play ${dance.displayName}",
+                            modifier = Modifier.size(16.dp)
+                          )
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = RoyalBlue,
+                          selectedLabelColor = Color.White
+                        )
+                      )
+                      IconButton(
+                        onClick = { onDeleteVrmaDance(dance) },
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                      ) {
+                        Icon(
+                          imageVector = Icons.Default.DeleteOutline,
+                          contentDescription = "Delete ${dance.displayName}",
+                          tint = TextMuted,
+                          modifier = Modifier.size(18.dp)
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+
+              ProportionSliderRow(
+                label = "Dance Speed (${String.format(java.util.Locale.US, "%.2fx", state.vrmaDanceSpeed)})",
+                value = state.vrmaDanceSpeed,
+                valueRange = 0.25f..2.0f,
+                onValueChange = onVrmaDanceSpeed
+              )
             }
           }
         }

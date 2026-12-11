@@ -63,6 +63,8 @@ namespace JoyfulPascal.Desktop
         public MemoryDistillationService MemoryDistillationService { get; private set; }
         public LocalMcpBridgeService McpBridgeService { get; private set; }
         public LanQrSyncService LanQrSyncService { get; private set; }
+        public TextToDanceService TextToDanceService { get; private set; }
+        public MixamoFbxImportService MixamoFbxImportService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -172,6 +174,8 @@ namespace JoyfulPascal.Desktop
             MemoryDistillationService = new MemoryDistillationService();
             McpBridgeService = new LocalMcpBridgeService();
             LanQrSyncService = new LanQrSyncService();
+            TextToDanceService = new TextToDanceService();
+            MixamoFbxImportService = new MixamoFbxImportService(bridge?.DanceController);
             CompanionUi = new DesktopCompanionUi();
 
             Context.RegisterService(WindowController);
@@ -186,6 +190,8 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(MemoryDistillationService);
             Context.RegisterService(McpBridgeService);
             Context.RegisterService(LanQrSyncService);
+            Context.RegisterService(TextToDanceService);
+            Context.RegisterService(MixamoFbxImportService);
             Context.RegisterService(CompanionUi);
 
             _modules.Clear();
@@ -208,6 +214,7 @@ namespace JoyfulPascal.Desktop
             _extensionModules.Add(MemoryDistillationService);
             _extensionModules.Add(McpBridgeService);
             _extensionModules.Add(LanQrSyncService);
+            _extensionModules.Add(TextToDanceService);
 
             for (int i = 0; i < _extensionModules.Count; i++)
             {

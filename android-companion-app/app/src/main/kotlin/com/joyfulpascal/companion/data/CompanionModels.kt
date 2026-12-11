@@ -228,3 +228,12 @@ object EmotionGestureParser {
     )
   }
 }
+
+@Serializable
+data class ImportedVrmaDance(
+  val id: String,
+  val displayName: String,
+  val fileName: String,
+  val fileBytes: Long,
+  val importedAtMs: Long
+)

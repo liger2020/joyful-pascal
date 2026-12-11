@@ -28,7 +28,8 @@ namespace JoyfulPascal.Miyuki.Core
     {
         BuiltIn = 0,
         ExternalVmd = 1,
-        ExternalVrma = 2
+        ExternalVrma = 2,
+        CustomChoreography = 3
     }
 
     public sealed class ExternalDanceEntry
@@ -92,6 +93,11 @@ namespace JoyfulPascal.Miyuki.Core
         private VmdMotionData _activeVmdData;
         private VmdMotionData _activeCameraVmdData;
         private VrmaMotionClip _activeVrmaClip;
+        private ChoreographySequenceDto _activeChoreography;
+        private int _activeChoreographyBeatIndex = -1;
+        private string _lastChoreographyMoveId;
+        private string _lastChoreographyClipName;
+        private string _activeChoreographyExpression;
 
         private VmdEvaluatedPose _vmdPoseScratch = new VmdEvaluatedPose(true);
         private readonly Dictionary<HumanBodyBones, Quaternion> _vrmaRotScratch = new Dictionary<HumanBodyBones, Quaternion>(64);
@@ -119,6 +125,7 @@ namespace JoyfulPascal.Miyuki.Core
         public event Action<bool> OnDanceModeChanged;
         public event Action<string> OnRoutineChanged;
         public event Action<IReadOnlyList<ExternalDanceEntry>> OnExternalDancesRefreshed;
+        public event Action<int> OnChoreographyBeatChanged;
 
         public bool IsDanceActive => isDanceActive;
         public bool IsDanceCrossFading => _isDanceCrossFading;
@@ -128,8 +135,12 @@ namespace JoyfulPascal.Miyuki.Core
         public string ActiveRoutineId => activeRoutineId;
         public string ActiveDisplayName => _activeKind == DanceRoutineKind.BuiltIn
             ? GetBuiltInDisplayName(activeRoutineId)
-            : (!string.IsNullOrEmpty(_activeExternalDisplayName) ? _activeExternalDisplayName : Path.GetFileNameWithoutExtension(activeRoutineId));
+            : (_activeKind == DanceRoutineKind.CustomChoreography && _activeChoreography != null && !string.IsNullOrWhiteSpace(_activeChoreography.title)
+                ? _activeChoreography.title
+                : (!string.IsNullOrEmpty(_activeExternalDisplayName) ? _activeExternalDisplayName : Path.GetFileNameWithoutExtension(activeRoutineId)));
         public DanceRoutineKind ActiveKind => _activeKind;
+        public ChoreographySequenceDto ActiveChoreography => _activeChoreography;
+        public int ActiveChoreographyBeatIndex => _activeChoreographyBeatIndex;
         public DanceStageMode ActiveStageMode => stageMode;
         public float DanceTimeSeconds => _danceTimeSec;
         public bool IsUsingPairedAudio => _usingPairedAudio;
@@ -253,12 +264,19 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     string f = files[i];
                     string ext = Path.GetExtension(f);
+                    string fileName = Path.GetFileName(f);
                     string stem = Path.GetFileNameWithoutExtension(f);
+                    bool isChoreo = fileName.EndsWith(".choreo.json", StringComparison.OrdinalIgnoreCase);
                     bool isVrma = string.Equals(ext, ".vrma", StringComparison.OrdinalIgnoreCase);
                     bool isVmd = string.Equals(ext, ".vmd", StringComparison.OrdinalIgnoreCase) &&
                                  !stem.EndsWith("_cam", StringComparison.OrdinalIgnoreCase) &&
                                  !stem.EndsWith("_camera", StringComparison.OrdinalIgnoreCase);
-                    if (!isVrma && !isVmd) continue;
+                    if (!isChoreo && !isVrma && !isVmd) continue;
+
+                    if (isChoreo)
+                    {
+                        stem = fileName.Substring(0, fileName.Length - ".choreo.json".Length);
+                    }
 
                     audioByStem.TryGetValue(stem, out string pairedAudio);
                     camByStem.TryGetValue(stem, out string pairedCam);
@@ -268,7 +286,9 @@ namespace JoyfulPascal.Miyuki.Core
                         Id = f,
                         DisplayName = BeautifyTitle(stem),
                         MotionPath = f,
-                        Kind = isVrma ? DanceRoutineKind.ExternalVrma : DanceRoutineKind.ExternalVmd,
+                        Kind = isChoreo
+                            ? DanceRoutineKind.CustomChoreography
+                            : (isVrma ? DanceRoutineKind.ExternalVrma : DanceRoutineKind.ExternalVmd),
                         PairedAudioPath = pairedAudio,
                         PairedCameraVmdPath = pairedCam
                     });
@@ -379,6 +399,10 @@ namespace JoyfulPascal.Miyuki.Core
             CancelPendingExternalLoad();
             isDanceActive = false;
             _usingPairedAudio = false;
+            _activeChoreographyBeatIndex = -1;
+            _lastChoreographyMoveId = null;
+            _lastChoreographyClipName = null;
+            _activeChoreographyExpression = null;
             CancelDanceCrossFade();
 
             var poseHost = PoseHost;
@@ -429,6 +453,105 @@ namespace JoyfulPascal.Miyuki.Core
                 : DanceStageMode.CozyRoomOpenFloor);
         }
 
+        public void PlayCustomChoreography(ChoreographySequenceDto sequence, bool autoPlayMusic = true)
+        {
+            ResolveReferences();
+            ChoreographySequenceDto sanitized = ChoreographySequenceSerializer.Sanitize(sequence);
+            bool wasActive = isDanceActive;
+            var poseHost = PoseHost;
+            if (poseHost != null && !poseHost.IsSeatedMode && !wasActive)
+            {
+                poseHost.EvaluateClipPoseImmediate("Idle", 0f);
+            }
+            poseHost?.ResetOverlayFootPlantState();
+            BeginLiveDanceCrossFade();
+
+            CancelPendingExternalLoad();
+            DisposeActiveVrma();
+            _activeVmdData = null;
+            _activeCameraVmdData = null;
+
+            _activeChoreography = sanitized;
+            _activeChoreographyBeatIndex = 0;
+            _lastChoreographyMoveId = null;
+            _lastChoreographyClipName = null;
+            _activeChoreographyExpression = sanitized.slots.Count > 0 ? sanitized.slots[0].expression : "happy";
+            _activeKind = DanceRoutineKind.CustomChoreography;
+            _activeExternalDisplayName = sanitized.title;
+            activeRoutineId = string.IsNullOrWhiteSpace(sanitized.id) ? sanitized.title : sanitized.id;
+            stageMode = string.Equals(sanitized.stageMode, "CrystalHoloStage", StringComparison.OrdinalIgnoreCase)
+                ? DanceStageMode.CrystalHoloStage
+                : DanceStageMode.CozyRoomOpenFloor;
+            _danceTimeSec = 0f;
+            _usingPairedAudio = false;
+
+            if (autoPlayMusic)
+            {
+                StartBuiltInDanceTrackIfNeeded();
+            }
+
+            ApplyDanceModeEntered(wasActive);
+            OnRoutineChanged?.Invoke(activeRoutineId);
+            OnChoreographyBeatChanged?.Invoke(0);
+        }
+
+        public bool LoadCustomChoreographyFile(string path, bool enterDanceIfInactive = true)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            string json;
+            try
+            {
+                json = File.ReadAllText(path, System.Text.Encoding.UTF8);
+            }
+            catch
+            {
+                return false;
+            }
+
+            if (!ChoreographySequenceSerializer.TryFromJson(json, out ChoreographySequenceDto dto, out _))
+            {
+                return false;
+            }
+
+            if (enterDanceIfInactive)
+            {
+                PlayCustomChoreography(dto, autoPlayMusic: true);
+                return true;
+            }
+
+            CancelPendingExternalLoad();
+            if (isDanceActive)
+            {
+                BeginLiveDanceCrossFade();
+            }
+            DisposeActiveVrma();
+            _activeVmdData = null;
+            _activeCameraVmdData = null;
+
+            _activeChoreography = dto;
+            _activeChoreographyBeatIndex = 0;
+            _lastChoreographyMoveId = null;
+            _lastChoreographyClipName = null;
+            _activeChoreographyExpression = dto.slots.Count > 0 ? dto.slots[0].expression : "happy";
+            _activeKind = DanceRoutineKind.CustomChoreography;
+            _activeExternalDisplayName = dto.title;
+            activeRoutineId = string.IsNullOrWhiteSpace(dto.id) ? dto.title : dto.id;
+            stageMode = string.Equals(dto.stageMode, "CrystalHoloStage", StringComparison.OrdinalIgnoreCase)
+                ? DanceStageMode.CrystalHoloStage
+                : DanceStageMode.CozyRoomOpenFloor;
+            _danceTimeSec = 0f;
+            _usingPairedAudio = false;
+
+            if (isDanceActive)
+            {
+                backdropController?.SetDanceStage(true, stageMode);
+                WardrobeHost?.NotifyDanceModeChanged(true, stageMode == DanceStageMode.CrystalHoloStage);
+            }
+            OnRoutineChanged?.Invoke(activeRoutineId);
+            OnChoreographyBeatChanged?.Invoke(0);
+            return true;
+        }
+
         public void SelectBuiltInRoutine(string routineId, bool autoPlayMusic = true)
         {
             CancelPendingExternalLoad();
@@ -440,6 +563,11 @@ namespace JoyfulPascal.Miyuki.Core
             DisposeActiveVrma();
             _activeVmdData = null;
             _activeCameraVmdData = null;
+            _activeChoreography = null;
+            _activeChoreographyBeatIndex = -1;
+            _lastChoreographyMoveId = null;
+            _lastChoreographyClipName = null;
+            _activeChoreographyExpression = null;
             _activeKind = DanceRoutineKind.BuiltIn;
             _activeExternalDisplayName = string.Empty;
             activeRoutineId = normalized;
@@ -478,6 +606,11 @@ namespace JoyfulPascal.Miyuki.Core
             }
             DisposeActiveVrma();
             _activeVmdData = data;
+            _activeChoreography = null;
+            _activeChoreographyBeatIndex = -1;
+            _lastChoreographyMoveId = null;
+            _lastChoreographyClipName = null;
+            _activeChoreographyExpression = null;
             if (cameraBytes != null && cameraBytes.Length > 0)
             {
                 try
@@ -577,6 +710,11 @@ namespace JoyfulPascal.Miyuki.Core
                     _activeCameraVmdData = camData;
                     _activeVrmaClip = clip;
                     clip = null;
+                    _activeChoreography = null;
+                    _activeChoreographyBeatIndex = -1;
+                    _lastChoreographyMoveId = null;
+                    _lastChoreographyClipName = null;
+                    _activeChoreographyExpression = null;
                     _activeKind = DanceRoutineKind.ExternalVrma;
                     _activeExternalDisplayName = BeautifyTitle(Path.GetFileNameWithoutExtension(filePath));
                     activeRoutineId = filePath;
@@ -850,6 +988,70 @@ namespace JoyfulPascal.Miyuki.Core
                 return;
             }
 
+            if (_activeKind == DanceRoutineKind.CustomChoreography &&
+                _activeChoreography != null &&
+                _activeChoreography.slots != null &&
+                _activeChoreography.slots.Count > 0)
+            {
+                float bpm = Mathf.Clamp(_activeChoreography.bpm, ChoreographySequenceSerializer.MinBpm, ChoreographySequenceSerializer.MaxBpm);
+                float beatSec = 60f / bpm;
+                float beatFloat = Mathf.Max(0f, _danceTimeSec * (bpm / 60f) * ActiveTempoScale);
+                int totalBeats = Math.Max(1, _activeChoreography.slots.Count);
+                int beatIdx = Mathf.FloorToInt(beatFloat) % totalBeats;
+                float beatFrac = beatFloat - Mathf.Floor(beatFloat);
+
+                ChoreographyBeatSlot slot = _activeChoreography.slots[beatIdx] ?? new ChoreographyBeatSlot();
+                ChoreographyMoveDefinition moveDef = ChoreographyMoveCatalog.GetByIdOrDefault(slot.moveId);
+
+                if (stepDt > 0f &&
+                    !string.IsNullOrEmpty(_lastChoreographyMoveId) &&
+                    (!string.Equals(_lastChoreographyMoveId, moveDef.Id, StringComparison.OrdinalIgnoreCase) ||
+                     !string.Equals(_lastChoreographyClipName, moveDef.ClipName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    BeginLiveDanceCrossFade();
+                }
+
+                int runStartBeat = beatIdx;
+                while (runStartBeat > 0)
+                {
+                    ChoreographyBeatSlot prevSlot = _activeChoreography.slots[runStartBeat - 1];
+                    if (prevSlot == null || !string.Equals(prevSlot.moveId, moveDef.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+                    runStartBeat--;
+                }
+                int runBeatOffset = beatIdx - runStartBeat;
+                float energy = Mathf.Clamp(slot.energyScale > 0f ? slot.energyScale : moveDef.DefaultEnergyScale, 0.4f, 1.8f);
+                float clipTime = moveDef.ClipStartOffsetSec + (runBeatOffset + beatFrac) * beatSec * energy;
+
+                poseHost.EvaluateBuiltInDanceClipAtTime(
+                    moveDef.ClipName,
+                    clipTime,
+                    clampOverlay,
+                    OverlayMaxRootDisplacementMeters);
+
+                _lastChoreographyMoveId = moveDef.Id;
+                _lastChoreographyClipName = moveDef.ClipName;
+                _activeChoreographyExpression = ChoreographySequenceSerializer.NormalizeExpression(slot.expression, moveDef.DefaultExpression);
+
+                if (beatIdx != _activeChoreographyBeatIndex)
+                {
+                    _activeChoreographyBeatIndex = beatIdx;
+                    OnChoreographyBeatChanged?.Invoke(beatIdx);
+                }
+
+                if (applyPostAdjustments)
+                {
+                    if (clampOverlay && stepDt > 0f)
+                    {
+                        poseHost.ApplyOverlayFootPlanting(stepDt);
+                    }
+                    poseHost.EnsureDanceFeetAboveFloor(0.002f);
+                }
+                return;
+            }
+
             poseHost.EvaluateBuiltInDanceClipAtTime(
                 activeRoutineId,
                 _danceTimeSec,
@@ -892,6 +1094,20 @@ namespace JoyfulPascal.Miyuki.Core
                 clipHasBlink = _activeVrmaClip.HasBlinkExpressions;
                 clipHasViseme = _activeVrmaClip.HasVisemeExpressions;
                 clipLookAt = _vrmaLookAt;
+            }
+            else if (_activeKind == DanceRoutineKind.CustomChoreography && _activeChoreography != null)
+            {
+                _vrmaExprScratch.Clear();
+                string slotExpr = ChoreographySequenceSerializer.NormalizeExpression(_activeChoreographyExpression, "happy");
+                float exprWeight = Mathf.Clamp(0.45f + beatPulse * 0.25f, 0.35f, 0.78f);
+                _vrmaExprScratch[slotExpr] = exprWeight;
+                if (string.Equals(slotExpr, "happy", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(slotExpr, "neutral", StringComparison.OrdinalIgnoreCase))
+                {
+                    _vrmaExprScratch["softCatSmile"] = 0.38f;
+                    _vrmaExprScratch["cheekBlush"] = 0.32f;
+                }
+                clipHasEmotion = true;
             }
             else
             {
@@ -997,6 +1213,11 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (File.Exists(routineIdOrPath))
             {
+                if (routineIdOrPath.EndsWith(".choreo.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    LoadCustomChoreographyFile(routineIdOrPath, enterDanceIfInactive: false);
+                    return;
+                }
                 string ext = Path.GetExtension(routineIdOrPath);
                 if (string.Equals(ext, ".vmd", StringComparison.OrdinalIgnoreCase))
                 {

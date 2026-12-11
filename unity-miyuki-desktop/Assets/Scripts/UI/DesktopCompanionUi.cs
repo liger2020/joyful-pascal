@@ -56,7 +56,8 @@ namespace JoyfulPascal.Desktop.UI
             SetupWizard = 9,
             MemoryMindMap = 10,
             McpBridge = 11,
-            LanSync = 12
+            LanSync = 12,
+            DanceStudio = 13
         }
 
         private CompanionContext _context;
@@ -79,6 +80,8 @@ namespace JoyfulPascal.Desktop.UI
         private MemoryDistillationService _memoryDistillationService;
         private LocalMcpBridgeService _mcpBridgeService;
         private LanQrSyncService _lanQrSyncService;
+        private TextToDanceService _textToDanceService;
+        private MixamoFbxImportService _mixamoFbxImportService;
 
         private DesktopUiThemeResources _theme;
         private DesktopUiView _view;
@@ -146,6 +149,8 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out _memoryDistillationService);
             context.TryGetService(out _mcpBridgeService);
             context.TryGetService(out _lanQrSyncService);
+            context.TryGetService(out _textToDanceService);
+            context.TryGetService(out _mixamoFbxImportService);
 
             if (_voiceSidecarManager != null)
             {
@@ -262,6 +267,7 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenMemoryMindMapModal() => SetActiveDrawer(ActiveDrawer.MemoryMindMap);
         public void OpenMcpBridgeModal() => SetActiveDrawer(ActiveDrawer.McpBridge);
         public void OpenLanSyncModal() => SetActiveDrawer(ActiveDrawer.LanSync);
+        public void OpenDanceStudioModal() => SetActiveDrawer(ActiveDrawer.DanceStudio);
 
         public void InterruptActiveSpeechAndChat()
         {
@@ -1416,6 +1422,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.MemoryMindMapModalRoot != null) _view.MemoryMindMapModalRoot.SetActive(drawer == ActiveDrawer.MemoryMindMap);
             if (_view.McpBridgeModalRoot != null) _view.McpBridgeModalRoot.SetActive(drawer == ActiveDrawer.McpBridge);
             if (_view.LanSyncModalRoot != null) _view.LanSyncModalRoot.SetActive(drawer == ActiveDrawer.LanSync);
+            if (_view.DanceStudioModalRoot != null) _view.DanceStudioModalRoot.SetActive(drawer == ActiveDrawer.DanceStudio);
 
             bool isStudioMode = _windowController == null || _windowController.CurrentMode == DesktopWindowMode.Studio;
             UpdateCameraModalFraming(drawer, isStudioMode);

@@ -15,6 +15,7 @@ import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.EmotionGestureParser
+import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.ModelStats
@@ -68,7 +69,12 @@ data class CompanionUiState(
   val lanSyncUriDraft: String = "",
   val isLanSyncing: Boolean = false,
   val lanSyncStatusText: String = "Paste a miyuki-sync://v2 URI from Desktop",
-  val lanSyncLastSummary: String? = null
+  val lanSyncLastSummary: String? = null,
+  val importedVrmaDances: List<ImportedVrmaDance> = emptyList(),
+  val activeVrmaDanceId: String? = null,
+  val activeVrmaDanceName: String? = null,
+  val isVrmaDancePlaying: Boolean = false,
+  val vrmaDanceSpeed: Float = 1.0f
 )
 
 class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
@@ -167,6 +173,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
       val focusHistory = repository.loadDailyFocusHistory()
       val savedSoundscape = repository.loadSoundscapeSettings()
       val savedArcs = repository.loadStoryArcProgress()
+      val savedDances = repository.loadImportedVrmaDances()
 
       soundscapeEngine.updateSettings(savedSoundscape, persist = false)
       storyEngine.replaceStoredArcs(savedArcs)
@@ -178,7 +185,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
           memoryBlocks = blocks,
           dailyFocusHistory = focusHistory,
           soundscapeState = soundscapeEngine.uiState.value,
-          storyState = storyEngine.uiState.value
+          storyState = storyEngine.uiState.value,
+          importedVrmaDances = savedDances
         )
       }
     }
@@ -618,6 +626,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
     val url = "https://appassets.androidplatform.net/assets/models/$safeName"
     viewportController.loadModelUrl(url, safeName)
+    _uiState.update { it.copy(isVrmaDancePlaying = false) }
     updateSettings(_uiState.value.settings.copy(activeModelSource = safeName))
   }
 
@@ -658,6 +667,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
       if (imported != null) {
         val (webUrl, displayName) = imported
         viewportController.loadModelUrl(webUrl, displayName)
+        _uiState.update { it.copy(isVrmaDancePlaying = false) }
         updateSettings(_uiState.value.settings.copy(activeModelSource = displayName))
       } else {
         _uiState.update { it.copy(statusBannerMessage = "Could not read selected .vrm / .glb file.") }
@@ -938,6 +948,71 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
           )
         }
       }
+    }
+  }
+
+  fun importVrmaDanceFromUri(uri: Uri) {
+    viewModelScope.launch {
+      val imported = repository.importVrmaDance(uri)
+      if (imported == null) {
+        _uiState.update {
+          it.copy(statusBannerMessage = "Invalid .vrma file (missing VRMC_vrm_animation or >32MB).")
+        }
+        return@launch
+      }
+      val (dance, _) = imported
+      val list = repository.loadImportedVrmaDances()
+      _uiState.update {
+        it.copy(
+          importedVrmaDances = list,
+          statusBannerMessage = "Imported dance '${dance.displayName}'"
+        )
+      }
+      playVrmaDance(dance)
+    }
+  }
+
+  fun playVrmaDance(dance: ImportedVrmaDance) {
+    val url = repository.buildCustomDanceUrl(dance.fileName)
+    val speed = _uiState.value.vrmaDanceSpeed.coerceIn(0.25f, 2.0f)
+    viewportController.setVrmaDanceSpeed(speed)
+    viewportController.loadVrmaDance(url, dance.displayName, loop = true)
+    _uiState.update {
+      it.copy(
+        activeVrmaDanceId = dance.id,
+        activeVrmaDanceName = dance.displayName,
+        isVrmaDancePlaying = true
+      )
+    }
+  }
+
+  fun stopVrmaDance() {
+    viewportController.stopVrmaDance()
+    _uiState.update {
+      it.copy(isVrmaDancePlaying = false)
+    }
+  }
+
+  fun setVrmaDanceSpeed(speed: Float) {
+    val clamped = if (speed.isFinite()) speed.coerceIn(0.25f, 2.0f) else 1.0f
+    viewportController.setVrmaDanceSpeed(clamped)
+    _uiState.update {
+      it.copy(vrmaDanceSpeed = clamped)
+    }
+  }
+
+  fun deleteVrmaDance(dance: ImportedVrmaDance) {
+    if (_uiState.value.activeVrmaDanceId == dance.id && _uiState.value.isVrmaDancePlaying) {
+      stopVrmaDance()
+    }
+    repository.deleteImportedVrmaDance(dance.id)
+    val updated = repository.loadImportedVrmaDances()
+    _uiState.update {
+      it.copy(
+        importedVrmaDances = updated,
+        activeVrmaDanceId = if (it.activeVrmaDanceId == dance.id) null else it.activeVrmaDanceId,
+        activeVrmaDanceName = if (it.activeVrmaDanceId == dance.id) null else it.activeVrmaDanceName
+      )
     }
   }
 

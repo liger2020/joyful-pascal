@@ -289,6 +289,7 @@ namespace JoyfulPascal.Desktop.UI
             BindMemoryMindMapCallbacks();
             BindMcpBridgeCallbacks();
             BindLanSyncCallbacks();
+            BindDanceStudioCallbacks();
 
             // Playlist Modal
             _view.PlaylistCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
@@ -336,6 +337,11 @@ namespace JoyfulPascal.Desktop.UI
                 });
             }
             _view.DanceImportButton?.onClick.AddListener(OnImportExternalDanceClicked);
+            _view.DanceStudioOpenButton?.onClick.AddListener(() =>
+            {
+                ResetPointerIdle();
+                SetActiveDrawer(_activeDrawer == ActiveDrawer.DanceStudio ? ActiveDrawer.None : ActiveDrawer.DanceStudio);
+            });
             _view.DanceStageButton?.onClick.AddListener(() => { ResetPointerIdle(); OnToggleDanceStageClicked(); });
             _view.DanceMvCamButton?.onClick.AddListener(() =>
             {
@@ -380,6 +386,11 @@ namespace JoyfulPascal.Desktop.UI
                 _bridge.EnvironmentDirector.OnWorkPeriodChanged += HandleEnvironmentDirectorChanged;
                 _bridge.EnvironmentDirector.OnWeatherPresetChanged += HandleEnvironmentWeatherChanged;
             }
+            if (_bridge?.DanceController != null)
+            {
+                _bridge.DanceController.OnChoreographyBeatChanged += HandleChoreographyBeatChanged;
+                _bridge.DanceController.OnRoutineChanged += HandleDanceRoutineChanged;
+            }
             UiTooltipTrigger.OnAnyUiHover -= HandleUiHoverTickFoley;
             UiTooltipTrigger.OnAnyUiHover += HandleUiHoverTickFoley;
             if (_eventBus == null) return;
@@ -403,6 +414,11 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _bridge.EnvironmentDirector.OnWorkPeriodChanged -= HandleEnvironmentDirectorChanged;
                 _bridge.EnvironmentDirector.OnWeatherPresetChanged -= HandleEnvironmentWeatherChanged;
+            }
+            if (_bridge?.DanceController != null)
+            {
+                _bridge.DanceController.OnChoreographyBeatChanged -= HandleChoreographyBeatChanged;
+                _bridge.DanceController.OnRoutineChanged -= HandleDanceRoutineChanged;
             }
             if (_eventBus == null) return;
             _eventBus.Unsubscribe<SoundscapeStateChangedEvent>(HandleSoundscapeStateChanged);
@@ -456,7 +472,8 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.SetupWizard ||
                 drawer == ActiveDrawer.MemoryMindMap ||
                 drawer == ActiveDrawer.McpBridge ||
-                drawer == ActiveDrawer.LanSync);
+                drawer == ActiveDrawer.LanSync ||
+                drawer == ActiveDrawer.DanceStudio);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _bridge.CameraDirector.SetScreenHorizontalOffset(offset);
@@ -744,6 +761,17 @@ namespace JoyfulPascal.Desktop.UI
             {
                 SyncLanSyncModalControls();
                 _view.LanSyncModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+            }
+            else if (drawer == ActiveDrawer.DanceStudio)
+            {
+                if (_bridge?.DanceController != null &&
+                    _bridge.DanceController.ActiveKind == DanceRoutineKind.CustomChoreography &&
+                    _bridge.DanceController.ActiveChoreography != null)
+                {
+                    _danceStudioSequence = _bridge.DanceController.ActiveChoreography.Clone();
+                }
+                SyncDanceStudioControls();
+                _view.DanceStudioModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
             }
         }
 
@@ -2393,6 +2421,12 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (_bridge?.DanceController == null) return;
             _bridge.DanceController.ToggleStageMode();
+            if (_danceStudioSequence != null)
+            {
+                _danceStudioSequence.stageMode = _bridge.DanceController.ActiveStageMode == DanceStageMode.CrystalHoloStage
+                    ? "CrystalHoloStage"
+                    : "CozyRoomOpenFloor";
+            }
             UpdateDanceUiControls();
             UpdateWardrobeControls();
         }
@@ -2475,6 +2509,369 @@ namespace JoyfulPascal.Desktop.UI
             }
 
             UpdateStudioPillDockHighlights();
+        }
+
+        private ChoreographySequenceDto _danceStudioSequence;
+        private string _selectedBrushMoveId = "IdolWave";
+        private bool _isGeneratingDance;
+        private bool _isImportingMixamoFbx;
+
+        private ChoreographySequenceDto EnsureDanceStudioSequence()
+        {
+            if (_danceStudioSequence == null)
+            {
+                if (_bridge?.DanceController?.ActiveChoreography != null)
+                {
+                    _danceStudioSequence = ChoreographySequenceSerializer.Sanitize(_bridge.DanceController.ActiveChoreography);
+                }
+                else
+                {
+                    _danceStudioSequence = BuildDefaultDanceStudioSequence();
+                }
+            }
+
+            _danceStudioSequence = ChoreographySequenceSerializer.Sanitize(_danceStudioSequence);
+            return _danceStudioSequence;
+        }
+
+        private static ChoreographySequenceDto BuildDefaultDanceStudioSequence()
+        {
+            string[] pattern =
+            {
+                "IdolWave", "PopBounce", "StarSpin", "CrystalPose",
+                "IdolWave", "StepTouch", "ArmGroove", "CrystalPose",
+                "MellowSway", "GentleTurn", "PopBounce", "StarSpin",
+                "IdolWave", "ArmGroove", "CrystalPose", "HeartFinale"
+            };
+            var slots = new List<ChoreographyBeatSlot>(16);
+            for (int i = 0; i < 16; i++)
+            {
+                ChoreographyMoveDefinition def = ChoreographyMoveCatalog.GetByIdOrDefault(pattern[i]);
+                slots.Add(new ChoreographyBeatSlot
+                {
+                    beatIndex = i,
+                    moveId = def.Id,
+                    expression = def.DefaultExpression,
+                    cameraCue = (i == 15) ? "Close" : "Auto",
+                    energyScale = def.DefaultEnergyScale
+                });
+            }
+
+            return new ChoreographySequenceDto
+            {
+                schemaVersion = 1,
+                id = "studio_default_16",
+                title = "Studio 16-Beat Groove",
+                bpm = 120f,
+                totalBeats = 16,
+                stageMode = "CozyRoomOpenFloor",
+                promptSummary = "Studio beat-grid choreography",
+                slots = slots
+            };
+        }
+
+        private void BindDanceStudioCallbacks()
+        {
+            if (_view == null) return;
+            EnsureDanceStudioSequence();
+
+            _view.DanceStudioCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            _view.DanceStudioBpmDownButton?.onClick.AddListener(() => AdjustDanceStudioBpm(-5f));
+            _view.DanceStudioBpmUpButton?.onClick.AddListener(() => AdjustDanceStudioBpm(5f));
+            _view.DanceStudioGenerateButton?.onClick.AddListener(OnGenerateDanceFromPromptClicked);
+            _view.DanceStudioPromptInput?.onSubmit.AddListener(_ => OnGenerateDanceFromPromptClicked());
+            _view.DanceStudioPlayButton?.onClick.AddListener(OnPlayDanceStudioGridClicked);
+            _view.DanceStudioSaveButton?.onClick.AddListener(OnSaveDanceStudioChoreoClicked);
+            _view.DanceStudioMixamoImportButton?.onClick.AddListener(OnImportMixamoFbxClicked);
+            _view.DanceStudioExitDanceButton?.onClick.AddListener(() =>
+            {
+                ResetPointerIdle();
+                _bridge?.DanceController?.ExitDanceMode();
+                SetActiveDrawer(ActiveDrawer.None);
+                UpdateDanceUiControls();
+                UpdateWardrobeControls();
+            });
+
+            foreach (var kvp in _view.DanceStudioBrushButtons)
+            {
+                string moveId = kvp.Key;
+                kvp.Value.onClick.AddListener(() =>
+                {
+                    ResetPointerIdle();
+                    _selectedBrushMoveId = ChoreographyMoveCatalog.GetByIdOrDefault(moveId).Id;
+                    ChoreographyMoveDefinition def = ChoreographyMoveCatalog.GetByIdOrDefault(_selectedBrushMoveId);
+                    if (_view.DanceStudioStatusText != null)
+                    {
+                        _view.DanceStudioStatusText.text = $"Brush: {def.DisplayName} — tap any beat cell to paint.";
+                    }
+                    SyncDanceStudioControls();
+                });
+            }
+
+            for (int i = 0; i < _view.DanceStudioBeatButtons.Count; i++)
+            {
+                int beatIdx = i;
+                _view.DanceStudioBeatButtons[i].onClick.AddListener(() => OnDanceStudioBeatCellClicked(beatIdx));
+            }
+        }
+
+        private void AdjustDanceStudioBpm(float delta)
+        {
+            ResetPointerIdle();
+            ChoreographySequenceDto seq = EnsureDanceStudioSequence();
+            seq.bpm = TextToDanceService.ClampBpm(seq.bpm + delta);
+            if (_bridge?.DanceController != null &&
+                _bridge.DanceController.IsDanceActive &&
+                _bridge.DanceController.ActiveKind == DanceRoutineKind.CustomChoreography)
+            {
+                _bridge.DanceController.PlayCustomChoreography(seq, autoPlayMusic: true);
+            }
+            SyncDanceStudioControls();
+        }
+
+        private void OnDanceStudioBeatCellClicked(int beatIdx)
+        {
+            ResetPointerIdle();
+            ChoreographySequenceDto seq = EnsureDanceStudioSequence();
+            if (beatIdx < 0 || beatIdx >= seq.slots.Count) return;
+
+            ChoreographyMoveDefinition brush = ChoreographyMoveCatalog.GetByIdOrDefault(_selectedBrushMoveId);
+            seq.slots[beatIdx].moveId = brush.Id;
+            seq.slots[beatIdx].expression = brush.DefaultExpression;
+            seq.slots[beatIdx].energyScale = brush.DefaultEnergyScale;
+
+            if (_view.DanceStudioStatusText != null)
+            {
+                _view.DanceStudioStatusText.text = $"Beat {beatIdx + 1} -> {brush.DisplayName}";
+            }
+
+            if (_bridge?.DanceController != null &&
+                _bridge.DanceController.IsDanceActive &&
+                _bridge.DanceController.ActiveKind == DanceRoutineKind.CustomChoreography)
+            {
+                _bridge.DanceController.PlayCustomChoreography(seq, autoPlayMusic: false);
+            }
+            SyncDanceStudioControls();
+        }
+
+        private async void OnGenerateDanceFromPromptClicked()
+        {
+            ResetPointerIdle();
+            if (_isGeneratingDance || _view == null) return;
+            _isGeneratingDance = true;
+
+            ChoreographySequenceDto current = EnsureDanceStudioSequence();
+            string prompt = _view.DanceStudioPromptInput != null ? _view.DanceStudioPromptInput.text : string.Empty;
+            if (_view.DanceStudioStatusText != null)
+            {
+                _view.DanceStudioStatusText.text = "Generating 16-beat choreography...";
+            }
+
+            try
+            {
+                ChoreographySequenceDto generated;
+                string sourceNote;
+                System.Threading.CancellationToken ct = _shutdownCts != null ? _shutdownCts.Token : System.Threading.CancellationToken.None;
+                if (_textToDanceService != null)
+                {
+                    generated = await _textToDanceService.GenerateFromPromptAsync(prompt, current.bpm, 16, ct);
+                    sourceNote = _textToDanceService.LastGenerationUsedLlm ? "LLM" : "Preset AI";
+                }
+                else
+                {
+                    var fallbackSvc = new TextToDanceService();
+                    generated = fallbackSvc.BuildDeterministicChoreographyFromPrompt(prompt, current.bpm, 16);
+                    sourceNote = "Preset AI";
+                }
+
+                if (_isShutdown || _view == null) return;
+                _danceStudioSequence = generated;
+                _bridge?.DanceController?.PlayCustomChoreography(_danceStudioSequence, autoPlayMusic: true);
+                if (_view.DanceStudioStatusText != null)
+                {
+                    _view.DanceStudioStatusText.text = $"Playing ({sourceNote}): {_danceStudioSequence.title} @ {Mathf.RoundToInt(_danceStudioSequence.bpm)} BPM";
+                }
+                UpdateDanceUiControls();
+                SyncDanceStudioControls();
+            }
+            catch (Exception ex)
+            {
+                if (_isShutdown || _view == null) return;
+                if (_view.DanceStudioStatusText != null)
+                {
+                    _view.DanceStudioStatusText.text = $"Generate failed: {ex.Message}";
+                }
+            }
+            finally
+            {
+                _isGeneratingDance = false;
+            }
+        }
+
+        private void OnPlayDanceStudioGridClicked()
+        {
+            ResetPointerIdle();
+            ChoreographySequenceDto seq = EnsureDanceStudioSequence();
+            _bridge?.DanceController?.PlayCustomChoreography(seq, autoPlayMusic: true);
+            if (_view?.DanceStudioStatusText != null)
+            {
+                _view.DanceStudioStatusText.text = $"Playing: {seq.title} ({Mathf.RoundToInt(seq.bpm)} BPM)";
+            }
+            UpdateDanceUiControls();
+            SyncDanceStudioControls();
+        }
+
+        private void OnSaveDanceStudioChoreoClicked()
+        {
+            ResetPointerIdle();
+            ChoreographySequenceDto seq = EnsureDanceStudioSequence();
+            string path = _textToDanceService != null
+                ? _textToDanceService.SaveChoreography(seq)
+                : new TextToDanceService().SaveChoreography(seq);
+            _bridge?.DanceController?.RefreshExternalDances();
+            if (_view?.DanceStudioStatusText != null)
+            {
+                _view.DanceStudioStatusText.text = $"Saved {System.IO.Path.GetFileName(path)}";
+            }
+        }
+
+        private async void OnImportMixamoFbxClicked()
+        {
+            ResetPointerIdle();
+            if (_isImportingMixamoFbx || _windowAdapter == null) return;
+
+            string fbxPath = _windowAdapter.OpenFileDialog(
+                "Import Mixamo Motion (.fbx)",
+                "Mixamo FBX (*.fbx)|*.fbx|All Files (*.*)|*.*",
+                "fbx");
+            if (string.IsNullOrWhiteSpace(fbxPath)) return;
+
+            _isImportingMixamoFbx = true;
+            if (_view?.DanceStudioStatusText != null)
+            {
+                _view.DanceStudioStatusText.text = $"Converting {System.IO.Path.GetFileName(fbxPath)} via Blender 5.3...";
+            }
+
+            try
+            {
+                MixamoFbxImportService svc = _mixamoFbxImportService ?? new MixamoFbxImportService(_bridge?.DanceController);
+                System.Threading.CancellationToken ct = _shutdownCts != null ? _shutdownCts.Token : System.Threading.CancellationToken.None;
+                MixamoFbxImportResult result = await svc.ImportMixamoFbxAsync(fbxPath, ct);
+                if (_isShutdown || _view == null) return;
+
+                if (result.Success)
+                {
+                    if (_view.DanceStudioStatusText != null)
+                    {
+                        _view.DanceStudioStatusText.text = $"Loaded Mixamo: {System.IO.Path.GetFileName(result.OutputVrmaPath)}";
+                    }
+                    UpdateDanceUiControls();
+                    UpdateWardrobeControls();
+                }
+                else if (_view.DanceStudioStatusText != null)
+                {
+                    _view.DanceStudioStatusText.text = result.ErrorMessage;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_isShutdown || _view == null) return;
+                if (_view.DanceStudioStatusText != null)
+                {
+                    _view.DanceStudioStatusText.text = $"Mixamo import error: {ex.Message}";
+                }
+            }
+            finally
+            {
+                _isImportingMixamoFbx = false;
+            }
+        }
+
+        private void HandleDanceRoutineChanged(string _)
+        {
+            if (_isShutdown || _view == null) return;
+            var dc = _bridge?.DanceController;
+            if (dc != null &&
+                dc.ActiveKind == DanceRoutineKind.CustomChoreography &&
+                dc.ActiveChoreography != null)
+            {
+                _danceStudioSequence = dc.ActiveChoreography.Clone();
+            }
+            UpdateDanceUiControls();
+            if (_view.DanceStudioModalRoot != null && _view.DanceStudioModalRoot.activeSelf)
+            {
+                SyncDanceStudioControls();
+            }
+        }
+
+        private void HandleChoreographyBeatChanged(int beatIndex)
+        {
+            if (_isShutdown || _view == null) return;
+            if (_view.DanceStudioModalRoot != null && _view.DanceStudioModalRoot.activeSelf)
+            {
+                SyncDanceStudioControls();
+            }
+        }
+
+        private void SyncDanceStudioControls()
+        {
+            if (_view == null) return;
+            ChoreographySequenceDto seq = EnsureDanceStudioSequence();
+
+            if (_view.DanceStudioBpmLabel != null)
+            {
+                _view.DanceStudioBpmLabel.text = $"{Mathf.RoundToInt(seq.bpm)} BPM";
+            }
+
+            foreach (var kvp in _view.DanceStudioBrushButtons)
+            {
+                Image img = kvp.Value != null ? kvp.Value.GetComponent<Image>() : null;
+                if (img != null)
+                {
+                    bool selected = string.Equals(kvp.Key, _selectedBrushMoveId, StringComparison.OrdinalIgnoreCase);
+                    img.color = selected ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+                }
+            }
+
+            var dc = _bridge?.DanceController;
+            bool playingCustom = dc != null && dc.IsDanceActive && dc.ActiveKind == DanceRoutineKind.CustomChoreography;
+            int activeBeat = playingCustom ? dc.ActiveChoreographyBeatIndex : -1;
+
+            int cellCount = Math.Min(_view.DanceStudioBeatButtons.Count, _view.DanceStudioBeatLabels.Count);
+            for (int i = 0; i < cellCount; i++)
+            {
+                ChoreographyBeatSlot slot = i < seq.slots.Count ? seq.slots[i] : null;
+                ChoreographyMoveDefinition def = ChoreographyMoveCatalog.GetByIdOrDefault(slot != null ? slot.moveId : "IdolWave");
+                bool isPlayhead = playingCustom && i == activeBeat;
+
+                TextMeshProUGUI label = _view.DanceStudioBeatLabels[i];
+                if (label != null)
+                {
+                    label.text = isPlayhead
+                        ? $"> {i + 1} <\n{def.ShortLabel}"
+                        : $"{i + 1}\n{def.ShortLabel}";
+                    label.color = isPlayhead
+                        ? DesktopUiTheme.AccentCyan
+                        : (ColorUtility.TryParseHtmlString(def.ColorHex, out Color tint) ? tint : DesktopUiTheme.TextPrimary);
+                }
+
+                Image cellBg = _view.DanceStudioBeatButtons[i] != null ? _view.DanceStudioBeatButtons[i].GetComponent<Image>() : null;
+                if (cellBg != null)
+                {
+                    if (isPlayhead)
+                    {
+                        cellBg.color = DesktopUiTheme.ButtonActiveBg;
+                    }
+                    else if (ColorUtility.TryParseHtmlString(def.ColorHex, out Color catTint))
+                    {
+                        cellBg.color = Color.Lerp(DesktopUiTheme.ButtonBg, catTint, 0.14f);
+                    }
+                    else
+                    {
+                        cellBg.color = DesktopUiTheme.ButtonBg;
+                    }
+                }
+            }
         }
     }
 }

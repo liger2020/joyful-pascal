@@ -352,6 +352,7 @@
     }
 
     function clearCurrentModel() {
+      stopVrmaDance(true);
       if (animationMixer) {
         animationMixer.stopAllAction();
         if (currentModelRoot) {
@@ -696,6 +697,186 @@
     const clipHasHipsPosition = {};
     let currentAction = null;
     let currentActionName = 'Idle';
+
+    // Round 2.4-C Self-Contained VRMC_vrm_animation 1.0 Dance Player
+    let isVrmaDanceActive = false;
+    let vrmaDanceSpeed = 1.0;
+    let vrmaMixer = null;
+    let vrmaAction = null;
+    let vrmaSceneRoot = null;
+    let vrmaBoneEntries = [];
+    let vrmaExprEntries = [];
+    let vrmaHipsRestNormPos = null;
+    let vrmaHipsNormHeight = 0.85;
+    let vrmaLoadToken = 0;
+    const _vrmaScratchQuat = new THREE.Quaternion();
+    const _vrmaScratchVec = new THREE.Vector3();
+
+    function stopVrmaDance(silent) {
+      vrmaLoadToken++;
+      const wasActive = isVrmaDanceActive;
+      isVrmaDanceActive = false;
+      if (vrmaMixer) {
+        vrmaMixer.stopAllAction();
+        if (vrmaSceneRoot) {
+          vrmaMixer.uncacheRoot(vrmaSceneRoot);
+        }
+      }
+      vrmaMixer = null;
+      vrmaAction = null;
+      vrmaSceneRoot = null;
+      vrmaBoneEntries = [];
+      vrmaExprEntries = [];
+      vrmaHipsRestNormPos = null;
+
+      if (currentVRM && currentVRM.humanoid) {
+        currentVRM.humanoid.resetNormalizedPose();
+        currentVRM.humanoid.update();
+        currentVRM.humanoid.autoUpdateHumanBones = false;
+      }
+
+      if (boneMap['hips'] && boneInitPositions['hips']) {
+        boneMap['hips'].position.copy(boneInitPositions['hips']);
+      }
+      for (const [bName, initQ] of Object.entries(boneInitQuats)) {
+        if (boneMap[bName] && initQ) {
+          boneMap[bName].quaternion.copy(initQ);
+        }
+      }
+
+      EMOTIONS.forEach((em) => {
+        morphTargetsGoal[em] = em === activeEmotion ? 1.0 : 0.0;
+      });
+
+      if (!silent) {
+        if (hasExplicitActivity) {
+          applyActivityState(currentActivity);
+        } else {
+          morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
+          morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
+          if (animationActions['Idle']) {
+            fadeToAction('Idle', 0.25);
+          }
+        }
+      }
+
+      if (!silent && wasActive) {
+        notifyAndroid('onVrmaDanceStateChanged', JSON.stringify({ playing: false, name: '' }));
+      }
+    }
+
+    function setVrmaDanceSpeed(speedScale) {
+      const n = Number(speedScale);
+      vrmaDanceSpeed = Number.isFinite(n) ? THREE.MathUtils.clamp(n, 0.25, 2.0) : 1.0;
+    }
+
+    async function loadVrmaDance(url, displayName, loop = true) {
+      if (!url || !currentVRM || !currentVRM.humanoid) {
+        notifyAndroid('onVrmaDanceError', 'No VRM avatar loaded for .vrma playback.');
+        return;
+      }
+
+      const token = ++vrmaLoadToken;
+      stopVrmaDance(true);
+      vrmaLoadToken = token;
+
+      try {
+        const loader = createGLTFLoader();
+        const gltf = await loader.loadAsync(url);
+        if (token !== vrmaLoadToken || !currentVRM || !currentVRM.humanoid) return;
+
+        const vrmaExt = gltf.parser?.json?.extensions?.VRMC_vrm_animation;
+        const clips = gltf.animations || [];
+        if (!vrmaExt || !vrmaExt.humanoid || !vrmaExt.humanoid.humanBones || clips.length === 0) {
+          notifyAndroid('onVrmaDanceError', 'Invalid VRMA file: missing VRMC_vrm_animation data.');
+          return;
+        }
+
+        gltf.scene.updateMatrixWorld(true);
+        currentVRM.humanoid.resetNormalizedPose();
+        const vrmHipsNorm = currentVRM.humanoid.getNormalizedBoneNode('hips');
+        const hipsWorldTmp = new THREE.Vector3();
+        if (vrmHipsNorm) {
+          vrmaHipsRestNormPos = vrmHipsNorm.position.clone();
+          vrmHipsNorm.getWorldPosition(hipsWorldTmp);
+          vrmaHipsNormHeight = Math.max(0.25, Math.abs(hipsWorldTmp.y) > 0.05 ? hipsWorldTmp.y : 0.85);
+        } else {
+          vrmaHipsRestNormPos = new THREE.Vector3(0, 0.85, 0);
+          vrmaHipsNormHeight = 0.85;
+        }
+
+        const clip = clips[0];
+        const trackNames = new Set(clip.tracks.map((tr) => tr.name));
+        const boneEntries = [];
+        const humanBonesDef = vrmaExt.humanoid.humanBones;
+        for (const [humanBone, info] of Object.entries(humanBonesDef)) {
+          if (!info || info.node === undefined || info.node === null) continue;
+          const node = await gltf.parser.getDependency('node', info.node);
+          if (token !== vrmaLoadToken) return;
+          if (!node) continue;
+
+          const restLocal = node.quaternion.clone();
+          const parentRestWorld = new THREE.Quaternion();
+          if (node.parent) {
+            node.parent.getWorldQuaternion(parentRestWorld);
+          }
+          const hipsWorldPos = new THREE.Vector3();
+          node.getWorldPosition(hipsWorldPos);
+          const sanitizedNodeName = THREE.PropertyBinding && typeof THREE.PropertyBinding.sanitizeNodeName === 'function'
+            ? THREE.PropertyBinding.sanitizeNodeName(node.name || '')
+            : (node.name || '');
+          boneEntries.push({
+            humanBone,
+            node,
+            restLocal,
+            invRestLocal: restLocal.clone().invert(),
+            parentRestWorld,
+            invParentRestWorld: parentRestWorld.clone().invert(),
+            hipsRestPos: node.position.clone(),
+            hipsRestY: Math.max(0.2, Math.abs(hipsWorldPos.y) > 0.05 ? hipsWorldPos.y : 0.9),
+            hasPositionTrack:
+              trackNames.has(`${node.name}.position`) ||
+              trackNames.has(`${sanitizedNodeName}.position`) ||
+              trackNames.has(`${node.uuid}.position`)
+          });
+        }
+
+        const exprEntries = [];
+        const presetDefs = vrmaExt.expressions?.preset || {};
+        for (const [exprName, exprInfo] of Object.entries(presetDefs)) {
+          if (!exprInfo || exprInfo.node === undefined || exprInfo.node === null) continue;
+          const exprNode = await gltf.parser.getDependency('node', exprInfo.node);
+          if (token !== vrmaLoadToken) return;
+          if (exprNode) {
+            exprEntries.push({ name: exprName, node: exprNode });
+          }
+        }
+
+        vrmaSceneRoot = gltf.scene;
+        vrmaBoneEntries = boneEntries;
+        vrmaExprEntries = exprEntries;
+        vrmaMixer = new THREE.AnimationMixer(gltf.scene);
+        vrmaAction = vrmaMixer.clipAction(clip);
+        const isLoop = loop !== false;
+        vrmaAction.setLoop(isLoop ? THREE.LoopRepeat : THREE.LoopOnce, isLoop ? Infinity : 1);
+        vrmaAction.clampWhenFinished = !isLoop;
+        vrmaAction.play();
+
+        morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
+        morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
+        currentVRM.humanoid.autoUpdateHumanBones = true;
+        isVrmaDanceActive = true;
+        notifyAndroid('onVrmaDanceStateChanged', JSON.stringify({
+          playing: true,
+          name: String(displayName || 'Custom Dance')
+        }));
+      } catch (err) {
+        if (token === vrmaLoadToken) {
+          stopVrmaDance(true);
+          notifyAndroid('onVrmaDanceError', String(err?.message || err || 'Failed loading VRMA'));
+        }
+      }
+    }
 
     const MELLOW_REPEAT_CLIPS = new Set([
       'Seated_Idle_Breathe',
@@ -1634,6 +1815,18 @@
         }
         const num = Number(weight);
         microExpressionOverrides[clean] = Number.isFinite(num) ? THREE.MathUtils.clamp(num, 0.0, 1.0) : 0.0;
+      },
+
+      loadVrmaDance(url, name, loop) {
+        loadVrmaDance(url, name, loop !== false);
+      },
+
+      stopVrmaDance() {
+        stopVrmaDance(false);
+      },
+
+      setVrmaDanceSpeed(speed) {
+        setVrmaDanceSpeed(speed);
       }
     };
     notifyAndroid('onBridgeReady', '');
@@ -1813,7 +2006,42 @@
       const breathPrimary = Math.sin(t * 1.47) * 0.013 + Math.sin(t * 0.63 + 0.7) * 0.004;
       const swaySlow = Math.sin(t * 0.71) * 0.008 + Math.sin(t * 0.37 + 1.2) * 0.004;
 
-      if (animationMixer && currentAction) {
+      const _vrmaTmpQuat = _vrmaScratchQuat;
+      const _vrmaTmpVec = _vrmaScratchVec;
+      if (isVrmaDanceActive && vrmaMixer && currentVRM && currentVRM.humanoid) {
+        vrmaMixer.update(dt * vrmaDanceSpeed);
+        currentVRM.humanoid.resetNormalizedPose();
+
+        const isVrm0 = currentVRM.meta && currentVRM.meta.metaVersion === '0';
+        for (let i = 0; i < vrmaBoneEntries.length; i++) {
+          const entry = vrmaBoneEntries[i];
+          const normNode = currentVRM.humanoid.getNormalizedBoneNode(entry.humanBone);
+          if (!normNode) continue;
+
+          // Spec VRMC_vrm_animation: parentRestWorld * nodeLocal * invRestLocal * invParentRestWorld
+          _vrmaTmpQuat
+            .copy(entry.parentRestWorld)
+            .multiply(entry.node.quaternion)
+            .multiply(entry.invRestLocal)
+            .multiply(entry.invParentRestWorld);
+          if (isVrm0) {
+            _vrmaTmpQuat.x = -_vrmaTmpQuat.x;
+            _vrmaTmpQuat.z = -_vrmaTmpQuat.z;
+          }
+          normNode.quaternion.copy(_vrmaTmpQuat);
+
+          if (entry.humanBone === 'hips' && entry.hasPositionTrack && vrmaHipsRestNormPos) {
+            const scale = vrmaHipsNormHeight / Math.max(0.2, entry.hipsRestY);
+            _vrmaTmpVec.copy(entry.node.position).sub(entry.hipsRestPos).multiplyScalar(scale);
+            if (isVrm0) {
+              _vrmaTmpVec.x = -_vrmaTmpVec.x;
+              _vrmaTmpVec.z = -_vrmaTmpVec.z;
+            }
+            normNode.position.copy(vrmaHipsRestNormPos).add(_vrmaTmpVec);
+          }
+        }
+        currentVRM.humanoid.update();
+      } else if (animationMixer && currentAction) {
         animationMixer.update(dt);
         const cov = clipFingerCoverage[currentActionName] || { left: false, right: false };
         const needLeft = !cov.left;
@@ -2017,9 +2245,10 @@
       }
 
       if (
-        Math.abs(currentLookAtYaw) > 1e-4 || Math.abs(currentLookAtPitch) > 1e-4 ||
+        !isVrmaDanceActive &&
+        (Math.abs(currentLookAtYaw) > 1e-4 || Math.abs(currentLookAtPitch) > 1e-4 ||
         Math.abs(eyeLookAtYaw) > 1e-4 || Math.abs(eyeLookAtPitch) > 1e-4 ||
-        Math.abs(chestLookAtYaw) > 1e-4 || Math.abs(chestLookAtPitch) > 1e-4
+        Math.abs(chestLookAtYaw) > 1e-4 || Math.abs(chestLookAtPitch) > 1e-4)
       ) {
         // Anatomical distribution: eyes 30%, head 45%, neck 15%, upper chest 10%
         applyLookAtRotationDelta('upperChest', chestLookAtYaw * 0.10, chestLookAtPitch * 0.10);
@@ -2087,6 +2316,23 @@
         morphTargetsGoal[mName] = microExpressionOverrides[mName] !== undefined
           ? microExpressionOverrides[mName]
           : proceduralMicro[mName];
+      }
+
+      if (isVrmaDanceActive && vrmaExprEntries.length > 0) {
+        for (let i = 0; i < vrmaExprEntries.length; i++) {
+          const exprEntry = vrmaExprEntries[i];
+          const w = THREE.MathUtils.clamp(exprEntry.node.position.x, 0.0, 1.0);
+          if (VISEMES.includes(exprEntry.name) && (isSpeaking || explicitVisemeTimer > 0)) {
+            continue;
+          }
+          if (exprEntry.name === 'blinkLeft' || exprEntry.name === 'blinkRight') {
+            morphTargetsGoal['blink'] = Math.max(morphTargetsGoal['blink'] || 0.0, w);
+          } else if (EMOTIONS.includes(exprEntry.name)) {
+            morphTargetsGoal[exprEntry.name] = w;
+          } else if (Object.prototype.hasOwnProperty.call(morphTargetsGoal, exprEntry.name)) {
+            morphTargetsGoal[exprEntry.name] = Math.max(morphTargetsGoal[exprEntry.name] || 0.0, w);
+          }
+        }
       }
 
       const morphLerp = Math.min(1.0, dt * 15.0);
