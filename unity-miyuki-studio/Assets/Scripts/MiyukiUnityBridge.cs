@@ -121,6 +121,7 @@ namespace JoyfulPascal.Companion
         [SerializeField] private string currentBackdropPreset = "Cozy Study Desk";
         [SerializeField] private string currentWorkPeriod = "Auto";
         [SerializeField] private string currentWeatherPreset = "Clear";
+        [SerializeField] private string currentRenderStyle = "Auto";
         [SerializeField] private bool isSpeaking = false;
         [SerializeField] private bool isArPassthrough = false;
         [SerializeField] private bool isSeatedMode = false;
@@ -135,6 +136,12 @@ namespace JoyfulPascal.Companion
         private MiyukiFacialExpressionController ExpressionController => _expressionController ??= new MiyukiFacialExpressionController();
         private MiyukiLightRigController LightRig => _lightRig ??= new MiyukiLightRigController();
         private MiyukiCharacterShaderGlobals ShaderGlobals => _shaderGlobals ??= new MiyukiCharacterShaderGlobals();
+
+        private MiyukiIblProbeController _iblProbeController;
+        private MiyukiUrpSetup _urpSetup;
+        private AvatarRenderStyleMode _activeRenderStyleMode = AvatarRenderStyleMode.Auto;
+        private ResolvedAvatarRenderProfile _activeRenderProfile = ResolvedAvatarRenderProfile.AnimeToon;
+        private AvatarStyleDetectionReport _lastStyleDetectionReport;
 
         // Preserved reflection-inspected fields
         private readonly List<MiyukiBoneRestPose> _restPoses = new List<MiyukiBoneRestPose>();
@@ -187,6 +194,11 @@ namespace JoyfulPascal.Companion
         public MiyukiWardrobeController WardrobeController => wardrobeController;
         public MiyukiDanceController DanceController => danceController;
         public MiyukiContactShadow ContactShadow => contactShadow;
+        public AvatarRenderStyleMode ActiveRenderStyleMode => _activeRenderStyleMode;
+        public ResolvedAvatarRenderProfile ActiveRenderProfile => _activeRenderProfile;
+        public AvatarStyleDetectionReport LastStyleDetectionReport => _lastStyleDetectionReport;
+        public string CurrentRenderStyle => AvatarStyleProfileHelper.NormalizeMode(currentRenderStyle);
+        public MiyukiIblProbeController IblProbeController => EnsureIblProbeController();
         public bool IsDesktopOverlayMode => false;
         public float RestHipsHeightMeters => PoseCompositor.RestHipsHeightMeters;
         public bool IsSpeaking => isSpeaking;
@@ -237,6 +249,7 @@ namespace JoyfulPascal.Companion
         {
             RenderPipelineManager.beginCameraRendering -= HandleBeginCameraRendering;
             ReleaseOverlaySsaaResources();
+            MiyukiOutlineRenderFeature.SuppressOutlines = false;
         }
 
         private void Start()
@@ -377,7 +390,15 @@ namespace JoyfulPascal.Companion
             }
 
             RebindHumanoidBoneReferences();
-            ApplyAnimeMToonPolish(targetRoot);
+            EnsureIblProbeController();
+            if (_activeRenderProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr)
+            {
+                SetAvatarRenderStyle(currentRenderStyle);
+            }
+            else
+            {
+                ApplyAnimeMToonPolish(targetRoot);
+            }
             ExpressionController.EnsureVrmExpressionCache(vrmInstance);
             wardrobeController?.ApplyWardrobeVisibilityImmediate();
             PoseCompositor.EnsureTouchSpringCollider(vrmInstance, 0.068f, 0.048f, 0.078f);
@@ -1003,6 +1024,7 @@ namespace JoyfulPascal.Companion
             {
                 backdropController.SetMoodPreset(preset);
             }
+            EnsureIblProbeController()?.EnsureForWorkPeriod(ResolveActiveWorkPeriodForIbl(), preset);
 
             LightRig.ApplyEnvironmentPreset(preset, keyLight, fillLight, rimLight, _isOverlayMode, immediate, out bool wantsArPassthrough);
             isArPassthrough = wantsArPassthrough;
@@ -1045,6 +1067,7 @@ namespace JoyfulPascal.Companion
             {
                 environmentDirector.SetWorkPeriod(parsed, immediate);
             }
+            EnsureIblProbeController()?.EnsureForWorkPeriod(ResolveActiveWorkPeriodForIbl(), currentEnvironmentPreset);
         }
 
         public void SetWeatherPreset(string preset, bool immediate = false)
@@ -1067,6 +1090,79 @@ namespace JoyfulPascal.Companion
             {
                 SetGesture(MiyukiActivityController.ActivityToClipName(MiyukiActivityController.ParseActivity(activity)), 0f);
             }
+        }
+
+        public void SetAvatarRenderStyle(string mode)
+        {
+            AvatarRenderStyleMode parsedMode = AvatarStyleProfileHelper.ParseMode(mode);
+            currentRenderStyle = AvatarStyleProfileHelper.ToConfigString(parsedMode);
+            _activeRenderStyleMode = parsedMode;
+
+            AvatarStyleDetectionReport report = AvatarStyleDetector.DetectRenderProfile(AvatarRoot, parsedMode);
+            _lastStyleDetectionReport = report;
+            _activeRenderProfile = report.ResolvedProfile;
+
+            bool isPbr = report.ResolvedProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr;
+            if (isPbr)
+            {
+                MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(AvatarRoot);
+            }
+            else
+            {
+                MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(AvatarRoot);
+            }
+
+            MiyukiOutlineRenderFeature.SuppressOutlines = isPbr;
+            EnsureIblProbeController().SetPbrIblActive(isPbr, ResolveActiveWorkPeriodForIbl(), currentEnvironmentPreset);
+            ResolveUrpSetup()?.SetRenderStyleTonemappingOverride(report.ResolvedProfile);
+
+            if (!isPbr && environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
+                string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
+            {
+                environmentDirector.ApplyImmediate();
+            }
+        }
+
+        private MiyukiIblProbeController EnsureIblProbeController()
+        {
+            if (_iblProbeController == null)
+            {
+                _iblProbeController = GetComponent<MiyukiIblProbeController>();
+                if (_iblProbeController == null)
+                {
+                    _iblProbeController = FindAnyObjectByType<MiyukiIblProbeController>();
+                }
+                if (_iblProbeController == null)
+                {
+                    _iblProbeController = gameObject.AddComponent<MiyukiIblProbeController>();
+                }
+            }
+            environmentDirector?.ConfigureIblProbeController(_iblProbeController);
+            return _iblProbeController;
+        }
+
+        private MiyukiUrpSetup ResolveUrpSetup()
+        {
+            if (_urpSetup == null)
+            {
+                _urpSetup = FindAnyObjectByType<MiyukiUrpSetup>();
+            }
+            return _urpSetup;
+        }
+
+        private WorkPeriod ResolveActiveWorkPeriodForIbl()
+        {
+            if (environmentDirector != null)
+            {
+                return environmentDirector.ResolvedWorkPeriod;
+            }
+            WorkPeriod parsed = MiyukiEnvironmentDirector.ParseWorkPeriod(currentWorkPeriod);
+            if (parsed == WorkPeriod.Auto)
+            {
+                DateTime now = DateTime.Now;
+                return MiyukiEnvironmentDirector.ResolveWorkPeriodForHour(now.Hour + now.Minute / 60f);
+            }
+            return parsed;
         }
 
         public void SetDeskKeepsake(string slotId, int totalFocusSessions = 0)
@@ -1534,6 +1630,12 @@ namespace JoyfulPascal.Companion
                         SetActivity(actArgs?.args?.activity, actArgs?.args?.syncCamera ?? false);
                         break;
 
+                    case "setavatarrenderstyle":
+                    case "setrenderstyle":
+                        var styleArgs = JsonUtility.FromJson<RenderStyleArgsEnvelope>(jsonEnvelope);
+                        SetAvatarRenderStyle(styleArgs?.args?.mode ?? styleArgs?.args?.style ?? styleArgs?.args?.preset);
+                        break;
+
                     case "setlookattarget":
                         var lookArgs = JsonUtility.FromJson<LookAtArgsEnvelope>(jsonEnvelope);
                         if (lookArgs?.args != null)
@@ -1697,6 +1799,13 @@ namespace JoyfulPascal.Companion
         {
             public ActivityArgs args;
             [Serializable] public class ActivityArgs { public string activity; public bool syncCamera; }
+        }
+
+        [Serializable]
+        private class RenderStyleArgsEnvelope
+        {
+            public RenderStyleArgs args;
+            [Serializable] public class RenderStyleArgs { public string mode; public string style; public string preset; }
         }
     }
 }

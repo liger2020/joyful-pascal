@@ -25,7 +25,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: d3e742f6a4802ce4fb73c310cccc942c, type: 3}
+        m_Texture: {fileID: 2800000, guid: e4bde338164e7ef438b8d849b4917f3e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
@@ -33,7 +33,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _EmissionMap:
-        m_Texture: {fileID: 2800000, guid: d3e742f6a4802ce4fb73c310cccc942c, type: 3}
+        m_Texture: {fileID: 2800000, guid: e4bde338164e7ef438b8d849b4917f3e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _GiDayMap:
@@ -49,7 +49,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaBlendMap:
-        m_Texture: {fileID: 2800000, guid: d3e742f6a4802ce4fb73c310cccc942c, type: 3}
+        m_Texture: {fileID: 2800000, guid: e4bde338164e7ef438b8d849b4917f3e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaRefractMap:
@@ -70,13 +70,13 @@ Material:
     - _OutlineWidth: 0
     - _RainGlassIntensity: 0
     - _RainGlassSpeed: 1.15
-    - _RainPhase: 0.771411
+    - _RainPhase: 0.77556777
     - _ReceiveShadows: 0
     - _RimIntensity: 0
     - _RimPower: 4.2
     - _SkyGradientMode: 2
-    - _SkyStarIntensity: 1.15
-    - _SkyWindowLightScale: 1
+    - _SkyStarIntensity: 0
+    - _SkyWindowLightScale: 0.05
     - _SoftDecalMode: 0
     - _SpecIntensity: 0.08
     - _SpecSize: 0.9
@@ -94,10 +94,10 @@ Material:
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}
-    - _SkyBuildingTint: {r: 0.08, g: 0.11, b: 0.2, a: 1}
-    - _SkyHorizonColor: {r: 0.24, g: 0.3, b: 0.56, a: 1}
-    - _SkySunMoonColor: {r: 0.98, g: 0.96, b: 0.86, a: 1}
-    - _SkyTopColor: {r: 0.06, g: 0.09, b: 0.2, a: 1}
+    - _SkyBuildingTint: {r: 0.24, g: 0.31, b: 0.44, a: 1}
+    - _SkyHorizonColor: {r: 0.76, g: 0.91, b: 1, a: 1}
+    - _SkySunMoonColor: {r: 1, g: 0.98, b: 0.9, a: 1}
+    - _SkyTopColor: {r: 0.18, g: 0.52, b: 0.92, a: 1}
     - _SpecColor: {r: 1, g: 0.97999996, b: 0.94, a: 1}
     - _WeatherGlowColor: {r: 0, g: 0, b: 0, a: 1}
   m_BuildTextureStacks: []

@@ -211,6 +211,7 @@ namespace JoyfulPascal.Desktop.Storage
                 weatherPreset = NormalizeWeatherPreset(src.weatherPreset),
                 activeModelSource = CleanString(src.activeModelSource, "shiba_miyuki.vrm", 256, allowNewlines: false),
                 interactionLiveliness = InteractionLivelinessProfile.Normalize(src.interactionLiveliness),
+                avatarRenderStyle = AvatarStyleProfileHelper.NormalizeMode(src.avatarRenderStyle),
                 bodyProportions = new BodyProportionsDto
                 {
                     bustSize = SanitizeFloat(body.bustSize, 0f, 0f, 1.5f),
@@ -788,6 +789,7 @@ namespace JoyfulPascal.Desktop.Storage
             dto.weatherPreset = ReadString(obj, "weatherPreset", dto.weatherPreset);
             dto.activeModelSource = ReadString(obj, "activeModelSource", dto.activeModelSource);
             dto.interactionLiveliness = ReadString(obj, "interactionLiveliness", dto.interactionLiveliness);
+            dto.avatarRenderStyle = ReadString(obj, "avatarRenderStyle", dto.avatarRenderStyle);
 
             Dictionary<string, object> bodyObj = GetObject(obj, "bodyProportions");
             if (bodyObj != null)
@@ -1097,6 +1099,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "weatherPreset", NormalizeWeatherPreset(s.weatherPreset) },
                 { "activeModelSource", s.activeModelSource },
                 { "interactionLiveliness", InteractionLivelinessProfile.Normalize(s.interactionLiveliness) },
+                { "avatarRenderStyle", AvatarStyleProfileHelper.NormalizeMode(s.avatarRenderStyle) },
                 {
                     "bodyProportions", new Dictionary<string, object>
                     {

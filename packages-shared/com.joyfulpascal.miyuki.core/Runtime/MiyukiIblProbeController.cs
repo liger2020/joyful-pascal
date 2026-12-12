@@ -1,0 +1,381 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    /// <summary>
+    /// Generates and caches procedural 64x64 HDR-ready ReflectionProbe cubemaps synced to
+    /// WorkPeriod (Morning, Noon, Sunset, Night) and EnvironmentPreset for Semi-Realistic PBR IBL.
+    /// Zero allocation or pixel work on per-frame ticks when parameters remain unchanged.
+    /// </summary>
+    [ExecuteAlways]
+    [DisallowMultipleComponent]
+    public sealed class MiyukiIblProbeController : MonoBehaviour
+    {
+        public const int CubemapResolution = 64;
+
+        private struct IblPalette
+        {
+            public Color skyTop;
+            public Color horizon;
+            public Color groundBounce;
+            public Color keyLobeColor;
+            public Vector3 keyLobeDir;
+            public float keyLobeIntensity;
+            public float ambientScale;
+        }
+
+        private Cubemap _cubemap;
+        private ReflectionProbe _probe;
+        private Light _frontFillLight;
+        private Color[] _faceBuffer;
+
+        private bool _hasCachedKey;
+        private bool _cachedIblActive;
+        private WorkPeriod _cachedWorkPeriod = WorkPeriod.Night;
+        private string _cachedEnvPreset = "Studio Dark";
+
+        public Cubemap ActiveCubemap => _cubemap;
+        public ReflectionProbe Probe => _probe;
+        public bool IsIblActive => _cachedIblActive && _probe != null && _probe.enabled;
+        public WorkPeriod LastWorkPeriod => _cachedWorkPeriod;
+        public string LastEnvironmentPreset => _cachedEnvPreset;
+
+        private void OnDestroy()
+        {
+            ReleaseResources();
+        }
+
+        public void SetPbrIblActive(bool active, WorkPeriod period, string environmentPreset = "Studio Dark")
+        {
+            WorkPeriod resolvedPeriod = ResolveConcretePeriod(period);
+            string normEnv = NormalizeEnvPreset(environmentPreset);
+
+            if (_hasCachedKey &&
+                _cachedIblActive == active &&
+                _cachedWorkPeriod == resolvedPeriod &&
+                string.Equals(_cachedEnvPreset, normEnv, StringComparison.Ordinal) &&
+                (!active || (_cubemap != null && _probe != null)))
+            {
+                return;
+            }
+
+            _hasCachedKey = true;
+            _cachedIblActive = active;
+            _cachedWorkPeriod = resolvedPeriod;
+            _cachedEnvPreset = normEnv;
+
+            if (!active)
+            {
+                if (_probe != null)
+                {
+                    _probe.enabled = false;
+                }
+                if (_frontFillLight != null)
+                {
+                    _frontFillLight.enabled = false;
+                }
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                RenderSettings.customReflectionTexture = null;
+                return;
+            }
+
+            EnsureProbeAndCubemap();
+            RebuildCubemap(resolvedPeriod, normEnv);
+            _probe.customBakedTexture = _cubemap;
+            _probe.enabled = true;
+            ConfigureFrontFillLight(resolvedPeriod, normEnv);
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = _cubemap;
+        }
+
+        public void EnsureForWorkPeriod(WorkPeriod period, string environmentPreset = null)
+        {
+            if (!_cachedIblActive) return;
+            string effectivePreset = string.IsNullOrWhiteSpace(environmentPreset) ? _cachedEnvPreset : environmentPreset;
+            SetPbrIblActive(true, period, effectivePreset);
+        }
+
+        public void RebuildCubemap(WorkPeriod period, string environmentPreset = "Studio Dark")
+        {
+            EnsureProbeAndCubemap();
+            WorkPeriod concrete = ResolveConcretePeriod(period);
+            string normEnv = NormalizeEnvPreset(environmentPreset);
+            IblPalette pal = BuildPalette(concrete, normEnv);
+
+            if (_faceBuffer == null || _faceBuffer.Length != CubemapResolution * CubemapResolution)
+            {
+                _faceBuffer = new Color[CubemapResolution * CubemapResolution];
+            }
+
+            Vector3 keyDir = pal.keyLobeDir.sqrMagnitude > 1e-4f ? pal.keyLobeDir.normalized : Vector3.up;
+
+            for (int f = 0; f < 6; f++)
+            {
+                CubemapFace face = (CubemapFace)f;
+                for (int y = 0; y < CubemapResolution; y++)
+                {
+                    float v = ((y + 0.5f) / CubemapResolution) * 2f - 1f;
+                    for (int x = 0; x < CubemapResolution; x++)
+                    {
+                        float u = ((x + 0.5f) / CubemapResolution) * 2f - 1f;
+                        Vector3 dir = DirectionForFacePixel(face, u, v);
+
+                        float up = dir.y;
+                        Color baseEnv = up >= 0f
+                            ? Color.Lerp(pal.horizon, pal.skyTop, Mathf.Pow(up, 0.58f))
+                            : Color.Lerp(pal.horizon, pal.groundBounce, Mathf.Pow(-up, 0.50f));
+
+                        float keyDot = Mathf.Max(0f, Vector3.Dot(dir, keyDir));
+                        float primaryLobe = Mathf.Pow(keyDot, 28f) * pal.keyLobeIntensity;
+                        float softHalo = Mathf.Pow(keyDot, 4f) * (pal.keyLobeIntensity * 0.16f);
+
+                        Color pixel = baseEnv * pal.ambientScale + pal.keyLobeColor * (primaryLobe + softHalo);
+                        pixel.a = 1f;
+                        _faceBuffer[y * CubemapResolution + x] = pixel;
+                    }
+                }
+                _cubemap.SetPixels(_faceBuffer, face, 0);
+            }
+
+            _cubemap.Apply(updateMipmaps: true, makeNoLongerReadable: false);
+        }
+
+        private void EnsureProbeAndCubemap()
+        {
+            if (_cubemap == null)
+            {
+                _cubemap = new Cubemap(CubemapResolution, TextureFormat.RGBAHalf, mipChain: true)
+                {
+                    name = "MiyukiPbrIblCubemap_64",
+                    hideFlags = HideFlags.HideAndDontSave,
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Trilinear
+                };
+            }
+
+            if (_probe == null)
+            {
+                Transform child = transform.Find("MiyukiPbrIblProbe");
+                GameObject probeGo = child != null ? child.gameObject : new GameObject("MiyukiPbrIblProbe");
+                if (child == null)
+                {
+                    probeGo.transform.SetParent(transform, false);
+                }
+                probeGo.hideFlags = HideFlags.DontSave;
+                probeGo.transform.localPosition = new Vector3(0f, 1.15f, 0f);
+                probeGo.transform.localRotation = Quaternion.identity;
+
+                _probe = probeGo.GetComponent<ReflectionProbe>();
+                if (_probe == null)
+                {
+                    _probe = probeGo.AddComponent<ReflectionProbe>();
+                }
+                _probe.mode = ReflectionProbeMode.Custom;
+                _probe.boxProjection = false;
+                _probe.importance = 2;
+                _probe.intensity = 1.0f;
+                _probe.size = new Vector3(12f, 8f, 12f);
+                _probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+            }
+        }
+
+        private void ReleaseResources()
+        {
+            if (_cachedIblActive)
+            {
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                RenderSettings.customReflectionTexture = null;
+                _cachedIblActive = false;
+            }
+
+            if (_cubemap != null)
+            {
+                if (Application.isPlaying) Destroy(_cubemap);
+                else DestroyImmediate(_cubemap);
+                _cubemap = null;
+            }
+
+            if (_probe != null)
+            {
+                GameObject go = _probe.gameObject;
+                _probe = null;
+                if (go != null && go != gameObject)
+                {
+                    if (Application.isPlaying) Destroy(go);
+                    else DestroyImmediate(go);
+                }
+            }
+            if (_frontFillLight != null)
+            {
+                GameObject go = _frontFillLight.gameObject;
+                _frontFillLight = null;
+                if (go != null && go != gameObject)
+                {
+                    if (Application.isPlaying) Destroy(go);
+                    else DestroyImmediate(go);
+                }
+            }
+            _hasCachedKey = false;
+        }
+
+        private void ConfigureFrontFillLight(WorkPeriod period, string envPreset)
+        {
+            if (_frontFillLight == null)
+            {
+                Transform child = transform.Find("MiyukiPbrFrontFillLight");
+                GameObject lightGo = child != null ? child.gameObject : new GameObject("MiyukiPbrFrontFillLight");
+                if (child == null)
+                {
+                    lightGo.transform.SetParent(transform, false);
+                }
+                lightGo.hideFlags = HideFlags.DontSave;
+                lightGo.transform.position = new Vector3(0.52f, 1.52f, 1.38f);
+                lightGo.transform.LookAt(new Vector3(0f, 1.12f, 0.02f));
+
+                _frontFillLight = lightGo.GetComponent<Light>();
+                if (_frontFillLight == null)
+                {
+                    _frontFillLight = lightGo.AddComponent<Light>();
+                }
+                _frontFillLight.type = LightType.Spot;
+                _frontFillLight.range = 2.85f;
+                _frontFillLight.spotAngle = 40f;
+                _frontFillLight.innerSpotAngle = 15f;
+                _frontFillLight.shadows = LightShadows.None;
+                _frontFillLight.renderMode = LightRenderMode.ForcePixel;
+            }
+
+            IblPalette pal = BuildPalette(period, envPreset);
+            Color fillCol = Color.Lerp(Color.white, pal.keyLobeColor, 0.65f);
+            float fillInt = period == WorkPeriod.Night ? 1.45f : (period == WorkPeriod.Sunset ? 1.95f : (period == WorkPeriod.Morning ? 2.15f : 2.35f));
+            _frontFillLight.color = fillCol;
+            _frontFillLight.intensity = fillInt;
+            _frontFillLight.enabled = true;
+        }
+
+        private static WorkPeriod ResolveConcretePeriod(WorkPeriod period)
+        {
+            if (period != WorkPeriod.Auto) return period;
+            DateTime now = DateTime.Now;
+            return MiyukiEnvironmentDirector.ResolveWorkPeriodForHour(now.Hour + now.Minute / 60f);
+        }
+
+        private static string NormalizeEnvPreset(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Studio Dark";
+            string t = raw.Trim().ToLowerInvariant().Replace("-", " ").Replace("_", " ");
+            if (t.Contains("daylight")) return "Daylight Sun";
+            if (t.Contains("sunset")) return "Sunset Warmth";
+            if (t.Contains("midnight") || t.Contains("neon")) return "Midnight Neon";
+            if (t.Contains("ar")) return "AR Desk Mode";
+            return "Studio Dark";
+        }
+
+        private static IblPalette BuildPalette(WorkPeriod period, string envPreset)
+        {
+            if (string.Equals(envPreset, "Midnight Neon", StringComparison.Ordinal))
+            {
+                return new IblPalette
+                {
+                    skyTop = new Color(0.10f, 0.14f, 0.42f),
+                    horizon = new Color(0.14f, 0.56f, 0.85f),
+                    groundBounce = new Color(0.24f, 0.10f, 0.36f),
+                    keyLobeColor = new Color(0.95f, 0.38f, 0.78f),
+                    keyLobeDir = new Vector3(0.45f, 0.55f, 0.70f),
+                    keyLobeIntensity = 1.65f,
+                    ambientScale = 0.85f
+                };
+            }
+
+            if (string.Equals(envPreset, "Daylight Sun", StringComparison.Ordinal))
+            {
+                return new IblPalette
+                {
+                    skyTop = new Color(0.26f, 0.62f, 0.98f),
+                    horizon = new Color(0.86f, 0.94f, 1.00f),
+                    groundBounce = new Color(0.42f, 0.38f, 0.34f),
+                    keyLobeColor = new Color(1.00f, 0.96f, 0.86f),
+                    keyLobeDir = new Vector3(0.42f, 0.72f, 0.55f),
+                    keyLobeIntensity = 1.85f,
+                    ambientScale = 1.0f
+                };
+            }
+
+            if (string.Equals(envPreset, "Sunset Warmth", StringComparison.Ordinal))
+            {
+                return new IblPalette
+                {
+                    skyTop = new Color(0.28f, 0.18f, 0.48f),
+                    horizon = new Color(1.00f, 0.56f, 0.32f),
+                    groundBounce = new Color(0.36f, 0.22f, 0.20f),
+                    keyLobeColor = new Color(1.00f, 0.70f, 0.36f),
+                    keyLobeDir = new Vector3(0.55f, 0.35f, 0.75f),
+                    keyLobeIntensity = 1.95f,
+                    ambientScale = 0.95f
+                };
+            }
+
+            return period switch
+            {
+                WorkPeriod.Morning => new IblPalette
+                {
+                    skyTop = new Color(0.30f, 0.64f, 0.96f),
+                    horizon = new Color(1.00f, 0.88f, 0.72f),
+                    groundBounce = new Color(0.38f, 0.32f, 0.28f),
+                    keyLobeColor = new Color(1.00f, 0.92f, 0.74f),
+                    keyLobeDir = new Vector3(-0.40f, 0.56f, 0.72f),
+                    keyLobeIntensity = 1.75f,
+                    ambientScale = 0.95f
+                },
+                WorkPeriod.Noon => new IblPalette
+                {
+                    skyTop = new Color(0.22f, 0.56f, 0.95f),
+                    horizon = new Color(0.82f, 0.93f, 1.00f),
+                    groundBounce = new Color(0.36f, 0.36f, 0.40f),
+                    keyLobeColor = new Color(1.00f, 0.98f, 0.92f),
+                    keyLobeDir = new Vector3(-0.25f, 0.76f, 0.60f),
+                    keyLobeIntensity = 1.85f,
+                    ambientScale = 1.00f
+                },
+                WorkPeriod.Sunset => new IblPalette
+                {
+                    skyTop = new Color(0.24f, 0.18f, 0.46f),
+                    horizon = new Color(0.98f, 0.54f, 0.34f),
+                    groundBounce = new Color(0.32f, 0.22f, 0.24f),
+                    keyLobeColor = new Color(1.00f, 0.72f, 0.38f),
+                    keyLobeDir = new Vector3(-0.50f, 0.36f, 0.78f),
+                    keyLobeIntensity = 1.95f,
+                    ambientScale = 0.92f
+                },
+                _ => new IblPalette
+                {
+                    skyTop = new Color(0.08f, 0.12f, 0.26f),
+                    horizon = new Color(0.24f, 0.32f, 0.54f),
+                    groundBounce = new Color(0.30f, 0.22f, 0.16f),
+                    keyLobeColor = new Color(0.68f, 0.84f, 1.00f),
+                    keyLobeDir = new Vector3(0.45f, 0.52f, 0.72f),
+                    keyLobeIntensity = 1.45f,
+                    ambientScale = 0.88f
+                }
+            };
+        }
+
+        private static Vector3 DirectionForFacePixel(CubemapFace face, float u, float v)
+        {
+            // Unity Cubemap.SetPixels has +Y pointing down on side faces in standard texture space (v = -1 at top, +1 at bottom)
+            Vector3 dir = face switch
+            {
+                CubemapFace.PositiveX => new Vector3(1f, -v, -u),
+                CubemapFace.NegativeX => new Vector3(-1f, -v, u),
+                CubemapFace.PositiveY => new Vector3(u, 1f, v),
+                CubemapFace.NegativeY => new Vector3(u, -1f, -v),
+                CubemapFace.PositiveZ => new Vector3(u, -v, 1f),
+                CubemapFace.NegativeZ => new Vector3(-u, -v, -1f),
+                _ => Vector3.forward
+            };
+            return dir.normalized;
+        }
+    }
+}

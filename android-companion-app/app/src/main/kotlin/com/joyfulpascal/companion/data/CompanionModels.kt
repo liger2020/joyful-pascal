@@ -46,7 +46,8 @@ data class CompanionSettings(
   val weatherPreset: String = "Clear",
   val activeModelSource: String = "shiba_miyuki.vrm",
   val bodyProportions: BodyProportions = BodyProportions(),
-  val interactionLiveliness: String = "natural"
+  val interactionLiveliness: String = "natural",
+  val avatarRenderStyle: String = "Auto"
 ) {
   companion object {
     const val DEFAULT_MIYUKI_SYSTEM_PROMPT =

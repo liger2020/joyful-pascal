@@ -149,9 +149,11 @@ namespace JoyfulPascal.Miyuki.Core
         private Material _runtimeAlphaParticleMat;
         private Texture2D _runtimeParticleTex;
         private Texture2D _deskLampSpotCookie;
+        private MiyukiIblProbeController _iblProbeController;
 
         public event Action<WorkPeriod> OnWorkPeriodChanged;
         public event Action<WeatherPreset> OnWeatherPresetChanged;
+        public event Action<WorkPeriod> OnLookStateApplied;
 
         public WorkPeriod CurrentWorkPeriod => workPeriod;
         public WeatherPreset CurrentWeatherPreset => weatherPreset;
@@ -226,6 +228,15 @@ namespace JoyfulPascal.Miyuki.Core
             if (workPeriod == WorkPeriod.Auto)
             {
                 RefreshTargetState(immediate: false);
+            }
+        }
+
+        public void ConfigureIblProbeController(MiyukiIblProbeController probeController)
+        {
+            _iblProbeController = probeController;
+            if (_hasInitializedState && _iblProbeController != null)
+            {
+                _iblProbeController.EnsureForWorkPeriod(ResolvedWorkPeriod);
             }
         }
 
@@ -824,6 +835,13 @@ namespace JoyfulPascal.Miyuki.Core
                 }
                 if (windowGlassMaterial.HasProperty("_SkyHorizonColor")) windowGlassMaterial.SetColor("_SkyHorizonColor", s.skyHorizonColor);
             }
+
+            WorkPeriod resolvedPeriod = ResolvedWorkPeriod;
+            if (_iblProbeController != null)
+            {
+                _iblProbeController.EnsureForWorkPeriod(resolvedPeriod);
+            }
+            OnLookStateApplied?.Invoke(resolvedPeriod);
         }
 
         private void ApplyMToonGlobalRimTint(Color rimTint)

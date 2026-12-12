@@ -178,6 +178,7 @@ namespace JoyfulPascal.Desktop.Desktop
                 }
 
                 _bridge.RebindAvatarRoot(pendingRoot, loadedVrm, retargetedClips);
+                _bridge.SetAvatarRenderStyle(_bridge.CurrentRenderStyle);
 
                 if (previousCustom != null && previousCustom != pendingRoot)
                 {
@@ -233,6 +234,7 @@ namespace JoyfulPascal.Desktop.Desktop
                 retargetFromCharacterSpace: false);
 
             _bridge.RebindAvatarRoot(_defaultAvatarRoot, _defaultVrmInstance, defaultClips);
+            _bridge.SetAvatarRenderStyle(_bridge.CurrentRenderStyle);
 
             if (customToRemove != null && customToRemove != _defaultAvatarRoot)
             {

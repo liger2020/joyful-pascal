@@ -65,6 +65,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public float ambientEquatorIntensity = 0.50f;
         public float ambientGroundIntensity = 0.44f;
 
+        private ResolvedAvatarRenderProfile _activeRenderProfileOverride = ResolvedAvatarRenderProfile.AnimeToon;
+
         private void Awake()
         {
             ApplyStudioSetup();
@@ -84,7 +86,11 @@ namespace JoyfulPascal.Desktop.Avatar
         {
             SetupVolumeProfile();
             SetupLightingRig();
-            ApplyCharacterMToonPolishInScene();
+            var bridge = FindAnyObjectByType<MiyukiUnityBridge>();
+            if (bridge == null || bridge.ActiveRenderProfile != ResolvedAvatarRenderProfile.SemiRealisticPbr)
+            {
+                ApplyCharacterMToonPolishInScene();
+            }
         }
 
         public void SetupVolumeProfile()
@@ -170,6 +176,14 @@ namespace JoyfulPascal.Desktop.Avatar
                 }
             }
 #endif
+            if (_activeRenderProfileOverride == ResolvedAvatarRenderProfile.SemiRealisticPbr &&
+                profile != null &&
+                profile.TryGet<Tonemapping>(out var pbrTonemapping) &&
+                pbrTonemapping != null)
+            {
+                pbrTonemapping.active = true;
+                pbrTonemapping.mode.Override(TonemappingMode.ACES);
+            }
         }
 
         private static T GetOrAddVolumeComponent<T>(VolumeProfile targetProfile, ref bool modified) where T : VolumeComponent
@@ -206,6 +220,12 @@ namespace JoyfulPascal.Desktop.Avatar
             Shader.SetGlobalColor("_MiyukiRimColor", rimColor);
             Shader.SetGlobalFloat("_MiyukiRimIntensity", rimIntensity);
             Shader.SetGlobalColor("_MiyukiFillColor", fillColor * fillIntensity);
+        }
+
+        public void SetRenderStyleTonemappingOverride(ResolvedAvatarRenderProfile renderProfile)
+        {
+            _activeRenderProfileOverride = renderProfile;
+            SetupVolumeProfile();
         }
 
         private static void ConfigureDirectionalLight(Light light, Color color, float intensity, Vector3 position, Vector3 target)

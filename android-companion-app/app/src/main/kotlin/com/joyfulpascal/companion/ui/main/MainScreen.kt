@@ -353,6 +353,7 @@ fun MainScreen(
           onSelectWorkPeriod = viewModel::setWorkPeriod,
           onSelectWeatherPreset = viewModel::setWeatherPreset,
           onSelectActivity = viewModel::setActivity,
+          onSelectRenderStyle = viewModel::setAvatarRenderStyle,
           onAddMemory = viewModel::addPinnedMemory,
           onRemoveMemory = viewModel::removePinnedMemory,
           onExtractMemoryNano = viewModel::extractMemoryFromChatWithNano,
@@ -1242,6 +1243,7 @@ private fun StudioBottomSheetContent(
   onSelectWorkPeriod: (String) -> Unit = {},
   onSelectWeatherPreset: (String) -> Unit = {},
   onSelectActivity: (String) -> Unit = {},
+  onSelectRenderStyle: (String) -> Unit = {},
   onAddMemory: (String) -> Unit,
   onRemoveMemory: (String) -> Unit,
   onExtractMemoryNano: () -> Unit,
@@ -1498,6 +1500,35 @@ private fun StudioBottomSheetContent(
               modifier = Modifier.padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+              Text("Render Style", color = TextMuted, fontSize = 12.sp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                val activeRenderStyle = com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder.normalizeRenderStyle(state.settings.avatarRenderStyle)
+                listOf(
+                  "Auto" to "Auto",
+                  "AnimeToon" to "Anime Cel",
+                  "SemiRealisticPBR" to "Semi-Real PBR"
+                ).forEach { (styleId, label) ->
+                  val isSelected = activeRenderStyle == styleId
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectRenderStyle(styleId) },
+                    label = { Text(label, fontSize = 11.5.sp) },
+                    modifier = Modifier
+                      .defaultMinSize(minHeight = 48.dp)
+                      .semantics {
+                        contentDescription = "Select $label render style"
+                      },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

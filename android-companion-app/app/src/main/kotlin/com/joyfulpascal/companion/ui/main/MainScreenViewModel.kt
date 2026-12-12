@@ -162,6 +162,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewportController.setWorkPeriod(savedSettings.workPeriod)
         viewportController.setWeatherPreset(savedSettings.weatherPreset)
         viewportController.setLiveliness(savedSettings.interactionLiveliness)
+        viewportController.setRenderStyle(savedSettings.avatarRenderStyle)
         modelTarget?.let { (url, name) ->
           viewportController.loadModelUrl(url, name)
         }
@@ -241,6 +242,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     viewportController.setWorkPeriod(currentSettings.workPeriod)
     viewportController.setWeatherPreset(currentSettings.weatherPreset)
     viewportController.setLiveliness(currentSettings.interactionLiveliness)
+    viewportController.setRenderStyle(currentSettings.avatarRenderStyle)
     viewportController.setCameraView(state.activeCameraPreset)
     viewportController.setExpression(state.activeEmotion)
     if (hasExplicitActivity) {
@@ -660,6 +662,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     viewportController.setActivity(clean)
   }
 
+  fun setAvatarRenderStyle(style: String) {
+    val clean = MiyukiBridgeScriptBuilder.normalizeRenderStyle(style)
+    val updated = _uiState.value.settings.copy(avatarRenderStyle = clean)
+    _uiState.update { it.copy(settings = updated) }
+    viewportController.setRenderStyle(clean)
+    scheduleSaveSettings(updated)
+  }
+
   fun loadCustomModelFromUri(uri: Uri) {
     viewModelScope.launch {
       _uiState.update { it.copy(statusBannerMessage = "Importing 3D model from storage...") }
@@ -704,6 +714,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
     if (newSettings.interactionLiveliness != prev.interactionLiveliness) {
       viewportController.setLiveliness(newSettings.interactionLiveliness)
+    }
+    if (newSettings.avatarRenderStyle != prev.avatarRenderStyle) {
+      viewportController.setRenderStyle(newSettings.avatarRenderStyle)
     }
   }
 
@@ -939,6 +952,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewportController.setWorkPeriod(merged.settings.workPeriod)
         viewportController.setWeatherPreset(merged.settings.weatherPreset)
         viewportController.setLiveliness(merged.settings.interactionLiveliness)
+        viewportController.setRenderStyle(merged.settings.avatarRenderStyle)
       }.onFailure { err ->
         _uiState.update {
           it.copy(

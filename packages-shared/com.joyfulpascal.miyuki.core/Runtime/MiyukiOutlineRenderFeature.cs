@@ -9,6 +9,8 @@ namespace JoyfulPascal.Miyuki.Core
     /// </summary>
     public sealed class MiyukiOutlineRenderFeature : ScriptableRendererFeature
     {
+        public static bool SuppressOutlines { get; set; }
+
         private RenderObjectsPass _opaquePass;
         private RenderObjectsPass _transparentPass;
 
@@ -34,6 +36,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
+            if (SuppressOutlines) return;
             if (_opaquePass != null) renderer.EnqueuePass(_opaquePass);
             if (_transparentPass != null) renderer.EnqueuePass(_transparentPass);
         }

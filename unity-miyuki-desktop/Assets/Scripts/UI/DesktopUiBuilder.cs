@@ -121,6 +121,8 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI ActiveAvatarLabel;
         public Button LoadCustomVrmButton;
         public Button ResetDefaultVrmButton;
+        public Button RenderStyleCycleButton;
+        public TextMeshProUGUI RenderStyleCycleLabel;
         public Slider BustSlider;
         public TextMeshProUGUI BustValueText;
         public Slider WaistSlider;
@@ -1192,6 +1194,11 @@ namespace JoyfulPascal.Desktop.UI
             view.LoadCustomVrmButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             view.ResetDefaultVrmButton = DesktopUiTheme.CreateButton("ResetVrmBtn", vrmBtns, theme, "Reset Default VRM", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 11f, null, 26f, false, out _);
             view.ResetDefaultVrmButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            RectTransform renderStyleRow = DesktopUiTheme.CreateRow("RenderStyleRow", col, 6f, 26f);
+            TextMeshProUGUI renderStyleHeader = DesktopUiTheme.CreateText("RenderStyleLabel", renderStyleRow, theme, "Render Style", 11f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            renderStyleHeader.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.RenderStyleCycleButton = DesktopUiTheme.CreateButton("RenderStyleCycleBtn", renderStyleRow, theme, "Auto", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, 152f, 26f, false, out view.RenderStyleCycleLabel);
 
             DesktopUiTheme.CreateText("PropsHeader", col, theme, "Body Proportions", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.BustSlider = DesktopUiTheme.CreateLabeledSlider("BustSlider", col, theme, "Bust", 0f, 1.5f, 0f, out view.BustValueText);

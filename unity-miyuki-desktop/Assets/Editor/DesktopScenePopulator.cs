@@ -589,6 +589,10 @@ namespace JoyfulPascal.Desktop.Editor
             Shader crystalHoloFloorShader = Shader.Find("JoyfulPascal/CrystalHoloStageFloor");
             Shader studioStageBackdropShader = Shader.Find("JoyfulPascal/AnimeStudioBackdrop") ?? Shader.Find("JoyfulPascal/StudioStageBackdrop");
             Shader contactShadowShader = Shader.Find("JoyfulPascal/ContactShadow");
+            Shader pbrSkinSssShader = Shader.Find("JoyfulPascal/SemiRealisticSkinSSS");
+            Shader pbrHairAnisoShader = Shader.Find("JoyfulPascal/SemiRealisticHairAniso");
+            Shader pbrEyeCorneaShader = Shader.Find("JoyfulPascal/SemiRealisticEyeCornea");
+            Shader urpLitShader = Shader.Find("Universal Render Pipeline/Lit");
             Shader tmpSdfShader = Shader.Find("TextMeshPro/Distance Field");
             Shader tmpMobileSdfShader = Shader.Find("TextMeshPro/Mobile/Distance Field");
 
@@ -628,6 +632,13 @@ namespace JoyfulPascal.Desktop.Editor
             {
                 TryAddVariant(svc, contactShadowShader, PassType.ScriptableRenderPipeline);
             }
+            Shader[] pbrShaders = { pbrSkinSssShader, pbrHairAnisoShader, pbrEyeCorneaShader, urpLitShader };
+            foreach (Shader s in pbrShaders)
+            {
+                if (s == null) continue;
+                TryAddVariant(svc, s, PassType.ScriptableRenderPipeline);
+                TryAddVariant(svc, s, PassType.ShadowCaster);
+            }
             EditorUtility.SetDirty(svc);
 
             UnityEngine.Object gsAsset = UnityEngine.Rendering.GraphicsSettings.GetGraphicsSettings();
@@ -641,7 +652,9 @@ namespace JoyfulPascal.Desktop.Editor
                 {
                     mtoonShader, bangsShader, browShader,
                     aaaFaceShader, aaaHairShader, aaaEyeShader, aaaEyeHighlightShader, aaaMouthShader, aaaSheerShader, aaaToonShader, glassLensShader,
-                    celToonShader, frostedUiShader, kawaseBlurShader, overlaySsaaShader, crystalHoloFloorShader, studioStageBackdropShader, contactShadowShader, tmpSdfShader, tmpMobileSdfShader
+                    celToonShader, frostedUiShader, kawaseBlurShader, overlaySsaaShader, crystalHoloFloorShader, studioStageBackdropShader, contactShadowShader,
+                    pbrSkinSssShader, pbrHairAnisoShader, pbrEyeCorneaShader, urpLitShader,
+                    tmpSdfShader, tmpMobileSdfShader
                 };
                 foreach (Shader req in requiredShaders)
                 {

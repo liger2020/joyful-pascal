@@ -175,7 +175,9 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             string rendersDir = Path.Combine(repoRoot, "renders");
             Directory.CreateDirectory(rendersDir);
 
-            // Switch to 1280x720 Frosted-Glass Cozy Studio Mode
+            // Switch to 1280x720 Frosted-Glass Cozy Studio Mode (strictly AnimeToon)
+            bridge.SetAvatarRenderStyle("Auto");
+            Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
             app.WindowController.SetMode(DesktopWindowMode.Studio);
             bridge.SetBackdropPreset("Cozy Study Desk");
             bridge.SetWorkPeriod("Night", immediate: true);
@@ -916,6 +918,79 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
 
             bridge.DanceController.ExitDanceMode();
             app.CompanionUi.CloseAllDrawers();
+        }
+
+        [UnityTest]
+        public IEnumerator Round24D_CaptureDualStylePbrShowcaseRenders()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var urpSetup = UnityEngine.Object.FindAnyObjectByType<MiyukiUrpSetup>();
+            var volume = UnityEngine.Object.FindAnyObjectByType<UnityEngine.Rendering.Volume>();
+            Camera mainCam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(urpSetup, Is.Not.Null);
+            Assert.That(volume, Is.Not.Null);
+            Assert.That(mainCam, Is.Not.Null);
+
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string round24dDir = Path.Combine(repoRoot, "renders", "round24d");
+            Directory.CreateDirectory(round24dDir);
+
+            // Ensure default Auto detects AnimeToon before switching
+            bridge.SetAvatarRenderStyle("Auto");
+            Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
+
+            // 1. SemiRealisticPBR Showcase (Noon + Daylight Sun)
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            app.CompanionUi.CloseAllDrawers();
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetEnvironmentPreset("Daylight Sun");
+            bridge.SetWorkPeriod("Noon", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            bridge.SetCameraPreset("Front Seated");
+            bridge.SetExpression("neutral");
+            bridge.SetMicroExpression("softCatSmile", 0.42f);
+            bridge.SetMicroExpression("cheekBlush", 0.30f);
+            bridge.SetAvatarRenderStyle("SemiRealisticPBR");
+            yield return new WaitForSeconds(0.55f);
+
+            Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.SemiRealisticPbr));
+            Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.True);
+            Assert.That(bridge.IblProbeController, Is.Not.Null);
+            Assert.That(bridge.IblProbeController.IsIblActive, Is.True);
+            Assert.That(volume.sharedProfile.TryGet<Tonemapping>(out var tm), Is.True);
+            Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.ACES));
+
+            string studioPbrPath = Path.Combine(round24dDir, "pbr_style_showcase_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, studioPbrPath);
+            AssertHudHasVisiblePixels(studioPbrPath);
+
+            // 2. SemiRealisticPBR Sunset (Sunset + Sunset Warmth IBL)
+            bridge.SetEnvironmentPreset("Sunset Warmth");
+            bridge.SetWorkPeriod("Sunset", immediate: true);
+            yield return new WaitForSeconds(0.55f);
+            Assert.That(bridge.IblProbeController.LastWorkPeriod, Is.EqualTo(WorkPeriod.Sunset));
+
+            string sunsetPbrPath = Path.Combine(round24dDir, "pbr_style_sunset_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, sunsetPbrPath);
+            AssertHudHasVisiblePixels(sunsetPbrPath);
+
+            // CRITICAL: Restore pure AnimeToon + Studio Dark + Night cleanly before returning
+            bridge.SetAvatarRenderStyle("Auto");
+            bridge.SetEnvironmentPreset("Studio Dark");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            yield return null;
+
+            Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
+            Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.False);
+            Assert.That(bridge.IblProbeController.IsIblActive, Is.False);
+            Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.Neutral));
         }
     }
 }

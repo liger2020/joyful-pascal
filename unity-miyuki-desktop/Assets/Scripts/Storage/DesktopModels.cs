@@ -57,6 +57,7 @@ namespace JoyfulPascal.Desktop.Storage
         public string weatherPreset = "Clear";
         public string activeModelSource = "shiba_miyuki.vrm";
         public string interactionLiveliness = "natural";
+        public string avatarRenderStyle = "Auto";
         public BodyProportionsDto bodyProportions = new BodyProportionsDto();
 
         public CompanionSettingsDto Clone()
@@ -79,6 +80,7 @@ namespace JoyfulPascal.Desktop.Storage
                 weatherPreset = weatherPreset,
                 activeModelSource = activeModelSource,
                 interactionLiveliness = InteractionLivelinessProfile.Normalize(interactionLiveliness),
+                avatarRenderStyle = AvatarStyleProfileHelper.NormalizeMode(avatarRenderStyle),
                 bodyProportions = bodyProportions != null ? bodyProportions.Clone() : new BodyProportionsDto()
             };
         }

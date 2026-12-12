@@ -43,6 +43,7 @@ object MiyukiBridgeScriptBuilder {
   val VALID_WEATHER_PRESETS = setOf("Clear", "LightRain", "Snowflakes", "CherryBlossoms", "ShootingStars", "Fireworks")
   val VALID_ACTIVITIES = setOf("SeatedIdle", "WorkingFocus", "SippingTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest")
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
+  val VALID_RENDER_STYLES = setOf("Auto", "AnimeToon", "SemiRealisticPBR")
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
 
   fun isValidCustomDanceUrl(url: String?): Boolean {
@@ -215,6 +216,20 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(matched)
     return "window.CompanionBridge && window.CompanionBridge.setActivity($quoted);"
   }
+
+  fun normalizeRenderStyle(style: String?): String {
+    return when (normalizeEnumToken(style ?: "")) {
+      "animetoon", "anime", "animecel", "toon" -> "AnimeToon"
+      "semirealisticpbr", "semirealpbr", "pbr", "semirealistic" -> "SemiRealisticPBR"
+      else -> "Auto"
+    }
+  }
+
+  fun buildSetRenderStyle(style: String): String {
+    val matched = normalizeRenderStyle(style)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setRenderStyle($quoted);"
+  }
 }
 
 class VrmViewportController {
@@ -356,6 +371,10 @@ class VrmViewportController {
 
   fun setActivity(activity: String) {
     evalJs(MiyukiBridgeScriptBuilder.buildSetActivity(activity))
+  }
+
+  fun setRenderStyle(style: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetRenderStyle(style))
   }
 
   fun setBodyMorph(name: String, value: Float) {

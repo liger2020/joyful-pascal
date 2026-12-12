@@ -364,6 +364,7 @@ namespace JoyfulPascal.Desktop.UI
             _bridge?.SetWorkPeriod(_companionSettings.workPeriod, immediate: true);
             _bridge?.SetWeatherPreset(_companionSettings.weatherPreset, immediate: true);
             _bridge?.SetLiveliness(_companionSettings.interactionLiveliness);
+            _bridge?.SetAvatarRenderStyle(_companionSettings.avatarRenderStyle);
             if (_companionSettings.bodyProportions != null)
             {
                 _bridge?.SetBodyProportions(
@@ -969,6 +970,7 @@ namespace JoyfulPascal.Desktop.UI
             // Avatar Tab
             _view.LoadCustomVrmButton.onClick.AddListener(OnLoadCustomVrmClicked);
             _view.ResetDefaultVrmButton.onClick.AddListener(OnResetDefaultVrmClicked);
+            _view.RenderStyleCycleButton?.onClick.AddListener(OnCycleAvatarRenderStyleClicked);
             _view.BustSlider.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
             _view.WaistSlider.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
             _view.HipSlider.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
@@ -1632,6 +1634,31 @@ namespace JoyfulPascal.Desktop.UI
             SetSettingsFeedback("Restored default Shiba Miyuki avatar.", isError: false);
         }
 
+        private void OnCycleAvatarRenderStyleClicked()
+        {
+            if (_companionSettings == null) return;
+            AvatarRenderStyleMode current = AvatarStyleProfileHelper.ParseMode(_companionSettings.avatarRenderStyle);
+            AvatarRenderStyleMode next = current switch
+            {
+                AvatarRenderStyleMode.Auto => AvatarRenderStyleMode.AnimeToon,
+                AvatarRenderStyleMode.AnimeToon => AvatarRenderStyleMode.SemiRealisticPbr,
+                _ => AvatarRenderStyleMode.Auto
+            };
+            string nextStr = AvatarStyleProfileHelper.ToConfigString(next);
+            _companionSettings.avatarRenderStyle = nextStr;
+            _bridge?.SetAvatarRenderStyle(nextStr);
+            SaveCompanionSettings();
+            UpdateRenderStyleButtonLabel();
+            SetSettingsFeedback($"Render Style: {AvatarStyleProfileHelper.ToDisplayLabel(next)}", isError: false);
+        }
+
+        private void UpdateRenderStyleButtonLabel()
+        {
+            if (_view?.RenderStyleCycleLabel == null) return;
+            AvatarRenderStyleMode mode = AvatarStyleProfileHelper.ParseMode(_companionSettings?.avatarRenderStyle);
+            _view.RenderStyleCycleLabel.text = AvatarStyleProfileHelper.ToDisplayLabel(mode);
+        }
+
         private void OnBodyProportionSliderChanged()
         {
             if (_view == null) return;
@@ -2171,6 +2198,7 @@ namespace JoyfulPascal.Desktop.UI
             UpdateLivelinessButtons();
             UpdateBackdropPresetButtons();
             UpdateWorkPeriodAndWeatherButtons();
+            UpdateRenderStyleButtonLabel();
         }
 
         private void UpdateWorkPeriodAndWeatherButtons()

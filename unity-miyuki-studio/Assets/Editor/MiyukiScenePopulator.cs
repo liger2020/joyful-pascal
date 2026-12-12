@@ -611,7 +611,7 @@ namespace JoyfulPascal.Companion.Editor
             AssetDatabase.SaveAssets();
         }
 
-        private static void EnsureCharacterShadersPreserved()
+        public static void EnsureCharacterShadersPreserved()
         {
             UnityEngine.Object gsAsset = UnityEngine.Rendering.GraphicsSettings.GetGraphicsSettings();
             if (gsAsset == null) return;
@@ -635,7 +635,11 @@ namespace JoyfulPascal.Companion.Editor
                 "JoyfulPascal/OverlaySsaaDownsample",
                 "JoyfulPascal/CrystalHoloStageFloor",
                 "JoyfulPascal/AnimeStudioBackdrop",
-                "JoyfulPascal/ContactShadow"
+                "JoyfulPascal/ContactShadow",
+                "JoyfulPascal/SemiRealisticSkinSSS",
+                "JoyfulPascal/SemiRealisticHairAniso",
+                "JoyfulPascal/SemiRealisticEyeCornea",
+                "Universal Render Pipeline/Lit"
             };
 
             var gsSo = new SerializedObject(gsAsset);
@@ -664,6 +668,7 @@ namespace JoyfulPascal.Companion.Editor
                 }
             }
             gsSo.ApplyModifiedPropertiesWithoutUndo();
+            AssetDatabase.SaveAssets();
         }
 
         private static void ConfigureGlbImporter(string glbPath)

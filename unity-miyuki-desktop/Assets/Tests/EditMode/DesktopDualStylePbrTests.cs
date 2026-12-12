@@ -1,0 +1,466 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Avatar;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.UI;
+using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace JoyfulPascal.Desktop.Tests.EditMode
+{
+    [TestFixture]
+    public sealed class DesktopDualStylePbrTests
+    {
+        private const string DesktopScenePath = "Assets/Scenes/DesktopCompanion.unity";
+
+        private sealed class FakeWindowAdapter : IWindowNativeAdapter
+        {
+            public event Action<TrayMenuCommand> OnTrayCommand { add { } remove { } }
+            public event Action OnSummonHotkeyPressed { add { } remove { } }
+            public event Action OnPushToTalkHotkeyPressed { add { } remove { } }
+            public event Action OnDisplayChanged { add { } remove { } }
+            public void SetWindowModeStyle(DesktopWindowMode mode, bool clickThrough) { }
+            public void SetClickThrough(bool clickThrough) { }
+            public void ShowWindow(bool visible) { }
+            public bool IsWindowVisible() => true;
+            public bool IsWindowMinimized() => false;
+            public WindowRect GetWindowRect() => new WindowRect(0, 0, 1280, 720);
+            public void SetWindowRect(int x, int y, int width, int height) { }
+            public Vector2Int GetCursorScreenPos() => new Vector2Int(640, 360);
+            public bool TryGetCursorClientPoint(out int cx, out int cy, out int cw, out int ch) { cx = 640; cy = 360; cw = 1280; ch = 720; return true; }
+            public bool IsFullscreenAppActive() => false;
+            public IReadOnlyList<MonitorWorkArea> GetMonitorWorkAreas() => new[] { new MonitorWorkArea(0, 0, 1920, 1080, true, "DISPLAY1") };
+            public MonitorWorkArea GetPrimaryWorkArea() => new MonitorWorkArea(0, 0, 1920, 1080, true, "DISPLAY1");
+            public MonitorWorkArea GetCurrentMonitorWorkArea() => new MonitorWorkArea(0, 0, 1920, 1080, true, "DISPLAY1");
+            public void ShowTrayIcon(string tooltip) { }
+            public void UpdateTrayMenuState(bool isVisible, DesktopWindowMode mode, bool clickThroughLocked, bool focusTimerRunning = false) { }
+            public void HideTrayIcon() { }
+            public bool RegisterSummonHotkey() => true;
+            public void UnregisterSummonHotkey() { }
+            public bool RegisterPushToTalkHotkey() => true;
+            public void UnregisterPushToTalkHotkey() { }
+            public string OpenFileDialog(string title, string filter, string defaultExt) => null;
+            public string SaveFileDialog(string title, string filter, string defaultExt, string defaultFileName) => null;
+            public void ProcessNativeMessages() { }
+            public void Dispose() { }
+        }
+
+        private sealed class FakeVoiceProvider : IVoiceProvider
+        {
+            public bool IsSpeaking => false;
+            public string ActiveVoiceName => "StubVoice";
+            public void Speak(string text, float rate = 1f, float volume = 1f) { }
+            public void Stop() { }
+            public void Dispose() { }
+        }
+
+        private sealed class FakeLlmProvider : ILlmProvider
+        {
+            public LlmConnectionState LastConnectionState => LlmConnectionState.Connected;
+            public string ActiveBackendLabel => "Stub";
+            public System.Threading.Tasks.Task<IReadOnlyList<string>> DiscoverModelsAsync(string baseUrl, System.Threading.CancellationToken ct = default)
+                => System.Threading.Tasks.Task.FromResult<IReadOnlyList<string>>(new[] { "stub" });
+            public System.Threading.Tasks.Task<IReadOnlyList<string>> DiscoverModelsAsync(string baseUrl, LlmBackendKind backend, System.Threading.CancellationToken ct = default)
+                => System.Threading.Tasks.Task.FromResult<IReadOnlyList<string>>(new[] { "stub" });
+            public System.Threading.Tasks.Task<bool> WarmupAsync(string baseUrl, LlmBackendKind backend = LlmBackendKind.LmStudio, string model = null, System.Threading.CancellationToken ct = default)
+                => System.Threading.Tasks.Task.FromResult(true);
+            public System.Threading.Tasks.Task<LlmChatResponse> StreamChatAsync(LlmChatRequest request, Action<string> onPartialCleanText, System.Threading.CancellationToken ct = default)
+                => System.Threading.Tasks.Task.FromResult(new LlmChatResponse("ok", "ok", "neutral", "Idle", false, "Stub", 10f, "stub"));
+        }
+
+        private readonly List<UnityEngine.Object> _created = new List<UnityEngine.Object>();
+        private string _tempDir;
+        private DefaultReflectionMode _prevReflectionMode;
+        private Texture _prevReflectionTex;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "MiyukiDualStyleTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_tempDir);
+            _prevReflectionMode = RenderSettings.defaultReflectionMode;
+            _prevReflectionTex = RenderSettings.customReflectionTexture;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            MiyukiOutlineRenderFeature.SuppressOutlines = false;
+            RenderSettings.defaultReflectionMode = _prevReflectionMode;
+            RenderSettings.customReflectionTexture = _prevReflectionTex;
+
+            DesktopCompanionApp.AutoInitializeOnAwake = true;
+            DesktopCompanionApp.StorageRootOverrideForTests = null;
+            DesktopCompanionApp.WindowAdapterOverrideForTests = null;
+            DesktopCompanionApp.VoiceProviderOverrideForTests = null;
+            DesktopCompanionApp.LlmProviderOverrideForTests = null;
+            DesktopCompanionApp.SttProviderOverrideForTests = null;
+
+            for (int i = _created.Count - 1; i >= 0; i--)
+            {
+                if (_created[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(_created[i]);
+                }
+            }
+            _created.Clear();
+
+            if (Directory.Exists(_tempDir))
+            {
+                Directory.Delete(_tempDir, recursive: true);
+            }
+        }
+
+        private T Track<T>(T obj) where T : UnityEngine.Object
+        {
+            _created.Add(obj);
+            return obj;
+        }
+
+        [Test]
+        public void PbrShaders_CompileCleanly_AreSupported_HaveExpectedProperties_AndAreAlwaysIncluded()
+        {
+            string[] pbrShaderNames =
+            {
+                "JoyfulPascal/SemiRealisticSkinSSS",
+                "JoyfulPascal/SemiRealisticHairAniso",
+                "JoyfulPascal/SemiRealisticEyeCornea",
+                "Universal Render Pipeline/Lit"
+            };
+
+            foreach (string sName in pbrShaderNames)
+            {
+                Shader shader = Shader.Find(sName);
+                Assert.That(shader, Is.Not.Null, $"Shader not found: {sName}");
+                Assert.That(shader.isSupported, Is.True, $"Shader unsupported: {sName}");
+                Assert.That(ShaderUtil.ShaderHasError(shader), Is.False, $"Shader compilation error in {sName}");
+            }
+
+            Shader skin = Shader.Find("JoyfulPascal/SemiRealisticSkinSSS");
+            Assert.That(skin.FindPropertyIndex("_SssColor"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(skin.FindPropertyIndex("_SssStrength"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(skin.FindPropertyIndex("_WrapFactor"), Is.GreaterThanOrEqualTo(0));
+
+            Shader hair = Shader.Find("JoyfulPascal/SemiRealisticHairAniso");
+            Assert.That(hair.FindPropertyIndex("_PrimaryShift"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(hair.FindPropertyIndex("_SecondaryShift"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(hair.FindPropertyIndex("_TransmissionStrength"), Is.GreaterThanOrEqualTo(0));
+
+            Shader eye = Shader.Find("JoyfulPascal/SemiRealisticEyeCornea");
+            Assert.That(eye.FindPropertyIndex("_CorneaIor"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(eye.FindPropertyIndex("_IrisDepth"), Is.GreaterThanOrEqualTo(0));
+            Assert.That(eye.FindPropertyIndex("_CatchlightBoost"), Is.GreaterThanOrEqualTo(0));
+
+            UnityEngine.Object gsAsset = GraphicsSettings.GetGraphicsSettings();
+            Assert.That(gsAsset, Is.Not.Null);
+            var gsSo = new SerializedObject(gsAsset);
+            SerializedProperty alwaysProp = gsSo.FindProperty("m_AlwaysIncludedShaders");
+            Assert.That(alwaysProp, Is.Not.Null);
+
+            var includedNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < alwaysProp.arraySize; i++)
+            {
+                if (alwaysProp.GetArrayElementAtIndex(i).objectReferenceValue is Shader s)
+                {
+                    includedNames.Add(s.name);
+                }
+            }
+
+            foreach (string required in pbrShaderNames)
+            {
+                Assert.That(includedNames.Contains(required), Is.True,
+                    $"AlwaysIncludedShaders missing '{required}'. Run DesktopScenePopulator / BuildWindowsX64 first.");
+            }
+        }
+
+        [Test]
+        public void AvatarStyleDetector_AutoAndExplicitModes_ClassifyAnimeAndPbrCorrectly()
+        {
+            Shader mtoonShader = Shader.Find("VRM10/Universal Render Pipeline/MToon10") ?? Shader.Find("JoyfulPascal/AAAAnimeFace");
+            Shader urpLitShader = Shader.Find("Universal Render Pipeline/Lit");
+            Assert.That(mtoonShader, Is.Not.Null);
+            Assert.That(urpLitShader, Is.Not.Null);
+
+            GameObject animeRoot = Track(new GameObject("AnimeAvatarRoot"));
+            var animeRend = animeRoot.AddComponent<MeshRenderer>();
+            Material animeMat = Track(new Material(mtoonShader) { name = "mat_face" });
+            animeRend.sharedMaterial = animeMat;
+
+            AvatarStyleDetectionReport autoAnime = AvatarStyleDetector.DetectRenderProfile(animeRoot, AvatarRenderStyleMode.Auto);
+            Assert.That(autoAnime.ResolvedProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
+            Assert.That(autoAnime.AnimeMaterialCount, Is.EqualTo(1));
+
+            AvatarStyleDetectionReport forcedPbr = AvatarStyleDetector.DetectRenderProfile(animeRoot, AvatarRenderStyleMode.SemiRealisticPbr);
+            Assert.That(forcedPbr.ResolvedProfile, Is.EqualTo(ResolvedAvatarRenderProfile.SemiRealisticPbr));
+
+            GameObject pbrRoot = Track(new GameObject("PbrAvatarRoot"));
+            var pbrRend = pbrRoot.AddComponent<MeshRenderer>();
+            Material pbrMat = Track(new Material(urpLitShader) { name = "mat_skin" });
+            pbrRend.sharedMaterial = pbrMat;
+
+            AvatarStyleDetectionReport autoPbr = AvatarStyleDetector.DetectRenderProfile(pbrRoot, AvatarRenderStyleMode.Auto);
+            Assert.That(autoPbr.ResolvedProfile, Is.EqualTo(ResolvedAvatarRenderProfile.SemiRealisticPbr));
+            Assert.That(autoPbr.PbrMaterialCount, Is.EqualTo(1));
+            Assert.That(autoPbr.AnimeMaterialCount, Is.EqualTo(0));
+
+            AvatarStyleDetectionReport forcedAnime = AvatarStyleDetector.DetectRenderProfile(pbrRoot, AvatarRenderStyleMode.AnimeToon);
+            Assert.That(forcedAnime.ResolvedProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
+
+            Assert.That(AvatarStyleProfileHelper.NormalizeMode("anime cel"), Is.EqualTo("AnimeToon"));
+            Assert.That(AvatarStyleProfileHelper.NormalizeMode("Semi-Real PBR"), Is.EqualTo("SemiRealisticPBR"));
+            Assert.That(AvatarStyleProfileHelper.NormalizeMode("'; alert(1);"), Is.EqualTo("Auto"));
+        }
+
+        [Test]
+        public void MiyukiPbrMaterialUtility_BidirectionalSwitch_PreservesOriginalShadersTexturesAndReceiveShadows()
+        {
+            Shader mtoonShader = Shader.Find("VRM10/Universal Render Pipeline/MToon10");
+            Shader aaaFaceShader = Shader.Find("JoyfulPascal/AAAAnimeFace");
+            Shader aaaHairShader = Shader.Find("JoyfulPascal/AAAAnimeHair");
+            Shader aaaEyeShader = Shader.Find("JoyfulPascal/AAAAnimeEye");
+            Shader aaaToonShader = Shader.Find("JoyfulPascal/AAAAnimeToon");
+            Assert.That(mtoonShader, Is.Not.Null);
+            Assert.That(aaaFaceShader, Is.Not.Null);
+            Assert.That(aaaHairShader, Is.Not.Null);
+            Assert.That(aaaEyeShader, Is.Not.Null);
+            Assert.That(aaaToonShader, Is.Not.Null);
+
+            Texture2D skinTex = Track(new Texture2D(4, 4));
+            Texture2D hairTex = Track(new Texture2D(4, 4));
+            Texture2D eyeTex = Track(new Texture2D(4, 4));
+            Texture2D uniformTex = Track(new Texture2D(4, 4));
+            Texture2D capeTex = Track(new Texture2D(4, 4));
+
+            GameObject root = Track(new GameObject("TestAvatarRoot"));
+            Renderer skinR = CreateSubRenderer(root, "Face", aaaFaceShader, "mat_face_skin", skinTex, out Material skinMat);
+            Renderer hairR = CreateSubRenderer(root, "Hair", aaaHairShader, "mat_hair_main", hairTex, out Material hairMat);
+            Renderer eyeR = CreateSubRenderer(root, "Eye", aaaEyeShader, "mat_face_eye", eyeTex, out Material eyeMat);
+            Renderer uniR = CreateSubRenderer(root, "Uniform", aaaToonShader, "mat_uniform_skirt", uniformTex, out Material uniMat);
+            Renderer capeR = CreateSubRenderer(root, "Cape", mtoonShader, "mat_custom_cape", capeTex, out Material capeMat);
+            if (capeMat.HasProperty("_AlphaMode")) capeMat.SetInt("_AlphaMode", 2);
+            capeMat.EnableKeyword("_ALPHABLEND_ON");
+            capeMat.renderQueue = (int)RenderQueue.Transparent;
+            Texture2D skinEmissionTex = Track(new Texture2D(4, 4));
+            if (skinMat.HasProperty("_EmissionMap")) skinMat.SetTexture("_EmissionMap", skinEmissionTex);
+            bool origCapeDepthOnly = capeMat.GetShaderPassEnabled("DepthOnly");
+            string origCapeRenderType = capeMat.GetTag("RenderType", false, string.Empty);
+
+            skinR.receiveShadows = false;
+            hairR.receiveShadows = false;
+            eyeR.receiveShadows = false;
+            uniR.receiveShadows = false;
+            capeR.receiveShadows = false;
+            int origSkinQueue = skinMat.renderQueue;
+            int origCapeQueue = capeMat.renderQueue;
+
+            MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(root);
+
+            Assert.That(skinMat.shader.name, Is.EqualTo("JoyfulPascal/SemiRealisticSkinSSS"));
+            Assert.That(hairMat.shader.name, Is.EqualTo("JoyfulPascal/SemiRealisticHairAniso"));
+            Assert.That(eyeMat.shader.name, Is.EqualTo("JoyfulPascal/SemiRealisticEyeCornea"));
+            Assert.That(uniMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(capeMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(capeMat.GetShaderPassEnabled("DepthOnly"), Is.False);
+            Assert.That(capeMat.GetTag("RenderType", false, string.Empty), Is.EqualTo("Transparent"));
+            Assert.That(skinMat.GetTexture("_BaseMap"), Is.SameAs(skinTex));
+            Assert.That(hairMat.GetTexture("_BaseMap"), Is.SameAs(hairTex));
+            Assert.That(eyeMat.GetTexture("_BaseMap"), Is.SameAs(eyeTex));
+            Assert.That(uniMat.GetTexture("_BaseMap"), Is.SameAs(uniformTex));
+            Assert.That(capeMat.GetTexture("_BaseMap"), Is.SameAs(capeTex));
+            Assert.That(skinR.receiveShadows, Is.True);
+            Assert.That(hairR.receiveShadows, Is.True);
+
+            MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(root);
+
+            Assert.That(skinMat.shader, Is.SameAs(aaaFaceShader));
+            Assert.That(hairMat.shader, Is.SameAs(aaaHairShader));
+            Assert.That(eyeMat.shader, Is.SameAs(aaaEyeShader));
+            Assert.That(uniMat.shader, Is.SameAs(aaaToonShader));
+            Assert.That(capeMat.shader, Is.SameAs(mtoonShader));
+            Assert.That(skinMat.renderQueue, Is.EqualTo(origSkinQueue));
+            Assert.That(capeMat.renderQueue, Is.EqualTo(origCapeQueue));
+            Assert.That(capeMat.GetShaderPassEnabled("DepthOnly"), Is.EqualTo(origCapeDepthOnly));
+            Assert.That(capeMat.GetTag("RenderType", false, string.Empty), Is.EqualTo(origCapeRenderType));
+            if (skinMat.HasProperty("_EmissionMap")) Assert.That(skinMat.GetTexture("_EmissionMap"), Is.SameAs(skinEmissionTex));
+            if (skinMat.HasProperty("_OcclusionMap")) Assert.That(skinMat.GetTexture("_OcclusionMap"), Is.Null);
+            Assert.That(skinR.receiveShadows, Is.False);
+            Assert.That(hairR.receiveShadows, Is.False);
+            Assert.That(eyeR.receiveShadows, Is.False);
+            Assert.That(uniR.receiveShadows, Is.False);
+            Assert.That(capeR.receiveShadows, Is.False);
+        }
+
+        [Test]
+        public void MiyukiIblProbeController_Generates64x64CubemapsPerPeriod_AndCleansUpOnDestroy()
+        {
+            GameObject host = new GameObject("TestIblHost");
+            var probeCtrl = host.AddComponent<MiyukiIblProbeController>();
+
+            probeCtrl.SetPbrIblActive(true, WorkPeriod.Morning, "Studio Dark");
+            Assert.That(probeCtrl.IsIblActive, Is.True);
+            Assert.That(probeCtrl.ActiveCubemap, Is.Not.Null);
+            Assert.That(probeCtrl.ActiveCubemap.width, Is.EqualTo(64));
+            Assert.That(probeCtrl.Probe.enabled, Is.True);
+            Assert.That(RenderSettings.defaultReflectionMode, Is.EqualTo(DefaultReflectionMode.Custom));
+            Assert.That(RenderSettings.customReflectionTexture, Is.SameAs(probeCtrl.ActiveCubemap));
+            Color morningTop = probeCtrl.ActiveCubemap.GetPixel(CubemapFace.PositiveY, 32, 32);
+
+            probeCtrl.SetPbrIblActive(true, WorkPeriod.Sunset, "Sunset Warmth");
+            Color sunsetHorizon = probeCtrl.ActiveCubemap.GetPixel(CubemapFace.PositiveZ, 32, 32);
+            probeCtrl.EnsureForWorkPeriod(WorkPeriod.Sunset);
+            Assert.That(probeCtrl.LastEnvironmentPreset, Is.EqualTo("Sunset Warmth"),
+                "EnsureForWorkPeriod(period) without preset arg must preserve active environmentPreset.");
+            probeCtrl.SetPbrIblActive(true, WorkPeriod.Night, "Midnight Neon");
+            Color nightTop = probeCtrl.ActiveCubemap.GetPixel(CubemapFace.PositiveY, 32, 32);
+            probeCtrl.SetPbrIblActive(true, WorkPeriod.Noon, "Daylight Sun");
+            Color noonTop = probeCtrl.ActiveCubemap.GetPixel(CubemapFace.PositiveY, 32, 32);
+
+            Assert.That(morningTop, Is.Not.EqualTo(nightTop));
+            Assert.That(noonTop, Is.Not.EqualTo(sunsetHorizon));
+
+            probeCtrl.SetPbrIblActive(false, WorkPeriod.Noon, "Daylight Sun");
+            Assert.That(probeCtrl.IsIblActive, Is.False);
+            Assert.That(probeCtrl.Probe.enabled, Is.False);
+            Assert.That(RenderSettings.defaultReflectionMode, Is.EqualTo(DefaultReflectionMode.Skybox));
+
+            Cubemap createdCube = probeCtrl.ActiveCubemap;
+            UnityEngine.Object.DestroyImmediate(host);
+            Assert.That(createdCube == null, Is.True, "Cubemap must be destroyed in OnDestroy.");
+        }
+
+        [Test]
+        public void DesktopSceneBridge_AndUrpSetup_SwitchBetweenAnimeToonAndSemiRealisticPbrCleanly()
+        {
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var urpSetup = UnityEngine.Object.FindAnyObjectByType<MiyukiUrpSetup>();
+            var volume = UnityEngine.Object.FindAnyObjectByType<Volume>();
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(urpSetup, Is.Not.Null);
+            Assert.That(volume, Is.Not.Null);
+
+            try
+            {
+                bridge.SetAvatarRenderStyle("Auto");
+                Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon),
+                    "Default shiba_miyuki.vrm must auto-detect as AnimeToon.");
+                Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.False);
+                Assert.That(volume.sharedProfile.TryGet<Tonemapping>(out var tm), Is.True);
+                Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.Neutral));
+
+                bridge.SetAvatarRenderStyle("SemiRealisticPBR");
+                Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.SemiRealisticPbr));
+                Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.True);
+                Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.ACES));
+                Assert.That(bridge.IblProbeController, Is.Not.Null);
+                Assert.That(bridge.IblProbeController.IsIblActive, Is.True);
+
+                bridge.SetAvatarRenderStyle("Auto");
+                Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
+                Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.False);
+                Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.Neutral));
+                Assert.That(bridge.IblProbeController.IsIblActive, Is.False);
+            }
+            finally
+            {
+                bridge.SetAvatarRenderStyle("Auto");
+            }
+        }
+
+        [Test]
+        public void CompanionBackupSerializer_AvatarRenderStyle_RoundTripsAndSanitizes()
+        {
+            var bundle = new CompanionBackupBundleDto();
+            Assert.That(bundle.settings.avatarRenderStyle, Is.EqualTo("Auto"));
+
+            bundle.settings.avatarRenderStyle = "SemiRealisticPBR";
+            string json = CompanionBackupSerializer.ExportJson(bundle, prettyPrint: false);
+            Assert.That(json, Does.Contain("SemiRealisticPBR"));
+
+            Assert.That(CompanionBackupSerializer.TryImportJson(json, out CompanionBackupBundleDto imported, out string err), Is.True, err);
+            Assert.That(imported.settings.avatarRenderStyle, Is.EqualTo("SemiRealisticPBR"));
+
+            CompanionSettingsDto sanitizedAlias = CompanionBackupSerializer.SanitizeCompanionSettings(
+                new CompanionSettingsDto { avatarRenderStyle = "anime cel" });
+            Assert.That(sanitizedAlias.avatarRenderStyle, Is.EqualTo("AnimeToon"));
+
+            CompanionSettingsDto sanitizedBad = CompanionBackupSerializer.SanitizeCompanionSettings(
+                new CompanionSettingsDto { avatarRenderStyle = "<script>evil()</script>" });
+            Assert.That(sanitizedBad.avatarRenderStyle, Is.EqualTo("Auto"));
+        }
+
+        [Test]
+        public void DesktopCompanionApp_ModulesCountIs8_UiCycleWorks_AndZeroDllImportInUi()
+        {
+            string uiDir = Path.Combine(Application.dataPath, "Scripts", "UI");
+            foreach (string csFile in Directory.GetFiles(uiDir, "*.cs", SearchOption.AllDirectories))
+            {
+                string src = File.ReadAllText(csFile);
+                Assert.That(src, Does.Not.Contain("DllImport"), $"DllImport forbidden in UI file: {csFile}");
+            }
+
+            var camGo = Track(new GameObject("TestDualStyleCam"));
+            camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+
+            var appGo = Track(new GameObject("TestDualStyleApp"));
+            DesktopCompanionApp.AutoInitializeOnAwake = false;
+            DesktopCompanionApp.StorageRootOverrideForTests = _tempDir;
+            DesktopCompanionApp.WindowAdapterOverrideForTests = new FakeWindowAdapter();
+            DesktopCompanionApp.VoiceProviderOverrideForTests = new FakeVoiceProvider();
+            DesktopCompanionApp.LlmProviderOverrideForTests = new FakeLlmProvider();
+
+            var app = appGo.AddComponent<DesktopCompanionApp>();
+            try
+            {
+                app.InitializeApp();
+                Assert.That(app.IsInitialized, Is.True);
+                Assert.That(app.Modules.Count, Is.EqualTo(8));
+
+                DesktopUiView view = app.CompanionUi.View;
+                Assert.That(view, Is.Not.Null);
+                Assert.That(view.HoverDockRect.sizeDelta.x, Is.LessThanOrEqualTo(440f));
+                Assert.That(view.RenderStyleCycleButton, Is.Not.Null);
+                Assert.That(view.RenderStyleCycleLabel.text, Is.EqualTo("Auto"));
+
+                view.RenderStyleCycleButton.onClick.Invoke();
+                Assert.That(app.Storage.LoadCompanionSettings().avatarRenderStyle, Is.EqualTo("AnimeToon"));
+                Assert.That(view.RenderStyleCycleLabel.text, Is.EqualTo("Anime Cel"));
+
+                view.RenderStyleCycleButton.onClick.Invoke();
+                Assert.That(app.Storage.LoadCompanionSettings().avatarRenderStyle, Is.EqualTo("SemiRealisticPBR"));
+                Assert.That(view.RenderStyleCycleLabel.text, Is.EqualTo("Semi-Real PBR"));
+
+                view.RenderStyleCycleButton.onClick.Invoke();
+                Assert.That(app.Storage.LoadCompanionSettings().avatarRenderStyle, Is.EqualTo("Auto"));
+                Assert.That(view.RenderStyleCycleLabel.text, Is.EqualTo("Auto"));
+            }
+            finally
+            {
+                app.ShutdownApp();
+            }
+        }
+
+        private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)
+        {
+            var go = Track(new GameObject(goName));
+            go.transform.SetParent(parent.transform, false);
+            var rend = go.AddComponent<MeshRenderer>();
+            mat = Track(new Material(shader) { name = matName });
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            rend.sharedMaterial = mat;
+            return rend;
+        }
+    }
+}

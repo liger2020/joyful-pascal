@@ -118,7 +118,8 @@ namespace JoyfulPascal.Desktop
 
             ISystemClock clock = new SystemClock();
             var eventBus = new CompanionEventBus();
-            MiyukiUnityBridge bridge = FindAnyObjectByType<MiyukiUnityBridge>();
+            MiyukiUnityBridge[] sceneBridges = FindObjectsByType<MiyukiUnityBridge>(FindObjectsSortMode.InstanceID);
+            MiyukiUnityBridge bridge = sceneBridges != null && sceneBridges.Length > 0 ? sceneBridges[0] : null;
             bridge?.ResolveReferences();
 
             string storageRoot = StorageRootOverrideForTests;
@@ -392,6 +393,7 @@ namespace JoyfulPascal.Desktop
             {
                 Context.Bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = desktop.quietCompanionReactionsEnabled;
             }
+            Context?.Bridge?.SetAvatarRenderStyle(companion.avatarRenderStyle);
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),
                 desktop.autoManageVoiceEngines,
