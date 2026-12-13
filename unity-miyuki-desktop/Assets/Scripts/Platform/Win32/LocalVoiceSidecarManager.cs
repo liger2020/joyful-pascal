@@ -155,7 +155,7 @@ namespace JoyfulPascal.Desktop.Voice
         /// </summary>
         public static string GetDefaultVoiceEnginesRoot()
         {
-            return Path.Combine(DesktopStateRepository.GetDefaultStorageDirectory(), "voice_engines");
+            return Path.Combine(CompanionStoragePaths.GetDefaultStorageDirectory(), "voice_engines");
         }
 
         public void Initialize(CompanionContext context)

@@ -5,7 +5,6 @@ using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
-using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
@@ -44,7 +43,7 @@ namespace JoyfulPascal.Desktop.Voice
         private IWindowNativeAdapter _windowAdapter;
         private ISttProvider _sttProvider;
         private DesktopVoiceManager _voiceManager;
-        private DesktopCompanionUi _companionUi;
+        private ICompanionChatDispatcher _chatDispatcher;
         private ICompanionStorage _storage;
 
         private bool _initialized;
@@ -85,7 +84,7 @@ namespace JoyfulPascal.Desktop.Voice
 
             context.TryGetService(out _sttProvider);
             context.TryGetService(out _voiceManager);
-            context.TryGetService(out _companionUi);
+            _chatDispatcher = context.ChatDispatcher ?? (context.TryGetService(out ICompanionChatDispatcher dispatcher) ? dispatcher : null);
             context.TryGetService(out _storage);
 
             _transcribeCts = new CancellationTokenSource();
@@ -166,7 +165,7 @@ namespace JoyfulPascal.Desktop.Voice
         {
             _eventBus?.Publish(new BargeInRequestedEvent(source));
             _voiceManager?.Stop();
-            _companionUi?.InterruptActiveSpeechAndChat();
+            _chatDispatcher?.InterruptActiveSpeechAndChat();
             _bridge?.SetListening(true, 0.75f);
 
             if (_bridge != null &&
@@ -284,9 +283,9 @@ namespace JoyfulPascal.Desktop.Voice
                 if (clean.Length > 0)
                 {
                     _eventBus?.Publish(new SttTranscriptReadyEvent(clean, _languageHint, autoSubmit: true));
-                    if (_companionUi != null)
+                    if (_chatDispatcher != null)
                     {
-                        await _companionUi.SendChatMessageAsync(clean);
+                        await _chatDispatcher.SendChatMessageAsync(clean);
                     }
                 }
 

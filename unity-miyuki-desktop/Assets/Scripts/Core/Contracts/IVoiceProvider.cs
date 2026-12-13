@@ -13,4 +13,12 @@ namespace JoyfulPascal.Desktop.Voice
         void Speak(string text, float rate, float volume);
         void Stop();
     }
+
+    /// <summary>
+    /// Optional extension for voice providers that support pitch-tuned synthesis (e.g. Windows SAPI 5).
+    /// </summary>
+    public interface IPitchVoiceProvider : IVoiceProvider
+    {
+        void Speak(string text, float rate, float volume, float pitch);
+    }
 }

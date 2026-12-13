@@ -29,6 +29,15 @@ namespace JoyfulPascal.Desktop.Voice
             VoiceVoxSynthesis = 4
         }
 
+        private sealed class NullVoiceProvider : IVoiceProvider
+        {
+            public bool IsSpeaking => false;
+            public string ActiveVoiceName => string.Empty;
+            public void Speak(string text, float rate, float volume) { }
+            public void Stop() { }
+            public void Dispose() { }
+        }
+
         private const string TestVoiceSampleText =
             "Hello! My voice settings are active and ready to assist you.";
         private const string TestVoiceSampleJapanese =
@@ -158,7 +167,7 @@ namespace JoyfulPascal.Desktop.Voice
             IVoiceSidecarManager sidecarManager = null)
         {
             _ownsVoiceProvider = voiceProvider == null;
-            _voiceProvider = voiceProvider ?? new WindowsSapiVoice();
+            _voiceProvider = voiceProvider ?? new NullVoiceProvider();
             _injectedAudioSource = audioSource;
             _audioSource = audioSource;
             _sidecarManager = sidecarManager;
@@ -1115,9 +1124,9 @@ namespace JoyfulPascal.Desktop.Voice
             _lastPlaybackUsedSapiFallback = true;
             _lastBundledLineId = string.Empty;
 
-            if (_voiceProvider is WindowsSapiVoice sapi)
+            if (_voiceProvider is IPitchVoiceProvider pitchProvider)
             {
-                sapi.Speak(text, rate, volume, pitch);
+                pitchProvider.Speak(text, rate, volume, pitch);
             }
             else
             {

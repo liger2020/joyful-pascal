@@ -1,9 +1,9 @@
 ﻿<Solution>
   <Project Path="VRM10.Editor.csproj" />
   <Project Path="VRM10.csproj" />
-  <Project Path="JoyfulPascal.Desktop.csproj" />
   <Project Path="VRM10.MToon10.csproj" />
   <Project Path="UniGLTF.csproj" />
+  <Project Path="JoyfulPascal.Desktop.UI.csproj" />
   <Project Path="UniGLTF.Editor.csproj" />
   <Project Path="UniGLTF.Tests.csproj" />
   <Project Path="UniGLTF.Utils.csproj" />
@@ -11,16 +11,21 @@
   <Project Path="JoyfulPascal.Desktop.EditModeTests.csproj" />
   <Project Path="VRM10.MToon10.Editor.csproj" />
   <Project Path="UniGLTF.UniUnlit.Editor.csproj" />
+  <Project Path="JoyfulPascal.Desktop.Services.csproj" />
   <Project Path="UniHumanoid.csproj" />
   <Project Path="SpringBoneJobs.csproj" />
   <Project Path="FastSpringBone10.csproj" />
+  <Project Path="JoyfulPascal.Desktop.Core.csproj" />
   <Project Path="UniHumanoid.Editor.csproj" />
   <Project Path="VrmLib.csproj" />
+  <Project Path="JoyfulPascal.Desktop.Platform.Win32.csproj" />
   <Project Path="VRM10.Tests.csproj" />
   <Project Path="UniGLTF.UniUnlit.csproj" />
   <Project Path="JoyfulPascal.Desktop.Editor.csproj" />
   <Project Path="JoyfulPascal.Desktop.PlayModeTests.csproj" />
   <Project Path="VrmLibTests.csproj" />
+  <Project Path="JoyfulPascal.Desktop.Avatar.csproj" />
   <Project Path="VRM10.MToon10.Tests.csproj" />
   <Project Path="UniHumanoid.Editor.Tests.csproj" />
+  <Project Path="JoyfulPascal.Desktop.csproj" />
 </Solution>

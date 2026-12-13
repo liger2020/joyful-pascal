@@ -3,6 +3,11 @@
     "rootNamespace": "JoyfulPascal.Desktop",
     "references": [
         "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Desktop.Core",
+        "JoyfulPascal.Desktop.Avatar",
+        "JoyfulPascal.Desktop.Services",
+        "JoyfulPascal.Desktop.Platform.Win32",
+        "JoyfulPascal.Desktop.UI",
         "VRM10",
         "UniGLTF",
         "UniGLTF.Utils",

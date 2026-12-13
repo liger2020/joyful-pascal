@@ -1,0 +1,21 @@
+{
+    "name": "JoyfulPascal.Desktop.Avatar",
+    "rootNamespace": "JoyfulPascal.Desktop.Avatar",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "VRM10",
+        "UniGLTF",
+        "UniGLTF.Utils",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

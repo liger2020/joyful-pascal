@@ -17,7 +17,11 @@ using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Build.Player;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace JoyfulPascal.Desktop.Tests.EditMode
 {
@@ -92,6 +96,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             DesktopCompanionApp.StorageRootOverrideForTests = null;
             DesktopCompanionApp.WindowAdapterOverrideForTests = null;
             DesktopCompanionApp.VoiceProviderOverrideForTests = null;
+            DesktopCompanionApp.CryptoProviderOverrideForTests = null;
 
             for (int i = _created.Count - 1; i >= 0; i--)
             {
@@ -463,6 +468,175 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(ui.IsStreamingChat, Is.False);
             Assert.That(ui.CurrentHudCornerAlpha, Is.EqualTo(1f));
             Assert.DoesNotThrow(() => ui.Shutdown());
+        }
+
+        [Serializable]
+        private sealed class AsmdefJsonProbe
+        {
+            public string name;
+            public string[] references;
+        }
+
+        [Test]
+        public void AssemblyBoundaries_EnforceAcyclicLayering_AndIsolateDllImportInPlatformWin32()
+        {
+            string scriptsRoot = Path.Combine(Application.dataPath, "Scripts");
+
+            AsmdefJsonProbe ReadAsmdef(string relativePath)
+            {
+                string fullPath = Path.Combine(scriptsRoot, relativePath);
+                Assert.That(File.Exists(fullPath), Is.True, $"Missing asmdef: {fullPath}");
+                var probe = JsonUtility.FromJson<AsmdefJsonProbe>(File.ReadAllText(fullPath));
+                Assert.That(probe, Is.Not.Null, $"Failed to parse asmdef: {fullPath}");
+                probe.references ??= Array.Empty<string>();
+                return probe;
+            }
+
+            AsmdefJsonProbe avatarAsm = ReadAsmdef(Path.Combine("Avatar", "JoyfulPascal.Desktop.Avatar.asmdef"));
+            AsmdefJsonProbe coreAsm = ReadAsmdef(Path.Combine("Core", "JoyfulPascal.Desktop.Core.asmdef"));
+            AsmdefJsonProbe servicesAsm = ReadAsmdef(Path.Combine("Services", "JoyfulPascal.Desktop.Services.asmdef"));
+            AsmdefJsonProbe win32Asm = ReadAsmdef(Path.Combine("Platform", "Win32", "JoyfulPascal.Desktop.Platform.Win32.asmdef"));
+            AsmdefJsonProbe uiAsm = ReadAsmdef(Path.Combine("UI", "JoyfulPascal.Desktop.UI.asmdef"));
+            AsmdefJsonProbe rootAsm = ReadAsmdef("JoyfulPascal.Desktop.asmdef");
+
+            Assert.That(avatarAsm.references, Does.Not.Contain("JoyfulPascal.Desktop"));
+            Assert.That(avatarAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Core"));
+            Assert.That(avatarAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Services"));
+            Assert.That(avatarAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Platform.Win32"));
+            Assert.That(avatarAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.UI"));
+
+            Assert.That(coreAsm.references, Does.Not.Contain("JoyfulPascal.Desktop"));
+            Assert.That(coreAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Services"));
+            Assert.That(coreAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Platform.Win32"));
+            Assert.That(coreAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.UI"));
+
+            Assert.That(servicesAsm.references, Does.Not.Contain("JoyfulPascal.Desktop"));
+            Assert.That(servicesAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Platform.Win32"));
+            Assert.That(servicesAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.UI"));
+
+            Assert.That(win32Asm.references, Does.Not.Contain("JoyfulPascal.Desktop"));
+            Assert.That(win32Asm.references, Does.Not.Contain("JoyfulPascal.Desktop.Services"));
+            Assert.That(win32Asm.references, Does.Not.Contain("JoyfulPascal.Desktop.UI"));
+
+            Assert.That(uiAsm.references, Does.Not.Contain("JoyfulPascal.Desktop"));
+            Assert.That(uiAsm.references, Does.Not.Contain("JoyfulPascal.Desktop.Platform.Win32"));
+
+            string[] rootCsFiles = Directory.GetFiles(scriptsRoot, "*.cs", SearchOption.TopDirectoryOnly);
+            Assert.That(rootCsFiles.Length, Is.EqualTo(1));
+            Assert.That(Path.GetFileName(rootCsFiles[0]), Is.EqualTo("DesktopCompanionApp.cs"));
+
+            string[] avatarCsFiles = Directory.GetFiles(Path.Combine(scriptsRoot, "Avatar"), "*.cs", SearchOption.AllDirectories);
+            Assert.That(avatarCsFiles.Length, Is.EqualTo(2));
+            Assert.That(Array.ConvertAll(avatarCsFiles, Path.GetFileName), Is.EquivalentTo(new[] { "MiyukiUnityBridge.cs", "MiyukiUrpSetup.cs" }));
+
+            Assert.That(rootAsm.references, Does.Contain("JoyfulPascal.Desktop.Core"));
+            Assert.That(rootAsm.references, Does.Contain("JoyfulPascal.Desktop.Avatar"));
+            Assert.That(rootAsm.references, Does.Contain("JoyfulPascal.Desktop.Services"));
+            Assert.That(rootAsm.references, Does.Contain("JoyfulPascal.Desktop.Platform.Win32"));
+            Assert.That(rootAsm.references, Does.Contain("JoyfulPascal.Desktop.UI"));
+
+            // All DllImport occurrences under Assets/Scripts must reside strictly inside Assets/Scripts/Platform/Win32/
+            string win32Dir = Path.GetFullPath(Path.Combine(scriptsRoot, "Platform", "Win32"))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string[] allScriptFiles = Directory.GetFiles(scriptsRoot, "*.cs", SearchOption.AllDirectories);
+            int win32DllImportFiles = 0;
+            foreach (string file in allScriptFiles)
+            {
+                string src = File.ReadAllText(file);
+                if (src.Contains("[DllImport") || src.Contains("DllImport("))
+                {
+                    string fullFile = Path.GetFullPath(file);
+                    Assert.That(
+                        fullFile.StartsWith(win32Dir, StringComparison.OrdinalIgnoreCase),
+                        Is.True,
+                        $"DllImport found outside Assets/Scripts/Platform/Win32/: {fullFile}");
+                    win32DllImportFiles++;
+                }
+            }
+            Assert.That(win32DllImportFiles, Is.EqualTo(5), "Expected all 5 Win32 P/Invoke files in Assets/Scripts/Platform/Win32/.");
+        }
+
+        [Test]
+        public void DesktopCompanionScene_HasZeroMissingScriptsAcrossAllGameObjects()
+        {
+            const string sceneAssetPath = "Assets/Scenes/DesktopCompanion.unity";
+            Assert.That(File.Exists(Path.Combine(Application.dataPath, "Scenes", "DesktopCompanion.unity")), Is.True);
+
+            Scene existing = SceneManager.GetSceneByPath(sceneAssetPath);
+            bool openedByTest = !existing.isLoaded;
+            Scene scene = existing.isLoaded
+                ? existing
+                : EditorSceneManager.OpenScene(sceneAssetPath, OpenSceneMode.Additive);
+
+            try
+            {
+                Assert.That(scene.IsValid() && scene.isLoaded, Is.True, $"Failed to load {sceneAssetPath}");
+                GameObject[] roots = scene.GetRootGameObjects();
+                Assert.That(roots.Length, Is.GreaterThan(0), "DesktopCompanion.unity should have root GameObjects.");
+
+                int missingCount = 0;
+                int inspectedObjects = 0;
+                foreach (GameObject root in roots)
+                {
+                    if (root == null) continue;
+                    Transform[] transforms = root.GetComponentsInChildren<Transform>(includeInactive: true);
+                    foreach (Transform tf in transforms)
+                    {
+                        if (tf == null) continue;
+                        inspectedObjects++;
+                        int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(tf.gameObject);
+                        if (count > 0)
+                        {
+                            missingCount += count;
+                            Debug.LogError($"Missing script ({count}) on GameObject '{tf.gameObject.name}' in {sceneAssetPath}");
+                        }
+                    }
+                }
+
+                Assert.That(inspectedObjects, Is.GreaterThan(0));
+                Assert.That(missingCount, Is.EqualTo(0), $"Detected {missingCount} missing script(s) in {sceneAssetPath}.");
+            }
+            finally
+            {
+                if (openedByTest && scene.IsValid() && scene.isLoaded)
+                {
+                    EditorSceneManager.CloseScene(scene, removeScene: true);
+                }
+            }
+        }
+
+        [Test]
+        public void StandaloneWindows64PlayerScripts_CompileWithZeroErrors()
+        {
+            string outDir = Path.Combine(Path.GetTempPath(), "MiyukiPlayerCompile_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(outDir);
+            try
+            {
+                var settings = new ScriptCompilationSettings
+                {
+                    target = BuildTarget.StandaloneWindows64,
+                    group = BuildTargetGroup.Standalone,
+                    options = ScriptCompilationOptions.None
+                };
+
+                ScriptCompilationResult result = PlayerBuildInterface.CompilePlayerScripts(settings, outDir);
+                Assert.That(result.assemblies, Is.Not.Null, "StandaloneWindows64 player script compilation failed.");
+                Assert.That(result.assemblies, Has.Member("JoyfulPascal.Desktop.dll"));
+                Assert.That(result.assemblies, Has.Member("JoyfulPascal.Desktop.Core.dll"));
+                Assert.That(result.assemblies, Has.Member("JoyfulPascal.Desktop.Avatar.dll"));
+                Assert.That(result.assemblies, Has.Member("JoyfulPascal.Desktop.Services.dll"));
+                Assert.That(result.assemblies, Has.Member("JoyfulPascal.Desktop.Platform.Win32.dll"));
+                Assert.That(result.assemblies, Has.Member("JoyfulPascal.Desktop.UI.dll"));
+            }
+            finally
+            {
+                if (Directory.Exists(outDir))
+                {
+                    try { Directory.Delete(outDir, recursive: true); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
         }
     }
 }

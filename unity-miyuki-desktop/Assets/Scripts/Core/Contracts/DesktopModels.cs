@@ -680,7 +680,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Internal encrypted store envelope tracking whether initial default welcome message was seeded.
     /// </summary>
     [Serializable]
-    internal sealed class ChatHistoryStoreDto
+    public sealed class ChatHistoryStoreDto
     {
         public bool hasSeeded;
         public List<ChatMessageDto> messages = new List<ChatMessageDto>();
@@ -690,7 +690,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Internal encrypted store envelope tracking whether default pinned memories were seeded.
     /// </summary>
     [Serializable]
-    internal sealed class PinnedMemoriesStoreDto
+    public sealed class PinnedMemoriesStoreDto
     {
         public bool hasSeeded;
         public List<string> memories = new List<string>();

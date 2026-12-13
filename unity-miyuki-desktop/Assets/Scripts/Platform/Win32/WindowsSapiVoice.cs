@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.Voice
     /// on a dedicated STA worker thread in standalone Windows builds, and a silent no-op stub
     /// in the Unity Editor and headless tests.
     /// </summary>
-    public sealed class WindowsSapiVoice : IVoiceProvider
+    public sealed class WindowsSapiVoice : IPitchVoiceProvider
     {
         public const string PreferredVoiceName = "Microsoft Zira Desktop";
 

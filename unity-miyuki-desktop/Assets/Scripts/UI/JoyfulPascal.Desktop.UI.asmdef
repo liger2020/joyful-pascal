@@ -1,0 +1,23 @@
+{
+    "name": "JoyfulPascal.Desktop.UI",
+    "rootNamespace": "JoyfulPascal.Desktop.UI",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Desktop.Core",
+        "JoyfulPascal.Desktop.Avatar",
+        "JoyfulPascal.Desktop.Services",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

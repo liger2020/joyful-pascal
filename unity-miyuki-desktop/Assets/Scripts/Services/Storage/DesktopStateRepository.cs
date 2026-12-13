@@ -22,6 +22,25 @@ namespace JoyfulPascal.Desktop.Storage
         public const string McpBridgeFileName = "mcp_bridge.dat";
         public const string TasksAndRemindersFileName = "tasks_and_reminders.dat";
 
+        private sealed class PassthroughCryptoProvider : ICryptoProvider
+        {
+            public byte[] Protect(byte[] plaintext)
+            {
+                if (plaintext == null) throw new ArgumentNullException(nameof(plaintext));
+                var copy = new byte[plaintext.Length];
+                Buffer.BlockCopy(plaintext, 0, copy, 0, plaintext.Length);
+                return copy;
+            }
+
+            public byte[] Unprotect(byte[] protectedPayload)
+            {
+                if (protectedPayload == null) throw new ArgumentNullException(nameof(protectedPayload));
+                var copy = new byte[protectedPayload.Length];
+                Buffer.BlockCopy(protectedPayload, 0, copy, 0, protectedPayload.Length);
+                return copy;
+            }
+        }
+
         private readonly object _gate = new object();
         private readonly ICryptoProvider _crypto;
         private readonly ISystemClock _clock;
@@ -36,18 +55,17 @@ namespace JoyfulPascal.Desktop.Storage
             CompanionEventBus eventBus = null)
         {
             StorageDirectory = string.IsNullOrWhiteSpace(storageRootDir)
-                ? GetDefaultStorageDirectory()
+                ? CompanionStoragePaths.GetDefaultStorageDirectory()
                 : storageRootDir;
 
-            _crypto = cryptoProvider ?? new DpapiCryptoProvider();
+            _crypto = cryptoProvider ?? new PassthroughCryptoProvider();
             _clock = clock ?? new SystemClock();
             _eventBus = eventBus;
         }
 
         public static string GetDefaultStorageDirectory()
         {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(localAppData, "JoyfulPascal", "MiyukiDesktop");
+            return CompanionStoragePaths.GetDefaultStorageDirectory();
         }
 
         public CompanionSettingsDto LoadCompanionSettings()

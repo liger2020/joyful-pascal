@@ -29,6 +29,7 @@ namespace JoyfulPascal.Desktop
         public static string StorageRootOverrideForTests { get; set; }
         public static IWindowNativeAdapter WindowAdapterOverrideForTests { get; set; }
         public static IVoiceProvider VoiceProviderOverrideForTests { get; set; }
+        public static ICryptoProvider CryptoProviderOverrideForTests { get; set; }
         public static IStartupRegistryAdapter StartupAdapterOverrideForTests { get; set; }
         public static ILlmProvider LlmProviderOverrideForTests { get; set; }
         public static IVoiceSidecarManager SidecarManagerOverrideForTests { get; set; }
@@ -145,12 +146,17 @@ namespace JoyfulPascal.Desktop
             bridge?.ResolveReferences();
 
             string storageRoot = StorageRootOverrideForTests;
-            var repository = new DesktopStateRepository(storageRoot, clock: clock, eventBus: eventBus);
+            ICryptoProvider cryptoProvider = CryptoProviderOverrideForTests ?? new DpapiCryptoProvider();
+            var repository = new DesktopStateRepository(storageRoot, cryptoProvider: cryptoProvider, clock: clock, eventBus: eventBus);
             Storage = repository;
 
             _windowAdapter = WindowAdapterOverrideForTests ?? new Win32WindowNativeAdapter();
             _voiceProvider = VoiceProviderOverrideForTests ?? new WindowsSapiVoice();
-            StartupManager = new WindowsStartupManager(StartupAdapterOverrideForTests);
+            IStartupRegistryAdapter startupAdapter = StartupAdapterOverrideForTests;
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            startupAdapter ??= new Win32StartupRegistryAdapter();
+#endif
+            StartupManager = new WindowsStartupManager(startupAdapter);
 
             string customModelsDir = !string.IsNullOrWhiteSpace(storageRoot)
                 ? Path.Combine(storageRoot, "custom_models")
@@ -215,6 +221,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(LanQrSyncService);
             Context.RegisterService(TextToDanceService);
             Context.RegisterService(MixamoFbxImportService);
+            Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 
             _modules.Clear();

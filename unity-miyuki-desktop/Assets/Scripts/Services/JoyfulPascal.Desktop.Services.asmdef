@@ -1,0 +1,23 @@
+{
+    "name": "JoyfulPascal.Desktop.Services",
+    "rootNamespace": "JoyfulPascal.Desktop",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Desktop.Core",
+        "JoyfulPascal.Desktop.Avatar",
+        "VRM10",
+        "UniGLTF",
+        "UniGLTF.Utils",
+        "Unity.InputSystem",
+        "UnityEngine.UI"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -4,6 +4,11 @@
     "references": [
         "JoyfulPascal.Miyuki.Core",
         "JoyfulPascal.Desktop",
+        "JoyfulPascal.Desktop.Core",
+        "JoyfulPascal.Desktop.Avatar",
+        "JoyfulPascal.Desktop.Services",
+        "JoyfulPascal.Desktop.Platform.Win32",
+        "JoyfulPascal.Desktop.UI",
         "VRM10",
         "UniGLTF",
         "Unity.RenderPipelines.Universal.Runtime",

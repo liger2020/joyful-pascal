@@ -17,6 +17,7 @@ namespace JoyfulPascal.Desktop.Core
         public ISystemClock Clock { get; }
         public CompanionEventBus EventBus { get; }
         public IAvatarRuntimeLoader AvatarLoader { get; private set; }
+        public ICompanionChatDispatcher ChatDispatcher { get; private set; }
 
         public CompanionContext(
             ISystemClock clock = null,
@@ -56,6 +57,14 @@ namespace JoyfulPascal.Desktop.Core
             if (service is IAvatarRuntimeLoader loader && (typeof(T) == typeof(IAvatarRuntimeLoader) || AvatarLoader == null))
             {
                 AvatarLoader = loader;
+            }
+            if (service is ICompanionChatDispatcher dispatcher && (typeof(T) == typeof(ICompanionChatDispatcher) || ChatDispatcher == null))
+            {
+                ChatDispatcher = dispatcher;
+                if (typeof(T) != typeof(ICompanionChatDispatcher))
+                {
+                    _services[typeof(ICompanionChatDispatcher)] = dispatcher;
+                }
             }
         }
 

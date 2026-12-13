@@ -1,0 +1,897 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://joyfulpascal.local/schemas/companion_dto_v2.schema.json",
+  "title": "Shiba Miyuki Companion Backup & LAN Sync Bundle v2",
+  "description": "Canonical cross-language DTO v2 contract shared between Desktop C# (CompanionBackupSerializer / DesktopModels / LanSyncCrypto) and Android Kotlin (CompanionModels / DataRepository / LanSyncCrypto).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "exportedAtMs",
+    "settings",
+    "pinnedMemories",
+    "memoryBlocks",
+    "chatHistory"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "exportedAtMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "settings": {
+      "$ref": "#/$defs/CompanionSettings"
+    },
+    "desktopSettings": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DesktopSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pinnedMemories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "memoryBlocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MemoryBlock"
+      }
+    },
+    "chatHistory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ChatMessage"
+      }
+    },
+    "todos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TodoItem"
+      }
+    },
+    "reminders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CompanionReminder"
+      }
+    },
+    "dailyFocusHistory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DailyFocusBucket"
+      }
+    },
+    "storyArcs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StoryArcProgress"
+      }
+    }
+  },
+  "$defs": {
+    "BodyProportions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bustSize",
+        "waistSlim",
+        "hipWidth",
+        "thighFull"
+      ],
+      "properties": {
+        "bustSize": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.5
+        },
+        "waistSlim": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.5
+        },
+        "hipWidth": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.5
+        },
+        "thighFull": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.5
+        }
+      }
+    },
+    "CompanionSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "characterName",
+        "systemPrompt",
+        "temperature",
+        "topK",
+        "maxOutputTokens",
+        "ttsEnabled",
+        "speechRate",
+        "speechPitch",
+        "outlineEnabled",
+        "backgroundTheme",
+        "backdropPreset",
+        "environmentPreset",
+        "workPeriod",
+        "weatherPreset",
+        "activeModelSource",
+        "interactionLiveliness",
+        "avatarRenderStyle",
+        "avatarSeatHeightOffset",
+        "avatarEyeLevelOffset",
+        "avatarTeacupGripOffset",
+        "roomRealismBlend",
+        "bodyProportions"
+      ],
+      "properties": {
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "systemPrompt": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        "topK": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxOutputTokens": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 2048
+        },
+        "ttsEnabled": {
+          "type": "boolean"
+        },
+        "speechRate": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.0
+        },
+        "speechPitch": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.0
+        },
+        "outlineEnabled": {
+          "type": "boolean"
+        },
+        "backgroundTheme": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "backdropPreset": {
+          "type": "string",
+          "enum": [
+            "Cozy Study Desk",
+            "Anime Room",
+            "Studio Stage",
+            "Modern Loft",
+            "Cafe Window"
+          ]
+        },
+        "environmentPreset": {
+          "type": "string",
+          "enum": [
+            "Studio Dark",
+            "Daylight Sun",
+            "Sunset Warmth",
+            "Midnight Neon",
+            "AR Desk Mode"
+          ]
+        },
+        "workPeriod": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "Morning",
+            "Noon",
+            "Sunset",
+            "Night"
+          ]
+        },
+        "weatherPreset": {
+          "type": "string",
+          "enum": [
+            "Clear",
+            "Light Rain",
+            "LightRain",
+            "Snowflakes",
+            "Cherry Blossoms",
+            "CherryBlossoms",
+            "Shooting Stars",
+            "ShootingStars",
+            "Fireworks"
+          ]
+        },
+        "activeModelSource": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "interactionLiveliness": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "natural",
+            "expressive"
+          ]
+        },
+        "avatarRenderStyle": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "AnimeToon",
+            "SemiRealisticPBR"
+          ]
+        },
+        "avatarSeatHeightOffset": {
+          "type": "number",
+          "minimum": -0.25,
+          "maximum": 0.25
+        },
+        "avatarEyeLevelOffset": {
+          "type": "number",
+          "minimum": -0.25,
+          "maximum": 0.25
+        },
+        "avatarTeacupGripOffset": {
+          "type": "number",
+          "minimum": -0.12,
+          "maximum": 0.12
+        },
+        "roomRealismBlend": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "bodyProportions": {
+          "$ref": "#/$defs/BodyProportions"
+        }
+      }
+    },
+    "DesktopSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "windowMode",
+        "scale",
+        "windowX",
+        "windowY",
+        "cornerAnchor",
+        "fullscreenDndEnabled",
+        "clickThroughLocked",
+        "lmStudioUrl",
+        "selectedModel",
+        "autoStartLmStudio",
+        "preferredLmStudioModel",
+        "neuralTtsEnabled",
+        "neuralTtsUrl",
+        "voiceLanguage",
+        "englishVoicePreset",
+        "japaneseVoicePreset",
+        "emotionProsodyEnabled",
+        "autoManageVoiceEngines",
+        "voiceVoxUrl",
+        "idleAutonomyEnabled",
+        "idleThoughtIntervalMinutes",
+        "pomodoroWorkMinutes",
+        "pomodoroShortBreakMinutes",
+        "pomodoroLongBreakMinutes",
+        "pomodoroCyclesBeforeLongBreak",
+        "launchOnStartup",
+        "autoHideSpeechSeconds",
+        "musicVolume",
+        "musicShuffle",
+        "musicLoopMode",
+        "favoriteMusicTracks",
+        "ambientRainVolume",
+        "ambientSnowVolume",
+        "ambientChimesVolume",
+        "ambientNightVolume",
+        "totalFocusMinutes",
+        "totalFocusSessions",
+        "todayFocusMinutes",
+        "lastFocusDateIso",
+        "hudZenMode",
+        "keepsakeSnowflakeUnlocked",
+        "activeOutfitId",
+        "accessoryGlassesEnabled",
+        "accessoryHeadphonesEnabled",
+        "smartAutoAttireEnabled",
+        "activeWardrobeSlotId",
+        "llmBackend",
+        "ollamaUrl",
+        "llamaCppUrl",
+        "useDeepModelMode",
+        "fastChatModel",
+        "deepStudyModel",
+        "whisperUrl",
+        "pushToTalkEnabled",
+        "quietCompanionReactionsEnabled",
+        "memoryDistillationEnabled",
+        "mcpCalendarIcsPath",
+        "mcpGitRepoPath",
+        "mcpStudyNotesDir",
+        "dailyBriefingEnabled",
+        "dailyBriefingMorningHour",
+        "dailyBriefingEveningHour",
+        "lastMorningBriefingDateIso",
+        "lastEveningBriefingDateIso",
+        "deskKeepsakeSlot",
+        "deskTeacupStyle",
+        "deskWallArtPreset",
+        "deskWallArtCustomPath",
+        "dailyFocusHistory"
+      ],
+      "properties": {
+        "windowMode": {
+          "type": "string",
+          "enum": [
+            "Overlay",
+            "Studio"
+          ]
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.55,
+          "maximum": 1.6
+        },
+        "windowX": {
+          "type": "integer",
+          "minimum": -16384,
+          "maximum": 16384
+        },
+        "windowY": {
+          "type": "integer",
+          "minimum": -16384,
+          "maximum": 16384
+        },
+        "cornerAnchor": {
+          "type": "string",
+          "enum": [
+            "BottomRight",
+            "BottomLeft",
+            "TopRight",
+            "TopLeft",
+            "Center"
+          ]
+        },
+        "fullscreenDndEnabled": {
+          "type": "boolean"
+        },
+        "clickThroughLocked": {
+          "type": "boolean"
+        },
+        "lmStudioUrl": {
+          "type": "string"
+        },
+        "selectedModel": {
+          "type": "string"
+        },
+        "autoStartLmStudio": {
+          "type": "boolean"
+        },
+        "preferredLmStudioModel": {
+          "type": "string"
+        },
+        "neuralTtsEnabled": {
+          "type": "boolean"
+        },
+        "neuralTtsUrl": {
+          "type": "string"
+        },
+        "voiceLanguage": {
+          "type": "string",
+          "enum": [
+            "en",
+            "ja"
+          ]
+        },
+        "englishVoicePreset": {
+          "type": "string"
+        },
+        "japaneseVoicePreset": {
+          "type": "string"
+        },
+        "emotionProsodyEnabled": {
+          "type": "boolean"
+        },
+        "autoManageVoiceEngines": {
+          "type": "boolean"
+        },
+        "voiceVoxUrl": {
+          "type": "string"
+        },
+        "idleAutonomyEnabled": {
+          "type": "boolean"
+        },
+        "idleThoughtIntervalMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "pomodoroWorkMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "pomodoroShortBreakMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "pomodoroLongBreakMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "pomodoroCyclesBeforeLongBreak": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "launchOnStartup": {
+          "type": "boolean"
+        },
+        "autoHideSpeechSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120
+        },
+        "musicVolume": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "musicShuffle": {
+          "type": "boolean"
+        },
+        "musicLoopMode": {
+          "type": "string",
+          "enum": [
+            "Playlist",
+            "Single",
+            "Off"
+          ]
+        },
+        "favoriteMusicTracks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ambientRainVolume": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "ambientSnowVolume": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "ambientChimesVolume": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "ambientNightVolume": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "totalFocusMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "totalFocusSessions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "todayFocusMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        },
+        "lastFocusDateIso": {
+          "type": "string"
+        },
+        "hudZenMode": {
+          "type": "boolean"
+        },
+        "keepsakeSnowflakeUnlocked": {
+          "type": "boolean"
+        },
+        "activeOutfitId": {
+          "type": "string"
+        },
+        "accessoryGlassesEnabled": {
+          "type": "boolean"
+        },
+        "accessoryHeadphonesEnabled": {
+          "type": "boolean"
+        },
+        "smartAutoAttireEnabled": {
+          "type": "boolean"
+        },
+        "activeWardrobeSlotId": {
+          "type": "string"
+        },
+        "llmBackend": {
+          "type": "string",
+          "enum": [
+            "LmStudio",
+            "Ollama",
+            "LlamaCpp"
+          ]
+        },
+        "ollamaUrl": {
+          "type": "string"
+        },
+        "llamaCppUrl": {
+          "type": "string"
+        },
+        "useDeepModelMode": {
+          "type": "boolean"
+        },
+        "fastChatModel": {
+          "type": "string"
+        },
+        "deepStudyModel": {
+          "type": "string"
+        },
+        "whisperUrl": {
+          "type": "string"
+        },
+        "pushToTalkEnabled": {
+          "type": "boolean"
+        },
+        "quietCompanionReactionsEnabled": {
+          "type": "boolean"
+        },
+        "memoryDistillationEnabled": {
+          "type": "boolean"
+        },
+        "mcpCalendarIcsPath": {
+          "type": "string"
+        },
+        "mcpGitRepoPath": {
+          "type": "string"
+        },
+        "mcpStudyNotesDir": {
+          "type": "string"
+        },
+        "dailyBriefingEnabled": {
+          "type": "boolean"
+        },
+        "dailyBriefingMorningHour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23
+        },
+        "dailyBriefingEveningHour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23
+        },
+        "lastMorningBriefingDateIso": {
+          "type": "string"
+        },
+        "lastEveningBriefingDateIso": {
+          "type": "string"
+        },
+        "deskKeepsakeSlot": {
+          "type": "string"
+        },
+        "deskTeacupStyle": {
+          "type": "string"
+        },
+        "deskWallArtPreset": {
+          "type": "string"
+        },
+        "deskWallArtCustomPath": {
+          "type": "string"
+        },
+        "dailyFocusHistory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DailyFocusBucket"
+          }
+        }
+      }
+    },
+    "ChatMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "role",
+        "text",
+        "emotion",
+        "gesture",
+        "timestampMs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "USER",
+            "ASSISTANT",
+            "SYSTEM"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "emotion": {
+          "type": "string"
+        },
+        "gesture": {
+          "type": "string"
+        },
+        "timestampMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "isStreaming": {
+          "type": "boolean"
+        },
+        "tokensPerSec": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.0
+        }
+      }
+    },
+    "MemoryBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "category",
+        "content",
+        "confidence",
+        "createdAtMs",
+        "updatedAtMs",
+        "sourceSessionId",
+        "isPinned"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Identity",
+            "Preferences",
+            "Projects",
+            "Milestones"
+          ]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "isPinned": {
+          "type": "boolean"
+        }
+      }
+    },
+    "DailyFocusBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dateIso",
+        "focusMinutes",
+        "sessions"
+      ],
+      "properties": {
+        "dateIso": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "focusMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "StoryArcProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "arcId",
+        "currentChapterIndex",
+        "completedChapterIds",
+        "lastChapterDateIso",
+        "unlockedFlags"
+      ],
+      "properties": {
+        "arcId": {
+          "type": "string"
+        },
+        "currentChapterIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completedChapterIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lastChapterDateIso": {
+          "type": "string"
+        },
+        "unlockedFlags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "TodoItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "completed",
+        "createdAtMs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "CompanionReminder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "dueAtMs",
+        "repeatIntervalMinutes",
+        "enabled"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "dueAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repeatIntervalMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "LanSyncEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "sessionId",
+        "direction",
+        "nonce",
+        "timestampMs",
+        "ivB64",
+        "ciphertextB64",
+        "macB64"
+      ],
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 2
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "client_to_desktop",
+            "desktop_to_client"
+          ]
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timestampMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ivB64": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ciphertextB64": {
+          "type": "string",
+          "minLength": 1
+        },
+        "macB64": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

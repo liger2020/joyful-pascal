@@ -1,6 +1,15 @@
 namespace JoyfulPascal.Desktop.Behavior
 {
     /// <summary>
+    /// Shared Windows HKCU Run registry constants accessible to both Core/Platform.Win32 and Services.
+    /// </summary>
+    public static class StartupRegistryConstants
+    {
+        public const string RegistryRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        public const string RegistryRunValueName = "MiyukiDesktopCompanion";
+    }
+
+    /// <summary>
     /// Abstracts Windows HKCU Run-key access so Editor and automated tests never touch the OS registry.
     /// </summary>
     public interface IStartupRegistryAdapter

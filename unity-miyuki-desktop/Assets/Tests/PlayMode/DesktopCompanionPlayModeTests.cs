@@ -296,6 +296,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             DesktopCompanionApp.StorageRootOverrideForTests = null;
             DesktopCompanionApp.WindowAdapterOverrideForTests = null;
             DesktopCompanionApp.VoiceProviderOverrideForTests = null;
+            DesktopCompanionApp.CryptoProviderOverrideForTests = null;
             DesktopCompanionApp.StartupAdapterOverrideForTests = null;
             DesktopCompanionApp.LlmProviderOverrideForTests = null;
             DesktopCompanionApp.SidecarManagerOverrideForTests = null;
@@ -1519,7 +1520,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             Directory.CreateDirectory(_tempStorageDir);
 
             // Seed loopback ports before app initialization so boot stays strictly on test listener
-            var seedRepo = new DesktopStateRepository(_tempStorageDir);
+            var seedRepo = new DesktopStateRepository(_tempStorageDir, new DpapiCryptoProvider());
             seedRepo.SaveDesktopSettings(new DesktopSettingsDto
             {
                 lmStudioUrl = baseUrl,

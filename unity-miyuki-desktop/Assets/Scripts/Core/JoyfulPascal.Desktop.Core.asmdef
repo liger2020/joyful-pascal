@@ -1,0 +1,17 @@
+{
+    "name": "JoyfulPascal.Desktop.Core",
+    "rootNamespace": "JoyfulPascal.Desktop.Core",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "JoyfulPascal.Desktop.Avatar"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
