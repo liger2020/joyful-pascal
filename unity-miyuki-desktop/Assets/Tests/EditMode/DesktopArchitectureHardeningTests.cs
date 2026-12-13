@@ -1,15 +1,21 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -80,6 +86,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
         [TearDown]
         public void TearDown()
         {
+            MiyukiOutlineRenderFeature.SuppressOutlines = false;
+            Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", 0f);
             DesktopCompanionApp.AutoInitializeOnAwake = true;
             DesktopCompanionApp.StorageRootOverrideForTests = null;
             DesktopCompanionApp.WindowAdapterOverrideForTests = null;
@@ -238,6 +246,223 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             {
                 SynchronizationContext.SetSynchronizationContext(previousContext);
             }
+        }
+
+        [Test]
+        public void MiyukiAvatarContext_TwoIndependentAvatars_IsolateControllersAndGuardGlobals()
+        {
+            var rootA = new GameObject("AvatarA");
+            _created.Add(rootA);
+            var bridgeA = rootA.AddComponent<MiyukiUnityBridge>();
+            var wardrobeA = rootA.AddComponent<MiyukiWardrobeController>();
+            var activityA = rootA.AddComponent<MiyukiActivityController>();
+            var danceA = rootA.AddComponent<MiyukiDanceController>();
+            var ikA = rootA.AddComponent<MiyukiIkController>();
+
+            var rootB = new GameObject("AvatarB");
+            _created.Add(rootB);
+            var bridgeB = rootB.AddComponent<MiyukiUnityBridge>();
+            var wardrobeB = rootB.AddComponent<MiyukiWardrobeController>();
+            var activityB = rootB.AddComponent<MiyukiActivityController>();
+            var danceB = rootB.AddComponent<MiyukiDanceController>();
+            var ikB = rootB.AddComponent<MiyukiIkController>();
+
+            var ctxA = new MiyukiAvatarContext
+            {
+                AvatarId = "AvatarA",
+                IsPrimaryAvatar = true,
+                AvatarRoot = rootA
+            };
+            var ctxB = new MiyukiAvatarContext
+            {
+                AvatarId = "AvatarB",
+                IsPrimaryAvatar = false,
+                AvatarRoot = rootB
+            };
+
+            bridgeA.BindContext(ctxA);
+            bridgeB.BindContext(ctxB);
+
+            Assert.That(ctxA.PoseCompositor, Is.Not.Null);
+            Assert.That(ctxB.PoseCompositor, Is.Not.Null);
+            Assert.That(ctxA.PoseCompositor, Is.Not.SameAs(ctxB.PoseCompositor));
+            Assert.That(ctxA.ExpressionController, Is.Not.Null);
+            Assert.That(ctxB.ExpressionController, Is.Not.Null);
+            Assert.That(ctxA.ExpressionController, Is.Not.SameAs(ctxB.ExpressionController));
+            Assert.That(ctxA.WardrobeController, Is.SameAs(wardrobeA));
+            Assert.That(ctxB.WardrobeController, Is.SameAs(wardrobeB));
+            Assert.That(ctxA.WardrobeController, Is.Not.SameAs(ctxB.WardrobeController));
+            Assert.That(ctxA.ActivityController, Is.SameAs(activityA));
+            Assert.That(ctxB.ActivityController, Is.SameAs(activityB));
+            Assert.That(ctxA.ActivityController, Is.Not.SameAs(ctxB.ActivityController));
+            Assert.That(ctxA.DanceController, Is.SameAs(danceA));
+            Assert.That(ctxB.DanceController, Is.SameAs(danceB));
+            Assert.That(ctxA.DanceController, Is.Not.SameAs(ctxB.DanceController));
+            Assert.That(ctxA.IkController, Is.SameAs(ikA));
+            Assert.That(ctxB.IkController, Is.SameAs(ikB));
+
+            // Mutate Avatar A state and verify Avatar B context & state remain untouched
+            bridgeA.SetExpression("happy");
+            bridgeA.SetSpeaking(true);
+            ctxA.WardrobeController.SetOutfit(MiyukiOutfitId.CozyKnit, playShimmerFx: false);
+            ctxA.ActivityController.SetActivity(MiyukiActivityState.WorkingFocus);
+            bridgeA.SetRoomRealismBlend(0.6f);
+
+            Assert.That(ctxB.IsPrimaryAvatar, Is.False);
+            Assert.That(ctxB.AvatarRoot, Is.SameAs(rootB));
+            Assert.That(bridgeB.CurrentEmotion, Is.EqualTo("neutral"));
+            Assert.That(bridgeB.IsSpeaking, Is.False);
+            Assert.That(ctxB.WardrobeController.CurrentOutfit, Is.EqualTo(MiyukiOutfitId.HonorUniform));
+            Assert.That(ctxB.ActivityController.CurrentActivity, Is.EqualTo(MiyukiActivityState.SeatedIdle));
+            Assert.That(Shader.GetGlobalFloat("_MiyukiRoomRealismBlend"), Is.EqualTo(0.6f).Within(1e-4f));
+
+            // Secondary avatar must NOT overwrite global shader / outline suppression state
+            MiyukiOutlineRenderFeature.SuppressOutlines = false;
+            bridgeB.SetRoomRealismBlend(0.95f);
+            bridgeB.SetAvatarRenderStyle("SemiRealisticPBR");
+            Assert.That(Shader.GetGlobalFloat("_MiyukiRoomRealismBlend"), Is.EqualTo(0.6f).Within(1e-4f));
+            Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.False);
+        }
+
+        [Test]
+        public void SharedCoreRuntime_ZeroSceneFindCallsInsideUpdateOrLateUpdate()
+        {
+            string runtimeDir = Path.GetFullPath(Path.Combine(
+                Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Runtime"));
+            Assert.That(Directory.Exists(runtimeDir), Is.True, $"Missing core Runtime dir: {runtimeDir}");
+
+            string[] csFiles = Directory.GetFiles(runtimeDir, "*.cs", SearchOption.AllDirectories);
+            Assert.That(csFiles.Length, Is.GreaterThan(0));
+
+            var methodRegex = new Regex(@"\b(?:private|protected|public|internal)?\s*void\s+(Update|LateUpdate)\s*\(\s*\)\s*\{", RegexOptions.Compiled);
+            foreach (string file in csFiles)
+            {
+                string text = File.ReadAllText(file);
+                MatchCollection matches = methodRegex.Matches(text);
+                foreach (Match match in matches)
+                {
+                    int openBrace = text.IndexOf('{', match.Index);
+                    Assert.That(openBrace, Is.GreaterThanOrEqualTo(0));
+                    int depth = 0;
+                    int closeBrace = openBrace;
+                    for (int pos = openBrace; pos < text.Length; pos++)
+                    {
+                        if (text[pos] == '{') depth++;
+                        else if (text[pos] == '}')
+                        {
+                            depth--;
+                            if (depth == 0)
+                            {
+                                closeBrace = pos;
+                                break;
+                            }
+                        }
+                    }
+
+                    string body = text.Substring(openBrace, closeBrace - openBrace + 1);
+                    Assert.That(body, Does.Not.Contain("FindAnyObjectByType"), $"Forbidden FindAnyObjectByType inside {match.Groups[1].Value} of {file}");
+                    Assert.That(body, Does.Not.Contain("FindObjectsByType"), $"Forbidden FindObjectsByType inside {match.Groups[1].Value} of {file}");
+                    Assert.That(body, Does.Not.Contain("GameObject.Find"), $"Forbidden GameObject.Find inside {match.Groups[1].Value} of {file}");
+                }
+            }
+        }
+
+        [Test]
+        public void DesktopUi_AllScriptsUnder700LinesExceptTheme_AndControllersDisposeCleanly()
+        {
+            string uiDir = Path.Combine(Application.dataPath, "Scripts", "UI");
+            Assert.That(Directory.Exists(uiDir), Is.True, $"Missing UI scripts directory: {uiDir}");
+
+            string[] csFiles = Directory.GetFiles(uiDir, "*.cs", SearchOption.AllDirectories);
+            Assert.That(csFiles.Length, Is.GreaterThanOrEqualTo(20));
+
+            var asyncVoidRegex = new Regex(@"\basync\s+void\b", RegexOptions.Compiled);
+            var bareCatchRegex = new Regex(@"\bcatch\s*\{", RegexOptions.Compiled);
+
+            foreach (string file in csFiles)
+            {
+                string fileName = Path.GetFileName(file);
+                string content = File.ReadAllText(file);
+                Assert.That(content, Does.Not.Contain("DllImport"), $"Forbidden DllImport in {file}");
+                Assert.That(asyncVoidRegex.IsMatch(content), Is.False, $"Forbidden async void in {file}");
+                Assert.That(bareCatchRegex.IsMatch(content), Is.False, $"Forbidden bare catch in {file}");
+
+                if (!string.Equals(fileName, "DesktopUiTheme.cs", StringComparison.Ordinal))
+                {
+                    int lineCount = File.ReadAllLines(file).Length;
+                    Assert.That(lineCount, Is.LessThan(700), $"{fileName} has {lineCount} lines (must be < 700).");
+                    if (file.IndexOf($"{Path.DirectorySeparatorChar}Controllers{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        string.Equals(fileName, "DesktopCompanionUi.cs", StringComparison.Ordinal))
+                    {
+                        Assert.That(lineCount, Is.LessThan(650), $"{fileName} has {lineCount} lines (must be < 650).");
+                    }
+                }
+            }
+
+            var camGo = new GameObject("TestUiCamera_H2");
+            _created.Add(camGo);
+            var cam = camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+
+            var clock = new SystemClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            var ctx = new CompanionContext(clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+
+            var ui = new DesktopCompanionUi();
+            ui.Initialize(ctx);
+
+            try
+            {
+                FieldInfo viewField = typeof(DesktopCompanionUi).GetField("_view", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(viewField, Is.Not.Null);
+                Assert.That(viewField.GetValue(ui) as DesktopUiView, Is.SameAs(ui.View));
+
+                FieldInfo controllersField = typeof(DesktopCompanionUi).GetField("_controllers", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(controllersField, Is.Not.Null);
+                var controllers = controllersField.GetValue(ui) as IList;
+                Assert.That(controllers, Is.Not.Null);
+                Assert.That(controllers.Count, Is.EqualTo(12));
+
+                ui.OpenChatDrawer();
+                ui.OpenSettingsDrawer(1);
+                ui.OpenEnvironmentModal();
+                ui.OpenPlaylistModal();
+                ui.OpenSetupWizard();
+                ui.OpenDanceStudioModal();
+                ui.OpenImportCalibrationModal();
+
+                // Verify Studio Pomodoro inline steppers sync across Studio & Settings views
+                ui.View.StudioPomoLoopPlusButton.onClick.Invoke();
+                Assert.That(ui.View.StudioPomoLoopValueText.text, Is.EqualTo("5"));
+                ui.View.StudioPomoWorkPlusButton.onClick.Invoke();
+                Assert.That(ui.View.StudioPomoWorkValueText.text, Is.EqualTo("26"));
+                Assert.That(ui.View.PomoWorkValueText.text, Is.EqualTo("26"));
+
+                ui.SetZenMode(true);
+                Assert.That(ui.IsZenMode, Is.True);
+                ui.Tick(0.016f);
+                ui.CloseAllDrawers();
+            }
+            finally
+            {
+                ui.Shutdown();
+            }
+
+            FieldInfo viewAfterField = typeof(DesktopCompanionUi).GetField("_view", BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo controllersAfterField = typeof(DesktopCompanionUi).GetField("_controllers", BindingFlags.Instance | BindingFlags.NonPublic);
+            var controllersAfter = controllersAfterField.GetValue(ui) as IList;
+
+            Assert.That(ui.View, Is.Null);
+            Assert.That(viewAfterField.GetValue(ui), Is.Null);
+            Assert.That(controllersAfter, Is.Not.Null);
+            Assert.That(controllersAfter.Count, Is.EqualTo(0));
+            Assert.That(ui.IsZenMode, Is.False);
+            Assert.That(ui.IsSpeechBubbleVisible, Is.False);
+            Assert.That(ui.IsStreamingChat, Is.False);
+            Assert.That(ui.CurrentHudCornerAlpha, Is.EqualTo(1f));
+            Assert.DoesNotThrow(() => ui.Shutdown());
         }
     }
 }

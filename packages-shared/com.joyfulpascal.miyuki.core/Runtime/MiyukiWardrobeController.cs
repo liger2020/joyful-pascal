@@ -41,6 +41,7 @@ namespace JoyfulPascal.Miyuki.Core
         [SerializeField] private bool smartAutoAttireEnabled;
 
         private IMiyukiWardrobeBridgeHost _bridgeHost;
+        private MiyukiAvatarContext _context;
         private readonly Dictionary<string, GameObject> _meshObjects = new Dictionary<string, GameObject>(StringComparer.OrdinalIgnoreCase);
 
         private ParticleSystem _shimmerParticles;
@@ -87,6 +88,25 @@ namespace JoyfulPascal.Miyuki.Core
             CleanupShimmerResources();
         }
 
+        public void BindContext(MiyukiAvatarContext context)
+        {
+            _context = context;
+            if (context == null) return;
+
+            if (context.BridgeBehaviour != null || context.WardrobeBridgeHost != null)
+            {
+                bridge = context.BridgeBehaviour ?? (context.WardrobeBridgeHost as MonoBehaviour);
+                _bridgeHost = context.WardrobeBridgeHost ?? (bridge as IMiyukiWardrobeBridgeHost);
+            }
+            if (context.AvatarRoot != null && avatarRoot != context.AvatarRoot)
+            {
+                avatarRoot = context.AvatarRoot;
+                _meshObjects.Clear();
+            }
+            ResolveReferences();
+            ApplyWardrobeVisibilityImmediate();
+        }
+
         private MonoBehaviour FindWardrobeBridgeHostComponent()
         {
             MonoBehaviour[] local = GetComponents<MonoBehaviour>();
@@ -99,6 +119,8 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 if (parents[i] is IMiyukiWardrobeBridgeHost) return parents[i];
             }
+            if (_context != null) return null;
+
             MonoBehaviour[] all = FindObjectsByType<MonoBehaviour>();
             for (int i = 0; i < all.Length; i++)
             {
@@ -111,12 +133,14 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (bridge == null)
             {
-                bridge = FindWardrobeBridgeHostComponent();
+                bridge = _context != null
+                    ? (_context.BridgeBehaviour ?? (_context.WardrobeBridgeHost as MonoBehaviour) ?? FindWardrobeBridgeHostComponent())
+                    : FindWardrobeBridgeHostComponent();
             }
-            _bridgeHost = bridge as IMiyukiWardrobeBridgeHost;
-            if (avatarRoot == null && _bridgeHost != null)
+            _bridgeHost = _context?.WardrobeBridgeHost ?? (bridge as IMiyukiWardrobeBridgeHost);
+            if (avatarRoot == null)
             {
-                avatarRoot = _bridgeHost.AvatarRootGameObject;
+                avatarRoot = _context?.AvatarRoot ?? _bridgeHost?.AvatarRootGameObject;
             }
             CacheMeshObjects();
         }

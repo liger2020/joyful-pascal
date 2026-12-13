@@ -12,6 +12,7 @@ namespace JoyfulPascal.Miyuki.Core
 
     public interface IMiyukiUrpRig
     {
+        void SetRenderStyleTonemappingOverride(ResolvedAvatarRenderProfile renderProfile);
     }
 
     public enum MiyukiFoleyKind

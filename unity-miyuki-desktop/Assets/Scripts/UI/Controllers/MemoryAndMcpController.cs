@@ -1,0 +1,422 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Storage;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace JoyfulPascal.Desktop.UI
+{
+    /// <summary>
+    /// Controls the Memory Mind Map modal (category filters, pin/delete, distillation)
+    /// and the Local MCP Bridge modal (consent card, approved paths, daily briefings, audit log).
+    /// </summary>
+    internal sealed class MemoryAndMcpController : IDrawerController
+    {
+        private DesktopUiControllerContext _ctx;
+        private MemoryCategory? _memoryMapFilter;
+        private MemoryCategory _memoryMapAddCategory = MemoryCategory.Preferences;
+        private string _activePendingConsentId = string.Empty;
+
+        public ActiveDrawer DrawerKind => ActiveDrawer.MemoryMindMap;
+        public GameObject RootObject => _ctx?.View?.MemoryMindMapModalRoot;
+
+        /// <summary>
+        /// Binds Memory Mind Map and Local MCP Bridge controls.
+        /// </summary>
+        public void Bind(DesktopUiControllerContext context)
+        {
+            _ctx = context;
+            BindMemoryMindMapCallbacks();
+            BindMcpBridgeCallbacks();
+        }
+
+        public void OnActivated()
+        {
+            RebuildMemoryMindMapList();
+            _ctx?.View?.MemoryMindMapModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+        }
+
+        public void OnMcpBridgeActivated()
+        {
+            SyncMcpBridgeControls();
+            _ctx?.View?.McpBridgeModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+        }
+
+        public void SyncFromState()
+        {
+            RebuildMemoryMindMapList();
+            SyncMcpBridgeControls();
+        }
+
+        public void Tick(float dt) { }
+        public void Dispose() { }
+
+        public void HandleMemoryMindMapUpdated(MemoryMindMapUpdatedEvent evt)
+        {
+            if (_ctx == null || _ctx.IsShutdown || _ctx.View == null) return;
+            _ctx.RebuildMemoriesList();
+            if (_ctx.View.MemoryMindMapModalRoot != null && _ctx.View.MemoryMindMapModalRoot.activeSelf)
+            {
+                RebuildMemoryMindMapList();
+            }
+        }
+
+        public void HandleMcpConsentRequested(McpConsentRequestedEvent evt)
+        {
+            if (_ctx == null || _ctx.IsShutdown || _ctx.View == null) return;
+            _activePendingConsentId = evt.Request?.RequestId ?? string.Empty;
+            SyncMcpBridgeControls();
+        }
+
+        public void HandleMcpBridgeStateChanged(McpBridgeStateChangedEvent evt)
+        {
+            if (_ctx == null || _ctx.IsShutdown || _ctx.View == null) return;
+            if (_ctx.View.McpBridgeModalRoot != null && _ctx.View.McpBridgeModalRoot.activeSelf)
+            {
+                SyncMcpBridgeControls();
+            }
+        }
+
+        public void RebuildMemoryMindMapList()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (view?.MemoryMapListContent == null || _ctx.Theme == null || _ctx.Storage == null) return;
+
+            foreach (var kvp in view.MemoryMapFilterButtons)
+            {
+                bool active = (!_memoryMapFilter.HasValue && string.Equals(kvp.Key, "All", StringComparison.OrdinalIgnoreCase)) ||
+                              (_memoryMapFilter.HasValue && string.Equals(kvp.Key, MemoryCategoryHelper.ToDisplayString(_memoryMapFilter.Value), StringComparison.OrdinalIgnoreCase));
+                Image img = kvp.Value != null ? kvp.Value.GetComponent<Image>() : null;
+                if (img != null) img.color = active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            }
+
+            IReadOnlyList<MemoryBlockDto> all = _ctx.Storage.LoadMemoryBlocks();
+            if (view.MemoryMapStatsText != null)
+            {
+                bool autoOn = _ctx.DesktopSettings == null || _ctx.DesktopSettings.memoryDistillationEnabled;
+                view.MemoryMapStatsText.text = $"{all.Count} memory block(s)  •  Idle distillation: {(autoOn ? "On" : "Off")}";
+                view.MemoryMapStatsText.color = DesktopUiTheme.AccentCyan;
+            }
+
+            DesktopUiControllerContext.ClearChildren(view.MemoryMapListContent);
+            int shown = 0;
+            for (int i = 0; i < all.Count; i++)
+            {
+                MemoryBlockDto b = all[i];
+                if (b == null) continue;
+                if (_memoryMapFilter.HasValue &&
+                    !string.Equals(b.category, MemoryCategoryHelper.ToDisplayString(_memoryMapFilter.Value), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                shown++;
+                string blockId = b.id;
+                RectTransform row = DesktopUiTheme.CreateRow($"MemBlock_{i}", view.MemoryMapListContent, 4f, 28f);
+                Image rowBg = row.gameObject.AddComponent<Image>();
+                rowBg.color = DesktopUiTheme.PanelCardBg;
+
+                string label = $"[{MemoryCategoryHelper.Normalize(b.category)}] {b.content}";
+                TextMeshProUGUI txt = DesktopUiTheme.CreateText("Txt", row, _ctx.Theme, label, 10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, wrap: true);
+                txt.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+                Button pinBtn = DesktopUiTheme.CreateButton("PinBtn", row, _ctx.Theme, b.isPinned ? "Pinned" : "Pin", b.isPinned ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg, b.isPinned ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextMuted, 9f, 44f, 22f, true, out _);
+                pinBtn.onClick.AddListener(() =>
+                {
+                    if (_ctx.MemoryDistillationService != null)
+                    {
+                        _ctx.MemoryDistillationService.TogglePin(blockId);
+                    }
+                    else
+                    {
+                        var list = new List<MemoryBlockDto>(_ctx.Storage.LoadMemoryBlocks());
+                        for (int k = 0; k < list.Count; k++)
+                        {
+                            if (string.Equals(list[k].id, blockId, StringComparison.Ordinal))
+                            {
+                                list[k].isPinned = !list[k].isPinned;
+                                break;
+                            }
+                        }
+                        _ctx.Storage.SaveMemoryBlocks(list);
+                    }
+                    RebuildMemoryMindMapList();
+                    _ctx.RebuildMemoriesList();
+                });
+
+                Button delBtn = DesktopUiTheme.CreateButton("DelBtn", row, _ctx.Theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9.5f, 22f, 22f, true, out _);
+                delBtn.onClick.AddListener(() =>
+                {
+                    if (_ctx.MemoryDistillationService != null)
+                    {
+                        _ctx.MemoryDistillationService.DeleteBlock(blockId);
+                    }
+                    else
+                    {
+                        var list = new List<MemoryBlockDto>(_ctx.Storage.LoadMemoryBlocks());
+                        list.RemoveAll(item => string.Equals(item.id, blockId, StringComparison.Ordinal));
+                        _ctx.Storage.SaveMemoryBlocks(list);
+                    }
+                    RebuildMemoryMindMapList();
+                    _ctx.RebuildMemoriesList();
+                });
+            }
+
+            if (shown == 0)
+            {
+                DesktopUiTheme.CreateText("EmptyMemMap", view.MemoryMapListContent, _ctx.Theme, "No memory blocks in this category yet.", 10.5f, DesktopUiTheme.TextMuted);
+            }
+        }
+
+        public void SyncMcpBridgeControls()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (view == null) return;
+            bool prevSuppress = _ctx.SuppressUiEvents;
+            _ctx.SuppressUiEvents = true;
+            try
+            {
+                if (_ctx.DesktopSettings != null)
+                {
+                    if (view.McpIcsPathInput != null) view.McpIcsPathInput.text = _ctx.DesktopSettings.mcpCalendarIcsPath ?? string.Empty;
+                    if (view.McpGitPathInput != null) view.McpGitPathInput.text = _ctx.DesktopSettings.mcpGitRepoPath ?? string.Empty;
+                    if (view.McpNotesDirInput != null) view.McpNotesDirInput.text = _ctx.DesktopSettings.mcpStudyNotesDir ?? string.Empty;
+                    if (view.McpDailyBriefingToggle != null) view.McpDailyBriefingToggle.isOn = _ctx.DesktopSettings.dailyBriefingEnabled;
+                }
+
+                PendingMcpConsentRequest pending = _ctx.McpBridgeService != null && _ctx.McpBridgeService.PendingConsents.Count > 0
+                    ? _ctx.McpBridgeService.PendingConsents[0]
+                    : null;
+                _activePendingConsentId = pending != null ? pending.RequestId : string.Empty;
+                if (view.McpConsentCardRoot != null) view.McpConsentCardRoot.SetActive(pending != null);
+                if (pending != null && view.McpConsentSummaryText != null)
+                {
+                    view.McpConsentSummaryText.text = $"Consent Required: {pending.ToolName} ({pending.Scope}) — {pending.ArgumentsSummary}";
+                }
+
+                if (view.McpAuditListContent != null && _ctx.Theme != null)
+                {
+                    DesktopUiControllerContext.ClearChildren(view.McpAuditListContent);
+                    IReadOnlyList<McpAuditEntryDto> entries = _ctx.McpBridgeService != null
+                        ? _ctx.McpBridgeService.GetRecentAuditEntries(8)
+                        : (_ctx.Storage != null ? _ctx.Storage.LoadMcpStore().auditLog : Array.Empty<McpAuditEntryDto>());
+                    if (entries.Count == 0)
+                    {
+                        DesktopUiTheme.CreateText("EmptyAudit", view.McpAuditListContent, _ctx.Theme, "No MCP tool calls recorded yet.", 9.5f, DesktopUiTheme.TextMuted);
+                    }
+                    else
+                    {
+                        for (int i = 0; i < entries.Count; i++)
+                        {
+                            McpAuditEntryDto e = entries[i];
+                            string line = $"[{e.decision}] {e.toolName}: {e.summary}";
+                            DesktopUiTheme.CreateText($"Audit_{i}", view.McpAuditListContent, _ctx.Theme, line, 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, wrap: true);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _ctx.SuppressUiEvents = prevSuppress;
+            }
+        }
+
+        private void BindMemoryMindMapCallbacks()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (view == null) return;
+            view.MemoryMapCloseButton?.onClick.AddListener(() => _ctx.SetActiveDrawer(ActiveDrawer.None));
+            DesktopUiControllerContext.BindButtonDictionary(view.MemoryMapFilterButtons, filterKey =>
+            {
+                _memoryMapFilter = string.Equals(filterKey, "All", StringComparison.OrdinalIgnoreCase)
+                    ? (MemoryCategory?)null
+                    : MemoryCategoryHelper.Parse(filterKey);
+                RebuildMemoryMindMapList();
+            });
+
+            view.MemoryMapAddCategoryButton?.onClick.AddListener(() =>
+            {
+                _memoryMapAddCategory = (MemoryCategory)(((int)_memoryMapAddCategory + 1) % 4);
+                if (view.MemoryMapAddCategoryLabel != null)
+                {
+                    view.MemoryMapAddCategoryLabel.text = MemoryCategoryHelper.ToDisplayString(_memoryMapAddCategory);
+                }
+            });
+
+            view.MemoryMapAddButton?.onClick.AddListener(OnAddMemoryBlockClicked);
+            view.MemoryMapInputField?.onSubmit.AddListener(_ => OnAddMemoryBlockClicked());
+            view.MemoryMapDistillButton?.onClick.AddListener(() => OnDistillMemoryNowClickedAsync().SafeFireAndForget(nameof(OnDistillMemoryNowClickedAsync)));
+        }
+
+        private void BindMcpBridgeCallbacks()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (view == null) return;
+            view.McpCloseButton?.onClick.AddListener(() => _ctx.SetActiveDrawer(ActiveDrawer.None));
+            view.McpApproveOnceButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.ApproveOnce));
+            view.McpAllowReadOnlyButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.AllowReadOnly));
+            view.McpDenyButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.Deny));
+
+            view.McpIcsPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+            view.McpGitPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+            view.McpNotesDirInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+
+            view.McpIcsTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalIcsCalendarAdapter.ToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
+            view.McpGitTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalGitAndBuildLogAdapter.ToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
+            view.McpNotesTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalStudyNotesAdapter.ListSearchToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
+
+            view.McpDailyBriefingToggle?.onValueChanged.AddListener(val =>
+            {
+                if (_ctx.SuppressUiEvents || _ctx.DesktopSettings == null) return;
+                _ctx.DesktopSettings.dailyBriefingEnabled = val;
+                _ctx.SaveDesktopSettings();
+                SyncMcpBridgeControls();
+            });
+            view.McpMorningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Morning).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
+            view.McpEveningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Evening).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
+        }
+
+        private void OnAddMemoryBlockClicked()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (view?.MemoryMapInputField == null) return;
+            string text = view.MemoryMapInputField.text;
+            if (string.IsNullOrWhiteSpace(text)) return;
+
+            if (_ctx.MemoryDistillationService != null)
+            {
+                _ctx.MemoryDistillationService.AddBlock(_memoryMapAddCategory, text, isPinned: true);
+            }
+            else if (_ctx.Storage != null)
+            {
+                var list = new List<MemoryBlockDto>(_ctx.Storage.LoadMemoryBlocks());
+                long nowMs = _ctx.CompanionContext?.Clock != null
+                    ? _ctx.CompanionContext.Clock.UtcNowMs
+                    : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                list.Add(new MemoryBlockDto
+                {
+                    id = Guid.NewGuid().ToString("N"),
+                    category = MemoryCategoryHelper.ToDisplayString(_memoryMapAddCategory),
+                    content = text.Trim(),
+                    confidence = 1.0f,
+                    createdAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                    sourceSessionId = "manual",
+                    isPinned = true
+                });
+                _ctx.Storage.SaveMemoryBlocks(list);
+            }
+
+            view.MemoryMapInputField.text = string.Empty;
+            RebuildMemoryMindMapList();
+            _ctx.RebuildMemoriesList();
+        }
+
+        private async Task OnDistillMemoryNowClickedAsync()
+        {
+            if (_ctx.MemoryDistillationService == null || _ctx.IsShutdown) return;
+            try
+            {
+                await _ctx.MemoryDistillationService.DistillNowAsync(_ctx.ShutdownToken);
+                if (!_ctx.IsShutdown && _ctx.View != null)
+                {
+                    RebuildMemoryMindMapList();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
+            catch (Exception ex)
+            {
+                if (!_ctx.IsShutdown)
+                {
+                    Debug.LogWarning($"[DesktopCompanionUi] DistillNow failed: {ex.Message}");
+                    if (_ctx.View?.MemoryMapStatsText != null)
+                    {
+                        _ctx.View.MemoryMapStatsText.text = $"Distillation failed: {ex.Message}";
+                        _ctx.View.MemoryMapStatsText.color = DesktopUiTheme.AccentDanger;
+                    }
+                }
+            }
+        }
+
+        private void SaveMcpPathsFromInputs()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (_ctx.SuppressUiEvents || _ctx.DesktopSettings == null || view == null) return;
+            if (view.McpIcsPathInput != null) _ctx.DesktopSettings.mcpCalendarIcsPath = view.McpIcsPathInput.text?.Trim() ?? string.Empty;
+            if (view.McpGitPathInput != null) _ctx.DesktopSettings.mcpGitRepoPath = view.McpGitPathInput.text?.Trim() ?? string.Empty;
+            if (view.McpNotesDirInput != null) _ctx.DesktopSettings.mcpStudyNotesDir = view.McpNotesDirInput.text?.Trim() ?? string.Empty;
+            _ctx.SaveDesktopSettings();
+        }
+
+        private async Task RunMcpToolFromUiAsync(string toolName)
+        {
+            if (_ctx.McpBridgeService == null || _ctx.IsShutdown) return;
+            SaveMcpPathsFromInputs();
+            try
+            {
+                McpToolExecutionResult res = await _ctx.McpBridgeService.InvokeToolAsync(toolName, ct: _ctx.ShutdownToken);
+                if (_ctx.IsShutdown || _ctx.View == null) return;
+                if (_ctx.View.McpStatusText != null)
+                {
+                    _ctx.View.McpStatusText.text = res.Summary;
+                    _ctx.View.McpStatusText.color = res.Success ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentAmber;
+                }
+                SyncMcpBridgeControls();
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
+            catch (Exception ex)
+            {
+                if (!_ctx.IsShutdown && _ctx.View?.McpStatusText != null)
+                {
+                    _ctx.View.McpStatusText.text = $"Tool error: {ex.Message}";
+                    _ctx.View.McpStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+            }
+        }
+
+        private async Task TriggerBriefingFromUiAsync(DailyBriefingKind kind)
+        {
+            if (_ctx.McpBridgeService == null || _ctx.IsShutdown) return;
+            SaveMcpPathsFromInputs();
+            try
+            {
+                string summary = await _ctx.McpBridgeService.BuildDailyBriefingAsync(kind, forceManual: true, ct: _ctx.ShutdownToken);
+                if (!_ctx.IsShutdown && _ctx.View?.McpStatusText != null)
+                {
+                    _ctx.View.McpStatusText.text = summary;
+                    _ctx.View.McpStatusText.color = DesktopUiTheme.AccentCyan;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
+            catch (Exception ex)
+            {
+                if (!_ctx.IsShutdown && _ctx.View?.McpStatusText != null)
+                {
+                    _ctx.View.McpStatusText.text = $"Briefing error: {ex.Message}";
+                    _ctx.View.McpStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+            }
+        }
+
+        private void ResolvePendingUiConsent(McpConsentResolution resolution)
+        {
+            if (_ctx.McpBridgeService == null || string.IsNullOrEmpty(_activePendingConsentId)) return;
+            _ctx.McpBridgeService.ResolvePendingConsent(_activePendingConsentId, resolution);
+            _activePendingConsentId = string.Empty;
+            SyncMcpBridgeControls();
+        }
+    }
+}

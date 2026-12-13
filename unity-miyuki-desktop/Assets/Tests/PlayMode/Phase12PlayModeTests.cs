@@ -102,6 +102,69 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator DesktopScene_SecondaryAvatarSpawnedAtRuntime_DoesNotHijackPrimaryOrGlobals()
+        {
+            DesktopCompanionApp.AutoInitializeOnAwake = false;
+            GameObject secondaryGo = null;
+            try
+            {
+                SceneManager.LoadScene("DesktopCompanion", LoadSceneMode.Single);
+                yield return null;
+                yield return null;
+
+                var primaryBridge = Object.FindAnyObjectByType<MiyukiUnityBridge>();
+                var backdrop = Object.FindAnyObjectByType<MiyukiBackdropController>();
+                var envDirector = Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+                Assert.That(primaryBridge, Is.Not.Null);
+                Assert.That(backdrop, Is.Not.Null);
+                Assert.That(envDirector, Is.Not.Null);
+
+                primaryBridge.SetRoomRealismBlend(0.45f);
+                MiyukiOutlineRenderFeature.SuppressOutlines = false;
+
+                secondaryGo = new GameObject("SecondaryDesktopAvatarRuntime");
+                var secondaryBridge = secondaryGo.AddComponent<MiyukiUnityBridge>();
+                var secondaryWardrobe = secondaryGo.AddComponent<MiyukiWardrobeController>();
+                var secondaryActivity = secondaryGo.AddComponent<MiyukiActivityController>();
+                var secondaryDance = secondaryGo.AddComponent<MiyukiDanceController>();
+
+                var secondaryCtx = new MiyukiAvatarContext
+                {
+                    AvatarId = "SecondaryDesktopAvatarRuntime",
+                    IsPrimaryAvatar = false,
+                    AvatarRoot = secondaryGo
+                };
+                secondaryBridge.BindContext(secondaryCtx);
+
+                yield return null;
+
+                Assert.That(backdrop.AvatarContext, Is.SameAs(primaryBridge.AvatarContext));
+                Assert.That(envDirector.AvatarContext, Is.SameAs(primaryBridge.AvatarContext));
+                Assert.That(secondaryBridge.WardrobeController, Is.SameAs(secondaryWardrobe));
+                Assert.That(secondaryBridge.WardrobeController, Is.Not.SameAs(primaryBridge.WardrobeController));
+                Assert.That(secondaryBridge.ActivityController, Is.SameAs(secondaryActivity));
+                Assert.That(secondaryBridge.ActivityController, Is.Not.SameAs(primaryBridge.ActivityController));
+                Assert.That(secondaryBridge.DanceController, Is.SameAs(secondaryDance));
+                Assert.That(secondaryBridge.DanceController, Is.Not.SameAs(primaryBridge.DanceController));
+
+                secondaryBridge.SetRoomRealismBlend(0.95f);
+                secondaryBridge.SetAvatarRenderStyle("SemiRealisticPBR");
+                yield return null;
+
+                Assert.That(Shader.GetGlobalFloat("_MiyukiRoomRealismBlend"), Is.EqualTo(0.45f).Within(1e-4f));
+                Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.False);
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally
+            {
+                if (secondaryGo != null) Object.Destroy(secondaryGo);
+                Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", 0f);
+                MiyukiOutlineRenderFeature.SuppressOutlines = false;
+                DesktopCompanionApp.AutoInitializeOnAwake = true;
+            }
+        }
+
         private static float FindBlendShapeWeight(MiyukiUnityBridge bridge, string shapeName)
         {
             if (bridge == null) return -1f;

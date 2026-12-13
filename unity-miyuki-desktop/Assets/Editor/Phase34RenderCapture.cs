@@ -774,10 +774,7 @@ namespace JoyfulPascal.Desktop.Editor
 
         private static void CaptureCamera(Camera cam, string outPath)
         {
-            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32)
-            {
-                antiAliasing = 4
-            };
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
             rt.Create();
 
             RenderTexture prevTarget = cam.targetTexture;

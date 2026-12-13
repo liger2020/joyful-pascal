@@ -1,0 +1,43 @@
+using UniVRM10;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    /// <summary>
+    /// Per-avatar runtime dependency context enabling multiple independent avatars to coexist
+    /// without hot-path singleton lookups or cross-avatar global shader/lighting interference.
+    /// </summary>
+    public sealed class MiyukiAvatarContext
+    {
+        public string AvatarId { get; set; }
+        public bool IsPrimaryAvatar { get; set; } = true;
+
+        public GameObject AvatarRoot { get; set; }
+        public Animator Animator { get; set; }
+        public Vrm10Instance Vrm10Instance { get; set; }
+        public MonoBehaviour BridgeBehaviour { get; set; }
+
+        public IMiyukiAvatarPoseHost PoseHost { get; set; }
+        public IMiyukiActivityBridgeHost ActivityBridgeHost { get; set; }
+        public IMiyukiWardrobeBridgeHost WardrobeBridgeHost { get; set; }
+
+        public MiyukiAvatarPoseCompositor PoseCompositor { get; set; }
+        public MiyukiFacialExpressionController ExpressionController { get; set; }
+        public MiyukiIkController IkController { get; set; }
+        public MiyukiActivityController ActivityController { get; set; }
+        public MiyukiDanceController DanceController { get; set; }
+        public MiyukiWardrobeController WardrobeController { get; set; }
+        public MiyukiContactShadow ContactShadow { get; set; }
+
+        public Camera MainCamera { get; set; }
+        public MiyukiBackdropController BackdropController { get; set; }
+        public MiyukiEnvironmentDirector EnvironmentDirector { get; set; }
+        public MiyukiCameraDirector CameraDirector { get; set; }
+        public MiyukiIblProbeController IblProbeController { get; set; }
+        public IMiyukiUrpRig UrpSetup { get; set; }
+        public Volume StudioVolume { get; set; }
+
+        public static bool CanWriteGlobals(MiyukiAvatarContext context) => context == null || context.IsPrimaryAvatar;
+    }
+}

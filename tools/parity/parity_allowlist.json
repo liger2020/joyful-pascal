@@ -4,24 +4,13 @@
   "allowed_hunks": {
     "MiyukiUrpSetup.cs": [
       {
-        "sig": "b5c781d8e6fb48c7",
+        "sig": "c5901ad0985f557b",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [],
         "studio": [
-          "using System;"
-        ]
-      },
-      {
-        "sig": "bffb7d5beb90c216",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// Configures Shiba Miyuki URP Post-Processing Profile and 3-Point Directional Lighting Rig",
-          "/// for anime cel-shading visual parity in Studio Mode (both Edit Mode and Play Mode)."
-        ],
-        "studio": [
-          "/// Configures Shiba Miyuki Universal Render Pipeline (URP) Post-Processing Profile",
-          "/// and 3-Point Directional Lighting Rig for anime cel-shading visual parity",
-          "/// in both Edit Mode and Play Mode."
+          "#if UNITY_EDITOR",
+          "using UnityEditor;",
+          "#endif"
         ]
       },
       {
@@ -73,156 +62,56 @@
         ]
       },
       {
-        "sig": "f0828f8946220e3d",
+        "sig": "a025857099964a4a",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
+          "TonemappingMode = tonemappingMode,",
+          "BloomThreshold = bloomThreshold,",
+          "BloomIntensity = bloomIntensity,",
+          "BloomScatter = bloomScatter,",
+          "ColorAdjustmentsActive = true,",
+          "ColorContrast = colorContrast,",
+          "ColorSaturation = colorSaturation,",
+          "VignetteIntensity = vignetteIntensity,",
+          "DofMode = dofMode,",
+          "DofGaussianStart = dofGaussianStart,",
+          "DofGaussianEnd = dofGaussianEnd,",
+          "KeyIntensity = keyIntensity,",
+          "FillIntensity = fillIntensity,",
+          "RimIntensity = rimIntensity"
+        ],
+        "studio": [
+          "TonemappingMode = useCalibratedStudioLook ? tonemappingMode : BaselineTonemappingMode,",
+          "BloomThreshold = useCalibratedStudioLook ? bloomThreshold : BaselineBloomThreshold,",
+          "BloomIntensity = useCalibratedStudioLook ? bloomIntensity : BaselineBloomIntensity,",
+          "BloomScatter = useCalibratedStudioLook ? bloomScatter : BaselineBloomScatter,",
+          "ColorAdjustmentsActive = useCalibratedStudioLook,",
+          "ColorContrast = useCalibratedStudioLook ? colorContrast : 0f,",
+          "ColorSaturation = useCalibratedStudioLook ? colorSaturation : 0f,",
+          "VignetteIntensity = useCalibratedStudioLook ? vignetteIntensity : BaselineVignetteIntensity,",
+          "DofMode = useCalibratedStudioLook ? dofMode : BaselineDofMode,",
+          "DofGaussianStart = useCalibratedStudioLook ? dofGaussianStart : BaselineDofGaussianStart,",
+          "DofGaussianEnd = useCalibratedStudioLook ? dofGaussianEnd : BaselineDofGaussianEnd,",
+          "KeyIntensity = useCalibratedStudioLook ? keyIntensity : BaselineKeyIntensity,",
+          "FillIntensity = useCalibratedStudioLook ? fillIntensity : BaselineFillIntensity,",
+          "RimIntensity = useCalibratedStudioLook ? rimIntensity : BaselineRimIntensity"
+        ]
+      },
+      {
+        "sig": "91019231279ec28e",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [],
         "studio": [
-          "// Purge any orphaned/null sub-asset slots from previous incomplete serialization"
-        ]
-      },
-      {
-        "sig": "4de6a94cee788953",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "TonemappingMode effectiveTonemapping = useCalibratedStudioLook ? tonemappingMode : BaselineTonemappingMode;",
-          "float effectiveBloomThreshold = useCalibratedStudioLook ? bloomThreshold : BaselineBloomThreshold;",
-          "float effectiveBloomIntensity = useCalibratedStudioLook ? bloomIntensity : BaselineBloomIntensity;",
-          "float effectiveBloomScatter = useCalibratedStudioLook ? bloomScatter : BaselineBloomScatter;",
-          "float effectiveVignetteIntensity = useCalibratedStudioLook ? vignetteIntensity : BaselineVignetteIntensity;",
-          "DepthOfFieldMode effectiveDofMode = useCalibratedStudioLook ? dofMode : BaselineDofMode;",
-          "float effectiveDofStart = useCalibratedStudioLook ? dofGaussianStart : BaselineDofGaussianStart;",
-          "float effectiveDofEnd = useCalibratedStudioLook ? dofGaussianEnd : BaselineDofGaussianEnd;"
-        ]
-      },
-      {
-        "sig": "da53a0c9f099a0b8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (tonemapping.mode.value != tonemappingMode || !tonemapping.mode.overrideState) { tonemapping.mode.Override(tonemappingMode); profileModified = true; }"
-        ],
-        "studio": [
-          "if (tonemapping.mode.value != effectiveTonemapping || !tonemapping.mode.overrideState) { tonemapping.mode.Override(effectiveTonemapping); profileModified = true; }"
-        ]
-      },
-      {
-        "sig": "2cd34b384fd2ff32",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!Mathf.Approximately(bloom.threshold.value, bloomThreshold) || !bloom.threshold.overrideState) { bloom.threshold.Override(bloomThreshold); profileModified = true; }",
-          "if (!Mathf.Approximately(bloom.intensity.value, bloomIntensity) || !bloom.intensity.overrideState) { bloom.intensity.Override(bloomIntensity); profileModified = true; }",
-          "if (!Mathf.Approximately(bloom.scatter.value, bloomScatter) || !bloom.scatter.overrideState) { bloom.scatter.Override(bloomScatter); profileModified = true; }"
-        ],
-        "studio": [
-          "if (!Mathf.Approximately(bloom.threshold.value, effectiveBloomThreshold) || !bloom.threshold.overrideState) { bloom.threshold.Override(effectiveBloomThreshold); profileModified = true; }",
-          "if (!Mathf.Approximately(bloom.intensity.value, effectiveBloomIntensity) || !bloom.intensity.overrideState) { bloom.intensity.Override(effectiveBloomIntensity); profileModified = true; }",
-          "if (!Mathf.Approximately(bloom.scatter.value, effectiveBloomScatter) || !bloom.scatter.overrideState) { bloom.scatter.Override(effectiveBloomScatter); profileModified = true; }"
-        ]
-      },
-      {
-        "sig": "c769c8464b42adad",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!Mathf.Approximately(vignette.intensity.value, vignetteIntensity) || !vignette.intensity.overrideState) { vignette.intensity.Override(vignetteIntensity); profileModified = true; }"
-        ],
-        "studio": [
-          "if (!Mathf.Approximately(vignette.intensity.value, effectiveVignetteIntensity) || !vignette.intensity.overrideState) { vignette.intensity.Override(effectiveVignetteIntensity); profileModified = true; }"
-        ]
-      },
-      {
-        "sig": "bc332afb4a1826a7",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "bool wantDofActive = dofMode != DepthOfFieldMode.Off;"
-        ],
-        "studio": [
-          "bool wantDofActive = effectiveDofMode != DepthOfFieldMode.Off;"
-        ]
-      },
-      {
-        "sig": "c3a95ab5391ebd12",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (dof.mode.value != dofMode || !dof.mode.overrideState) { dof.mode.Override(dofMode); profileModified = true; }",
-          "if (!Mathf.Approximately(dof.gaussianStart.value, dofGaussianStart) || !dof.gaussianStart.overrideState) { dof.gaussianStart.Override(dofGaussianStart); profileModified = true; }",
-          "if (!Mathf.Approximately(dof.gaussianEnd.value, dofGaussianEnd) || !dof.gaussianEnd.overrideState) { dof.gaussianEnd.Override(dofGaussianEnd); profileModified = true; }"
-        ],
-        "studio": [
-          "if (dof.mode.value != effectiveDofMode || !dof.mode.overrideState) { dof.mode.Override(effectiveDofMode); profileModified = true; }",
-          "if (!Mathf.Approximately(dof.gaussianStart.value, effectiveDofStart) || !dof.gaussianStart.overrideState) { dof.gaussianStart.Override(effectiveDofStart); profileModified = true; }",
-          "if (!Mathf.Approximately(dof.gaussianEnd.value, effectiveDofEnd) || !dof.gaussianEnd.overrideState) { dof.gaussianEnd.Override(effectiveDofEnd); profileModified = true; }"
-        ]
-      },
-      {
-        "sig": "2c9912b33437b081",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (!colorAdj.active) { colorAdj.active = true; profileModified = true; }",
-          "if (!Mathf.Approximately(colorAdj.contrast.value, colorContrast) || !colorAdj.contrast.overrideState) { colorAdj.contrast.Override(colorContrast); profileModified = true; }",
-          "if (!Mathf.Approximately(colorAdj.saturation.value, colorSaturation) || !colorAdj.saturation.overrideState) { colorAdj.saturation.Override(colorSaturation); profileModified = true; }"
-        ],
-        "studio": [
-          "if (colorAdj.active != useCalibratedStudioLook) { colorAdj.active = useCalibratedStudioLook; profileModified = true; }",
-          "float targetContrast = useCalibratedStudioLook ? colorContrast : 0f;",
-          "float targetSat = useCalibratedStudioLook ? colorSaturation : 0f;",
-          "if (!Mathf.Approximately(colorAdj.contrast.value, targetContrast) || !colorAdj.contrast.overrideState) { colorAdj.contrast.Override(targetContrast); profileModified = true; }",
-          "if (!Mathf.Approximately(colorAdj.saturation.value, targetSat) || !colorAdj.saturation.overrideState) { colorAdj.saturation.Override(targetSat); profileModified = true; }"
-        ]
-      },
-      {
-        "sig": "4ef876922a4661e5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Color fillBounce = fillColor * (fillIntensity * 0.45f);"
-        ],
-        "studio": [
-          "float effectiveKeyIntensity = useCalibratedStudioLook ? keyIntensity : BaselineKeyIntensity;",
-          "float effectiveFillIntensity = useCalibratedStudioLook ? fillIntensity : BaselineFillIntensity;",
-          "float effectiveRimIntensity = useCalibratedStudioLook ? rimIntensity : BaselineRimIntensity;",
-          "Color fillBounce = fillColor * (effectiveFillIntensity * 0.45f);"
-        ]
-      },
-      {
-        "sig": "0db3201c54743148",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "ConfigureDirectionalLight(keyLight, keyColor, keyIntensity, keyPosition, Vector3.up * 1.2f);"
-        ],
-        "studio": [
-          "ConfigureDirectionalLight(keyLight, keyColor, effectiveKeyIntensity, keyPosition, Vector3.up * 1.2f);"
-        ]
-      },
-      {
-        "sig": "38c391028a30025e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "Shader.SetGlobalFloat(\"_MiyukiRimIntensity\", rimIntensity);",
-          "Shader.SetGlobalColor(\"_MiyukiFillColor\", fillColor * fillIntensity);"
-        ],
-        "studio": [
-          "Shader.SetGlobalFloat(\"_MiyukiRimIntensity\", effectiveRimIntensity);",
-          "Shader.SetGlobalColor(\"_MiyukiFillColor\", fillColor * effectiveFillIntensity);"
-        ]
-      },
-      {
-        "sig": "d811d06aa8ad2894",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "MiyukiUnityBridge.ApplyAnimeMToonPolish(bridge.AvatarRoot);"
-        ],
-        "studio": [
-          "MiyukiUnityBridge.ApplyAnimeMToonPolish(bridge.gameObject);",
-          "}",
           "else",
           "{",
           "var miyuki = GameObject.Find(\"ShibaMiyuki_V9_1\");",
           "if (miyuki != null)",
           "{",
-          "MiyukiUnityBridge.ApplyAnimeMToonPolish(miyuki);"
+          "MiyukiUrpSharedHelpers.ApplySceneMToonPolish(miyuki);"
         ]
       },
       {
-        "sig": "af3e1c1a7edb80d7",
+        "sig": "5d66801487d781a1",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [],
         "studio": [
@@ -234,14 +123,8 @@
           "var studioObj = GameObject.Find(\"MiyukiStudioRig\");",
           "if (studioObj == null)",
           "{",
-          "studioObj = new GameObject(\"MiyukiStudioRig\");"
-        ]
-      },
-      {
-        "sig": "147ef6e0079e9f35",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
+          "studioObj = new GameObject(\"MiyukiStudioRig\");",
+          "}",
           "var setup = studioObj.GetComponent<MiyukiUrpSetup>();",
           "if (setup == null)",
           "{",
@@ -398,38 +281,6 @@
         ]
       },
       {
-        "sig": "de30504811e7abd5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Consistent clean full-body framing showing soaring fingertips to boots & foot locking"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "d075104308d78969",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// 4 Seated & Prop Activity Filmstrips"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "684b31446cf5d75b",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// 3 Multi-Bar Dance Filmstrips"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "3f4af2d9e08acbac",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Bonus 6-tile Standing Procedural Gestures Visual QA Strip (verifies Wave, Peace, Nod, Think, Bow, Headpat_React)"
-        ],
-        "studio": []
-      },
-      {
         "sig": "ce935174dadf2628",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
@@ -457,24 +308,6 @@
         ],
         "studio": [
           "throw new InvalidOperationException(\"SampleScene.unity is missing required components for CaptureMotionPreviewSequences.\");"
-        ]
-      },
-      {
-        "sig": "a084534a78f59c79",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// 8th subject: Standing_Gestures (6 gestures x 1.0s = 6.0s = 180 frames)"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "60c51009ab8c9d7a",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "const int framesPerGesture = 30; // 1.0s each -> 6.0s total"
-        ],
-        "studio": [
-          "const int framesPerGesture = 30;"
         ]
       },
       {
@@ -593,40 +426,9 @@
           "Debug.Log($\"[PoseDiag:{tag}] act={activity.CurrentActivity} rArmRot={(rArm != null ? rArm.localRotation.eulerAngles.ToString() : \"null\")} rHandPos={(rHand != null ? rHand.position.ToString(\"F3\") : \"null\")} headPos={(head != null ? head.position.ToString(\"F3\") : \"null\")} cupPos={(activity.TeacupTransform != null ? activity.TeacupTransform.position.ToString(\"F3\") : \"null\")} smrUpdateOff={(smr != null ? smr.updateWhenOffscreen.ToString() : \"null\")}\");"
         ],
         "studio": []
-      },
-      {
-        "sig": "2ca74bee189a999f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32)",
-          "{",
-          "antiAliasing = 4",
-          "};"
-        ],
-        "studio": [
-          "var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };"
-        ]
       }
     ],
     "MiyukiUnityBridge.cs": [
-      {
-        "sig": "c0a874e677e880d6",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// Unified Avatar Controller for Shiba Miyuki Desktop Companion in Unity 6 URP."
-        ],
-        "studio": [
-          "/// Unified Native/Web Bridge Controller for Shiba Miyuki Companion in Unity 6 URP."
-        ]
-      },
-      {
-        "sig": "c0028a179839e7ac",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "public Quaternion[] characterRotations;"
-        ],
-        "studio": []
-      },
       {
         "sig": "1ee720c68726c15b",
         "reason": "Known intentional Desktop vs Studio architectural difference",
@@ -636,139 +438,28 @@
         "studio": []
       },
       {
-        "sig": "45810dd5bea88a63",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "[Header(\"Phase 3-4 Directors\")]"
-        ]
-      },
-      {
-        "sig": "ebb7d2bdc1f6e538",
+        "sig": "2ffd1b1e7852076e",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "[SerializeField] private string currentLiveliness = \"natural\";"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "ee982820330e7d0f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "[SerializeField] private bool isListening = false;",
-          "[SerializeField] private bool isThinking = false;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "5a2941474161d899",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Preserved reflection-inspected fields (Phase1314DanceTests)"
-        ],
-        "studio": [
-          "// Preserved reflection-inspected fields"
-        ]
-      },
-      {
-        "sig": "d70267ab7782cfe2",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private List<GestureClipData> _templateGestureClips;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "c2094a57b16568bb",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "private string _livelinessPreset = \"natural\";",
-          "private bool _isListening;"
-        ]
-      },
-      {
-        "sig": "74d9bfb80aa0213a",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "private bool _isThinking;"
-        ]
-      },
-      {
-        "sig": "63a379d024a2e85d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "private Vector2 _windowDragVelocityPxPerSec;"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "56f5ceaee0bee168",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
+          "private List<GestureClipData> _templateGestureClips;",
+          "private Vector2 _windowDragVelocityPxPerSec;",
           "private bool _studioPoseActivated;"
         ],
         "studio": []
       },
       {
-        "sig": "75d24f4e41481c3f",
+        "sig": "7b61fcce8cf460ca",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(currentLiveliness);"
-        ],
-        "studio": [
-          "public string CurrentLiveliness => InteractionLivelinessProfile.Normalize(_livelinessPreset);"
-        ]
-      },
-      {
-        "sig": "5f96f44e7a8e39ea",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "public bool IsDesktopOverlayMode => _isOverlayMode;"
-        ],
-        "studio": [
-          "public bool IsDesktopOverlayMode => false;"
-        ]
-      },
-      {
-        "sig": "41c5a78bd5a35ce7",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "public bool IsListening => isListening;"
-        ],
-        "studio": [
-          "public bool IsListening => _isListening;"
-        ]
-      },
-      {
-        "sig": "df1a9fa47fcc4a64",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "public bool IsThinking => isThinking;"
-        ],
-        "studio": [
-          "public bool IsThinking => _isThinking;"
-        ]
-      },
-      {
-        "sig": "7f75c29e291de12b",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;"
-        ],
-        "studio": [
-          "public GameObject AvatarRoot => gameObject;"
-        ]
-      },
-      {
-        "sig": "51407ae3536d2441",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
+          "public bool IsDesktopOverlayMode => _isOverlayMode;",
+          "public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;",
           "public IReadOnlyList<GestureClipData> GestureClipTemplates =>",
           "(_templateGestureClips != null ? _templateGestureClips : gestureClips);"
         ],
-        "studio": []
+        "studio": [
+          "public bool IsDesktopOverlayMode => false;",
+          "public GameObject AvatarRoot => gameObject;"
+        ]
       },
       {
         "sig": "b4ae88459b3e8caf",
@@ -836,26 +527,6 @@
         ]
       },
       {
-        "sig": "8f2c89a8c0289915",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "isListening,"
-        ],
-        "studio": [
-          "_isListening,"
-        ]
-      },
-      {
-        "sig": "f2e784b9d92875b8",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "isThinking,"
-        ],
-        "studio": [
-          "_isThinking,"
-        ]
-      },
-      {
         "sig": "3fc50b8ff8631661",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
@@ -863,16 +534,6 @@
         ],
         "studio": [
           "Vector2.zero);"
-        ]
-      },
-      {
-        "sig": "23e1beeae97547b9",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "PoseCompositor.ApplyLookAtOverlay(dt, rootTf, ikController, CurrentLiveliness, isThinking);"
-        ],
-        "studio": [
-          "PoseCompositor.ApplyLookAtOverlay(dt, rootTf, ikController, CurrentLiveliness, _isThinking);"
         ]
       },
       {
@@ -921,18 +582,12 @@
         "studio": []
       },
       {
-        "sig": "8704ed3ed5d43a3a",
+        "sig": "f8ee0ac1cc10873e",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "if (ikController == null)",
-          "{",
-          "ikController = GetComponentInChildren<MiyukiIkController>(true)",
-          "?? targetRoot.GetComponentInChildren<MiyukiIkController>(true);",
-          "}"
+          "if (context.AvatarRoot != null) avatarRoot = context.AvatarRoot;"
         ],
-        "studio": [
-          "if (ikController == null) ikController = GetComponentInChildren<MiyukiIkController>(true);"
-        ]
+        "studio": []
       },
       {
         "sig": "58ec8cc4c01a4a41",
@@ -945,7 +600,7 @@
         ]
       },
       {
-        "sig": "be6dd5294304a16c",
+        "sig": "7b918946a75fe3ca",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "}",
@@ -960,7 +615,7 @@
           "vrmInstance = newVrm != null ? newVrm : avatarRoot.GetComponentInChildren<Vrm10Instance>(true);",
           "characterAnimator = avatarRoot.GetComponentInChildren<Animator>(true);",
           "characterMeshes = avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);",
-          "characterMesh = SelectPrimaryFaceMesh(characterMeshes);",
+          "characterMesh = MiyukiBridgeSharedHelpers.SelectPrimaryFaceMesh(characterMeshes);",
           "gestureClips = rebuiltClips ?? new List<GestureClipData>();",
           "RebindHumanoidBoneReferences();",
           "ApplyAnimeMToonPolish(avatarRoot);",
@@ -980,116 +635,19 @@
         "studio": []
       },
       {
-        "sig": "a9dc96a3755575cc",
+        "sig": "e3d844f2f171a47e",
         "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "characterRotations = tr.characterRotations,"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "03802501de598810",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Smoothly interpolates toward <paramref name=\"emotion\"/> over subsequent LateUpdate frames.",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "a55a67277ad759d5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Drives eye blink expression weight [0, 1]; skipped while happy or relaxed expressions are active.",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "688500b924e6406a",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Sets the active speech viseme goal for asymmetric coarticulation blending (40ms attack / 85ms release).",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "b24b76b3a47759a6",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Drives one of the 5 Character 2.0 micro-expressions (cheekBlush, softCatSmile, sleepyHalfLid, curiousPout, yawnOpen).",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "4bd05f1686165795",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Drives subtle upward eye gaze and close-range convergence during ASMR desk-rest.",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "f4fa503001e27285",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Sets seated cloth corrective blendshape weights (Sit_Chair_Drape, Lean_Desk_Drape).",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "e8f86351017db98d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "/// <summary>",
-          "/// Enables or disables Miyuki's ergonomic seated posture (used in CozyStudyDesk preset).",
-          "/// </summary>"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "cd21024f0ddfc08f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "else if (!seated && PoseCompositor.ActiveClipIncludesLowerBodyPose)",
-          "{",
-          "PoseCompositor.ResetDynamics();",
-          "currentGesture = \"Idle\";",
-          "ActivateGestureClip(\"Idle\", crossFade: false);",
-          "EvaluateClipPoseImmediate(\"Idle\", 0f);",
-          "}",
-          "if (Application.isPlaying && IsVrmRuntimeReady())"
-        ],
+        "desktop": [],
         "studio": [
-          "if (Application.isPlaying && vrmInstance != null && vrmInstance.Vrm != null && vrmInstance.enabled)"
+          "isArPassthrough = true;"
         ]
       },
       {
-        "sig": "fb1e3d546112b8c2",
+        "sig": "c9523d2fae94412f",
         "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (wantsArPassthrough)",
-          "{",
-          "SetPassthroughInternal(true);",
-          "}",
-          "else if (!_isOverlayMode)",
-          "{",
-          "SetPassthroughInternal(false);",
-          "}"
-        ],
+        "desktop": [],
         "studio": [
-          "isArPassthrough = wantsArPassthrough;",
-          "SetPassthroughInternal(wantsArPassthrough);"
+          "isArPassthrough = false;"
         ]
       },
       {
@@ -1122,10 +680,10 @@
         ]
       },
       {
-        "sig": "3901a0f8058b5492",
+        "sig": "3cef1d8222f7eaa5",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
+          "if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase)))",
           "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);"
         ],
         "studio": [
@@ -1143,50 +701,9 @@
         ]
       },
       {
-        "sig": "04220aa1ed074326",
+        "sig": "e87114acee6ad3b7",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "// 8. SetLookAtTarget(normX, normY, active) & Tactile/Attentive Extensions"
-        ],
-        "studio": [
-          "// 8. SetLookAtTarget(normX, normY, active)"
-        ]
-      },
-      {
-        "sig": "593a87fd9c699c6d",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "currentLiveliness = InteractionLivelinessProfile.Normalize(preset);"
-        ],
-        "studio": [
-          "_livelinessPreset = InteractionLivelinessProfile.Normalize(preset);"
-        ]
-      },
-      {
-        "sig": "82ba61da006e3ce9",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "isListening = listening;"
-        ],
-        "studio": [
-          "_isListening = listening;"
-        ]
-      },
-      {
-        "sig": "45c7e3017adc92d4",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "isThinking = thinking;"
-        ],
-        "studio": [
-          "_isThinking = thinking;"
-        ]
-      },
-      {
-        "sig": "d52c45124d476a4b",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "}",
           "public void SetWindowDragVelocity(Vector2 screenPxPerSec)",
           "{",
           "if (float.IsNaN(screenPxPerSec.x) || float.IsInfinity(screenPxPerSec.x) ||",
@@ -1194,7 +711,8 @@
           "{",
           "return;",
           "}",
-          "_windowDragVelocityPxPerSec = Vector2.ClampMagnitude(screenPxPerSec, 3500f);"
+          "_windowDragVelocityPxPerSec = Vector2.ClampMagnitude(screenPxPerSec, 3500f);",
+          "}"
         ],
         "studio": []
       },
@@ -1207,26 +725,18 @@
         "studio": []
       },
       {
-        "sig": "d3252c9ca38f1f21",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// Main camera draws UI over the premultiplied 2x SSAA HDR composite"
-        ],
-        "studio": []
-      },
-      {
-        "sig": "8a230a4e06f4a738",
+        "sig": "b5b290cd988fa299",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [],
         "studio": [
-          "}",
           "if (cameraDirector != null)",
           "{",
-          "cameraDirector.SetOverlayFraming(overlay);"
+          "cameraDirector.SetOverlayFraming(overlay);",
+          "}"
         ]
       },
       {
-        "sig": "f7deb9f65f76e27c",
+        "sig": "f144045a86ab8045",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "if (cameraDirector != null)",
@@ -1245,7 +755,7 @@
           "}",
           "}",
           "}",
-          "if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
+          "if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase)))",
           "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);",
           "if (Application.isPlaying && LightRig.HasLightsInitialized)",
           "{",
@@ -1280,24 +790,14 @@
         ]
       },
       {
-        "sig": "3901a0f8058b5492",
+        "sig": "3cef1d8222f7eaa5",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))",
+          "if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase)))",
           "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);"
         ],
         "studio": [
           "UpdateContactShadowsPublic();"
-        ]
-      },
-      {
-        "sig": "4f5a18a5a896f57a",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "// JSON Dispatcher & String Overloads (Bridge Contract v2 Parity)"
-        ],
-        "studio": [
-          "// JSON Dispatcher & String Overloads"
         ]
       }
     ]

@@ -35,6 +35,9 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _cachedIblActive;
         private WorkPeriod _cachedWorkPeriod = WorkPeriod.Night;
         private string _cachedEnvPreset = "Studio Dark";
+        private MiyukiAvatarContext _context;
+
+        public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public Cubemap ActiveCubemap => _cubemap;
         public ReflectionProbe Probe => _probe;
@@ -76,8 +79,11 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     _frontFillLight.enabled = false;
                 }
-                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
-                RenderSettings.customReflectionTexture = null;
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                    RenderSettings.customReflectionTexture = null;
+                }
                 return;
             }
 
@@ -86,8 +92,11 @@ namespace JoyfulPascal.Miyuki.Core
             _probe.customBakedTexture = _cubemap;
             _probe.enabled = true;
             ConfigureFrontFillLight(resolvedPeriod, normEnv);
-            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
-            RenderSettings.customReflectionTexture = _cubemap;
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+                RenderSettings.customReflectionTexture = _cubemap;
+            }
         }
 
         public void EnsureForWorkPeriod(WorkPeriod period, string environmentPreset = null)
@@ -185,8 +194,11 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_cachedIblActive)
             {
-                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
-                RenderSettings.customReflectionTexture = null;
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                    RenderSettings.customReflectionTexture = null;
+                }
                 _cachedIblActive = false;
             }
 

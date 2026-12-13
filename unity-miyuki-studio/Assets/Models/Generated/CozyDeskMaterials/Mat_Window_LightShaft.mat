@@ -89,8 +89,8 @@ Material:
     - _WeatherGlowIntensity: 0
     - _ZWrite: 0
     m_Colors:
-    - _BaseColor: {r: 1, g: 0.9736583, b: 0.92357683, a: 0.1}
-    - _EmissionColor: {r: 1.15, g: 1.1197071, b: 1.0621133, a: 0.115}
+    - _BaseColor: {r: 1, g: 0.985, b: 0.945, a: 0.1}
+    - _EmissionColor: {r: 1.15, g: 1.13275, b: 1.0867499, a: 0.115}
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}

@@ -117,6 +117,7 @@ namespace JoyfulPascal.Companion.Editor
                 {
                     dance.PreviewDanceAtTime(routineId, frames[i].timeSec, stageMode, dynamicMvCam: false);
                     backdrop?.SetDanceAudioVisuals(0.85f, bands);
+                    // Consistent clean full-body framing showing soaring fingertips to boots & foot locking
                     cam.fieldOfView = 30f;
                     cam.transform.position = new Vector3(0.0f, 0.98f, 3.82f);
                     cam.transform.LookAt(new Vector3(0.0f, 0.88f, 0.0f));
@@ -131,6 +132,7 @@ namespace JoyfulPascal.Companion.Editor
                     $"    \"frames\": [\n{string.Join(",\n", frameJson)}\n    ]\n  }}");
             }
 
+            // 4 Seated & Prop Activity Filmstrips
             CaptureActivityStrip(
                 "Stretch_Yawn",
                 "Seated_Overhead_Stretch_Yawn (4.2s)",
@@ -195,6 +197,7 @@ namespace JoyfulPascal.Companion.Editor
                     (3.45f, "Cadence Rest")
                 });
 
+            // 3 Multi-Bar Dance Filmstrips
             CaptureDanceStrip(
                 "Dance_Cozy_Pop_Groove",
                 "Dance_Cozy_Pop_Groove (8.0s @ 120 BPM)",
@@ -246,6 +249,7 @@ namespace JoyfulPascal.Companion.Editor
                     (6.50f, "Loop Glide")
                 });
 
+            // Bonus 6-tile Standing Procedural Gestures Visual QA Strip (verifies Wave, Peace, Nod, Think, Bow, Headpat_React)
             {
                 string clipKey = "Standing_Gestures";
                 string clipDir = Path.Combine(framesRoot, clipKey);
@@ -438,6 +442,7 @@ namespace JoyfulPascal.Companion.Editor
                 CaptureDancePreview("Dance_Crystal_Idol_Step", 16.0f, MiyukiDanceController.CrystalIdolStepId, DanceStageMode.CrystalHoloStage, MiyukiOutfitId.CrystalIdol, WorkPeriod.Night);
                 CaptureDancePreview("Dance_Mellow_Sway", 8.0f, MiyukiDanceController.MellowSwayId, DanceStageMode.CozyRoomOpenFloor, MiyukiOutfitId.HonorUniform, WorkPeriod.Night);
 
+                // 8th subject: Standing_Gestures (6 gestures x 1.0s = 6.0s = 180 frames)
                 {
                     string clipDir = PrepareClipDir("Standing_Gestures");
                     if (dance.IsDanceActive) dance.ExitDanceMode();
@@ -461,7 +466,7 @@ namespace JoyfulPascal.Companion.Editor
                     };
 
                     int frameIdx = 0;
-                    const int framesPerGesture = 30;
+                    const int framesPerGesture = 30; // 1.0s each -> 6.0s total
                     foreach (var (gesture, peakT) in standingGestures)
                     {
                         float startT = Mathf.Max(0f, peakT - 0.5f);

@@ -570,10 +570,26 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private MiyukiAvatarContext _context;
+
+        public void BindContext(MiyukiAvatarContext context)
+        {
+            _context = context;
+            if (context == null) return;
+            if (context.MainCamera != null) targetCamera = context.MainCamera;
+            if (context.StudioVolume != null) studioVolume = context.StudioVolume;
+            if (context.UrpSetup != null) urpSetup = context.UrpSetup as MonoBehaviour;
+        }
+
         private void ResolveReferences()
         {
-            if (targetCamera == null) targetCamera = Camera.main;
-            if (studioVolume == null) studioVolume = FindAnyObjectByType<Volume>();
+            if (targetCamera == null) targetCamera = _context?.MainCamera ?? Camera.main;
+            if (studioVolume == null)
+            {
+                studioVolume = _context != null
+                    ? _context.StudioVolume
+                    : (GetComponent<Volume>() ?? FindAnyObjectByType<Volume>());
+            }
         }
     }
 }

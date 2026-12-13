@@ -160,6 +160,10 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _inSecondBlink;
         private float _doubleBlinkGapRemaining;
         private float _doubleBlinkElapsed;
+        private MiyukiAvatarContext _context;
+
+        public MiyukiAvatarContext AvatarContext => _context;
+        public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public float CurrentBlinkWeight => _currentBlinkWeight;
         public float CurrentCoupledJawOpenWeight => _coupledJawOpenWeight;

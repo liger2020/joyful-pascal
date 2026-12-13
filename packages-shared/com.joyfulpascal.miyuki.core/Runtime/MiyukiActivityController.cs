@@ -41,6 +41,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private IMiyukiActivityBridgeHost _bridgeHost;
         private MiyukiWardrobeController _wardrobeController;
+        private MiyukiAvatarContext _context;
         private bool _teacupRestCaptured;
         private Transform _teacupOriginalParent;
         private Vector3 _teacupRestLocalPos;
@@ -554,6 +555,55 @@ namespace JoyfulPascal.Miyuki.Core
             _teacupRestCaptured = true;
         }
 
+        public void BindContext(MiyukiAvatarContext context)
+        {
+            _context = context;
+            if (context == null) return;
+
+            if (context.BridgeBehaviour != null || context.ActivityBridgeHost != null)
+            {
+                bridge = context.BridgeBehaviour ?? (context.ActivityBridgeHost as MonoBehaviour);
+                _bridgeHost = context.ActivityBridgeHost ?? (bridge as IMiyukiActivityBridgeHost);
+            }
+            if (context.CameraDirector != null) cameraDirector = context.CameraDirector;
+            if (context.WardrobeController != null) _wardrobeController = context.WardrobeController;
+            else if (_wardrobeController != null && !IsInAvatarHierarchy(_wardrobeController.transform, context.AvatarRoot))
+            {
+                _wardrobeController = null;
+            }
+
+            if (context.AvatarRoot != null)
+            {
+                rightHandBone = null;
+                leftHandBone = null;
+                rightLowerArmBone = null;
+                leftLowerArmBone = null;
+            }
+            if (context.BackdropController != null)
+            {
+                ResolveBackdropProps(context.BackdropController);
+            }
+            ResolveReferences();
+        }
+
+        private bool IsInAvatarHierarchy(Transform candidate, GameObject root)
+        {
+            if (candidate == null) return false;
+            if (candidate == transform || candidate.IsChildOf(transform) || transform.IsChildOf(candidate)) return true;
+            return root != null && (candidate == root.transform || candidate.IsChildOf(root.transform));
+        }
+
+        private void ResolveBackdropProps(MiyukiBackdropController backdrop)
+        {
+            if (backdrop == null) return;
+            if (teacupTransform == null) teacupTransform = FindDescendant(backdrop.transform, "Prop_Teacup");
+            if (saucerTransform == null) saucerTransform = FindDescendant(backdrop.transform, "Prop_Saucer");
+            if (deskChairTransform == null) deskChairTransform = FindDescendant(backdrop.transform, "Desk_Chair");
+            if (holoKeyboardTransform == null) holoKeyboardTransform = FindDescendant(backdrop.transform, "HoloKeyboard");
+            if (forearmShadowLeft == null) forearmShadowLeft = FindDescendant(backdrop.transform, "ForearmShadow_L");
+            if (forearmShadowRight == null) forearmShadowRight = FindDescendant(backdrop.transform, "ForearmShadow_R");
+        }
+
         private MonoBehaviour FindBridgeHostComponent()
         {
             MonoBehaviour[] local = GetComponents<MonoBehaviour>();
@@ -561,6 +611,13 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 if (local[i] is IMiyukiActivityBridgeHost) return local[i];
             }
+            MonoBehaviour[] parents = GetComponentsInParent<MonoBehaviour>(true);
+            for (int i = 0; i < parents.Length; i++)
+            {
+                if (parents[i] is IMiyukiActivityBridgeHost) return parents[i];
+            }
+            if (_context != null) return null;
+
             MonoBehaviour[] all = FindObjectsByType<MonoBehaviour>();
             for (int i = 0; i < all.Length; i++)
             {
@@ -571,22 +628,44 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void ResolveReferences()
         {
-            if (bridge == null) bridge = FindBridgeHostComponent();
-            _bridgeHost = bridge as IMiyukiActivityBridgeHost;
-
-            if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();
-            if (_wardrobeController == null)
+            if (_context != null)
             {
-                _wardrobeController = GetComponent<MiyukiWardrobeController>()
-                    ?? GetComponentInParent<MiyukiWardrobeController>()
-                    ?? (bridge != null ? bridge.GetComponent<MiyukiWardrobeController>() : null)
-                    ?? FindAnyObjectByType<MiyukiWardrobeController>();
+                if (bridge == null)
+                {
+                    bridge = _context.BridgeBehaviour ?? (_context.ActivityBridgeHost as MonoBehaviour) ?? FindBridgeHostComponent();
+                }
+                _bridgeHost = _context.ActivityBridgeHost ?? (bridge as IMiyukiActivityBridgeHost);
+                if (cameraDirector == null)
+                {
+                    cameraDirector = _context.CameraDirector ?? GetComponent<MiyukiCameraDirector>() ?? GetComponentInParent<MiyukiCameraDirector>();
+                }
+                if (_wardrobeController == null)
+                {
+                    _wardrobeController = _context.WardrobeController
+                        ?? GetComponent<MiyukiWardrobeController>()
+                        ?? GetComponentInParent<MiyukiWardrobeController>()
+                        ?? (bridge != null ? bridge.GetComponent<MiyukiWardrobeController>() : null);
+                }
+            }
+            else
+            {
+                if (bridge == null) bridge = FindBridgeHostComponent();
+                _bridgeHost = bridge as IMiyukiActivityBridgeHost;
+
+                if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();
+                if (_wardrobeController == null)
+                {
+                    _wardrobeController = GetComponent<MiyukiWardrobeController>()
+                        ?? GetComponentInParent<MiyukiWardrobeController>()
+                        ?? (bridge != null ? bridge.GetComponent<MiyukiWardrobeController>() : null)
+                        ?? FindAnyObjectByType<MiyukiWardrobeController>();
+                }
             }
 
-            GameObject avatarGo = BridgeHost?.AvatarRootGameObject;
+            GameObject avatarGo = _context?.AvatarRoot ?? BridgeHost?.AvatarRootGameObject;
             if ((rightHandBone == null || leftHandBone == null || rightLowerArmBone == null || leftLowerArmBone == null) && avatarGo != null)
             {
-                var anim = avatarGo.GetComponentInChildren<Animator>(true);
+                var anim = _context?.Animator ?? avatarGo.GetComponentInChildren<Animator>(true);
                 if (anim != null && anim.isHuman)
                 {
                     if (rightHandBone == null) rightHandBone = anim.GetBoneTransform(HumanBodyBones.RightHand);
@@ -603,16 +682,10 @@ namespace JoyfulPascal.Miyuki.Core
             if (teacupTransform == null || saucerTransform == null || deskChairTransform == null ||
                 holoKeyboardTransform == null || forearmShadowLeft == null || forearmShadowRight == null)
             {
-                var backdrop = FindAnyObjectByType<MiyukiBackdropController>();
-                if (backdrop != null)
-                {
-                    if (teacupTransform == null) teacupTransform = FindDescendant(backdrop.transform, "Prop_Teacup");
-                    if (saucerTransform == null) saucerTransform = FindDescendant(backdrop.transform, "Prop_Saucer");
-                    if (deskChairTransform == null) deskChairTransform = FindDescendant(backdrop.transform, "Desk_Chair");
-                    if (holoKeyboardTransform == null) holoKeyboardTransform = FindDescendant(backdrop.transform, "HoloKeyboard");
-                    if (forearmShadowLeft == null) forearmShadowLeft = FindDescendant(backdrop.transform, "ForearmShadow_L");
-                    if (forearmShadowRight == null) forearmShadowRight = FindDescendant(backdrop.transform, "ForearmShadow_R");
-                }
+                MiyukiBackdropController backdrop = _context != null
+                    ? _context.BackdropController
+                    : FindAnyObjectByType<MiyukiBackdropController>();
+                ResolveBackdropProps(backdrop);
             }
         }
 

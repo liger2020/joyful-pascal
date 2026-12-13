@@ -145,6 +145,10 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<string, Quaternion> _skelLocalRotScratch = new Dictionary<string, Quaternion>(StringComparer.Ordinal);
         private readonly Dictionary<string, Vector3> _skelLocalPosScratch = new Dictionary<string, Vector3>(StringComparer.Ordinal);
         private readonly List<VRM10SpringBoneColliderGroup> _bodyHairGroupsScratch = new List<VRM10SpringBoneColliderGroup>(10);
+        private MiyukiAvatarContext _context;
+
+        public MiyukiAvatarContext AvatarContext => _context;
+        public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public Transform HipsBone { get => _hipsBone; set => _hipsBone = value; }
         public Transform HeadBone => _headBone;

@@ -10,7 +10,7 @@ using JoyfulPascal.Miyuki.Core;
 namespace JoyfulPascal.Desktop.Avatar
 {
     /// <summary>
-    /// Unified Avatar Controller for Shiba Miyuki Desktop Companion in Unity 6 URP.
+    /// Unified Avatar Controller for Shiba Miyuki Companion in Unity 6 URP.
     /// Runs at execution order 100 (after Animator and before UniVRM Vrm10Instance at 11000)
     /// so skeletal gesture evaluation and Look-At blending precede SpringBone physics.
     /// Delegates material polish, facial expression blending, skeletal pose composition, and
@@ -18,53 +18,16 @@ namespace JoyfulPascal.Desktop.Avatar
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(100)]
-    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiActivityBridgeHost, IMiyukiWardrobeBridgeHost
+    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiActivityBridgeHost, IMiyukiWardrobeBridgeHost, IMiyukiBridgeCommandTarget
     {
-        public static readonly HashSet<string> ValidEmotions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "neutral", "happy", "angry", "sad", "relaxed", "surprised"
-        };
-
-        public static readonly HashSet<string> ValidGestures = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Idle", "Wave", "Peace", "Nod", "Think", "Bow", "Headpat_React",
-            "Seated_Idle_Breathe", "Seated_Typing_CAD", "Seated_Sip_Tea",
-            "Seated_Overhead_Stretch_Yawn", "StandUp_Wave_And_Sit",
-            "Seated_Chat_Listen", "Desk_HeadRest_ASMR_Loop",
-            "Dance_Cozy_Pop_Groove", "Dance_Crystal_Idol_Step", "Dance_Mellow_Sway"
-        };
-
-        public static readonly HashSet<string> ValidVisemes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "aa", "ih", "ou", "ee", "oh"
-        };
-
-        public static readonly HashSet<string> ValidCameraPresets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "face", "upper", "full",
-            "Front Seated", "FrontSeated", "3/4 Side Work", "ThreeQuarterWork",
-            "Desk Head-Rest ASMR Close-Up", "DeskHeadRestAsmr", "Standing"
-        };
-
-        public static readonly HashSet<string> ValidEnvironmentPresets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Studio Dark", "Daylight Sun", "Sunset Warmth", "Midnight Neon", "AR Desk Mode"
-        };
-
-        public static readonly HashSet<string> ValidBackdropPresets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Cozy Study Desk", "Anime Room", "Studio Stage"
-        };
-
-        public static readonly HashSet<string> ValidMicroExpressions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "cheekBlush", "softCatSmile", "sleepyHalfLid", "curiousPout", "yawnOpen"
-        };
-
-        public static readonly HashSet<string> ValidLivelinessPresets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "calm", "natural", "expressive"
-        };
+        public static readonly HashSet<string> ValidEmotions = MiyukiBridgeSharedHelpers.ValidEmotions;
+        public static readonly HashSet<string> ValidGestures = MiyukiBridgeSharedHelpers.ValidGestures;
+        public static readonly HashSet<string> ValidVisemes = MiyukiBridgeSharedHelpers.ValidVisemes;
+        public static readonly HashSet<string> ValidCameraPresets = MiyukiBridgeSharedHelpers.ValidCameraPresets;
+        public static readonly HashSet<string> ValidEnvironmentPresets = MiyukiBridgeSharedHelpers.ValidEnvironmentPresets;
+        public static readonly HashSet<string> ValidBackdropPresets = MiyukiBridgeSharedHelpers.ValidBackdropPresets;
+        public static readonly HashSet<string> ValidMicroExpressions = MiyukiBridgeSharedHelpers.ValidMicroExpressions;
+        public static readonly HashSet<string> ValidLivelinessPresets = MiyukiBridgeSharedHelpers.ValidLivelinessPresets;
 
         [Serializable]
         public class BonePoseTrack
@@ -141,6 +104,8 @@ namespace JoyfulPascal.Desktop.Avatar
         private MiyukiLightRigController LightRig => _lightRig ??= new MiyukiLightRigController();
         private MiyukiCharacterShaderGlobals ShaderGlobals => _shaderGlobals ??= new MiyukiCharacterShaderGlobals();
 
+        private MiyukiAvatarContext _avatarContext;
+        private bool _hasExternalAvatarContext;
         private MiyukiIblProbeController _iblProbeController;
         private MiyukiUrpSetup _urpSetup;
         private AvatarRenderStyleMode _activeRenderStyleMode = AvatarRenderStyleMode.Auto;
@@ -155,13 +120,11 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private readonly List<MiyukiRuntimeGestureClip> _runtimeGestureClips = new List<MiyukiRuntimeGestureClip>();
         private readonly List<Transform> _extraTrackTransformsScratch = new List<Transform>();
-        private List<GestureClipData> _templateGestureClips;
 
         private float _gestureTimer;
         private float _listeningIntensity;
         private bool _isHeadpatStroking;
         private Vector2 _headpatStrokeDelta;
-        private Vector2 _windowDragVelocityPxPerSec;
 
         private Camera _overlaySsaaCamera;
         private RenderTexture _overlaySsaaHdrRt;
@@ -177,8 +140,13 @@ namespace JoyfulPascal.Desktop.Avatar
         private Vector3 _camTargetVelocity;
 
         private bool _isOverlayMode;
+        private List<GestureClipData> _templateGestureClips;
+        private Vector2 _windowDragVelocityPxPerSec;
         private bool _studioPoseActivated;
 
+        private bool CanWriteGlobalState => MiyukiAvatarContext.CanWriteGlobals(_avatarContext);
+
+        public MiyukiAvatarContext AvatarContext => _avatarContext;
         public string CurrentEmotion => currentEmotion;
         public string CurrentGesture => currentGesture;
         public string CurrentCameraPreset => currentCameraPreset;
@@ -207,7 +175,6 @@ namespace JoyfulPascal.Desktop.Avatar
         public MiyukiIblProbeController IblProbeController => EnsureIblProbeController();
         public AvatarCalibrationProfile ActiveCalibrationProfile => _activeCalibrationProfile;
         public float RoomRealismBlend => _roomRealismBlend;
-        public bool IsDesktopOverlayMode => _isOverlayMode;
         public float RestHipsHeightMeters => PoseCompositor.RestHipsHeightMeters;
         public bool IsSpeaking => isSpeaking;
         public bool IsListening => isListening;
@@ -229,8 +196,9 @@ namespace JoyfulPascal.Desktop.Avatar
         public Transform HeadBone => PoseCompositor.HeadBone;
         public Transform UpperChestBone => PoseCompositor.UpperChestBone;
         public Camera MainCamera => mainCamera;
-        public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;
         public GameObject AvatarRootGameObject => AvatarRoot;
+        public bool IsDesktopOverlayMode => _isOverlayMode;
+        public GameObject AvatarRoot => avatarRoot != null ? avatarRoot : gameObject;
         public IReadOnlyList<GestureClipData> GestureClipTemplates =>
             (_templateGestureClips != null ? _templateGestureClips : gestureClips);
         public float GestureBlendProgress => PoseCompositor.GestureBlendProgress;
@@ -253,14 +221,20 @@ namespace JoyfulPascal.Desktop.Avatar
         private void OnDisable()
         {
             RenderPipelineManager.beginCameraRendering -= HandleBeginCameraRendering;
-            Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
+            if (CanWriteGlobalState)
+            {
+                Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
+            }
         }
 
         private void OnDestroy()
         {
             RenderPipelineManager.beginCameraRendering -= HandleBeginCameraRendering;
             ReleaseOverlaySsaaResources();
-            MiyukiOutlineRenderFeature.SuppressOutlines = false;
+            if (CanWriteGlobalState)
+            {
+                MiyukiOutlineRenderFeature.SuppressOutlines = false;
+            }
         }
 
         private void Start()
@@ -384,11 +358,54 @@ namespace JoyfulPascal.Desktop.Avatar
             }
         }
 
+        public void BindContext(MiyukiAvatarContext context)
+        {
+            if (context == null)
+            {
+                _avatarContext = null;
+                _hasExternalAvatarContext = false;
+                return;
+            }
+
+            _avatarContext = context;
+            _hasExternalAvatarContext = true;
+            if (context.AvatarRoot != null) avatarRoot = context.AvatarRoot;
+            if (context.Animator != null) characterAnimator = context.Animator;
+            if (context.Vrm10Instance != null) vrmInstance = context.Vrm10Instance;
+            if (context.IkController != null) ikController = context.IkController;
+            if (context.MainCamera != null) mainCamera = context.MainCamera;
+            if (context.StudioVolume != null) studioVolume = context.StudioVolume;
+            else if (!context.IsPrimaryAvatar && studioVolume != null && !studioVolume.transform.IsChildOf(transform)) studioVolume = null;
+            if (context.BackdropController != null) backdropController = context.BackdropController;
+            else if (!context.IsPrimaryAvatar && backdropController != null && !backdropController.transform.IsChildOf(transform)) backdropController = null;
+            if (context.EnvironmentDirector != null) environmentDirector = context.EnvironmentDirector;
+            else if (!context.IsPrimaryAvatar && environmentDirector != null && !environmentDirector.transform.IsChildOf(transform)) environmentDirector = null;
+            if (context.CameraDirector != null) cameraDirector = context.CameraDirector;
+            else if (!context.IsPrimaryAvatar && cameraDirector != null && !cameraDirector.transform.IsChildOf(transform)) cameraDirector = null;
+            if (context.ActivityController != null) activityController = context.ActivityController;
+            else if (activityController != null && !activityController.transform.IsChildOf(transform)) activityController = null;
+            if (context.WardrobeController != null) wardrobeController = context.WardrobeController;
+            else if (wardrobeController != null && !wardrobeController.transform.IsChildOf(transform)) wardrobeController = null;
+            if (context.DanceController != null) danceController = context.DanceController;
+            else if (danceController != null && !danceController.transform.IsChildOf(transform)) danceController = null;
+            if (context.ContactShadow != null) contactShadow = context.ContactShadow;
+            if (context.IblProbeController != null) _iblProbeController = context.IblProbeController;
+            if (context.UrpSetup is MiyukiUrpSetup urp) _urpSetup = urp;
+            else if (!context.IsPrimaryAvatar && _urpSetup != null && !_urpSetup.transform.IsChildOf(transform)) _urpSetup = null;
+
+            ResolveReferences();
+        }
+
         public void ResolveReferences()
         {
             PoseCompositor.InvalidateTPoseCache();
-            GameObject targetRoot = AvatarRoot;
+            _avatarContext ??= new MiyukiAvatarContext
+            {
+                AvatarId = gameObject.name,
+                IsPrimaryAvatar = true
+            };
 
+            GameObject targetRoot = AvatarRoot;
             if (characterAnimator == null) characterAnimator = targetRoot.GetComponentInChildren<Animator>(true);
             if (vrmInstance == null) vrmInstance = targetRoot.GetComponentInChildren<Vrm10Instance>(true);
 
@@ -399,32 +416,50 @@ namespace JoyfulPascal.Desktop.Avatar
 
             if (characterMesh == null && characterMeshes != null && characterMeshes.Length > 0)
             {
-                characterMesh = SelectPrimaryFaceMesh(characterMeshes);
+                characterMesh = MiyukiBridgeSharedHelpers.SelectPrimaryFaceMesh(characterMeshes);
             }
 
             if (ikController == null)
             {
                 ikController = GetComponentInChildren<MiyukiIkController>(true)
-                    ?? targetRoot.GetComponentInChildren<MiyukiIkController>(true);
+                    ?? targetRoot.GetComponentInChildren<MiyukiIkController>(true)
+                    ?? GetComponentInParent<MiyukiIkController>();
             }
 
-            if (mainCamera == null) mainCamera = Camera.main;
-            if (studioVolume == null) studioVolume = FindAnyObjectByType<Volume>();
-            if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
+            if (mainCamera == null) mainCamera = _avatarContext.MainCamera ?? Camera.main;
+            if (activityController == null) activityController = _avatarContext.ActivityController ?? GetComponent<MiyukiActivityController>() ?? GetComponentInChildren<MiyukiActivityController>(true) ?? targetRoot.GetComponentInChildren<MiyukiActivityController>(true) ?? GetComponentInParent<MiyukiActivityController>();
+            if (wardrobeController == null) wardrobeController = _avatarContext.WardrobeController ?? GetComponent<MiyukiWardrobeController>() ?? GetComponentInChildren<MiyukiWardrobeController>(true) ?? targetRoot.GetComponentInChildren<MiyukiWardrobeController>(true) ?? GetComponentInParent<MiyukiWardrobeController>();
+            if (danceController == null) danceController = _avatarContext.DanceController ?? GetComponent<MiyukiDanceController>() ?? GetComponentInChildren<MiyukiDanceController>(true) ?? targetRoot.GetComponentInChildren<MiyukiDanceController>(true) ?? GetComponentInParent<MiyukiDanceController>();
+            if (cameraDirector == null) cameraDirector = _avatarContext.CameraDirector ?? GetComponent<MiyukiCameraDirector>() ?? GetComponentInChildren<MiyukiCameraDirector>(true) ?? targetRoot.GetComponentInChildren<MiyukiCameraDirector>(true) ?? GetComponentInParent<MiyukiCameraDirector>();
+
+            if (_hasExternalAvatarContext)
+            {
+                if (studioVolume == null) studioVolume = _avatarContext.StudioVolume;
+                if (backdropController == null) backdropController = _avatarContext.BackdropController;
+                if (environmentDirector == null) environmentDirector = _avatarContext.EnvironmentDirector;
+                if (_urpSetup == null) _urpSetup = _avatarContext.UrpSetup as MiyukiUrpSetup;
+            }
+            else
+            {
+                if (studioVolume == null) studioVolume = _avatarContext.StudioVolume ?? FindAnyObjectByType<Volume>();
+                if (backdropController == null) backdropController = _avatarContext.BackdropController ?? FindAnyObjectByType<MiyukiBackdropController>();
+                if (environmentDirector == null) environmentDirector = _avatarContext.EnvironmentDirector ?? FindAnyObjectByType<MiyukiEnvironmentDirector>();
+                if (cameraDirector == null) cameraDirector = FindAnyObjectByType<MiyukiCameraDirector>();
+                if (_urpSetup == null) _urpSetup = (_avatarContext.UrpSetup as MiyukiUrpSetup) ?? FindAnyObjectByType<MiyukiUrpSetup>();
+            }
+
             if (studioBackdrop == null && backdropController != null) studioBackdrop = backdropController.gameObject;
-            if (environmentDirector == null) environmentDirector = FindAnyObjectByType<MiyukiEnvironmentDirector>();
-            if (cameraDirector == null) cameraDirector = GetComponent<MiyukiCameraDirector>() ?? FindAnyObjectByType<MiyukiCameraDirector>();
-            if (activityController == null) activityController = GetComponent<MiyukiActivityController>() ?? FindAnyObjectByType<MiyukiActivityController>();
-            if (wardrobeController == null) wardrobeController = GetComponent<MiyukiWardrobeController>() ?? FindAnyObjectByType<MiyukiWardrobeController>();
-            if (danceController == null) danceController = GetComponent<MiyukiDanceController>() ?? FindAnyObjectByType<MiyukiDanceController>();
             if (contactShadow == null)
             {
-                contactShadow = GetComponent<MiyukiContactShadow>();
-                if (contactShadow == null) contactShadow = FindAnyObjectByType<MiyukiContactShadow>();
-                if (contactShadow == null) contactShadow = gameObject.AddComponent<MiyukiContactShadow>();
+                contactShadow = _avatarContext.ContactShadow
+                    ?? GetComponent<MiyukiContactShadow>()
+                    ?? GetComponentInChildren<MiyukiContactShadow>(true)
+                    ?? GetComponentInParent<MiyukiContactShadow>()
+                    ?? gameObject.AddComponent<MiyukiContactShadow>();
             }
 
             RebindHumanoidBoneReferences();
+            SyncAvatarContextAndBindings(targetRoot);
             EnsureIblProbeController();
             if (_activeRenderProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr)
             {
@@ -440,6 +475,51 @@ namespace JoyfulPascal.Desktop.Avatar
             ikController?.RebindCharacter(targetRoot.transform, characterAnimator, PoseCompositor.HeadBone);
         }
 
+        private void SyncAvatarContextAndBindings(GameObject targetRoot)
+        {
+            _avatarContext.AvatarRoot = targetRoot;
+            _avatarContext.Animator = characterAnimator;
+            _avatarContext.Vrm10Instance = vrmInstance;
+            _avatarContext.BridgeBehaviour = this;
+            _avatarContext.PoseHost = this;
+            _avatarContext.ActivityBridgeHost = this;
+            _avatarContext.WardrobeBridgeHost = this;
+            _avatarContext.PoseCompositor = PoseCompositor;
+            _avatarContext.ExpressionController = ExpressionController;
+            _avatarContext.IkController = ikController;
+            _avatarContext.ActivityController = activityController;
+            _avatarContext.DanceController = danceController;
+            _avatarContext.WardrobeController = wardrobeController;
+            _avatarContext.ContactShadow = contactShadow;
+            _avatarContext.MainCamera = mainCamera;
+            _avatarContext.BackdropController = backdropController;
+            _avatarContext.EnvironmentDirector = environmentDirector;
+            _avatarContext.CameraDirector = cameraDirector;
+            _avatarContext.StudioVolume = studioVolume;
+            if (_urpSetup != null) _avatarContext.UrpSetup = _urpSetup;
+
+            PoseCompositor.BindContext(_avatarContext);
+            ExpressionController.BindContext(_avatarContext);
+            LightRig.BindContext(_avatarContext);
+            ShaderGlobals.BindContext(_avatarContext);
+            activityController?.BindContext(_avatarContext);
+            danceController?.BindContext(_avatarContext);
+            wardrobeController?.BindContext(_avatarContext);
+            cameraDirector?.BindContext(_avatarContext);
+            if (environmentDirector != null &&
+                ((CanWriteGlobalState && (_hasExternalAvatarContext || environmentDirector.AvatarContext == null || environmentDirector.AvatarContext.BridgeBehaviour == null || environmentDirector.AvatarContext.BridgeBehaviour == this)) ||
+                 environmentDirector.transform.IsChildOf(transform)))
+            {
+                environmentDirector.BindContext(_avatarContext);
+            }
+            if (backdropController != null &&
+                ((CanWriteGlobalState && (_hasExternalAvatarContext || backdropController.AvatarContext == null || backdropController.AvatarContext.BridgeBehaviour == null || backdropController.AvatarContext.BridgeBehaviour == this)) ||
+                 backdropController.transform.IsChildOf(transform)))
+            {
+                backdropController.BindContext(_avatarContext);
+            }
+        }
+
         /// <summary>
         /// Rebinds the bridge onto a newly loaded or fallback avatar hierarchy (for runtime VRM hot-swap).
         /// </summary>
@@ -452,7 +532,7 @@ namespace JoyfulPascal.Desktop.Avatar
             vrmInstance = newVrm != null ? newVrm : avatarRoot.GetComponentInChildren<Vrm10Instance>(true);
             characterAnimator = avatarRoot.GetComponentInChildren<Animator>(true);
             characterMeshes = avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            characterMesh = SelectPrimaryFaceMesh(characterMeshes);
+            characterMesh = MiyukiBridgeSharedHelpers.SelectPrimaryFaceMesh(characterMeshes);
 
             gestureClips = rebuiltClips ?? new List<GestureClipData>();
 
@@ -472,19 +552,6 @@ namespace JoyfulPascal.Desktop.Avatar
             SetExpression(currentEmotion);
             SetBodyProportions(ExpressionController.CurrentBust, ExpressionController.CurrentWaist, ExpressionController.CurrentHip, ExpressionController.CurrentThigh);
             SetBlinkWeight(ExpressionController.CurrentBlinkWeight);
-        }
-
-        private static SkinnedMeshRenderer SelectPrimaryFaceMesh(SkinnedMeshRenderer[] meshes)
-        {
-            if (meshes == null || meshes.Length == 0) return null;
-            for (int i = 0; i < meshes.Length; i++)
-            {
-                if (meshes[i] != null && meshes[i].name.IndexOf("Face", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    return meshes[i];
-                }
-            }
-            return meshes[0];
         }
 
         public void CaptureRestPoses()
@@ -547,12 +614,13 @@ namespace JoyfulPascal.Desktop.Avatar
         private void RebindHumanoidBoneReferences()
         {
             Transform rootTf = AvatarRoot.transform;
-            if (_hipsBone != null)
-            {
-                PoseCompositor.HipsBone = _hipsBone;
-            }
-            PoseCompositor.RebindHumanoidBoneReferences(rootTf, characterAnimator, vrmInstance, ikController);
-            _hipsBone = PoseCompositor.HipsBone;
+            MiyukiBridgeSharedHelpers.RebindHumanoidBoneReferences(
+                rootTf,
+                characterAnimator,
+                vrmInstance,
+                ikController,
+                PoseCompositor,
+                ref _hipsBone);
 
             if (gestureClips == null) return;
             for (int c = 0; c < gestureClips.Count; c++)
@@ -1136,7 +1204,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
             if (string.Equals(preset, "Studio Dark", StringComparison.OrdinalIgnoreCase) &&
                 environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+                MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
             }
@@ -1149,12 +1217,12 @@ namespace JoyfulPascal.Desktop.Avatar
             currentBackdropPreset = normalized;
             if (backdropController == null)
             {
-                backdropController = FindAnyObjectByType<MiyukiBackdropController>();
+                backdropController = _avatarContext?.BackdropController;
             }
             if (backdropController != null)
             {
                 backdropController.SetPreset(normalized);
-                backdropController.SetRoomRealismBlend(_roomRealismBlend);
+                if (CanWriteGlobalState) backdropController.SetRoomRealismBlend(_roomRealismBlend);
             }
             if (environmentDirector != null && !isArPassthrough &&
                 (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
@@ -1173,10 +1241,10 @@ namespace JoyfulPascal.Desktop.Avatar
                 environmentDirector.ApplyImmediate();
             }
             SyncSeatedStateToActivePreset();
-            if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
+            if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+                MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
             }
@@ -1217,55 +1285,50 @@ namespace JoyfulPascal.Desktop.Avatar
 
         public void SetAvatarRenderStyle(string mode)
         {
-            AvatarRenderStyleMode parsedMode = AvatarStyleProfileHelper.ParseMode(mode);
-            currentRenderStyle = AvatarStyleProfileHelper.ToConfigString(parsedMode);
-            _activeRenderStyleMode = parsedMode;
-
-            AvatarStyleDetectionReport report = AvatarStyleDetector.DetectRenderProfile(AvatarRoot, parsedMode);
-            _lastStyleDetectionReport = report;
-            _activeRenderProfile = report.ResolvedProfile;
-
-            bool isPbr = report.ResolvedProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr;
-            if (isPbr)
-            {
-                MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(AvatarRoot);
-            }
-            else
-            {
-                MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(AvatarRoot);
-            }
-
-            MiyukiOutlineRenderFeature.SuppressOutlines = isPbr;
-            EnsureIblProbeController().SetPbrIblActive(isPbr, ResolveActiveWorkPeriodForIbl(), currentEnvironmentPreset);
-            ResolveUrpSetup()?.SetRenderStyleTonemappingOverride(report.ResolvedProfile);
-
-            if (!isPbr && environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
-            {
-                environmentDirector.ApplyImmediate();
-            }
+            MiyukiBridgeSharedHelpers.ApplyAvatarRenderStyleCore(
+                AvatarRoot,
+                mode,
+                currentEnvironmentPreset,
+                CurrentBackdropPreset,
+                _isOverlayMode,
+                isArPassthrough,
+                environmentDirector,
+                EnsureIblProbeController(),
+                ResolveUrpSetup(),
+                currentWorkPeriod,
+                CanWriteGlobalState,
+                out currentRenderStyle,
+                out _activeRenderStyleMode,
+                out _activeRenderProfile,
+                out _lastStyleDetectionReport);
         }
 
         public void ApplyAvatarCalibration(AvatarCalibrationProfile profile)
         {
-            AvatarCalibrationProfile safe = profile != null ? profile.Clone() : new AvatarCalibrationProfile();
-            _activeCalibrationProfile = safe;
-            PoseCompositor.SetSeatHeightOffsetMeters(safe.seatHeightOffsetMeters);
-            cameraDirector?.SetEyeLevelOffsetMeters(safe.eyeLevelOffsetMeters);
-            activityController?.SetTeacupGripOffsetMeters(safe.teacupGripOffsetMeters);
+            MiyukiBridgeSharedHelpers.ApplyAvatarCalibrationCore(
+                profile,
+                PoseCompositor,
+                cameraDirector,
+                activityController,
+                out _activeCalibrationProfile);
         }
 
         public AvatarCalibrationProfile AutoCalibrateActiveAvatar()
         {
-            AvatarCalibrationProfile detected = AvatarCalibrationProfile.AutoCalibrateFromAvatar(AvatarRoot, characterAnimator);
-            ApplyAvatarCalibration(detected);
-            return detected.Clone();
+            return MiyukiBridgeSharedHelpers.AutoCalibrateAvatarCore(
+                AvatarRoot,
+                characterAnimator,
+                PoseCompositor,
+                cameraDirector,
+                activityController,
+                out _activeCalibrationProfile);
         }
 
         public void SetRoomRealismBlend(float blend01)
         {
             float clamped = (!float.IsNaN(blend01) && !float.IsInfinity(blend01)) ? Mathf.Clamp01(blend01) : 0f;
             _roomRealismBlend = clamped;
+            if (!CanWriteGlobalState) return;
             if (backdropController != null)
             {
                 backdropController.SetRoomRealismBlend(clamped);
@@ -1280,16 +1343,13 @@ namespace JoyfulPascal.Desktop.Avatar
         {
             if (_iblProbeController == null)
             {
-                _iblProbeController = GetComponent<MiyukiIblProbeController>();
-                if (_iblProbeController == null)
-                {
-                    _iblProbeController = FindAnyObjectByType<MiyukiIblProbeController>();
-                }
-                if (_iblProbeController == null)
-                {
-                    _iblProbeController = gameObject.AddComponent<MiyukiIblProbeController>();
-                }
+                _iblProbeController = _avatarContext?.IblProbeController
+                    ?? GetComponent<MiyukiIblProbeController>()
+                    ?? GetComponentInParent<MiyukiIblProbeController>()
+                    ?? gameObject.AddComponent<MiyukiIblProbeController>();
             }
+            _iblProbeController.BindContext(_avatarContext);
+            if (_avatarContext != null) _avatarContext.IblProbeController = _iblProbeController;
             environmentDirector?.ConfigureIblProbeController(_iblProbeController);
             return _iblProbeController;
         }
@@ -1298,24 +1358,23 @@ namespace JoyfulPascal.Desktop.Avatar
         {
             if (_urpSetup == null)
             {
-                _urpSetup = FindAnyObjectByType<MiyukiUrpSetup>();
+                _urpSetup = (_avatarContext?.UrpSetup as MiyukiUrpSetup)
+                    ?? (studioVolume != null ? studioVolume.GetComponent<MiyukiUrpSetup>() : null)
+                    ?? (environmentDirector != null ? environmentDirector.GetComponent<MiyukiUrpSetup>() : null)
+                    ?? GetComponentInParent<MiyukiUrpSetup>();
+                if (_urpSetup == null && !_hasExternalAvatarContext && _avatarContext == null)
+                {
+                    ResolveReferences();
+                    _urpSetup = (_avatarContext?.UrpSetup as MiyukiUrpSetup)
+                        ?? GetComponentInParent<MiyukiUrpSetup>();
+                }
             }
             return _urpSetup;
         }
 
         private WorkPeriod ResolveActiveWorkPeriodForIbl()
         {
-            if (environmentDirector != null)
-            {
-                return environmentDirector.ResolvedWorkPeriod;
-            }
-            WorkPeriod parsed = MiyukiEnvironmentDirector.ParseWorkPeriod(currentWorkPeriod);
-            if (parsed == WorkPeriod.Auto)
-            {
-                DateTime now = DateTime.Now;
-                return MiyukiEnvironmentDirector.ResolveWorkPeriodForHour(now.Hour + now.Minute / 60f);
-            }
-            return parsed;
+            return MiyukiBridgeSharedHelpers.ResolveActiveWorkPeriodForIbl(environmentDirector, currentWorkPeriod);
         }
 
         public void SetDeskKeepsake(string slotId, int totalFocusSessions = 0)
@@ -1361,15 +1420,8 @@ namespace JoyfulPascal.Desktop.Avatar
         private void StepLightingTransition(float dt)
         {
             bool managedByEnvDirector = environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset);
+                MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset);
             LightRig.StepLightingTransition(dt, !managedByEnvDirector, keyLight, fillLight, rimLight);
-        }
-
-        private static bool IsEnvironmentDirectorBackdrop(string preset)
-        {
-            return string.Equals(preset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(preset, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(preset, "Cafe Window", StringComparison.OrdinalIgnoreCase);
         }
 
         // ---------------------------------------------------------------------
@@ -1480,7 +1532,10 @@ namespace JoyfulPascal.Desktop.Avatar
                         {
                             mainCamera.cullingMask = _savedMainCamCullingMask;
                         }
-                        Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
+                        if (CanWriteGlobalState)
+                        {
+                            Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
+                        }
                     }
                 }
             }
@@ -1517,7 +1572,7 @@ namespace JoyfulPascal.Desktop.Avatar
                     }
                 }
             }
-            if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
+            if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
 
             if (Application.isPlaying && LightRig.HasLightsInitialized)
@@ -1531,7 +1586,7 @@ namespace JoyfulPascal.Desktop.Avatar
             }
             UpdateContactShadowsPublic();
             if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+                MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
             }
@@ -1556,118 +1611,34 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void EnsureOverlaySsaaResources()
         {
-            if (mainCamera == null || !Application.isPlaying) return;
-
-            if (_overlaySsaaHdrRt == null || _overlaySsaaHdrRt.width != 920 || _overlaySsaaHdrRt.height != 1280)
-            {
-                if (_overlaySsaaHdrRt != null)
-                {
-                    _overlaySsaaHdrRt.Release();
-                    Destroy(_overlaySsaaHdrRt);
-                }
-                var desc = new RenderTextureDescriptor(920, 1280)
-                {
-                    graphicsFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat,
-                    depthBufferBits = 24,
-                    msaaSamples = 4,
-                    useMipMap = false,
-                    autoGenerateMips = false
-                };
-                _overlaySsaaHdrRt = new RenderTexture(desc)
-                {
-                    name = "MiyukiOverlaySsaa920x1280_HDR",
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp
-                };
-                _overlaySsaaHdrRt.Create();
-            }
-
-            if (_overlaySsaaCamera == null)
-            {
-                Transform existing = mainCamera.transform.Find("MiyukiOverlaySsaaCamera");
-                GameObject camGo = existing != null ? existing.gameObject : new GameObject("MiyukiOverlaySsaaCamera");
-                if (existing == null)
-                {
-                    camGo.transform.SetParent(mainCamera.transform, false);
-                }
-                camGo.transform.localPosition = Vector3.zero;
-                camGo.transform.localRotation = Quaternion.identity;
-
-                _overlaySsaaCamera = camGo.GetComponent<Camera>();
-                if (_overlaySsaaCamera == null)
-                {
-                    _overlaySsaaCamera = camGo.AddComponent<Camera>();
-                }
-                _overlaySsaaCamera.enabled = false;
-            }
-
-            _overlaySsaaCamera.clearFlags = CameraClearFlags.SolidColor;
-            _overlaySsaaCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
-            _overlaySsaaCamera.allowHDR = true;
-            _overlaySsaaCamera.allowMSAA = true;
-            _overlaySsaaCamera.fieldOfView = mainCamera.fieldOfView;
-            _overlaySsaaCamera.nearClipPlane = mainCamera.nearClipPlane;
-            _overlaySsaaCamera.farClipPlane = mainCamera.farClipPlane;
-            int baseMask = _hasSavedMainCamCullingMask ? _savedMainCamCullingMask : mainCamera.cullingMask;
-            _overlaySsaaCamera.cullingMask = baseMask & ~(1 << 5);
-
-            var urpSsaa = _overlaySsaaCamera.GetComponent<UniversalAdditionalCameraData>();
-            if (urpSsaa == null)
-            {
-                urpSsaa = _overlaySsaaCamera.gameObject.AddComponent<UniversalAdditionalCameraData>();
-            }
-            urpSsaa.renderType = CameraRenderType.Base;
-            urpSsaa.renderPostProcessing = false;
-            urpSsaa.antialiasing = AntialiasingMode.None;
-            urpSsaa.requiresColorOption = CameraOverrideOption.Off;
-            urpSsaa.requiresDepthOption = CameraOverrideOption.UsePipelineSettings;
+            MiyukiBridgeSharedHelpers.EnsureOverlaySsaaResources(
+                mainCamera,
+                _hasSavedMainCamCullingMask,
+                _savedMainCamCullingMask,
+                ref _overlaySsaaHdrRt,
+                ref _overlaySsaaCamera);
         }
 
         private void HandleBeginCameraRendering(ScriptableRenderContext context, Camera cam)
         {
-            if (!_isOverlayMode || !Application.isPlaying || _isRenderingOverlaySsaa) return;
-            if (mainCamera == null || cam != mainCamera) return;
-
-            EnsureOverlaySsaaResources();
-            if (_overlaySsaaCamera == null || _overlaySsaaHdrRt == null) return;
-
-            _isRenderingOverlaySsaa = true;
-            try
-            {
-                _overlaySsaaCamera.fieldOfView = mainCamera.fieldOfView;
-                _overlaySsaaCamera.nearClipPlane = mainCamera.nearClipPlane;
-                _overlaySsaaCamera.farClipPlane = mainCamera.farClipPlane;
-                int baseMask = _hasSavedMainCamCullingMask ? _savedMainCamCullingMask : ~0;
-                _overlaySsaaCamera.cullingMask = baseMask & ~(1 << 5);
-                _overlaySsaaCamera.targetTexture = _overlaySsaaHdrRt;
-                _overlaySsaaCamera.Render();
-                _overlaySsaaCamera.targetTexture = null;
-
-                Shader.SetGlobalTexture(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaTex, _overlaySsaaHdrRt);
-                Shader.SetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaTexelSize, new Vector4(1f / 920f, 1f / 1280f, 920f, 1280f));
-                Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 1f);
-            }
-            finally
-            {
-                _isRenderingOverlaySsaa = false;
-            }
+            MiyukiBridgeSharedHelpers.RenderOverlaySsaa(
+                mainCamera,
+                cam,
+                _isOverlayMode,
+                _hasSavedMainCamCullingMask,
+                _savedMainCamCullingMask,
+                ref _isRenderingOverlaySsaa,
+                ref _overlaySsaaHdrRt,
+                ref _overlaySsaaCamera,
+                CanWriteGlobalState);
         }
 
         private void ReleaseOverlaySsaaResources()
         {
-            Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
-            if (_overlaySsaaCamera != null)
-            {
-                _overlaySsaaCamera.targetTexture = null;
-                Destroy(_overlaySsaaCamera.gameObject);
-                _overlaySsaaCamera = null;
-            }
-            if (_overlaySsaaHdrRt != null)
-            {
-                _overlaySsaaHdrRt.Release();
-                Destroy(_overlaySsaaHdrRt);
-                _overlaySsaaHdrRt = null;
-            }
+            MiyukiBridgeSharedHelpers.ReleaseOverlaySsaaResources(
+                ref _overlaySsaaCamera,
+                ref _overlaySsaaHdrRt,
+                CanWriteGlobalState);
         }
 
         public void SetArPassthrough(bool enabled)
@@ -1716,10 +1687,10 @@ namespace JoyfulPascal.Desktop.Avatar
                 environmentDirector.ApplyImmediate();
             }
             SyncSeatedStateToActivePreset();
-            if (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
+            if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+                MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
             }
@@ -1730,35 +1701,17 @@ namespace JoyfulPascal.Desktop.Avatar
         // ---------------------------------------------------------------------
         public void SetBodyProportionsJson(string json)
         {
-            if (string.IsNullOrWhiteSpace(json)) return;
-            try
+            if (MiyukiBridgeSharedHelpers.ParseBodyProportionsJson(json, out float bust, out float waist, out float hip, out float thigh))
             {
-                var envelope = JsonUtility.FromJson<BodyProportionsPayload>(json);
-                if (envelope != null)
-                {
-                    SetBodyProportions(envelope.bust, envelope.waist, envelope.hip, envelope.thigh);
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[MiyukiUnityBridge] SetBodyProportionsJson parsing failed: {ex.Message}");
+                SetBodyProportions(bust, waist, hip, thigh);
             }
         }
 
         public void SetLookAtTargetJson(string json)
         {
-            if (string.IsNullOrWhiteSpace(json)) return;
-            try
+            if (MiyukiBridgeSharedHelpers.ParseLookAtJson(json, out float normX, out float normY, out bool active))
             {
-                var envelope = JsonUtility.FromJson<LookAtPayload>(json);
-                if (envelope != null)
-                {
-                    SetLookAtTarget(envelope.normX, envelope.normY, envelope.active);
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[MiyukiUnityBridge] SetLookAtTargetJson parsing failed: {ex.Message}");
+                SetLookAtTarget(normX, normY, active);
             }
         }
 
@@ -1768,119 +1721,7 @@ namespace JoyfulPascal.Desktop.Avatar
         /// </summary>
         public void DispatchCommand(string jsonEnvelope)
         {
-            if (string.IsNullOrWhiteSpace(jsonEnvelope)) return;
-
-            try
-            {
-                var header = JsonUtility.FromJson<CommandHeader>(jsonEnvelope);
-                if (header == null || string.IsNullOrWhiteSpace(header.method)) return;
-
-                string method = header.method.Trim().ToLowerInvariant();
-
-                switch (method)
-                {
-                    case "setexpression":
-                        var exprArgs = JsonUtility.FromJson<ExpressionArgsEnvelope>(jsonEnvelope);
-                        SetExpression(exprArgs?.args?.emotion ?? exprArgs?.args?.value);
-                        break;
-
-                    case "setgesture":
-                        var gestureArgs = JsonUtility.FromJson<GestureArgsEnvelope>(jsonEnvelope);
-                        SetGesture(gestureArgs?.args?.gesture ?? "Idle", gestureArgs?.args?.durationSec ?? 0f);
-                        break;
-
-                    case "setviseme":
-                        var visemeArgs = JsonUtility.FromJson<VisemeArgsEnvelope>(jsonEnvelope);
-                        SetViseme(visemeArgs?.args?.vowel, visemeArgs?.args?.weight ?? 0.85f);
-                        break;
-
-                    case "setspeaking":
-                        var speakArgs = JsonUtility.FromJson<SpeakingArgsEnvelope>(jsonEnvelope);
-                        SetSpeaking(speakArgs?.args?.speaking ?? false);
-                        break;
-
-                    case "setbodyproportions":
-                        var propArgs = JsonUtility.FromJson<BodyPropsArgsEnvelope>(jsonEnvelope);
-                        if (propArgs?.args != null)
-                        {
-                            SetBodyProportions(propArgs.args.bust, propArgs.args.waist, propArgs.args.hip, propArgs.args.thigh);
-                        }
-                        break;
-
-                    case "setcamerapreset":
-                    case "setcameraview":
-                        var camArgs = JsonUtility.FromJson<CameraArgsEnvelope>(jsonEnvelope);
-                        SetCameraPreset(camArgs?.args?.preset);
-                        break;
-
-                    case "setenvironmentpreset":
-                        var envArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);
-                        SetEnvironmentPreset(envArgs?.args?.preset);
-                        break;
-
-                    case "setbackdroppreset":
-                        var bgArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);
-                        SetBackdropPreset(bgArgs?.args?.preset);
-                        break;
-
-                    case "setworkperiod":
-                        var workArgs = JsonUtility.FromJson<WorkPeriodArgsEnvelope>(jsonEnvelope);
-                        SetWorkPeriod(workArgs?.args?.period ?? workArgs?.args?.preset);
-                        break;
-
-                    case "setweatherpreset":
-                        var weatherArgs = JsonUtility.FromJson<EnvironmentArgsEnvelope>(jsonEnvelope);
-                        SetWeatherPreset(weatherArgs?.args?.preset);
-                        break;
-
-                    case "setactivity":
-                        var actArgs = JsonUtility.FromJson<ActivityArgsEnvelope>(jsonEnvelope);
-                        SetActivity(actArgs?.args?.activity, actArgs?.args?.syncCamera ?? false);
-                        break;
-
-                    case "setavatarrenderstyle":
-                    case "setrenderstyle":
-                        var styleArgs = JsonUtility.FromJson<RenderStyleArgsEnvelope>(jsonEnvelope);
-                        SetAvatarRenderStyle(styleArgs?.args?.mode ?? styleArgs?.args?.style ?? styleArgs?.args?.preset);
-                        break;
-
-                    case "setlookattarget":
-                        var lookArgs = JsonUtility.FromJson<LookAtArgsEnvelope>(jsonEnvelope);
-                        if (lookArgs?.args != null)
-                        {
-                            SetLookAtTarget(lookArgs.args.normX, lookArgs.args.normY, lookArgs.args.active);
-                        }
-                        break;
-
-                    case "setarpassthrough":
-                        var arArgs = JsonUtility.FromJson<ArArgsEnvelope>(jsonEnvelope);
-                        SetArPassthrough(arArgs?.args?.enabled ?? false);
-                        break;
-
-                    case "setliveliness":
-                        var liveArgs = JsonUtility.FromJson<LivelinessArgsEnvelope>(jsonEnvelope);
-                        SetLiveliness(liveArgs?.args?.preset);
-                        break;
-
-                    case "setlistening":
-                        var listenArgs = JsonUtility.FromJson<ListeningArgsEnvelope>(jsonEnvelope);
-                        SetListening(listenArgs?.args?.listening ?? false, listenArgs?.args?.intensity ?? 0.5f);
-                        break;
-
-                    case "setthinking":
-                        var thinkArgs = JsonUtility.FromJson<ThinkingArgsEnvelope>(jsonEnvelope);
-                        SetThinking(thinkArgs?.args?.thinking ?? false);
-                        break;
-
-                    default:
-                        Debug.LogWarning($"[MiyukiUnityBridge] Unknown dispatch command method: {header.method}");
-                        break;
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[MiyukiUnityBridge] DispatchCommand failed: {ex.Message}");
-            }
+            MiyukiBridgeSharedHelpers.DispatchBridgeCommand(jsonEnvelope, this);
         }
 
         private bool IsVrmRuntimeReady() => MiyukiFacialExpressionController.IsVrmRuntimeReady(vrmInstance);
@@ -1890,12 +1731,6 @@ namespace JoyfulPascal.Desktop.Avatar
         // ---------------------------------------------------------------------
         // Serialization DTOs
         // ---------------------------------------------------------------------
-        [Serializable]
-        private class CommandHeader
-        {
-            public string method;
-        }
-
         [Serializable]
         public class BodyProportionsPayload
         {
@@ -1911,109 +1746,6 @@ namespace JoyfulPascal.Desktop.Avatar
             public float normX;
             public float normY;
             public bool active;
-        }
-
-        [Serializable]
-        private class ExpressionArgsEnvelope
-        {
-            public ExpressionArgs args;
-            [Serializable] public class ExpressionArgs { public string emotion; public string value; }
-        }
-
-        [Serializable]
-        private class GestureArgsEnvelope
-        {
-            public GestureArgs args;
-            [Serializable] public class GestureArgs { public string gesture; public float durationSec; }
-        }
-
-        [Serializable]
-        private class VisemeArgsEnvelope
-        {
-            public VisemeArgs args;
-            [Serializable] public class VisemeArgs { public string vowel; public float weight = 0.85f; }
-        }
-
-        [Serializable]
-        private class SpeakingArgsEnvelope
-        {
-            public SpeakingArgs args;
-            [Serializable] public class SpeakingArgs { public bool speaking; }
-        }
-
-        [Serializable]
-        private class BodyPropsArgsEnvelope
-        {
-            public BodyProportionsPayload args;
-        }
-
-        [Serializable]
-        private class CameraArgsEnvelope
-        {
-            public CameraArgs args;
-            [Serializable] public class CameraArgs { public string preset; }
-        }
-
-        [Serializable]
-        private class EnvironmentArgsEnvelope
-        {
-            public EnvironmentArgs args;
-            [Serializable] public class EnvironmentArgs { public string preset; }
-        }
-
-        [Serializable]
-        private class LookAtArgsEnvelope
-        {
-            public LookAtPayload args;
-        }
-
-        [Serializable]
-        private class ArArgsEnvelope
-        {
-            public ArArgs args;
-            [Serializable] public class ArArgs { public bool enabled; }
-        }
-
-        [Serializable]
-        private class LivelinessArgsEnvelope
-        {
-            public LivelinessArgs args;
-            [Serializable] public class LivelinessArgs { public string preset; }
-        }
-
-        [Serializable]
-        private class ListeningArgsEnvelope
-        {
-            public ListeningArgs args;
-            [Serializable] public class ListeningArgs { public bool listening; public float intensity = 0.5f; }
-        }
-
-        [Serializable]
-        private class ThinkingArgsEnvelope
-        {
-            public ThinkingArgs args;
-            [Serializable] public class ThinkingArgs { public bool thinking; }
-        }
-
-        [Serializable]
-        private class WorkPeriodArgsEnvelope
-        {
-            public WorkPeriodArgs args;
-            [Serializable] public class WorkPeriodArgs { public string period; public string preset; }
-        }
-
-        [Serializable]
-        private class ActivityArgsEnvelope
-        {
-            public ActivityArgs args;
-            [Serializable] public class ActivityArgs { public string activity; public bool syncCamera; }
-        }
-
-        [Serializable]
-        private class RenderStyleArgsEnvelope
-        {
-            public RenderStyleArgs args;
-            [Serializable] public class RenderStyleArgs { public string mode; public string style; public string preset; }
         }
     }
 }

@@ -68,6 +68,7 @@ namespace JoyfulPascal.Miyuki.Core
         private IMiyukiAvatarPoseHost _poseHost;
         private IMiyukiDanceWardrobeHost _wardrobeHost;
         private IMiyukiDanceActivityHost _activityHost;
+        private MiyukiAvatarContext _context;
 
         private IMiyukiAvatarPoseHost PoseHost => _poseHost ??= bridge as IMiyukiAvatarPoseHost;
         private IMiyukiDanceWardrobeHost WardrobeHost => _wardrobeHost ??= wardrobeController as IMiyukiDanceWardrobeHost;
@@ -1347,26 +1348,100 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        public void BindContext(MiyukiAvatarContext context)
+        {
+            _context = context;
+            if (context == null) return;
+
+            if (context.BridgeBehaviour != null || context.PoseHost != null)
+            {
+                bridge = context.BridgeBehaviour ?? (context.PoseHost as MonoBehaviour);
+                _poseHost = context.PoseHost ?? (bridge as IMiyukiAvatarPoseHost);
+            }
+            if (context.BackdropController != null) backdropController = context.BackdropController;
+            if (context.CameraDirector != null) cameraDirector = context.CameraDirector;
+            if (context.WardrobeController != null)
+            {
+                wardrobeController = context.WardrobeController;
+                _wardrobeHost = context.WardrobeController;
+            }
+            else if (wardrobeController != null && !IsInAvatarHierarchy(wardrobeController.transform, context.AvatarRoot))
+            {
+                wardrobeController = null;
+                _wardrobeHost = null;
+            }
+            if (context.ActivityController != null)
+            {
+                activityController = context.ActivityController;
+                _activityHost = context.ActivityController;
+            }
+            else if (activityController != null && !IsInAvatarHierarchy(activityController.transform, context.AvatarRoot))
+            {
+                activityController = null;
+                _activityHost = null;
+            }
+            ResolveReferences();
+        }
+
+        private bool IsInAvatarHierarchy(Transform candidate, GameObject root)
+        {
+            if (candidate == null) return false;
+            if (candidate == transform || candidate.IsChildOf(transform) || transform.IsChildOf(candidate)) return true;
+            return root != null && (candidate == root.transform || candidate.IsChildOf(root.transform));
+        }
+
         private void ResolveReferences()
         {
-            if (bridge == null)
+            if (_context != null)
             {
-                bridge = (GetComponent<IMiyukiAvatarPoseHost>() as MonoBehaviour)
-                    ?? FindFirstByInterface<IMiyukiAvatarPoseHost>();
+                if (bridge == null)
+                {
+                    bridge = _context.BridgeBehaviour
+                        ?? (_context.PoseHost as MonoBehaviour)
+                        ?? (GetComponent<IMiyukiAvatarPoseHost>() as MonoBehaviour)
+                        ?? (GetComponentInParent<IMiyukiAvatarPoseHost>() as MonoBehaviour);
+                }
+                if (backdropController == null) backdropController = _context.BackdropController;
+                if (cameraDirector == null)
+                {
+                    cameraDirector = _context.CameraDirector
+                        ?? GetComponent<MiyukiCameraDirector>()
+                        ?? GetComponentInParent<MiyukiCameraDirector>();
+                }
+                if (wardrobeController == null)
+                {
+                    wardrobeController = _context.WardrobeController
+                        ?? (GetComponent<IMiyukiDanceWardrobeHost>() as MonoBehaviour)
+                        ?? (GetComponentInParent<IMiyukiDanceWardrobeHost>() as MonoBehaviour);
+                }
+                if (activityController == null)
+                {
+                    activityController = _context.ActivityController
+                        ?? (GetComponent<IMiyukiDanceActivityHost>() as MonoBehaviour)
+                        ?? (GetComponentInParent<IMiyukiDanceActivityHost>() as MonoBehaviour);
+                }
             }
-            if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
-            if (cameraDirector == null) cameraDirector = FindAnyObjectByType<MiyukiCameraDirector>();
-            if (wardrobeController == null)
+            else
             {
-                wardrobeController = (GetComponent<IMiyukiDanceWardrobeHost>() as MonoBehaviour)
-                    ?? FindFirstByInterface<IMiyukiDanceWardrobeHost>();
+                if (bridge == null)
+                {
+                    bridge = (GetComponent<IMiyukiAvatarPoseHost>() as MonoBehaviour)
+                        ?? FindFirstByInterface<IMiyukiAvatarPoseHost>();
+                }
+                if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
+                if (cameraDirector == null) cameraDirector = FindAnyObjectByType<MiyukiCameraDirector>();
+                if (wardrobeController == null)
+                {
+                    wardrobeController = (GetComponent<IMiyukiDanceWardrobeHost>() as MonoBehaviour)
+                        ?? FindFirstByInterface<IMiyukiDanceWardrobeHost>();
+                }
+                if (activityController == null)
+                {
+                    activityController = (GetComponent<IMiyukiDanceActivityHost>() as MonoBehaviour)
+                        ?? FindFirstByInterface<IMiyukiDanceActivityHost>();
+                }
             }
-            if (activityController == null)
-            {
-                activityController = (GetComponent<IMiyukiDanceActivityHost>() as MonoBehaviour)
-                    ?? FindFirstByInterface<IMiyukiDanceActivityHost>();
-            }
-            _poseHost = bridge as IMiyukiAvatarPoseHost;
+            _poseHost = _context?.PoseHost ?? (bridge as IMiyukiAvatarPoseHost);
             _wardrobeHost = wardrobeController as IMiyukiDanceWardrobeHost;
             _activityHost = activityController as IMiyukiDanceActivityHost;
         }

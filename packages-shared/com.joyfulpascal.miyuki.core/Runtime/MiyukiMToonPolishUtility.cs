@@ -538,6 +538,9 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _hasLastHeadFwdForJiggle;
         private float _wardrobeShimmerRemaining;
         private float _wardrobeShimmerDuration = 0.35f;
+        private MiyukiAvatarContext _context;
+
+        public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public Vector2 EyeSpringPos => _eyeSpringPos;
         public float WardrobeShimmerRemaining => _wardrobeShimmerRemaining;
@@ -559,7 +562,10 @@ namespace JoyfulPascal.Miyuki.Core
         {
             _wardrobeShimmerDuration = Mathf.Max(0.10f, durationSec);
             _wardrobeShimmerRemaining = _wardrobeShimmerDuration;
-            Shader.SetGlobalFloat(ShaderIdWardrobeShimmerPulse, 1f);
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Shader.SetGlobalFloat(ShaderIdWardrobeShimmerPulse, 1f);
+            }
         }
 
         public void UpdateGlobals(
@@ -598,9 +604,12 @@ namespace JoyfulPascal.Miyuki.Core
                 headUp = (delta * rootTf.up).normalized;
             }
 
-            Shader.SetGlobalVector(ShaderIdHeadForwardWS, new Vector4(headFwd.x, headFwd.y, headFwd.z, 0f));
-            Shader.SetGlobalVector(ShaderIdHeadRightWS, new Vector4(headRight.x, headRight.y, headRight.z, 0f));
-            Shader.SetGlobalVector(ShaderIdHeadUpWS, new Vector4(headUp.x, headUp.y, headUp.z, 0f));
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Shader.SetGlobalVector(ShaderIdHeadForwardWS, new Vector4(headFwd.x, headFwd.y, headFwd.z, 0f));
+                Shader.SetGlobalVector(ShaderIdHeadRightWS, new Vector4(headRight.x, headRight.y, headRight.z, 0f));
+                Shader.SetGlobalVector(ShaderIdHeadUpWS, new Vector4(headUp.x, headUp.y, headUp.z, 0f));
+            }
 
             if (!_hasLastHeadFwdForJiggle)
             {
@@ -626,17 +635,23 @@ namespace JoyfulPascal.Miyuki.Core
             float sparklePulse = 0.88f + 0.12f * Mathf.Sin(elapsedDynamicsTime * 2.6f) + happyWeight * 0.18f;
             float dilation = Mathf.Clamp(happyWeight * 0.22f, -0.15f, 0.30f);
 
-            Shader.SetGlobalVector(ShaderIdEyeMicroJiggle, new Vector4(_eyeSpringPos.x, _eyeSpringPos.y, 0f, 0f));
-            Shader.SetGlobalFloat(ShaderIdEyeSparklePulse, sparklePulse);
-            Shader.SetGlobalFloat(ShaderIdEyeDilation, dilation);
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Shader.SetGlobalVector(ShaderIdEyeMicroJiggle, new Vector4(_eyeSpringPos.x, _eyeSpringPos.y, 0f, 0f));
+                Shader.SetGlobalFloat(ShaderIdEyeSparklePulse, sparklePulse);
+                Shader.SetGlobalFloat(ShaderIdEyeDilation, dilation);
+            }
 
             if (_wardrobeShimmerRemaining > 0f)
             {
                 _wardrobeShimmerRemaining = Mathf.Max(0f, _wardrobeShimmerRemaining - dt);
                 float p = _wardrobeShimmerDuration > 1e-4f ? (_wardrobeShimmerRemaining / _wardrobeShimmerDuration) : 0f;
-                Shader.SetGlobalFloat(ShaderIdWardrobeShimmerPulse, Mathf.Sin(p * Mathf.PI));
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    Shader.SetGlobalFloat(ShaderIdWardrobeShimmerPulse, Mathf.Sin(p * Mathf.PI));
+                }
             }
-            else
+            else if (MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 Shader.SetGlobalFloat(ShaderIdWardrobeShimmerPulse, 0f);
             }

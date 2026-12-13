@@ -28,6 +28,9 @@ namespace JoyfulPascal.Miyuki.Core
         private Color _goalRimCol = Color.white;
         private float _goalRimInt = 0.45f;
         private Vector3 _goalRimPos = new Vector3(0f, 2.2f, -2.4f);
+        private MiyukiAvatarContext _context;
+
+        public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public bool HasLightsInitialized => _hasLightsInitialized;
         public Color GoalHemiSky => _goalHemiSky;
@@ -152,18 +155,24 @@ namespace JoyfulPascal.Miyuki.Core
                 _curHemiIntensity = _goalHemiIntensity;
 
                 Color fillBounce = fillCol * (_goalFillInt * 0.42f);
-                RenderSettings.ambientMode = AmbientMode.Trilight;
-                RenderSettings.ambientSkyColor = hemiSky * _goalHemiIntensity + fillBounce * 0.4f;
-                RenderSettings.ambientEquatorColor = Color.Lerp(hemiSky, hemiGround, 0.5f) * _goalHemiIntensity + fillBounce;
-                RenderSettings.ambientGroundColor = hemiGround * _goalHemiIntensity + fillBounce * 0.6f;
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    RenderSettings.ambientMode = AmbientMode.Trilight;
+                    RenderSettings.ambientSkyColor = hemiSky * _goalHemiIntensity + fillBounce * 0.4f;
+                    RenderSettings.ambientEquatorColor = Color.Lerp(hemiSky, hemiGround, 0.5f) * _goalHemiIntensity + fillBounce;
+                    RenderSettings.ambientGroundColor = hemiGround * _goalHemiIntensity + fillBounce * 0.6f;
+                }
 
                 ConfigureLight(keyLight, keyCol, _goalKeyInt, keyPos, Vector3.up * 1.2f);
                 DisableSecondaryDirectionalLight(fillLight);
                 DisableSecondaryDirectionalLight(rimLight);
 
-                Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor, rimCol);
-                Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity, Mathf.Clamp(_goalRimInt * 1.45f, 0.2f, 1.35f));
-                Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor, fillCol * _goalFillInt);
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor, rimCol);
+                    Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity, Mathf.Clamp(_goalRimInt * 1.45f, 0.2f, 1.35f));
+                    Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor, fillCol * _goalFillInt);
+                }
             }
         }
 
@@ -178,20 +187,26 @@ namespace JoyfulPascal.Miyuki.Core
             _curHemiIntensity = Mathf.Lerp(_curHemiIntensity, _goalHemiIntensity, alpha);
 
             Color fillBounce = _goalFillCol * (_goalFillInt * 0.42f);
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = _curHemiSky * _curHemiIntensity + fillBounce * 0.4f;
-            RenderSettings.ambientEquatorColor = Color.Lerp(_curHemiSky, _curHemiGround, 0.5f) * _curHemiIntensity + fillBounce;
-            RenderSettings.ambientGroundColor = _curHemiGround * _curHemiIntensity + fillBounce * 0.6f;
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                RenderSettings.ambientMode = AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = _curHemiSky * _curHemiIntensity + fillBounce * 0.4f;
+                RenderSettings.ambientEquatorColor = Color.Lerp(_curHemiSky, _curHemiGround, 0.5f) * _curHemiIntensity + fillBounce;
+                RenderSettings.ambientGroundColor = _curHemiGround * _curHemiIntensity + fillBounce * 0.6f;
+            }
 
             LerpLight(keyLight, _goalKeyCol, _goalKeyInt, _goalKeyPos, Vector3.up * 1.2f, alpha);
             DisableSecondaryDirectionalLight(fillLight);
             DisableSecondaryDirectionalLight(rimLight);
 
-            Color curRimCol = Color.Lerp(Shader.GetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor), _goalRimCol, alpha);
-            float curRimInt = Mathf.Lerp(Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity), Mathf.Clamp(_goalRimInt * 1.45f, 0.2f, 1.35f), alpha);
-            Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor, curRimCol);
-            Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity, curRimInt);
-            Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor, _goalFillCol * _goalFillInt);
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Color curRimCol = Color.Lerp(Shader.GetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor), _goalRimCol, alpha);
+                float curRimInt = Mathf.Lerp(Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity), Mathf.Clamp(_goalRimInt * 1.45f, 0.2f, 1.35f), alpha);
+                Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor, curRimCol);
+                Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity, curRimInt);
+                Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor, _goalFillCol * _goalFillInt);
+            }
         }
 
         public static void DisableSecondaryDirectionalLight(Light light)

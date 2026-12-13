@@ -53,7 +53,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaRefractMap:
-        m_Texture: {fileID: 2800000, guid: a36644d4cae2e5243910a3204acaa94d, type: 3}
+        m_Texture: {fileID: 2800000, guid: e4bde338164e7ef438b8d849b4917f3e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
@@ -70,7 +70,7 @@ Material:
     - _OutlineWidth: 0
     - _RainGlassIntensity: 0
     - _RainGlassSpeed: 1.15
-    - _RainPhase: 0.77612823
+    - _RainPhase: 0.06439689
     - _ReceiveShadows: 0.55
     - _RimIntensity: 0
     - _RimPower: 4.2
@@ -85,7 +85,7 @@ Material:
     - _TeaLiquidMode: 0
     - _UseGiLightmap: 0
     - _VelvetSheen: 0
-    - _VistaBlend: 0.74796295
+    - _VistaBlend: 0
     - _WeatherGlowIntensity: 0
     - _ZWrite: 0
     m_Colors:
@@ -95,7 +95,7 @@ Material:
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}
     - _SkyBuildingTint: {r: 0.09999997, g: 0.12999997, b: 0.21999997, a: 1}
-    - _SkyHorizonColor: {r: 0.82048887, g: 0.90495926, b: 0.93447036, a: 1}
+    - _SkyHorizonColor: {r: 0.76, g: 0.91, b: 1, a: 1}
     - _SkySunMoonColor: {r: 1, g: 0.96, b: 0.8399999, a: 1}
     - _SkyTopColor: {r: 0.09999997, g: 0.15999997, b: 0.35999998, a: 1}
     - _SpecColor: {r: 1, g: 0.97999996, b: 0.94, a: 1}

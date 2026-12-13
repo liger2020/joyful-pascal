@@ -1,0 +1,219 @@
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    public struct MiyukiUrpEffectiveSettings
+    {
+        public TonemappingMode TonemappingMode;
+        public float BloomThreshold;
+        public float BloomIntensity;
+        public float BloomScatter;
+        public Color BloomTint;
+        public bool ColorAdjustmentsActive;
+        public float ColorContrast;
+        public float ColorSaturation;
+        public float VignetteIntensity;
+        public Color VignetteColor;
+        public DepthOfFieldMode DofMode;
+        public float DofGaussianStart;
+        public float DofGaussianEnd;
+        public Color KeyColor;
+        public float KeyIntensity;
+        public Vector3 KeyPosition;
+        public Color FillColor;
+        public float FillIntensity;
+        public Color RimColor;
+        public float RimIntensity;
+        public float AmbientSkyIntensity;
+        public float AmbientEquatorIntensity;
+        public float AmbientGroundIntensity;
+    }
+
+    /// <summary>
+    /// Shared URP VolumeProfile, 3-point lighting rig, and MToon scene polish helpers
+    /// used by Desktop and Studio MiyukiUrpSetup components.
+    /// </summary>
+    public static class MiyukiUrpSharedHelpers
+    {
+        public static void EnsureGlobalVolumeAndProfile(
+            GameObject hostGo,
+            ref Volume globalVolume,
+            ref VolumeProfile profile)
+        {
+            if (hostGo == null) return;
+
+            if (globalVolume == null)
+            {
+                globalVolume = hostGo.GetComponent<Volume>();
+                if (globalVolume == null)
+                {
+                    globalVolume = hostGo.AddComponent<Volume>();
+                }
+            }
+
+            globalVolume.isGlobal = true;
+            globalVolume.priority = 1.0f;
+
+            if (profile == null)
+            {
+                profile = globalVolume.sharedProfile;
+            }
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                profile.name = "MiyukiStudioProfile";
+            }
+            if (globalVolume.sharedProfile != profile)
+            {
+                globalVolume.sharedProfile = profile;
+            }
+        }
+
+        public static void ApplyVolumeProfileSettings(
+            VolumeProfile profile,
+            in MiyukiUrpEffectiveSettings settings,
+            ResolvedAvatarRenderProfile renderProfileOverride)
+        {
+            if (profile == null) return;
+
+            bool profileModified = false;
+            if (profile.components != null)
+            {
+                for (int i = profile.components.Count - 1; i >= 0; i--)
+                {
+                    if (profile.components[i] == null)
+                    {
+                        profile.components.RemoveAt(i);
+                        profileModified = true;
+                    }
+                }
+            }
+
+            var tonemapping = GetOrAddVolumeComponent<Tonemapping>(profile, ref profileModified);
+            if (!tonemapping.active) { tonemapping.active = true; profileModified = true; }
+            if (tonemapping.mode.value != settings.TonemappingMode || !tonemapping.mode.overrideState)
+            {
+                tonemapping.mode.Override(settings.TonemappingMode);
+                profileModified = true;
+            }
+
+            var bloom = GetOrAddVolumeComponent<Bloom>(profile, ref profileModified);
+            if (!bloom.active) { bloom.active = true; profileModified = true; }
+            if (!Mathf.Approximately(bloom.threshold.value, settings.BloomThreshold) || !bloom.threshold.overrideState) { bloom.threshold.Override(settings.BloomThreshold); profileModified = true; }
+            if (!Mathf.Approximately(bloom.intensity.value, settings.BloomIntensity) || !bloom.intensity.overrideState) { bloom.intensity.Override(settings.BloomIntensity); profileModified = true; }
+            if (!Mathf.Approximately(bloom.scatter.value, settings.BloomScatter) || !bloom.scatter.overrideState) { bloom.scatter.Override(settings.BloomScatter); profileModified = true; }
+            if (bloom.tint.value != settings.BloomTint || !bloom.tint.overrideState) { bloom.tint.Override(settings.BloomTint); profileModified = true; }
+            if (!bloom.highQualityFiltering.value || !bloom.highQualityFiltering.overrideState) { bloom.highQualityFiltering.Override(true); profileModified = true; }
+
+            var vignette = GetOrAddVolumeComponent<Vignette>(profile, ref profileModified);
+            if (!vignette.active) { vignette.active = true; profileModified = true; }
+            if (!Mathf.Approximately(vignette.intensity.value, settings.VignetteIntensity) || !vignette.intensity.overrideState) { vignette.intensity.Override(settings.VignetteIntensity); profileModified = true; }
+            if (vignette.color.value != settings.VignetteColor || !vignette.color.overrideState) { vignette.color.Override(settings.VignetteColor); profileModified = true; }
+
+            var dof = GetOrAddVolumeComponent<DepthOfField>(profile, ref profileModified);
+            bool wantDofActive = settings.DofMode != DepthOfFieldMode.Off;
+            if (dof.active != wantDofActive) { dof.active = wantDofActive; profileModified = true; }
+            if (dof.mode.value != settings.DofMode || !dof.mode.overrideState) { dof.mode.Override(settings.DofMode); profileModified = true; }
+            if (!Mathf.Approximately(dof.gaussianStart.value, settings.DofGaussianStart) || !dof.gaussianStart.overrideState) { dof.gaussianStart.Override(settings.DofGaussianStart); profileModified = true; }
+            if (!Mathf.Approximately(dof.gaussianEnd.value, settings.DofGaussianEnd) || !dof.gaussianEnd.overrideState) { dof.gaussianEnd.Override(settings.DofGaussianEnd); profileModified = true; }
+
+            var colorAdj = GetOrAddVolumeComponent<ColorAdjustments>(profile, ref profileModified);
+            if (colorAdj.active != settings.ColorAdjustmentsActive) { colorAdj.active = settings.ColorAdjustmentsActive; profileModified = true; }
+            if (!Mathf.Approximately(colorAdj.contrast.value, settings.ColorContrast) || !colorAdj.contrast.overrideState) { colorAdj.contrast.Override(settings.ColorContrast); profileModified = true; }
+            if (!Mathf.Approximately(colorAdj.saturation.value, settings.ColorSaturation) || !colorAdj.saturation.overrideState) { colorAdj.saturation.Override(settings.ColorSaturation); profileModified = true; }
+
+#if UNITY_EDITOR
+            if (profileModified && !Application.isPlaying && AssetDatabase.Contains(profile))
+            {
+                EditorUtility.SetDirty(profile);
+                if (profile.components != null)
+                {
+                    foreach (var comp in profile.components)
+                    {
+                        if (comp != null) EditorUtility.SetDirty(comp);
+                    }
+                }
+            }
+#endif
+            if (renderProfileOverride == ResolvedAvatarRenderProfile.SemiRealisticPbr &&
+                profile.TryGet<Tonemapping>(out var pbrTonemapping) &&
+                pbrTonemapping != null)
+            {
+                pbrTonemapping.active = true;
+                pbrTonemapping.mode.Override(TonemappingMode.ACES);
+            }
+        }
+
+        public static void ApplyLightingRigSettings(
+            Light keyLight,
+            Light fillLight,
+            Light rimLight,
+            in MiyukiUrpEffectiveSettings settings)
+        {
+            Color fillBounce = settings.FillColor * (settings.FillIntensity * 0.45f);
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = Color.white * settings.AmbientSkyIntensity + fillBounce * 0.35f;
+            RenderSettings.ambientEquatorColor = new Color(0.6f, 0.65f, 0.75f) * settings.AmbientEquatorIntensity + fillBounce * 0.50f;
+            RenderSettings.ambientGroundColor = new Color(0.200f, 0.255f, 0.333f) * settings.AmbientGroundIntensity + fillBounce * 0.25f;
+
+            ConfigureDirectionalLight(keyLight, settings.KeyColor, settings.KeyIntensity, settings.KeyPosition, Vector3.up * 1.2f);
+            DisableExtraDirectionalLight(fillLight);
+            DisableExtraDirectionalLight(rimLight);
+
+            Shader.SetGlobalColor("_MiyukiRimColor", settings.RimColor);
+            Shader.SetGlobalFloat("_MiyukiRimIntensity", settings.RimIntensity);
+            Shader.SetGlobalColor("_MiyukiFillColor", settings.FillColor * settings.FillIntensity);
+        }
+
+        public static void ApplySceneMToonPolish(GameObject targetRoot)
+        {
+            if (targetRoot != null)
+            {
+                MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(targetRoot);
+            }
+        }
+
+        private static T GetOrAddVolumeComponent<T>(VolumeProfile targetProfile, ref bool modified) where T : VolumeComponent
+        {
+            if (targetProfile.TryGet<T>(out var existing) && existing != null)
+            {
+                return existing;
+            }
+
+            T created = targetProfile.Add<T>(true);
+            modified = true;
+#if UNITY_EDITOR
+            if (!Application.isPlaying && AssetDatabase.Contains(targetProfile) && created != null && !AssetDatabase.Contains(created))
+            {
+                created.hideFlags = HideFlags.HideInHierarchy | HideFlags.HideInInspector;
+                AssetDatabase.AddObjectToAsset(created, targetProfile);
+            }
+#endif
+            return created;
+        }
+
+        private static void ConfigureDirectionalLight(Light light, Color color, float intensity, Vector3 position, Vector3 target)
+        {
+            if (light == null) return;
+            light.enabled = true;
+            light.type = LightType.Directional;
+            light.color = color;
+            light.intensity = intensity;
+            light.transform.position = position;
+            light.transform.LookAt(target);
+        }
+
+        private static void DisableExtraDirectionalLight(Light light)
+        {
+            if (light == null) return;
+            light.type = LightType.Point;
+            light.intensity = 0f;
+            light.enabled = false;
+        }
+    }
+}

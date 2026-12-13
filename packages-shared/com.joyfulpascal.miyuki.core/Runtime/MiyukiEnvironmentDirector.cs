@@ -150,6 +150,20 @@ namespace JoyfulPascal.Miyuki.Core
         private Texture2D _runtimeParticleTex;
         private Texture2D _deskLampSpotCookie;
         private MiyukiIblProbeController _iblProbeController;
+        private MiyukiAvatarContext _context;
+
+        public MiyukiAvatarContext AvatarContext => _context;
+
+        public void BindContext(MiyukiAvatarContext context)
+        {
+            _context = context;
+            if (context == null) return;
+            if (context.BackdropController != null) backdropController = context.BackdropController;
+            if (context.UrpSetup != null) urpSetup = context.UrpSetup as MonoBehaviour;
+            if (context.AvatarRoot != null) avatarRoot = context.AvatarRoot;
+            if (context.IblProbeController != null) _iblProbeController = context.IblProbeController;
+            ResolveReferences();
+        }
 
         public event Action<WorkPeriod> OnWorkPeriodChanged;
         public event Action<WeatherPreset> OnWeatherPresetChanged;
@@ -748,25 +762,28 @@ namespace JoyfulPascal.Miyuki.Core
                 }
 
                 Color fillBounce = s.fillColor * (s.fillIntensity * 0.45f);
-                RenderSettings.ambientMode = AmbientMode.Trilight;
-                RenderSettings.ambientSkyColor = s.ambientSky + fillBounce * 0.35f;
-                RenderSettings.ambientEquatorColor = s.ambientEquator + fillBounce * 0.50f;
-                RenderSettings.ambientGroundColor = s.ambientGround + fillBounce * 0.25f;
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    RenderSettings.ambientMode = AmbientMode.Trilight;
+                    RenderSettings.ambientSkyColor = s.ambientSky + fillBounce * 0.35f;
+                    RenderSettings.ambientEquatorColor = s.ambientEquator + fillBounce * 0.50f;
+                    RenderSettings.ambientGroundColor = s.ambientGround + fillBounce * 0.25f;
 
-                Shader.SetGlobalColor("_MiyukiRimColor", s.rimColor);
-                Shader.SetGlobalFloat("_MiyukiRimIntensity", s.rimIntensity);
-                Shader.SetGlobalColor("_MiyukiFillColor", s.fillColor * s.fillIntensity);
+                    Shader.SetGlobalColor("_MiyukiRimColor", s.rimColor);
+                    Shader.SetGlobalFloat("_MiyukiRimIntensity", s.rimIntensity);
+                    Shader.SetGlobalColor("_MiyukiFillColor", s.fillColor * s.fillIntensity);
 
-                // Character face/uniform soft bounce key: room-bounced window light in Day/Sunset, warm DeskLamp at Night
-                Vector3 dayBounceDir = new Vector3(-0.46f, 0.44f, 0.77f).normalized;
-                Vector3 nightLampDir = new Vector3(0.58f, 0.42f, 0.69f).normalized;
-                Vector3 charKeyDir = Vector3.Slerp(dayBounceDir, nightLampDir, Mathf.Clamp01(s.giWeights.z));
-                Shader.SetGlobalVector("_MiyukiCharKeyDir", new Vector4(charKeyDir.x, charKeyDir.y, charKeyDir.z, 0.85f));
-                Shader.SetGlobalVector("_MiyukiGiWeights", new Vector4(s.giWeights.x, s.giWeights.y, s.giWeights.z, 0.88f));
+                    // Character face/uniform soft bounce key: room-bounced window light in Day/Sunset, warm DeskLamp at Night
+                    Vector3 dayBounceDir = new Vector3(-0.46f, 0.44f, 0.77f).normalized;
+                    Vector3 nightLampDir = new Vector3(0.58f, 0.42f, 0.69f).normalized;
+                    Vector3 charKeyDir = Vector3.Slerp(dayBounceDir, nightLampDir, Mathf.Clamp01(s.giWeights.z));
+                    Shader.SetGlobalVector("_MiyukiCharKeyDir", new Vector4(charKeyDir.x, charKeyDir.y, charKeyDir.z, 0.85f));
+                    Shader.SetGlobalVector("_MiyukiGiWeights", new Vector4(s.giWeights.x, s.giWeights.y, s.giWeights.z, 0.88f));
+                }
 
                 ApplyMToonGlobalRimTint(s.mtoonGlobalRimTint);
             }
-            else
+            else if (MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             }
@@ -899,8 +916,11 @@ namespace JoyfulPascal.Miyuki.Core
                 glowCol = Color.HSVToRGB(hue, 0.65f, 1.0f);
                 glowInt = 0.14f + 0.34f * burst;
 
-                Shader.SetGlobalColor("_MiyukiRimColor", Color.Lerp(_currentState.rimColor, glowCol, 0.28f * burst));
-                Shader.SetGlobalFloat("_MiyukiRimIntensity", _currentState.rimIntensity + 0.14f * burst);
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    Shader.SetGlobalColor("_MiyukiRimColor", Color.Lerp(_currentState.rimColor, glowCol, 0.28f * burst));
+                    Shader.SetGlobalFloat("_MiyukiRimIntensity", _currentState.rimIntensity + 0.14f * burst);
+                }
             }
             else if (weatherPreset == WeatherPreset.ShootingStars)
             {
@@ -958,27 +978,42 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void ResolveReferences()
         {
-            if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
-            if (urpSetup == null || avatarRoot == null)
+            if (_context != null)
             {
-                MonoBehaviour[] allBehaviours = FindObjectsByType<MonoBehaviour>();
-                for (int i = 0; i < allBehaviours.Length; i++)
+                if (backdropController == null) backdropController = _context.BackdropController;
+                if (urpSetup == null) urpSetup = _context.UrpSetup as MonoBehaviour;
+                if (avatarRoot == null) avatarRoot = _context.AvatarRoot;
+                if (_iblProbeController == null && _context.IblProbeController != null)
                 {
-                    MonoBehaviour mb = allBehaviours[i];
-                    if (urpSetup == null && mb is IMiyukiUrpRig)
+                    _iblProbeController = _context.IblProbeController;
+                }
+            }
+            else
+            {
+                if (backdropController == null) backdropController = FindAnyObjectByType<MiyukiBackdropController>();
+                if (urpSetup == null || avatarRoot == null)
+                {
+                    MonoBehaviour[] allBehaviours = FindObjectsByType<MonoBehaviour>();
+                    for (int i = 0; i < allBehaviours.Length; i++)
                     {
-                        urpSetup = mb;
+                        MonoBehaviour mb = allBehaviours[i];
+                        if (urpSetup == null && mb is IMiyukiUrpRig)
+                        {
+                            urpSetup = mb;
+                        }
+                        if (avatarRoot == null && mb is IMiyukiAvatarPoseHost host)
+                        {
+                            avatarRoot = host.AvatarRootGameObject;
+                        }
+                        if (urpSetup != null && avatarRoot != null) break;
                     }
-                    if (avatarRoot == null && mb is IMiyukiAvatarPoseHost host)
-                    {
-                        avatarRoot = host.AvatarRootGameObject;
-                    }
-                    if (urpSetup != null && avatarRoot != null) break;
                 }
             }
             if (keyLight == null || fillLight == null || rimLight == null)
             {
-                var rig = urpSetup != null ? urpSetup.transform : GameObject.Find("MiyukiStudioRig")?.transform;
+                Transform rig = urpSetup != null
+                    ? urpSetup.transform
+                    : (_context == null ? GameObject.Find("MiyukiStudioRig")?.transform : null);
                 if (rig != null)
                 {
                     if (keyLight == null) keyLight = rig.Find("KeyLight")?.GetComponent<Light>();
