@@ -523,6 +523,7 @@ namespace JoyfulPascal.Desktop.UI
         public GameObject WatchAlongLiveBadgeRoot;
         public Button WatchAlongLiveStopButton;
         public TextMeshProUGUI WatchAlongLiveLabelText;
+        public CreativeStudioModalView CreativeStudioView;
 
         /// <summary>
         /// Shows the shared hover tooltip anchored cleanly above <paramref name="anchor"/>.
@@ -657,6 +658,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(ImportCalibrationModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(RosterGroupModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(WatchAlongRagModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(412f, 466f));
+            PositionDrawer(CreativeStudioView?.Rect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(412f, 476f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)

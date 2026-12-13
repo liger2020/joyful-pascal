@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UniGLTF.SpringBoneJobs.Blittables;
 using UniVRM10;
 using UnityEngine;
 
@@ -42,7 +43,8 @@ namespace JoyfulPascal.Miyuki.Core
         CrystalHoloStage = 1,
         StudioStage = 2,
         ModernLoft = 3,
-        CafeWindow = 4
+        CafeWindow = 4,
+        NightBalcony = 5
     }
 
     [Serializable]
@@ -380,6 +382,19 @@ namespace JoyfulPascal.Miyuki.Core
             urpRig?.SetRenderStyleTonemappingOverride(primaryProfile);
             WorkPeriod period = primaryCtx.EnvironmentDirector != null ? primaryCtx.EnvironmentDirector.ResolvedWorkPeriod : WorkPeriod.Night;
             primaryCtx.IblProbeController?.SetPbrIblActive(primaryProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr, period);
+        }
+
+        internal static void SetVrmSpringBoneWritebackStop(Vrm10Instance vrm, bool stopWriteback)
+        {
+            if (MiyukiFacialExpressionController.IsVrmRuntimeReady(vrm) && vrm.Runtime?.SpringBone != null)
+                vrm.Runtime.SpringBone.SetModelLevel(vrm.transform, new BlittableModelLevel(stopSpringBoneWriteback: stopWriteback));
+        }
+
+        internal static void RestoreFrozenBoneSnapshot(Dictionary<Transform, Quaternion> rots, Transform hipsBone, Vector3 hipsLocalPos)
+        {
+            if (rots == null || rots.Count == 0) return;
+            foreach (var kvp in rots) if (kvp.Key != null) kvp.Key.localRotation = kvp.Value;
+            if (hipsBone != null) hipsBone.localPosition = hipsLocalPos;
         }
     }
 }

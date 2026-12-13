@@ -7,6 +7,8 @@
         "UniGLTF",
         "UniGLTF.Utils",
         "UniHumanoid",
+        "SpringBoneJobs",
+        "Unity.Mathematics",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.InputSystem",

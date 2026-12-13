@@ -5,6 +5,8 @@
         "VRM10",
         "UniGLTF",
         "UniGLTF.Utils",
+        "SpringBoneJobs",
+        "Unity.Mathematics",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime"
     ],

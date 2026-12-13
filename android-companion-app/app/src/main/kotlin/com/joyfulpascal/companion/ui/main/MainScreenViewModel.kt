@@ -26,6 +26,7 @@ import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.ModelStats
 import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.data.RagDocumentRecord
 import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStore
@@ -34,6 +35,7 @@ import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.sync.LanSyncClient
 import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
+import com.joyfulpascal.companion.ui.components.SnapshotCapturedPayload
 import com.joyfulpascal.companion.ui.components.VrmViewportController
 import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
 import com.joyfulpascal.companion.voice.SoundscapeUiState
@@ -103,7 +105,14 @@ data class CompanionUiState(
   val ragAnswerPreview: String? = null,
   val isRagBusy: Boolean = false,
   val attachedStudyImageBitmap: Bitmap? = null,
-  val attachedStudyImageLabel: String? = null
+  val attachedStudyImageLabel: String? = null,
+  val isPoseFrozen: Boolean = false,
+  val isCapturingSnapshot: Boolean = false,
+  val isDancePracticeActive: Boolean = false,
+  val danceCountInLabel: String? = null,
+  val isDanceMirrored: Boolean = false,
+  val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList(),
+  val photoDiaryRemoteSummaries: List<PhotoDiaryEntrySummary> = emptyList()
 )
 
 class MainScreenViewModel(
@@ -132,6 +141,10 @@ class MainScreenViewModel(
   private var gestureResetJob: Job? = null
   private var memoryExtractionJob: Job? = null
   private var lanSyncJob: Job? = null
+  private var dancePracticeJob: Job? = null
+  private var snapshotTimeoutJob: Job? = null
+  private var pendingPhotoTitle: String = ""
+  private var pendingPhotoCaption: String = ""
   private var lastTouchReactionMs: Long = 0L
   private var hasExplicitActivity: Boolean = false
 
@@ -216,6 +229,12 @@ class MainScreenViewModel(
     viewportController.onGroupDanceClearedListener = {
       _uiState.update { it.copy(isGroupDanceActive = false) }
     }
+    viewportController.onSnapshotCapturedListener = { payload ->
+      onSnapshotPayloadReceived(payload)
+    }
+    viewportController.onViewportPausedListener = {
+      stopDancePractice()
+    }
 
     viewModelScope.launch(Dispatchers.IO) {
       val savedSettings = repository.loadSettings()
@@ -246,6 +265,7 @@ class MainScreenViewModel(
       val savedDances = repository.loadImportedVrmaDances()
       val savedRoster = repository.loadRosterStore()
       val savedRag = repository.loadRagKnowledgeStore()
+      val savedPhotoDiary = repository.loadPhotoDiaryStore()
 
       soundscapeEngine.updateSettings(savedSoundscape, persist = false)
       storyEngine.replaceStoredArcs(savedArcs)
@@ -265,7 +285,9 @@ class MainScreenViewModel(
           ragTotalChunkCount = savedRag.documents.sumOf { doc -> doc.chunks.size },
           ragChatContextEnabled = savedRag.ragChatContextEnabled,
           ragQuizCorrectCount = savedRag.quizCorrectCount,
-          ragQuizTotalCount = savedRag.quizTotalCount
+          ragQuizTotalCount = savedRag.quizTotalCount,
+          photoDiaryEntries = savedPhotoDiary.entries,
+          photoDiaryRemoteSummaries = savedPhotoDiary.syncedRemoteSummaries
         )
       }
     }
@@ -334,8 +356,13 @@ class MainScreenViewModel(
   }
 
   fun onModelError(errorMsg: String) {
+    snapshotTimeoutJob?.cancel()
+    snapshotTimeoutJob = null
     _uiState.update {
-      it.copy(statusBannerMessage = "Model load error: $errorMsg")
+      it.copy(
+        isCapturingSnapshot = false,
+        statusBannerMessage = "Model load error: $errorMsg"
+      )
     }
   }
 
@@ -836,6 +863,14 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
+    stopDancePractice()
+    snapshotTimeoutJob?.cancel()
+    snapshotTimeoutJob = null
+    if (_uiState.value.isCapturingSnapshot) {
+      pendingPhotoTitle = ""
+      pendingPhotoCaption = ""
+      _uiState.update { it.copy(isCapturingSnapshot = false) }
+    }
     if (_uiState.value.isGroupDanceActive) {
       stopGroupDance()
     }
@@ -1043,7 +1078,8 @@ class MainScreenViewModel(
             memoriesCount = finalBundle.memoryBlocks.size,
             chatMessagesCount = finalBundle.chatHistory.size,
             focusDaysCount = finalBundle.resolveDailyFocusHistory().size,
-            ragDocumentsCount = finalBundle.ragDocuments.size
+            ragDocumentsCount = finalBundle.ragDocuments.size,
+            photoDiaryCount = finalBundle.photoDiaryEntries.size
           )
           LanSyncResult(mergedBundle = finalBundle, report = finalReport)
         }
@@ -1055,6 +1091,7 @@ class MainScreenViewModel(
         storyEngine.replaceStoredArcs(merged.storyArcs)
         val syncedRoster = merged.characterRoster ?: repository.loadRosterStore()
         val syncedRag = withContext(Dispatchers.IO) { repository.loadRagKnowledgeStore() }
+        val syncedPhotoDiary = withContext(Dispatchers.IO) { repository.loadPhotoDiaryStore() }
         _uiState.update {
           it.copy(
             isLanSyncing = false,
@@ -1071,6 +1108,8 @@ class MainScreenViewModel(
             ragChatContextEnabled = syncedRag.ragChatContextEnabled,
             ragQuizCorrectCount = syncedRag.quizCorrectCount,
             ragQuizTotalCount = syncedRag.quizTotalCount,
+            photoDiaryEntries = syncedPhotoDiary.entries,
+            photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
             lanSyncStatusText = "Sync complete! $summary",
             lanSyncLastSummary = summary,
             statusBannerMessage = "LAN Sync complete: $summary"
@@ -1473,16 +1512,198 @@ class MainScreenViewModel(
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Release 3.0-C Dance-With-Me Practice, Pose-Freeze & Encrypted Photo Diary
+  // ---------------------------------------------------------------------------
+
+  fun setDanceMirror(mirrored: Boolean) {
+    _uiState.update { it.copy(isDanceMirrored = mirrored) }
+    viewportController.setDanceMirror(mirrored)
+  }
+
+  fun setPracticeTempo(tempo: Float) {
+    val clamped = if (tempo.isFinite()) tempo.coerceIn(0.25f, 2.0f) else 1.0f
+    setVrmaDanceSpeed(clamped)
+  }
+
+  fun startDancePractice(countInStepMs: Long = 500L) {
+    dancePracticeJob?.cancel()
+    val state = _uiState.value
+    if (state.isGroupDanceActive) {
+      stopGroupDance()
+    }
+    if (state.isPoseFrozen) {
+      setPoseFrozen(false)
+    }
+    viewportController.setDanceMirror(state.isDanceMirrored)
+    viewportController.setVrmaDanceSpeed(state.vrmaDanceSpeed)
+    dancePracticeJob = viewModelScope.launch {
+      val beats = listOf("4", "3", "2", "1")
+      for (beat in beats) {
+        _uiState.update { it.copy(danceCountInLabel = beat, isDancePracticeActive = false) }
+        delay(countInStepMs.coerceAtLeast(1L))
+      }
+      _uiState.update { it.copy(danceCountInLabel = "GO!", isDancePracticeActive = true) }
+      val current = _uiState.value
+      val selectedDance = current.importedVrmaDances.firstOrNull { it.id == current.activeVrmaDanceId }
+      if (selectedDance != null) {
+        playVrmaDance(selectedDance)
+      } else {
+        viewportController.setSoloPracticeDance(true)
+      }
+      delay((countInStepMs * 0.8f).toLong().coerceAtLeast(1L))
+      _uiState.update { it.copy(danceCountInLabel = null) }
+    }
+  }
+
+  fun stopDancePractice() {
+    dancePracticeJob?.cancel()
+    dancePracticeJob = null
+    viewportController.setSoloPracticeDance(false)
+    if (_uiState.value.isVrmaDancePlaying) {
+      stopVrmaDance()
+    }
+    _uiState.update {
+      it.copy(
+        isDancePracticeActive = false,
+        danceCountInLabel = null
+      )
+    }
+  }
+
+  fun setPoseFrozen(frozen: Boolean) {
+    _uiState.update { it.copy(isPoseFrozen = frozen) }
+    viewportController.setPoseFrozen(frozen)
+  }
+
+  fun snapPhotoDiaryEntry(
+    customTitle: String = "",
+    customCaption: String = "",
+    timeoutMs: Long = 6000L
+  ) {
+    if (_uiState.value.isCapturingSnapshot) return
+    pendingPhotoTitle = customTitle.trim()
+    pendingPhotoCaption = customCaption.trim()
+    _uiState.update { it.copy(isCapturingSnapshot = true) }
+    snapshotTimeoutJob?.cancel()
+    snapshotTimeoutJob = viewModelScope.launch {
+      delay(timeoutMs.coerceAtLeast(100L))
+      if (_uiState.value.isCapturingSnapshot) {
+        pendingPhotoTitle = ""
+        pendingPhotoCaption = ""
+        _uiState.update {
+          it.copy(
+            isCapturingSnapshot = false,
+            statusBannerMessage = "3D Snapshot timed out (WebView busy)."
+          )
+        }
+      }
+    }
+    viewportController.captureSnapshot(720, 0.86f)
+  }
+
+  internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) {
+    snapshotTimeoutJob?.cancel()
+    snapshotTimeoutJob = null
+    val rawDataUrl = payload.dataUrl.trim()
+    val base64Part = rawDataUrl.substringAfter("base64,", "")
+    if (base64Part.isBlank()) {
+      _uiState.update {
+        it.copy(
+          isCapturingSnapshot = false,
+          statusBannerMessage = "3D Snapshot could not be captured yet (renderer busy)."
+        )
+      }
+      return
+    }
+    val jpegBytes = runCatching {
+      java.util.Base64.getDecoder().decode(base64Part.replace("\n", "").replace("\r", ""))
+    }.getOrNull()
+    if (jpegBytes == null || jpegBytes.isEmpty()) {
+      _uiState.update {
+        it.copy(
+          isCapturingSnapshot = false,
+          statusBannerMessage = "3D Snapshot image payload was invalid."
+        )
+      }
+      return
+    }
+
+    val stateSnapshot = _uiState.value
+    val title = pendingPhotoTitle.ifBlank { "${payload.stage} Moment" }
+    val caption = pendingPhotoCaption
+    pendingPhotoTitle = ""
+    pendingPhotoCaption = ""
+    val nowMs = System.currentTimeMillis()
+    val entry = PhotoDiaryEntrySummary(
+      entryId = "",
+      title = title,
+      caption = caption,
+      mood = payload.emotion.ifBlank { stateSnapshot.activeEmotion },
+      stagePreset = payload.stage.ifBlank { stateSnapshot.settings.backdropPreset },
+      weather = stateSnapshot.settings.weatherPreset,
+      characterNames = stateSnapshot.characterRoster.characters
+        .firstOrNull { it.characterId == stateSnapshot.characterRoster.activeCharacterId }
+        ?.displayName ?: stateSnapshot.settings.characterName,
+      contentHash = "",
+      capturedAtMs = nowMs,
+      sourceDevice = "Android"
+    )
+
+    viewModelScope.launch {
+      val saveRes = withContext(Dispatchers.IO) {
+        repository.savePhotoDiaryEntry(entry, jpegBytes)
+      }
+      val store = withContext(Dispatchers.IO) { repository.loadPhotoDiaryStore() }
+      saveRes.onSuccess { saved ->
+        _uiState.update {
+          it.copy(
+            isCapturingSnapshot = false,
+            photoDiaryEntries = store.entries,
+            photoDiaryRemoteSummaries = store.syncedRemoteSummaries,
+            statusBannerMessage = "Saved encrypted Photo Card '${saved.title}'"
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isCapturingSnapshot = false,
+            statusBannerMessage = "Photo Diary encryption failed: ${err.message ?: "unknown error"}"
+          )
+        }
+      }
+    }
+  }
+
+  fun deletePhotoDiaryEntry(entryId: String) {
+    viewModelScope.launch {
+      val store = withContext(Dispatchers.IO) { repository.deletePhotoDiaryEntry(entryId) }
+      _uiState.update {
+        it.copy(
+          photoDiaryEntries = store.entries,
+          photoDiaryRemoteSummaries = store.syncedRemoteSummaries,
+          statusBannerMessage = "Removed Photo Card from Diary."
+        )
+      }
+    }
+  }
+
+  fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = repository.loadPhotoDiaryImageBytes(entryId)
+
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel()
     lanSyncJob?.cancel()
+    dancePracticeJob?.cancel()
+    snapshotTimeoutJob?.cancel()
     soundscapeEngine.shutdown()
     voiceManager.shutdown()
     geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null
     viewportController.onVrmaDanceErrorListener = null
     viewportController.onGroupDanceClearedListener = null
+    viewportController.onSnapshotCapturedListener = null
+    viewportController.onViewportPausedListener = null
     viewportController.detachWebView()
   }
 }

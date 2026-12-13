@@ -24,16 +24,19 @@ import com.joyfulpascal.companion.data.GroupDanceConfig
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.data.RagChunk
 import com.joyfulpascal.companion.data.RagDocumentRecord
 import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagQuizCard
+import com.joyfulpascal.companion.ui.components.DancePracticeOverlay
 import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioAvatarTab
 import com.joyfulpascal.companion.ui.components.StudioLanSyncTab
 import com.joyfulpascal.companion.ui.components.StudioNanoTab
+import com.joyfulpascal.companion.ui.components.StudioPhotoDiaryTab
 import com.joyfulpascal.companion.ui.components.StudioRigTab
 import com.joyfulpascal.companion.ui.components.StudioSoundStoryDanceTab
 import com.joyfulpascal.companion.ui.components.StudioSquadTab
@@ -231,6 +234,9 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("Modern Loft").performScrollTo().performClick()
     assertEquals("Modern Loft", selectedStage)
+
+    composeRule.onNodeWithText("Night Balcony").performScrollTo().performClick()
+    assertEquals("Night Balcony", selectedStage)
 
     composeRule.onNodeWithText("ASMR Head Rest").performScrollTo().performClick()
     assertEquals("AsmrHeadRest", selectedActivity)
@@ -681,5 +687,112 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("📷 Photo").performScrollTo().performClick()
     assertTrue(pickedPhoto)
+  }
+
+  @Test
+  fun studioPhotoDiaryTab_rendersAndInvokesCallbacks() {
+    var poseFrozenToggled: Boolean? = null
+    var snappedTitle = ""
+    var snappedCaption = ""
+    var deletedEntryId = ""
+
+    val localEntry = PhotoDiaryEntrySummary(
+      entryId = "pd_local_1",
+      title = "Balcony Tea Break",
+      caption = "Warm lantern light",
+      mood = "relaxed",
+      stagePreset = "Night Balcony",
+      capturedAtMs = 1765600000000L,
+      sourceDevice = "Android"
+    )
+    val remoteEntry = PhotoDiaryEntrySummary(
+      entryId = "pd_desk_1",
+      title = "Desktop Studio Pose",
+      caption = "Synced from PC",
+      mood = "happy",
+      stagePreset = "Cozy Study Desk",
+      capturedAtMs = 1765500000000L,
+      sourceDevice = "Desktop"
+    )
+    val state = CompanionUiState(
+      isPoseFrozen = false,
+      photoDiaryEntries = listOf(localEntry),
+      photoDiaryRemoteSummaries = listOf(remoteEntry)
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioPhotoDiaryTab(
+            state = state,
+            onTogglePoseFreeze = { poseFrozenToggled = it },
+            onSnapPhoto = { title, caption ->
+              snappedTitle = title
+              snappedCaption = caption
+            },
+            onDeletePhoto = { deletedEntryId = it }
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("Encrypted 3D Photo Diary").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Toggle Pose Freeze").performScrollTo().performClick()
+    assertEquals(true, poseFrozenToggled)
+
+    composeRule.onNodeWithText("Photo Title (optional)").performScrollTo().performTextInput("Starry Pose")
+    composeRule.onNodeWithText("Memory Caption (optional)").performScrollTo().performTextInput("Balcony night")
+    composeRule.onNodeWithText("Snap 3D Photo").performScrollTo().performClick()
+    assertEquals("Starry Pose", snappedTitle)
+    assertEquals("Balcony night", snappedCaption)
+
+    composeRule.onNodeWithText("Balcony Tea Break").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Delete photo Balcony Tea Break").performScrollTo().performClick()
+    assertEquals("pd_local_1", deletedEntryId)
+
+    composeRule.onNodeWithText("Synced from Desktop (1)").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Desktop Studio Pose").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun dancePracticeOverlay_rendersCountInAndTempoControls() {
+    var selectedTempo = 0f
+    var mirrored: Boolean? = null
+    var arToggled: Boolean? = null
+    var stopped = false
+
+    val state = CompanionUiState(
+      isDancePracticeActive = false,
+      danceCountInLabel = "3",
+      vrmaDanceSpeed = 1.0f,
+      isDanceMirrored = false
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        DancePracticeOverlay(
+          state = state,
+          isArDeskMode = false,
+          onSelectTempo = { selectedTempo = it },
+          onToggleMirror = { mirrored = it },
+          onToggleArDesk = { arToggled = it },
+          onStopPractice = { stopped = true }
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("Dance-With-Me Count-In").assertIsDisplayed()
+    composeRule.onNodeWithText("3").assertIsDisplayed()
+    composeRule.onNodeWithText("0.5x").performClick()
+    assertEquals(0.5f, selectedTempo, 1e-4f)
+
+    composeRule.onNodeWithText("Mirror").performClick()
+    assertEquals(true, mirrored)
+
+    composeRule.onNodeWithText("AR Desk").performClick()
+    assertEquals(true, arToggled)
+
+    composeRule.onNodeWithText("Stop").performClick()
+    assertTrue(stopped)
   }
 }

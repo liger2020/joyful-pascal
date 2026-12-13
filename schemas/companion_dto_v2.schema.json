@@ -92,6 +92,12 @@
       "items": {
         "$ref": "#/$defs/RagDocumentSummary"
       }
+    },
+    "photoDiaryEntries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PhotoDiaryEntrySummary"
+      }
     }
   },
   "$defs": {
@@ -206,7 +212,8 @@
             "Anime Room",
             "Studio Stage",
             "Modern Loft",
-            "Cafe Window"
+            "Cafe Window",
+            "Night Balcony"
           ]
         },
         "environmentPreset": {
@@ -1034,8 +1041,9 @@
         "stageMode": {
           "type": "string",
           "enum": [
+            "CozyRoomOpenFloor",
             "CrystalHoloStage",
-            "CozyRoomOpenFloor"
+            "NightBalcony"
           ]
         },
         "groupBanterEnabled": {
@@ -1177,6 +1185,66 @@
         "indexedAtMs": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "PhotoDiaryEntrySummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entryId",
+        "title",
+        "caption",
+        "mood",
+        "stagePreset",
+        "weather",
+        "characterNames",
+        "contentHash",
+        "capturedAtMs",
+        "sourceDevice"
+      ],
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "mood": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "stagePreset": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "weather": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "characterNames": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "capturedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sourceDevice": {
+          "type": "string",
+          "maxLength": 64
         }
       }
     }

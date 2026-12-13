@@ -253,6 +253,7 @@ namespace JoyfulPascal.Desktop.Voice
         private bool _isDucking;
         private bool _initialized;
         private bool _disposed;
+        private bool _isExternallyPaused;
 
         public string ModuleId => nameof(MiyukiSoundscapeMixer);
         public IReadOnlyList<SoundscapeTrackInfo> Tracks => _tracks;
@@ -279,6 +280,7 @@ namespace JoyfulPascal.Desktop.Voice
         public int BeatCount => _beatCount;
         public IReadOnlyList<float> EqBands01 => _eqBands;
         public float MusicPlaybackTimeSeconds => _musicSource != null && _musicSource.clip != null ? _musicSource.time : 0f;
+        public bool IsExternallyPaused => _isExternallyPaused;
 
         public MiyukiSoundscapeMixer(string playlistFolderOverride = null, Func<bool> voiceSpeakingProbe = null)
         {
@@ -328,6 +330,7 @@ namespace JoyfulPascal.Desktop.Voice
             StepAudioBeatAnalysis(dt);
 
             if (_isPlaying &&
+                !_isExternallyPaused &&
                 _musicSource != null &&
                 _pendingAudioLoadReq == null &&
                 _musicSource.clip != null &&
@@ -518,6 +521,7 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _isPlaying = true;
+            _isExternallyPaused = false;
             StartActiveTrackPlayback();
             PublishStateChanged();
         }
@@ -526,9 +530,31 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_disposed) return;
             _isPlaying = false;
+            _isExternallyPaused = false;
             if (_musicSource != null && _musicSource.isPlaying)
             {
                 _musicSource.Pause();
+            }
+            PublishStateChanged();
+        }
+
+        public void SetExternalPause(bool paused)
+        {
+            if (_disposed || _isExternallyPaused == paused) return;
+            _isExternallyPaused = paused;
+            if (_musicSource != null)
+            {
+                if (paused)
+                {
+                    if (_musicSource.isPlaying)
+                    {
+                        _musicSource.Pause();
+                    }
+                }
+                else if (_isPlaying && _musicSource.clip != null && !_musicSource.isPlaying)
+                {
+                    _musicSource.UnPause();
+                }
             }
             PublishStateChanged();
         }
@@ -790,6 +816,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         public void AnalyzeSpectrumFrame(float[] spectrum, int sampleRate, float dt)
         {
+            if (_isExternallyPaused) return;
             float safeDt = Mathf.Clamp(dt, 0f, 0.25f);
             _beatClockSeconds += safeDt;
             _beatPulse01 = Mathf.MoveTowards(_beatPulse01, 0f, safeDt * 3.4f);
@@ -867,6 +894,16 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void StepAudioBeatAnalysis(float dt)
         {
+            if (_isExternallyPaused)
+            {
+                _beatPulse01 = Mathf.MoveTowards(_beatPulse01, 0f, dt * 3.4f);
+                _vocalBandEnergy01 = Mathf.MoveTowards(_vocalBandEnergy01, 0f, dt * 5.0f);
+                for (int b = 0; b < _eqBands.Length; b++)
+                {
+                    _eqBands[b] = Mathf.MoveTowards(_eqBands[b], 0f, dt * 4.0f);
+                }
+                return;
+            }
             if (_isPlaying && _musicSource != null && _musicSource.isPlaying)
             {
                 _musicSource.GetSpectrumData(_fftSpectrum, 0, FFTWindow.BlackmanHarris);

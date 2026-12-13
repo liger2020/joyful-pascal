@@ -195,12 +195,13 @@ export function applyWeatherMood(preset) {
 }
 
 /**
- * Normalizes a 3D room stage string to one of the 5 supported stage names.
+ * Normalizes a 3D room stage string to one of the 6 supported stage names.
  * @param {string} raw
  * @returns {string}
  */
 export function normalizeRoomStage(raw) {
   const n = String(raw || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (n.includes('balcony')) return 'Night Balcony';
   if (n.includes('loft')) return 'Modern Loft';
   if (n.includes('cafe') || n.includes('bistro')) return 'Cafe Window';
   if (n.includes('stage') || n.includes('minimal') || n.includes('webgl')) return 'Studio Stage';
@@ -209,9 +210,13 @@ export function normalizeRoomStage(raw) {
 }
 
 function createStageMesh(geo, colorHex, roughness = 0.72, metalness = 0.06, emissiveHex = 0x000000, emissiveInt = 0.0) {
+  const blend = Number.isFinite(Number(viewerState.roomRealismBlend))
+    ? THREE.MathUtils.clamp(Number(viewerState.roomRealismBlend), 0.0, 1.0)
+    : 0.0;
+  const effectiveRoughness = THREE.MathUtils.lerp(Math.min(0.95, roughness + 0.12), roughness * 0.85, blend);
   const mat = new THREE.MeshStandardMaterial({
     color: colorHex,
-    roughness,
+    roughness: effectiveRoughness,
     metalness,
     emissive: emissiveHex,
     emissiveIntensity: emissiveInt,
@@ -329,7 +334,116 @@ export function ensureCafeWindowGroup() {
 }
 
 /**
- * Synchronizes visibility of the 3D studio room, procedural loft, and procedural cafe stages.
+ * Lazily builds and caches the procedural Night Balcony stage group.
+ * @returns {THREE.Group|null}
+ */
+export function ensureNightBalconyGroup() {
+  if (viewerState.nightBalconyGroup) return viewerState.nightBalconyGroup;
+  const g = new THREE.Group();
+  g.name = 'NightBalconyStage';
+  const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
+    const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
+    mesh.position.set(x, y, z);
+    g.add(mesh);
+    return mesh;
+  };
+
+  // Stone balcony floor, tile seams & perimeter curbs
+  addBox(6.8, 0.04, 4.6, 0, -0.02, 0.0, 0x2e3340, 0.74, 0.08);
+  for (let ix = -2; ix <= 2; ix++) {
+    addBox(0.02, 0.002, 4.5, ix * 1.1, 0.001, 0.0, 0x1c1f29, 0.85, 0.04);
+  }
+  for (let iz = -1; iz <= 1; iz++) {
+    addBox(6.7, 0.002, 0.02, 0.0, 0.001, iz * 1.1, 0x1c1f29, 0.85, 0.04);
+  }
+  addBox(6.7, 0.11, 0.16, 0, 0.055, -2.18, 0x3d424f, 0.78, 0.06);
+  addBox(0.16, 0.11, 4.5, -3.28, 0.055, 0.0, 0x3d424f, 0.78, 0.06);
+  addBox(0.16, 0.11, 4.5, 3.28, 0.055, 0.0, 0x3d424f, 0.78, 0.06);
+
+  // Dark iron railings (back & side edges)
+  addBox(6.6, 0.045, 0.055, 0, 1.02, -2.18, 0x171a21, 0.45, 0.62);
+  addBox(6.56, 0.024, 0.032, 0, 0.56, -2.18, 0x171a21, 0.45, 0.62);
+  addBox(6.56, 0.024, 0.032, 0, 0.16, -2.18, 0x171a21, 0.45, 0.62);
+  for (let p = -6; p <= 6; p++) {
+    const w = p % 3 === 0 ? 0.048 : 0.022;
+    addBox(w, 0.92, w, p * 0.52, 0.57, -2.18, 0x171a21, 0.45, 0.62);
+  }
+  for (const side of [-1, 1]) {
+    const sx = side * 3.26;
+    addBox(0.055, 0.045, 4.2, sx, 1.02, -0.1, 0x171a21, 0.45, 0.62);
+    addBox(0.032, 0.024, 4.16, sx, 0.16, -0.1, 0x171a21, 0.45, 0.62);
+    for (let k = 0; k < 5; k++) {
+      const pz = THREE.MathUtils.lerp(-2.12, 1.85, k / 4);
+      addBox(0.03, 0.92, 0.03, sx, 0.57, pz, 0x171a21, 0.45, 0.62);
+    }
+  }
+
+  // Tall corner posts & warm fairy string lights
+  addBox(0.055, 2.75, 0.055, -2.65, 1.45, -2.16, 0x171a21, 0.45, 0.62);
+  addBox(0.055, 2.75, 0.055, 2.65, 1.45, -2.16, 0x171a21, 0.45, 0.62);
+  const fairyCount = 11;
+  for (let i = 0; i < fairyCount; i++) {
+    const u = i / (fairyCount - 1);
+    const fx = THREE.MathUtils.lerp(-2.55, 2.55, u);
+    const sag = 0.28 * (1 - Math.pow(2 * u - 1, 2));
+    const fy = 2.64 - sag;
+    const bulb = createStageMesh(new THREE.SphereGeometry(0.034, 10, 10), 0xffd67a, 0.2, 0.0, 0xffb84d, 1.15);
+    bulb.position.set(fx, fy, -2.14);
+    g.add(bulb);
+  }
+
+  // Brass/paper balcony lantern + warm PointLight inside the group
+  const lx = -2.12;
+  const ly = 1.06;
+  const lz = -2.06;
+  addBox(0.18, 0.03, 0.18, lx, ly + 0.015, lz, 0xc7994d, 0.35, 0.75);
+  const lanternBody = createStageMesh(new THREE.CylinderGeometry(0.075, 0.075, 0.22, 16), 0xffdb8f, 0.85, 0.0, 0xf2ad47, 0.95);
+  lanternBody.position.set(lx, ly + 0.15, lz);
+  g.add(lanternBody);
+  addBox(0.17, 0.025, 0.17, lx, ly + 0.27, lz, 0xc7994d, 0.35, 0.75);
+  const balconyLanternLight = new THREE.PointLight(0xffc76b, 1.45, 6.0);
+  balconyLanternLight.position.set(lx + 0.1, ly + 0.24, lz + 0.22);
+  g.add(balconyLanternLight);
+
+  // Starry night sky & city horizon silhouettes with warm amber windows
+  addBox(16.0, 9.0, 0.1, 0, 2.6, -7.2, 0x0d1430, 0.95, 0.0, 0x0f193d, 0.7);
+  for (let s = 0; s < 10; s++) {
+    const starCol = s % 3 === 0 ? 0xd1ebff : 0xfff2cc;
+    const star = createStageMesh(new THREE.SphereGeometry(0.022 + (s % 3) * 0.008, 8, 8), starCol, 0.2, 0.0, starCol, 1.1);
+    star.position.set(THREE.MathUtils.lerp(-5.2, 5.2, ((s * 37) % 10) / 9), 2.65 + ((s * 19) % 7) * 0.36, -7.05);
+    g.add(star);
+  }
+  const towers = [
+    [-4.8, 1.25, 2.75, -5.8],
+    [-3.4, 1.15, 3.45, -6.1],
+    [-2.0, 1.3, 2.4, -5.6],
+    [-0.6, 1.2, 3.15, -6.2],
+    [0.85, 1.35, 2.65, -5.7],
+    [2.25, 1.15, 3.6, -6.0],
+    [3.65, 1.25, 2.8, -5.8],
+    [5.0, 1.3, 3.2, -6.1],
+  ];
+  towers.forEach(([bx, bw, bh, bz], b) => {
+    addBox(bw, bh, 0.25, bx, bh * 0.5 - 0.5, bz, 0x0f1424, 0.9, 0.05);
+    const winCol = b % 2 === 0 ? 0xffc25c : 0xf2a34d;
+    for (let wy = 0; wy < 3; wy++) {
+      const wPosY = 0.65 + wy * 0.52;
+      if (wPosY > bh - 0.7) continue;
+      const wxOff = ((b + wy) % 2 === 0 ? -0.22 : 0.2) * bw;
+      addBox(0.22, 0.12, 0.02, bx + wxOff, wPosY, bz + 0.14, winCol, 0.5, 0.0, winCol, 0.9);
+    }
+  });
+
+  g.visible = false;
+  if (sceneContext.scene) {
+    sceneContext.scene.add(g);
+  }
+  viewerState.nightBalconyGroup = g;
+  return g;
+}
+
+/**
+ * Synchronizes visibility of the 3D studio room, procedural loft, cafe, and night balcony stages.
  */
 export function syncRoomStageVisibility() {
   const arHide = viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode';
@@ -337,6 +451,7 @@ export function syncRoomStageVisibility() {
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+    if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
     return;
   }
   if (viewerState.currentRoomStage === 'Modern Loft') {
@@ -344,15 +459,24 @@ export function syncRoomStageVisibility() {
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = true;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+    if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
   } else if (viewerState.currentRoomStage === 'Cafe Window') {
     ensureCafeWindowGroup();
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = true;
+    if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
+  } else if (viewerState.currentRoomStage === 'Night Balcony') {
+    ensureNightBalconyGroup();
+    if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
+    if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
+    if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+    if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = true;
   } else {
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = (viewerState.currentRoomStage !== 'Studio Stage');
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+    if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
   }
 }
 

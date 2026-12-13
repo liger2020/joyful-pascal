@@ -54,6 +54,7 @@ class DataRepository(
     internal fun normalizeBackdropPreset(raw: String): String {
       val n = raw.trim().replace("_", " ").replace("-", " ").lowercase()
       return when {
+        n.contains("balcony") -> "Night Balcony"
         n.contains("loft") -> "Modern Loft"
         n.contains("cafe") || n.contains("bistro") -> "Cafe Window"
         n.contains("stage") || n.contains("minimal") || n.contains("webgl") -> "Studio Stage"
@@ -232,7 +233,8 @@ class DataRepository(
   private val settingsStore = SettingsStore(prefs, json, cryptoManager, repoLock)
   private val rosterStore = RosterStore(prefs, json, cryptoManager, repoLock)
   private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock)
-  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager)
+  private val photoDiaryStoreManager = PhotoDiaryStoreManager(context, prefs, json, cryptoManager, repoLock)
+  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock)
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
@@ -322,4 +324,13 @@ class DataRepository(
 
   fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore =
     ragStoreManager.updateStore(transform)
+
+  fun loadPhotoDiaryStore(): PhotoDiaryStore = photoDiaryStoreManager.loadStore()
+
+  fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> =
+    photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
+
+  fun loadPhotoDiaryImageBytes(entryId: String): ByteArray? = photoDiaryStoreManager.loadPhotoBytes(entryId)
+
+  fun deletePhotoDiaryEntry(entryId: String): PhotoDiaryStore = photoDiaryStoreManager.deletePhotoEntry(entryId)
 }

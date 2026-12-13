@@ -96,4 +96,54 @@ namespace JoyfulPascal.Miyuki.Core
         void TriggerWardrobeShimmerPulse(float durationSec);
         void RefreshDrapeAndBodyMorphs();
     }
+
+    public sealed class LivePoseFrame
+    {
+        public Dictionary<HumanBodyBones, Quaternion> BoneLocalRotations = new Dictionary<HumanBodyBones, Quaternion>(24);
+        public Vector3 HipsOffset;
+        public float BlinkLeft;
+        public float BlinkRight;
+        public float Aa;
+        public float Ih;
+        public float Ou;
+        public float Ee;
+        public float Oh;
+        public float Happy;
+        public float Surprised;
+        public float Relaxed;
+        public long TimestampMs;
+        public Dictionary<string, float> ExpressionWeights;
+
+        public void CopyExpressionsTo(Dictionary<string, float> target)
+        {
+            if (target == null) return;
+            target.Clear();
+            if (BlinkLeft > 0.001f) target["blinkLeft"] = Mathf.Clamp01(BlinkLeft);
+            if (BlinkRight > 0.001f) target["blinkRight"] = Mathf.Clamp01(BlinkRight);
+            if (Aa > 0.001f) target["aa"] = Mathf.Clamp01(Aa);
+            if (Ih > 0.001f) target["ih"] = Mathf.Clamp01(Ih);
+            if (Ou > 0.001f) target["ou"] = Mathf.Clamp01(Ou);
+            if (Ee > 0.001f) target["ee"] = Mathf.Clamp01(Ee);
+            if (Oh > 0.001f) target["oh"] = Mathf.Clamp01(Oh);
+            if (Happy > 0.001f) target["happy"] = Mathf.Clamp01(Happy);
+            if (Surprised > 0.001f) target["surprised"] = Mathf.Clamp01(Surprised);
+            if (Relaxed > 0.001f) target["relaxed"] = Mathf.Clamp01(Relaxed);
+            if (ExpressionWeights != null)
+            {
+                foreach (var kvp in ExpressionWeights)
+                {
+                    if (!string.IsNullOrEmpty(kvp.Key))
+                    {
+                        target[kvp.Key] = Mathf.Clamp01(kvp.Value);
+                    }
+                }
+            }
+        }
+    }
+
+    public interface ILivePoseOverrideProvider
+    {
+        bool IsLivePoseOverrideActive { get; }
+        bool TrySampleLivePose(out LivePoseFrame frame);
+    }
 }

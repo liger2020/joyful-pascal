@@ -70,7 +70,11 @@ namespace JoyfulPascal.Miyuki.Core
         private float _chatSpeakingWeight01;
         private Vector2 _chatLookAtTarget;
         private Vector2 _chatLookAtCurrent;
+        private bool _isPoseFrozen;
+        private readonly Dictionary<Transform, Quaternion> _frozenBoneLocalRots = new Dictionary<Transform, Quaternion>(64);
+        private Vector3 _frozenHipsLocalPos;
         public Vector2 CurrentChatLookAt => _chatLookAtCurrent;
+        public bool IsPoseFrozen => _isPoseFrozen;
 
         public GroupDancerSlot Slot => _slot;
         public MiyukiAvatarContext AvatarContext => _context;
@@ -257,6 +261,26 @@ namespace JoyfulPascal.Miyuki.Core
             if (_initialized) _poseCompositor?.RestoreRestPoses();
         }
 
+        public void SetPoseFrozen(bool frozen)
+        {
+            if (frozen)
+            {
+                if (!_isPoseFrozen && _poseCompositor != null)
+                    _poseCompositor.CaptureCurrentDancePoseSnapshot(_frozenBoneLocalRots, out _frozenHipsLocalPos, _animator, _vrmInstance);
+                _isPoseFrozen = true;
+                GroupDanceLaunchOptions.SetVrmSpringBoneWritebackStop(_vrmInstance, true);
+                return;
+            }
+            _isPoseFrozen = false;
+            _frozenBoneLocalRots.Clear();
+            GroupDanceLaunchOptions.SetVrmSpringBoneWritebackStop(_vrmInstance, false);
+        }
+
+        public void RestoreFrozenPoseIfNeeded()
+        {
+            if (_isPoseFrozen) GroupDanceLaunchOptions.RestoreFrozenBoneSnapshot(_frozenBoneLocalRots, _poseCompositor?.HipsBone, _frozenHipsLocalPos);
+        }
+
         public Vector3 GetHipsWorldPosition()
         {
             return _poseCompositor != null
@@ -280,6 +304,7 @@ namespace JoyfulPascal.Miyuki.Core
             bool isOverlayOrAr = false)
         {
             if (!_initialized || _poseCompositor == null) return;
+            if (_isPoseFrozen) { RestoreFrozenPoseIfNeeded(); return; }
 
             _poseCompositor.RestoreRestPoses();
             LookAtInput? clipLookAt = null;
@@ -352,6 +377,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void EvaluateHangoutPose(float elapsedSec, float dt, bool isOverlayOrAr = false)
         {
             if (!_initialized || _poseCompositor == null) return;
+            if (_isPoseFrozen) { RestoreFrozenPoseIfNeeded(); return; }
             _poseCompositor.RestoreRestPoses();
             EvaluateRetargetedBuiltInClip("Idle", elapsedSec + ((_slot?.SlotIndex ?? 1) * 0.75f));
 
@@ -594,43 +620,24 @@ namespace JoyfulPascal.Miyuki.Core
             if (vrm.SpringBone == null) return;
             PruneColliderGroupList(vrm.SpringBone.ColliderGroups, rootGo.transform);
             if (vrm.SpringBone.Springs != null)
-            {
-                for (int s = 0; s < vrm.SpringBone.Springs.Count; s++)
-                {
-                    PruneColliderGroupList(vrm.SpringBone.Springs[s]?.ColliderGroups, rootGo.transform);
-                }
-            }
+                for (int s = 0; s < vrm.SpringBone.Springs.Count; s++) PruneColliderGroupList(vrm.SpringBone.Springs[s]?.ColliderGroups, rootGo.transform);
         }
 
         private static void PruneColliderGroupList(List<VRM10SpringBoneColliderGroup> groups, Transform rootTf)
         {
             if (groups == null) return;
             for (int g = 0; g < groups.Count; g++)
-            {
-                var grp = groups[g];
-                if (grp != null && grp.Colliders != null) grp.Colliders.RemoveAll(col => col == null);
-            }
+                if (groups[g] != null && groups[g].Colliders != null) groups[g].Colliders.RemoveAll(col => col == null);
             groups.RemoveAll(grp => grp == null || !grp.transform.IsChildOf(rootTf));
         }
 
         public void DisposeOwnedResources()
         {
             for (int i = 0; i < _ownedMaterials.Count; i++)
-            {
-                Material mat = _ownedMaterials[i];
-                if (mat == null) continue;
-                if (Application.isPlaying) Destroy(mat);
-                else DestroyImmediate(mat);
-            }
+                if (_ownedMaterials[i] != null) { if (Application.isPlaying) Destroy(_ownedMaterials[i]); else DestroyImmediate(_ownedMaterials[i]); }
             _ownedMaterials.Clear();
-
             for (int i = 0; i < _ownedGltfResources.Count; i++)
-            {
-                UnityEngine.Object obj = _ownedGltfResources[i];
-                if (obj == null) continue;
-                if (Application.isPlaying) Destroy(obj);
-                else DestroyImmediate(obj);
-            }
+                if (_ownedGltfResources[i] != null) { if (Application.isPlaying) Destroy(_ownedGltfResources[i]); else DestroyImmediate(_ownedGltfResources[i]); }
             _ownedGltfResources.Clear();
         }
 

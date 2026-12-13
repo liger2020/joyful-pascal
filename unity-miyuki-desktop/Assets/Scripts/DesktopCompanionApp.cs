@@ -7,6 +7,7 @@ using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Creative;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
@@ -72,6 +73,9 @@ namespace JoyfulPascal.Desktop
         public IScreenCaptureProvider ScreenCaptureProvider { get; private set; }
         public LocalRagStudyService RagStudyService { get; private set; }
         public WatchAlongVlmService WatchAlongService { get; private set; }
+        public MusicVideoDirectorService MusicVideoDirectorService { get; private set; }
+        public WebcamPoseMirrorService WebcamPoseMirrorService { get; private set; }
+        public PhotoModeDiaryService PhotoModeDiaryService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -108,6 +112,8 @@ namespace JoyfulPascal.Desktop
             }
             GroupChatDirectorService?.Tick(dt);
             WatchAlongService?.Tick(dt);
+            MusicVideoDirectorService?.Tick(dt);
+            WebcamPoseMirrorService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -227,6 +233,9 @@ namespace JoyfulPascal.Desktop
                 bridge,
                 eventBus,
                 clock);
+            MusicVideoDirectorService = new MusicVideoDirectorService(bridge, SoundscapeMixer, eventBus);
+            WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock);
+            PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
             CompanionUi = new DesktopCompanionUi();
 
             Context.RegisterService(WindowController);
@@ -248,6 +257,9 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService<IScreenCaptureProvider>(ScreenCaptureProvider);
             Context.RegisterService(RagStudyService);
             Context.RegisterService(WatchAlongService);
+            Context.RegisterService(MusicVideoDirectorService);
+            Context.RegisterService(WebcamPoseMirrorService);
+            Context.RegisterService(PhotoModeDiaryService);
             Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 
@@ -335,6 +347,9 @@ namespace JoyfulPascal.Desktop
             _initializedModuleCount = 0;
             IsInitialized = false;
 
+            DisposeSafe(PhotoModeDiaryService);
+            DisposeSafe(WebcamPoseMirrorService);
+            DisposeSafe(MusicVideoDirectorService);
             DisposeSafe(WatchAlongService);
             DisposeSafe(RagStudyService);
             DisposeSafe(ScreenCaptureProvider);

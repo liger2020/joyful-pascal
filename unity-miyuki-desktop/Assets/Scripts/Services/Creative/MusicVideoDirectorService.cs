@@ -1,0 +1,890 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Avatar;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace JoyfulPascal.Desktop.Creative
+{
+    /// <summary>
+    /// Pipes raw RGB24 frames and optional PCM .wav audio into tools/mocap/encode_mv_mp4.py
+    /// using PyAV with zero external ffmpeg.exe dependency.
+    /// </summary>
+    public sealed class PyAvMvVideoEncoder : IMvVideoEncoder
+    {
+        private Process _activeProcess;
+        private readonly object _procGate = new object();
+        private bool _disposed;
+
+        public async Task<bool> EncodeRgb24StreamAsync(
+            string outputMp4Path,
+            int width,
+            int height,
+            float fps,
+            string audioWavPath,
+            Func<int, CancellationToken, byte[]> frameProvider,
+            int totalFrames,
+            Action<int, int> onFrameEncoded,
+            CancellationToken ct)
+        {
+            if (_disposed || frameProvider == null || totalFrames <= 0) return false;
+            if (!IsSafePath(outputMp4Path)) return false;
+
+            string pythonExe = FindMocapPythonExecutable();
+            string scriptPath = FindEncoderScriptPath();
+            if (string.IsNullOrEmpty(pythonExe) || string.IsNullOrEmpty(scriptPath))
+            {
+                Debug.LogWarning("[PyAvMvVideoEncoder] Could not locate mocap python.exe or tools/mocap/encode_mv_mp4.py.");
+                return false;
+            }
+
+            string outDir = Path.GetDirectoryName(outputMp4Path);
+            if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = pythonExe,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add(scriptPath);
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(Path.GetFullPath(outputMp4Path));
+            psi.ArgumentList.Add("--width");
+            psi.ArgumentList.Add(width.ToString(CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("--height");
+            psi.ArgumentList.Add(height.ToString(CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("--fps");
+            psi.ArgumentList.Add(fps.ToString("0.###", CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("--stdin-rgb24");
+            if (!string.IsNullOrWhiteSpace(audioWavPath) && File.Exists(audioWavPath) && IsSafePath(audioWavPath))
+            {
+                psi.ArgumentList.Add("--audio-wav");
+                psi.ArgumentList.Add(Path.GetFullPath(audioWavPath));
+            }
+
+            Process proc = null;
+            try
+            {
+                proc = Process.Start(psi);
+                if (proc == null) return false;
+                lock (_procGate) { _activeProcess = proc; }
+
+                Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
+
+                int expectedBytes = width * height * 3;
+                Stream stdin = proc.StandardInput.BaseStream;
+                for (int frameIdx = 0; frameIdx < totalFrames; frameIdx++)
+                {
+                    if (ct.IsCancellationRequested || _disposed)
+                    {
+                        KillProcessSafe(proc);
+                        return false;
+                    }
+
+                    byte[] rgb24 = frameProvider(frameIdx, ct);
+                    if (rgb24 == null || rgb24.Length < expectedBytes)
+                    {
+                        KillProcessSafe(proc);
+                        return false;
+                    }
+
+                    await stdin.WriteAsync(rgb24, 0, expectedBytes, ct);
+                    onFrameEncoded?.Invoke(frameIdx + 1, totalFrames);
+                }
+
+                await stdin.FlushAsync(ct);
+                stdin.Close();
+
+                while (!proc.HasExited)
+                {
+                    if (ct.IsCancellationRequested || _disposed)
+                    {
+                        KillProcessSafe(proc);
+                        return false;
+                    }
+                    await Task.Delay(25, ct);
+                }
+
+                await Task.WhenAll(stdoutTask, stderrTask);
+                if (proc.ExitCode != 0)
+                {
+                    Debug.LogWarning($"[PyAvMvVideoEncoder] Encoder exited {proc.ExitCode}: {stderrTask.Result}");
+                    return false;
+                }
+                return File.Exists(outputMp4Path);
+            }
+            catch (OperationCanceledException)
+            {
+                KillProcessSafe(proc);
+                return false;
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
+            {
+                KillProcessSafe(proc);
+                Debug.LogWarning($"[PyAvMvVideoEncoder] Encoding failed: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                lock (_procGate)
+                {
+                    if (ReferenceEquals(_activeProcess, proc)) _activeProcess = null;
+                }
+                proc?.Dispose();
+            }
+        }
+
+        public void CancelActiveProcess()
+        {
+            lock (_procGate)
+            {
+                KillProcessSafe(_activeProcess);
+                _activeProcess = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            CancelActiveProcess();
+        }
+
+        public static string FindMocapPythonExecutable()
+        {
+            string envPy = Environment.GetEnvironmentVariable("JP_MOCAP_PYTHON");
+            if (!string.IsNullOrWhiteSpace(envPy) && File.Exists(envPy)) return Path.GetFullPath(envPy);
+            const string defaultPy = @"C:\Users\super\Documents\ComfyUI_3D_env\Scripts\python.exe";
+            if (File.Exists(defaultPy)) return defaultPy;
+            return null;
+        }
+
+        public static string FindEncoderScriptPath()
+        {
+            foreach (string root in EnumerateSearchRoots())
+            {
+                var dir = new DirectoryInfo(root);
+                for (int i = 0; i < 6 && dir != null; i++)
+                {
+                    string candidate = Path.Combine(dir.FullName, "tools", "mocap", "encode_mv_mp4.py");
+                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+                    dir = dir.Parent;
+                }
+            }
+            return null;
+        }
+
+        private static IEnumerable<string> EnumerateSearchRoots()
+        {
+            if (!string.IsNullOrEmpty(Application.dataPath)) yield return Application.dataPath;
+            yield return Directory.GetCurrentDirectory();
+            yield return AppDomain.CurrentDomain.BaseDirectory;
+        }
+
+        private static bool IsSafePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (path.Contains("..", StringComparison.Ordinal)) return false;
+            for (int i = 0; i < path.Length; i++)
+            {
+                char c = path[i];
+                if (c < 0x20 || c == '"' || c == '\'' || c == '|' || c == ';') return false;
+            }
+            return true;
+        }
+
+        private static void KillProcessSafe(Process proc)
+        {
+            if (proc == null) return;
+            try
+            {
+                if (!proc.HasExited) proc.Kill();
+            }
+            catch (InvalidOperationException) { /* Already exited */ }
+            catch (System.ComponentModel.Win32Exception) { /* Access denied or exiting */ }
+        }
+    }
+
+    /// <summary>
+    /// Deterministic beat-synced AI Music Video camera director and deterministic MP4 exporter
+    /// supporting both Solo (MiyukiDanceController) and Group (GroupDanceDirector) performances
+    /// across CozyRoomOpenFloor, CrystalHoloStage, and NightBalcony.
+    /// </summary>
+    public sealed class MusicVideoDirectorService : IDisposable
+    {
+        private static readonly List<MvDirectorPreset> BuiltInPresets = new List<MvDirectorPreset>
+        {
+            new MvDirectorPreset
+            {
+                PresetId = "IdolShowcase",
+                DisplayName = "Idol Showcase",
+                BeatCutInterval = 4,
+                DofBokehEnabled = true,
+                SparkleWeatherBurst = true,
+                RollAngleDeg = 3.0f,
+                Shots = new List<MvShotStyle>
+                {
+                    MvShotStyle.WideFormation,
+                    MvShotStyle.LowHeroPushIn,
+                    MvShotStyle.CraneOrbit,
+                    MvShotStyle.SoloistCloseUp,
+                    MvShotStyle.DollyPan
+                }
+            },
+            new MvDirectorPreset
+            {
+                PresetId = "BalconyBallad",
+                DisplayName = "Balcony Ballad",
+                BeatCutInterval = 8,
+                DofBokehEnabled = true,
+                SparkleWeatherBurst = true,
+                RollAngleDeg = 2.0f,
+                Shots = new List<MvShotStyle>
+                {
+                    MvShotStyle.WideFormation,
+                    MvShotStyle.DollyPan,
+                    MvShotStyle.SoloistCloseUp,
+                    MvShotStyle.CraneOrbit
+                }
+            },
+            new MvDirectorPreset
+            {
+                PresetId = "HighEnergyCut",
+                DisplayName = "High-Energy 4-Beat",
+                BeatCutInterval = 4,
+                DofBokehEnabled = true,
+                SparkleWeatherBurst = true,
+                RollAngleDeg = 5.5f,
+                Shots = new List<MvShotStyle>
+                {
+                    MvShotStyle.LowHeroPushIn,
+                    MvShotStyle.SoloistCloseUp,
+                    MvShotStyle.CraneOrbit,
+                    MvShotStyle.DollyPan,
+                    MvShotStyle.WideFormation
+                }
+            }
+        };
+
+        private readonly MiyukiUnityBridge _bridge;
+        private readonly MiyukiCameraDirector _cameraDirector;
+        private readonly MiyukiDanceController _danceController;
+        private GroupDanceDirector _groupDirector;
+        private readonly MiyukiSoundscapeMixer _soundscapeMixer;
+        private readonly CompanionEventBus _eventBus;
+        private readonly IMvVideoEncoder _encoder;
+        private readonly bool _ownsEncoder;
+
+        private MvDirectorPreset _activePreset;
+        private bool _isDirectorActive;
+        private bool _dofBokehEnabled = true;
+        private bool _sparkleBurstsEnabled = true;
+        private int _beatCutInterval = 4;
+        private int _lastShotStep = -1;
+        private MvShotStyle _currentShot = MvShotStyle.WideFormation;
+        private int _currentShotIndex;
+        private int _currentBeatIndex;
+        private float _currentShotPhase01;
+
+        private CancellationTokenSource _exportCts;
+        private bool _isExporting;
+        private MvExportProgress _lastExportProgress = new MvExportProgress();
+        private bool _disposed;
+
+        public MusicVideoDirectorService(
+            MiyukiUnityBridge bridge,
+            MiyukiSoundscapeMixer soundscapeMixer = null,
+            CompanionEventBus eventBus = null,
+            IMvVideoEncoder videoEncoder = null)
+        {
+            _bridge = bridge;
+            _cameraDirector = bridge != null ? bridge.CameraDirector : null;
+            _danceController = bridge != null ? bridge.DanceController : null;
+            _groupDirector = bridge != null
+                ? (bridge.GetComponent<GroupDanceDirector>() ?? UnityEngine.Object.FindAnyObjectByType<GroupDanceDirector>())
+                : null;
+            _soundscapeMixer = soundscapeMixer;
+            _eventBus = eventBus;
+            _encoder = videoEncoder ?? new PyAvMvVideoEncoder();
+            _ownsEncoder = videoEncoder == null;
+            _activePreset = BuiltInPresets[0].Clone();
+            _beatCutInterval = _activePreset.BeatCutInterval;
+            _dofBokehEnabled = _activePreset.DofBokehEnabled;
+            _sparkleBurstsEnabled = _activePreset.SparkleWeatherBurst;
+        }
+
+        public IReadOnlyList<MvDirectorPreset> Presets => BuiltInPresets;
+        public MvDirectorPreset ActivePreset => _activePreset;
+        public bool IsDirectorActive => _isDirectorActive;
+        public bool IsExporting => _isExporting;
+        public int BeatCutInterval
+        {
+            get => _beatCutInterval;
+            set => _beatCutInterval = value >= 6 ? 8 : 4;
+        }
+        public bool DofBokehEnabled
+        {
+            get => _dofBokehEnabled;
+            set => _dofBokehEnabled = value;
+        }
+        public bool SparkleBurstsEnabled
+        {
+            get => _sparkleBurstsEnabled;
+            set => _sparkleBurstsEnabled = value;
+        }
+        public MvShotStyle CurrentShot => _currentShot;
+        public int CurrentShotIndex => _currentShotIndex;
+        public int CurrentBeatIndex => _currentBeatIndex;
+        public float CurrentShotPhase01 => _currentShotPhase01;
+        public MvExportProgress LastExportProgress => _lastExportProgress;
+
+        public void SelectPreset(string presetId)
+        {
+            for (int i = 0; i < BuiltInPresets.Count; i++)
+            {
+                if (string.Equals(BuiltInPresets[i].PresetId, presetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _activePreset = BuiltInPresets[i].Clone();
+                    _beatCutInterval = _activePreset.BeatCutInterval;
+                    _dofBokehEnabled = _activePreset.DofBokehEnabled;
+                    _sparkleBurstsEnabled = _activePreset.SparkleWeatherBurst;
+                    if (_isDirectorActive) EvaluateShotAtCurrentClock(immediate: true);
+                    _eventBus?.Publish(new CreativeStudioStateChangedEvent($"MV preset: {_activePreset.DisplayName}"));
+                    return;
+                }
+            }
+        }
+
+        public void StartDirector(string presetId = null, bool startSoloDanceIfInactive = false)
+        {
+            if (_disposed) return;
+            if (!string.IsNullOrWhiteSpace(presetId)) SelectPreset(presetId);
+
+            GroupDanceDirector groupDir = ResolveGroupDirector();
+            bool groupActive = groupDir != null && groupDir.IsGroupDanceActive;
+            if (startSoloDanceIfInactive && !groupActive && _danceController != null && !_danceController.IsDanceActive)
+            {
+                _danceController.EnterDanceMode();
+            }
+
+            _isDirectorActive = true;
+            _lastShotStep = -1;
+            EvaluateShotAtCurrentClock(immediate: true);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent("AI MV Director active."));
+        }
+
+        public void StopDirector()
+        {
+            if (!_isDirectorActive) return;
+            _isDirectorActive = false;
+            _lastShotStep = -1;
+            _cameraDirector?.ClearExternalCameraOverride();
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent("AI MV Director stopped."));
+        }
+
+        public void Tick(float dt)
+        {
+            if (_disposed || !_isDirectorActive || _isExporting) return;
+            EvaluateShotAtCurrentClock(immediate: false);
+        }
+
+        public void EvaluateShotAtTime(float elapsedSeconds, float bpm, bool immediate = false)
+        {
+            float safeBpm = Mathf.Clamp(bpm > 1f ? bpm : 120f, 60f, 180f);
+            float beatFloat = Mathf.Max(0f, elapsedSeconds) * (safeBpm / 60f);
+            EvaluateShotAtBeat(beatFloat, immediate);
+        }
+
+        public void EvaluateShotAtBeat(float beatFloat, bool immediate = false)
+        {
+            float safeBeatFloat = Mathf.Max(0f, beatFloat);
+            int beatIdx = Mathf.FloorToInt(safeBeatFloat);
+            int interval = Math.Max(1, _beatCutInterval);
+            int shotStep = beatIdx / interval;
+
+            List<MvShotStyle> shots = _activePreset?.Shots;
+            if (shots == null || shots.Count == 0)
+            {
+                shots = BuiltInPresets[0].Shots;
+            }
+
+            _currentBeatIndex = beatIdx;
+            _currentShotIndex = shotStep % shots.Count;
+            _currentShot = shots[_currentShotIndex];
+            _currentShotPhase01 = Mathf.Clamp01((safeBeatFloat - shotStep * interval) / interval);
+
+            bool shotCut = shotStep != _lastShotStep;
+            _lastShotStep = shotStep;
+
+            if (shotCut && _sparkleBurstsEnabled && (shotStep % 2) == 0)
+            {
+                TriggerConcertSparkleBurst();
+            }
+
+            ResolveFramingAnchors(out Vector3 focusCenter, out float distMeters, out Vector3? soloistPelvis);
+            ComputeShotCameraPose(
+                _currentShot,
+                _currentShotPhase01,
+                focusCenter,
+                distMeters,
+                soloistPelvis,
+                _activePreset != null ? _activePreset.RollAngleDeg : 3.0f,
+                _dofBokehEnabled,
+                out Vector3 camPos,
+                out Vector3 camTarget,
+                out float fov,
+                out float rollDeg,
+                out float? dofStart,
+                out float? dofEnd,
+                out float? dofMaxRadius);
+
+            _cameraDirector?.SetExternalCameraOverride(
+                camPos,
+                camTarget,
+                fov,
+                rollDeg,
+                immediate: immediate || shotCut,
+                dofStart: dofStart,
+                dofEnd: dofEnd,
+                dofMaxRadius: dofMaxRadius);
+        }
+
+        public static void ComputeShotForBeat(
+            int beatIndex,
+            float beatFloat,
+            MvDirectorPreset preset,
+            int beatCutIntervalOverride,
+            out MvShotStyle shot,
+            out int shotIndex,
+            out float phase01)
+        {
+            List<MvShotStyle> shots = preset?.Shots != null && preset.Shots.Count > 0
+                ? preset.Shots
+                : BuiltInPresets[0].Shots;
+            int interval = Math.Max(1, beatCutIntervalOverride > 0 ? beatCutIntervalOverride : (preset != null ? preset.BeatCutInterval : 4));
+            int safeBeat = Math.Max(0, beatIndex);
+            int step = safeBeat / interval;
+            shotIndex = step % shots.Count;
+            shot = shots[shotIndex];
+            phase01 = Mathf.Clamp01((Mathf.Max(0f, beatFloat) - step * interval) / interval);
+        }
+
+        public static void ComputeShotCameraPose(
+            MvShotStyle shot,
+            float phase01,
+            Vector3 focusCenter,
+            float distanceMeters,
+            Vector3? soloistPelvis,
+            float maxRollDeg,
+            bool dofBokehEnabled,
+            out Vector3 camPos,
+            out Vector3 camTarget,
+            out float fov,
+            out float rollDeg,
+            out float? dofStart,
+            out float? dofEnd,
+            out float? dofMaxRadius)
+        {
+            float p = Mathf.Clamp01(phase01);
+            float dist = Mathf.Clamp(distanceMeters, 2.2f, 12f);
+            Vector3 solo = soloistPelvis ?? (focusCenter + new Vector3(0f, 0.24f, 0f));
+            dofStart = null;
+            dofEnd = null;
+            dofMaxRadius = null;
+
+            switch (shot)
+            {
+                case MvShotStyle.CraneOrbit:
+                    float yawRad = Mathf.Lerp(-0.46f, 0.46f, p);
+                    camTarget = focusCenter + new Vector3(0f, 0.14f, 0f);
+                    camPos = focusCenter + new Vector3(
+                        Mathf.Sin(yawRad) * dist * 0.86f,
+                        Mathf.Lerp(0.55f, 1.05f, p),
+                        Mathf.Cos(yawRad) * dist * 0.88f);
+                    fov = 29f;
+                    rollDeg = Mathf.Lerp(-maxRollDeg * 0.6f, maxRollDeg * 0.6f, p);
+                    break;
+
+                case MvShotStyle.SoloistCloseUp:
+                    camTarget = solo + new Vector3(0f, 0.30f, 0f);
+                    camPos = solo + new Vector3(Mathf.Lerp(-0.30f, 0.30f, p), 0.36f, 1.84f);
+                    fov = 25f;
+                    rollDeg = maxRollDeg * 0.55f;
+                    if (dofBokehEnabled)
+                    {
+                        dofStart = 1.30f;
+                        dofEnd = 3.20f;
+                        dofMaxRadius = 1.35f;
+                    }
+                    break;
+
+                case MvShotStyle.LowHeroPushIn:
+                    camTarget = focusCenter + new Vector3(0f, 0.16f, 0f);
+                    camPos = focusCenter + new Vector3(Mathf.Lerp(0.58f, 0.20f, p), -0.22f, Mathf.Lerp(dist * 0.82f, dist * 0.68f, p));
+                    fov = 28f;
+                    rollDeg = -maxRollDeg * 0.75f;
+                    if (dofBokehEnabled)
+                    {
+                        dofStart = 2.40f;
+                        dofEnd = 6.50f;
+                        dofMaxRadius = 0.85f;
+                    }
+                    break;
+
+                case MvShotStyle.DollyPan:
+                    camTarget = focusCenter + new Vector3(Mathf.Lerp(-0.18f, 0.18f, p), 0.08f, 0f);
+                    camPos = focusCenter + new Vector3(Mathf.Lerp(-1.25f, 1.25f, p), 0.24f, dist * 0.84f);
+                    fov = 27.5f;
+                    rollDeg = 0f;
+                    break;
+
+                case MvShotStyle.WideFormation:
+                default:
+                    camTarget = focusCenter;
+                    camPos = focusCenter + new Vector3(Mathf.Sin(p * Mathf.PI * 2f) * 0.26f, 0.34f, dist);
+                    fov = 31f;
+                    rollDeg = 0f;
+                    break;
+            }
+        }
+
+        public void CancelExport()
+        {
+            if (_exportCts != null && !_exportCts.IsCancellationRequested)
+            {
+                _exportCts.Cancel();
+            }
+            _encoder?.CancelActiveProcess();
+        }
+
+        public async Task<MvExportProgress> ExportMusicVideoAsync(
+            string outputMp4Path,
+            int width = 1280,
+            int height = 720,
+            float fps = 30f,
+            float durationSeconds = 6f,
+            Action<MvExportProgress> onProgress = null,
+            Func<int, int, byte[]> customFrameCapture = null,
+            CancellationToken ct = default)
+        {
+            var progress = new MvExportProgress { OutputPath = outputMp4Path ?? string.Empty };
+            if (_disposed || _isExporting)
+            {
+                progress.ErrorMessage = "MV export is already running or service disposed.";
+                return progress;
+            }
+
+            if (string.IsNullOrWhiteSpace(outputMp4Path) ||
+                !string.Equals(Path.GetExtension(outputMp4Path), ".mp4", StringComparison.OrdinalIgnoreCase) ||
+                outputMp4Path.Contains("..", StringComparison.Ordinal))
+            {
+                progress.ErrorMessage = "Invalid .mp4 output path.";
+                _lastExportProgress = progress;
+                return progress;
+            }
+
+            int w = Mathf.Clamp(width, 16, 3840) & ~1;
+            int h = Mathf.Clamp(height, 16, 2160) & ~1;
+            float safeFps = Mathf.Clamp(fps, 12f, 60f);
+            float safeDur = Mathf.Clamp(durationSeconds, 0.2f, 180f);
+            int totalFrames = Math.Max(1, Mathf.RoundToInt(safeDur * safeFps));
+
+            _exportCts?.Dispose();
+            _exportCts = ct.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+                : new CancellationTokenSource();
+            CancellationToken token = _exportCts.Token;
+
+            _isExporting = true;
+            progress.IsExporting = true;
+            progress.TotalFrames = totalFrames;
+            progress.StageLabel = "Preparing audio & stage...";
+            _lastExportProgress = progress;
+            onProgress?.Invoke(progress);
+
+            bool wasDirectorActive = _isDirectorActive;
+            bool enteredTempDance = false;
+            string tempWavPath = null;
+            try
+            {
+                _soundscapeMixer?.SetExternalPause(true);
+
+                GroupDanceDirector groupDir = ResolveGroupDirector();
+                bool groupActive = groupDir != null && groupDir.IsGroupDanceActive;
+                if (!groupActive && _danceController != null && !_danceController.IsDanceActive)
+                {
+                    _danceController.EnterDanceMode(autoPlayMusic: false);
+                    enteredTempDance = true;
+                }
+
+                _isDirectorActive = true;
+                _lastShotStep = -1;
+
+                float bpm = ResolveActiveBpm();
+                tempWavPath = Path.Combine(Path.GetTempPath(), $"miyuki_mv_audio_{Guid.NewGuid():N}.wav");
+                if (!TryExportActiveTrackWavSlice(tempWavPath, safeDur))
+                {
+                    tempWavPath = null;
+                }
+
+                progress.StageLabel = "Rendering & encoding MP4...";
+                onProgress?.Invoke(progress);
+
+                bool ok = await _encoder.EncodeRgb24StreamAsync(
+                    outputMp4Path,
+                    w,
+                    h,
+                    safeFps,
+                    tempWavPath,
+                    (frameIdx, frameCt) =>
+                    {
+                        float t = frameIdx / safeFps;
+                        GroupDanceDirector activeGroup = ResolveGroupDirector();
+                        if (activeGroup != null && activeGroup.IsGroupDanceActive)
+                        {
+                            activeGroup.StepGroupDanceAtTime(t, 1f / safeFps);
+                        }
+                        else if (_danceController != null)
+                        {
+                            _danceController.EvaluateDanceFrameAtTime(t);
+                        }
+
+                        EvaluateShotAtTime(t, bpm, immediate: true);
+
+                        if (customFrameCapture != null)
+                        {
+                            return customFrameCapture(w, h);
+                        }
+                        return _bridge != null
+                            ? _bridge.CaptureCleanRenderTextureRgb24(w, h)
+                            : new byte[w * h * 3];
+                    },
+                    totalFrames,
+                    (done, total) =>
+                    {
+                        progress.CurrentFrame = done;
+                        progress.TotalFrames = total;
+                        progress.StageLabel = $"Encoding frame {done}/{total}";
+                        onProgress?.Invoke(progress);
+                    },
+                    token);
+
+                progress.Succeeded = ok && !token.IsCancellationRequested;
+                progress.StageLabel = progress.Succeeded ? "Export complete." : (token.IsCancellationRequested ? "Export cancelled." : "Export failed.");
+                if (!progress.Succeeded && string.IsNullOrEmpty(progress.ErrorMessage))
+                {
+                    progress.ErrorMessage = progress.StageLabel;
+                }
+                return progress;
+            }
+            catch (OperationCanceledException)
+            {
+                progress.Succeeded = false;
+                progress.StageLabel = "Export cancelled.";
+                progress.ErrorMessage = "Export cancelled.";
+                return progress;
+            }
+            finally
+            {
+                _isExporting = false;
+                progress.IsExporting = false;
+                _lastExportProgress = progress;
+
+                if (enteredTempDance && _danceController != null && _danceController.IsDanceActive)
+                {
+                    _danceController.ExitDanceMode();
+                }
+                if (!wasDirectorActive)
+                {
+                    StopDirector();
+                }
+                _soundscapeMixer?.SetExternalPause(false);
+
+                if (!string.IsNullOrEmpty(tempWavPath) && File.Exists(tempWavPath))
+                {
+                    SafeExecution.TryBestEffort(() => File.Delete(tempWavPath));
+                }
+                onProgress?.Invoke(progress);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            CancelExport();
+            _exportCts?.Dispose();
+            _exportCts = null;
+            if (_isDirectorActive)
+            {
+                _isDirectorActive = false;
+                _cameraDirector?.ClearExternalCameraOverride();
+            }
+            if (_ownsEncoder) _encoder?.Dispose();
+        }
+
+        private GroupDanceDirector ResolveGroupDirector()
+        {
+            if (_groupDirector == null && _bridge != null)
+            {
+                _groupDirector = _bridge.GetComponent<GroupDanceDirector>()
+                    ?? UnityEngine.Object.FindAnyObjectByType<GroupDanceDirector>();
+            }
+            return _groupDirector;
+        }
+
+        private void EvaluateShotAtCurrentClock(bool immediate)
+        {
+            float bpm = ResolveActiveBpm();
+            GroupDanceDirector groupDir = ResolveGroupDirector();
+            float elapsed = (groupDir != null && groupDir.IsGroupDanceActive)
+                ? groupDir.MasterElapsedSeconds
+                : (_danceController != null ? _danceController.TrackElapsedSeconds : Time.time);
+            EvaluateShotAtTime(elapsed, bpm, immediate);
+        }
+
+        private float ResolveActiveBpm()
+        {
+            GroupDanceDirector groupDir = ResolveGroupDirector();
+            if (groupDir != null && groupDir.IsGroupDanceActive)
+            {
+                return groupDir.EffectiveBpm;
+            }
+            if (_danceController != null)
+            {
+                return _danceController.EffectiveBpm;
+            }
+            if (_soundscapeMixer != null && _soundscapeMixer.EstimatedBpm > 10f)
+            {
+                return _soundscapeMixer.EstimatedBpm;
+            }
+            return 120f;
+        }
+
+        private void ResolveFramingAnchors(out Vector3 focusCenter, out float distMeters, out Vector3? soloistPelvis)
+        {
+            GroupDanceDirector groupDir = ResolveGroupDirector();
+            if (groupDir != null && groupDir.IsGroupDanceActive && _cameraDirector != null && _cameraDirector.HasGroupDanceOverride)
+            {
+                focusCenter = _cameraDirector.GroupLookCenter;
+                distMeters = Mathf.Max(3.4f, _cameraDirector.GroupDistanceMeters);
+                soloistPelvis = _cameraDirector.GroupSoloistPelvisWorld;
+                return;
+            }
+
+            Vector3 hips = _bridge != null ? _bridge.GetHipsWorldPosition() : new Vector3(0f, 0.92f, 0f);
+            focusCenter = new Vector3(hips.x * 0.45f, 0.84f, hips.z * 0.25f);
+            distMeters = 4.35f;
+            soloistPelvis = hips;
+        }
+
+        private void TriggerConcertSparkleBurst()
+        {
+            MiyukiEnvironmentDirector env = _bridge?.EnvironmentDirector;
+            if (env == null) return;
+            ParticleSystem stars = env.GetEmitter(WeatherPreset.ShootingStars);
+            if (stars != null && stars.gameObject.activeInHierarchy)
+            {
+                stars.Emit(12);
+                return;
+            }
+            ParticleSystem fireworks = env.GetEmitter(WeatherPreset.Fireworks);
+            if (fireworks != null && fireworks.gameObject.activeInHierarchy)
+            {
+                fireworks.Emit(12);
+            }
+        }
+
+        private bool TryExportActiveTrackWavSlice(string wavPath, float durationSec)
+        {
+            if (_soundscapeMixer == null) return false;
+            SoundscapeTrackInfo track = _soundscapeMixer.ActiveTrack;
+            if (track != null && !string.IsNullOrEmpty(track.FilePath) &&
+                string.Equals(Path.GetExtension(track.FilePath), ".wav", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(track.FilePath))
+            {
+                try
+                {
+                    File.Copy(track.FilePath, wavPath, overwrite: true);
+                    return true;
+                }
+                catch (IOException)
+                {
+                    // Fall through to AudioClip.GetData extraction
+                }
+            }
+
+            AudioClip clip = _soundscapeMixer.MusicAudioSource?.clip;
+            if (clip == null && track != null)
+            {
+                clip = _soundscapeMixer.EnsureTrackClipLoaded(track.Id);
+            }
+            if (clip == null || clip.samples <= 0 || clip.channels <= 0 || clip.frequency <= 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                int channels = Math.Min(2, clip.channels);
+                int sampleRate = clip.frequency;
+                int targetFrames = Math.Min(clip.samples, Math.Max(1, Mathf.RoundToInt(durationSec * sampleRate)));
+                float[] data = new float[targetFrames * clip.channels];
+                if (!clip.GetData(data, 0)) return false;
+
+                WritePcm16Wav(wavPath, data, clip.channels, channels, targetFrames, sampleRate);
+                return File.Exists(wavPath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private static void WritePcm16Wav(string path, float[] src, int srcChannels, int outChannels, int frames, int sampleRate)
+        {
+            int dataBytes = frames * outChannels * 2;
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var bw = new BinaryWriter(fs, Encoding.ASCII))
+            {
+                bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + dataBytes);
+                bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+                bw.Write(Encoding.ASCII.GetBytes("fmt "));
+                bw.Write(16);
+                bw.Write((short)1);
+                bw.Write((short)outChannels);
+                bw.Write(sampleRate);
+                bw.Write(sampleRate * outChannels * 2);
+                bw.Write((short)(outChannels * 2));
+                bw.Write((short)16);
+                bw.Write(Encoding.ASCII.GetBytes("data"));
+                bw.Write(dataBytes);
+
+                for (int i = 0; i < frames; i++)
+                {
+                    for (int c = 0; c < outChannels; c++)
+                    {
+                        float s = Mathf.Clamp(src[i * srcChannels + Math.Min(c, srcChannels - 1)], -1f, 1f);
+                        short pcm = (short)Mathf.RoundToInt(s * 32767f);
+                        bw.Write(pcm);
+                    }
+                }
+            }
+        }
+    }
+}

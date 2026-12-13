@@ -76,15 +76,19 @@ namespace JoyfulPascal.Miyuki.Core
                 GroupStageBoundsPreset.StudioStage => new GroupStageBounds(-2.15f, 2.15f, -1.35f, 1.25f),
                 GroupStageBoundsPreset.ModernLoft => new GroupStageBounds(-2.00f, 2.00f, -0.75f, 1.15f),
                 GroupStageBoundsPreset.CafeWindow => new GroupStageBounds(-1.95f, 1.95f, -0.62f, 1.15f),
+                GroupStageBoundsPreset.NightBalcony => new GroupStageBounds(-1.90f, 1.90f, -1.55f, 1.10f),
                 _ => new GroupStageBounds(-1.85f, 1.85f, -1.20f, 1.00f)
             };
         }
 
         public static GroupStageBounds GetStageBounds(DanceStageMode stageMode)
         {
-            return stageMode == DanceStageMode.CrystalHoloStage
-                ? GetStageBounds(GroupStageBoundsPreset.CrystalHoloStage)
-                : GetStageBounds(GroupStageBoundsPreset.CozyRoomOpenFloor);
+            return stageMode switch
+            {
+                DanceStageMode.CrystalHoloStage => GetStageBounds(GroupStageBoundsPreset.CrystalHoloStage),
+                DanceStageMode.NightBalcony => GetStageBounds(GroupStageBoundsPreset.NightBalcony),
+                _ => GetStageBounds(GroupStageBoundsPreset.CozyRoomOpenFloor)
+            };
         }
 
         public static GroupStageBounds GetStageBounds(StudioBackdropPreset backdropPreset)
@@ -94,6 +98,7 @@ namespace JoyfulPascal.Miyuki.Core
                 StudioBackdropPreset.StudioStage => GetStageBounds(GroupStageBoundsPreset.StudioStage),
                 StudioBackdropPreset.ModernLoft => GetStageBounds(GroupStageBoundsPreset.ModernLoft),
                 StudioBackdropPreset.CafeWindow => GetStageBounds(GroupStageBoundsPreset.CafeWindow),
+                StudioBackdropPreset.NightBalcony => GetStageBounds(GroupStageBoundsPreset.NightBalcony),
                 _ => GetStageBounds(GroupStageBoundsPreset.CozyRoomOpenFloor)
             };
         }

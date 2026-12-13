@@ -57,6 +57,9 @@ CS_GROUP_MODELS_PATH = (
 CS_RAG_MODELS_PATH = (
     REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "WatchAlongAndRagModels.cs"
 )
+CS_CREATIVE_MODELS_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "CreativeStudioModels.cs"
+)
 
 KT_MODELS_PATH = (
     REPO_ROOT
@@ -265,6 +268,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "GroupDanceConfig",
         "GroupChatTurn",
         "RagDocumentSummary",
+        "PhotoDiaryEntrySummary",
     ):
         out = {"object"}
     else:
@@ -483,6 +487,20 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 "indexedAtMs": 1765500004000,
             }
         ],
+        "photoDiaryEntries": [
+            {
+                "entryId": "pd_desktop_001",
+                "title": "Night Balcony Study Break",
+                "caption": "Starry city skyline with warm fairy lights.",
+                "mood": "relaxed",
+                "stagePreset": "Night Balcony",
+                "weather": "Shooting Stars",
+                "characterNames": "Shiba Miyuki",
+                "contentHash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                "capturedAtMs": 1765500008000,
+                "sourceDevice": "Desktop",
+            }
+        ],
     }
 
 
@@ -559,6 +577,20 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
                 "indexedAtMs": 1765500006000,
             }
         ],
+        "photoDiaryEntries": [
+            {
+                "entryId": "pd_android_001",
+                "title": "Balcony Snapshot",
+                "caption": "Captured on Pixel 10 Pro XL.",
+                "mood": "happy",
+                "stagePreset": "Night Balcony",
+                "weather": "Clear",
+                "characterNames": "Shiba Miyuki",
+                "contentHash": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                "capturedAtMs": 1765500009000,
+                "sourceDevice": "Android",
+            }
+        ],
     }
     validator.validate(android_bundle)
 
@@ -597,6 +629,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_roster_models = CS_ROSTER_MODELS_PATH.read_text(encoding="utf-8")
     cs_group_models = CS_GROUP_MODELS_PATH.read_text(encoding="utf-8")
     cs_rag_models = CS_RAG_MODELS_PATH.read_text(encoding="utf-8")
+    cs_creative_models = CS_CREATIVE_MODELS_PATH.read_text(encoding="utf-8")
 
     kt_models = KT_MODELS_PATH.read_text(encoding="utf-8")
     kt_repo = KT_REPO_PATH.read_text(encoding="utf-8")
@@ -718,6 +751,22 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert len(cs_dto_rag_types) == 6
     assert cs_rag_ser_keys == set(cs_dto_rag_types.keys()) == set(defs["RagDocumentSummary"]["properties"].keys()) == set(kt_rag_types.keys())
 
+    # 9d. PhotoDiaryEntrySummary (10 fields)
+    cs_photo_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static List<object> SerializePhotoDiaryEntries(")
+    )
+    cs_dto_photo_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_creative_models, "public sealed class PhotoDiaryEntrySummaryDto")
+    )
+    kt_photo_types = _extract_kt_data_class_field_types(kt_models, "PhotoDiaryEntrySummary")
+    assert len(cs_dto_photo_types) == 10
+    assert (
+        cs_photo_ser_keys
+        == set(cs_dto_photo_types.keys())
+        == set(defs["PhotoDiaryEntrySummary"]["properties"].keys())
+        == set(kt_photo_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -736,6 +785,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["GroupChatTurn"]["properties"], cs_dto_turn_types, kt_turn_types),
         (defs["CharacterRosterStore"]["properties"], cs_dto_roster_types, kt_roster_types),
         (defs["RagDocumentSummary"]["properties"], cs_dto_rag_types, kt_rag_types),
+        (defs["PhotoDiaryEntrySummary"]["properties"], cs_dto_photo_types, kt_photo_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -779,7 +829,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_backdrop_vals = set(re.findall(r'=>\s*"([^"]+)"', cs_backdrop_fn))
     kt_backdrop_vals = set(re.findall(r'->\s*"([^"]+)"', kt_backdrop_fn))
     schema_backdrop_vals = set(defs["CompanionSettings"]["properties"]["backdropPreset"]["enum"])
-    assert len(schema_backdrop_vals) == 5
+    assert len(schema_backdrop_vals) == 6
     assert cs_backdrop_vals == kt_backdrop_vals == schema_backdrop_vals
 
     # 11d. environmentPreset
@@ -902,6 +952,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert kt_stage_line is not None
     kt_stage_vals = set(re.findall(r'"([^"]+)"', kt_stage_line.group(1)))
     schema_stage_vals = set(defs["GroupDanceConfig"]["properties"]["stageMode"]["enum"])
+    assert len(schema_stage_vals) == 3
     assert cs_stage_vals == kt_stage_vals == schema_stage_vals
 
 
@@ -1057,3 +1108,24 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     del bad_rag_missing_ts["ragDocuments"][0]["indexedAtMs"]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_rag_missing_ts)
+
+    # Invalid PhotoDiaryEntrySummary bounds, extra property, empty entryId, and missing required field
+    bad_photo_neg_ts = _make_full_desktop_bundle()
+    bad_photo_neg_ts["photoDiaryEntries"][0]["capturedAtMs"] = -1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_photo_neg_ts)
+
+    bad_photo_extra = _make_full_desktop_bundle()
+    bad_photo_extra["photoDiaryEntries"][0]["extraField"] = "nope"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_photo_extra)
+
+    bad_photo_empty_id = _make_full_desktop_bundle()
+    bad_photo_empty_id["photoDiaryEntries"][0]["entryId"] = ""
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_photo_empty_id)
+
+    bad_photo_missing_req = _make_full_desktop_bundle()
+    del bad_photo_missing_req["photoDiaryEntries"][0]["sourceDevice"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_photo_missing_req)

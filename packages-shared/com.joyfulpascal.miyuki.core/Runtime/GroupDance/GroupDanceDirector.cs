@@ -49,6 +49,9 @@ namespace JoyfulPascal.Miyuki.Core
         private CancellationTokenSource _startCts;
         private int _startGeneration;
         private Transform _backupSquadContainer;
+        private bool _isPoseFrozen;
+        private readonly Dictionary<Transform, Quaternion> _frozenPrimaryBoneLocalRots = new Dictionary<Transform, Quaternion>(64);
+        private Vector3 _frozenPrimaryHipsLocalPos;
 
         public event Action<bool> OnGroupDanceStateChanged;
         public event Action<bool> OnSharedRoomHangoutStateChanged;
@@ -56,6 +59,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         public bool IsGroupDanceActive => _isGroupDanceActive;
         public bool IsSharedRoomHangoutActive => _isSharedRoomHangoutActive;
+        public bool IsPoseFrozen => _isPoseFrozen;
         public GroupDanceLaunchOptions ActiveOptions => _activeOptions;
         public DanceRoutineKind ActiveKind => _activeKind;
         public IReadOnlyList<GroupDancerSlot> Slots => _slots;
@@ -175,8 +179,26 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         public void StopSharedRoomHangout() => StopInternal(stopDance: false, stopHangout: true);
-
         public void StopGroupDance() => StopInternal(stopDance: true, stopHangout: false);
+
+        public void SetPoseFrozen(bool frozen)
+        {
+            if (frozen)
+            {
+                if (!_isPoseFrozen && _primaryContext?.PoseHost != null) _primaryContext.PoseHost.CaptureCurrentDancePoseSnapshot(_frozenPrimaryBoneLocalRots, out _frozenPrimaryHipsLocalPos);
+                else if (!_isPoseFrozen) _primaryContext?.PoseCompositor?.CaptureCurrentDancePoseSnapshot(_frozenPrimaryBoneLocalRots, out _frozenPrimaryHipsLocalPos, _primaryContext.Animator, _primaryContext.Vrm10Instance);
+                _isPoseFrozen = true;
+            }
+            else { _isPoseFrozen = false; _frozenPrimaryBoneLocalRots.Clear(); }
+            GroupDanceLaunchOptions.SetVrmSpringBoneWritebackStop(_primaryContext?.Vrm10Instance, frozen);
+            for (int i = 0; i < _slots.Count; i++) _slots[i]?.Actor?.SetPoseFrozen(frozen);
+        }
+
+        private void RestoreFrozenPoseState()
+        {
+            GroupDanceLaunchOptions.RestoreFrozenBoneSnapshot(_frozenPrimaryBoneLocalRots, _primaryContext?.PoseCompositor?.HipsBone, _frozenPrimaryHipsLocalPos);
+            for (int i = 1; i < _slots.Count; i++) _slots[i]?.Actor?.RestoreFrozenPoseIfNeeded();
+        }
 
         private void StopInternal(bool stopDance, bool stopHangout)
         {
@@ -186,6 +208,8 @@ namespace JoyfulPascal.Miyuki.Core
             if (stopDance) _isGroupDanceActive = false;
             if (stopHangout) _isSharedRoomHangoutActive = false;
             if (_isGroupDanceActive || _isSharedRoomHangoutActive) return;
+
+            if (_isPoseFrozen) SetPoseFrozen(false);
 
             _hasPendingExternalRoutineOverride = false;
             _slot0LookAtCurrent = Vector2.zero;
@@ -222,6 +246,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void StepSharedRoomHangout(float dt = 0.016f)
         {
             if (!_isSharedRoomHangoutActive || _slots.Count == 0) return;
+            if (_isPoseFrozen) { RestoreFrozenPoseState(); return; }
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
             _hangoutElapsedSec += safeDt;
             GroupDanceLaunchOptions.StepPrimaryHangoutSlot(
@@ -271,6 +296,13 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_slots.Count == 0) return;
             float dt = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
+            if (_isPoseFrozen)
+            {
+                RestoreFrozenPoseState();
+                MiyukiCameraDirector camDir = _primaryContext?.CameraDirector;
+                if (camDir != null && !(_primaryContext?.DanceController != null && _primaryContext.DanceController.IsDanceActive)) camDir.Step(dt);
+                return;
+            }
             if (_isGroupDanceActive)
             {
                 _masterElapsedSec = ComputeMasterClockSeconds(dt);
@@ -423,26 +455,22 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (isDanceMode)
             {
-                _dspOriginSec = AudioSettings.dspTime;
-                _hasDspOrigin = true;
-                _fallbackElapsedSec = _masterElapsedSec = 0f;
-                _currentSoloistSlotIndex = 0;
-                _isGroupDanceActive = true;
+                _dspOriginSec = AudioSettings.dspTime; _hasDspOrigin = true; _fallbackElapsedSec = _masterElapsedSec = 0f;
+                _currentSoloistSlotIndex = 0; _isGroupDanceActive = true;
                 StepInternal(0f, 0f, driveCamera: true, immediateCamera: !Application.isPlaying);
                 OnGroupDanceStateChanged?.Invoke(true);
             }
             else
             {
-                _hangoutElapsedSec = 0f;
-                _slot0LookAtCurrent = _slots.Count > 0 ? _slots[0].LookAtTarget : Vector2.zero;
-                _isSharedRoomHangoutActive = true;
-                StepSharedRoomHangout(0f);
+                _hangoutElapsedSec = 0f; _slot0LookAtCurrent = _slots.Count > 0 ? _slots[0].LookAtTarget : Vector2.zero;
+                _isSharedRoomHangoutActive = true; StepSharedRoomHangout(0f);
                 OnSharedRoomHangoutStateChanged?.Invoke(true);
             }
         }
 
         private void StepInternal(float masterElapsedSec, float dt, bool driveCamera, bool immediateCamera)
         {
+            if (_isPoseFrozen) { RestoreFrozenPoseState(); return; }
             float bpm = ResolveEffectiveBpm();
             float beatPulse = SampleBeatPulse(masterElapsedSec, bpm, out float vocalEnergy, out int beatCount, out IReadOnlyList<float> eqBands);
             float tempoScale = (_activeKind == DanceRoutineKind.BuiltIn && _audioSource != null && _audioSource.IsMusicPlaying)
@@ -532,10 +560,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (poseHost.SampleActiveSpeechVisemesForDance(dt, _speechVisemeScratch))
                 foreach (var kvp in _speechVisemeScratch) _exprScratch[kvp.Key] = kvp.Value;
             else if (!clipHasViseme && vocalEnergy > 0.01f)
-            {
-                _exprScratch["aa"] = Mathf.Clamp01(vocalEnergy * 0.85f);
-                _exprScratch["oh"] = Mathf.Clamp01(vocalEnergy * 0.30f * (0.5f + 0.5f * Mathf.Sin(dancerTime * 7.5f)));
-            }
+            { _exprScratch["aa"] = Mathf.Clamp01(vocalEnergy * 0.85f); _exprScratch["oh"] = Mathf.Clamp01(vocalEnergy * 0.30f * (0.5f + 0.5f * Mathf.Sin(dancerTime * 7.5f))); }
             poseHost.ApplyDanceFacialWeights(_exprScratch);
             poseHost.ApplyDanceVrmaLookAt(clipLookAt);
         }
@@ -543,9 +568,7 @@ namespace JoyfulPascal.Miyuki.Core
         private float SampleBeatPulse(float masterElapsedSec, float bpm, out float vocalEnergy, out int beatCount, out IReadOnlyList<float> eqBands)
         {
             if (_audioSource != null && _audioSource.IsMusicPlaying)
-            {
-                vocalEnergy = _audioSource.VocalBandEnergy01; beatCount = _audioSource.BeatCount; eqBands = _audioSource.EqBands01; return _audioSource.BeatPulse01;
-            }
+            { vocalEnergy = _audioSource.VocalBandEnergy01; beatCount = _audioSource.BeatCount; eqBands = _audioSource.EqBands01; return _audioSource.BeatPulse01; }
             float beats = masterElapsedSec * (bpm / 60f);
             vocalEnergy = 0f; beatCount = Mathf.FloorToInt(beats); eqBands = null;
             return Mathf.Exp(-Mathf.Repeat(beats, 1.0f) * 5.2f);
@@ -557,8 +580,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (slotIndex == 0)
             {
                 if (_primaryContext?.PoseHost != null) return _primaryContext.PoseHost.GetHipsWorldPosition();
-                if (_primaryContext?.PoseCompositor != null && _primaryContext.AvatarRoot != null)
-                    return _primaryContext.PoseCompositor.GetHipsWorldPosition(_primaryContext.AvatarRoot.transform);
+                if (_primaryContext?.PoseCompositor != null && _primaryContext.AvatarRoot != null) return _primaryContext.PoseCompositor.GetHipsWorldPosition(_primaryContext.AvatarRoot.transform);
             }
             GroupDancerActor actor = _slots[slotIndex].Actor;
             if (actor != null) return actor.GetHipsWorldPosition();
@@ -570,8 +592,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_backupSquadContainer != null) return;
             var go = new GameObject("GroupDanceSquadBackups");
-            go.transform.SetParent(transform, false);
-            _backupSquadContainer = go.transform;
+            go.transform.SetParent(transform, false); _backupSquadContainer = go.transform;
         }
 
         private void CleanupBackupsOnly()
@@ -582,8 +603,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (s?.Actor != null) { s.Actor.DisposeOwnedResources(); DestroySafe(s.Actor.gameObject); s.Actor = null; }
                 else if (s?.RootTransform != null && s.RootTransform.gameObject != _primaryContext?.AvatarRoot) { DestroySafe(s.RootTransform.gameObject); s.RootTransform = null; }
             }
-            if (_backupSquadContainer != null)
-                for (int c = _backupSquadContainer.childCount - 1; c >= 0; c--) DestroySafe(_backupSquadContainer.GetChild(c).gameObject);
+            if (_backupSquadContainer != null) for (int c = _backupSquadContainer.childCount - 1; c >= 0; c--) DestroySafe(_backupSquadContainer.GetChild(c).gameObject);
         }
 
         private void SavePrimaryState()
@@ -593,25 +613,19 @@ namespace JoyfulPascal.Miyuki.Core
             _savedPrimaryPos = tf.position; _savedPrimaryRot = tf.rotation; _savedPrimaryScale = tf.localScale;
             _savedPrimarySeatedMode = _primaryContext.PoseHost != null && _primaryContext.PoseHost.IsSeatedMode;
             _savedSuppressOutlines = MiyukiOutlineRenderFeature.SuppressOutlines;
-            _changedPrimaryRenderStyle = false;
-            _hasSavedPrimaryState = true;
+            _changedPrimaryRenderStyle = false; _hasSavedPrimaryState = true;
         }
 
         private void RestorePrimaryState()
         {
             if (!_hasSavedPrimaryState) return;
-            if (_primaryContext?.AvatarRoot != null)
-            {
-                Transform tf = _primaryContext.AvatarRoot.transform;
-                tf.position = _savedPrimaryPos; tf.rotation = _savedPrimaryRot; tf.localScale = _savedPrimaryScale;
-            }
+            if (_primaryContext?.AvatarRoot != null) { Transform tf = _primaryContext.AvatarRoot.transform; tf.position = _savedPrimaryPos; tf.rotation = _savedPrimaryRot; tf.localScale = _savedPrimaryScale; }
             if (_primaryContext?.BridgeBehaviour is IMiyukiBridgeCommandTarget cmd)
             {
                 cmd.SetLookAtTarget(0f, 0f, false); cmd.SetSpeaking(false); cmd.SetExpression("neutral"); cmd.SetViseme(null, 0f);
                 if (_changedPrimaryRenderStyle) { cmd.SetAvatarRenderStyle(AvatarStyleProfileHelper.ModeAuto); _changedPrimaryRenderStyle = false; }
             }
-            _primaryContext?.PoseHost?.ClearDanceFacialOverrides();
-            _primaryContext?.PoseHost?.RestoreRestPosesPublic();
+            _primaryContext?.PoseHost?.ClearDanceFacialOverrides(); _primaryContext?.PoseHost?.RestoreRestPosesPublic();
             if (_savedPrimarySeatedMode) _primaryContext?.PoseHost?.SetSeatedMode(true);
             _primaryContext?.BackdropController?.SetDanceStage(false, _activeOptions.StageMode);
             MiyukiCameraDirector camDir = _primaryContext?.CameraDirector;
@@ -625,10 +639,8 @@ namespace JoyfulPascal.Miyuki.Core
             _startGeneration++;
             if (_startCts == null) return;
             try { _startCts.Cancel(); } catch (ObjectDisposedException) { /* Already disposed on shutdown. */ }
-            _startCts.Dispose();
-            _startCts = null;
+            _startCts.Dispose(); _startCts = null;
         }
-
         private void DisposeOwnedVrma() { if (_activeVrmaClip != null) { _activeVrmaClip.Dispose(); _activeVrmaClip = null; } }
         private static void DestroySafe(GameObject go) { if (go != null) { if (Application.isPlaying) Destroy(go); else DestroyImmediate(go); } }
     }

@@ -62,7 +62,11 @@ fun StudioSoundStoryDanceTab(
   onPlayVrmaDance: (ImportedVrmaDance) -> Unit,
   onStopVrmaDance: () -> Unit,
   onVrmaDanceSpeed: (Float) -> Unit,
-  onDeleteVrmaDance: (ImportedVrmaDance) -> Unit
+  onDeleteVrmaDance: (ImportedVrmaDance) -> Unit,
+  onStartDancePractice: () -> Unit = {},
+  onStopDancePractice: () -> Unit = {},
+  onToggleDanceMirror: (Boolean) -> Unit = {},
+  onSelectPracticeTempo: (Float) -> Unit = {}
 ) {
   val soundSettings = state.soundscapeState.settings
   Surface(
@@ -370,6 +374,66 @@ fun StudioSoundStoryDanceTab(
         valueRange = 0.25f..2.0f,
         onValueChange = onVrmaDanceSpeed
       )
+
+      Text("Dance-With-Me Practice Mode", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+      Text(
+        text = "4-beat count-in, tempo steps & skeletal mirror flip (uses selected .vrma or built-in solo routine).",
+        color = TextMuted,
+        fontSize = 11.sp
+      )
+
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        listOf(0.5f to "0.5x", 0.75f to "0.75x", 1.0f to "1.0x").forEach { (tempo, label) ->
+          FilterChip(
+            selected = kotlin.math.abs(state.vrmaDanceSpeed - tempo) < 0.03f,
+            onClick = { onSelectPracticeTempo(tempo) },
+            label = { Text(label, fontSize = 11.5.sp) },
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = RoyalBlue,
+              selectedLabelColor = Color.White
+            )
+          )
+        }
+        FilterChip(
+          selected = state.isDanceMirrored,
+          onClick = { onToggleDanceMirror(!state.isDanceMirrored) },
+          label = { Text("Mirror", fontSize = 11.5.sp) },
+          modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MintAccent,
+            selectedLabelColor = Color(0xFF081020)
+          )
+        )
+      }
+
+      val isPracticeRunning = state.isDancePracticeActive || state.danceCountInLabel != null
+      Button(
+        onClick = { if (isPracticeRunning) onStopDancePractice() else onStartDancePractice() },
+        colors = ButtonDefaults.buttonColors(
+          containerColor = if (isPracticeRunning) Color(0xFFEF4444) else MintAccent
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 48.dp)
+      ) {
+        Icon(
+          imageVector = if (isPracticeRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+          contentDescription = null,
+          tint = if (isPracticeRunning) Color.White else Color(0xFF081020),
+          modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = if (isPracticeRunning) "Stop Dance-With-Me Practice" else "Start Dance-With-Me (4-3-2-1)",
+          color = if (isPracticeRunning) Color.White else Color(0xFF081020),
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Bold
+        )
+      }
     }
   }
 }

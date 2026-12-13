@@ -215,6 +215,53 @@ class CryptoManager(
     }
   }
 
+  /**
+   * Fail-closed AES-256-GCM encryption for binary payloads (e.g., Photo Diary JPEGs).
+   * Returns null on error and NEVER falls back to returning unencrypted plaintext bytes.
+   */
+  fun encryptBytes(plainBytes: ByteArray): ByteArray? {
+    return try {
+      val key = getOrCreateKey()
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, key)
+      val iv = cipher.iv
+      val cipherText = cipher.doFinal(plainBytes)
+      val combined = ByteArray(iv.size + cipherText.size)
+      System.arraycopy(iv, 0, combined, 0, iv.size)
+      System.arraycopy(cipherText, 0, combined, iv.size, cipherText.size)
+      combined
+    } catch (e: Exception) {
+      safeLogW(TAG, "Fail-closed byte encryption failed", e)
+      null
+    }
+  }
+
+  /**
+   * Fail-closed AES-256-GCM decryption for binary payloads.
+   * Returns null on tampered, truncated, or invalid payloads.
+   */
+  fun decryptBytes(cipherBytes: ByteArray): ByteArray? {
+    if (cipherBytes.size < GCM_IV_LENGTH_BYTES + (GCM_TAG_LENGTH_BITS / 8)) {
+      safeLogW(TAG, "Encrypted byte payload shorter than minimum IV + auth tag length")
+      return null
+    }
+    return try {
+      val iv = ByteArray(GCM_IV_LENGTH_BYTES)
+      System.arraycopy(cipherBytes, 0, iv, 0, GCM_IV_LENGTH_BYTES)
+      val encryptedDataLength = cipherBytes.size - GCM_IV_LENGTH_BYTES
+      val encryptedData = ByteArray(encryptedDataLength)
+      System.arraycopy(cipherBytes, GCM_IV_LENGTH_BYTES, encryptedData, 0, encryptedDataLength)
+      val key = getOrCreateKey()
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
+      cipher.init(Cipher.DECRYPT_MODE, key, spec)
+      cipher.doFinal(encryptedData)
+    } catch (e: Exception) {
+      safeLogW(TAG, "Fail-closed byte decryption failed", e)
+      null
+    }
+  }
+
   private fun safeLogW(tag: String, message: String, throwable: Throwable? = null) {
     try {
       if (throwable != null) {

@@ -11,6 +11,7 @@ namespace JoyfulPascal.Desktop.Sync
         public int FocusDaysMerged { get; set; }
         public int TodosMerged { get; set; }
         public int RemindersMerged { get; set; }
+        public int PhotoDiaryEntriesMerged { get; set; }
         public bool AdoptedRemoteSettings { get; set; }
 
         public string ToSummaryString()
@@ -61,6 +62,8 @@ namespace JoyfulPascal.Desktop.Sync
             long mergedExportedAt = Math.Max(local.exportedAtMs, remote.exportedAtMs);
             CharacterRosterStoreDto mergedRoster = MergeCharacterRosters(local.characterRoster, remote.characterRoster);
             List<RagDocumentSummaryDto> mergedRagDocs = MergeRagDocuments(local.ragDocuments, remote.ragDocuments);
+            List<PhotoDiaryEntrySummaryDto> mergedPhotos = MergePhotoDiaryEntries(local.photoDiaryEntries, remote.photoDiaryEntries);
+            report.PhotoDiaryEntriesMerged = mergedPhotos.Count;
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -74,8 +77,86 @@ namespace JoyfulPascal.Desktop.Sync
                 todos = mergedTodos,
                 reminders = mergedReminders,
                 characterRoster = mergedRoster,
-                ragDocuments = mergedRagDocs
+                ragDocuments = mergedRagDocs,
+                photoDiaryEntries = mergedPhotos
             });
+        }
+
+        public static List<PhotoDiaryEntrySummaryDto> MergePhotoDiaryEntries(
+            List<PhotoDiaryEntrySummaryDto> localEntries,
+            List<PhotoDiaryEntrySummaryDto> remoteEntries)
+        {
+            List<PhotoDiaryEntrySummaryDto> safeLocal = CompanionBackupSerializer.SanitizePhotoDiaryEntries(localEntries);
+            List<PhotoDiaryEntrySummaryDto> safeRemote = CompanionBackupSerializer.SanitizePhotoDiaryEntries(remoteEntries);
+
+            var byId = new Dictionary<string, PhotoDiaryEntrySummaryDto>(StringComparer.OrdinalIgnoreCase);
+            var idByHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            void Fold(List<PhotoDiaryEntrySummaryDto> list)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    PhotoDiaryEntrySummaryDto entry = list[i];
+                    if (entry == null || string.IsNullOrWhiteSpace(entry.entryId)) continue;
+
+                    string matchedId = null;
+                    if (byId.ContainsKey(entry.entryId))
+                    {
+                        matchedId = entry.entryId;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(entry.contentHash) &&
+                             idByHash.TryGetValue(entry.contentHash.Trim(), out string hashMatchedId) &&
+                             byId.ContainsKey(hashMatchedId))
+                    {
+                        matchedId = hashMatchedId;
+                    }
+
+                    if (matchedId == null)
+                    {
+                        PhotoDiaryEntrySummaryDto copy = entry.Clone();
+                        byId[copy.entryId] = copy;
+                        if (!string.IsNullOrWhiteSpace(copy.contentHash))
+                        {
+                            idByHash[copy.contentHash.Trim()] = copy.entryId;
+                        }
+                    }
+                    else
+                    {
+                        PhotoDiaryEntrySummaryDto existing = byId[matchedId];
+                        if (entry.capturedAtMs > existing.capturedAtMs)
+                        {
+                            if (!string.IsNullOrWhiteSpace(existing.contentHash))
+                            {
+                                idByHash.Remove(existing.contentHash.Trim());
+                            }
+                            byId.Remove(matchedId);
+                            PhotoDiaryEntrySummaryDto copy = entry.Clone();
+                            byId[copy.entryId] = copy;
+                            if (!string.IsNullOrWhiteSpace(copy.contentHash))
+                            {
+                                idByHash[copy.contentHash.Trim()] = copy.entryId;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Fold(safeLocal);
+            Fold(safeRemote);
+
+            var merged = new List<PhotoDiaryEntrySummaryDto>(byId.Values);
+            merged.Sort((a, b) =>
+            {
+                int tsCmp = b.capturedAtMs.CompareTo(a.capturedAtMs);
+                return tsCmp != 0 ? tsCmp : string.Compare(a.entryId, b.entryId, StringComparison.OrdinalIgnoreCase);
+            });
+            if (merged.Count > CompanionBackupSerializer.MaxPhotoDiaryEntries)
+            {
+                merged.RemoveRange(
+                    CompanionBackupSerializer.MaxPhotoDiaryEntries,
+                    merged.Count - CompanionBackupSerializer.MaxPhotoDiaryEntries);
+            }
+            return merged;
         }
 
         private static List<RagDocumentSummaryDto> MergeRagDocuments(

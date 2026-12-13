@@ -114,7 +114,8 @@ namespace JoyfulPascal.Miyuki.Core
         {
             return string.Equals(preset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(preset, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(preset, "Cafe Window", StringComparison.OrdinalIgnoreCase);
+                   string.Equals(preset, "Cafe Window", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(preset, "Night Balcony", StringComparison.OrdinalIgnoreCase);
         }
 
         public static void EnsureOverlaySsaaResources(

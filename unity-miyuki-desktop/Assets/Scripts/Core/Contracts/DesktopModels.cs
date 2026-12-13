@@ -676,6 +676,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<CompanionReminderDto> reminders = new List<CompanionReminderDto>();
         public CharacterRosterStoreDto characterRoster;
         public List<RagDocumentSummaryDto> ragDocuments = new List<RagDocumentSummaryDto>();
+        public List<PhotoDiaryEntrySummaryDto> photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>();
     }
 
     /// <summary>

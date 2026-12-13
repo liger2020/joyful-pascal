@@ -1,0 +1,404 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Creative;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace JoyfulPascal.Desktop.UI
+{
+    /// <summary>
+    /// Controls the Frosted-Glass Creative Studio Modal (AI MV Director, Webcam &amp; Practice,
+    /// 4K Photo &amp; Encrypted Diary), StudioCreativePill, LIVE Webcam badge, and 4-3-2-1-GO! banner.
+    /// </summary>
+    internal sealed class CreativeStudioController : IDrawerController
+    {
+        private DesktopUiControllerContext _ctx;
+        private CreativePhotoDiarySection _photoSection;
+        private readonly List<Action> _busUnsubs = new List<Action>(4);
+        private int _activeTab;
+        private bool _isRecording;
+
+        public ActiveDrawer DrawerKind => ActiveDrawer.CreativeStudio;
+        public GameObject RootObject => _ctx?.View?.CreativeStudioView?.Root;
+
+        public void Bind(DesktopUiControllerContext context)
+        {
+            _ctx = context;
+            _photoSection = new CreativePhotoDiarySection(_ctx);
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (v == null) return;
+
+            v.CloseButton?.onClick.AddListener(() => { _ctx.ResetPointerIdle(); _ctx.SetActiveDrawer(ActiveDrawer.None); });
+            v.PillButton?.onClick.AddListener(() => { _ctx.ResetPointerIdle(); _ctx.ToggleDrawer(ActiveDrawer.CreativeStudio); });
+            v.WebcamLiveStopButton?.onClick.AddListener(OnStopWebcamClicked);
+
+            v.TabMvButton?.onClick.AddListener(() => SelectTab(0));
+            v.TabWebcamButton?.onClick.AddListener(() => SelectTab(1));
+            v.TabPhotoButton?.onClick.AddListener(() => SelectTab(2));
+
+            // Tab 0 — AI MV Director
+            DesktopUiControllerContext.BindButtonDictionary(v.MvPresetButtons, presetId =>
+            {
+                _ctx.ResetPointerIdle();
+                _ctx.MusicVideoDirectorService?.SelectPreset(presetId);
+                SyncMvTab(v);
+            });
+            v.MvIntervalToggleButton?.onClick.AddListener(OnToggleMvIntervalClicked);
+            v.MvDofToggleButton?.onClick.AddListener(OnToggleMvDofClicked);
+            v.MvSparkleToggleButton?.onClick.AddListener(OnToggleMvSparkleClicked);
+            v.MvDirectorToggleButton?.onClick.AddListener(OnToggleMvDirectorClicked);
+            v.MvExportMp4Button?.onClick.AddListener(() => OnExportMp4ClickedAsync().SafeFireAndForget(nameof(OnExportMp4ClickedAsync)));
+            v.MvCancelExportButton?.onClick.AddListener(() => _ctx.MusicVideoDirectorService?.CancelExport());
+
+            // Tab 1 — Webcam & Practice
+            v.WebcamMirrorToggleButton?.onClick.AddListener(OnToggleWebcamMirrorClicked);
+            v.WebcamFlipToggleButton?.onClick.AddListener(OnToggleMirrorFlipClicked);
+            v.PracticeStartButton?.onClick.AddListener(OnTogglePracticeClicked);
+            v.PracticeTempoMinusButton?.onClick.AddListener(() => AdjustPracticeTempo(-0.10f));
+            v.PracticeTempoPlusButton?.onClick.AddListener(() => AdjustPracticeTempo(0.10f));
+            v.PracticeSetAButton?.onClick.AddListener(OnSetLoopAClicked);
+            v.PracticeSetBButton?.onClick.AddListener(OnSetLoopBClicked);
+            v.PracticeClearAbButton?.onClick.AddListener(OnClearAbLoopClicked);
+            v.RecordVrmaButton?.onClick.AddListener(() => OnToggleRecordVrmaClickedAsync().SafeFireAndForget(nameof(OnToggleRecordVrmaClickedAsync)));
+
+            // Tab 2 — Photo Mode & Diary
+            _photoSection.Bind(v);
+
+            if (_ctx.EventBus != null)
+            {
+                Action<PhotoDiaryUpdatedEvent> onDiary = _ =>
+                {
+                    if (_ctx != null && !_ctx.IsShutdown) _photoSection?.SyncPhotoControls(rebuildDiary: true);
+                };
+                Action<CreativeStudioStateChangedEvent> onState = _ =>
+                {
+                    if (_ctx != null && !_ctx.IsShutdown) SyncFromState();
+                };
+                _ctx.EventBus.Subscribe(onDiary);
+                _ctx.EventBus.Subscribe(onState);
+                _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onDiary));
+                _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onState));
+            }
+        }
+
+        public void OnActivated()
+        {
+            SyncFromState();
+            _photoSection?.SyncPhotoControls(rebuildDiary: true);
+            _ctx?.View?.CreativeStudioView?.Root?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+        }
+
+        public void SyncFromState()
+        {
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (v == null || _ctx == null) return;
+
+            SyncMvTab(v);
+            SyncWebcamAndPracticeTab(v);
+            _photoSection?.SyncPhotoControls(rebuildDiary: false);
+            _ctx.UpdateStudioPillDockHighlights();
+        }
+
+        public void Tick(float dt)
+        {
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (v == null || _ctx == null) return;
+
+            if (v.PhotoToolbarRoot != null)
+            {
+                bool frozen = _ctx.PhotoModeDiaryService != null && _ctx.PhotoModeDiaryService.IsPoseFrozen;
+                bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf);
+                if (v.PhotoToolbarRoot.activeSelf != showBar) v.PhotoToolbarRoot.SetActive(showBar);
+            }
+
+            WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
+            if (wm == null) return;
+
+            DancePracticeState ps = wm.PracticeState;
+            bool showCountIn = ps.IsActive && !string.IsNullOrEmpty(ps.CountInLabel);
+            if (v.CountInBannerRoot != null && v.CountInBannerRoot.activeSelf != showCountIn)
+            {
+                v.CountInBannerRoot.SetActive(showCountIn);
+            }
+            if (showCountIn && v.CountInLabel != null && !string.Equals(v.CountInLabel.text, ps.CountInLabel, StringComparison.Ordinal))
+            {
+                v.CountInLabel.text = ps.CountInLabel;
+                v.CountInLabel.color = string.Equals(ps.CountInLabel, "GO!", StringComparison.Ordinal)
+                    ? DesktopUiTheme.AccentEmerald
+                    : DesktopUiTheme.AccentAmber;
+            }
+        }
+
+        public void SelectTab(int tabIndex)
+        {
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (v == null) return;
+            _activeTab = Math.Clamp(tabIndex, 0, 2);
+
+            if (v.TabMvBody != null) v.TabMvBody.SetActive(_activeTab == 0);
+            if (v.TabWebcamBody != null) v.TabWebcamBody.SetActive(_activeTab == 1);
+            if (v.TabPhotoBody != null) v.TabPhotoBody.SetActive(_activeTab == 2);
+            if (v.TabMvBg != null) v.TabMvBg.color = _activeTab == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            if (v.TabWebcamBg != null) v.TabWebcamBg.color = _activeTab == 1 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            if (v.TabPhotoBg != null) v.TabPhotoBg.color = _activeTab == 2 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+
+            SyncFromState();
+            if (_activeTab == 2) _photoSection?.SyncPhotoControls(rebuildDiary: true);
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
+            _busUnsubs.Clear();
+            _photoSection?.Dispose();
+            _photoSection = null;
+        }
+
+        private void SyncMvTab(CreativeStudioModalView v)
+        {
+            MusicVideoDirectorService mv = _ctx.MusicVideoDirectorService;
+            if (mv == null) return;
+
+            string activePresetId = mv.ActivePreset != null ? mv.ActivePreset.PresetId : "IdolShowcase";
+            DesktopUiControllerContext.HighlightButtonDictionary(v.MvPresetButtons, activePresetId);
+
+            if (v.MvIntervalToggleLabel != null) v.MvIntervalToggleLabel.text = $"Cuts: {mv.BeatCutInterval} Beats";
+            if (v.MvDofToggleLabel != null) v.MvDofToggleLabel.text = mv.DofBokehEnabled ? "Bokeh: On" : "Bokeh: Off";
+            SetButtonHighlight(v.MvDofToggleButton, mv.DofBokehEnabled, DesktopUiTheme.AccentRose, DesktopUiTheme.TextMuted);
+            if (v.MvSparkleToggleLabel != null) v.MvSparkleToggleLabel.text = mv.SparkleBurstsEnabled ? "Sparkles: On" : "Sparkles: Off";
+            SetButtonHighlight(v.MvSparkleToggleButton, mv.SparkleBurstsEnabled, DesktopUiTheme.AccentAmber, DesktopUiTheme.TextMuted);
+
+            bool active = mv.IsDirectorActive;
+            if (v.MvDirectorToggleLabel != null) v.MvDirectorToggleLabel.text = active ? "Stop AI MV Director" : "Start AI MV Director";
+            SetButtonHighlight(v.MvDirectorToggleButton, active, DesktopUiTheme.AccentDanger, DesktopUiTheme.AccentEmerald);
+            if (v.MvCancelExportButton != null) v.MvCancelExportButton.interactable = mv.IsExporting;
+        }
+
+        private void SyncWebcamAndPracticeTab(CreativeStudioModalView v)
+        {
+            WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
+            if (wm == null) return;
+
+            bool streaming = wm.IsMirrorEnabled;
+            if (v.WebcamLiveBadgeRoot != null) v.WebcamLiveBadgeRoot.SetActive(streaming);
+            if (v.WebcamMirrorToggleLabel != null) v.WebcamMirrorToggleLabel.text = streaming ? "Stop Webcam Mirror" : "Start Webcam Mirror";
+            SetButtonHighlight(v.WebcamMirrorToggleButton, streaming, DesktopUiTheme.AccentDanger, DesktopUiTheme.AccentEmerald);
+
+            if (v.WebcamFlipToggleLabel != null) v.WebcamFlipToggleLabel.text = wm.MirrorFlip ? "Flip: On" : "Flip: Off";
+            SetButtonHighlight(v.WebcamFlipToggleButton, wm.MirrorFlip, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextMuted);
+
+            DancePracticeState ps = wm.PracticeState;
+            if (v.PracticeStartLabel != null) v.PracticeStartLabel.text = ps.IsActive ? "Stop Practice Mode" : "Start 4-Beat Count-In Practice";
+            SetButtonHighlight(v.PracticeStartButton, ps.IsActive, DesktopUiTheme.AccentDanger, DesktopUiTheme.AccentCyan);
+            if (v.PracticeTempoValueText != null) v.PracticeTempoValueText.text = $"{ps.TempoScale.ToString("0.00", CultureInfo.InvariantCulture)}x";
+            if (v.PracticeAbStatusText != null)
+            {
+                v.PracticeAbStatusText.text = ps.HasAbLoop
+                    ? $"A-B Loop: {ps.LoopStartSec:0.0}s -> {ps.LoopEndSec:0.0}s"
+                    : "A-B Loop: Off";
+            }
+            if (v.RecordVrmaLabel != null) v.RecordVrmaLabel.text = _isRecording ? "Stop & Solve .vrma" : "Record -> .vrma Take";
+        }
+
+        private void OnToggleMvIntervalClicked()
+        {
+            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
+            if (mv == null) return;
+            _ctx.ResetPointerIdle();
+            mv.BeatCutInterval = mv.BeatCutInterval == 4 ? 8 : 4;
+            SyncMvTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private void OnToggleMvDofClicked()
+        {
+            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
+            if (mv == null) return;
+            _ctx.ResetPointerIdle();
+            mv.DofBokehEnabled = !mv.DofBokehEnabled;
+            SyncMvTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private void OnToggleMvSparkleClicked()
+        {
+            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
+            if (mv == null) return;
+            _ctx.ResetPointerIdle();
+            mv.SparkleBurstsEnabled = !mv.SparkleBurstsEnabled;
+            SyncMvTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private void OnToggleMvDirectorClicked()
+        {
+            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
+            if (mv == null) return;
+            _ctx.ResetPointerIdle();
+            if (mv.IsDirectorActive) mv.StopDirector();
+            else mv.StartDirector(startSoloDanceIfInactive: true);
+            SyncFromState();
+        }
+
+        private async Task OnExportMp4ClickedAsync()
+        {
+            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (mv == null || v == null || _ctx.IsShutdown) return;
+
+            _ctx.ResetPointerIdle();
+            string outPath = _ctx.WindowAdapter?.SaveFileDialog(
+                "Export Music Video (.mp4)", "MP4 Video (*.mp4)|*.mp4", "mp4", "miyuki_mv.mp4");
+            if (string.IsNullOrWhiteSpace(outPath)) return;
+
+            if (v.MvCancelExportButton != null) v.MvCancelExportButton.interactable = true;
+            MvExportProgress result = await mv.ExportMusicVideoAsync(
+                outPath, 1920, 1080, 30f, 8f,
+                p =>
+                {
+                    if (!_ctx.IsShutdown && v.MvStatusText != null)
+                    {
+                        v.MvStatusText.text = $"{p.StageLabel} ({Mathf.RoundToInt(p.Progress01 * 100f)}%)";
+                    }
+                },
+                ct: _ctx.ShutdownToken);
+
+            if (_ctx.IsShutdown || _ctx.View == null) return;
+            if (v.MvStatusText != null)
+            {
+                v.MvStatusText.text = result.Succeeded
+                    ? $"Exported {Path.GetFileName(result.OutputPath)}!"
+                    : $"MV Export: {result.ErrorMessage}";
+                v.MvStatusText.color = result.Succeeded ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentDanger;
+            }
+            SyncMvTab(v);
+        }
+
+        private void OnToggleWebcamMirrorClicked()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (wm == null || v == null) return;
+            _ctx.ResetPointerIdle();
+            if (wm.IsMirrorEnabled) wm.StopMirror();
+            else wm.StartMirror("0", 30);
+
+            if (v.WebcamStatusText != null)
+            {
+                v.WebcamStatusText.text = wm.IsMirrorEnabled
+                    ? "Streaming live pose via loopback UDP (zero disk frames)."
+                    : (string.IsNullOrEmpty(wm.MirrorState.LastError) ? "Webcam mirror stopped." : wm.MirrorState.LastError);
+            }
+            SyncFromState();
+        }
+
+        private void OnStopWebcamClicked()
+        {
+            _ctx?.ResetPointerIdle();
+            _ctx?.WebcamPoseMirrorService?.StopMirror();
+            SyncFromState();
+        }
+
+        private void OnToggleMirrorFlipClicked()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            if (wm == null) return;
+            _ctx.ResetPointerIdle();
+            wm.MirrorFlip = !wm.MirrorFlip;
+            SyncFromState();
+        }
+
+        private void OnTogglePracticeClicked()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            if (wm == null) return;
+            _ctx.ResetPointerIdle();
+            if (wm.PracticeState.IsActive) wm.StopPractice();
+            else wm.StartPractice(tempoScale: wm.PracticeState.TempoScale);
+            SyncFromState();
+        }
+
+        private void AdjustPracticeTempo(float delta)
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            if (wm == null) return;
+            _ctx.ResetPointerIdle();
+            wm.SetPracticeTempo(wm.PracticeState.TempoScale + delta);
+            SyncWebcamAndPracticeTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private void OnSetLoopAClicked()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            if (wm == null) return;
+            _ctx.ResetPointerIdle();
+            float cur = _ctx.Bridge?.DanceController != null ? _ctx.Bridge.DanceController.TrackElapsedSeconds : 0f;
+            float end = wm.PracticeState.HasAbLoop ? Math.Max(cur + 1f, wm.PracticeState.LoopEndSec) : cur + 4f;
+            wm.SetAbLoop(cur, end);
+            SyncWebcamAndPracticeTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private void OnSetLoopBClicked()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            if (wm == null) return;
+            _ctx.ResetPointerIdle();
+            float cur = _ctx.Bridge?.DanceController != null ? _ctx.Bridge.DanceController.TrackElapsedSeconds : 4f;
+            float start = wm.PracticeState.HasAbLoop ? Math.Min(wm.PracticeState.LoopStartSec, Math.Max(0f, cur - 0.5f)) : 0f;
+            wm.SetAbLoop(start, Math.Max(start + 0.5f, cur));
+            SyncWebcamAndPracticeTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private void OnClearAbLoopClicked()
+        {
+            _ctx?.ResetPointerIdle();
+            _ctx?.WebcamPoseMirrorService?.ClearAbLoop();
+            SyncWebcamAndPracticeTab(_ctx.View?.CreativeStudioView);
+        }
+
+        private async Task OnToggleRecordVrmaClickedAsync()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (wm == null || v == null || _ctx.IsShutdown) return;
+            _ctx.ResetPointerIdle();
+
+            if (!_isRecording)
+            {
+                _isRecording = wm.StartRecording("0", 30);
+                if (v.WebcamStatusText != null)
+                {
+                    v.WebcamStatusText.text = _isRecording
+                        ? "Recording pose NPZ in memory-safe stream... click again to solve & retarget .vrma."
+                        : $"Could not start recording: {wm.MirrorState.LastError}";
+                }
+                SyncWebcamAndPracticeTab(v);
+                return;
+            }
+
+            _isRecording = false;
+            if (v.WebcamStatusText != null) v.WebcamStatusText.text = "Solving RTMW3D & retargeting to .vrma...";
+            SyncWebcamAndPracticeTab(v);
+
+            string vrmaPath = await wm.StopRecordingAndConvertToVrmaAsync(ct: _ctx.ShutdownToken);
+            if (_ctx.IsShutdown || _ctx.View == null) return;
+            if (v.WebcamStatusText != null)
+            {
+                v.WebcamStatusText.text = !string.IsNullOrEmpty(vrmaPath)
+                    ? $"Loaded recorded dance: {Path.GetFileName(vrmaPath)}"
+                    : $"Record -> .vrma failed: {wm.MirrorState.LastError}";
+            }
+            SyncFromState();
+        }
+
+        internal static void SetButtonHighlight(Button btn, bool active, Color activeText, Color inactiveText)
+        {
+            if (btn == null) return;
+            if (btn.targetGraphic != null) btn.targetGraphic.color = active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            TextMeshProUGUI lbl = btn.GetComponentInChildren<TextMeshProUGUI>();
+            if (lbl != null) lbl.color = active ? activeText : inactiveText;
+        }
+    }
+}

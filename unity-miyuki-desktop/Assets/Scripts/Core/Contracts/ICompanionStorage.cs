@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace JoyfulPascal.Desktop.Storage
 {
@@ -44,6 +46,12 @@ namespace JoyfulPascal.Desktop.Storage
 
         WatchAlongSettingsDto LoadWatchAlongSettings();
         void SaveWatchAlongSettings(WatchAlongSettingsDto settings);
+
+        IReadOnlyList<PhotoDiaryEntrySummaryDto> LoadPhotoDiaryEntries();
+        void SavePhotoDiaryEntries(IEnumerable<PhotoDiaryEntrySummaryDto> entries);
+        Task<bool> SavePhotoDiaryBlobsAsync(string entryId, byte[] fullImageBytes, byte[] thumbnailBytes, CancellationToken ct = default);
+        Task<byte[]> LoadPhotoDiaryImageBytesAsync(string entryId, bool thumbnail = false, CancellationToken ct = default);
+        void DeletePhotoDiaryBlobs(string entryId);
 
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);

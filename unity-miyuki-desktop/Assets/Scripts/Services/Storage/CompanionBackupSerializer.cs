@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
@@ -27,6 +28,9 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxRecentGroupTurns = 60;
         public const int MaxRagDocuments = 16;
         public const int MaxRagChunks = 400;
+        public const int MaxPhotoDiaryEntries = 32;
+
+        private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
 
         private const int MaxShortStringLength = 64;
         private const int MaxTitleLength = 200;
@@ -71,7 +75,8 @@ namespace JoyfulPascal.Desktop.Storage
                 { "chatHistory", SerializeChatHistory(safe.chatHistory) },
                 { "todos", SerializeTodos(safe.todos) },
                 { "reminders", SerializeReminders(safe.reminders) },
-                { "ragDocuments", SerializeRagDocumentSummaries(safe.ragDocuments) }
+                { "ragDocuments", SerializeRagDocumentSummaries(safe.ragDocuments) },
+                { "photoDiaryEntries", SerializePhotoDiaryEntries(safe.photoDiaryEntries) }
             };
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
@@ -156,7 +161,8 @@ namespace JoyfulPascal.Desktop.Storage
                 todos = ParseTodos(GetArray(root, "todos")),
                 reminders = ParseReminders(GetArray(root, "reminders")),
                 characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster")),
-                ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments"))
+                ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments")),
+                photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -212,7 +218,8 @@ namespace JoyfulPascal.Desktop.Storage
                 todos = SanitizeTodos(src.todos),
                 reminders = SanitizeReminders(src.reminders),
                 characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null,
-                ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments)
+                ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments),
+                photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries)
             };
         }
 
@@ -1441,7 +1448,7 @@ namespace JoyfulPascal.Desktop.Storage
                 syncPattern = NormalizeWhitelist(src.syncPattern, "Unison", "Unison", "Mirror", "CanonWave"),
                 canonBeatLag = SanitizeFloat(src.canonBeatLag, 0.5f, 0f, 2.0f),
                 cameraMode = NormalizeWhitelist(src.cameraMode, "WideFormation", "WideFormation", "AutoSoloistCuts"),
-                stageMode = NormalizeWhitelist(src.stageMode, "CrystalHoloStage", "CrystalHoloStage", "CozyRoomOpenFloor"),
+                stageMode = NormalizeWhitelist(src.stageMode, "CrystalHoloStage", "CrystalHoloStage", "CozyRoomOpenFloor", "NightBalcony"),
                 groupBanterEnabled = src.groupBanterEnabled,
                 rosterMemberIds = ids
             };
@@ -1752,6 +1759,99 @@ namespace JoyfulPascal.Desktop.Storage
                     { "sourceKind", d.sourceKind },
                     { "chunkCount", d.chunkCount },
                     { "indexedAtMs", d.indexedAtMs }
+                });
+            }
+            return list;
+        }
+
+        public static List<PhotoDiaryEntrySummaryDto> ParsePhotoDiaryEntries(List<object> arr)
+        {
+            var list = new List<PhotoDiaryEntrySummaryDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new PhotoDiaryEntrySummaryDto
+                {
+                    entryId = ReadString(item, "entryId", string.Empty),
+                    title = ReadString(item, "title", string.Empty),
+                    caption = ReadString(item, "caption", string.Empty),
+                    mood = ReadString(item, "mood", "neutral"),
+                    stagePreset = ReadString(item, "stagePreset", "Cozy Study Desk"),
+                    weather = ReadString(item, "weather", "Clear"),
+                    characterNames = ReadString(item, "characterNames", "Shiba Miyuki"),
+                    contentHash = ReadString(item, "contentHash", string.Empty),
+                    capturedAtMs = ReadLong(item, "capturedAtMs", 0L, 0L, long.MaxValue),
+                    sourceDevice = ReadString(item, "sourceDevice", "Desktop")
+                });
+            }
+            return list;
+        }
+
+        public static List<PhotoDiaryEntrySummaryDto> SanitizePhotoDiaryEntries(IEnumerable<PhotoDiaryEntrySummaryDto> input)
+        {
+            var result = new List<PhotoDiaryEntrySummaryDto>();
+            if (input == null) return result;
+
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (PhotoDiaryEntrySummaryDto item in input)
+            {
+                if (item == null) continue;
+
+                string entryId = CleanString(item.entryId, string.Empty, 64, allowNewlines: false);
+                if (entryId.Length == 0 || !ValidPhotoEntryIdRegex.IsMatch(entryId) || !seenIds.Add(entryId))
+                {
+                    continue;
+                }
+
+                result.Add(new PhotoDiaryEntrySummaryDto
+                {
+                    entryId = entryId,
+                    title = CleanString(item.title, "Photo Moment", 120, allowNewlines: false),
+                    caption = CleanString(item.caption, string.Empty, 400, allowNewlines: true),
+                    mood = CleanString(item.mood, "neutral", 32, allowNewlines: false),
+                    stagePreset = CleanString(item.stagePreset, "Cozy Study Desk", 64, allowNewlines: false),
+                    weather = CleanString(item.weather, "Clear", 32, allowNewlines: false),
+                    characterNames = CleanString(item.characterNames, "Shiba Miyuki", 200, allowNewlines: false),
+                    contentHash = CleanString(item.contentHash, string.Empty, 128, allowNewlines: false),
+                    capturedAtMs = Math.Max(0L, item.capturedAtMs),
+                    sourceDevice = CleanString(item.sourceDevice, "Desktop", 64, allowNewlines: false)
+                });
+            }
+
+            result.Sort((a, b) =>
+            {
+                int tsCmp = b.capturedAtMs.CompareTo(a.capturedAtMs);
+                return tsCmp != 0 ? tsCmp : string.Compare(a.entryId, b.entryId, StringComparison.OrdinalIgnoreCase);
+            });
+            if (result.Count > MaxPhotoDiaryEntries)
+            {
+                result.RemoveRange(MaxPhotoDiaryEntries, result.Count - MaxPhotoDiaryEntries);
+            }
+            return result;
+        }
+
+        public static List<object> SerializePhotoDiaryEntries(IReadOnlyList<PhotoDiaryEntrySummaryDto> entries)
+        {
+            var list = new List<object>(entries != null ? entries.Count : 0);
+            if (entries == null) return list;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                PhotoDiaryEntrySummaryDto p = entries[i];
+                if (p == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "entryId", p.entryId },
+                    { "title", p.title },
+                    { "caption", p.caption },
+                    { "mood", p.mood },
+                    { "stagePreset", p.stagePreset },
+                    { "weather", p.weather },
+                    { "characterNames", p.characterNames },
+                    { "contentHash", p.contentHash },
+                    { "capturedAtMs", p.capturedAtMs },
+                    { "sourceDevice", p.sourceDevice }
                 });
             }
             return list;

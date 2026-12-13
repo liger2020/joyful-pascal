@@ -9,6 +9,8 @@ import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.GroupChatTurn
 import com.joyfulpascal.companion.data.MemoryBlock
+import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
+import com.joyfulpascal.companion.data.PhotoDiaryStoreManager
 import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RosterStore
@@ -21,11 +23,13 @@ data class LanSyncMergeReport(
   val chatMessagesCount: Int,
   val focusDaysCount: Int,
   val adoptedRemoteSettings: Boolean,
-  val ragDocumentsCount: Int = 0
+  val ragDocumentsCount: Int = 0,
+  val photoDiaryCount: Int = 0
 ) {
   fun toSummaryString(): String =
     "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days" +
-      if (ragDocumentsCount > 0) ", $ragDocumentsCount study docs" else ""
+      (if (ragDocumentsCount > 0) ", $ragDocumentsCount study docs" else "") +
+      (if (photoDiaryCount > 0) ", $photoDiaryCount photos" else "")
 }
 
 /**
@@ -58,6 +62,7 @@ object LanSyncMergeEngine {
     val mergedSettings = mergeSettings(local.settings, remote.settings, adoptRemote)
     val mergedRoster = mergeCharacterRosters(local.characterRoster, remote.characterRoster)
     val mergedRagDocs = mergeRagDocuments(local.ragDocuments, remote.ragDocuments)
+    val mergedPhotos = mergePhotoDiaryEntries(local.photoDiaryEntries, remote.photoDiaryEntries)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -69,7 +74,8 @@ object LanSyncMergeEngine {
       dailyFocusHistory = mergedFocus,
       storyArcs = mergedArcs,
       characterRoster = mergedRoster,
-      ragDocuments = mergedRagDocs
+      ragDocuments = mergedRagDocs,
+      photoDiaryEntries = mergedPhotos
     )
 
     val report = LanSyncMergeReport(
@@ -77,7 +83,8 @@ object LanSyncMergeEngine {
       chatMessagesCount = mergedChat.size,
       focusDaysCount = mergedFocus.size,
       adoptedRemoteSettings = adoptRemote,
-      ragDocumentsCount = mergedRagDocs.size
+      ragDocumentsCount = mergedRagDocs.size,
+      photoDiaryCount = mergedPhotos.size
     )
     return Pair(mergedBundle, report)
   }
@@ -360,6 +367,49 @@ object LanSyncMergeEngine {
     return byKey.values
       .sortedWith(compareByDescending<RagDocumentSummary> { it.indexedAtMs }.thenBy { it.docId })
       .take(RagKnowledgeStoreManager.MAX_RAG_DOCUMENTS)
+  }
+
+  fun mergePhotoDiaryEntries(
+    localEntries: List<PhotoDiaryEntrySummary>,
+    remoteEntries: List<PhotoDiaryEntrySummary>
+  ): List<PhotoDiaryEntrySummary> {
+    val byId = LinkedHashMap<String, PhotoDiaryEntrySummary>()
+    val hashToId = HashMap<String, String>()
+
+    fun fold(list: List<PhotoDiaryEntrySummary>, defaultSource: String) {
+      for (raw in list) {
+        val clean = PhotoDiaryStoreManager.sanitizeSummary(raw, defaultSourceDevice = defaultSource) ?: continue
+        val idKey = clean.entryId.lowercase()
+        val hashKey = clean.contentHash.trim().lowercase()
+        val matchId = when {
+          byId.containsKey(idKey) -> idKey
+          hashKey.isNotEmpty() && hashToId.containsKey(hashKey) -> hashToId[hashKey]
+          else -> null
+        }
+        if (matchId == null) {
+          byId[idKey] = clean
+          if (hashKey.isNotEmpty()) hashToId[hashKey] = idKey
+        } else {
+          val existing = byId.getValue(matchId)
+          if (clean.capturedAtMs > existing.capturedAtMs) {
+            if (matchId != idKey) {
+              byId.remove(matchId)
+            }
+            byId[idKey] = clean
+            val oldHash = existing.contentHash.trim().lowercase()
+            if (oldHash.isNotEmpty()) hashToId.remove(oldHash)
+            if (hashKey.isNotEmpty()) hashToId[hashKey] = idKey
+          }
+        }
+      }
+    }
+
+    fold(localEntries, "Android")
+    fold(remoteEntries, "Desktop")
+
+    return byId.values
+      .sortedWith(compareByDescending<PhotoDiaryEntrySummary> { it.capturedAtMs }.thenBy { it.entryId.lowercase() })
+      .take(PhotoDiaryStoreManager.MAX_PHOTO_DIARY_ENTRIES)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

@@ -27,7 +27,7 @@ internal class RosterStore(
     val VALID_FORMATIONS = setOf("Duo", "Triangle", "VShape", "Diamond", "Line5")
     val VALID_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
     val VALID_CAMERA_MODES = setOf("WideFormation", "AutoSoloistCuts")
-    val VALID_STAGE_MODES = setOf("CrystalHoloStage", "CozyRoomOpenFloor")
+    val VALID_STAGE_MODES = setOf("CrystalHoloStage", "CozyRoomOpenFloor", "NightBalcony")
 
     private val CLONE_ACCENTS = listOf("#34D399", "#A78BFA", "#FBBF24", "#FB7185")
     private val HEX_COLOR_REGEX = Regex("^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")

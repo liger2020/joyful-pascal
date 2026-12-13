@@ -7,6 +7,7 @@ using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Creative;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
@@ -51,6 +52,9 @@ namespace JoyfulPascal.Desktop.UI
         public GroupChatDirectorService GroupChatService;
         public WatchAlongVlmService WatchAlongService;
         public LocalRagStudyService RagStudyService;
+        public MusicVideoDirectorService MusicVideoDirectorService;
+        public WebcamPoseMirrorService WebcamPoseMirrorService;
+        public PhotoModeDiaryService PhotoModeDiaryService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -140,6 +144,9 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.GroupChatService);
             context.TryGetService(out ctx.WatchAlongService);
             context.TryGetService(out ctx.RagStudyService);
+            context.TryGetService(out ctx.MusicVideoDirectorService);
+            context.TryGetService(out ctx.WebcamPoseMirrorService);
+            context.TryGetService(out ctx.PhotoModeDiaryService);
 
             if (ctx.VoiceSidecarManager != null)
             {

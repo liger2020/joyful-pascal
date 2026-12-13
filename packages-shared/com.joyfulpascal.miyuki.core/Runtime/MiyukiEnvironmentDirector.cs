@@ -151,6 +151,7 @@ namespace JoyfulPascal.Miyuki.Core
         private Texture2D _deskLampSpotCookie;
         private MiyukiIblProbeController _iblProbeController;
         private MiyukiAvatarContext _context;
+        private bool? _lastWeatherBackdropVisible;
 
         public MiyukiAvatarContext AvatarContext => _context;
 
@@ -180,6 +181,7 @@ namespace JoyfulPascal.Miyuki.Core
         public EnvironmentLookState LastAppliedLookState => _lastAppliedLookState;
         public float CurrentRainGlassIntensity => _rainGlassWeight;
         public float CrossFadeSeconds => crossFadeSeconds;
+        public bool ExternalLightingOverrideActive { get; set; }
 
         public bool QuietLateNightWarmthEnabled
         {
@@ -730,14 +732,25 @@ namespace JoyfulPascal.Miyuki.Core
             _lastAppliedLookState = s;
 
             bool driveSceneLights = backdropController == null ||
-                ((backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
-                  backdropController.ActivePreset == StudioBackdropPreset.ModernLoft ||
-                  backdropController.ActivePreset == StudioBackdropPreset.CafeWindow) &&
+                (((!backdropController.IsDanceMode &&
+                   (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
+                    backdropController.ActivePreset == StudioBackdropPreset.ModernLoft ||
+                    backdropController.ActivePreset == StudioBackdropPreset.CafeWindow ||
+                    backdropController.ActivePreset == StudioBackdropPreset.NightBalcony)) ||
+                  (backdropController.IsDanceMode &&
+                   (backdropController.ActiveDanceStageMode == DanceStageMode.CozyRoomOpenFloor ||
+                    backdropController.ActiveDanceStageMode == DanceStageMode.NightBalcony))) &&
                  backdropController.gameObject.activeInHierarchy);
 
             backdropController?.UpdateStageWorkPeriodVisuals(ResolvedWorkPeriod);
 
-            if (driveSceneLights)
+            bool currentWeatherBackdropVisible = ComputeWeatherBackdropVisible();
+            if (!_lastWeatherBackdropVisible.HasValue || _lastWeatherBackdropVisible.Value != currentWeatherBackdropVisible)
+            {
+                ApplyWeatherVisibilityImmediate();
+            }
+
+            if (driveSceneLights && !ExternalLightingOverrideActive)
             {
                 if (keyLight != null)
                 {
@@ -783,7 +796,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 ApplyMToonGlobalRimTint(s.mtoonGlobalRimTint);
             }
-            else if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            else if (!ExternalLightingOverrideActive && MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             }
@@ -916,7 +929,7 @@ namespace JoyfulPascal.Miyuki.Core
                 glowCol = Color.HSVToRGB(hue, 0.65f, 1.0f);
                 glowInt = 0.14f + 0.34f * burst;
 
-                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                if (!ExternalLightingOverrideActive && MiyukiAvatarContext.CanWriteGlobals(_context))
                 {
                     Shader.SetGlobalColor("_MiyukiRimColor", Color.Lerp(_currentState.rimColor, glowCol, 0.28f * burst));
                     Shader.SetGlobalFloat("_MiyukiRimIntensity", _currentState.rimIntensity + 0.14f * burst);
@@ -946,20 +959,32 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private bool ComputeWeatherBackdropVisible()
+        {
+            return backdropController == null ||
+                (((!backdropController.IsDanceMode &&
+                   (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
+                    backdropController.ActivePreset == StudioBackdropPreset.NightBalcony)) ||
+                  (backdropController.IsDanceMode &&
+                   (backdropController.ActiveDanceStageMode == DanceStageMode.CozyRoomOpenFloor ||
+                    backdropController.ActiveDanceStageMode == DanceStageMode.NightBalcony))) &&
+                 backdropController.gameObject.activeInHierarchy);
+        }
+
         private void ApplyWeatherVisibilityImmediate()
         {
-            bool deskVisible = backdropController == null ||
-                (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk && backdropController.gameObject.activeInHierarchy);
+            bool weatherBackdropVisible = ComputeWeatherBackdropVisible();
+            _lastWeatherBackdropVisible = weatherBackdropVisible;
             if (weatherVfxRoot != null)
             {
-                weatherVfxRoot.SetActive(deskVisible && weatherPreset != WeatherPreset.Clear);
+                weatherVfxRoot.SetActive(weatherBackdropVisible && weatherPreset != WeatherPreset.Clear);
             }
 
-            ToggleEmitter(lightRainEmitter, deskVisible && weatherPreset == WeatherPreset.LightRain);
-            ToggleEmitter(snowflakesEmitter, deskVisible && weatherPreset == WeatherPreset.Snowflakes);
-            ToggleEmitter(cherryBlossomsEmitter, deskVisible && weatherPreset == WeatherPreset.CherryBlossoms);
-            ToggleEmitter(shootingStarsEmitter, deskVisible && weatherPreset == WeatherPreset.ShootingStars);
-            ToggleEmitter(fireworksEmitter, deskVisible && weatherPreset == WeatherPreset.Fireworks);
+            ToggleEmitter(lightRainEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.LightRain);
+            ToggleEmitter(snowflakesEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.Snowflakes);
+            ToggleEmitter(cherryBlossomsEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.CherryBlossoms);
+            ToggleEmitter(shootingStarsEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.ShootingStars);
+            ToggleEmitter(fireworksEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.Fireworks);
         }
 
         private static void ToggleEmitter(ParticleSystem ps, bool active)

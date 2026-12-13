@@ -120,6 +120,8 @@ namespace JoyfulPascal.Miyuki.Core
         private Vector3 _danceBlendFromHipsPos;
         private float _danceBlendElapsed = DanceCrossFadeSeconds;
         private bool _isDanceCrossFading;
+        private bool _externalTimeDriveActive;
+        private float _externalDriveTimeSec;
 
         public Task<bool> PendingExternalLoadTask { get; private set; }
 
@@ -144,6 +146,24 @@ namespace JoyfulPascal.Miyuki.Core
         public int ActiveChoreographyBeatIndex => _activeChoreographyBeatIndex;
         public DanceStageMode ActiveStageMode => stageMode;
         public float DanceTimeSeconds => _danceTimeSec;
+        public float TrackElapsedSeconds => _danceTimeSec;
+        public float EffectiveBpm
+        {
+            get
+            {
+                if (_activeKind == DanceRoutineKind.CustomChoreography && _activeChoreography != null && _activeChoreography.bpm > 1f)
+                {
+                    return Mathf.Clamp(_activeChoreography.bpm, ChoreographySequenceSerializer.MinBpm, ChoreographySequenceSerializer.MaxBpm);
+                }
+                if (_audioSource != null && _audioSource.EstimatedBpm > 10f)
+                {
+                    return Mathf.Clamp(_audioSource.EstimatedBpm, 60f, 180f);
+                }
+                return 120f;
+            }
+        }
+        public float CurrentBeatFloat => Mathf.Max(0f, _danceTimeSec * (EffectiveBpm / 60f) * ActiveTempoScale);
+        public int CurrentBeatIndex => Mathf.FloorToInt(CurrentBeatFloat);
         public bool IsUsingPairedAudio => _usingPairedAudio;
         public bool IsLoadingExternal => _isLoadingExternal;
         public bool HasExternalCameraTrack => _activeCameraVmdData != null && _activeCameraVmdData.HasCameraTrack;
@@ -404,6 +424,8 @@ namespace JoyfulPascal.Miyuki.Core
             CancelPendingExternalLoad();
             isDanceActive = false;
             _usingPairedAudio = false;
+            _externalTimeDriveActive = false;
+            _externalDriveTimeSec = 0f;
             _activeChoreographyBeatIndex = -1;
             _lastChoreographyMoveId = null;
             _lastChoreographyClipName = null;
@@ -779,6 +801,17 @@ namespace JoyfulPascal.Miyuki.Core
             _isLoadingExternal = false;
         }
 
+        public void SetExternalTimeDrive(bool enabled, float timeSeconds = 0f)
+        {
+            _externalTimeDriveActive = enabled;
+            if (enabled)
+            {
+                _externalDriveTimeSec = (!float.IsNaN(timeSeconds) && !float.IsInfinity(timeSeconds))
+                    ? Mathf.Max(0f, timeSeconds)
+                    : 0f;
+            }
+        }
+
         public void SetForceOverlayRootClampForTesting(bool forceClamp)
         {
             _forceOverlayRootClamp = forceClamp;
@@ -792,7 +825,11 @@ namespace JoyfulPascal.Miyuki.Core
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
             float beatPulse = SampleAudioBeat(safeDt, out float vocalEnergy, out int beatCount, out IReadOnlyList<float> eqBands);
 
-            if (_usingPairedAudio && _audioSource != null && _audioSource.IsMusicPlaying)
+            if (_externalTimeDriveActive)
+            {
+                _danceTimeSec = _externalDriveTimeSec;
+            }
+            else if (_usingPairedAudio && _audioSource != null && _audioSource.IsMusicPlaying)
             {
                 _danceTimeSec = _audioSource.MusicPlaybackTimeSeconds;
             }
@@ -902,6 +939,39 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 cameraDirector.PreviewMvShot(mvShotIndex, 0.5f, poseHost != null ? poseHost.GetHipsWorldPosition() : Vector3.zero);
             }
+        }
+
+        public void EvaluateDanceFrameAtTime(float elapsedSec)
+        {
+            ResolveReferences();
+            CancelDanceCrossFade();
+            float safeTime = (!float.IsNaN(elapsedSec) && !float.IsInfinity(elapsedSec))
+                ? Mathf.Max(0f, elapsedSec)
+                : 0f;
+
+            if (safeTime < _danceTimeSec - 0.05f)
+            {
+                _autoBlinkElapsed = -1f;
+                _nextAutoBlinkTime = safeTime + 3.1f;
+                _winkEnvelope = 0f;
+                _lastWinkBeat = -1;
+            }
+
+            _danceTimeSec = safeTime;
+            float bpm = EffectiveBpm;
+            float beatFloat = Mathf.Max(0f, _danceTimeSec * (bpm / 60f) * ActiveTempoScale);
+            float beatPhase = Mathf.Repeat(beatFloat, 1.0f);
+            float beatPulse = Mathf.Exp(-beatPhase * 5.2f);
+            int beatCount = Mathf.FloorToInt(beatFloat);
+
+            var poseHost = PoseHost;
+            if (poseHost != null)
+            {
+                poseHost.RestoreRestPosesPublic();
+                EvaluateCurrentMotionPose(stepDt: 0f, applyPostAdjustments: true);
+                StepDanceFacialAndLipMotion(0.016f, beatPulse, beatCount, vocalEnergy: 0f);
+            }
+            backdropController?.SetDanceAudioVisuals(beatPulse, _audioSource?.EqBands01);
         }
 
         private void BeginLiveDanceCrossFade()

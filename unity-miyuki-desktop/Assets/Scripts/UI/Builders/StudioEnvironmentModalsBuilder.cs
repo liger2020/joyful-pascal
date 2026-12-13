@@ -170,8 +170,9 @@ namespace JoyfulPascal.Desktop.UI
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {
                 ("Modern Loft", "Modern Loft"),
-                ("Cafe Window", "Cafe Window")
-            }, 2, DesktopUiTheme.TextPrimary, view.EnvRoomStageButtons);
+                ("Cafe Window", "Cafe Window"),
+                ("Night Balcony", "Night Balcony")
+            }, 3, DesktopUiTheme.TextPrimary, view.EnvRoomStageButtons);
 
             view.EnvRoomRealismSlider = DesktopUiTheme.CreateLabeledSlider("EnvRoomRealismSlider", content, theme, "Room Realism Blend", 0f, 1f, 0f, out view.EnvRoomRealismValueText, DesktopUiTheme.AccentRose);
 

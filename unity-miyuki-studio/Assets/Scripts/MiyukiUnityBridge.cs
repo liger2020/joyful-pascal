@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UniGLTF.SpringBoneJobs.Blittables;
 using UniVRM10;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -138,6 +139,35 @@ namespace JoyfulPascal.Companion
         private Vector3 _camTargetVelocity;
 
         private bool _isOverlayMode;
+        private bool _isPoseFrozen;
+        private readonly Dictionary<Transform, Quaternion> _frozenBoneLocalRotations = new Dictionary<Transform, Quaternion>(64);
+        private Vector3 _frozenHipsLocalPosition;
+        private GroupDanceDirector _cachedGroupDanceDirector;
+
+        private bool _hasPhotoLightingOverride;
+        private float _photoKeyIntensity = 0.85f;
+        private float _photoKeyYawDeg;
+        private float _photoKeyPitchDeg;
+        private float _photoRimIntensity = 0.58f;
+        private Color _photoRimColor = Color.white;
+        private float _photoAmbientIntensity = 0.56f;
+        private bool _hasSavedPhotoLightingState;
+        private Color _savedKeyLightColor = Color.white;
+        private float _savedKeyLightIntensity = 0.85f;
+        private Quaternion _savedKeyLightRotation = Quaternion.identity;
+        private bool _savedKeyLightEnabled = true;
+        private LightType _savedKeyLightType = LightType.Directional;
+        private AmbientMode _savedAmbientMode = AmbientMode.Trilight;
+        private Color _savedAmbientSky;
+        private Color _savedAmbientEquator;
+        private Color _savedAmbientGround;
+        private Color _savedGlobalRimColor;
+        private float _savedGlobalRimIntensity;
+        private Color _savedGlobalFillColor;
+
+        private ILivePoseOverrideProvider _livePoseOverrideProvider;
+        private bool _wasLivePoseOverrideActive;
+        private readonly Dictionary<string, float> _livePoseExprScratch = new Dictionary<string, float>(16, StringComparer.OrdinalIgnoreCase);
 
         private bool CanWriteGlobalState => MiyukiAvatarContext.CanWriteGlobals(_avatarContext);
         private bool IsPrimaryAvatarContext() => _avatarContext == null || _avatarContext.IsPrimaryAvatar;
@@ -218,6 +248,9 @@ namespace JoyfulPascal.Companion
         public GameObject AvatarRoot => gameObject;
         public float GestureBlendProgress => PoseCompositor.GestureBlendProgress;
         public float GestureBlendWeightEased => PoseCompositor.GestureBlendWeightEased;
+        public bool IsPoseFrozen => _isPoseFrozen;
+        public bool HasPhotoLightingOverride => _hasPhotoLightingOverride;
+        public ILivePoseOverrideProvider LivePoseOverrideProvider => _livePoseOverrideProvider;
 
         private void Awake()
         {
@@ -294,7 +327,7 @@ namespace JoyfulPascal.Companion
 
         private void Update()
         {
-            if (_gestureTimer > 0f)
+            if (!_isPoseFrozen && _gestureTimer > 0f)
             {
                 _gestureTimer -= Time.deltaTime;
                 if (_gestureTimer <= 0f && !string.Equals(currentGesture, "Idle", StringComparison.OrdinalIgnoreCase))
@@ -312,15 +345,47 @@ namespace JoyfulPascal.Companion
             float dt = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
             Transform rootTf = AvatarRoot.transform;
 
+            if (_isPoseFrozen)
+            {
+                RestoreFrozenBoneSnapshot();
+                ExpressionController.StepExpressionBlending(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
+                ExpressionController.StepVisemeCoarticulation(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
+                ExpressionController.StepMicroAndDrapeExpressions(isSeatedMode, PoseCompositor.HeadpatDynamicsWeight, vrmInstance, characterMesh, characterMeshes);
+                ApplyFrozenEyeGazeOverlay(rootTf);
+                UpdateContactShadowsPublic();
+                StepCameraTransition(dt);
+                StepLightingTransition(dt);
+                ShaderGlobals.UpdateGlobals(0f, rootTf, PoseCompositor.HeadBone, ExpressionController.HappyWeight, PoseCompositor.ElapsedDynamicsTime, PoseCompositor);
+                return;
+            }
+
             PoseCompositor.EnsureTouchSpringColliderReconstructedIfReady(vrmInstance, IsVrmRuntimeReady());
             PoseCompositor.RestoreRestPoses();
             bool dancing = danceController != null && danceController.IsDanceActive;
             if (dancing)
             {
+                _wasLivePoseOverrideActive = false;
                 danceController.StepDancePose(dt);
+            }
+            else if (_livePoseOverrideProvider != null &&
+                     _livePoseOverrideProvider.IsLivePoseOverrideActive &&
+                     _livePoseOverrideProvider.TrySampleLivePose(out LivePoseFrame livePoseFrame) &&
+                     livePoseFrame != null)
+            {
+                _wasLivePoseOverrideActive = true;
+                ApplyLivePoseOverrideFrame(rootTf, livePoseFrame);
             }
             else
             {
+                if (_wasLivePoseOverrideActive)
+                {
+                    _wasLivePoseOverrideActive = false;
+                    ClearDanceFacialOverrides();
+                    if (isSeatedMode)
+                    {
+                        ExpressionController.OnSeatedModeChanged(true, vrmInstance, characterMesh, characterMeshes);
+                    }
+                }
                 PoseCompositor.EvaluateGesturePose(
                     dt,
                     rootTf,
@@ -1225,13 +1290,15 @@ namespace JoyfulPascal.Companion
             }
             if (environmentDirector != null && !isArPassthrough &&
                 (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase)))
+                 string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(normalized, "Night Balcony", StringComparison.OrdinalIgnoreCase)))
             {
                 environmentDirector.ApplyImmediate();
             }
             if (cameraDirector != null && (danceController == null || !danceController.IsDanceActive) &&
                 (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase)))
+                 string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(normalized, "Night Balcony", StringComparison.OrdinalIgnoreCase)))
             {
                 cameraDirector.SetView(CameraViewAngle.Standing, "upper", immediate: !Application.isPlaying);
             }
@@ -1418,6 +1485,11 @@ namespace JoyfulPascal.Companion
 
         private void StepLightingTransition(float dt)
         {
+            if (_hasPhotoLightingOverride)
+            {
+                ApplyPhotoLightingImmediate();
+                return;
+            }
             bool managedByEnvDirector = environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset);
             LightRig.StepLightingTransition(dt, !managedByEnvDirector, keyLight, fillLight, rimLight);
@@ -1655,6 +1727,384 @@ namespace JoyfulPascal.Companion
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Release 3.0-C: Pose Freeze, Photo Lighting, Webcam Pose & Clean Capture
+        // ---------------------------------------------------------------------
+        public void SetPoseFrozen(bool frozen)
+        {
+            if (frozen)
+            {
+                if (!_isPoseFrozen)
+                {
+                    if (PoseCompositor.RestPoseCount == 0) CaptureRestPoses();
+                    PoseCompositor.CaptureCurrentDancePoseSnapshot(_frozenBoneLocalRotations, out _frozenHipsLocalPosition, characterAnimator, vrmInstance);
+                }
+                _isPoseFrozen = true;
+                if (IsVrmRuntimeReady() && vrmInstance.Runtime?.SpringBone != null)
+                {
+                    vrmInstance.UpdateType = Vrm10Instance.UpdateTypes.LateUpdate;
+                    vrmInstance.Runtime.SpringBone.SetModelLevel(
+                        vrmInstance.transform,
+                        new BlittableModelLevel(stopSpringBoneWriteback: true));
+                }
+                _cachedGroupDanceDirector ??= GetComponent<GroupDanceDirector>()
+                    ?? GetComponentInParent<GroupDanceDirector>()
+                    ?? FindAnyObjectByType<GroupDanceDirector>();
+                _cachedGroupDanceDirector?.SetPoseFrozen(true);
+            }
+            else
+            {
+                _isPoseFrozen = false;
+                _frozenBoneLocalRotations.Clear();
+                if (IsVrmRuntimeReady() && vrmInstance.Runtime?.SpringBone != null)
+                {
+                    vrmInstance.Runtime.SpringBone.SetModelLevel(
+                        vrmInstance.transform,
+                        new BlittableModelLevel(stopSpringBoneWriteback: false));
+                }
+                _cachedGroupDanceDirector?.SetPoseFrozen(false);
+            }
+        }
+
+        private void RestoreFrozenBoneSnapshot()
+        {
+            foreach (var kvp in _frozenBoneLocalRotations)
+            {
+                if (kvp.Key != null) kvp.Key.localRotation = kvp.Value;
+            }
+            Transform hips = _hipsBone != null ? _hipsBone : PoseCompositor.HipsBone;
+            if (hips != null)
+            {
+                hips.localPosition = _frozenHipsLocalPosition;
+            }
+        }
+
+        private void ApplyFrozenEyeGazeOverlay(Transform rootTf)
+        {
+            if (ikController == null || !ikController.ikActive || rootTf == null) return;
+            Vector3 desiredPos = ikController.targetTransform != null
+                ? ikController.targetTransform.position
+                : ikController.targetPosition;
+            Vector3 headOrigin = PoseCompositor.HeadBone != null
+                ? PoseCompositor.HeadBone.position
+                : rootTf.position + Vector3.up * 1.45f;
+            Vector3 worldDir = desiredPos - headOrigin;
+            if (worldDir.sqrMagnitude <= 1e-4f) return;
+            Vector3 localDir = Quaternion.Inverse(rootTf.rotation) * worldDir.normalized;
+            if (localDir.z <= 0.01f) return;
+
+            float yawDeg = Mathf.Clamp(Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg, -18f, 18f);
+            float pitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(localDir.y, -1f, 1f)) * Mathf.Rad2Deg, -14f, 14f);
+            if (IsVrmRuntimeReady() && vrmInstance.Runtime?.LookAt != null)
+            {
+                vrmInstance.LookAtTargetType = VRM10ObjectLookAt.LookAtTargetTypes.YawPitchValue;
+                vrmInstance.Runtime.LookAt.SetYawPitchManually(yawDeg, pitchDeg);
+            }
+            else
+            {
+                if (PoseCompositor.LeftEyeBone != null) PoseCompositor.ApplyWorldAlignedDeltaRotation(PoseCompositor.LeftEyeBone, -pitchDeg, yawDeg);
+                if (PoseCompositor.RightEyeBone != null) PoseCompositor.ApplyWorldAlignedDeltaRotation(PoseCompositor.RightEyeBone, -pitchDeg, yawDeg);
+            }
+        }
+
+        public void SetPhotoLightingOverride(
+            float keyIntensity,
+            float keyYawDeg,
+            float keyPitchDeg,
+            float rimIntensity,
+            Color rimColor,
+            float ambientIntensity)
+        {
+            if (!_hasSavedPhotoLightingState)
+            {
+                if (keyLight != null)
+                {
+                    _savedKeyLightEnabled = keyLight.enabled;
+                    _savedKeyLightType = keyLight.type;
+                    _savedKeyLightColor = keyLight.color;
+                    _savedKeyLightIntensity = keyLight.intensity;
+                    _savedKeyLightRotation = keyLight.transform.rotation;
+                }
+                _savedAmbientMode = RenderSettings.ambientMode;
+                _savedAmbientSky = RenderSettings.ambientSkyColor;
+                _savedAmbientEquator = RenderSettings.ambientEquatorColor;
+                _savedAmbientGround = RenderSettings.ambientGroundColor;
+                _savedGlobalRimColor = Shader.GetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor);
+                _savedGlobalRimIntensity = Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity);
+                _savedGlobalFillColor = Shader.GetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor);
+                _hasSavedPhotoLightingState = true;
+            }
+
+            _photoKeyIntensity = (!float.IsNaN(keyIntensity) && !float.IsInfinity(keyIntensity)) ? Mathf.Clamp(keyIntensity, 0f, 8f) : 0.85f;
+            _photoKeyYawDeg = (!float.IsNaN(keyYawDeg) && !float.IsInfinity(keyYawDeg)) ? Mathf.Clamp(keyYawDeg, -180f, 180f) : 0f;
+            _photoKeyPitchDeg = (!float.IsNaN(keyPitchDeg) && !float.IsInfinity(keyPitchDeg)) ? Mathf.Clamp(keyPitchDeg, -89f, 89f) : 35f;
+            _photoRimIntensity = (!float.IsNaN(rimIntensity) && !float.IsInfinity(rimIntensity)) ? Mathf.Clamp(rimIntensity, 0f, 4f) : 0.58f;
+            _photoRimColor = rimColor;
+            _photoAmbientIntensity = (!float.IsNaN(ambientIntensity) && !float.IsInfinity(ambientIntensity)) ? Mathf.Clamp(ambientIntensity, 0f, 3f) : 0.56f;
+
+            _hasPhotoLightingOverride = true;
+            if (environmentDirector != null)
+            {
+                environmentDirector.ExternalLightingOverrideActive = true;
+            }
+            ApplyPhotoLightingImmediate();
+        }
+
+        public void ClearPhotoLightingOverride()
+        {
+            if (!_hasPhotoLightingOverride && !_hasSavedPhotoLightingState) return;
+            _hasPhotoLightingOverride = false;
+            if (environmentDirector != null)
+            {
+                environmentDirector.ExternalLightingOverrideActive = false;
+            }
+
+            if (_hasSavedPhotoLightingState)
+            {
+                if (keyLight != null)
+                {
+                    keyLight.enabled = _savedKeyLightEnabled;
+                    keyLight.type = _savedKeyLightType;
+                    keyLight.color = _savedKeyLightColor;
+                    keyLight.intensity = _savedKeyLightIntensity;
+                    keyLight.transform.rotation = _savedKeyLightRotation;
+                }
+                if (CanWriteGlobalState)
+                {
+                    RenderSettings.ambientMode = _savedAmbientMode;
+                    RenderSettings.ambientSkyColor = _savedAmbientSky;
+                    RenderSettings.ambientEquatorColor = _savedAmbientEquator;
+                    RenderSettings.ambientGroundColor = _savedAmbientGround;
+                    Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor, _savedGlobalRimColor);
+                    Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity, _savedGlobalRimIntensity);
+                    Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor, _savedGlobalFillColor);
+                }
+                _hasSavedPhotoLightingState = false;
+            }
+
+            if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
+                MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+            {
+                environmentDirector.ApplyImmediate();
+            }
+            else
+            {
+                ApplyEnvironmentPreset(currentEnvironmentPreset, immediate: true);
+            }
+        }
+
+        private void ApplyPhotoLightingImmediate()
+        {
+            if (keyLight != null)
+            {
+                keyLight.enabled = true;
+                keyLight.type = LightType.Directional;
+                keyLight.intensity = _photoKeyIntensity;
+                keyLight.transform.rotation = Quaternion.Euler(_photoKeyPitchDeg, _photoKeyYawDeg, 0f);
+            }
+
+            if (CanWriteGlobalState)
+            {
+                Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimColor, _photoRimColor);
+                Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdMiyukiRimIntensity, _photoRimIntensity);
+                Shader.SetGlobalColor(MiyukiCharacterShaderGlobals.ShaderIdMiyukiFillColor, Color.white * (_photoAmbientIntensity * 0.35f));
+
+                RenderSettings.ambientMode = AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = Color.white * _photoAmbientIntensity;
+                RenderSettings.ambientEquatorColor = new Color(0.65f, 0.70f, 0.80f) * _photoAmbientIntensity;
+                RenderSettings.ambientGroundColor = new Color(0.24f, 0.28f, 0.36f) * _photoAmbientIntensity;
+            }
+        }
+
+        public void SetLivePoseOverrideProvider(ILivePoseOverrideProvider provider)
+        {
+            _livePoseOverrideProvider = provider;
+            if (provider == null && _wasLivePoseOverrideActive && !_isPoseFrozen)
+            {
+                _wasLivePoseOverrideActive = false;
+                ClearDanceFacialOverrides();
+                if (isSeatedMode)
+                {
+                    ExpressionController.OnSeatedModeChanged(true, vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+        }
+
+        private void ApplyLivePoseOverrideFrame(Transform rootTf, LivePoseFrame frame)
+        {
+            ResetHumanoidNonFingerBonesToVrmaTPose();
+            Vector3 safeHipsOffset = (!float.IsNaN(frame.HipsOffset.x) && !float.IsInfinity(frame.HipsOffset.x) &&
+                                      !float.IsNaN(frame.HipsOffset.y) && !float.IsInfinity(frame.HipsOffset.y) &&
+                                      !float.IsNaN(frame.HipsOffset.z) && !float.IsInfinity(frame.HipsOffset.z))
+                ? frame.HipsOffset
+                : Vector3.zero;
+            ApplyVrmaHipsOffset(safeHipsOffset);
+            if (frame.BoneLocalRotations != null)
+            {
+                foreach (var kvp in frame.BoneLocalRotations)
+                {
+                    Quaternion q = kvp.Value;
+                    if (float.IsNaN(q.x) || float.IsInfinity(q.x) ||
+                        float.IsNaN(q.y) || float.IsInfinity(q.y) ||
+                        float.IsNaN(q.z) || float.IsInfinity(q.z) ||
+                        float.IsNaN(q.w) || float.IsInfinity(q.w))
+                    {
+                        continue;
+                    }
+                    float lenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+                    if (lenSq <= 1e-8f) continue;
+                    ApplyVrmaBoneNormalizedRotation(kvp.Key, q);
+                }
+            }
+            EnsureDanceFeetAboveFloor(0.002f);
+            frame.CopyExpressionsTo(_livePoseExprScratch);
+            ApplyDanceFacialWeights(_livePoseExprScratch);
+        }
+
+        public byte[] CaptureCleanRenderTextureRgb24(int width, int height)
+        {
+            return CaptureCleanRenderTextureInternal(width, height, encodePng: false);
+        }
+
+        public byte[] CaptureCleanPngBytes(int width, int height)
+        {
+            return CaptureCleanRenderTextureInternal(width, height, encodePng: true);
+        }
+
+        private byte[] CaptureCleanRenderTextureInternal(int width, int height, bool encodePng)
+        {
+            Camera baseWorldCam = mainCamera != null ? mainCamera : Camera.main;
+            if (baseWorldCam == null) return Array.Empty<byte>();
+
+            int w = Mathf.Clamp(width, 16, 4096);
+            int h = Mathf.Clamp(height, 16, 4096);
+
+            UniversalAdditionalCameraData urpCam = baseWorldCam.GetComponent<UniversalAdditionalCameraData>();
+            Camera uiOverlayCam = null;
+            if (urpCam != null && urpCam.cameraStack != null)
+            {
+                for (int i = 0; i < urpCam.cameraStack.Count; i++)
+                {
+                    Camera c = urpCam.cameraStack[i];
+                    if (c != null && string.Equals(c.name, "MiyukiUiOverlayCamera", StringComparison.Ordinal))
+                    {
+                        uiOverlayCam = c;
+                        break;
+                    }
+                }
+            }
+            if (uiOverlayCam == null)
+            {
+                Transform found = baseWorldCam.transform.Find("MiyukiUiOverlayCamera");
+                if (found != null) uiOverlayCam = found.GetComponent<Camera>();
+            }
+
+            int prevCullingMask = baseWorldCam.cullingMask;
+            RenderTexture prevTargetTex = baseWorldCam.targetTexture;
+            RenderTexture prevActiveRt = RenderTexture.active;
+            bool prevRenderPost = urpCam != null && urpCam.renderPostProcessing;
+            bool prevAllowHdr = baseWorldCam.allowHDR;
+            bool prevOverlayCamEnabled = uiOverlayCam != null && uiOverlayCam.enabled;
+            bool hadUiCamInStack = urpCam != null && urpCam.cameraStack != null && uiOverlayCam != null && urpCam.cameraStack.Contains(uiOverlayCam);
+            int uiCamStackIdx = hadUiCamInStack ? urpCam.cameraStack.IndexOf(uiOverlayCam) : -1;
+            bool prevRenderingOverlaySsaa = _isRenderingOverlaySsaa;
+            float prevOverlaySsaaActive = Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive);
+
+            RenderTexture tempRt = null;
+            Texture2D tempTex = null;
+            try
+            {
+                if (uiOverlayCam != null)
+                {
+                    uiOverlayCam.enabled = false;
+                }
+                if (hadUiCamInStack)
+                {
+                    urpCam.cameraStack.Remove(uiOverlayCam);
+                }
+
+                int worldMask = (_isOverlayMode && _hasSavedMainCamCullingMask) ? _savedMainCamCullingMask : prevCullingMask;
+                baseWorldCam.cullingMask = worldMask & ~(1 << 5);
+                baseWorldCam.allowHDR = true;
+                if (urpCam != null)
+                {
+                    urpCam.renderPostProcessing = true;
+                }
+
+                _isRenderingOverlaySsaa = true;
+                if (CanWriteGlobalState)
+                {
+                    Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
+                }
+
+                tempRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+                tempRt.Create();
+
+                baseWorldCam.targetTexture = tempRt;
+                RenderTexture.active = tempRt;
+                baseWorldCam.Render();
+
+                tempTex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tempTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                tempTex.Apply();
+
+                if (encodePng)
+                {
+                    return tempTex.EncodeToPNG();
+                }
+
+                byte[] rgb24 = tempTex.GetRawTextureData();
+                int stride = w * 3;
+                byte[] rowBuf = new byte[stride];
+                for (int y = 0; y < h / 2; y++)
+                {
+                    int topOff = y * stride;
+                    int botOff = (h - 1 - y) * stride;
+                    Buffer.BlockCopy(rgb24, topOff, rowBuf, 0, stride);
+                    Buffer.BlockCopy(rgb24, botOff, rgb24, topOff, stride);
+                    Buffer.BlockCopy(rowBuf, 0, rgb24, botOff, stride);
+                }
+                return rgb24;
+            }
+            finally
+            {
+                baseWorldCam.targetTexture = prevTargetTex;
+                RenderTexture.active = prevActiveRt;
+                baseWorldCam.cullingMask = prevCullingMask;
+                baseWorldCam.allowHDR = prevAllowHdr;
+                if (urpCam != null)
+                {
+                    urpCam.renderPostProcessing = prevRenderPost;
+                }
+                if (hadUiCamInStack && uiOverlayCam != null && !urpCam.cameraStack.Contains(uiOverlayCam))
+                {
+                    int insertIdx = Mathf.Clamp(uiCamStackIdx, 0, urpCam.cameraStack.Count);
+                    urpCam.cameraStack.Insert(insertIdx, uiOverlayCam);
+                }
+                if (uiOverlayCam != null)
+                {
+                    uiOverlayCam.enabled = prevOverlayCamEnabled;
+                }
+                _isRenderingOverlaySsaa = prevRenderingOverlaySsaa;
+                if (CanWriteGlobalState)
+                {
+                    Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, prevOverlaySsaaActive);
+                }
+
+                if (tempTex != null)
+                {
+                    if (Application.isPlaying) Destroy(tempTex);
+                    else DestroyImmediate(tempTex);
+                }
+                if (tempRt != null)
+                {
+                    tempRt.Release();
+                    if (Application.isPlaying) Destroy(tempRt);
+                    else DestroyImmediate(tempRt);
+                }
             }
         }
 

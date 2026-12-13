@@ -66,7 +66,7 @@ export function stopVrmaDance(silent) {
   if (currentVRM && currentVRM.humanoid) {
     currentVRM.humanoid.resetNormalizedPose();
     currentVRM.humanoid.update();
-    currentVRM.humanoid.autoUpdateHumanBones = isGroupActive;
+    currentVRM.humanoid.autoUpdateHumanBones = isGroupActive || Boolean(viewerState.isSoloPracticeDanceActive);
   }
 
   if (boneMap['hips'] && boneInitPositions['hips']) {
@@ -82,7 +82,7 @@ export function stopVrmaDance(silent) {
     morphTargetsGoal[em] = em === viewerState.activeEmotion ? 1.0 : 0.0;
   });
 
-  if (!silent && !isGroupActive) {
+  if (!silent && !isGroupActive && !viewerState.isSoloPracticeDanceActive) {
     if (viewerState.hasExplicitActivity) {
       applyActivityState(viewerState.currentActivity);
     } else {
@@ -219,6 +219,8 @@ export async function loadVrmaDance(url, displayName, loop = true) {
 
     morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
     morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
+    viewerState.isSoloPracticeDanceActive = false;
+    viewerState.soloPracticeElapsedSec = 0;
     currentVRM.humanoid.autoUpdateHumanBones = true;
     viewerState.isVrmaDanceActive = true;
     notifyAndroid('onVrmaDanceStateChanged', JSON.stringify({
@@ -458,6 +460,7 @@ export function attachPointerListeners(renderer) {
   const { controls, camera } = sceneContext;
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (viewerState.isPoseFrozen) return;
     isPointerDown = true;
     isPointerDragging = false;
     isHeadpatDragging = false;
@@ -480,6 +483,7 @@ export function attachPointerListeners(renderer) {
   });
 
   renderer.domElement.addEventListener('pointermove', (e) => {
+    if (viewerState.isPoseFrozen) return;
     if (!isPointerDown) {
       if (e.pointerType === 'mouse' && viewerState.currentModelRoot && skinnedMeshes.length > 0) {
         updateTouchSpringCollider(e.clientX, e.clientY, true);
@@ -531,6 +535,15 @@ export function attachPointerListeners(renderer) {
   });
 
   const handlePointerEnd = (e) => {
+    if (viewerState.isPoseFrozen) {
+      isPointerDown = false;
+      isPointerDragging = false;
+      isHeadpatDragging = false;
+      pointerDownHitAvatar = false;
+      pointerDownPos = null;
+      if (controls) controls.enabled = true;
+      return;
+    }
     if (!isPointerDown) return;
     isPointerDown = false;
     if (controls) controls.enabled = true;

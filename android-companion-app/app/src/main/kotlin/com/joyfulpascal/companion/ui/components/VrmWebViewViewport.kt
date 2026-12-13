@@ -47,7 +47,7 @@ object MiyukiBridgeScriptBuilder {
   val VALID_ACTIVITIES = setOf("SeatedIdle", "WorkingFocus", "SippingTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest")
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
   val VALID_RENDER_STYLES = setOf("Auto", "AnimeToon", "SemiRealisticPBR")
-  val VALID_ROOM_STAGES = setOf("Cozy Study Desk", "Anime Room", "Studio Stage", "Modern Loft", "Cafe Window")
+  val VALID_ROOM_STAGES = setOf("Cozy Study Desk", "Anime Room", "Studio Stage", "Modern Loft", "Cafe Window", "Night Balcony")
   val VALID_GROUP_FORMATIONS = setOf("Duo", "Triangle", "VShape")
   val VALID_GROUP_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
@@ -241,6 +241,7 @@ object MiyukiBridgeScriptBuilder {
   fun normalizeRoomStage(stage: String?): String {
     val norm = normalizeEnumToken(stage ?: "")
     return when {
+      norm.contains("balcony") -> "Night Balcony"
       norm.contains("loft") -> "Modern Loft"
       norm.contains("cafe") || norm.contains("bistro") -> "Cafe Window"
       norm.contains("stage") || norm.contains("minimal") || norm.contains("webgl") -> "Studio Stage"
@@ -299,7 +300,36 @@ object MiyukiBridgeScriptBuilder {
   fun buildStopGroupDance(): String {
     return "window.CompanionBridge && window.CompanionBridge.stopGroupDance();"
   }
+
+  fun buildSetDanceMirror(enabled: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setDanceMirror($enabled);"
+  }
+
+  fun buildSetSoloPracticeDance(active: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setSoloPracticeDance($active);"
+  }
+
+  fun buildSetPoseFrozen(frozen: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setPoseFrozen($frozen);"
+  }
+
+  fun buildCaptureSnapshot(maxDim: Int = 720, quality: Float = 0.86f): String {
+    val safeMaxDim = maxDim.coerceIn(128, 1920)
+    val safeQuality = sanitizeFloat(quality, 0.3f, 0.98f, 0.86f)
+    return "window.CompanionBridge && window.CompanionBridge.captureSnapshot($safeMaxDim, $safeQuality);"
+  }
 }
+
+@Serializable
+data class SnapshotCapturedPayload(
+  val dataUrl: String = "",
+  val width: Int = 0,
+  val height: Int = 0,
+  val stage: String = "Cozy Study Desk",
+  val emotion: String = "neutral",
+  val gesture: String = "Idle",
+  val poseFrozen: Boolean = false
+)
 
 @Serializable
 private data class VrmaDanceStatePayload(
@@ -315,9 +345,25 @@ class VrmViewportController {
   @Volatile var onVrmaDanceStateChangedListener: ((playing: Boolean, name: String) -> Unit)? = null
   @Volatile var onVrmaDanceErrorListener: ((errorMsg: String) -> Unit)? = null
   @Volatile var onGroupDanceClearedListener: (() -> Unit)? = null
+  @Volatile var onSnapshotCapturedListener: ((SnapshotCapturedPayload) -> Unit)? = null
+  @Volatile var onViewportPausedListener: (() -> Unit)? = null
 
   fun notifyGroupDanceCleared() {
     onGroupDanceClearedListener?.invoke()
+  }
+
+  fun notifyViewportPaused() {
+    onViewportPausedListener?.invoke()
+  }
+
+  fun notifySnapshotCaptured(payloadJson: String) {
+    val payload = if (payloadJson.isBlank()) {
+      SnapshotCapturedPayload()
+    } else {
+      runCatching { bridgeJson.decodeFromString<SnapshotCapturedPayload>(payloadJson) }
+        .getOrDefault(SnapshotCapturedPayload())
+    }
+    onSnapshotCapturedListener?.invoke(payload)
   }
 
   fun notifyVrmaDanceStateChanged(payloadJson: String) {
@@ -545,6 +591,22 @@ class VrmViewportController {
   fun stopGroupDance() {
     evalJs(MiyukiBridgeScriptBuilder.buildStopGroupDance())
   }
+
+  fun setDanceMirror(enabled: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetDanceMirror(enabled))
+  }
+
+  fun setSoloPracticeDance(active: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetSoloPracticeDance(active))
+  }
+
+  fun setPoseFrozen(frozen: Boolean) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetPoseFrozen(frozen))
+  }
+
+  fun captureSnapshot(maxDim: Int = 720, quality: Float = 0.86f) {
+    evalJs(MiyukiBridgeScriptBuilder.buildCaptureSnapshot(maxDim, quality))
+  }
 }
 
 private class MiyukiAndroidBridge(
@@ -555,7 +617,8 @@ private class MiyukiAndroidBridge(
   private val onModelError: (String) -> Unit,
   private val onAvatarTouched: (String) -> Unit,
   private val onVrmaDanceStateChanged: (String) -> Unit = {},
-  private val onVrmaDanceError: (String) -> Unit = {}
+  private val onVrmaDanceError: (String) -> Unit = {},
+  private val onSnapshotCaptured: (String) -> Unit = {}
 ) {
   @JavascriptInterface
   @JvmOverloads
@@ -598,6 +661,15 @@ private class MiyukiAndroidBridge(
       onVrmaDanceError(errorMsg)
     }
   }
+
+  @JavascriptInterface
+  @JvmOverloads
+  fun onSnapshotCaptured(payloadJson: String = "") {
+    mainHandler.post {
+      controller.notifySnapshotCaptured(payloadJson)
+      onSnapshotCaptured(payloadJson)
+    }
+  }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -610,7 +682,8 @@ fun VrmWebViewViewport(
   modifier: Modifier = Modifier,
   isTransparent: Boolean = false,
   onVrmaDanceStateChanged: (String) -> Unit = {},
-  onVrmaDanceError: (String) -> Unit = {}
+  onVrmaDanceError: (String) -> Unit = {},
+  onSnapshotCaptured: (String) -> Unit = {}
 ) {
   val json = remember { Json { ignoreUnknownKeys = true } }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -621,6 +694,7 @@ fun VrmWebViewViewport(
   val currentOnAvatarTouched by rememberUpdatedState(onAvatarTouched)
   val currentOnVrmaDanceStateChanged by rememberUpdatedState(onVrmaDanceStateChanged)
   val currentOnVrmaDanceError by rememberUpdatedState(onVrmaDanceError)
+  val currentOnSnapshotCaptured by rememberUpdatedState(onSnapshotCaptured)
 
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner, controller) {
@@ -630,6 +704,8 @@ fun VrmWebViewViewport(
         Lifecycle.Event.ON_PAUSE -> {
           controller.stopGroupDance()
           controller.notifyGroupDanceCleared()
+          controller.setSoloPracticeDance(false)
+          controller.notifyViewportPaused()
           controller.webView?.onPause()
         }
         else -> Unit
@@ -684,7 +760,8 @@ fun VrmWebViewViewport(
               onModelError = { currentOnModelError(it) },
               onAvatarTouched = { currentOnAvatarTouched(it) },
               onVrmaDanceStateChanged = { currentOnVrmaDanceStateChanged(it) },
-              onVrmaDanceError = { currentOnVrmaDanceError(it) }
+              onVrmaDanceError = { currentOnVrmaDanceError(it) },
+              onSnapshotCaptured = { currentOnSnapshotCaptured(it) }
             ),
             "AndroidBridge"
           )

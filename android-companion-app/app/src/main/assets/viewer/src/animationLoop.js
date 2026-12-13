@@ -35,7 +35,12 @@ import {
   applyAdditiveWorldDelta,
 } from './vrmaPlayer.js';
 import { applyActivityState, LIGHT_TRANSITION_DURATION } from './rooms.js';
-import { updateGroupDance } from './groupDance.js';
+import {
+  HUMANOID_MIRROR_MAP,
+  applyGroupMirrorToQuat,
+  applyProceduralIdolPose,
+  updateGroupDance,
+} from './groupDance.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -176,7 +181,9 @@ let nextSaccadeTime = 1.2;
  * @param {number} dt
  */
 export function updateProceduralAnimation(dt) {
-  elapsedTime += dt;
+  if (!viewerState.isPoseFrozen) {
+    elapsedTime += dt;
+  }
   const t = elapsedTime;
   const liveliness = LIVELINESS_SCALES[viewerState.livelinessPreset] || 1.0;
 
@@ -210,6 +217,8 @@ export function updateProceduralAnimation(dt) {
     camera.position.lerp(viewerState.cameraGoalPos, camLerp);
     controls.target.lerp(viewerState.cameraGoalTarget, camLerp);
   }
+
+  if (viewerState.isPoseFrozen) return;
 
   if (viewerState.gestureAutoResetTimer > 0) {
     viewerState.gestureAutoResetTimer -= dt;
@@ -264,9 +273,11 @@ export function updateProceduralAnimation(dt) {
     currentVRM.humanoid.resetNormalizedPose();
 
     const isVrm0 = currentVRM.meta && currentVRM.meta.metaVersion === '0';
+    const isMirrored = Boolean(viewerState.isDanceMirrored);
     for (let i = 0; i < viewerState.vrmaBoneEntries.length; i++) {
       const entry = viewerState.vrmaBoneEntries[i];
-      const normNode = currentVRM.humanoid.getNormalizedBoneNode(entry.humanBone);
+      const targetBone = isMirrored ? (HUMANOID_MIRROR_MAP[entry.humanBone] || entry.humanBone) : entry.humanBone;
+      const normNode = currentVRM.humanoid.getNormalizedBoneNode(targetBone);
       if (!normNode) continue;
 
       _vrmaTmpQuat
@@ -278,6 +289,9 @@ export function updateProceduralAnimation(dt) {
         _vrmaTmpQuat.x = -_vrmaTmpQuat.x;
         _vrmaTmpQuat.z = -_vrmaTmpQuat.z;
       }
+      if (isMirrored) {
+        applyGroupMirrorToQuat(_vrmaTmpQuat, _vrmaTmpQuat);
+      }
       normNode.quaternion.copy(_vrmaTmpQuat);
 
       if (entry.humanBone === 'hips' && entry.hasPositionTrack && viewerState.vrmaHipsRestNormPos) {
@@ -287,10 +301,17 @@ export function updateProceduralAnimation(dt) {
           _vrmaTmpVec.x = -_vrmaTmpVec.x;
           _vrmaTmpVec.z = -_vrmaTmpVec.z;
         }
+        if (isMirrored) {
+          _vrmaTmpVec.x = -_vrmaTmpVec.x;
+        }
         normNode.position.copy(viewerState.vrmaHipsRestNormPos).add(_vrmaTmpVec);
       }
     }
     currentVRM.humanoid.update();
+  } else if (viewerState.isSoloPracticeDanceActive && currentVRM && currentVRM.humanoid) {
+    currentVRM.humanoid.autoUpdateHumanBones = true;
+    viewerState.soloPracticeElapsedSec += dt * (viewerState.vrmaDanceSpeed || 1.0);
+    applyProceduralIdolPose(currentVRM, viewerState.soloPracticeElapsedSec, Boolean(viewerState.isDanceMirrored));
   } else if (viewerState.animationMixer && viewerState.currentAction) {
     viewerState.animationMixer.update(dt);
     const cov = clipFingerCoverage[viewerState.currentActionName] || { left: false, right: false };
@@ -495,6 +516,7 @@ export function updateProceduralAnimation(dt) {
 
   if (
     !viewerState.isVrmaDanceActive &&
+    !viewerState.isSoloPracticeDanceActive &&
     !(viewerState.groupDance && viewerState.groupDance.isActive) &&
     (Math.abs(currentLookAtYaw) > 1e-4 || Math.abs(currentLookAtPitch) > 1e-4 ||
     Math.abs(eyeLookAtYaw) > 1e-4 || Math.abs(eyeLookAtPitch) > 1e-4 ||

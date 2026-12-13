@@ -456,10 +456,14 @@ namespace JoyfulPascal.Desktop.Desktop
         public static GroupCameraMode ParseCameraMode(string raw) =>
             Enum.TryParse(raw, ignoreCase: true, out GroupCameraMode parsed) ? parsed : GroupCameraMode.WideFormation;
 
-        public static DanceStageMode ParseStageMode(string raw) =>
-            string.Equals(raw, "CozyRoomOpenFloor", StringComparison.OrdinalIgnoreCase)
-                ? DanceStageMode.CozyRoomOpenFloor
-                : DanceStageMode.CrystalHoloStage;
+        public static DanceStageMode ParseStageMode(string raw)
+        {
+            if (string.Equals(raw, "CozyRoomOpenFloor", StringComparison.OrdinalIgnoreCase))
+                return DanceStageMode.CozyRoomOpenFloor;
+            if (string.Equals(raw, "NightBalcony", StringComparison.OrdinalIgnoreCase))
+                return DanceStageMode.NightBalcony;
+            return DanceStageMode.CrystalHoloStage;
+        }
 
         private CharacterRosterStoreDto EnsureLoaded() => _cache ??= _storage.LoadCharacterRosterStore();
 

@@ -26,7 +26,8 @@ internal class ChatAndMemoryStore(
   private val repoLock: Any,
   private val settingsStore: SettingsStore,
   private val rosterStore: RosterStore,
-  private val ragStoreManager: RagKnowledgeStoreManager
+  private val ragStoreManager: RagKnowledgeStoreManager,
+  private val photoDiaryStoreManager: PhotoDiaryStoreManager
 ) {
 
   companion object {
@@ -426,6 +427,11 @@ internal class ChatAndMemoryStore(
       ragStore.documents.map { it.toSummary() },
       ragStore.syncedRemoteSummaries
     )
+    val photoStore = photoDiaryStoreManager.loadStoreLocked()
+    val exportedPhotos = LanSyncMergeEngine.mergePhotoDiaryEntries(
+      photoStore.entries,
+      photoStore.syncedRemoteSummaries
+    )
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -437,7 +443,8 @@ internal class ChatAndMemoryStore(
       dailyFocusHistory = focus.takeLast(SettingsStore.MAX_DAILY_FOCUS_DAYS),
       storyArcs = arcs,
       characterRoster = roster,
-      ragDocuments = exportedRagDocs
+      ragDocuments = exportedRagDocs,
+      photoDiaryEntries = exportedPhotos
     )
   }
 
@@ -485,13 +492,21 @@ internal class ChatAndMemoryStore(
       key !in exportedRagKeys
     }
 
+    val exportedPhotoKeys = exportedLocalBundle.photoDiaryEntries.mapTo(HashSet()) {
+      it.entryId.trim().lowercase()
+    }
+    val newPhotos = currentLocal.photoDiaryEntries.filter { entry ->
+      entry.entryId.trim().lowercase() !in exportedPhotoKeys
+    }
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
       newFocus.isNotEmpty() ||
       newArcs.isNotEmpty() ||
       rosterChanged ||
-      newRagDocs.isNotEmpty()
+      newRagDocs.isNotEmpty() ||
+      newPhotos.isNotEmpty()
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -504,7 +519,8 @@ internal class ChatAndMemoryStore(
         dailyFocusHistory = newFocus,
         storyArcs = newArcs,
         characterRoster = if (rosterChanged) currentLocal.characterRoster else null,
-        ragDocuments = newRagDocs
+        ragDocuments = newRagDocs,
+        photoDiaryEntries = newPhotos
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -539,6 +555,18 @@ internal class ChatAndMemoryStore(
       (hash.isEmpty() || hash !in localHashes) && id !in localIds
     }
     ragStoreManager.saveStoreLocked(currentRag.copy(syncedRemoteSummaries = remoteOnlySummaries))
+
+    val currentPhotos = photoDiaryStoreManager.loadStoreLocked()
+    val localPhotoIds = currentPhotos.entries.mapTo(HashSet()) { it.entryId.trim().lowercase() }
+    val localPhotoHashes = currentPhotos.entries.mapNotNullTo(HashSet()) {
+      it.contentHash.trim().lowercase().takeIf(String::isNotEmpty)
+    }
+    val remoteOnlyPhotos = merged.photoDiaryEntries.filter { summary ->
+      val id = summary.entryId.trim().lowercase()
+      val hash = summary.contentHash.trim().lowercase()
+      id !in localPhotoIds && (hash.isEmpty() || hash !in localPhotoHashes)
+    }
+    photoDiaryStoreManager.saveStoreLocked(currentPhotos.copy(syncedRemoteSummaries = remoteOnlyPhotos))
 
     val db = runCatching { dbHelper.writableDatabase }.getOrNull()
     if (db != null) {

@@ -62,6 +62,27 @@ namespace JoyfulPascal.Miyuki.Core
         private float _groupFovDeg = 32f;
         private Vector3? _groupSoloistPelvisWorld;
 
+        private bool _hasExternalCameraOverride;
+        private Vector3 _extCamPos;
+        private Vector3 _extCamTarget;
+        private float _extCamFov = 28f;
+        private float _extCamRollDeg;
+        private float _currentRollDeg;
+        private float _rollVelocity;
+        private bool _extHasDofOverride;
+        private bool _hasSavedDofState;
+        private bool _savedDofActive;
+        private DepthOfFieldMode _savedDofMode;
+        private bool _savedDofModeOverride;
+        private float _savedDofStart;
+        private bool _savedDofStartOverride;
+        private float _savedDofEnd;
+        private bool _savedDofEndOverride;
+        private float _savedDofMaxRadius;
+        private bool _savedDofMaxRadiusOverride;
+        private bool _savedDofHighQuality;
+        private bool _savedDofHighQualityOverride;
+
         public event Action<bool> OnDynamicMvCameraChanged;
 
         public CameraViewAngle CurrentView => currentView;
@@ -81,6 +102,7 @@ namespace JoyfulPascal.Miyuki.Core
         public float GroupDistanceMeters => _groupDistanceMeters;
         public float GroupFovDeg => _groupFovDeg;
         public Vector3? GroupSoloistPelvisWorld => _groupSoloistPelvisWorld;
+        public bool HasExternalCameraOverride => _hasExternalCameraOverride;
 
         private void Awake()
         {
@@ -206,6 +228,93 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        public void SetExternalCameraOverride(
+            Vector3 pos,
+            Vector3 target,
+            float fov,
+            float rollDeg,
+            bool immediate,
+            float? dofStart = null,
+            float? dofEnd = null,
+            float? dofMaxRadius = null)
+        {
+            ResolveReferences();
+
+            if (float.IsNaN(pos.x) || float.IsNaN(pos.y) || float.IsNaN(pos.z) ||
+                float.IsInfinity(pos.x) || float.IsInfinity(pos.y) || float.IsInfinity(pos.z))
+            {
+                pos = _goalPos;
+            }
+            if (float.IsNaN(target.x) || float.IsNaN(target.y) || float.IsNaN(target.z) ||
+                float.IsInfinity(target.x) || float.IsInfinity(target.y) || float.IsInfinity(target.z))
+            {
+                target = _goalTarget;
+            }
+            float safeFov = (!float.IsNaN(fov) && !float.IsInfinity(fov)) ? Mathf.Clamp(fov, 10f, 110f) : 28f;
+            float safeRoll = (!float.IsNaN(rollDeg) && !float.IsInfinity(rollDeg)) ? Mathf.Clamp(rollDeg, -180f, 180f) : 0f;
+
+            _hasExternalCameraOverride = true;
+            _extCamPos = pos;
+            _extCamTarget = target;
+            _extCamFov = safeFov;
+            _extCamRollDeg = safeRoll;
+            _goalPos = pos;
+            _goalTarget = target;
+            _goalFov = safeFov;
+
+            if (dofStart.HasValue || dofEnd.HasValue || dofMaxRadius.HasValue)
+            {
+                ApplyExternalDofOverride(dofStart, dofEnd, dofMaxRadius);
+            }
+            else if (_extHasDofOverride)
+            {
+                RestoreSavedDofState();
+            }
+
+            if (targetCamera != null && (immediate || !Application.isPlaying || !_initialized))
+            {
+                SnapExternalCameraImmediate(_extCamPos, _extCamTarget, _extCamFov, _extCamRollDeg);
+            }
+        }
+
+        public void ClearExternalCameraOverride()
+        {
+            if (!_hasExternalCameraOverride && !_extHasDofOverride) return;
+            _hasExternalCameraOverride = false;
+            _extCamRollDeg = 0f;
+
+            bool restoredSavedDof = RestoreSavedDofState();
+
+            if (_isDanceMode)
+            {
+                if (_hasGroupDanceOverride && !_isOverlayFraming)
+                {
+                    ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                }
+                else
+                {
+                    ComputeCameraPose(CameraViewAngle.Standing, "full", _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, isDanceMode: true, _eyeLevelOffsetMeters);
+                }
+                if (!restoredSavedDof) ApplyBackgroundBokeh(false);
+                if (!Application.isPlaying && targetCamera != null)
+                {
+                    SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
+                }
+            }
+            else
+            {
+                ComputeCameraPose(currentView, standingSubPreset, _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, _isDanceMode, _eyeLevelOffsetMeters);
+                if (!restoredSavedDof || _goalBokehEnabled)
+                {
+                    ApplyBackgroundBokeh(_goalBokehEnabled);
+                }
+                if (!Application.isPlaying && targetCamera != null)
+                {
+                    SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
+                }
+            }
+        }
+
         public void SetDanceMode(bool active, bool immediate = false)
         {
             if (active && !_isDanceMode)
@@ -296,6 +405,16 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void StepDanceCamera(float dt, float danceElapsedSec, float beatPulse01, Vector3? focusPelvisWorld, VmdMotionData activeVmdCam)
         {
+            if (_hasExternalCameraOverride)
+            {
+                if (targetCamera == null) return;
+                if (!_initialized) _initialized = true;
+                _goalPos = _extCamPos;
+                _goalTarget = _extCamTarget;
+                _goalFov = _extCamFov;
+                Step(dt);
+                return;
+            }
             if (!_isDanceMode || targetCamera == null) return;
             if (!_initialized) _initialized = true;
 
@@ -385,9 +504,11 @@ namespace JoyfulPascal.Miyuki.Core
         {
             _initialized = true;
             _currentTarget = target;
+            _currentRollDeg = 0f;
             _posVelocity = Vector3.zero;
             _targetVelocity = Vector3.zero;
             _fovVelocity = 0f;
+            _rollVelocity = 0f;
             if (targetCamera != null)
             {
                 targetCamera.fieldOfView = fov;
@@ -540,13 +661,22 @@ namespace JoyfulPascal.Miyuki.Core
         public void Step(float dt)
         {
             if (targetCamera == null || !_initialized) return;
+            if (_hasExternalCameraOverride)
+            {
+                _goalPos = _extCamPos;
+                _goalTarget = _extCamTarget;
+                _goalFov = _extCamFov;
+            }
+
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
             if (safeDt <= 1e-6f) return;
 
+            float goalRoll = _hasExternalCameraOverride ? _extCamRollDeg : 0f;
             bool posDone = (targetCamera.transform.position - _goalPos).sqrMagnitude < 1e-7f;
             bool tgtDone = (_currentTarget - _goalTarget).sqrMagnitude < 1e-7f;
             bool fovDone = Mathf.Abs(targetCamera.fieldOfView - _goalFov) < 0.01f;
-            if (posDone && tgtDone && fovDone) return;
+            bool rollDone = Mathf.Abs(_currentRollDeg - goalRoll) < 0.01f;
+            if (posDone && tgtDone && fovDone && rollDone) return;
 
             targetCamera.transform.position = Vector3.SmoothDamp(
                 targetCamera.transform.position,
@@ -572,7 +702,19 @@ namespace JoyfulPascal.Miyuki.Core
                 Mathf.Infinity,
                 safeDt);
 
+            _currentRollDeg = Mathf.SmoothDampAngle(
+                _currentRollDeg,
+                goalRoll,
+                ref _rollVelocity,
+                Mathf.Max(0.04f, targetSmoothTime),
+                Mathf.Infinity,
+                safeDt);
+
             targetCamera.transform.LookAt(_currentTarget);
+            if (Mathf.Abs(_currentRollDeg) > 1e-4f)
+            {
+                targetCamera.transform.Rotate(0f, 0f, _currentRollDeg, Space.Self);
+            }
         }
 
         public static CameraViewAngle ParseViewAngle(string raw, bool isSeatedMode, out string subPreset)
@@ -739,7 +881,28 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        private void ApplyBackgroundBokeh(bool enable)
+        private void SnapExternalCameraImmediate(Vector3 pos, Vector3 target, float fov, float rollDeg)
+        {
+            _initialized = true;
+            _currentTarget = target;
+            _currentRollDeg = rollDeg;
+            _posVelocity = Vector3.zero;
+            _targetVelocity = Vector3.zero;
+            _fovVelocity = 0f;
+            _rollVelocity = 0f;
+            if (targetCamera != null)
+            {
+                targetCamera.fieldOfView = fov;
+                targetCamera.transform.position = pos;
+                targetCamera.transform.LookAt(_currentTarget);
+                if (Mathf.Abs(rollDeg) > 1e-4f)
+                {
+                    targetCamera.transform.Rotate(0f, 0f, rollDeg, Space.Self);
+                }
+            }
+        }
+
+        private VolumeProfile ResolveVolumeProfile()
         {
             VolumeProfile prof = studioVolume != null
                 ? (studioVolume.sharedProfile != null ? studioVolume.sharedProfile : studioVolume.profile)
@@ -749,6 +912,79 @@ namespace JoyfulPascal.Miyuki.Core
                 var v = urpSetup.GetComponent<Volume>();
                 if (v != null) prof = v.sharedProfile != null ? v.sharedProfile : v.profile;
             }
+            return prof;
+        }
+
+        private void ApplyExternalDofOverride(float? dofStart, float? dofEnd, float? dofMaxRadius)
+        {
+            VolumeProfile prof = ResolveVolumeProfile();
+            if (prof == null || !prof.TryGet<DepthOfField>(out var dof) || dof == null) return;
+
+            if (!_hasSavedDofState)
+            {
+                _savedDofActive = dof.active;
+                _savedDofMode = dof.mode.value;
+                _savedDofModeOverride = dof.mode.overrideState;
+                _savedDofStart = dof.gaussianStart.value;
+                _savedDofStartOverride = dof.gaussianStart.overrideState;
+                _savedDofEnd = dof.gaussianEnd.value;
+                _savedDofEndOverride = dof.gaussianEnd.overrideState;
+                _savedDofMaxRadius = dof.gaussianMaxRadius.value;
+                _savedDofMaxRadiusOverride = dof.gaussianMaxRadius.overrideState;
+                _savedDofHighQuality = dof.highQualitySampling.value;
+                _savedDofHighQualityOverride = dof.highQualitySampling.overrideState;
+                _hasSavedDofState = true;
+            }
+
+            float gStart = dofStart.HasValue && !float.IsNaN(dofStart.Value) && !float.IsInfinity(dofStart.Value)
+                ? Mathf.Max(0.1f, dofStart.Value)
+                : 2.0f;
+            float gEnd = dofEnd.HasValue && !float.IsNaN(dofEnd.Value) && !float.IsInfinity(dofEnd.Value)
+                ? Mathf.Max(gStart + 0.1f, dofEnd.Value)
+                : Mathf.Max(gStart + 1.5f, 4.5f);
+            float gRadius = dofMaxRadius.HasValue && !float.IsNaN(dofMaxRadius.Value) && !float.IsInfinity(dofMaxRadius.Value)
+                ? Mathf.Clamp(dofMaxRadius.Value, 0.1f, 1.5f)
+                : 0.65f;
+
+            dof.active = true;
+            dof.mode.Override(DepthOfFieldMode.Gaussian);
+            dof.gaussianStart.Override(gStart);
+            dof.gaussianEnd.Override(gEnd);
+            dof.gaussianMaxRadius.Override(gRadius);
+            dof.highQualitySampling.Override(true);
+            _extHasDofOverride = true;
+        }
+
+        private bool RestoreSavedDofState()
+        {
+            if (!_hasSavedDofState)
+            {
+                _extHasDofOverride = false;
+                return false;
+            }
+            VolumeProfile prof = ResolveVolumeProfile();
+            if (prof != null && prof.TryGet<DepthOfField>(out var dof) && dof != null)
+            {
+                dof.active = _savedDofActive;
+                dof.mode.value = _savedDofMode;
+                dof.mode.overrideState = _savedDofModeOverride;
+                dof.gaussianStart.value = _savedDofStart;
+                dof.gaussianStart.overrideState = _savedDofStartOverride;
+                dof.gaussianEnd.value = _savedDofEnd;
+                dof.gaussianEnd.overrideState = _savedDofEndOverride;
+                dof.gaussianMaxRadius.value = _savedDofMaxRadius;
+                dof.gaussianMaxRadius.overrideState = _savedDofMaxRadiusOverride;
+                dof.highQualitySampling.value = _savedDofHighQuality;
+                dof.highQualitySampling.overrideState = _savedDofHighQualityOverride;
+            }
+            _hasSavedDofState = false;
+            _extHasDofOverride = false;
+            return true;
+        }
+
+        private void ApplyBackgroundBokeh(bool enable)
+        {
+            VolumeProfile prof = ResolveVolumeProfile();
             if (prof == null) return;
 
             if (!prof.TryGet<DepthOfField>(out var dof) || dof == null) return;

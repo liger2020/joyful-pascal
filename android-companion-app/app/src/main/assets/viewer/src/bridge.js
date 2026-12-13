@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (32 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (36 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -11,6 +11,7 @@ import {
   mtoonOutlineMaterials,
   animationActions,
 } from './state.js';
+import { sceneContext } from './scene.js';
 import { applyRenderStyleProfile, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
 import {
   EMOTIONS,
@@ -18,6 +19,7 @@ import {
   BODY_MORPHS,
   MICRO_EXPRESSIONS,
   LIVELINESS_SCALES,
+  notifyAndroid,
 } from './expressions.js';
 import { applyBodyProportions, loadFromURL } from './loader.js';
 import {
@@ -123,7 +125,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 32-method `CompanionBridge` API object.
+ * Creates the 36-method `CompanionBridge` API object.
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -357,6 +359,113 @@ export function createCompanionBridge() {
 
     stopGroupDance() {
       stopGroupDance(false);
+    },
+
+    setDanceMirror(enabled) {
+      viewerState.isDanceMirrored = Boolean(enabled);
+    },
+
+    setSoloPracticeDance(active) {
+      const flag = Boolean(active);
+      if (flag && viewerState.groupDance && viewerState.groupDance.isActive) {
+        stopGroupDance(true);
+      }
+      viewerState.isSoloPracticeDanceActive = flag;
+      viewerState.soloPracticeElapsedSec = 0;
+      const currentVRM = viewerState.currentVRM;
+      if (flag) {
+        morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
+        morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
+        if (currentVRM && currentVRM.humanoid) {
+          currentVRM.humanoid.autoUpdateHumanBones = true;
+        }
+      } else if (!viewerState.isVrmaDanceActive && !(viewerState.groupDance && viewerState.groupDance.isActive)) {
+        if (currentVRM && currentVRM.humanoid) {
+          currentVRM.humanoid.resetNormalizedPose();
+          currentVRM.humanoid.update();
+          currentVRM.humanoid.autoUpdateHumanBones = false;
+        }
+        if (viewerState.hasExplicitActivity) {
+          applyActivityState(viewerState.currentActivity);
+        } else if (animationActions['Idle']) {
+          fadeToAction('Idle', 0.25);
+        }
+      }
+    },
+
+    setPoseFrozen(frozen) {
+      viewerState.isPoseFrozen = Boolean(frozen);
+      if (viewerState.isPoseFrozen && sceneContext.controls) {
+        sceneContext.controls.enabled = true;
+      }
+    },
+
+    captureSnapshot(maxDim = 720, quality = 0.86) {
+      const numDim = Number(maxDim);
+      const safeMaxDim = Number.isFinite(numDim) ? Math.round(THREE.MathUtils.clamp(numDim, 128, 1920)) : 720;
+      const numQ = Number(quality);
+      const safeQuality = Number.isFinite(numQ) ? THREE.MathUtils.clamp(numQ, 0.3, 0.98) : 0.86;
+      const { renderer, scene, camera } = sceneContext;
+      const metaBase = {
+        stage: viewerState.currentRoomStage || 'Cozy Study Desk',
+        emotion: viewerState.activeEmotion || 'neutral',
+        gesture: viewerState.activeGesture || 'Idle',
+        poseFrozen: Boolean(viewerState.isPoseFrozen),
+      };
+
+      if (!renderer || !scene || !camera || !renderer.domElement) {
+        notifyAndroid('onSnapshotCaptured', JSON.stringify({ dataUrl: '', width: 0, height: 0, ...metaBase }));
+        return;
+      }
+
+      renderer.render(scene, camera);
+      const srcCanvas = renderer.domElement;
+      const srcW = srcCanvas.width || 720;
+      const srcH = srcCanvas.height || 720;
+      const scale = Math.min(1.0, safeMaxDim / Math.max(srcW, srcH));
+      const outW = Math.max(1, Math.round(srcW * scale));
+      const outH = Math.max(1, Math.round(srcH * scale));
+
+      let dataUrl = '';
+      if (typeof document !== 'undefined') {
+        try {
+          const outCanvas = document.createElement('canvas');
+          outCanvas.width = outW;
+          outCanvas.height = outH;
+          const ctx = outCanvas.getContext('2d');
+          if (ctx) {
+            const env = viewerState.currentEnvironmentPreset || 'Studio Dark';
+            const grad = ctx.createLinearGradient(0, 0, 0, outH);
+            if (env === 'Daylight Sun') {
+              grad.addColorStop(0, '#38bdf8');
+              grad.addColorStop(1, '#bae6fd');
+            } else if (env === 'Sunset Warmth') {
+              grad.addColorStop(0, '#4c1d95');
+              grad.addColorStop(1, '#9a3412');
+            } else if (env === 'Midnight Neon') {
+              grad.addColorStop(0, '#1e1b4b');
+              grad.addColorStop(1, '#030712');
+            } else {
+              // Studio Dark & AR Desk Mode: opaque dark studio backdrop (zero AR camera frames)
+              grad.addColorStop(0, '#1e293b');
+              grad.addColorStop(1, '#080c15');
+            }
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, outW, outH);
+            ctx.drawImage(srcCanvas, 0, 0, outW, outH);
+            dataUrl = outCanvas.toDataURL('image/jpeg', safeQuality);
+          }
+        } catch (err) {
+          console.warn('[Snapshot] Failed to composite 3D canvas:', err);
+        }
+      }
+
+      notifyAndroid('onSnapshotCaptured', JSON.stringify({
+        dataUrl,
+        width: outW,
+        height: outH,
+        ...metaBase,
+      }));
     },
   };
 }

@@ -407,6 +407,8 @@ export async function startGroupDanceSquad(squadSpecs, options = {}) {
 
   gd.isActive = true;
   gd.masterElapsedSec = 0;
+  viewerState.isSoloPracticeDanceActive = false;
+  viewerState.soloPracticeElapsedSec = 0;
   gd.squadSpecs = rawList;
   if (options.formation !== undefined) gd.formation = normalizeGroupFormation(options.formation);
   if (options.syncPattern !== undefined) gd.syncPattern = normalizeGroupSyncPattern(options.syncPattern);
@@ -589,7 +591,7 @@ function setNormEuler(vrm, boneName, rx, ry, rz, isMirrored) {
   node.quaternion.copy(_tmpQuat);
 }
 
-function applyProceduralIdolPose(vrm, dancerTime, isMirrored) {
+export function applyProceduralIdolPose(vrm, dancerTime, isMirrored) {
   if (!vrm || !vrm.humanoid) return;
   vrm.humanoid.resetNormalizedPose();
 

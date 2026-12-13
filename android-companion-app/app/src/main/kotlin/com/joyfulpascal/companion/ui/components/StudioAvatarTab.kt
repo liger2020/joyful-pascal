@@ -247,6 +247,7 @@ fun StudioAvatarTab(
           "Cozy Study Desk" to "Study Desk",
           "Modern Loft" to "Modern Loft",
           "Cafe Window" to "Cafe Window",
+          "Night Balcony" to "Night Balcony",
           "Studio Stage" to "Studio Stage"
         ).forEach { (stageId, label) ->
           StudioChip(

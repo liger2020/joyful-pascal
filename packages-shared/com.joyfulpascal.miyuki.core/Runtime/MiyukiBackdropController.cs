@@ -10,13 +10,15 @@ namespace JoyfulPascal.Miyuki.Core
         AnimeRoom = 1,
         StudioStage = 2,
         ModernLoft = 3,
-        CafeWindow = 4
+        CafeWindow = 4,
+        NightBalcony = 5
     }
 
     public enum DanceStageMode
     {
         CozyRoomOpenFloor = 0,
-        CrystalHoloStage = 1
+        CrystalHoloStage = 1,
+        NightBalcony = 2
     }
 
     /// <summary>
@@ -59,6 +61,7 @@ namespace JoyfulPascal.Miyuki.Core
         [Header("Modern Loft & Cafe Window Stages (Release 2.4-E)")]
         [SerializeField] private GameObject modernLoftRoot;
         [SerializeField] private GameObject cafeWindowRoot;
+        [SerializeField] private GameObject nightBalconyRoot;
         [SerializeField, Range(0f, 1f)] private float roomRealismBlend = 0f;
 
         [Header("Parallax Settings (Anime Room Play Mode)")]
@@ -85,11 +88,13 @@ namespace JoyfulPascal.Miyuki.Core
         private CrystalHoloStageBuilder _crystalStage;
         private ModernLoftStageBuilder _modernLoftStage;
         private CafeWindowStageBuilder _cafeWindowStage;
+        private NightBalconyStageBuilder _nightBalconyStage;
 
         private CozyStudyDeskStageBuilder CozyDeskStage => _cozyDeskStage ??= new CozyStudyDeskStageBuilder();
         private CrystalHoloStageBuilder CrystalStage => _crystalStage ??= new CrystalHoloStageBuilder();
         private ModernLoftStageBuilder ModernLoftStage => _modernLoftStage ??= new ModernLoftStageBuilder(_runtimeOwnedAssets);
         private CafeWindowStageBuilder CafeWindowStage => _cafeWindowStage ??= new CafeWindowStageBuilder(_runtimeOwnedAssets);
+        private NightBalconyStageBuilder NightBalconyStage => _nightBalconyStage ??= new NightBalconyStageBuilder(_runtimeOwnedAssets);
         private DeskSlotsController DeskSlots => _deskSlots ??= new DeskSlotsController(
             () => cozyStudyDeskRoot,
             _runtimeOwnedAssets,
@@ -120,6 +125,7 @@ namespace JoyfulPascal.Miyuki.Core
         public GameObject CrystalHoloStageRoot => crystalHoloStageRoot;
         public GameObject ModernLoftRoot => modernLoftRoot;
         public GameObject CafeWindowRoot => cafeWindowRoot;
+        public GameObject NightBalconyRoot => nightBalconyRoot;
         public float RoomRealismBlend => roomRealismBlend;
 
         public string ActivePresetId => activePreset switch
@@ -128,6 +134,7 @@ namespace JoyfulPascal.Miyuki.Core
             StudioBackdropPreset.StudioStage => "Studio Stage",
             StudioBackdropPreset.ModernLoft => "Modern Loft",
             StudioBackdropPreset.CafeWindow => "Cafe Window",
+            StudioBackdropPreset.NightBalcony => "Night Balcony",
             _ => "Cozy Study Desk"
         };
 
@@ -193,8 +200,10 @@ namespace JoyfulPascal.Miyuki.Core
             _crystalStage?.ClearRefs();
             _modernLoftStage?.ClearRefs();
             _cafeWindowStage?.ClearRefs();
+            _nightBalconyStage?.ClearRefs();
             modernLoftRoot = null;
             cafeWindowRoot = null;
+            nightBalconyRoot = null;
         }
 
         private void LateUpdate()
@@ -308,6 +317,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (string.IsNullOrWhiteSpace(raw)) return StudioBackdropPreset.CozyStudyDesk;
             string n = raw.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ");
+            if (n.Contains("balcony")) return StudioBackdropPreset.NightBalcony;
             if (n.Contains("loft")) return StudioBackdropPreset.ModernLoft;
             if (n.Contains("cafe") || n.Contains("bistro")) return StudioBackdropPreset.CafeWindow;
             if (n.Contains("stage") || n.Contains("minimal") || n.Contains("webgl") || n == "option b" || n == "b") return StudioBackdropPreset.StudioStage;
@@ -323,6 +333,7 @@ namespace JoyfulPascal.Miyuki.Core
                 StudioBackdropPreset.StudioStage => "Studio Stage",
                 StudioBackdropPreset.ModernLoft => "Modern Loft",
                 StudioBackdropPreset.CafeWindow => "Cafe Window",
+                StudioBackdropPreset.NightBalcony => "Night Balcony",
                 _ => "Cozy Study Desk"
             };
         }
@@ -396,6 +407,14 @@ namespace JoyfulPascal.Miyuki.Core
             return CafeWindowStage.EnsureBuilt(transform, ref cafeWindowRoot, active);
         }
 
+        public GameObject EnsureNightBalconyBuilt()
+        {
+            bool active = !hiddenForArPassthrough &&
+                ((!_isDanceMode && activePreset == StudioBackdropPreset.NightBalcony) ||
+                 (_isDanceMode && danceStageMode == DanceStageMode.NightBalcony));
+            return NightBalconyStage.EnsureBuilt(transform, ref nightBalconyRoot, active);
+        }
+
         public void UpdateStageWorkPeriodVisuals(WorkPeriod period)
         {
             Color skyCol;
@@ -422,6 +441,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             _modernLoftStage?.UpdateWorkPeriodVisuals(skyCol, lampBoost);
             _cafeWindowStage?.UpdateWorkPeriodVisuals(period, skyCol, lampBoost);
+            _nightBalconyStage?.UpdateWorkPeriodVisuals(period, skyCol, lampBoost);
         }
 
         private void AutoResolveChildReferences()
@@ -464,6 +484,11 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Transform tf = transform.Find("CafeWindowRoot");
                 if (tf != null) cafeWindowRoot = tf.gameObject;
+            }
+            if (nightBalconyRoot == null)
+            {
+                Transform tf = transform.Find("NightBalconyRoot");
+                if (tf != null) nightBalconyRoot = tf.gameObject;
             }
             if (crystalHoloStageRoot != null && CrystalStage.NeedsChildCache)
             {
@@ -509,15 +534,20 @@ namespace JoyfulPascal.Miyuki.Core
             bool showStage = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.StudioStage;
             bool showModernLoft = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.ModernLoft;
             bool showCafeWindow = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.CafeWindow;
+            bool showNightBalcony = !hiddenForArPassthrough &&
+                ((!_isDanceMode && activePreset == StudioBackdropPreset.NightBalcony) ||
+                 (_isDanceMode && danceStageMode == DanceStageMode.NightBalcony));
 
             if (showModernLoft && modernLoftRoot == null) EnsureModernLoftBuilt();
             if (showCafeWindow && cafeWindowRoot == null) EnsureCafeWindowBuilt();
+            if (showNightBalcony && nightBalconyRoot == null) EnsureNightBalconyBuilt();
 
             if (cozyStudyDeskRoot != null) cozyStudyDeskRoot.SetActive(showCozy);
             if (animeRoomRoot != null) animeRoomRoot.SetActive(showRoom);
             if (studioStageRoot != null) studioStageRoot.SetActive(showStage);
             if (modernLoftRoot != null) modernLoftRoot.SetActive(showModernLoft);
             if (cafeWindowRoot != null) cafeWindowRoot.SetActive(showCafeWindow);
+            if (nightBalconyRoot != null) nightBalconyRoot.SetActive(showNightBalcony);
             if (crystalHoloStageRoot != null) crystalHoloStageRoot.SetActive(showCrystalHoloDance);
 
             CozyDeskStage.ApplyCozyOpenFloorDeskVisibility(cozyStudyDeskRoot, showCozyOpenFloorDance);
@@ -560,6 +590,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             _modernLoftStage?.ApplyMood(m, pal.LampCol);
             _cafeWindowStage?.ApplyMood(m, pal.LampCol);
+            _nightBalconyStage?.ApplyMood(m, pal.LampCol);
         }
 
         private void UpdateAnimeRoomParallax(float dt)

@@ -1,0 +1,506 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Avatar;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Creative;
+using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Sync;
+using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace JoyfulPascal.Desktop.Tests.EditMode
+{
+    [TestFixture]
+    public sealed class DesktopCreativeStudioTests
+    {
+        private sealed class FakeClock : ISystemClock
+        {
+            public long UtcNowMs { get; set; } = 1765700000000L;
+            public DateTime LocalNow => new DateTime(2026, 12, 14, 21, 30, 0);
+            public float RealtimeSinceStartup => 1f;
+        }
+
+        private sealed class MockWebcamPoseProvider : IWebcamPoseProvider
+        {
+            private readonly Queue<LivePoseFrame> _queue = new Queue<LivePoseFrame>();
+            public bool IsRunning { get; private set; }
+            public bool MirrorFlip { get; set; }
+            public string LastError { get; private set; } = string.Empty;
+            public event Action<LivePoseFrame> OnPoseFrameReceived;
+
+            public bool Start(string source = "0", int fps = 30, string recordNpzPath = null)
+            {
+                IsRunning = true;
+                return true;
+            }
+
+            public void Stop()
+            {
+                IsRunning = false;
+                _queue.Clear();
+            }
+
+            public void PushFrame(LivePoseFrame frame)
+            {
+                _queue.Enqueue(frame);
+                OnPoseFrameReceived?.Invoke(frame);
+            }
+
+            public bool TryDequeueLatestFrame(out LivePoseFrame frame)
+            {
+                if (_queue.Count == 0)
+                {
+                    frame = null;
+                    return false;
+                }
+                while (_queue.Count > 1) _queue.Dequeue();
+                frame = _queue.Dequeue();
+                return true;
+            }
+
+            public void Dispose() => Stop();
+        }
+
+        private sealed class MockMvVideoEncoder : IMvVideoEncoder
+        {
+            public int EncodedFramesCount { get; private set; }
+            public int LastWidth { get; private set; }
+            public int LastHeight { get; private set; }
+            public float LastFps { get; private set; }
+            public string LastOutputPath { get; private set; }
+            public bool CancelRequested { get; private set; }
+            public int CancelAfterFrame { get; set; } = -1;
+
+            public Task<bool> EncodeRgb24StreamAsync(
+                string outputMp4Path,
+                int width,
+                int height,
+                float fps,
+                string audioWavPath,
+                Func<int, CancellationToken, byte[]> frameProvider,
+                int totalFrames,
+                Action<int, int> onFrameEncoded,
+                CancellationToken ct)
+            {
+                LastOutputPath = outputMp4Path;
+                LastWidth = width;
+                LastHeight = height;
+                LastFps = fps;
+                EncodedFramesCount = 0;
+
+                for (int i = 0; i < totalFrames; i++)
+                {
+                    if (ct.IsCancellationRequested || (CancelAfterFrame >= 0 && i >= CancelAfterFrame))
+                    {
+                        return Task.FromResult(false);
+                    }
+                    byte[] frame = frameProvider(i, ct);
+                    Assert.That(frame, Is.Not.Null);
+                    Assert.That(frame.Length, Is.EqualTo(width * height * 3));
+                    EncodedFramesCount++;
+                    onFrameEncoded?.Invoke(i + 1, totalFrames);
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(outputMp4Path));
+                File.WriteAllBytes(outputMp4Path, new byte[] { 0x00, 0x00, 0x00, 0x18 });
+                return Task.FromResult(true);
+            }
+
+            public void CancelActiveProcess() => CancelRequested = true;
+            public void Dispose() { }
+        }
+
+        private readonly List<UnityEngine.Object> _created = new List<UnityEngine.Object>();
+        private string _tempDir;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "MiyukiCreativeTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_tempDir);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            MiyukiOutlineRenderFeature.SuppressOutlines = false;
+            Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", 0f);
+            for (int i = _created.Count - 1; i >= 0; i--)
+            {
+                if (_created[i] != null) UnityEngine.Object.DestroyImmediate(_created[i]);
+            }
+            _created.Clear();
+            if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true);
+        }
+
+        private T Track<T>(T obj) where T : UnityEngine.Object
+        {
+            _created.Add(obj);
+            return obj;
+        }
+
+        private MiyukiUnityBridge CreateBridgeWithDirectors(out MiyukiCameraDirector camDir, out MiyukiDanceController danceCtrl, out MiyukiBackdropController backdropCtrl)
+        {
+            var camGo = Track(new GameObject("CreativeTestCam"));
+            var cam = camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+
+            var keyGo = Track(new GameObject("CreativeKeyLight"));
+            var keyLight = keyGo.AddComponent<Light>();
+            keyLight.type = LightType.Directional;
+
+            var hostGo = Track(new GameObject("CreativeBridgeHost"));
+            backdropCtrl = hostGo.AddComponent<MiyukiBackdropController>();
+            camDir = hostGo.AddComponent<MiyukiCameraDirector>();
+            camDir.ConfigureReferences(cam, null);
+            danceCtrl = hostGo.AddComponent<MiyukiDanceController>();
+            var bridge = hostGo.AddComponent<MiyukiUnityBridge>();
+
+            typeof(MiyukiUnityBridge).GetField("mainCamera", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(bridge, cam);
+            typeof(MiyukiUnityBridge).GetField("keyLight", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(bridge, keyLight);
+            typeof(MiyukiUnityBridge).GetField("backdropController", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(bridge, backdropCtrl);
+            typeof(MiyukiUnityBridge).GetField("cameraDirector", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(bridge, camDir);
+            typeof(MiyukiUnityBridge).GetField("danceController", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(bridge, danceCtrl);
+            danceCtrl.ConfigureReferences(bridge, backdropCtrl, camDir, null, null);
+            bridge.ResolveReferences();
+            return bridge;
+        }
+
+        [Test]
+        public async Task MusicVideoDirectorService_BeatShotDeterminismAndExport_WorksOnNightBalcony()
+        {
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out MiyukiCameraDirector camDir, out MiyukiDanceController danceCtrl, out MiyukiBackdropController backdrop);
+            var bus = new CompanionEventBus();
+            var mixer = new MiyukiSoundscapeMixer(Path.Combine(_tempDir, "music"));
+            mixer.Initialize(new CompanionContext(new FakeClock(), bus, bridge));
+            var encoder = new MockMvVideoEncoder();
+            var mv = new MusicVideoDirectorService(bridge, mixer, bus, encoder);
+
+            try
+            {
+                mv.SelectPreset("IdolShowcase");
+                mv.BeatCutInterval = 4;
+                MusicVideoDirectorService.ComputeShotForBeat(0, 0.5f, mv.ActivePreset, 4, out MvShotStyle s0, out _, out float p0);
+                MusicVideoDirectorService.ComputeShotForBeat(4, 5.0f, mv.ActivePreset, 4, out MvShotStyle s4, out _, out float p4);
+                MusicVideoDirectorService.ComputeShotForBeat(8, 8.0f, mv.ActivePreset, 4, out MvShotStyle s8, out _, out _);
+
+                Assert.That(s0, Is.EqualTo(MvShotStyle.WideFormation));
+                Assert.That(p0, Is.EqualTo(0.125f).Within(1e-3f));
+                Assert.That(s4, Is.EqualTo(MvShotStyle.LowHeroPushIn));
+                Assert.That(p4, Is.EqualTo(0.25f).Within(1e-3f));
+                Assert.That(s8, Is.EqualTo(MvShotStyle.CraneOrbit));
+
+                // 8-beat interval check
+                mv.BeatCutInterval = 8;
+                MusicVideoDirectorService.ComputeShotForBeat(6, 6.0f, mv.ActivePreset, 8, out MvShotStyle s6, out _, out _);
+                Assert.That(s6, Is.EqualTo(MvShotStyle.WideFormation));
+
+                // NightBalcony stage + external camera override
+                danceCtrl.SetStageMode(DanceStageMode.NightBalcony);
+                Assert.That(danceCtrl.ActiveStageMode, Is.EqualTo(DanceStageMode.NightBalcony));
+                mv.StartDirector("BalconyBallad", startSoloDanceIfInactive: true);
+                Assert.That(mv.IsDirectorActive, Is.True);
+                Assert.That(camDir.HasExternalCameraOverride, Is.True);
+                Assert.That(backdrop.NightBalconyRoot.activeSelf, Is.True);
+
+                // Export MP4 determinism + soundscape unpaused afterwards
+                string outMp4 = Path.Combine(_tempDir, "mv_test.mp4");
+                MvExportProgress res = await mv.ExportMusicVideoAsync(
+                    outMp4, 320, 180, 15f, 0.4f,
+                    customFrameCapture: (w, h) => new byte[w * h * 3]);
+
+                Assert.That(res.Succeeded, Is.True);
+                Assert.That(encoder.EncodedFramesCount, Is.EqualTo(6));
+                Assert.That(encoder.LastWidth, Is.EqualTo(320));
+                Assert.That(encoder.LastHeight, Is.EqualTo(180));
+                Assert.That(File.Exists(outMp4), Is.True);
+                Assert.That(mixer.IsExternallyPaused, Is.False);
+
+                // Cancellation test
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+                MvExportProgress cancelled = await mv.ExportMusicVideoAsync(
+                    Path.Combine(_tempDir, "mv_cancel.mp4"), 320, 180, 15f, 0.4f,
+                    customFrameCapture: (w, h) => new byte[w * h * 3], ct: cts.Token);
+                Assert.That(cancelled.Succeeded, Is.False);
+            }
+            finally
+            {
+                mv.Dispose();
+                mixer.Dispose();
+            }
+        }
+
+        [Test]
+        public void WebcamPoseMirrorService_UdpJsonParseMirrorFlipCountInAndAbLoop()
+        {
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out _, out MiyukiDanceController danceCtrl, out _);
+            var provider = new MockWebcamPoseProvider();
+            var bus = new CompanionEventBus();
+            var clock = new FakeClock();
+            var service = new WebcamPoseMirrorService(bridge, provider, bus, clock);
+
+            try
+            {
+                Assert.That(bridge.LivePoseOverrideProvider, Is.SameAs(service));
+                Assert.That(service.IsLivePoseOverrideActive, Is.False);
+
+                // Parse UDP JSON frame produced by webcam_pose_streamer.py
+                const string sampleJson =
+                    "{\"type\":\"live_pose\",\"timestampMs\":1765700000123,\"frameIndex\":1,\"mirror\":false," +
+                    "\"hipsOffset\":[0.12,-0.04,0.02]," +
+                    "\"bones\":{\"Hips\":[0,0,0,1],\"RightUpperArm\":[0.1,0.2,0.3,0.9]}," +
+                    "\"expressions\":{\"blinkLeft\":0.15,\"blinkRight\":0.85,\"aa\":0.42,\"oh\":0.10}}";
+                Assert.That(UdpWebcamPoseProvider.TryParseLivePoseJson(sampleJson, out LivePoseFrame parsed), Is.True);
+                Assert.That(parsed.HipsOffset.x, Is.EqualTo(0.12f).Within(1e-4f));
+                Assert.That(parsed.BoneLocalRotations.ContainsKey(HumanBodyBones.RightUpperArm), Is.True);
+
+                Assert.That(service.StartMirror("synthetic", 30), Is.True);
+                service.MirrorFlip = true;
+                provider.PushFrame(parsed);
+
+                Assert.That(service.IsLivePoseOverrideActive, Is.True);
+                Assert.That(service.TrySampleLivePose(out LivePoseFrame sampled), Is.True);
+                Assert.That(sampled.HipsOffset.x, Is.EqualTo(-0.12f).Within(1e-4f));
+                Assert.That(sampled.BlinkLeft, Is.EqualTo(0.85f).Within(1e-4f));
+                Assert.That(sampled.BlinkRight, Is.EqualTo(0.15f).Within(1e-4f));
+                Assert.That(sampled.BoneLocalRotations.ContainsKey(HumanBodyBones.LeftUpperArm), Is.True);
+
+                // Unmirrored preserves RightUpperArm & original sign
+                service.MirrorFlip = false;
+                Assert.That(service.TrySampleLivePose(out LivePoseFrame unmirrored), Is.True);
+                Assert.That(unmirrored.HipsOffset.x, Is.EqualTo(0.12f).Within(1e-4f));
+                Assert.That(unmirrored.BoneLocalRotations.ContainsKey(HumanBodyBones.RightUpperArm), Is.True);
+
+                // Practice Mode: tempo clamping 0.5x..1.25x + 4-beat count-in + A-B loop wrap
+                service.SetPracticeTempo(0.2f);
+                Assert.That(service.PracticeState.TempoScale, Is.EqualTo(0.5f).Within(1e-4f));
+                service.SetPracticeTempo(2.0f);
+                Assert.That(service.PracticeState.TempoScale, Is.EqualTo(1.25f).Within(1e-4f));
+
+                service.StartPractice(MiyukiDanceController.CrystalIdolStepId, tempoScale: 1.0f, loopStartSec: 1.0f, loopEndSec: 2.0f);
+                Assert.That(service.PracticeState.IsActive, Is.True);
+                Assert.That(service.PracticeState.IsCountIn, Is.True);
+                Assert.That(service.PracticeState.CountInLabel, Is.EqualTo("4"));
+
+                // Advance 1 beat -> "3"
+                int safety = 0;
+                while (service.PracticeState.CountInLabel == "4" && safety++ < 20) service.Tick(0.09f);
+                Assert.That(service.PracticeState.CountInLabel, Is.EqualTo("3"));
+
+                // Advance remaining 3 beats -> exact transition to "GO!" at LoopStartSec (1.0f)
+                while (service.PracticeState.IsCountIn && safety++ < 60) service.Tick(0.09f);
+                Assert.That(service.PracticeState.IsCountIn, Is.False);
+                Assert.That(service.PracticeState.CountInLabel, Is.EqualTo("GO!"));
+                Assert.That(service.PracticeState.CurrentTimeSec, Is.EqualTo(1.0f).Within(0.01f));
+
+                // Advance > 1.0s so A-B loop [1.0, 2.0] wraps cleanly back >= 1.0 and < 2.0
+                for (int i = 0; i < 12; i++) service.Tick(0.09f);
+                Assert.That(service.PracticeState.CurrentTimeSec, Is.GreaterThanOrEqualTo(1.0f));
+                Assert.That(service.PracticeState.CurrentTimeSec, Is.LessThan(2.0f));
+                Assert.That(danceCtrl.TrackElapsedSeconds, Is.LessThan(2.0f));
+            }
+            finally
+            {
+                service.Dispose();
+            }
+        }
+
+        [Test]
+        public async Task PhotoDiary_DpapiBlobsPathTraversalMergeAndSerializationContract()
+        {
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+
+            // Path traversal rejection
+            Assert.That(DesktopStateRepository.IsValidPhotoDiaryEntryId("../evil"), Is.False);
+            Assert.That(DesktopStateRepository.IsValidPhotoDiaryEntryId("sub/dir"), Is.False);
+            Assert.That(DesktopStateRepository.IsValidPhotoDiaryEntryId(string.Empty), Is.False);
+            Assert.That(DesktopStateRepository.IsValidPhotoDiaryEntryId(new string('a', 65)), Is.False);
+            Assert.That(await repo.SavePhotoDiaryBlobsAsync("../evil", new byte[] { 1, 2 }, new byte[] { 3, 4 }), Is.False);
+            Assert.That(await repo.LoadPhotoDiaryImageBytesAsync("../evil"), Is.Empty);
+
+            // DPAPI round-trip
+            byte[] fullPng = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4 };
+            byte[] thumbJpg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 5, 6 };
+            Assert.That(await repo.SavePhotoDiaryBlobsAsync("photo_001", fullPng, thumbJpg), Is.True);
+            Assert.That(await repo.LoadPhotoDiaryImageBytesAsync("photo_001", thumbnail: false), Is.EqualTo(fullPng));
+            Assert.That(await repo.LoadPhotoDiaryImageBytesAsync("photo_001", thumbnail: true), Is.EqualTo(thumbJpg));
+
+            // PhotoModeDiaryService capture & delete
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out _, out _, out _);
+            bridge.SetBackdropPreset("Night Balcony");
+            var diarySvc = new PhotoModeDiaryService(bridge, repo, null, bus, clock);
+            try
+            {
+                diarySvc.ApplyLightingPreset("GoldenBalcony");
+                Assert.That(diarySvc.HasLightingOverride, Is.True);
+                diarySvc.SetPoseFrozen(true);
+                Assert.That(diarySvc.IsPoseFrozen, Is.True);
+
+                PhotoDiaryEntrySummaryDto created = await diarySvc.CaptureAndSavePhotoAsync(
+                    "Balcony Shot", "Under stars", overridePngBytes: fullPng);
+                Assert.That(created, Is.Not.Null);
+                Assert.That(created.stagePreset, Is.EqualTo("Night Balcony"));
+                Assert.That(repo.LoadPhotoDiaryEntries().Count, Is.EqualTo(1));
+                Assert.That(await repo.LoadPhotoDiaryImageBytesAsync(created.entryId), Is.EqualTo(fullPng));
+
+                // Serialization round-trip + exact 10 fields check
+                CompanionBackupBundleDto exportedBundle = repo.ExportBackupBundle();
+                Assert.That(exportedBundle.photoDiaryEntries.Count, Is.EqualTo(1));
+                string json = CompanionBackupSerializer.ExportJson(exportedBundle, prettyPrint: false);
+                Assert.That(CompanionBackupSerializer.TryImportJson(json, out CompanionBackupBundleDto imported, out string err), Is.True, err);
+                Assert.That(imported.photoDiaryEntries.Count, Is.EqualTo(1));
+                Assert.That(imported.photoDiaryEntries[0].entryId, Is.EqualTo(created.entryId));
+                Assert.That(imported.photoDiaryEntries[0].stagePreset, Is.EqualTo("Night Balcony"));
+
+                List<object> serializedList = CompanionBackupSerializer.SerializePhotoDiaryEntries(exportedBundle.photoDiaryEntries);
+                var dict = serializedList[0] as Dictionary<string, object>;
+                Assert.That(dict, Is.Not.Null);
+                Assert.That(dict.Keys, Is.EquivalentTo(new[]
+                {
+                    "entryId", "title", "caption", "mood", "stagePreset",
+                    "weather", "characterNames", "contentHash", "capturedAtMs", "sourceDevice"
+                }));
+
+                // Sanitization rejects path traversal entryId & enforces 32 cap
+                var overCap = new List<PhotoDiaryEntrySummaryDto>
+                {
+                    new PhotoDiaryEntrySummaryDto { entryId = "../bad_entry", title = "Nope", capturedAtMs = 999999 }
+                };
+                for (int i = 0; i < 40; i++)
+                {
+                    overCap.Add(new PhotoDiaryEntrySummaryDto { entryId = $"p_{i:00}", title = $"T{i}", capturedAtMs = 1000 + i });
+                }
+                List<PhotoDiaryEntrySummaryDto> sanitized = CompanionBackupSerializer.SanitizePhotoDiaryEntries(overCap);
+                Assert.That(sanitized.Count, Is.EqualTo(CompanionBackupSerializer.MaxPhotoDiaryEntries));
+                Assert.That(sanitized.Exists(x => x.entryId.Contains("bad")), Is.False);
+
+                // LAN merge: dedup by entryId + fallback contentHash, newer capturedAtMs wins, sort desc ts then asc id, cap 32, local blobs intact
+                var local = new List<PhotoDiaryEntrySummaryDto>
+                {
+                    new PhotoDiaryEntrySummaryDto { entryId = created.entryId, title = "Old Title", contentHash = "hashA", capturedAtMs = 100 },
+                    new PhotoDiaryEntrySummaryDto { entryId = "local_only", title = "Local", contentHash = "hashB", capturedAtMs = 200 }
+                };
+                var remote = new List<PhotoDiaryEntrySummaryDto>
+                {
+                    new PhotoDiaryEntrySummaryDto { entryId = "remote_dup_hash", title = "Newer By Hash", contentHash = "HASHA", capturedAtMs = 500 },
+                    new PhotoDiaryEntrySummaryDto { entryId = "local_only", title = "Older Remote", contentHash = "hashB", capturedAtMs = 150 },
+                    new PhotoDiaryEntrySummaryDto { entryId = "remote_new", title = "Remote New", contentHash = "hashC", capturedAtMs = 200 }
+                };
+                List<PhotoDiaryEntrySummaryDto> merged = LanSyncMergeEngine.MergePhotoDiaryEntries(local, remote);
+                Assert.That(merged.Count, Is.EqualTo(3));
+                Assert.That(merged[0].title, Is.EqualTo("Newer By Hash"));
+                Assert.That(merged[1].entryId, Is.EqualTo("local_only")); // tie-break 200ms asc id: local_only < remote_new
+                Assert.That(merged[2].entryId, Is.EqualTo("remote_new"));
+                Assert.That(await repo.LoadPhotoDiaryImageBytesAsync(created.entryId), Is.EqualTo(fullPng));
+
+                Assert.That(diarySvc.DeleteEntry(created.entryId), Is.True);
+                Assert.That(repo.LoadPhotoDiaryEntries(), Is.Empty);
+                Assert.That(await repo.LoadPhotoDiaryImageBytesAsync(created.entryId), Is.Empty);
+
+                diarySvc.ClearLightingOverride();
+                diarySvc.SetPoseFrozen(false);
+                Assert.That(diarySvc.HasLightingOverride, Is.False);
+                Assert.That(diarySvc.IsPoseFrozen, Is.False);
+
+                // ApplyBackupBundle publishes PhotoDiaryUpdatedEvent
+                int diaryEvents = 0;
+                void OnDiaryUpdated(PhotoDiaryUpdatedEvent _) => diaryEvents++;
+                bus.Subscribe<PhotoDiaryUpdatedEvent>(OnDiaryUpdated);
+                try
+                {
+                    repo.ApplyBackupBundle(exportedBundle, publishEvents: true);
+                    Assert.That(diaryEvents, Is.EqualTo(1));
+                }
+                finally
+                {
+                    bus.Unsubscribe<PhotoDiaryUpdatedEvent>(OnDiaryUpdated);
+                }
+            }
+            finally
+            {
+                diarySvc.Dispose();
+            }
+        }
+
+        [Test]
+        public async Task RealSubprocesses_PyAvEncoderAndUdpWebcamSynthetic_RoundTrip()
+        {
+            string pyExe = PyAvMvVideoEncoder.FindMocapPythonExecutable();
+            string encScript = PyAvMvVideoEncoder.FindEncoderScriptPath();
+            string camScript = UdpWebcamPoseProvider.FindMocapScriptPath("webcam_pose_streamer.py");
+            if (string.IsNullOrEmpty(pyExe) || string.IsNullOrEmpty(encScript) || string.IsNullOrEmpty(camScript))
+            {
+                Assert.Inconclusive("Mocap Python environment not present.");
+            }
+
+            // 1. Real PyAvMvVideoEncoder -> encode_mv_mp4.py producing an actual MP4 file
+            string outMp4 = Path.Combine(_tempDir, "real_subproc_mv.mp4");
+            using (var realEncoder = new PyAvMvVideoEncoder())
+            {
+                bool ok = await realEncoder.EncodeRgb24StreamAsync(
+                    outMp4, 160, 120, 15f, null,
+                    (idx, _) =>
+                    {
+                        var buf = new byte[160 * 120 * 3];
+                        byte v = (byte)((idx * 25) % 255);
+                        for (int k = 0; k < buf.Length; k += 3) { buf[k] = v; buf[k + 1] = 80; buf[k + 2] = 180; }
+                        return buf;
+                    },
+                    6, null, CancellationToken.None);
+                Assert.That(ok, Is.True, "Real PyAvMvVideoEncoder failed to produce MP4.");
+                Assert.That(File.Exists(outMp4), Is.True);
+                Assert.That(new FileInfo(outMp4).Length, Is.GreaterThan(500));
+            }
+
+            // 2. Real UdpWebcamPoseProvider -> webcam_pose_streamer.py --source synthetic
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out _, out _, out _);
+            using (var realWebcam = new UdpWebcamPoseProvider())
+            using (var svc = new WebcamPoseMirrorService(bridge, realWebcam))
+            {
+                svc.MirrorFlip = true;
+                Assert.That(svc.StartMirror("synthetic", 30), Is.True, realWebcam.LastError);
+
+                var deadline = DateTime.UtcNow.AddSeconds(8);
+                while (svc.MirrorState.FramesReceived < 3 && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(50);
+                }
+                Assert.That(svc.MirrorState.FramesReceived, Is.GreaterThanOrEqualTo(3), $"Expected UDP pose frames, err={realWebcam.LastError}");
+                Assert.That(svc.IsLivePoseOverrideActive, Is.True);
+                Assert.That(svc.TrySampleLivePose(out LivePoseFrame live), Is.True);
+                Assert.That(live.BoneLocalRotations.ContainsKey(HumanBodyBones.LeftUpperArm), Is.True);
+                svc.StopMirror();
+                Assert.That(svc.IsMirrorEnabled, Is.False);
+            }
+        }
+
+        [Test]
+        public void NightBalcony_StageToggleAndThreePresetToggleInvariant()
+        {
+            CreateBridgeWithDirectors(out _, out MiyukiDanceController danceCtrl, out MiyukiBackdropController backdrop);
+
+            backdrop.SetPreset("Cozy Study Desk");
+            backdrop.TogglePreset();
+            Assert.That(backdrop.ActivePreset, Is.EqualTo(StudioBackdropPreset.AnimeRoom));
+            backdrop.TogglePreset();
+            Assert.That(backdrop.ActivePreset, Is.EqualTo(StudioBackdropPreset.StudioStage));
+            backdrop.TogglePreset();
+            Assert.That(backdrop.ActivePreset, Is.EqualTo(StudioBackdropPreset.CozyStudyDesk));
+
+            danceCtrl.SetStageMode(DanceStageMode.NightBalcony);
+            danceCtrl.EnterDanceMode(autoPlayMusic: false);
+            Assert.That(backdrop.NightBalconyRoot.activeSelf, Is.True);
+            danceCtrl.ExitDanceMode();
+            Assert.That(backdrop.NightBalconyRoot.activeSelf, Is.False);
+        }
+    }
+}

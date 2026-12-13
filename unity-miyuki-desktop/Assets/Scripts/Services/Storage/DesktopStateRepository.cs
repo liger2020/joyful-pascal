@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Core;
 using UnityEngine;
 
@@ -24,6 +27,10 @@ namespace JoyfulPascal.Desktop.Storage
         public const string CharacterRosterFileName = "character_roster.dat";
         public const string RagKnowledgeFileName = "rag_knowledge.dat";
         public const string WatchAlongSettingsFileName = "watch_along.dat";
+        public const string PhotoDiaryFileName = "photo_diary.dat";
+        public const string PhotoDiaryDirectoryName = "photo_diary";
+
+        private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
 
         private sealed class PassthroughCryptoProvider : ICryptoProvider
         {
@@ -45,6 +52,7 @@ namespace JoyfulPascal.Desktop.Storage
         }
 
         private readonly object _gate = new object();
+        private readonly object _photoBlobGate = new object();
         private readonly ICryptoProvider _crypto;
         private readonly ISystemClock _clock;
         private readonly CompanionEventBus _eventBus;
@@ -452,6 +460,151 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public static bool IsValidPhotoDiaryEntryId(string entryId)
+        {
+            return !string.IsNullOrEmpty(entryId) && ValidPhotoEntryIdRegex.IsMatch(entryId);
+        }
+
+        public bool TryResolvePhotoDiaryBlobPath(string entryId, bool thumbnail, out string fullPath)
+        {
+            fullPath = string.Empty;
+            if (!IsValidPhotoDiaryEntryId(entryId))
+            {
+                return false;
+            }
+
+            string diaryDir = Path.GetFullPath(Path.Combine(StorageDirectory, PhotoDiaryDirectoryName));
+            string fileName = thumbnail ? $"{entryId}_thumb.enc" : $"{entryId}.enc";
+            string candidate = Path.GetFullPath(Path.Combine(diaryDir, fileName));
+            string dirPrefix = diaryDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!candidate.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            fullPath = candidate;
+            return true;
+        }
+
+        public IReadOnlyList<PhotoDiaryEntrySummaryDto> LoadPhotoDiaryEntries()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(PhotoDiaryFileName, out PhotoDiaryStoreDto store) && store != null)
+                {
+                    return CompanionBackupSerializer.SanitizePhotoDiaryEntries(store.entries);
+                }
+
+                return new List<PhotoDiaryEntrySummaryDto>();
+            }
+        }
+
+        public void SavePhotoDiaryEntries(IEnumerable<PhotoDiaryEntrySummaryDto> entries)
+        {
+            var store = new PhotoDiaryStoreDto
+            {
+                version = 1,
+                entries = CompanionBackupSerializer.SanitizePhotoDiaryEntries(entries)
+            };
+
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(PhotoDiaryFileName, store);
+            }
+        }
+
+        public async Task<bool> SavePhotoDiaryBlobsAsync(
+            string entryId,
+            byte[] fullImageBytes,
+            byte[] thumbnailBytes,
+            CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested) return false;
+            if (!TryResolvePhotoDiaryBlobPath(entryId, thumbnail: false, out string fullPath) ||
+                !TryResolvePhotoDiaryBlobPath(entryId, thumbnail: true, out string thumbPath))
+            {
+                return false;
+            }
+            if ((fullImageBytes == null || fullImageBytes.Length == 0) &&
+                (thumbnailBytes == null || thumbnailBytes.Length == 0))
+            {
+                return false;
+            }
+
+            byte[] fullCopy = fullImageBytes != null ? (byte[])fullImageBytes.Clone() : null;
+            byte[] thumbCopy = thumbnailBytes != null ? (byte[])thumbnailBytes.Clone() : null;
+
+            return await Task.Run(() =>
+            {
+                if (ct.IsCancellationRequested) return false;
+
+                byte[] encryptedFull = fullCopy != null && fullCopy.Length > 0 ? _crypto.Protect(fullCopy) : null;
+                byte[] encryptedThumb = thumbCopy != null && thumbCopy.Length > 0 ? _crypto.Protect(thumbCopy) : null;
+
+                if (ct.IsCancellationRequested) return false;
+
+                lock (_photoBlobGate)
+                {
+                    string diaryDir = Path.GetDirectoryName(fullPath);
+                    if (!string.IsNullOrEmpty(diaryDir)) Directory.CreateDirectory(diaryDir);
+                    if (encryptedFull != null) WriteBytesAtomic(fullPath, encryptedFull);
+                    if (encryptedThumb != null) WriteBytesAtomic(thumbPath, encryptedThumb);
+                }
+                return true;
+            }, ct).ConfigureAwait(false);
+        }
+
+        public async Task<byte[]> LoadPhotoDiaryImageBytesAsync(
+            string entryId,
+            bool thumbnail = false,
+            CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested) return Array.Empty<byte>();
+            if (!TryResolvePhotoDiaryBlobPath(entryId, thumbnail, out string path))
+            {
+                return Array.Empty<byte>();
+            }
+
+            return await Task.Run(() =>
+            {
+                if (ct.IsCancellationRequested) return Array.Empty<byte>();
+                byte[] encrypted;
+                lock (_photoBlobGate)
+                {
+                    if (!File.Exists(path)) return Array.Empty<byte>();
+                    encrypted = File.ReadAllBytes(path);
+                }
+
+                try
+                {
+                    return _crypto.Unprotect(encrypted);
+                }
+                catch (Exception ex)
+                {
+                    lock (_photoBlobGate)
+                    {
+                        QuarantineCorruptFile(path, ex.Message);
+                    }
+                    return Array.Empty<byte>();
+                }
+            }, ct).ConfigureAwait(false);
+        }
+
+        public void DeletePhotoDiaryBlobs(string entryId)
+        {
+            if (!TryResolvePhotoDiaryBlobPath(entryId, thumbnail: false, out string fullPath) ||
+                !TryResolvePhotoDiaryBlobPath(entryId, thumbnail: true, out string thumbPath))
+            {
+                return;
+            }
+
+            lock (_photoBlobGate)
+            {
+                if (File.Exists(fullPath)) SafeExecution.TryBestEffort(() => File.Delete(fullPath));
+                if (File.Exists(thumbPath)) SafeExecution.TryBestEffort(() => File.Delete(thumbPath));
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -529,7 +682,8 @@ namespace JoyfulPascal.Desktop.Storage
                     todos = tasks.todos,
                     reminders = tasks.reminders,
                     characterRoster = LoadCharacterRosterStore(),
-                    ragDocuments = ragSummaries
+                    ragDocuments = ragSummaries,
+                    photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries())
                 });
             }
         }
@@ -574,6 +728,11 @@ namespace JoyfulPascal.Desktop.Storage
                     EnsureSeededRosterDefaults(safe.characterRoster, _clock.UtcNowMs);
                     WriteEncryptedJsonAtomic(CharacterRosterFileName, safe.characterRoster);
                 }
+                WriteEncryptedJsonAtomic(PhotoDiaryFileName, new PhotoDiaryStoreDto
+                {
+                    version = 1,
+                    entries = safe.photoDiaryEntries
+                });
             }
 
             if (publishEvents)
@@ -586,6 +745,7 @@ namespace JoyfulPascal.Desktop.Storage
                     _eventBus?.Publish(new CharacterRosterUpdatedEvent(
                         safe.characterRoster.activeCharacterId, safe.characterRoster.characters.Count));
                 }
+                _eventBus?.Publish(new Creative.PhotoDiaryUpdatedEvent(safe.photoDiaryEntries.Count));
             }
         }
 
@@ -739,16 +899,20 @@ namespace JoyfulPascal.Desktop.Storage
             Directory.CreateDirectory(StorageDirectory);
 
             string targetPath = Path.Combine(StorageDirectory, fileName);
-            string tempPath = $"{targetPath}.tmp.{Guid.NewGuid():N}";
             string json = JsonUtility.ToJson(payload, prettyPrint: false);
             byte[] plainBytes = Encoding.UTF8.GetBytes(json);
             byte[] encryptedBytes = _crypto.Protect(plainBytes);
+            WriteBytesAtomic(targetPath, encryptedBytes);
+        }
 
+        private static void WriteBytesAtomic(string targetPath, byte[] bytes)
+        {
+            string tempPath = $"{targetPath}.tmp.{Guid.NewGuid():N}";
             try
             {
                 using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 {
-                    fs.Write(encryptedBytes, 0, encryptedBytes.Length);
+                    fs.Write(bytes, 0, bytes.Length);
                     fs.Flush(flushToDisk: true);
                 }
 
@@ -764,11 +928,11 @@ namespace JoyfulPascal.Desktop.Storage
                         }
                         catch (IOException) when (attempt < maxAttempts)
                         {
-                            System.Threading.Thread.Sleep(5 * attempt);
+                            Thread.Sleep(5 * attempt);
                         }
                         catch (UnauthorizedAccessException) when (attempt < maxAttempts)
                         {
-                            System.Threading.Thread.Sleep(5 * attempt);
+                            Thread.Sleep(5 * attempt);
                         }
                     }
                 }

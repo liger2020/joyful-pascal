@@ -60,6 +60,10 @@ EXPECTED_BRIDGE_METHODS = [
     "setGroupFormation",
     "setGroupSyncPattern",
     "stopGroupDance",
+    "setDanceMirror",
+    "setSoloPracticeDance",
+    "setPoseFrozen",
+    "captureSnapshot",
 ]
 
 IMPORT_RE = re.compile(
@@ -367,6 +371,7 @@ def test_v8_es_module_unit_contracts() -> None:
       stopGroupDance,
     } from './src/groupDance.js';
     import { createCompanionBridge } from './src/bridge.js';
+    import { updateProceduralAnimation } from './src/animationLoop.js';
 
     const results = { passed: 0, total: 0, failures: [] };
     function check(name, cond, detail = '') {
@@ -407,6 +412,7 @@ def test_v8_es_module_unit_contracts() -> None:
       // 3. rooms.js
       check('stage_loft', normalizeRoomStage('modern-loft') === 'Modern Loft');
       check('stage_cafe', normalizeRoomStage('cafe_window') === 'Cafe Window');
+      check('stage_balcony', normalizeRoomStage('night-balcony') === 'Night Balcony');
       check('stage_xss_fallback', normalizeRoomStage('\\x3cscript>alert(1)\\x3c/script>') === 'Cozy Study Desk');
       check('enum_weather', matchBridgeEnum('light_rain', VALID_WEATHER_PRESETS, 'Clear') === 'LightRain');
       check('enum_activity_invalid', matchBridgeEnum('bad_input', VALID_ACTIVITIES, 'SeatedIdle') === 'SeatedIdle');
@@ -421,10 +427,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (32 methods + sanitization/clamping)
+      // 5. bridge.js (36 methods + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 32);
+      check('bridge_method_count', expectedMethods.length === 36);
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -686,7 +692,7 @@ def test_v8_es_module_unit_contracts() -> None:
         },
         update() {},
       };
-      viewerState.currentModelRoot = { position: new THREE.Vector3(), rotation: new THREE.Euler(), scale: new THREE.Vector3() };
+      viewerState.currentModelRoot = { position: new THREE.Vector3(), rotation: new THREE.Euler(), scale: new THREE.Vector3(), traverse() {} };
       await loadVrmaDance('/__test_dance.vrma', 'Once Group', false);
       viewerState.groupDance.syncPattern = 'CanonWave';
       viewerState.groupDance.canonBeatLag = 0.5;
@@ -706,6 +712,103 @@ def test_v8_es_module_unit_contracts() -> None:
       sceneContext.scene = prevScene;
       sceneContext.renderer = prevRenderer;
       bridge.setOutline(true);
+
+      // 11. Night Balcony stage + roomRealismBlend on lazy creation, setDanceMirror, setSoloPracticeDance, setPoseFrozen, captureSnapshot
+      bridge.setRoomRealismBlend(0.8);
+      bridge.setRoomStage('Night Balcony');
+      check(
+        'night_balcony_lazy_built_and_visible',
+        Boolean(viewerState.nightBalconyGroup) && viewerState.nightBalconyGroup.visible === true
+      );
+      let balconyHasPointLight = false;
+      let balconyRoughnessApplied = false;
+      viewerState.nightBalconyGroup.traverse((obj) => {
+        if (obj.isPointLight) balconyHasPointLight = true;
+        if (obj.isMesh && obj.material && obj.material.userData?.baseRoughness !== undefined) {
+          balconyRoughnessApplied = obj.material.roughness < obj.material.userData.baseRoughness;
+        }
+      });
+      check('night_balcony_has_point_light', balconyHasPointLight);
+      check('night_balcony_inherits_realism_blend', balconyRoughnessApplied);
+      bridge.setArPassthrough(true);
+      check('night_balcony_hidden_in_ar', viewerState.nightBalconyGroup.visible === false);
+      bridge.setArPassthrough(false);
+      check('night_balcony_restored_after_ar', viewerState.nightBalconyGroup.visible === true);
+
+      bridge.setDanceMirror(true);
+      check('dance_mirror_on', viewerState.isDanceMirrored === true);
+      bridge.setDanceMirror(false);
+      check('dance_mirror_off', viewerState.isDanceMirrored === false);
+
+      bridge.setSoloPracticeDance(true);
+      check('solo_practice_on', viewerState.isSoloPracticeDanceActive === true);
+      viewerState.currentModelRoot = { position: new THREE.Vector3(), rotation: new THREE.Euler(), scale: new THREE.Vector3(), traverse() {} };
+      viewerState.soloPracticeElapsedSec = 1.25;
+      bridge.setPoseFrozen(true);
+      check('pose_frozen_on', viewerState.isPoseFrozen === true);
+
+      const mockCam = { position: new THREE.Vector3(0, 1, 2) };
+      const mockControls = { target: new THREE.Vector3(0, 1, 0), enabled: false };
+      const prevCam = sceneContext.camera;
+      const prevControls = sceneContext.controls;
+      sceneContext.camera = mockCam;
+      sceneContext.controls = mockControls;
+      bridge.setPoseFrozen(true);
+      check('pose_frozen_enables_orbit_controls', mockControls.enabled === true);
+      viewerState.cameraGoalPos = new THREE.Vector3(0, 1.4, 0.7);
+      viewerState.cameraGoalTarget = new THREE.Vector3(0, 1.4, 0);
+      viewerState.cameraTransitionTimer = 0.5;
+      updateProceduralAnimation(0.05);
+      check(
+        'pose_frozen_freezes_dance_but_lerps_camera',
+        viewerState.soloPracticeElapsedSec === 1.25 &&
+          viewerState.cameraTransitionTimer < 0.5 &&
+          mockCam.position.z < 2.0
+      );
+      bridge.setPoseFrozen(false);
+      bridge.setSoloPracticeDance(false);
+      viewerState.groupDance.isActive = true;
+      bridge.setSoloPracticeDance(true);
+      check('solo_practice_stops_active_group_dance', viewerState.groupDance.isActive === false && viewerState.isSoloPracticeDanceActive === true);
+      bridge.setSoloPracticeDance(false);
+      viewerState.currentModelRoot = null;
+      sceneContext.camera = prevCam;
+      sceneContext.controls = prevControls;
+
+      // captureSnapshot in Studio Dark and AR Desk Mode
+      const capturedPayloads = [];
+      window.AndroidBridge = {
+        ...window.AndroidBridge,
+        onSnapshotCaptured(payload) { capturedPayloads.push(JSON.parse(payload)); },
+      };
+      const fakeWebglCanvas = document.createElement('canvas');
+      fakeWebglCanvas.width = 1080;
+      fakeWebglCanvas.height = 1920;
+      const fakeCtx = fakeWebglCanvas.getContext('2d');
+      fakeCtx.fillStyle = '#334455';
+      fakeCtx.fillRect(0, 0, 1080, 1920);
+      sceneContext.scene = new THREE.Scene();
+      sceneContext.camera = new THREE.PerspectiveCamera(28, 1080 / 1920, 0.1, 20);
+      sceneContext.renderer = {
+        domElement: fakeWebglCanvas,
+        render() {},
+        setClearColor() {},
+      };
+      bridge.setEnvironmentPreset('AR Desk Mode');
+      bridge.captureSnapshot(720, 0.86);
+      check('snapshot_emitted', capturedPayloads.length === 1);
+      check(
+        'snapshot_dimensions_and_jpeg',
+        capturedPayloads[0].width === 405 &&
+          capturedPayloads[0].height === 720 &&
+          capturedPayloads[0].dataUrl.startsWith('data:image/jpeg;base64,') &&
+          capturedPayloads[0].stage === 'Night Balcony',
+        JSON.stringify(capturedPayloads[0])
+      );
+      bridge.setArPassthrough(false);
+      sceneContext.scene = prevScene;
+      sceneContext.camera = prevCam;
+      sceneContext.renderer = prevRenderer;
     } catch (err) {
       results.total++;
       results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
@@ -744,7 +847,8 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
       onModelError() {},
       onAvatarTouched() {},
       onVrmaDanceStateChanged() {},
-      onVrmaDanceError() {}
+      onVrmaDanceError() {},
+      onSnapshotCaptured() {}
     };
   </script>
 """

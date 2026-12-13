@@ -114,7 +114,8 @@ namespace JoyfulPascal.Desktop.UI
                 ("2.5D Anime Room", "Anime Room"),
                 ("Studio Stage", "Studio Stage"),
                 ("Modern Loft", "Modern Loft"),
-                ("Cafe Window", "Cafe Window")
+                ("Cafe Window", "Cafe Window"),
+                ("Night Balcony", "Night Balcony")
             }, 3, DesktopUiTheme.TextPrimary, view.BackdropPresetButtons);
 
             DesktopUiTheme.CreateText("WorkPeriodHeader", col, theme, "Work Period (Time-of-Day)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);

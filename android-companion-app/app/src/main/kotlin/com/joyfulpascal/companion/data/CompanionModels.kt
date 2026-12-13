@@ -252,6 +252,27 @@ data class RagQuizCard(
 )
 
 @Serializable
+data class PhotoDiaryEntrySummary(
+  val entryId: String = "",
+  val title: String = "",
+  val caption: String = "",
+  val mood: String = "neutral",
+  val stagePreset: String = "Cozy Study Desk",
+  val weather: String = "Clear",
+  val characterNames: String = "Shiba Miyuki",
+  val contentHash: String = "",
+  val capturedAtMs: Long = 0L,
+  val sourceDevice: String = "Android"
+)
+
+@Serializable
+data class PhotoDiaryStore(
+  val version: Int = 1,
+  val entries: List<PhotoDiaryEntrySummary> = emptyList(),
+  val syncedRemoteSummaries: List<PhotoDiaryEntrySummary> = emptyList()
+)
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -263,7 +284,8 @@ data class CompanionSyncBundle(
   val dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
   val storyArcs: List<StoryArcProgress> = emptyList(),
   val characterRoster: CharacterRosterStore? = null,
-  val ragDocuments: List<RagDocumentSummary> = emptyList()
+  val ragDocuments: List<RagDocumentSummary> = emptyList(),
+  val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList()
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

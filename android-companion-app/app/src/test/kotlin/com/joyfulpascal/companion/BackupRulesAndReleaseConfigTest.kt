@@ -27,6 +27,7 @@ class BackupRulesAndReleaseConfigTest {
   private val requiredExclusions = setOf(
     "file" to "custom_dances",
     "file" to "custom_models",
+    "file" to "photo_diary",
     "database" to ".",
     "sharedpref" to "miyuki_companion_prefs.xml",
     "file" to ".jvm_crypto_key",
