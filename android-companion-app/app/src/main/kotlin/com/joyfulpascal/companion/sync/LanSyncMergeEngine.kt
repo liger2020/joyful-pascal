@@ -1,11 +1,15 @@
 package com.joyfulpascal.companion.sync
 
+import com.joyfulpascal.companion.data.CharacterRosterEntry
+import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.data.GroupChatTurn
 import com.joyfulpascal.companion.data.MemoryBlock
+import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.data.StoryArcProgress
 
 import java.util.UUID
@@ -48,6 +52,7 @@ object LanSyncMergeEngine {
 
     val adoptRemote = remote.exportedAtMs > local.exportedAtMs && remote.exportedAtMs > 0L
     val mergedSettings = mergeSettings(local.settings, remote.settings, adoptRemote)
+    val mergedRoster = mergeCharacterRosters(local.characterRoster, remote.characterRoster)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -57,7 +62,8 @@ object LanSyncMergeEngine {
       memoryBlocks = mergedBlocks,
       chatHistory = mergedChat,
       dailyFocusHistory = mergedFocus,
-      storyArcs = mergedArcs
+      storyArcs = mergedArcs,
+      characterRoster = mergedRoster
     )
 
     val report = LanSyncMergeReport(
@@ -267,6 +273,60 @@ object LanSyncMergeEngine {
     }
     return DataRepository.normalizeCompanionSettings(
       chosen.copy(activeModelSource = safeModel)
+    )
+  }
+
+  fun mergeCharacterRosters(
+    local: CharacterRosterStore?,
+    remote: CharacterRosterStore?
+  ): CharacterRosterStore? {
+    if (local == null && remote == null) return null
+    if (local == null) return RosterStore.sanitizeRosterStore(remote!!)
+    if (remote == null) return RosterStore.sanitizeRosterStore(local)
+
+    val mergedChars = local.characters.toMutableList()
+    val byId = LinkedHashMap<String, Int>()
+    for (i in mergedChars.indices) {
+      val id = mergedChars[i].characterId.trim()
+      if (id.isNotEmpty()) byId[id.lowercase()] = i
+    }
+
+    for (r in remote.characters) {
+      val id = r.characterId.trim()
+      if (id.isEmpty()) continue
+      val key = id.lowercase()
+      val idx = byId[key]
+      if (idx == null) {
+        if (mergedChars.size < RosterStore.MAX_ROSTER_STORAGE) {
+          byId[key] = mergedChars.size
+          mergedChars.add(r)
+        }
+      } else if (r.updatedAtMs > mergedChars[idx].updatedAtMs) {
+        val isPrimary = id.equals(RosterStore.PRIMARY_CHARACTER_ID, ignoreCase = true)
+        val preservedVrm = if (isPrimary) mergedChars[idx].vrmPath else r.vrmPath
+        val preservedDefault = if (isPrimary) true else r.isDefault
+        mergedChars[idx] = r.copy(vrmPath = preservedVrm, isDefault = preservedDefault)
+      }
+    }
+
+    val turnsById = LinkedHashMap<String, GroupChatTurn>()
+    for (turn in local.recentGroupTurns + remote.recentGroupTurns) {
+      if (turn.text.isBlank()) continue
+      val k = turn.turnId.ifBlank { "${turn.speakerId}|${turn.timestampMs}|${turn.text}" }
+      val cur = turnsById[k]
+      if (cur == null || turn.timestampMs >= cur.timestampMs) {
+        turnsById[k] = turn
+      }
+    }
+    val mergedTurns = turnsById.values
+      .sortedWith(compareBy<GroupChatTurn> { it.timestampMs }.thenBy { it.turnId })
+      .takeLast(RosterStore.MAX_RECENT_GROUP_TURNS)
+
+    return RosterStore.sanitizeRosterStore(
+      local.copy(
+        characters = mergedChars,
+        recentGroupTurns = mergedTurns
+      )
     )
   }
 

@@ -24,7 +24,8 @@ internal class ChatAndMemoryStore(
   private val json: Json,
   private val cryptoManager: CryptoManager,
   private val repoLock: Any,
-  private val settingsStore: SettingsStore
+  private val settingsStore: SettingsStore,
+  private val rosterStore: RosterStore
 ) {
 
   companion object {
@@ -418,6 +419,7 @@ internal class ChatAndMemoryStore(
     val chat = loadChatHistoryLocked(MAX_CHAT_HISTORY).map { DataRepository.sanitizeImportedChatMessage(it) }
     val focus = settingsStore.loadDailyFocusHistory()
     val arcs = settingsStore.loadStoryArcProgress()
+    val roster = rosterStore.loadRosterStoreLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -427,7 +429,8 @@ internal class ChatAndMemoryStore(
       memoryBlocks = blocks.take(MAX_MEMORY_BLOCKS),
       chatHistory = chat.takeLast(MAX_CHAT_HISTORY),
       dailyFocusHistory = focus.takeLast(SettingsStore.MAX_DAILY_FOCUS_DAYS),
-      storyArcs = arcs
+      storyArcs = arcs,
+      characterRoster = roster
     )
   }
 
@@ -465,11 +468,14 @@ internal class ChatAndMemoryStore(
     val exportedArcs = exportedLocalBundle.storyArcs.toSet()
     val newArcs = currentLocal.storyArcs.filter { it !in exportedArcs }
 
+    val rosterChanged = currentLocal.characterRoster != exportedLocalBundle.characterRoster
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
       newFocus.isNotEmpty() ||
-      newArcs.isNotEmpty()
+      newArcs.isNotEmpty() ||
+      rosterChanged
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -480,7 +486,8 @@ internal class ChatAndMemoryStore(
         memoryBlocks = newBlocks,
         chatHistory = newMessages,
         dailyFocusHistory = newFocus,
-        storyArcs = newArcs
+        storyArcs = newArcs,
+        characterRoster = if (rosterChanged) currentLocal.characterRoster else null
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -493,6 +500,7 @@ internal class ChatAndMemoryStore(
 
   private fun applyMergedSyncBundleLocked(merged: CompanionSyncBundle) {
     settingsStore.saveSettingsLocked(merged.settings)
+    merged.characterRoster?.let { rosterStore.saveRosterStoreLocked(it) }
 
     val safeBlocks = merged.memoryBlocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)
     saveMemoryBlocksPrefsLocked(safeBlocks)

@@ -116,6 +116,57 @@ data class DesktopFocusBridge(
 )
 
 @Serializable
+data class CharacterRosterEntry(
+  val characterId: String = "",
+  val displayName: String = "",
+  val personaPrompt: String = "",
+  val vrmPath: String = "",
+  val renderStyleMode: String = "Auto",
+  val voiceLanguage: String = "en",
+  val voicePresetId: String = "miyuki_graceful",
+  val accentColorHex: String = "#60A5FA",
+  val outfitId: String = "HonorUniform",
+  val heightScale: Float = 1.0f,
+  val isDefault: Boolean = false,
+  val updatedAtMs: Long = 0L
+)
+
+@Serializable
+data class GroupDanceConfig(
+  val squadCount: Int = 2,
+  val formation: String = "Duo",
+  val syncPattern: String = "Unison",
+  val canonBeatLag: Float = 0.5f,
+  val cameraMode: String = "WideFormation",
+  val stageMode: String = "CrystalHoloStage",
+  val groupBanterEnabled: Boolean = true,
+  val rosterMemberIds: List<String> = emptyList()
+)
+
+@Serializable
+data class GroupChatTurn(
+  val turnId: String = "",
+  val speakerId: String = "",
+  val speakerName: String = "",
+  val accentColorHex: String = "#60A5FA",
+  val text: String = "",
+  val emotion: String = "neutral",
+  val gesture: String = "Idle",
+  val voicePresetId: String = "",
+  val isBanterReply: Boolean = false,
+  val timestampMs: Long = 0L
+)
+
+@Serializable
+data class CharacterRosterStore(
+  val version: Int = 1,
+  val activeCharacterId: String = "miyuki_primary",
+  val characters: List<CharacterRosterEntry> = emptyList(),
+  val groupConfig: GroupDanceConfig = GroupDanceConfig(),
+  val recentGroupTurns: List<GroupChatTurn> = emptyList()
+)
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -125,7 +176,8 @@ data class CompanionSyncBundle(
   val memoryBlocks: List<MemoryBlock> = emptyList(),
   val chatHistory: List<ChatMessage> = emptyList(),
   val dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
-  val storyArcs: List<StoryArcProgress> = emptyList()
+  val storyArcs: List<StoryArcProgress> = emptyList(),
+  val characterRoster: CharacterRosterStore? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

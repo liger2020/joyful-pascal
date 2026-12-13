@@ -32,6 +32,8 @@ import java.io.File
 import java.lang.ref.WeakReference
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
 
 object MiyukiBridgeScriptBuilder {
@@ -46,7 +48,10 @@ object MiyukiBridgeScriptBuilder {
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
   val VALID_RENDER_STYLES = setOf("Auto", "AnimeToon", "SemiRealisticPBR")
   val VALID_ROOM_STAGES = setOf("Cozy Study Desk", "Anime Room", "Studio Stage", "Modern Loft", "Cafe Window")
+  val VALID_GROUP_FORMATIONS = setOf("Duo", "Triangle", "VShape")
+  val VALID_GROUP_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
+  private val payloadJson = Json { ignoreUnknownKeys = true }
 
   fun isValidCustomDanceUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
@@ -254,6 +259,46 @@ object MiyukiBridgeScriptBuilder {
     val safeBlend = sanitizeFloat(blend01, 0f, 1f, 0f)
     return "window.CompanionBridge && window.CompanionBridge.setRoomRealismBlend($safeBlend);"
   }
+
+  fun normalizeGroupFormation(formation: String?): String {
+    return when (normalizeEnumToken(formation ?: "")) {
+      "triangle", "tri" -> "Triangle"
+      "vshape", "v" -> "VShape"
+      else -> "Duo"
+    }
+  }
+
+  fun normalizeGroupSyncPattern(pattern: String?): String {
+    return when (normalizeEnumToken(pattern ?: "")) {
+      "mirror" -> "Mirror"
+      "canonwave", "canon", "wave" -> "CanonWave"
+      else -> "Unison"
+    }
+  }
+
+  fun buildSetGroupDanceSquad(squadJson: String): String {
+    val parsed = runCatching { payloadJson.parseToJsonElement(squadJson) }.getOrNull()
+    val safeJson = if (parsed is JsonArray || parsed is JsonObject) parsed.toString() else "[]"
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.CompanionBridge && window.CompanionBridge.setGroupDanceSquad($quoted);"
+  }
+
+  fun buildSetGroupFormation(formation: String): String {
+    val matched = normalizeGroupFormation(formation)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setGroupFormation($quoted);"
+  }
+
+  fun buildSetGroupSyncPattern(pattern: String, canonBeatLag: Float = 0.5f): String {
+    val matched = normalizeGroupSyncPattern(pattern)
+    val safeLag = sanitizeFloat(canonBeatLag, 0f, 2.0f, 0.5f)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setGroupSyncPattern($quoted, $safeLag);"
+  }
+
+  fun buildStopGroupDance(): String {
+    return "window.CompanionBridge && window.CompanionBridge.stopGroupDance();"
+  }
 }
 
 @Serializable
@@ -269,6 +314,11 @@ class VrmViewportController {
 
   @Volatile var onVrmaDanceStateChangedListener: ((playing: Boolean, name: String) -> Unit)? = null
   @Volatile var onVrmaDanceErrorListener: ((errorMsg: String) -> Unit)? = null
+  @Volatile var onGroupDanceClearedListener: (() -> Unit)? = null
+
+  fun notifyGroupDanceCleared() {
+    onGroupDanceClearedListener?.invoke()
+  }
 
   fun notifyVrmaDanceStateChanged(payloadJson: String) {
     val payload = if (payloadJson.isBlank()) {
@@ -347,9 +397,16 @@ class VrmViewportController {
       }
     }
     if (wv != null) {
-      mainHandler.post {
+      val isMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
+      if (isMain) {
         if (webView === wv) {
           wv.evaluateJavascript(script, null)
+        }
+      } else {
+        mainHandler.post {
+          if (webView === wv) {
+            wv.evaluateJavascript(script, null)
+          }
         }
       }
     }
@@ -472,6 +529,22 @@ class VrmViewportController {
   fun setVrmaDanceSpeed(speed: Float) {
     evalJs(MiyukiBridgeScriptBuilder.buildSetVrmaDanceSpeed(speed))
   }
+
+  fun setGroupDanceSquad(squadJson: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetGroupDanceSquad(squadJson))
+  }
+
+  fun setGroupFormation(formation: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetGroupFormation(formation))
+  }
+
+  fun setGroupSyncPattern(pattern: String, canonBeatLag: Float = 0.5f) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetGroupSyncPattern(pattern, canonBeatLag))
+  }
+
+  fun stopGroupDance() {
+    evalJs(MiyukiBridgeScriptBuilder.buildStopGroupDance())
+  }
 }
 
 private class MiyukiAndroidBridge(
@@ -554,7 +627,11 @@ fun VrmWebViewViewport(
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_RESUME -> controller.webView?.onResume()
-        Lifecycle.Event.ON_PAUSE -> controller.webView?.onPause()
+        Lifecycle.Event.ON_PAUSE -> {
+          controller.stopGroupDance()
+          controller.notifyGroupDanceCleared()
+          controller.webView?.onPause()
+        }
         else -> Unit
       }
     }
@@ -635,6 +712,7 @@ fun VrmWebViewViewport(
               detail: RenderProcessGoneDetail
             ): Boolean {
               controller.detachWebView()
+              controller.notifyGroupDanceCleared()
               runCatching { view.destroy() }
               webViewRebuildKey++
               currentOnModelError("3D renderer recovered after memory pressure")

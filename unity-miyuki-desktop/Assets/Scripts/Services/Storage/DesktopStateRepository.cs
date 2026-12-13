@@ -21,6 +21,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string StoryArcsFileName = "story_arcs.dat";
         public const string McpBridgeFileName = "mcp_bridge.dat";
         public const string TasksAndRemindersFileName = "tasks_and_reminders.dat";
+        public const string CharacterRosterFileName = "character_roster.dat";
 
         private sealed class PassthroughCryptoProvider : ICryptoProvider
         {
@@ -373,6 +374,85 @@ namespace JoyfulPascal.Desktop.Storage
             _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(safe.Clone()));
         }
 
+        public CharacterRosterStoreDto LoadCharacterRosterStore()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(CharacterRosterFileName, out CharacterRosterStoreDto stored) && stored != null)
+                {
+                    CharacterRosterStoreDto sanitized = CompanionBackupSerializer.SanitizeCharacterRosterStore(stored);
+                    EnsureSeededRosterDefaults(sanitized, _clock.UtcNowMs);
+                    return sanitized;
+                }
+
+                CharacterRosterStoreDto seeded = CreateDefaultCharacterRosterStore(_clock.UtcNowMs);
+                WriteEncryptedJsonAtomic(CharacterRosterFileName, seeded);
+                return seeded.Clone();
+            }
+        }
+
+        public void SaveCharacterRosterStore(CharacterRosterStoreDto store)
+        {
+            CharacterRosterStoreDto safe = CompanionBackupSerializer.SanitizeCharacterRosterStore(store);
+            EnsureSeededRosterDefaults(safe, _clock.UtcNowMs);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(CharacterRosterFileName, safe);
+            }
+
+            _eventBus?.Publish(new CharacterRosterUpdatedEvent(safe.activeCharacterId, safe.characters.Count));
+        }
+
+        private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
+        {
+            var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
+            EnsureSeededRosterDefaults(store, nowMs);
+            return store;
+        }
+
+        private static void EnsureSeededRosterDefaults(CharacterRosterStoreDto store, long nowMs)
+        {
+            if (store.characters == null) store.characters = new List<CharacterRosterEntryDto>();
+            if (store.characters.Count == 0)
+            {
+                store.characters.Add(new CharacterRosterEntryDto
+                {
+                    characterId = "miyuki_primary",
+                    displayName = "Shiba Miyuki",
+                    personaPrompt = "Warm, thoughtful anime study-desk companion Shiba Miyuki.",
+                    renderStyleMode = "AnimeToon",
+                    voiceLanguage = "en",
+                    voicePresetId = "miyuki_graceful",
+                    accentColorHex = "#60A5FA",
+                    outfitId = "HonorUniform",
+                    heightScale = 1.0f,
+                    isDefault = true,
+                    updatedAtMs = nowMs
+                });
+                store.characters.Add(new CharacterRosterEntryDto
+                {
+                    characterId = "aria_co",
+                    displayName = "Aria",
+                    personaPrompt = "Lively, perceptive co-companion Aria who chimes in playfully beside Miyuki.",
+                    renderStyleMode = "SemiRealisticPBR",
+                    voiceLanguage = "en",
+                    voicePresetId = "aria_natural",
+                    accentColorHex = "#F472B6",
+                    outfitId = "CrystalIdol",
+                    heightScale = 0.98f,
+                    isDefault = false,
+                    updatedAtMs = nowMs
+                });
+            }
+            if (string.IsNullOrWhiteSpace(store.activeCharacterId)) store.activeCharacterId = store.characters[0].characterId;
+            if (store.groupConfig == null) store.groupConfig = new GroupDanceConfigDto();
+            if (store.groupConfig.rosterMemberIds == null || store.groupConfig.rosterMemberIds.Count == 0)
+            {
+                store.groupConfig.rosterMemberIds = new List<string>();
+                for (int i = 0; i < store.characters.Count && i < 5; i++) store.groupConfig.rosterMemberIds.Add(store.characters[i].characterId);
+            }
+        }
+
         public CompanionBackupBundleDto ExportBackupBundle()
         {
             lock (_gate)
@@ -388,7 +468,8 @@ namespace JoyfulPascal.Desktop.Storage
                     memoryBlocks = new List<MemoryBlockDto>(LoadMemoryBlocks()),
                     chatHistory = new List<ChatMessageDto>(LoadChatHistory()),
                     todos = tasks.todos,
-                    reminders = tasks.reminders
+                    reminders = tasks.reminders,
+                    characterRoster = LoadCharacterRosterStore()
                 });
             }
         }
@@ -428,6 +509,11 @@ namespace JoyfulPascal.Desktop.Storage
                     lastDistilledAtMs = _clock.UtcNowMs
                 });
                 WriteEncryptedJsonAtomic(TasksAndRemindersFileName, tasks);
+                if (safe.characterRoster != null)
+                {
+                    EnsureSeededRosterDefaults(safe.characterRoster, _clock.UtcNowMs);
+                    WriteEncryptedJsonAtomic(CharacterRosterFileName, safe.characterRoster);
+                }
             }
 
             if (publishEvents)
@@ -435,6 +521,11 @@ namespace JoyfulPascal.Desktop.Storage
                 _eventBus?.Publish(new SettingsUpdatedEvent(safe.settings.Clone(), safe.desktopSettings.Clone()));
                 _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(tasks.Clone()));
                 _eventBus?.Publish(new MemoryMindMapUpdatedEvent(safe.memoryBlocks));
+                if (safe.characterRoster != null)
+                {
+                    _eventBus?.Publish(new CharacterRosterUpdatedEvent(
+                        safe.characterRoster.activeCharacterId, safe.characterRoster.characters.Count));
+                }
             }
         }
 

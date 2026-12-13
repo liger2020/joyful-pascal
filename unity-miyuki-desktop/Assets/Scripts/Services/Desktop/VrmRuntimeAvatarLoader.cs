@@ -656,6 +656,19 @@ namespace JoyfulPascal.Desktop.Desktop
             return rots;
         }
 
+        public static async Task<GameObject> LoadExternalVrmRootAsync(string sourceFilePath, CancellationToken cancellationToken = default)
+        {
+            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
+            if (!validation.IsValid)
+            {
+                Debug.LogWarning($"[VrmRuntimeAvatarLoader] Rejected external VRM '{sourceFilePath}': {validation.ErrorMessage}");
+                return null;
+            }
+
+            Vrm10Instance vrm = await DefaultLoadVrmAsync(sourceFilePath, cancellationToken);
+            return vrm != null ? vrm.gameObject : null;
+        }
+
         private static Task<Vrm10Instance> DefaultLoadVrmAsync(string path, CancellationToken ct)
         {
             IMaterialDescriptorGenerator materialGenerator =

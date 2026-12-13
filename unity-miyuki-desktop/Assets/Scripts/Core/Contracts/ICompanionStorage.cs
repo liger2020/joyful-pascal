@@ -36,6 +36,9 @@ namespace JoyfulPascal.Desktop.Storage
         TasksAndRemindersStateDto LoadTasksAndReminders();
         void SaveTasksAndReminders(TasksAndRemindersStateDto state);
 
+        CharacterRosterStoreDto LoadCharacterRosterStore();
+        void SaveCharacterRosterStore(CharacterRosterStoreDto store);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

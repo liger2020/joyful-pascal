@@ -56,6 +56,12 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _prevBeatHigh;
         private int _lastVmdCutFrame = -1;
 
+        private bool _hasGroupDanceOverride;
+        private Vector3 _groupLookCenter = new Vector3(0f, 0.78f, 0f);
+        private float _groupDistanceMeters = 4.78f;
+        private float _groupFovDeg = 32f;
+        private Vector3? _groupSoloistPelvisWorld;
+
         public event Action<bool> OnDynamicMvCameraChanged;
 
         public CameraViewAngle CurrentView => currentView;
@@ -70,6 +76,11 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsDanceMode => _isDanceMode;
         public bool DynamicMvCameraEnabled => dynamicMvCameraEnabled;
         public int CurrentMvShotIndex => _mvShotIndex;
+        public bool HasGroupDanceOverride => _hasGroupDanceOverride;
+        public Vector3 GroupLookCenter => _groupLookCenter;
+        public float GroupDistanceMeters => _groupDistanceMeters;
+        public float GroupFovDeg => _groupFovDeg;
+        public Vector3? GroupSoloistPelvisWorld => _groupSoloistPelvisWorld;
 
         private void Awake()
         {
@@ -142,6 +153,59 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        public void SetGroupDanceFraming(Vector3 lookCenter, float distanceMeters, float fovDeg, bool immediate = false)
+        {
+            if (float.IsNaN(lookCenter.x) || float.IsNaN(lookCenter.y) || float.IsNaN(lookCenter.z) ||
+                float.IsInfinity(lookCenter.x) || float.IsInfinity(lookCenter.y) || float.IsInfinity(lookCenter.z))
+            {
+                lookCenter = new Vector3(0f, 0.78f, 0f);
+            }
+
+            _hasGroupDanceOverride = true;
+            _groupLookCenter = lookCenter;
+            _groupDistanceMeters = (!float.IsNaN(distanceMeters) && !float.IsInfinity(distanceMeters))
+                ? Mathf.Clamp(distanceMeters, 2.0f, 18.0f)
+                : 4.78f;
+            _groupFovDeg = (!float.IsNaN(fovDeg) && !float.IsInfinity(fovDeg))
+                ? Mathf.Clamp(fovDeg, 18f, 65f)
+                : 32f;
+
+            if (_isDanceMode && !_isOverlayFraming)
+            {
+                ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                ApplyBackgroundBokeh(false);
+                if ((immediate || !Application.isPlaying || !_initialized) && targetCamera != null)
+                {
+                    SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
+                }
+            }
+        }
+
+        public void SetGroupSoloistTarget(Vector3? soloistPelvisWorld)
+        {
+            if (soloistPelvisWorld.HasValue)
+            {
+                Vector3 p = soloistPelvisWorld.Value;
+                if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z) ||
+                    float.IsInfinity(p.x) || float.IsInfinity(p.y) || float.IsInfinity(p.z))
+                {
+                    _groupSoloistPelvisWorld = null;
+                    return;
+                }
+            }
+            _groupSoloistPelvisWorld = soloistPelvisWorld;
+        }
+
+        public void ClearGroupDanceFraming()
+        {
+            _hasGroupDanceOverride = false;
+            _groupSoloistPelvisWorld = null;
+            if (_isDanceMode)
+            {
+                SetView(CameraViewAngle.Standing, "full", immediate: !Application.isPlaying);
+            }
+        }
+
         public void SetDanceMode(bool active, bool immediate = false)
         {
             if (active && !_isDanceMode)
@@ -160,10 +224,28 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (active)
             {
-                SetView(CameraViewAngle.Standing, "full", immediate);
+                if (_hasGroupDanceOverride && !_isOverlayFraming)
+                {
+                    ResolveReferences();
+                    currentView = CameraViewAngle.Standing;
+                    standingSubPreset = "full";
+                    ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                    _goalBokehEnabled = false;
+                    ApplyBackgroundBokeh(false);
+                    if ((immediate || !Application.isPlaying || !_initialized) && targetCamera != null)
+                    {
+                        SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
+                    }
+                }
+                else
+                {
+                    SetView(CameraViewAngle.Standing, "full", immediate);
+                }
             }
             else
             {
+                _hasGroupDanceOverride = false;
+                _groupSoloistPelvisWorld = null;
                 CameraViewAngle restoreView = _hasPreDanceView ? _preDanceView : currentView;
                 string restoreSub = _hasPreDanceView ? _preDanceSubPreset : standingSubPreset;
                 _hasPreDanceView = false;
@@ -178,7 +260,14 @@ namespace JoyfulPascal.Miyuki.Core
             OnDynamicMvCameraChanged?.Invoke(dynamicMvCameraEnabled);
             if (_isDanceMode && !dynamicMvCameraEnabled)
             {
-                SetView(CameraViewAngle.Standing, "full", immediate: false);
+                if (_hasGroupDanceOverride && !_isOverlayFraming)
+                {
+                    ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                }
+                else
+                {
+                    SetView(CameraViewAngle.Standing, "full", immediate: false);
+                }
             }
         }
 
@@ -190,17 +279,18 @@ namespace JoyfulPascal.Miyuki.Core
         public void PreviewMvShot(int shotIndex, float phase01 = 0.5f, Vector3? focusPelvisWorld = null)
         {
             _mvShotIndex = Mathf.Abs(shotIndex) % 4;
-            ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+            float horiz = _isOverlayFraming ? 0f : _screenHorizontalOffset;
+            if (_hasGroupDanceOverride && !_isOverlayFraming)
+            {
+                ComputeGroupMvShot(_mvShotIndex, Mathf.Clamp01(phase01), _groupLookCenter, _groupDistanceMeters, _groupFovDeg, _groupSoloistPelvisWorld, horiz, out _goalPos, out _goalTarget, out _goalFov);
+            }
+            else
+            {
+                ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, horiz, out _goalPos, out _goalTarget, out _goalFov);
+            }
             if (targetCamera != null)
             {
-                _initialized = true;
-                _currentTarget = _goalTarget;
-                _posVelocity = Vector3.zero;
-                _targetVelocity = Vector3.zero;
-                _fovVelocity = 0f;
-                targetCamera.fieldOfView = _goalFov;
-                targetCamera.transform.position = _goalPos;
-                targetCamera.transform.LookAt(_currentTarget);
+                SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
             }
         }
 
@@ -244,13 +334,7 @@ namespace JoyfulPascal.Miyuki.Core
                     if (cam.IsCut && cam.KeyframeIndex != _lastVmdCutFrame)
                     {
                         _lastVmdCutFrame = cam.KeyframeIndex;
-                        _currentTarget = _goalTarget;
-                        _posVelocity = Vector3.zero;
-                        _targetVelocity = Vector3.zero;
-                        _fovVelocity = 0f;
-                        targetCamera.fieldOfView = _goalFov;
-                        targetCamera.transform.position = _goalPos;
-                        targetCamera.transform.LookAt(_currentTarget);
+                        SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
                         return;
                     }
 
@@ -274,13 +358,129 @@ namespace JoyfulPascal.Miyuki.Core
                 }
 
                 float shotPhase = Mathf.Clamp01(_mvShotElapsed / 4.0f);
-                ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                if (_hasGroupDanceOverride)
+                {
+                    ComputeGroupMvShot(_mvShotIndex, shotPhase, _groupLookCenter, _groupDistanceMeters, _groupFovDeg, _groupSoloistPelvisWorld, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                }
+                else
+                {
+                    ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                }
                 Step(safeDt);
                 return;
             }
 
-            ComputeCameraPose(CameraViewAngle.Standing, "full", false, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _, isDanceMode: true);
+            if (_hasGroupDanceOverride)
+            {
+                ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+            }
+            else
+            {
+                ComputeCameraPose(CameraViewAngle.Standing, "full", false, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _, isDanceMode: true);
+            }
             Step(safeDt);
+        }
+
+        private void SnapCameraImmediate(Vector3 pos, Vector3 target, float fov)
+        {
+            _initialized = true;
+            _currentTarget = target;
+            _posVelocity = Vector3.zero;
+            _targetVelocity = Vector3.zero;
+            _fovVelocity = 0f;
+            if (targetCamera != null)
+            {
+                targetCamera.fieldOfView = fov;
+                targetCamera.transform.position = pos;
+                targetCamera.transform.LookAt(_currentTarget);
+            }
+        }
+
+        private static void ComputeGroupWidePose(
+            Vector3 lookCenter,
+            float distanceMeters,
+            float fovDeg,
+            float screenHorizontalOffset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov)
+        {
+            target = lookCenter;
+            pos = lookCenter + new Vector3(0f, 0.28f, distanceMeters);
+            fov = fovDeg;
+            ApplyHorizontalOffset(ref pos, ref target, screenHorizontalOffset);
+        }
+
+        public static void ComputeGroupMvShot(
+            int shotIndex,
+            float phase01,
+            Vector3 lookCenter,
+            float groupDistanceMeters,
+            float groupFovDeg,
+            Vector3? soloistPelvisWorld,
+            float screenHorizontalOffset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov)
+        {
+            float scale = Mathf.Max(1.0f, groupDistanceMeters / 4.78f);
+            int idx = Mathf.Abs(shotIndex) % 4;
+            if (soloistPelvisWorld.HasValue && (idx == 1 || idx == 3))
+            {
+                Vector3 solo = soloistPelvisWorld.Value;
+                if (idx == 1)
+                {
+                    target = new Vector3(solo.x, solo.y + 0.05f, solo.z);
+                    pos = solo + new Vector3(Mathf.Lerp(0.52f, 0.22f, phase01), -0.22f, 2.85f);
+                    fov = 28f;
+                }
+                else
+                {
+                    target = new Vector3(solo.x, solo.y + 0.34f, solo.z);
+                    pos = solo + new Vector3(Mathf.Lerp(-0.32f, 0.26f, phase01), 0.38f, 1.85f);
+                    fov = 26f;
+                }
+            }
+            else
+            {
+                switch (idx)
+                {
+                    case 1:
+                        target = lookCenter + new Vector3(0f, 0.14f, 0f);
+                        pos = lookCenter + new Vector3(Mathf.Lerp(0.75f, 0.30f, phase01) * scale, -0.06f, groupDistanceMeters * 0.94f);
+                        fov = groupFovDeg;
+                        break;
+                    case 2:
+                        target = lookCenter;
+                        pos = lookCenter + new Vector3(Mathf.Lerp(-1.35f, 1.35f, phase01) * scale, 0.34f, groupDistanceMeters * 0.96f);
+                        fov = groupFovDeg;
+                        break;
+                    case 3:
+                        target = lookCenter;
+                        pos = lookCenter + new Vector3(Mathf.Lerp(-0.65f, 0.65f, phase01) * scale, 0.56f, groupDistanceMeters * 1.02f);
+                        fov = groupFovDeg;
+                        break;
+                    default:
+                        target = lookCenter;
+                        pos = lookCenter + new Vector3(Mathf.Sin(phase01 * Mathf.PI * 2f) * 0.26f * scale, 0.28f, groupDistanceMeters);
+                        fov = groupFovDeg;
+                        break;
+                }
+            }
+
+            ApplyHorizontalOffset(ref pos, ref target, screenHorizontalOffset);
+        }
+
+        private static void ApplyHorizontalOffset(ref Vector3 pos, ref Vector3 target, float screenHorizontalOffset)
+        {
+            if (Mathf.Abs(screenHorizontalOffset) <= 1e-5f) return;
+            Vector3 fwd = target - pos;
+            if (fwd.sqrMagnitude <= 1e-6f) return;
+            Vector3 screenRight = Vector3.Cross(Vector3.up, fwd.normalized);
+            if (screenRight.sqrMagnitude <= 1e-6f) return;
+            screenRight.Normalize();
+            pos += screenRight * screenHorizontalOffset;
+            target += screenRight * screenHorizontalOffset;
         }
 
         public static void ComputeBuiltInMvShot(

@@ -501,6 +501,17 @@ namespace JoyfulPascal.Desktop.UI
         public Button ImportCalibResetButton;
         public Button ImportCalibSaveCloseButton;
 
+        // Release 3.0-A Squad & Shared-Room Modal + Pills (ActiveDrawer.RosterAndGroup = 15)
+        public GameObject RosterGroupModalRoot;
+        public RectTransform RosterGroupModalRect;
+        public RosterGroupModalView RosterGroupView;
+        public GameObject StudioSquadPillRoot;
+        public RectTransform StudioSquadPillRect;
+        public CanvasGroup StudioSquadPillGroup;
+        public Button StudioSquadPillButton;
+        public TextMeshProUGUI StudioSquadPillLabel;
+        public Button SettingsSquadButton;
+
         /// <summary>
         /// Shows the shared hover tooltip anchored cleanly above <paramref name="anchor"/>.
         /// </summary>
@@ -632,6 +643,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(LanSyncModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(DanceStudioModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(ImportCalibrationModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(RosterGroupModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)

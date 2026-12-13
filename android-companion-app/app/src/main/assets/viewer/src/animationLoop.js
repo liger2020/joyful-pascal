@@ -35,6 +35,7 @@ import {
   applyAdditiveWorldDelta,
 } from './vrmaPlayer.js';
 import { applyActivityState, LIGHT_TRANSITION_DURATION } from './rooms.js';
+import { updateGroupDance } from './groupDance.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -214,10 +215,12 @@ export function updateProceduralAnimation(dt) {
     viewerState.gestureAutoResetTimer -= dt;
     if (viewerState.gestureAutoResetTimer <= 0) {
       viewerState.activeGesture = 'Idle';
-      if (viewerState.hasExplicitActivity) {
-        applyActivityState(viewerState.currentActivity);
-      } else if (animationActions['Idle']) {
-        fadeToAction('Idle', 0.25);
+      if (!(viewerState.groupDance && viewerState.groupDance.isActive)) {
+        if (viewerState.hasExplicitActivity) {
+          applyActivityState(viewerState.currentActivity);
+        } else if (animationActions['Idle']) {
+          fadeToAction('Idle', 0.25);
+        }
       }
     }
   }
@@ -254,7 +257,9 @@ export function updateProceduralAnimation(dt) {
   const currentVRM = viewerState.currentVRM;
   const _vrmaTmpQuat = _vrmaScratchQuat;
   const _vrmaTmpVec = _vrmaScratchVec;
-  if (viewerState.isVrmaDanceActive && viewerState.vrmaMixer && currentVRM && currentVRM.humanoid) {
+  if (viewerState.groupDance && viewerState.groupDance.isActive) {
+    updateGroupDance(dt);
+  } else if (viewerState.isVrmaDanceActive && viewerState.vrmaMixer && currentVRM && currentVRM.humanoid) {
     viewerState.vrmaMixer.update(dt * viewerState.vrmaDanceSpeed);
     currentVRM.humanoid.resetNormalizedPose();
 
@@ -490,6 +495,7 @@ export function updateProceduralAnimation(dt) {
 
   if (
     !viewerState.isVrmaDanceActive &&
+    !(viewerState.groupDance && viewerState.groupDance.isActive) &&
     (Math.abs(currentLookAtYaw) > 1e-4 || Math.abs(currentLookAtPitch) > 1e-4 ||
     Math.abs(eyeLookAtYaw) > 1e-4 || Math.abs(eyeLookAtPitch) > 1e-4 ||
     Math.abs(chestLookAtYaw) > 1e-4 || Math.abs(chestLookAtPitch) > 1e-4)
@@ -544,11 +550,12 @@ export function updateProceduralAnimation(dt) {
     });
   }
 
+  const isGroupActive = Boolean(viewerState.groupDance && viewerState.groupDance.isActive);
   const isHeadpat = viewerState.headPatTimer > 0 || viewerState.activeGesture === 'Headpat_React';
-  const isAsmr = (viewerState.hasExplicitActivity && viewerState.currentActivity === 'AsmrHeadRest') ||
-    viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop';
-  const isBreakStretch = viewerState.currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
-    (viewerState.hasExplicitActivity && viewerState.currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']);
+  const isAsmr = !isGroupActive && ((viewerState.hasExplicitActivity && viewerState.currentActivity === 'AsmrHeadRest') ||
+    viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop');
+  const isBreakStretch = !isGroupActive && (viewerState.currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
+    (viewerState.hasExplicitActivity && viewerState.currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']));
   const proceduralMicro = {
     cheekBlush: isHeadpat ? 0.65 : (viewerState.activeEmotion === 'happy' || isAsmr) ? 0.38 : (viewerState.activeEmotion === 'relaxed' || viewerState.activeEmotion === 'surprised') ? 0.18 : 0.0,
     softCatSmile: isHeadpat ? 0.55 : (viewerState.activeEmotion === 'happy') ? 0.45 : (viewerState.activeEmotion === 'relaxed' || isAsmr) ? 0.30 : 0.0,

@@ -44,6 +44,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private MiyukiUnityBridge _bridge;
         private CompanionEventBus _eventBus;
         private DesktopWindowController _windowController;
+        private CharacterRosterService _rosterService;
         private bool _initialized;
 
         private bool _pointerDown;
@@ -84,6 +85,7 @@ namespace JoyfulPascal.Desktop.Behavior
             _eventBus = context.EventBus;
             _windowController = _injectedWindowController
                 ?? (context.TryGetService(out DesktopWindowController winCtrl) ? winCtrl : null);
+            context.TryGetService(out _rosterService);
 
             ResetPointerState();
             _initialized = true;
@@ -160,6 +162,16 @@ namespace JoyfulPascal.Desktop.Behavior
 
         private void UpdateCursorLookAt(float dt)
         {
+            if (_rosterService != null && (_rosterService.IsSharedRoomActive || _rosterService.IsGroupDanceActive))
+            {
+                if (_wasLookAtActive)
+                {
+                    _bridge.SetLookAtTarget(0f, 0f, false);
+                    _wasLookAtActive = false;
+                }
+                return;
+            }
+
             if (!TryGetRelativeCursor(out float clientX, out float clientY, out int clientW, out int clientH))
             {
                 if (_wasLookAtActive)

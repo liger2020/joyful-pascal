@@ -35,6 +35,7 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _cachedIblActive;
         private WorkPeriod _cachedWorkPeriod = WorkPeriod.Night;
         private string _cachedEnvPreset = "Studio Dark";
+        private bool _cachedFrontFill = true;
         private MiyukiAvatarContext _context;
 
         public void BindContext(MiyukiAvatarContext context) => _context = context;
@@ -50,7 +51,7 @@ namespace JoyfulPascal.Miyuki.Core
             ReleaseResources();
         }
 
-        public void SetPbrIblActive(bool active, WorkPeriod period, string environmentPreset = "Studio Dark")
+        public void SetPbrIblActive(bool active, WorkPeriod period, string environmentPreset = "Studio Dark", bool enableFrontFill = true)
         {
             WorkPeriod resolvedPeriod = ResolveConcretePeriod(period);
             string normEnv = NormalizeEnvPreset(environmentPreset);
@@ -58,6 +59,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (_hasCachedKey &&
                 _cachedIblActive == active &&
                 _cachedWorkPeriod == resolvedPeriod &&
+                _cachedFrontFill == (active && enableFrontFill) &&
                 string.Equals(_cachedEnvPreset, normEnv, StringComparison.Ordinal) &&
                 (!active || (_cubemap != null && _probe != null)))
             {
@@ -68,6 +70,7 @@ namespace JoyfulPascal.Miyuki.Core
             _cachedIblActive = active;
             _cachedWorkPeriod = resolvedPeriod;
             _cachedEnvPreset = normEnv;
+            _cachedFrontFill = active && enableFrontFill;
 
             if (!active)
             {
@@ -91,7 +94,8 @@ namespace JoyfulPascal.Miyuki.Core
             RebuildCubemap(resolvedPeriod, normEnv);
             _probe.customBakedTexture = _cubemap;
             _probe.enabled = true;
-            ConfigureFrontFillLight(resolvedPeriod, normEnv);
+            if (enableFrontFill) ConfigureFrontFillLight(resolvedPeriod, normEnv);
+            else if (_frontFillLight != null) _frontFillLight.enabled = false;
             if (MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;

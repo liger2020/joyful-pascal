@@ -47,6 +47,8 @@ namespace JoyfulPascal.Desktop.UI
         public MixamoFbxImportService MixamoFbxImportService;
         public MiyukiSoundscapeMixer SoundscapeMixer;
         public MiyukiStoryController StoryController;
+        public CharacterRosterService RosterService;
+        public GroupChatDirectorService GroupChatService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -132,6 +134,8 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.MixamoFbxImportService);
             context.TryGetService(out ctx.SoundscapeMixer);
             context.TryGetService(out ctx.StoryController);
+            context.TryGetService(out ctx.RosterService);
+            context.TryGetService(out ctx.GroupChatService);
 
             if (ctx.VoiceSidecarManager != null)
             {

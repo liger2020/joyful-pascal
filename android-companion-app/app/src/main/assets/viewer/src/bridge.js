@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (28 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (32 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -11,7 +11,7 @@ import {
   mtoonOutlineMaterials,
   animationActions,
 } from './state.js';
-import { applyRenderStyleProfile } from './pbrStyle.js';
+import { applyRenderStyleProfile, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
 import {
   EMOTIONS,
   VISEMES,
@@ -35,6 +35,12 @@ import {
   applyRoomRealismBlend,
   applyEnvironmentPreset,
 } from './rooms.js';
+import {
+  setGroupDanceSquad,
+  setGroupFormation,
+  setGroupSyncPattern,
+  stopGroupDance,
+} from './groupDance.js';
 
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'Headpat_React'];
 export const VALID_THEMES = ['magic-academy', 'twilight-shrine', 'pure-dark'];
@@ -117,7 +123,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 28-method `CompanionBridge` API object.
+ * Creates the 32-method `CompanionBridge` API object.
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -242,14 +248,20 @@ export function createCompanionBridge() {
 
     setOutline(enabled) {
       viewerState.outlineEnabled = Boolean(enabled);
-      const allowOutline =
-        viewerState.outlineEnabled &&
-        viewerState.resolvedRenderProfile !== 'SemiRealisticPBR' &&
-        viewerState.roomRealismBlend < 0.98;
+      const baseAllowOutline = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
+      const slot0Profile = viewerState.groupDance?.isActive
+        ? viewerState.groupDance.slot0ResolvedProfile
+        : viewerState.resolvedRenderProfile;
+      const allowPrimaryOutline = baseAllowOutline && slot0Profile !== 'SemiRealisticPBR';
       mtoonOutlineMaterials.forEach((m) => {
-        m.outlineWidthMode = allowOutline ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
+        m.outlineWidthMode = allowPrimaryOutline ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
         m.needsUpdate = true;
       });
+      for (const backup of viewerState.groupDance?.backupDancers || []) {
+        if (backup && backup.resolvedProfile === 'AnimeToon' && backup.root) {
+          updateModelRootOutlines(backup.root, baseAllowOutline);
+        }
+      }
     },
 
     setTheme(themeName) {
@@ -316,6 +328,9 @@ export function createCompanionBridge() {
     },
 
     setRenderStyle(mode) {
+      if (viewerState.groupDance?.isActive && viewerState.groupDance.squadSpecs?.[0]) {
+        viewerState.groupDance.squadSpecs[0].renderStyleMode = normalizeRenderStyleMode(mode);
+      }
       applyRenderStyleProfile(mode);
     },
 
@@ -326,6 +341,22 @@ export function createCompanionBridge() {
 
     setRoomRealismBlend(blend01) {
       applyRoomRealismBlend(blend01);
+    },
+
+    setGroupDanceSquad(squadJson) {
+      setGroupDanceSquad(squadJson);
+    },
+
+    setGroupFormation(formation) {
+      setGroupFormation(formation);
+    },
+
+    setGroupSyncPattern(pattern, canonBeatLag = 0.5) {
+      setGroupSyncPattern(pattern, canonBeatLag);
+    },
+
+    stopGroupDance() {
+      stopGroupDance(false);
     },
   };
 }

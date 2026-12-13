@@ -428,7 +428,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 Assert.That(controllersField, Is.Not.Null);
                 var controllers = controllersField.GetValue(ui) as IList;
                 Assert.That(controllers, Is.Not.Null);
-                Assert.That(controllers.Count, Is.EqualTo(12));
+                Assert.That(controllers.Count, Is.EqualTo(13));
 
                 ui.OpenChatDrawer();
                 ui.OpenSettingsDrawer(1);
@@ -437,6 +437,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 ui.OpenSetupWizard();
                 ui.OpenDanceStudioModal();
                 ui.OpenImportCalibrationModal();
+                ui.OpenRosterAndGroupModal();
 
                 // Verify Studio Pomodoro inline steppers sync across Studio & Settings views
                 ui.View.StudioPomoLoopPlusButton.onClick.Invoke();

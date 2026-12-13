@@ -56,6 +56,10 @@ EXPECTED_BRIDGE_METHODS = [
     "setRenderStyle",
     "setRoomStage",
     "setRoomRealismBlend",
+    "setGroupDanceSquad",
+    "setGroupFormation",
+    "setGroupSyncPattern",
+    "stopGroupDance",
 ]
 
 IMPORT_RE = re.compile(
@@ -333,7 +337,9 @@ def test_v8_es_module_unit_contracts() -> None:
 <body>
   <pre id="test-results"></pre>
   <script type="module">
+    import * as THREE from 'three';
     import { viewerState, morphTargetsGoal, morphTargetsCurrent, skinnedMeshes } from './src/state.js';
+    import { sceneContext } from './src/scene.js';
     import { classifyPbrSurface, detectRenderProfile, normalizeRenderStyleMode } from './src/pbrStyle.js';
     import {
       ARKIT52_CANONICAL_NAMES,
@@ -349,6 +355,17 @@ def test_v8_es_module_unit_contracts() -> None:
       matchBridgeEnum,
     } from './src/rooms.js';
     import { MELLOW_REPEAT_CLIPS, MELLOW_ALL_CLIPS, setVrmaDanceSpeed, loadVrmaDance, stopVrmaDance } from './src/vrmaPlayer.js';
+    import {
+      GROUP_FORMATIONS,
+      GROUP_SYNC_PATTERNS,
+      HUMANOID_MIRROR_MAP,
+      normalizeGroupFormation,
+      normalizeGroupSyncPattern,
+      computeGroupFormationOffsets,
+      computeDancerPhaseDelaySec,
+      applyGroupMirrorToQuat,
+      stopGroupDance,
+    } from './src/groupDance.js';
     import { createCompanionBridge } from './src/bridge.js';
 
     const results = { passed: 0, total: 0, failures: [] };
@@ -404,10 +421,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (28 methods + sanitization/clamping)
+      // 5. bridge.js (32 methods + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 28);
+      check('bridge_method_count', expectedMethods.length === 32);
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -578,6 +595,117 @@ def test_v8_es_module_unit_contracts() -> None:
       bridge.setRenderStyle('AnimeToon');
       bridge.stopVrmaDance();
       check('bridge_full_invocation_ok', viewerState.resolvedRenderProfile === 'AnimeToon');
+
+      // 9. groupDance.js contracts (offsets, >= 0.78m min spacing, CanonWave 0.5-beat lag, Mirror bone map + quat, max-3 cap, bridge sanitization)
+      check('group_formations_count', GROUP_FORMATIONS.length === 3);
+      check('group_sync_count', GROUP_SYNC_PATTERNS.length === 3);
+      check('group_norm_form', normalizeGroupFormation('v_shape') === 'VShape' && normalizeGroupFormation('xss') === 'Duo');
+      check('group_norm_sync', normalizeGroupSyncPattern('canon-wave') === 'CanonWave' && normalizeGroupSyncPattern('bad') === 'Unison');
+
+      const cap5Offsets = computeGroupFormationOffsets(5, 'Triangle', 0.65);
+      check('group_max3_cap', cap5Offsets.length === 3);
+      let minDist = Infinity;
+      for (let i = 0; i < cap5Offsets.length; i++) {
+        for (let j = i + 1; j < cap5Offsets.length; j++) {
+          const d = Math.hypot(cap5Offsets[j].x - cap5Offsets[i].x, cap5Offsets[j].z - cap5Offsets[i].z);
+          if (d < minDist) minDist = d;
+        }
+      }
+      check('group_min_spacing_078', minDist >= 0.78, String(minDist));
+
+      const canonDelay = computeDancerPhaseDelaySec(1, 'CanonWave', 120, 0.5, 1);
+      check('group_canon_05_beat_lag', Math.abs(canonDelay - 0.25) < 1e-6, String(canonDelay));
+      check('group_unison_zero_lag', computeDancerPhaseDelaySec(2, 'Unison', 120, 0.5, 1) === 0);
+
+      check(
+        'group_mirror_thumb_bones',
+        HUMANOID_MIRROR_MAP.leftThumbMetacarpal === 'rightThumbMetacarpal' &&
+          HUMANOID_MIRROR_MAP.leftThumbProximal === 'rightThumbProximal' &&
+          HUMANOID_MIRROR_MAP.leftThumbDistal === 'rightThumbDistal' &&
+          HUMANOID_MIRROR_MAP.rightUpperArm === 'leftUpperArm'
+      );
+
+      const qMirror = applyGroupMirrorToQuat({ x: 0.1, y: 0.2, z: -0.3, w: 0.92736185 });
+      check(
+        'group_mirror_quat_reflect',
+        qMirror.x > 0 && qMirror.y < 0 && qMirror.z > 0 && Math.abs(qMirror.length() - 1.0) < 1e-5,
+        JSON.stringify(qMirror)
+      );
+
+      bridge.setGroupFormation('triangle');
+      check('bridge_group_formation', viewerState.groupDance.formation === 'Triangle');
+      bridge.setGroupFormation('\\x3cscript>alert(1)\\x3c/script>');
+      check('bridge_group_formation_sanitize', viewerState.groupDance.formation === 'Duo');
+      bridge.setGroupSyncPattern('canon_wave', 9.0);
+      check('bridge_group_sync_clamp', viewerState.groupDance.syncPattern === 'CanonWave' && viewerState.groupDance.canonBeatLag === 2.0);
+      bridge.setGroupSyncPattern('bad', Number.NaN);
+      check('bridge_group_sync_nan', viewerState.groupDance.syncPattern === 'Unison' && viewerState.groupDance.canonBeatLag === 0.5);
+      bridge.setGroupDanceSquad('invalid json');
+      stopGroupDance(true);
+      check('bridge_group_stop_clean', viewerState.groupDance.isActive === false);
+
+      // 10. Regression checks: mixed-style outline preservation, work-period safety during group dance, LoopOnce VRMA stability
+      const mockAnimeMat = { isMToonMaterial: true, outlineWidthMode: 'worldCoordinates', userData: { defaultOutlineMode: 'worldCoordinates' }, needsUpdate: false };
+      const mockBackupRoot = {
+        traverse(fn) {
+          fn({ isMesh: true, material: mockAnimeMat, userData: {} });
+        },
+      };
+      const mockScene = { environment: null, environmentIntensity: 0 };
+      const mockRenderer = { toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.05 };
+      const prevScene = sceneContext.scene;
+      const prevRenderer = sceneContext.renderer;
+      sceneContext.scene = mockScene;
+      sceneContext.renderer = mockRenderer;
+
+      viewerState.resolvedRenderProfile = 'SemiRealisticPBR';
+      viewerState.groupDance.isActive = true;
+      viewerState.groupDance.slot0ResolvedProfile = 'SemiRealisticPBR';
+      viewerState.groupDance.backupDancers = [{ slotIndex: 1, resolvedProfile: 'AnimeToon', root: mockBackupRoot }];
+      viewerState.groupDance.squadSpecs = [{ renderStyleMode: 'SemiRealisticPBR' }, { renderStyleMode: 'AnimeToon' }];
+      viewerState.outlineEnabled = true;
+      viewerState.roomRealismBlend = 0.0;
+      let styleRefreshCount = 0;
+      const prevRefreshFn = viewerState.onGroupStyleRefreshFn;
+      viewerState.onGroupStyleRefreshFn = () => { styleRefreshCount++; mockScene.environment = null; };
+
+      bridge.setOutline(true);
+      check('group_mixed_outline_kept_on_anime_backup', mockAnimeMat.outlineWidthMode === 'worldCoordinates', mockAnimeMat.outlineWidthMode);
+      bridge.setOutline(false);
+      check('group_mixed_outline_toggles_off', mockAnimeMat.outlineWidthMode === 'none', mockAnimeMat.outlineWidthMode);
+      bridge.setWorkPeriod('Sunset');
+      check('group_mixed_work_period_preserves_null_env', mockScene.environment === null && styleRefreshCount >= 1);
+
+      // LoopOnce VRMA during Group Dance must not tear down vrmaMixer mid-evaluation
+      viewerState.currentVRM = {
+        humanoid: {
+          resetNormalizedPose() {},
+          getNormalizedBoneNode() { return null; },
+          update() {},
+          autoUpdateHumanBones: true,
+        },
+        update() {},
+      };
+      viewerState.currentModelRoot = { position: new THREE.Vector3(), rotation: new THREE.Euler(), scale: new THREE.Vector3() };
+      await loadVrmaDance('/__test_dance.vrma', 'Once Group', false);
+      viewerState.groupDance.syncPattern = 'CanonWave';
+      viewerState.groupDance.canonBeatLag = 0.5;
+      viewerState.groupDance.masterElapsedSec = 5.0; // well past 0.1s clip duration
+      const { updateGroupDance } = await import('./src/groupDance.js');
+      updateGroupDance(0.016);
+      check('group_loop_once_vrma_stays_active_mid_frame', viewerState.isVrmaDanceActive === true && viewerState.vrmaMixer !== null);
+
+      stopVrmaDance(true);
+      viewerState.groupDance.backupDancers = [];
+      viewerState.groupDance.isActive = false;
+      viewerState.groupDance.slot0ResolvedProfile = 'AnimeToon';
+      viewerState.onGroupStyleRefreshFn = prevRefreshFn;
+      viewerState.currentVRM = null;
+      viewerState.currentModelRoot = null;
+      viewerState.resolvedRenderProfile = 'AnimeToon';
+      sceneContext.scene = prevScene;
+      sceneContext.renderer = prevRenderer;
+      bridge.setOutline(true);
     } catch (err) {
       results.total++;
       results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));

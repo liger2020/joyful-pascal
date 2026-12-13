@@ -32,7 +32,7 @@ namespace JoyfulPascal.Desktop.UI
         private bool _initialized;
         private bool _isShutdown;
 
-        private readonly List<IDrawerController> _controllers = new List<IDrawerController>(12);
+        private readonly List<IDrawerController> _controllers = new List<IDrawerController>(13);
         private readonly List<Action> _busUnsubscribers = new List<Action>(24);
         private ChatDrawerController _chatCtrl;
         private TasksScheduleDrawerController _tasksScheduleCtrl;
@@ -45,6 +45,7 @@ namespace JoyfulPascal.Desktop.UI
         private MemoryAndMcpController _memoryMcpCtrl;
         private LanSyncController _lanSyncCtrl;
         private DanceAndStudioController _danceCtrl;
+        private RosterAndGroupController _rosterGroupCtrl;
         private StudioHudAndStoryController _hudCtrl;
 
         public string ModuleId => nameof(DesktopCompanionUi);
@@ -154,18 +155,9 @@ namespace JoyfulPascal.Desktop.UI
                 _controllers[i].Dispose();
             }
             _controllers.Clear();
-            _chatCtrl = null;
-            _tasksScheduleCtrl = null;
-            _settingsCtrl = null;
-            _setupWizardCtrl = null;
-            _envCtrl = null;
-            _playlistCtrl = null;
-            _wardrobeCtrl = null;
-            _importCalibCtrl = null;
-            _memoryMcpCtrl = null;
-            _lanSyncCtrl = null;
-            _danceCtrl = null;
-            _hudCtrl = null;
+            _chatCtrl = null; _tasksScheduleCtrl = null; _settingsCtrl = null; _setupWizardCtrl = null;
+            _envCtrl = null; _playlistCtrl = null; _wardrobeCtrl = null; _importCalibCtrl = null;
+            _memoryMcpCtrl = null; _lanSyncCtrl = null; _danceCtrl = null; _rosterGroupCtrl = null; _hudCtrl = null;
 
             if (_shutdownCts != null)
             {
@@ -214,6 +206,7 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenLanSyncModal() => SetActiveDrawer(ActiveDrawer.LanSync);
         public void OpenDanceStudioModal() => SetActiveDrawer(ActiveDrawer.DanceStudio);
         public void OpenImportCalibrationModal() => SetActiveDrawer(ActiveDrawer.ImportCalibration);
+        public void OpenRosterAndGroupModal() => SetActiveDrawer(ActiveDrawer.RosterAndGroup);
         public void CloseAllDrawers() => SetActiveDrawer(ActiveDrawer.None);
 
         public void OpenSettingsDrawer(int tabIndex = 0)
@@ -404,6 +397,7 @@ namespace JoyfulPascal.Desktop.UI
             _memoryMcpCtrl = Register(new MemoryAndMcpController());
             _lanSyncCtrl = Register(new LanSyncController());
             _danceCtrl = Register(new DanceAndStudioController());
+            _rosterGroupCtrl = Register(new RosterAndGroupController());
             _hudCtrl = Register(new StudioHudAndStoryController());
 
             for (int i = 0; i < _controllers.Count; i++)
@@ -583,6 +577,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.LanSyncModalRoot != null) _view.LanSyncModalRoot.SetActive(drawer == ActiveDrawer.LanSync);
             if (_view.DanceStudioModalRoot != null) _view.DanceStudioModalRoot.SetActive(drawer == ActiveDrawer.DanceStudio);
             if (_view.ImportCalibrationModalRoot != null) _view.ImportCalibrationModalRoot.SetActive(drawer == ActiveDrawer.ImportCalibration);
+            if (_view.RosterGroupModalRoot != null) _view.RosterGroupModalRoot.SetActive(drawer == ActiveDrawer.RosterAndGroup);
 
             bool isStudioMode = _ctx.WindowController == null || _ctx.WindowController.CurrentMode == DesktopWindowMode.Studio;
             _hudCtrl?.UpdateCameraModalFraming(drawer, isStudioMode);
@@ -613,6 +608,7 @@ namespace JoyfulPascal.Desktop.UI
             _playlistCtrl?.SyncVolumeAndMusicControls();
             _wardrobeCtrl?.UpdateWardrobeControls();
             _danceCtrl?.UpdateDanceUiControls();
+            _rosterGroupCtrl?.SyncFromState();
             _hudCtrl?.SyncFromState();
         }
 

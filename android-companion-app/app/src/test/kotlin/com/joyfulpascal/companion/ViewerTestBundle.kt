@@ -16,6 +16,7 @@ object ViewerTestBundle {
     "rooms.js",
     "vrmaPlayer.js",
     "loader.js",
+    "groupDance.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

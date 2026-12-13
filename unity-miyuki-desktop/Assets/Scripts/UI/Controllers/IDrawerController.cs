@@ -23,7 +23,8 @@ namespace JoyfulPascal.Desktop.UI
         McpBridge = 11,
         LanSync = 12,
         DanceStudio = 13,
-        ImportCalibration = 14
+        ImportCalibration = 14,
+        RosterAndGroup = 15
     }
 
     /// <summary>

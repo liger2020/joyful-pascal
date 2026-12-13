@@ -85,8 +85,9 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform renderStyleRow = DesktopUiTheme.CreateRow("RenderStyleRow", col, 6f, 26f);
             TextMeshProUGUI renderStyleHeader = DesktopUiTheme.CreateText("RenderStyleLabel", renderStyleRow, theme, "Render Style", 11f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             renderStyleHeader.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.RenderStyleCycleButton = DesktopUiTheme.CreateButton("RenderStyleCycleBtn", renderStyleRow, theme, "Auto", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 118f, 26f, false, out view.RenderStyleCycleLabel);
-            view.OpenImportCalibrationButton = DesktopUiTheme.CreateButton("CalibrateAvatarBtn", renderStyleRow, theme, "Calibrate", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10.5f, 76f, 26f, false, out _);
+            view.RenderStyleCycleButton = DesktopUiTheme.CreateButton("RenderStyleCycleBtn", renderStyleRow, theme, "Auto", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 102f, 26f, false, out view.RenderStyleCycleLabel);
+            view.OpenImportCalibrationButton = DesktopUiTheme.CreateButton("CalibrateAvatarBtn", renderStyleRow, theme, "Calibrate", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10.5f, 68f, 26f, false, out _);
+            view.SettingsSquadButton = DesktopUiTheme.CreateButton("SettingsSquadBtn", renderStyleRow, theme, "Squad", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10.5f, 56f, 26f, false, out _);
 
             DesktopUiTheme.CreateText("PropsHeader", col, theme, "Body Proportions", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.BustSlider = DesktopUiTheme.CreateLabeledSlider("BustSlider", col, theme, "Bust", 0f, 1.5f, 0f, out view.BustValueText);

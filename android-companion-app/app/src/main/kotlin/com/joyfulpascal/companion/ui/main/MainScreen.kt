@@ -67,6 +67,7 @@ import com.joyfulpascal.companion.ui.components.StudioLanSyncTab
 import com.joyfulpascal.companion.ui.components.StudioNanoTab
 import com.joyfulpascal.companion.ui.components.StudioRigTab
 import com.joyfulpascal.companion.ui.components.StudioSoundStoryDanceTab
+import com.joyfulpascal.companion.ui.components.StudioSquadTab
 import com.joyfulpascal.companion.ui.components.TopHudBar
 import com.joyfulpascal.companion.ui.components.VrmWebViewViewport
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -295,6 +296,20 @@ fun MainScreen(
               onLanSyncUriChanged = viewModel::updateLanSyncUriDraft,
               onPerformLanSync = { viewModel.performLanSync() }
             )
+            5 -> StudioSquadTab(
+              state = state,
+              onSelectCharacter = viewModel::selectRosterCharacter,
+              onCloneMixedCharacter = { viewModel.cloneMixedRosterCharacter() },
+              onCycleCharacterStyle = viewModel::cycleRosterCharacterStyle,
+              onToggleSquadMember = viewModel::toggleRosterSquadMember,
+              onDeleteCharacter = viewModel::deleteRosterCharacter,
+              onSelectSquadCount = viewModel::setGroupSquadCount,
+              onSelectFormation = viewModel::setGroupFormation,
+              onSelectSyncPattern = { viewModel.setGroupSyncPattern(it) },
+              onCanonBeatLagChanged = viewModel::setGroupCanonBeatLag,
+              onStartGroupDance = viewModel::startGroupDance,
+              onStopGroupDance = viewModel::stopGroupDance
+            )
           }
         }
       }
@@ -315,7 +330,8 @@ private fun StudioBottomSheetShell(
     "2. Expressions & Rig",
     "3. Nano & Memory",
     "4. Sound, Story & Dance",
-    "5. LAN Sync"
+    "5. LAN Sync",
+    "6. Squad & Group"
   )
   Column(
     modifier = Modifier

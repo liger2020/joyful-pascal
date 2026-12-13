@@ -10,6 +10,8 @@ import com.joyfulpascal.companion.ai.StoryBeatPresentation
 import com.joyfulpascal.companion.ai.StoryUiState
 import com.joyfulpascal.companion.ai.StreamingSentenceExtractor
 import com.joyfulpascal.companion.data.BodyProportions
+import com.joyfulpascal.companion.data.CharacterRosterEntry
+import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.DailyFocusBucket
@@ -20,6 +22,7 @@ import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.ModelStats
 import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.sync.LanSyncClient
 import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
@@ -39,6 +42,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 data class CompanionUiState(
   val nanoStatus: NanoStatus = NanoStatus.Checking,
@@ -75,7 +81,9 @@ data class CompanionUiState(
   val activeVrmaDanceId: String? = null,
   val activeVrmaDanceName: String? = null,
   val isVrmaDancePlaying: Boolean = false,
-  val vrmaDanceSpeed: Float = 1.0f
+  val vrmaDanceSpeed: Float = 1.0f,
+  val characterRoster: CharacterRosterStore = CharacterRosterStore(),
+  val isGroupDanceActive: Boolean = false
 )
 
 class MainScreenViewModel(
@@ -184,6 +192,9 @@ class MainScreenViewModel(
         )
       }
     }
+    viewportController.onGroupDanceClearedListener = {
+      _uiState.update { it.copy(isGroupDanceActive = false) }
+    }
 
     viewModelScope.launch(Dispatchers.IO) {
       val savedSettings = repository.loadSettings()
@@ -212,6 +223,7 @@ class MainScreenViewModel(
       val savedSoundscape = repository.loadSoundscapeSettings()
       val savedArcs = repository.loadStoryArcProgress()
       val savedDances = repository.loadImportedVrmaDances()
+      val savedRoster = repository.loadRosterStore()
 
       soundscapeEngine.updateSettings(savedSoundscape, persist = false)
       storyEngine.replaceStoredArcs(savedArcs)
@@ -224,7 +236,8 @@ class MainScreenViewModel(
           dailyFocusHistory = focusHistory,
           soundscapeState = soundscapeEngine.uiState.value,
           storyState = storyEngine.uiState.value,
-          importedVrmaDances = savedDances
+          importedVrmaDances = savedDances,
+          characterRoster = savedRoster
         )
       }
     }
@@ -667,7 +680,7 @@ class MainScreenViewModel(
     }
     val url = "https://appassets.androidplatform.net/assets/models/$safeName"
     viewportController.loadModelUrl(url, safeName)
-    _uiState.update { it.copy(isVrmaDancePlaying = false) }
+    _uiState.update { it.copy(isVrmaDancePlaying = false, isGroupDanceActive = false) }
     updateSettings(_uiState.value.settings.copy(activeModelSource = safeName))
   }
 
@@ -732,7 +745,7 @@ class MainScreenViewModel(
       if (imported != null) {
         val (webUrl, displayName) = imported
         viewportController.loadModelUrl(webUrl, displayName)
-        _uiState.update { it.copy(isVrmaDancePlaying = false) }
+        _uiState.update { it.copy(isVrmaDancePlaying = false, isGroupDanceActive = false) }
         updateSettings(_uiState.value.settings.copy(activeModelSource = displayName))
       } else {
         _uiState.update { it.copy(statusBannerMessage = "Could not read selected .vrm / .glb file.") }
@@ -784,6 +797,9 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
+    if (_uiState.value.isGroupDanceActive) {
+      stopGroupDance()
+    }
     if (_uiState.value.isAutoTalkEnabled) {
       toggleSpeakingLoop()
     }
@@ -997,6 +1013,7 @@ class MainScreenViewModel(
         val merged = syncRes.mergedBundle
         val summary = syncRes.report.toSummaryString()
         storyEngine.replaceStoredArcs(merged.storyArcs)
+        val syncedRoster = merged.characterRoster ?: repository.loadRosterStore()
         _uiState.update {
           it.copy(
             isLanSyncing = false,
@@ -1006,6 +1023,7 @@ class MainScreenViewModel(
             memoryBlocks = merged.memoryBlocks,
             dailyFocusHistory = merged.resolveDailyFocusHistory(),
             storyState = storyEngine.uiState.value,
+            characterRoster = syncedRoster,
             lanSyncStatusText = "Sync complete! $summary",
             lanSyncLastSummary = summary,
             statusBannerMessage = "LAN Sync complete: $summary"
@@ -1096,6 +1114,159 @@ class MainScreenViewModel(
     }
   }
 
+  fun selectRosterCharacter(characterId: String) {
+    val updated = repository.selectActiveRosterCharacter(characterId)
+    _uiState.update { it.copy(characterRoster = updated) }
+    syncActiveCharacterToViewport(updated)
+  }
+
+  fun cloneMixedRosterCharacter(sourceId: String? = null) {
+    val beforeSize = _uiState.value.characterRoster.characters.size
+    val updated = repository.cloneMixedRosterCharacter(sourceId)
+    _uiState.update {
+      it.copy(
+        characterRoster = updated,
+        statusBannerMessage = if (updated.characters.size > beforeSize) {
+          "Added mixed-style companion (${updated.characters.size}/${RosterStore.MAX_ROSTER_ANDROID_UI})"
+        } else {
+          "Mobile Roster Vault cap (${RosterStore.MAX_ROSTER_ANDROID_UI}) reached."
+        }
+      )
+    }
+  }
+
+  fun cycleRosterCharacterStyle(characterId: String) {
+    val updated = repository.cycleRosterCharacterStyle(characterId)
+    _uiState.update { it.copy(characterRoster = updated) }
+    val entry = updated.characters.firstOrNull { it.characterId == characterId } ?: return
+    if (characterId == updated.activeCharacterId) {
+      setAvatarRenderStyle(entry.renderStyleMode)
+    }
+  }
+
+  fun deleteRosterCharacter(characterId: String) {
+    val prevActive = _uiState.value.characterRoster.activeCharacterId
+    val updated = repository.deleteRosterCharacter(characterId)
+    _uiState.update { it.copy(characterRoster = updated) }
+    if (!updated.activeCharacterId.equals(prevActive, ignoreCase = true)) {
+      syncActiveCharacterToViewport(updated)
+    }
+  }
+
+  private fun syncActiveCharacterToViewport(roster: CharacterRosterStore) {
+    val selected = roster.characters.firstOrNull { it.characterId == roster.activeCharacterId } ?: return
+    val leaf = selected.vrmPath.trim().substringAfterLast('/').substringAfterLast('\\')
+    val bundledSource = when {
+      leaf.equals(DataRepository.DEFAULT_BUNDLED_MODEL, ignoreCase = true) -> DataRepository.DEFAULT_BUNDLED_MODEL
+      leaf.equals(DataRepository.MOBILE_V2_BUNDLED_MODEL, ignoreCase = true) -> DataRepository.MOBILE_V2_BUNDLED_MODEL
+      else -> null
+    }
+    if (bundledSource != null && bundledSource != _uiState.value.settings.activeModelSource) {
+      switchBundledModel(bundledSource)
+    }
+    val targetStyle = MiyukiBridgeScriptBuilder.normalizeRenderStyle(selected.renderStyleMode)
+    if (targetStyle != _uiState.value.settings.avatarRenderStyle) {
+      setAvatarRenderStyle(targetStyle)
+    }
+  }
+
+  fun toggleRosterSquadMember(characterId: String) {
+    val updated = repository.toggleRosterSquadMember(characterId)
+    _uiState.update { it.copy(characterRoster = updated) }
+  }
+
+  fun setGroupSquadCount(count: Int) {
+    val safeCount = count.coerceIn(2, RosterStore.MAX_MOBILE_LAUNCH_SQUAD)
+    val updated = repository.updateGroupDanceConfig { it.copy(squadCount = safeCount) }
+    _uiState.update { it.copy(characterRoster = updated) }
+    if (_uiState.value.isGroupDanceActive) {
+      startGroupDance()
+    }
+  }
+
+  fun setGroupFormation(formation: String) {
+    val clean = MiyukiBridgeScriptBuilder.normalizeGroupFormation(formation)
+    val updated = repository.updateGroupDanceConfig { it.copy(formation = clean) }
+    _uiState.update { it.copy(characterRoster = updated) }
+    viewportController.setGroupFormation(clean)
+  }
+
+  fun setGroupSyncPattern(
+    pattern: String,
+    canonBeatLag: Float = _uiState.value.characterRoster.groupConfig.canonBeatLag
+  ) {
+    val cleanPattern = MiyukiBridgeScriptBuilder.normalizeGroupSyncPattern(pattern)
+    val safeLag = if (canonBeatLag.isFinite()) canonBeatLag.coerceIn(0f, 2.0f) else 0.5f
+    val updated = repository.updateGroupDanceConfig {
+      it.copy(syncPattern = cleanPattern, canonBeatLag = safeLag)
+    }
+    _uiState.update { it.copy(characterRoster = updated) }
+    viewportController.setGroupSyncPattern(cleanPattern, safeLag)
+  }
+
+  fun setGroupCanonBeatLag(lag: Float) {
+    setGroupSyncPattern(_uiState.value.characterRoster.groupConfig.syncPattern, lag)
+  }
+
+  fun startGroupDance() {
+    val roster = _uiState.value.characterRoster
+    val cfg = roster.groupConfig
+    val targetCount = cfg.squadCount.coerceIn(2, RosterStore.MAX_MOBILE_LAUNCH_SQUAD)
+    val byId = roster.characters.associateBy { it.characterId }
+    val ordered = ArrayList<CharacterRosterEntry>(targetCount)
+    for (id in cfg.rosterMemberIds) {
+      val m = byId[id]
+      if (m != null && ordered.none { it.characterId == m.characterId }) {
+        ordered.add(m)
+      }
+      if (ordered.size >= targetCount) break
+    }
+    for (m in roster.characters) {
+      if (ordered.size >= targetCount) break
+      if (ordered.none { it.characterId == m.characterId }) ordered.add(m)
+    }
+    while (ordered.size < targetCount) {
+      val idx = ordered.size + 1
+      ordered.add(
+        CharacterRosterEntry(
+          characterId = "backup_$idx",
+          displayName = "Dancer #$idx",
+          vrmPath = DataRepository.MOBILE_V2_BUNDLED_MODEL,
+          renderStyleMode = "SemiRealisticPBR",
+          heightScale = 1.0f
+        )
+      )
+    }
+    val payloadArray = JsonArray(
+      ordered.map { m ->
+        buildJsonObject {
+          put("characterId", m.characterId)
+          put("displayName", m.displayName)
+          put("vrmUrl", RosterStore.resolveWebViewVrmUrl(m.vrmPath))
+          put("renderStyleMode", m.renderStyleMode)
+          put("heightScale", m.heightScale)
+        }
+      }
+    )
+    val formation = MiyukiBridgeScriptBuilder.normalizeGroupFormation(cfg.formation)
+    val syncPattern = MiyukiBridgeScriptBuilder.normalizeGroupSyncPattern(cfg.syncPattern)
+    val safeLag = if (cfg.canonBeatLag.isFinite()) cfg.canonBeatLag.coerceIn(0f, 2.0f) else 0.5f
+    viewportController.setGroupFormation(formation)
+    viewportController.setGroupSyncPattern(syncPattern, safeLag)
+    viewportController.setGroupDanceSquad(payloadArray.toString())
+    _uiState.update {
+      it.copy(
+        isGroupDanceActive = true,
+        statusBannerMessage = "Group Dance started (${ordered.size} dancers • $formation • $syncPattern)"
+      )
+    }
+  }
+
+  fun stopGroupDance() {
+    viewportController.stopGroupDance()
+    _uiState.update { it.copy(isGroupDanceActive = false) }
+  }
+
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel()
@@ -1105,6 +1276,7 @@ class MainScreenViewModel(
     geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null
     viewportController.onVrmaDanceErrorListener = null
+    viewportController.onGroupDanceClearedListener = null
     viewportController.detachWebView()
   }
 }

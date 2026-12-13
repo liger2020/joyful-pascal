@@ -230,7 +230,8 @@ class DataRepository(
   private val repoLock = Any()
 
   private val settingsStore = SettingsStore(prefs, json, cryptoManager, repoLock)
-  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore)
+  private val rosterStore = RosterStore(prefs, json, cryptoManager, repoLock)
+  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock)
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
@@ -291,4 +292,26 @@ class DataRepository(
   suspend fun importVrmaDance(uri: Uri): Pair<ImportedVrmaDance, String>? = mediaImportStore.importVrmaDance(uri)
 
   fun deleteImportedVrmaDance(danceId: String) = mediaImportStore.deleteImportedVrmaDance(danceId)
+
+  fun loadRosterStore(): CharacterRosterStore = rosterStore.loadRosterStore()
+
+  fun saveRosterStore(store: CharacterRosterStore) { rosterStore.saveRosterStore(store) }
+
+  fun selectActiveRosterCharacter(characterId: String): CharacterRosterStore =
+    rosterStore.selectActiveCharacter(characterId)
+
+  fun cloneMixedRosterCharacter(sourceId: String? = null): CharacterRosterStore =
+    rosterStore.cloneMixedCharacter(sourceId)
+
+  fun cycleRosterCharacterStyle(characterId: String): CharacterRosterStore =
+    rosterStore.cycleCharacterRenderStyle(characterId)
+
+  fun deleteRosterCharacter(characterId: String): CharacterRosterStore =
+    rosterStore.deleteCharacter(characterId)
+
+  fun toggleRosterSquadMember(characterId: String): CharacterRosterStore =
+    rosterStore.toggleSquadMember(characterId)
+
+  fun updateGroupDanceConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore =
+    rosterStore.updateGroupConfig(transform)
 }

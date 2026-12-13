@@ -76,6 +76,16 @@
       "items": {
         "$ref": "#/$defs/StoryArcProgress"
       }
+    },
+    "characterRoster": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CharacterRosterStore"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -890,6 +900,239 @@
         "macB64": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "CharacterRosterEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "characterId",
+        "displayName",
+        "personaPrompt",
+        "vrmPath",
+        "renderStyleMode",
+        "voiceLanguage",
+        "voicePresetId",
+        "accentColorHex",
+        "outfitId",
+        "heightScale",
+        "isDefault",
+        "updatedAtMs"
+      ],
+      "properties": {
+        "characterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "personaPrompt": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "vrmPath": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "renderStyleMode": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "AnimeToon",
+            "SemiRealisticPBR"
+          ]
+        },
+        "voiceLanguage": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "voicePresetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "accentColorHex": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "outfitId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "heightScale": {
+          "type": "number",
+          "minimum": 0.65,
+          "maximum": 1.45
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "GroupDanceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "squadCount",
+        "formation",
+        "syncPattern",
+        "canonBeatLag",
+        "cameraMode",
+        "stageMode",
+        "groupBanterEnabled",
+        "rosterMemberIds"
+      ],
+      "properties": {
+        "squadCount": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 5
+        },
+        "formation": {
+          "type": "string",
+          "enum": [
+            "Duo",
+            "Triangle",
+            "VShape",
+            "Diamond",
+            "Line5"
+          ]
+        },
+        "syncPattern": {
+          "type": "string",
+          "enum": [
+            "Unison",
+            "Mirror",
+            "CanonWave"
+          ]
+        },
+        "canonBeatLag": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 2.0
+        },
+        "cameraMode": {
+          "type": "string",
+          "enum": [
+            "WideFormation",
+            "AutoSoloistCuts"
+          ]
+        },
+        "stageMode": {
+          "type": "string",
+          "enum": [
+            "CrystalHoloStage",
+            "CozyRoomOpenFloor"
+          ]
+        },
+        "groupBanterEnabled": {
+          "type": "boolean"
+        },
+        "rosterMemberIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "GroupChatTurn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turnId",
+        "speakerId",
+        "speakerName",
+        "accentColorHex",
+        "text",
+        "emotion",
+        "gesture",
+        "voicePresetId",
+        "isBanterReply",
+        "timestampMs"
+      ],
+      "properties": {
+        "turnId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "speakerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "speakerName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "accentColorHex": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "emotion": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "gesture": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "voicePresetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "isBanterReply": {
+          "type": "boolean"
+        },
+        "timestampMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "CharacterRosterStore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "activeCharacterId",
+        "characters",
+        "groupConfig",
+        "recentGroupTurns"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "activeCharacterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "characters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CharacterRosterEntry"
+          }
+        },
+        "groupConfig": {
+          "$ref": "#/$defs/GroupDanceConfig"
+        },
+        "recentGroupTurns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupChatTurn"
+          }
         }
       }
     }

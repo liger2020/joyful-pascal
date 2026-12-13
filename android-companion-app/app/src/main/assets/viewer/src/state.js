@@ -136,4 +136,23 @@ export const viewerState = {
 
   // Runtime hooks registered by upper modules to avoid circular imports
   fadeToActionFn: null,
+  stopGroupDanceFn: null,
+  onGroupStyleRefreshFn: null,
+
+  // Group dance squad state
+  groupDance: {
+    isActive: false,
+    loadToken: 0,
+    masterElapsedSec: 0,
+    formation: 'Duo',
+    syncPattern: 'Unison',
+    canonBeatLag: 0.5,
+    bpm: 120,
+    squadSpecs: [],
+    backupDancers: [],
+    savedPrimaryTransform: null,
+    savedRoomNodes: [],
+    isMixedOrAllPbr: false,
+    slot0ResolvedProfile: 'AnimeToon',
+  },
 };

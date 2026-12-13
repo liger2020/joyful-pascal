@@ -213,6 +213,34 @@ class MainScreenViewModelTest {
     )
   }
 
+  @Test
+  fun viewModel_rosterSelectionDeletionAndGroupDanceSyncViewport() {
+    val vm = MainScreenViewModel(createTestApplication())
+
+    vm.selectRosterCharacter("aria_co")
+    assertEquals("aria_co", vm.uiState.value.characterRoster.activeCharacterId)
+    assertEquals("shiba_miyuki_v2_mobile.vrm", vm.uiState.value.settings.activeModelSource)
+    assertEquals("SemiRealisticPBR", vm.uiState.value.settings.avatarRenderStyle)
+
+    vm.deleteRosterCharacter("aria_co")
+    assertEquals("miyuki_primary", vm.uiState.value.characterRoster.activeCharacterId)
+    assertEquals("shiba_miyuki.vrm", vm.uiState.value.settings.activeModelSource)
+    assertEquals("AnimeToon", vm.uiState.value.settings.avatarRenderStyle)
+
+    vm.setGroupFormation("VShape")
+    vm.setGroupSyncPattern("CanonWave", 0.5f)
+    vm.setGroupSquadCount(3)
+    vm.startGroupDance()
+    assertTrue(vm.uiState.value.isGroupDanceActive)
+    val dispatched = vm.viewportController.pendingScripts.joinToString("\n")
+    assertTrue(dispatched.contains("""setGroupFormation("VShape")"""))
+    assertTrue(dispatched.contains("""setGroupSyncPattern("CanonWave", 0.5)"""))
+    assertTrue(dispatched.contains("setGroupDanceSquad("))
+
+    vm.stopGroupDance()
+    assertFalse(vm.uiState.value.isGroupDanceActive)
+  }
+
   private class InMemorySharedPreferences : SharedPreferences {
     private val data = mutableMapOf<String, Any?>()
 

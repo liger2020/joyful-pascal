@@ -59,6 +59,7 @@ namespace JoyfulPascal.Desktop.Sync
             CompanionSettingsDto mergedCompanion = MergeCompanionSettings(local.settings, remote.settings, adoptRemote);
 
             long mergedExportedAt = Math.Max(local.exportedAtMs, remote.exportedAtMs);
+            CharacterRosterStoreDto mergedRoster = MergeCharacterRosters(local.characterRoster, remote.characterRoster);
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -70,8 +71,46 @@ namespace JoyfulPascal.Desktop.Sync
                 memoryBlocks = mergedBlocks,
                 chatHistory = mergedChat,
                 todos = mergedTodos,
-                reminders = mergedReminders
+                reminders = mergedReminders,
+                characterRoster = mergedRoster
             });
+        }
+
+        private static CharacterRosterStoreDto MergeCharacterRosters(CharacterRosterStoreDto local, CharacterRosterStoreDto remote)
+        {
+            if (local == null && remote == null) return null;
+            if (local == null) return CompanionBackupSerializer.SanitizeCharacterRosterStore(remote);
+            if (remote == null) return CompanionBackupSerializer.SanitizeCharacterRosterStore(local);
+
+            CharacterRosterStoreDto merged = local.Clone();
+            var byId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < merged.characters.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(merged.characters[i]?.characterId))
+                    byId[merged.characters[i].characterId] = i;
+            }
+            if (remote.characters != null)
+            {
+                for (int i = 0; i < remote.characters.Count; i++)
+                {
+                    CharacterRosterEntryDto r = remote.characters[i];
+                    if (r == null || string.IsNullOrWhiteSpace(r.characterId)) continue;
+                    if (!byId.TryGetValue(r.characterId, out int idx))
+                    {
+                        byId[r.characterId] = merged.characters.Count;
+                        merged.characters.Add(r.Clone());
+                    }
+                    else if (r.updatedAtMs > merged.characters[idx].updatedAtMs)
+                    {
+                        string preservedPrimaryVrm = string.Equals(r.characterId, "miyuki_primary", StringComparison.OrdinalIgnoreCase)
+                            ? merged.characters[idx].vrmPath : r.vrmPath;
+                        merged.characters[idx] = r.Clone();
+                        if (string.Equals(r.characterId, "miyuki_primary", StringComparison.OrdinalIgnoreCase))
+                            merged.characters[idx].vrmPath = preservedPrimaryVrm ?? string.Empty;
+                    }
+                }
+            }
+            return CompanionBackupSerializer.SanitizeCharacterRosterStore(merged);
         }
 
         private static List<MemoryBlockDto> MergeMemoryBlocks(

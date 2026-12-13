@@ -22,6 +22,9 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxMcpAuditEntries = 100;
         public const int MaxTodos = 30;
         public const int MaxReminders = 20;
+        public const int MaxRosterCharacters = 24;
+        public const int MaxGroupSquadMembers = 5;
+        public const int MaxRecentGroupTurns = 60;
 
         private const int MaxShortStringLength = 64;
         private const int MaxTitleLength = 200;
@@ -67,6 +70,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "todos", SerializeTodos(safe.todos) },
                 { "reminders", SerializeReminders(safe.reminders) }
             };
+            if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
         }
@@ -147,7 +151,8 @@ namespace JoyfulPascal.Desktop.Storage
                 memoryBlocks = ParseMemoryBlocks(GetArray(root, "memoryBlocks")),
                 chatHistory = ParseChatHistory(GetArray(root, "chatHistory")),
                 todos = ParseTodos(GetArray(root, "todos")),
-                reminders = ParseReminders(GetArray(root, "reminders"))
+                reminders = ParseReminders(GetArray(root, "reminders")),
+                characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -201,7 +206,8 @@ namespace JoyfulPascal.Desktop.Storage
                 memoryBlocks = blocks,
                 chatHistory = SanitizeChatHistory(src.chatHistory),
                 todos = SanitizeTodos(src.todos),
-                reminders = SanitizeReminders(src.reminders)
+                reminders = SanitizeReminders(src.reminders),
+                characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null
             };
         }
 
@@ -1324,6 +1330,251 @@ namespace JoyfulPascal.Desktop.Storage
                 });
             }
             return list;
+        }
+
+        public static CharacterRosterStoreDto SanitizeCharacterRosterStore(CharacterRosterStoreDto input)
+        {
+            CharacterRosterStoreDto src = input ?? new CharacterRosterStoreDto();
+            var safe = new CharacterRosterStoreDto
+            {
+                version = Math.Max(1, src.version),
+                activeCharacterId = CleanString(src.activeCharacterId, "miyuki_primary", MaxShortStringLength, allowNewlines: false),
+                characters = new List<CharacterRosterEntryDto>(),
+                groupConfig = SanitizeGroupDanceConfig(src.groupConfig),
+                recentGroupTurns = new List<GroupChatTurnDto>()
+            };
+
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (src.characters != null)
+            {
+                for (int i = 0; i < src.characters.Count && safe.characters.Count < MaxRosterCharacters; i++)
+                {
+                    CharacterRosterEntryDto raw = src.characters[i];
+                    if (raw == null) continue;
+                    string id = CleanString(raw.characterId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    if (string.IsNullOrEmpty(id) || !seenIds.Add(id)) continue;
+
+                    string cleanVrmPath = CleanString(raw.vrmPath, string.Empty, MaxPathLength, allowNewlines: false);
+                    if (cleanVrmPath.Contains("..", StringComparison.Ordinal)) cleanVrmPath = string.Empty;
+
+                    string style = CleanString(raw.renderStyleMode, "Auto", MaxShortStringLength, allowNewlines: false);
+                    if (!string.Equals(style, "AnimeToon", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(style, "SemiRealisticPBR", StringComparison.OrdinalIgnoreCase))
+                    {
+                        style = "Auto";
+                    }
+                    else if (string.Equals(style, "AnimeToon", StringComparison.OrdinalIgnoreCase)) style = "AnimeToon";
+                    else style = "SemiRealisticPBR";
+
+                    string color = CleanString(raw.accentColorHex, "#60A5FA", 16, allowNewlines: false);
+                    if (!color.StartsWith("#", StringComparison.Ordinal) || (color.Length != 7 && color.Length != 9)) color = "#60A5FA";
+
+                    safe.characters.Add(new CharacterRosterEntryDto
+                    {
+                        characterId = id,
+                        displayName = CleanString(raw.displayName, id, MaxTitleLength, allowNewlines: false),
+                        personaPrompt = CleanString(raw.personaPrompt, string.Empty, MaxLongTextLength, allowNewlines: true),
+                        vrmPath = cleanVrmPath,
+                        renderStyleMode = style,
+                        voiceLanguage = CleanString(raw.voiceLanguage, "en", 16, allowNewlines: false),
+                        voicePresetId = CleanString(raw.voicePresetId, "miyuki_graceful", MaxShortStringLength, allowNewlines: false),
+                        accentColorHex = color,
+                        outfitId = CleanString(raw.outfitId, "HonorUniform", MaxShortStringLength, allowNewlines: false),
+                        heightScale = SanitizeFloat(raw.heightScale, 1.0f, 0.65f, 1.45f),
+                        isDefault = raw.isDefault,
+                        updatedAtMs = Math.Max(0L, raw.updatedAtMs)
+                    });
+                }
+            }
+
+            if (src.recentGroupTurns != null)
+            {
+                int start = Math.Max(0, src.recentGroupTurns.Count - MaxRecentGroupTurns);
+                for (int i = start; i < src.recentGroupTurns.Count; i++)
+                {
+                    GroupChatTurnDto t = src.recentGroupTurns[i];
+                    if (t == null) continue;
+                    string text = CleanString(t.text, string.Empty, MaxLongTextLength, allowNewlines: true);
+                    if (string.IsNullOrEmpty(text)) continue;
+                    safe.recentGroupTurns.Add(new GroupChatTurnDto
+                    {
+                        turnId = CleanString(t.turnId, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false),
+                        speakerId = CleanString(t.speakerId, "miyuki_primary", MaxShortStringLength, allowNewlines: false),
+                        speakerName = CleanString(t.speakerName, "Shiba Miyuki", MaxTitleLength, allowNewlines: false),
+                        accentColorHex = CleanString(t.accentColorHex, "#60A5FA", 16, allowNewlines: false),
+                        text = text,
+                        emotion = CleanString(t.emotion, "neutral", MaxShortStringLength, allowNewlines: false),
+                        gesture = CleanString(t.gesture, "Idle", MaxShortStringLength, allowNewlines: false),
+                        voicePresetId = CleanString(t.voicePresetId, string.Empty, MaxShortStringLength, allowNewlines: false),
+                        isBanterReply = t.isBanterReply,
+                        timestampMs = Math.Max(0L, t.timestampMs)
+                    });
+                }
+            }
+
+            return safe;
+        }
+
+        private static GroupDanceConfigDto SanitizeGroupDanceConfig(GroupDanceConfigDto input)
+        {
+            GroupDanceConfigDto src = input ?? new GroupDanceConfigDto();
+            var ids = new List<string>(MaxGroupSquadMembers);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (src.rosterMemberIds != null)
+            {
+                for (int i = 0; i < src.rosterMemberIds.Count && ids.Count < MaxGroupSquadMembers; i++)
+                {
+                    string id = CleanString(src.rosterMemberIds[i], string.Empty, MaxShortStringLength, allowNewlines: false);
+                    if (!string.IsNullOrEmpty(id) && seen.Add(id)) ids.Add(id);
+                }
+            }
+
+            return new GroupDanceConfigDto
+            {
+                squadCount = Math.Clamp(src.squadCount, 2, MaxGroupSquadMembers),
+                formation = NormalizeWhitelist(src.formation, "Duo", "Duo", "Triangle", "VShape", "Diamond", "Line5"),
+                syncPattern = NormalizeWhitelist(src.syncPattern, "Unison", "Unison", "Mirror", "CanonWave"),
+                canonBeatLag = SanitizeFloat(src.canonBeatLag, 0.5f, 0f, 2.0f),
+                cameraMode = NormalizeWhitelist(src.cameraMode, "WideFormation", "WideFormation", "AutoSoloistCuts"),
+                stageMode = NormalizeWhitelist(src.stageMode, "CrystalHoloStage", "CrystalHoloStage", "CozyRoomOpenFloor"),
+                groupBanterEnabled = src.groupBanterEnabled,
+                rosterMemberIds = ids
+            };
+        }
+
+        private static string NormalizeWhitelist(string raw, string fallback, params string[] allowed)
+        {
+            string clean = CleanString(raw, fallback, MaxShortStringLength, allowNewlines: false);
+            for (int i = 0; i < allowed.Length; i++)
+            {
+                if (string.Equals(clean, allowed[i], StringComparison.OrdinalIgnoreCase)) return allowed[i];
+            }
+            return fallback;
+        }
+
+        private static Dictionary<string, object> SerializeCharacterRosterStore(CharacterRosterStoreDto s)
+        {
+            var chars = new List<object>(s.characters?.Count ?? 0);
+            if (s.characters != null)
+            {
+                for (int i = 0; i < s.characters.Count; i++)
+                {
+                    CharacterRosterEntryDto c = s.characters[i];
+                    if (c == null) continue;
+                    chars.Add(new Dictionary<string, object>
+                    {
+                        { "characterId", c.characterId }, { "displayName", c.displayName },
+                        { "personaPrompt", c.personaPrompt }, { "vrmPath", c.vrmPath },
+                        { "renderStyleMode", c.renderStyleMode }, { "voiceLanguage", c.voiceLanguage },
+                        { "voicePresetId", c.voicePresetId }, { "accentColorHex", c.accentColorHex },
+                        { "outfitId", c.outfitId }, { "heightScale", c.heightScale },
+                        { "isDefault", c.isDefault }, { "updatedAtMs", c.updatedAtMs }
+                    });
+                }
+            }
+            GroupDanceConfigDto cfg = s.groupConfig ?? new GroupDanceConfigDto();
+            var turns = new List<object>(s.recentGroupTurns?.Count ?? 0);
+            if (s.recentGroupTurns != null)
+            {
+                for (int i = 0; i < s.recentGroupTurns.Count; i++)
+                {
+                    GroupChatTurnDto t = s.recentGroupTurns[i];
+                    if (t == null) continue;
+                    turns.Add(new Dictionary<string, object>
+                    {
+                        { "turnId", t.turnId }, { "speakerId", t.speakerId }, { "speakerName", t.speakerName },
+                        { "accentColorHex", t.accentColorHex }, { "text", t.text }, { "emotion", t.emotion },
+                        { "gesture", t.gesture }, { "voicePresetId", t.voicePresetId },
+                        { "isBanterReply", t.isBanterReply }, { "timestampMs", t.timestampMs }
+                    });
+                }
+            }
+            return new Dictionary<string, object>
+            {
+                { "version", s.version },
+                { "activeCharacterId", s.activeCharacterId },
+                { "characters", chars },
+                { "groupConfig", new Dictionary<string, object>
+                    {
+                        { "squadCount", cfg.squadCount }, { "formation", cfg.formation },
+                        { "syncPattern", cfg.syncPattern }, { "canonBeatLag", cfg.canonBeatLag },
+                        { "cameraMode", cfg.cameraMode }, { "stageMode", cfg.stageMode },
+                        { "groupBanterEnabled", cfg.groupBanterEnabled },
+                        { "rosterMemberIds", new List<object>(cfg.rosterMemberIds ?? new List<string>()) }
+                    }
+                },
+                { "recentGroupTurns", turns }
+            };
+        }
+
+        private static CharacterRosterStoreDto ParseCharacterRosterStore(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            var store = new CharacterRosterStoreDto
+            {
+                version = ReadInt(obj, "version", 1, 1, 100),
+                activeCharacterId = ReadString(obj, "activeCharacterId", "miyuki_primary")
+            };
+            List<object> charArr = GetArray(obj, "characters");
+            if (charArr != null)
+            {
+                for (int i = 0; i < charArr.Count; i++)
+                {
+                    if (charArr[i] is not Dictionary<string, object> item) continue;
+                    store.characters.Add(new CharacterRosterEntryDto
+                    {
+                        characterId = ReadString(item, "characterId", string.Empty),
+                        displayName = ReadString(item, "displayName", string.Empty),
+                        personaPrompt = ReadString(item, "personaPrompt", string.Empty),
+                        vrmPath = ReadString(item, "vrmPath", string.Empty),
+                        renderStyleMode = ReadString(item, "renderStyleMode", "Auto"),
+                        voiceLanguage = ReadString(item, "voiceLanguage", "en"),
+                        voicePresetId = ReadString(item, "voicePresetId", "miyuki_graceful"),
+                        accentColorHex = ReadString(item, "accentColorHex", "#60A5FA"),
+                        outfitId = ReadString(item, "outfitId", "HonorUniform"),
+                        heightScale = ReadFloat(item, "heightScale", 1.0f),
+                        isDefault = ReadBool(item, "isDefault", false),
+                        updatedAtMs = ReadLong(item, "updatedAtMs", 0L, 0L, long.MaxValue)
+                    });
+                }
+            }
+            Dictionary<string, object> cfgObj = GetObject(obj, "groupConfig");
+            if (cfgObj != null)
+            {
+                store.groupConfig = new GroupDanceConfigDto
+                {
+                    squadCount = ReadInt(cfgObj, "squadCount", 2, 2, MaxGroupSquadMembers),
+                    formation = ReadString(cfgObj, "formation", "Duo"),
+                    syncPattern = ReadString(cfgObj, "syncPattern", "Unison"),
+                    canonBeatLag = ReadFloat(cfgObj, "canonBeatLag", 0.5f),
+                    cameraMode = ReadString(cfgObj, "cameraMode", "WideFormation"),
+                    stageMode = ReadString(cfgObj, "stageMode", "CrystalHoloStage"),
+                    groupBanterEnabled = ReadBool(cfgObj, "groupBanterEnabled", true),
+                    rosterMemberIds = ParseStringList(GetArray(cfgObj, "rosterMemberIds"))
+                };
+            }
+            List<object> turnsArr = GetArray(obj, "recentGroupTurns");
+            if (turnsArr != null)
+            {
+                for (int i = 0; i < turnsArr.Count; i++)
+                {
+                    if (turnsArr[i] is not Dictionary<string, object> item) continue;
+                    store.recentGroupTurns.Add(new GroupChatTurnDto
+                    {
+                        turnId = ReadString(item, "turnId", string.Empty),
+                        speakerId = ReadString(item, "speakerId", string.Empty),
+                        speakerName = ReadString(item, "speakerName", string.Empty),
+                        accentColorHex = ReadString(item, "accentColorHex", "#60A5FA"),
+                        text = ReadString(item, "text", string.Empty),
+                        emotion = ReadString(item, "emotion", "neutral"),
+                        gesture = ReadString(item, "gesture", "Idle"),
+                        voicePresetId = ReadString(item, "voicePresetId", string.Empty),
+                        isBanterReply = ReadBool(item, "isBanterReply", false),
+                        timestampMs = ReadLong(item, "timestampMs", 0L, 0L, long.MaxValue)
+                    });
+                }
+            }
+            return store;
         }
 
         private static List<object> SerializeReminders(IReadOnlyList<CompanionReminderDto> reminders)

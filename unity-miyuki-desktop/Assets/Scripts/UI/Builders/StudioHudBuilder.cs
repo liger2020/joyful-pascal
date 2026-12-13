@@ -30,6 +30,7 @@ namespace JoyfulPascal.Desktop.UI
             BuildClockPill(contentRoot, theme, view);
             BuildAsmrToast(contentRoot, theme, view);
             BuildFloatingStoryIndicator(contentRoot, theme, view);
+            BuildSquadPill(contentRoot, theme, view);
             BuildMiniMusicBar(contentRoot, theme, view);
             BuildPillDock(contentRoot, theme, view);
             BuildDanceBar(contentRoot, theme, view);
@@ -336,6 +337,47 @@ namespace JoyfulPascal.Desktop.UI
             view.FloatingStoryIndicatorRoot = pill.gameObject;
             view.FloatingStoryIndicatorRect = rt;
             view.FloatingStoryIndicatorButton = btn;
+        }
+
+        private static void BuildSquadPill(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image pill = DesktopUiTheme.CreateFrostedPanel(
+                "StudioSquadPill",
+                parent,
+                theme,
+                new Color(0.11f, 0.12f, 0.24f, 0.76f),
+                DesktopUiTheme.AccentRose,
+                cornerRadius: 15f,
+                blurRadius: 4f,
+                raycastTarget: true,
+                blockAvatarDrag: false);
+
+            RectTransform rt = pill.rectTransform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(142f, -134f);
+            rt.sizeDelta = new Vector2(96f, 30f);
+            view.StudioSquadPillGroup = pill.gameObject.AddComponent<CanvasGroup>();
+
+            var btn = pill.gameObject.AddComponent<Button>();
+            btn.targetGraphic = pill;
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
+
+            view.StudioSquadPillLabel = DesktopUiTheme.CreateText(
+                "SquadPillLabel",
+                rt,
+                theme,
+                "Squad",
+                11f,
+                DesktopUiTheme.AccentRose,
+                TextAlignmentOptions.Center,
+                FontStyles.Bold);
+            DesktopUiTheme.StretchFill(view.StudioSquadPillLabel.rectTransform, 8f, 2f);
+
+            view.StudioSquadPillRoot = pill.gameObject;
+            view.StudioSquadPillRect = rt;
+            view.StudioSquadPillButton = btn;
         }
 
         private static void BuildMiniMusicBar(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)

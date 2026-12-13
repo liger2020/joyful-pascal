@@ -16,8 +16,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.joyfulpascal.companion.ai.StoryBeat
 import com.joyfulpascal.companion.ai.StoryChoiceOption
 import com.joyfulpascal.companion.ai.StoryUiState
+import com.joyfulpascal.companion.data.CharacterRosterEntry
+import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.GroupDanceConfig
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.NanoStatus
@@ -29,6 +32,7 @@ import com.joyfulpascal.companion.ui.components.StudioLanSyncTab
 import com.joyfulpascal.companion.ui.components.StudioNanoTab
 import com.joyfulpascal.companion.ui.components.StudioRigTab
 import com.joyfulpascal.companion.ui.components.StudioSoundStoryDanceTab
+import com.joyfulpascal.companion.ui.components.StudioSquadTab
 import com.joyfulpascal.companion.ui.components.TopHudBar
 import com.joyfulpascal.companion.ui.theme.MiyukiCompanionTheme
 import com.joyfulpascal.companion.voice.SoundscapeUiState
@@ -425,5 +429,97 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("miyuki-sync://v2 Pairing URI").performScrollTo().performTextReplacement("miyuki-sync://v2?host=10.0.0.2")
     assertEquals("miyuki-sync://v2?host=10.0.0.2", updatedUri)
+  }
+
+  @Test
+  fun studioSquadTab_rendersRosterAndInvokesGroupDanceCallbacks() {
+    var selectedCharId = ""
+    var cloned = false
+    var styledCharId = ""
+    var toggledSquadId = ""
+    var deletedCharId = ""
+    var squadCount = 0
+    var formation = ""
+    var syncPattern = ""
+    var startedGroup = false
+
+    val state = CompanionUiState(
+      characterRoster = CharacterRosterStore(
+        activeCharacterId = "miyuki_primary",
+        characters = listOf(
+          CharacterRosterEntry(
+            characterId = "miyuki_primary",
+            displayName = "Shiba Miyuki",
+            vrmPath = "shiba_miyuki.vrm",
+            renderStyleMode = "AnimeToon",
+            isDefault = true
+          ),
+          CharacterRosterEntry(
+            characterId = "aria_co",
+            displayName = "Aria (Co-Host)",
+            vrmPath = "shiba_miyuki_v2_mobile.vrm",
+            renderStyleMode = "SemiRealisticPBR",
+            isDefault = false
+          )
+        ),
+        groupConfig = GroupDanceConfig(
+          squadCount = 2,
+          formation = "Duo",
+          syncPattern = "Unison",
+          canonBeatLag = 0.5f,
+          rosterMemberIds = listOf("miyuki_primary", "aria_co")
+        )
+      ),
+      isGroupDanceActive = false
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioSquadTab(
+            state = state,
+            onSelectCharacter = { selectedCharId = it },
+            onCloneMixedCharacter = { cloned = true },
+            onCycleCharacterStyle = { styledCharId = it },
+            onToggleSquadMember = { toggledSquadId = it },
+            onDeleteCharacter = { deletedCharId = it },
+            onSelectSquadCount = { squadCount = it },
+            onSelectFormation = { formation = it },
+            onSelectSyncPattern = { syncPattern = it },
+            onCanonBeatLagChanged = {},
+            onStartGroupDance = { startedGroup = true },
+            onStopGroupDance = {}
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("Roster Vault (2/5)").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Add mixed-style companion clone to Roster Vault").performScrollTo().performClick()
+    assertTrue(cloned)
+
+    composeRule.onNodeWithContentDescription("Activate Aria (Co-Host)").performScrollTo().performClick()
+    assertEquals("aria_co", selectedCharId)
+
+    composeRule.onNodeWithContentDescription("Cycle render style for Shiba Miyuki").performScrollTo().performClick()
+    assertEquals("miyuki_primary", styledCharId)
+
+    composeRule.onNodeWithContentDescription("Toggle Aria (Co-Host) in squad").performScrollTo().performClick()
+    assertEquals("aria_co", toggledSquadId)
+
+    composeRule.onNodeWithContentDescription("Delete Aria (Co-Host)").performScrollTo().performClick()
+    assertEquals("aria_co", deletedCharId)
+
+    composeRule.onNodeWithText("3 Dancers").performScrollTo().performClick()
+    assertEquals(3, squadCount)
+
+    composeRule.onNodeWithText("V-Shape").performScrollTo().performClick()
+    assertEquals("VShape", formation)
+
+    composeRule.onNodeWithText("Canon Wave").performScrollTo().performClick()
+    assertEquals("CanonWave", syncPattern)
+
+    composeRule.onNodeWithText("Start Group Dance").performScrollTo().performClick()
+    assertTrue(startedGroup)
   }
 }

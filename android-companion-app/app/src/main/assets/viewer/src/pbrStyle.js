@@ -72,26 +72,21 @@ export function getPbrEnvironmentPalette(workPeriod, envPreset) {
 }
 
 /**
- * Ensures the procedural PMREM HDR/IBL environment texture is baked and attached in SemiRealisticPBR mode.
+ * Bakes (or returns cached) procedural PMREM HDR/IBL environment texture independent of primary render profile.
  * @param {boolean} forceRebuild
+ * @returns {THREE.Texture|null}
  */
-export function ensurePbrEnvironment(forceRebuild = false) {
-  const { scene, renderer } = sceneContext;
-  if (!scene || !renderer) return;
-  if (viewerState.resolvedRenderProfile !== 'SemiRealisticPBR') {
-    scene.environment = null;
-    return;
-  }
+export function bakePbrEnvironmentTexture(forceRebuild = false) {
+  const { renderer } = sceneContext;
+  if (!renderer) return null;
 
   const key = `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}`;
   if (!forceRebuild && viewerState.pmremEnvTarget && viewerState.pmremBakedKey === key) {
-    scene.environment = viewerState.pmremEnvTarget.texture;
-    scene.environmentIntensity = 0.85;
-    return;
+    return viewerState.pmremEnvTarget.texture;
   }
 
   const gen = getPmremGenerator(renderer);
-  if (!gen) return;
+  if (!gen) return null;
 
   const pal = getPbrEnvironmentPalette(viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset);
   const envScene = new THREE.Scene();
@@ -146,8 +141,30 @@ export function ensurePbrEnvironment(forceRebuild = false) {
   }
   viewerState.pmremEnvTarget = nextTarget;
   viewerState.pmremBakedKey = key;
-  scene.environment = viewerState.pmremEnvTarget.texture;
-  scene.environmentIntensity = 0.85;
+  return viewerState.pmremEnvTarget.texture;
+}
+
+/**
+ * Ensures the procedural PMREM HDR/IBL environment texture is baked and attached in SemiRealisticPBR mode.
+ * @param {boolean} forceRebuild
+ */
+export function ensurePbrEnvironment(forceRebuild = false) {
+  const { scene, renderer } = sceneContext;
+  if (!scene || !renderer) return;
+  if (viewerState.groupDance?.isActive && typeof viewerState.onGroupStyleRefreshFn === 'function') {
+    viewerState.onGroupStyleRefreshFn(forceRebuild);
+    return;
+  }
+  if (viewerState.resolvedRenderProfile !== 'SemiRealisticPBR') {
+    scene.environment = null;
+    return;
+  }
+
+  const tex = bakePbrEnvironmentTexture(forceRebuild);
+  if (tex) {
+    scene.environment = tex;
+    scene.environmentIntensity = 0.85;
+  }
 }
 
 /**
@@ -155,9 +172,10 @@ export function ensurePbrEnvironment(forceRebuild = false) {
  * @param {object|null} gltf
  * @param {object|null} vrm
  * @param {string} mode
+ * @param {THREE.Object3D|null} rootOverride
  * @returns {'AnimeToon'|'SemiRealisticPBR'}
  */
-export function detectRenderProfile(gltf, vrm, mode) {
+export function detectRenderProfile(gltf, vrm, mode, rootOverride = null) {
   const normalized = normalizeRenderStyleMode(mode);
   if (normalized === 'AnimeToon' || normalized === 'SemiRealisticPBR') {
     return normalized;
@@ -165,7 +183,7 @@ export function detectRenderProfile(gltf, vrm, mode) {
 
   let animeCount = 0;
   let pbrCount = 0;
-  const root = viewerState.currentModelRoot || (vrm && vrm.scene) || (gltf && gltf.scene);
+  const root = rootOverride || viewerState.currentModelRoot || (vrm && vrm.scene) || (gltf && gltf.scene);
   if (root && typeof root.traverse === 'function') {
     root.traverse((obj) => {
       if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
@@ -294,11 +312,12 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
 }
 
 /**
- * Applies Miyuki's mint MToon parametric rim defaults to all MToon materials on the active model.
+ * Applies Miyuki's mint MToon parametric rim defaults to all MToon materials on the target model root.
+ * @param {THREE.Object3D|null} rootOverride
  */
-export function applyAnimeMToonRimDefaults() {
-  if (!viewerState.currentModelRoot) return;
-  viewerState.currentModelRoot.traverse((obj) => {
+export function applyAnimeMToonRimDefaults(rootOverride = viewerState.currentModelRoot) {
+  if (!rootOverride) return;
+  rootOverride.traverse((obj) => {
     if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m) => {
@@ -322,33 +341,76 @@ export function applyAnimeMToonRimDefaults() {
 }
 
 /**
- * Switches between AnimeToon (NeutralToneMapping) and SemiRealisticPBR (ACESFilmicToneMapping + PMREM IBL).
- * @param {string} mode
+ * Updates MToon outline width mode on an arbitrary model root without mutating primary global state.
+ * @param {THREE.Object3D|null} root
+ * @param {boolean} allowOutlines
  */
-export function applyRenderStyleProfile(mode) {
-  viewerState.activeRenderStyleMode = normalizeRenderStyleMode(mode);
-  viewerState.resolvedRenderProfile = detectRenderProfile(
-    viewerState.currentGLTF,
-    viewerState.currentVRM,
-    viewerState.activeRenderStyleMode
-  );
+export function updateModelRootOutlines(root, allowOutlines) {
+  if (!root || typeof root.traverse !== 'function') return;
+  root.traverse((obj) => {
+    if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((m) => {
+      if (m && m.isMToonMaterial) {
+        if (!m.userData) m.userData = {};
+        if (!m.userData.defaultOutlineMode && m.outlineWidthMode && m.outlineWidthMode !== 'none') {
+          m.userData.defaultOutlineMode = m.outlineWidthMode;
+        }
+        if (m.userData.defaultOutlineMode) {
+          m.outlineWidthMode = allowOutlines ? m.userData.defaultOutlineMode : 'none';
+          m.needsUpdate = true;
+        }
+      }
+    });
+  });
+}
 
-  if (viewerState.currentModelRoot) {
-    viewerState.currentModelRoot.traverse((obj) => {
+/**
+ * Applies a render style (`AnimeToon` or `SemiRealisticPBR`) to a specific model root without mutating primary state.
+ * @param {THREE.Object3D|null} root
+ * @param {object|null} gltf
+ * @param {object|null} vrm
+ * @param {string} mode
+ * @param {{allowOutlines?: boolean, envMap?: THREE.Texture|null}} options
+ * @returns {'AnimeToon'|'SemiRealisticPBR'}
+ */
+export function applyRenderStyleToModelRoot(
+  root,
+  gltf,
+  vrm,
+  mode,
+  options = { allowOutlines: true, envMap: null }
+) {
+  const profile = detectRenderProfile(gltf, vrm, mode, root);
+  const allowOutlines = options?.allowOutlines !== false;
+  const envMap = options?.envMap || null;
+
+  if (root && typeof root.traverse === 'function') {
+    root.traverse((obj) => {
       if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+      if (!obj.userData) obj.userData = {};
       if (!obj.userData._origDualStyleMat) {
         obj.userData._origDualStyleMat = obj.material;
         obj.userData._origDualStyleVisible = obj.visible;
       }
 
       const meshLower = (obj.name || '').toLowerCase();
-      if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+      if (profile === 'SemiRealisticPBR') {
         if (!obj.userData._pbrDualStyleMat) {
           const orig = obj.userData._origDualStyleMat;
           obj.userData._pbrDualStyleMat = Array.isArray(orig)
             ? orig.map((m) => createPhysicalMaterialFromSource(m, obj.name))
             : createPhysicalMaterialFromSource(orig, obj.name);
         }
+        const pbrMats = Array.isArray(obj.userData._pbrDualStyleMat)
+          ? obj.userData._pbrDualStyleMat
+          : [obj.userData._pbrDualStyleMat];
+        pbrMats.forEach((m) => {
+          if (m && m.isMeshPhysicalMaterial) {
+            m.envMap = envMap;
+            m.needsUpdate = true;
+          }
+        });
         obj.material = obj.userData._pbrDualStyleMat;
         if (meshLower.includes('outline')) {
           obj.visible = false;
@@ -358,7 +420,34 @@ export function applyRenderStyleProfile(mode) {
         obj.visible = obj.userData._origDualStyleVisible !== false;
       }
     });
+
+    if (profile === 'AnimeToon') {
+      applyAnimeMToonRimDefaults(root);
+      updateModelRootOutlines(root, allowOutlines);
+    }
   }
+
+  return profile;
+}
+
+/**
+ * Switches between AnimeToon (NeutralToneMapping) and SemiRealisticPBR (ACESFilmicToneMapping + PMREM IBL).
+ * @param {string} mode
+ */
+export function applyRenderStyleProfile(mode) {
+  viewerState.activeRenderStyleMode = normalizeRenderStyleMode(mode);
+  if (viewerState.groupDance?.isActive && typeof viewerState.onGroupStyleRefreshFn === 'function') {
+    viewerState.onGroupStyleRefreshFn(true);
+    return;
+  }
+  const allowOutlines = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
+  viewerState.resolvedRenderProfile = applyRenderStyleToModelRoot(
+    viewerState.currentModelRoot,
+    viewerState.currentGLTF,
+    viewerState.currentVRM,
+    viewerState.activeRenderStyleMode,
+    { allowOutlines, envMap: null }
+  );
 
   const { renderer, scene } = sceneContext;
   if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
@@ -372,12 +461,11 @@ export function applyRenderStyleProfile(mode) {
     }
     ensurePbrEnvironment(true);
   } else {
-    const allowOutlines = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
     mtoonOutlineMaterials.forEach((m) => {
       m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
       m.needsUpdate = true;
     });
-    applyAnimeMToonRimDefaults();
+    applyAnimeMToonRimDefaults(viewerState.currentModelRoot);
     if (renderer) {
       renderer.toneMapping = THREE.NeutralToneMapping;
       renderer.toneMappingExposure = 1.05;

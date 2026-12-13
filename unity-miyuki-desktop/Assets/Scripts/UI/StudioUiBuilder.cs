@@ -55,5 +55,8 @@ namespace JoyfulPascal.Desktop.UI
         /// </summary>
         internal static void BuildImportCalibrationModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view) =>
             StudioDanceAndCalibrationBuilder.BuildImportCalibrationModal(parent, theme, view);
+
+        internal static void BuildRosterAndGroupModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view) =>
+            StudioRosterAndGroupBuilder.BuildRosterAndGroupModal(parent, theme, view);
     }
 }

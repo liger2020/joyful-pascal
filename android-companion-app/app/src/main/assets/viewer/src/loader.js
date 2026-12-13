@@ -47,6 +47,9 @@ export function createGLTFLoader() {
  * Disposes and unmounts any currently loaded avatar model and resets rig maps.
  */
 export function clearCurrentModel() {
+  if (typeof viewerState.stopGroupDanceFn === 'function') {
+    viewerState.stopGroupDanceFn(true);
+  }
   stopVrmaDance(true);
   if (viewerState.animationMixer) {
     viewerState.animationMixer.stopAllAction();

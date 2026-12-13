@@ -193,6 +193,22 @@ namespace JoyfulPascal.Desktop.UI
             _activeChatCts = CancellationTokenSource.CreateLinkedTokenSource(_ctx.ShutdownToken);
             CancellationToken ct = _activeChatCts.Token;
 
+            if (_ctx.GroupChatService != null && _ctx.GroupChatService.IsGroupRoomActive)
+            {
+                _isStreamingChat = true;
+                try
+                {
+                    LlmChatResponse groupResp = await _ctx.GroupChatService.SendGroupTurnAsync(trimmedPrompt, shownUser, ct);
+                    if (_ctx.IsShutdown || ct.IsCancellationRequested || _activeChatGeneration != chatGeneration) return null;
+                    _isStreamingChat = false;
+                    if (groupResp != null && (_ctx.StoryController == null || !_ctx.StoryController.IsStoryActive))
+                        ShowSpeechBubble(groupResp.CleanText, groupResp.Emotion, groupResp.Gesture, autoHide: true);
+                    return groupResp;
+                }
+                catch (OperationCanceledException) { _isStreamingChat = false; return null; }
+                catch (Exception ex) { _isStreamingChat = false; if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] Group chat error: {ex.Message}"); return null; }
+            }
+
             long nowMs = _ctx.CompanionContext?.Clock != null
                 ? _ctx.CompanionContext.Clock.UtcNowMs
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -442,11 +458,15 @@ namespace JoyfulPascal.Desktop.UI
                 if (msg == null) continue;
 
                 bool isUser = string.Equals(msg.role, "USER", StringComparison.OrdinalIgnoreCase);
+                string speaker = "MIYUKI";
+                if (!isUser && !string.IsNullOrEmpty(msg.text) && msg.text.StartsWith("[", StringComparison.Ordinal) &&
+                    msg.text.IndexOf("]: ", StringComparison.Ordinal) is int sep && sep > 1 && sep < 36)
+                    speaker = msg.text.Substring(1, sep - 1).ToUpperInvariant();
                 string header = isUser
                     ? "YOU"
                     : (msg.tokensPerSec > 0.1f
-                        ? $"MIYUKI  •  {msg.emotion} / {msg.gesture}  •  {msg.tokensPerSec:0.0} tok/s"
-                        : $"MIYUKI  •  {msg.emotion} / {msg.gesture}");
+                        ? $"{speaker}  •  {msg.emotion} / {msg.gesture}  •  {msg.tokensPerSec:0.0} tok/s"
+                        : $"{speaker}  •  {msg.emotion} / {msg.gesture}");
 
                 CreateChatBubbleCard(view.ChatHistoryContent, header, msg.text, isUser);
             }
@@ -468,18 +488,9 @@ namespace JoyfulPascal.Desktop.UI
         private async Task RunSafeUiAsync(Func<Task> action, string opLabel)
         {
             if (_ctx == null || _ctx.IsShutdown || _ctx.View == null || action == null) return;
-            try
-            {
-                await action();
-            }
-            catch (OperationCanceledException)
-            {
-                // Ignored on shutdown
-            }
-            catch (Exception ex)
-            {
-                if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] {opLabel} error: {ex.Message}");
-            }
+            try { await action(); }
+            catch (OperationCanceledException) { /* Ignored on shutdown */ }
+            catch (Exception ex) { if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] {opLabel} error: {ex.Message}"); }
         }
 
         private async Task OnSendChatClickedAsync()
@@ -490,22 +501,14 @@ namespace JoyfulPascal.Desktop.UI
 
             _ctx.View.ChatInputField.text = string.Empty;
             _ctx.AutonomyController?.SetUserTyping(false);
-
-            try
+            try { await SendChatMessageAsync(text); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                await SendChatMessageAsync(text);
-            }
-            catch (OperationCanceledException)
-            {
-                _isStreamingChat = false;
-                _ctx.Bridge?.SetThinking(false);
-            }
-            catch (Exception ex)
-            {
-                _isStreamingChat = false;
-                _ctx.Bridge?.SetThinking(false);
+                _isStreamingChat = false; _ctx.Bridge?.SetThinking(false);
                 if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] SendChat failed: {ex.Message}");
+                throw;
             }
+            finally { _isStreamingChat = false; _ctx.Bridge?.SetThinking(false); }
         }
 
         private LlmChatRequest BuildLlmRequest(string userPrompt)
@@ -571,7 +574,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             Color cardBg = isUser ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.PanelCardBg;
             Color headerColor = isUser ? DesktopUiTheme.AccentCyan : DesktopUiTheme.AccentRose;
-            CreateMessageCard("MsgCard", parent, cardBg, header, headerColor, body);
+            CreateMessageCard("MsgCard", parent, cardBg, header, headerColor, body, out _);
         }
 
         private void CreateStreamingAssistantRow()
@@ -586,9 +589,6 @@ namespace JoyfulPascal.Desktop.UI
             Canvas.ForceUpdateCanvases();
             if (view.ChatScrollRect != null) view.ChatScrollRect.verticalNormalizedPosition = 0f;
         }
-
-        private Image CreateMessageCard(string name, Transform parent, Color cardBg, string roleHeader, Color headerColor, string body) =>
-            CreateMessageCard(name, parent, cardBg, roleHeader, headerColor, body, out _);
 
         private Image CreateMessageCard(string name, Transform parent, Color cardBg, string roleHeader, Color headerColor, string body, out TextMeshProUGUI bodyText)
         {

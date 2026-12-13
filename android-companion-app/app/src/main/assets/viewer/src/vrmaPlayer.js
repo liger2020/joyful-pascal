@@ -61,11 +61,12 @@ export function stopVrmaDance(silent) {
   viewerState.vrmaExprEntries = [];
   viewerState.vrmaHipsRestNormPos = null;
 
+  const isGroupActive = Boolean(viewerState.groupDance && viewerState.groupDance.isActive);
   const currentVRM = viewerState.currentVRM;
   if (currentVRM && currentVRM.humanoid) {
     currentVRM.humanoid.resetNormalizedPose();
     currentVRM.humanoid.update();
-    currentVRM.humanoid.autoUpdateHumanBones = false;
+    currentVRM.humanoid.autoUpdateHumanBones = isGroupActive;
   }
 
   if (boneMap['hips'] && boneInitPositions['hips']) {
@@ -81,7 +82,7 @@ export function stopVrmaDance(silent) {
     morphTargetsGoal[em] = em === viewerState.activeEmotion ? 1.0 : 0.0;
   });
 
-  if (!silent) {
+  if (!silent && !isGroupActive) {
     if (viewerState.hasExplicitActivity) {
       applyActivityState(viewerState.currentActivity);
     } else {

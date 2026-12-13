@@ -8,6 +8,7 @@
         "JoyfulPascal.Studio",
         "JoyfulPascal.Studio.Editor",
         "VRM10",
+        "UniGLTF",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
         "UnityEngine.UI"

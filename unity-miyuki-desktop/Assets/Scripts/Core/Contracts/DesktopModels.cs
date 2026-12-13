@@ -674,6 +674,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<ChatMessageDto> chatHistory = new List<ChatMessageDto>();
         public List<TodoItemDto> todos = new List<TodoItemDto>();
         public List<CompanionReminderDto> reminders = new List<CompanionReminderDto>();
+        public CharacterRosterStoreDto characterRoster;
     }
 
     /// <summary>

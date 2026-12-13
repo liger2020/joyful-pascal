@@ -12,7 +12,7 @@ import {
   stageRealismMaterials,
 } from './state.js';
 import { sceneContext } from './scene.js';
-import { ensurePbrEnvironment } from './pbrStyle.js';
+import { ensurePbrEnvironment, updateModelRootOutlines } from './pbrStyle.js';
 
 export const VALID_ENVIRONMENT_PRESETS = [
   'Studio Dark',
@@ -369,12 +369,20 @@ export function applyRoomRealismBlend(blend01) {
     m.roughness = THREE.MathUtils.lerp(Math.min(0.95, baseR + 0.12), baseR * 0.85, viewerState.roomRealismBlend);
     m.needsUpdate = true;
   }
-  if (viewerState.resolvedRenderProfile !== 'SemiRealisticPBR') {
-    const allowOutlines = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
+  const allowOutlines = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
+  const slot0Profile = viewerState.groupDance?.isActive
+    ? viewerState.groupDance.slot0ResolvedProfile
+    : viewerState.resolvedRenderProfile;
+  if (slot0Profile !== 'SemiRealisticPBR') {
     mtoonOutlineMaterials.forEach((m) => {
       m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
       m.needsUpdate = true;
     });
+  }
+  for (const backup of viewerState.groupDance?.backupDancers || []) {
+    if (backup && backup.resolvedProfile === 'AnimeToon' && backup.root) {
+      updateModelRootOutlines(backup.root, allowOutlines);
+    }
   }
 }
 

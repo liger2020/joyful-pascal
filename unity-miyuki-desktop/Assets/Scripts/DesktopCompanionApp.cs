@@ -66,6 +66,8 @@ namespace JoyfulPascal.Desktop
         public LanQrSyncService LanQrSyncService { get; private set; }
         public TextToDanceService TextToDanceService { get; private set; }
         public MixamoFbxImportService MixamoFbxImportService { get; private set; }
+        public CharacterRosterService CharacterRosterService { get; private set; }
+        public GroupChatDirectorService GroupChatDirectorService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -100,6 +102,7 @@ namespace JoyfulPascal.Desktop
             {
                 _modules[i].Tick(dt);
             }
+            GroupChatDirectorService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -206,6 +209,8 @@ namespace JoyfulPascal.Desktop
             LanQrSyncService = new LanQrSyncService();
             TextToDanceService = new TextToDanceService();
             MixamoFbxImportService = new MixamoFbxImportService(bridge?.DanceController);
+            CharacterRosterService = new CharacterRosterService(Storage, eventBus, clock, storageRoot, AvatarLoader, SoundscapeMixer);
+            GroupChatDirectorService = new GroupChatDirectorService(CharacterRosterService, Storage, LlmProvider, VoiceManager, eventBus, clock);
             CompanionUi = new DesktopCompanionUi();
 
             Context.RegisterService(WindowController);
@@ -222,6 +227,8 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(LanQrSyncService);
             Context.RegisterService(TextToDanceService);
             Context.RegisterService(MixamoFbxImportService);
+            Context.RegisterService(CharacterRosterService);
+            Context.RegisterService(GroupChatDirectorService);
             Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 
@@ -262,6 +269,7 @@ namespace JoyfulPascal.Desktop
                     bridge.DanceController.BindAudioSource(SoundscapeMixer);
                     bridge.DanceController.RefreshExternalDances();
                 }
+                CharacterRosterService.AttachGroupDirector(bridge, SoundscapeMixer);
             }
 
             eventBus.Subscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
@@ -308,6 +316,8 @@ namespace JoyfulPascal.Desktop
             _initializedModuleCount = 0;
             IsInitialized = false;
 
+            DisposeSafe(GroupChatDirectorService);
+            DisposeSafe(CharacterRosterService);
             DisposeSafe(LanQrSyncService);
             DisposeSafe(SoundscapeMixer);
             DisposeSafe(PushToTalkController);

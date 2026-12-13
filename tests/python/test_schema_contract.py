@@ -48,6 +48,12 @@ CS_VOICE_PROSODY_PATH = (
 CS_LLM_PROVIDER_PATH = (
     REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "ILlmProvider.cs"
 )
+CS_ROSTER_MODELS_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "RosterAndGroupModels.cs"
+)
+CS_GROUP_MODELS_PATH = (
+    REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Runtime" / "GroupDance" / "GroupDanceModels.cs"
+)
 
 KT_MODELS_PATH = (
     REPO_ROOT
@@ -102,6 +108,19 @@ KT_WEBVIEW_PATH = (
     / "components"
     / "VrmWebViewViewport.kt"
 )
+KT_ROSTER_STORE_PATH = (
+    REPO_ROOT
+    / "android-companion-app"
+    / "app"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "com"
+    / "joyfulpascal"
+    / "companion"
+    / "data"
+    / "RosterStore.kt"
+)
 
 
 def _load_schema() -> Dict[str, Any]:
@@ -144,6 +163,7 @@ def _extract_paren_block(text: str, anchor: str) -> str:
 
 def _extract_cs_dict_keys(method_body: str, exclude: Set[str] | None = None) -> Set[str]:
     keys = set(re.findall(r'\{\s*"([A-Za-z0-9_]+)"\s*,', method_body))
+    keys |= set(re.findall(r'root\["([A-Za-z0-9_]+)"\]\s*=', method_body))
     if exclude:
         keys -= exclude
     return keys
@@ -233,7 +253,15 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         out = {"boolean"}
     elif base.startswith("List<"):
         out = {"array"}
-    elif base in ("BodyProportions", "CompanionSettings", "DesktopFocusBridge"):
+    elif base in (
+        "BodyProportions",
+        "CompanionSettings",
+        "DesktopFocusBridge",
+        "CharacterRosterStore",
+        "CharacterRosterEntry",
+        "GroupDanceConfig",
+        "GroupChatTurn",
+    ):
         out = {"object"}
     else:
         raise AssertionError(f"Unmapped Kotlin field type: {kt_type}")
@@ -397,6 +425,50 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 "enabled": True,
             }
         ],
+        "characterRoster": {
+            "version": 1,
+            "activeCharacterId": "miyuki_primary",
+            "characters": [
+                {
+                    "characterId": "miyuki_primary",
+                    "displayName": "Shiba Miyuki",
+                    "personaPrompt": "Warm companion",
+                    "vrmPath": "shiba_miyuki.vrm",
+                    "renderStyleMode": "AnimeToon",
+                    "voiceLanguage": "en",
+                    "voicePresetId": "miyuki_graceful",
+                    "accentColorHex": "#60A5FA",
+                    "outfitId": "HonorUniform",
+                    "heightScale": 1.0,
+                    "isDefault": True,
+                    "updatedAtMs": 1765500000000,
+                }
+            ],
+            "groupConfig": {
+                "squadCount": 2,
+                "formation": "Duo",
+                "syncPattern": "Unison",
+                "canonBeatLag": 0.5,
+                "cameraMode": "WideFormation",
+                "stageMode": "CrystalHoloStage",
+                "groupBanterEnabled": True,
+                "rosterMemberIds": ["miyuki_primary"],
+            },
+            "recentGroupTurns": [
+                {
+                    "turnId": "t1",
+                    "speakerId": "miyuki_primary",
+                    "speakerName": "Shiba Miyuki",
+                    "accentColorHex": "#60A5FA",
+                    "text": "Ready for our group dance!",
+                    "emotion": "happy",
+                    "gesture": "Wave",
+                    "voicePresetId": "miyuki_graceful",
+                    "isBanterReply": False,
+                    "timestampMs": 1765500005000,
+                }
+            ],
+        },
     }
 
 
@@ -462,6 +534,7 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
                 "unlockedFlags": ["tea_ceremony"],
             }
         ],
+        "characterRoster": None,
     }
     validator.validate(android_bundle)
 
@@ -497,11 +570,14 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_window = CS_WINDOW_TYPES_PATH.read_text(encoding="utf-8")
     cs_voice = CS_VOICE_PROSODY_PATH.read_text(encoding="utf-8")
     cs_llm = CS_LLM_PROVIDER_PATH.read_text(encoding="utf-8")
+    cs_roster_models = CS_ROSTER_MODELS_PATH.read_text(encoding="utf-8")
+    cs_group_models = CS_GROUP_MODELS_PATH.read_text(encoding="utf-8")
 
     kt_models = KT_MODELS_PATH.read_text(encoding="utf-8")
     kt_repo = KT_REPO_PATH.read_text(encoding="utf-8")
     kt_lan = KT_LAN_CRYPTO_PATH.read_text(encoding="utf-8")
     kt_webview = KT_WEBVIEW_PATH.read_text(encoding="utf-8")
+    kt_roster = KT_ROSTER_STORE_PATH.read_text(encoding="utf-8")
 
     # 1. Top-level bundle fields (CompanionBackupSerializer + DesktopModels.cs + CompanionModels.kt)
     cs_export_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "public static string ExportJson("))
@@ -588,6 +664,26 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert len(cs_env_keys) == 8
     assert cs_env_keys == set(cs_dto_env_types.keys()) == set(defs["LanSyncEnvelope"]["properties"].keys()) == set(kt_env_types.keys())
 
+    # 9b. CharacterRosterEntry (12), GroupDanceConfig (8), GroupChatTurn (10), CharacterRosterStore (5)
+    cs_dto_entry_types = _extract_cs_public_field_types(_extract_brace_block(cs_roster_models, "public sealed class CharacterRosterEntryDto"))
+    cs_dto_group_types = _extract_cs_public_field_types(_extract_brace_block(cs_roster_models, "public sealed class GroupDanceConfigDto"))
+    cs_dto_turn_types = _extract_cs_public_field_types(_extract_brace_block(cs_roster_models, "public sealed class GroupChatTurnDto"))
+    cs_dto_roster_types = _extract_cs_public_field_types(_extract_brace_block(cs_roster_models, "public sealed class CharacterRosterStoreDto"))
+
+    kt_entry_types = _extract_kt_data_class_field_types(kt_models, "CharacterRosterEntry")
+    kt_group_types = _extract_kt_data_class_field_types(kt_models, "GroupDanceConfig")
+    kt_turn_types = _extract_kt_data_class_field_types(kt_models, "GroupChatTurn")
+    kt_roster_types = _extract_kt_data_class_field_types(kt_models, "CharacterRosterStore")
+
+    assert len(cs_dto_entry_types) == 12
+    assert set(cs_dto_entry_types.keys()) == set(defs["CharacterRosterEntry"]["properties"].keys()) == set(kt_entry_types.keys())
+    assert len(cs_dto_group_types) == 8
+    assert set(cs_dto_group_types.keys()) == set(defs["GroupDanceConfig"]["properties"].keys()) == set(kt_group_types.keys())
+    assert len(cs_dto_turn_types) == 10
+    assert set(cs_dto_turn_types.keys()) == set(defs["GroupChatTurn"]["properties"].keys()) == set(kt_turn_types.keys())
+    assert len(cs_dto_roster_types) == 5
+    assert set(cs_dto_roster_types.keys()) == set(defs["CharacterRosterStore"]["properties"].keys()) == set(kt_roster_types.keys())
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -601,6 +697,10 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["TodoItem"]["properties"], cs_dto_todo_types, None),
         (defs["CompanionReminder"]["properties"], cs_dto_rem_types, None),
         (defs["LanSyncEnvelope"]["properties"], cs_dto_env_types, kt_env_types),
+        (defs["CharacterRosterEntry"]["properties"], cs_dto_entry_types, kt_entry_types),
+        (defs["GroupDanceConfig"]["properties"], cs_dto_group_types, kt_group_types),
+        (defs["GroupChatTurn"]["properties"], cs_dto_turn_types, kt_turn_types),
+        (defs["CharacterRosterStore"]["properties"], cs_dto_roster_types, kt_roster_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -617,6 +717,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert "null" in _schema_allowed_types(schema["properties"]["desktopSettings"], defs)
     assert kt_chat_types["tokensPerSec"].endswith("?")
     assert "null" in _schema_allowed_types(defs["ChatMessage"]["properties"]["tokensPerSec"], defs)
+    assert kt_bundle_types["characterRoster"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["characterRoster"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
     # 11a. weatherPreset (9-form union)
@@ -722,6 +824,50 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_llm_vals = set(re.findall(r'=>\s*"([^"]+)"', cs_llm_fn))
     schema_llm_vals = set(defs["DesktopSettings"]["properties"]["llmBackend"]["enum"])
     assert cs_llm_vals == schema_llm_vals
+
+    # 11o. CharacterRosterEntry.renderStyleMode
+    kt_roster_style_line = re.search(r"val\s+VALID_RENDER_STYLES\s*=\s*setOf\(([^)]+)\)", kt_roster)
+    assert kt_roster_style_line is not None
+    kt_roster_style_vals = set(re.findall(r'"([^"]+)"', kt_roster_style_line.group(1)))
+    schema_roster_style_vals = set(defs["CharacterRosterEntry"]["properties"]["renderStyleMode"]["enum"])
+    assert cs_style_vals == kt_roster_style_vals == schema_roster_style_vals
+
+    # 11p. GroupDanceConfig.formation
+    cs_form_vals = _extract_enum_members(cs_group_models, "public enum GroupFormationPreset")
+    kt_form_line = re.search(r"val\s+VALID_FORMATIONS\s*=\s*setOf\(([^)]+)\)", kt_roster)
+    assert kt_form_line is not None
+    kt_form_vals = set(re.findall(r'"([^"]+)"', kt_form_line.group(1)))
+    schema_form_vals = set(defs["GroupDanceConfig"]["properties"]["formation"]["enum"])
+    assert cs_form_vals == kt_form_vals == schema_form_vals
+    kt_wv_form_line = re.search(r"val\s+VALID_GROUP_FORMATIONS\s*=\s*setOf\(([^)]+)\)", kt_webview)
+    assert kt_wv_form_line is not None
+    assert set(re.findall(r'"([^"]+)"', kt_wv_form_line.group(1))) <= schema_form_vals
+
+    # 11q. GroupDanceConfig.syncPattern
+    cs_sync_vals = _extract_enum_members(cs_group_models, "public enum GroupSyncPattern")
+    kt_sync_line = re.search(r"val\s+VALID_SYNC_PATTERNS\s*=\s*setOf\(([^)]+)\)", kt_roster)
+    kt_wv_sync_line = re.search(r"val\s+VALID_GROUP_SYNC_PATTERNS\s*=\s*setOf\(([^)]+)\)", kt_webview)
+    assert kt_sync_line is not None and kt_wv_sync_line is not None
+    kt_sync_vals = set(re.findall(r'"([^"]+)"', kt_sync_line.group(1)))
+    kt_wv_sync_vals = set(re.findall(r'"([^"]+)"', kt_wv_sync_line.group(1)))
+    schema_sync_vals = set(defs["GroupDanceConfig"]["properties"]["syncPattern"]["enum"])
+    assert cs_sync_vals == kt_sync_vals == kt_wv_sync_vals == schema_sync_vals
+
+    # 11r. GroupDanceConfig.cameraMode
+    cs_cam_vals = _extract_enum_members(cs_group_models, "public enum GroupCameraMode")
+    kt_cam_line = re.search(r"val\s+VALID_CAMERA_MODES\s*=\s*setOf\(([^)]+)\)", kt_roster)
+    assert kt_cam_line is not None
+    kt_cam_vals = set(re.findall(r'"([^"]+)"', kt_cam_line.group(1)))
+    schema_cam_vals = set(defs["GroupDanceConfig"]["properties"]["cameraMode"]["enum"])
+    assert cs_cam_vals == kt_cam_vals == schema_cam_vals
+
+    # 11s. GroupDanceConfig.stageMode
+    cs_stage_vals = _extract_enum_members(cs_backdrop, "public enum DanceStageMode")
+    kt_stage_line = re.search(r"val\s+VALID_STAGE_MODES\s*=\s*setOf\(([^)]+)\)", kt_roster)
+    assert kt_stage_line is not None
+    kt_stage_vals = set(re.findall(r'"([^"]+)"', kt_stage_line.group(1)))
+    schema_stage_vals = set(defs["GroupDanceConfig"]["properties"]["stageMode"]["enum"])
+    assert cs_stage_vals == kt_stage_vals == schema_stage_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -831,3 +977,27 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
                 "macB64": "c",
             }
         )
+
+    # Invalid CharacterRosterStore enums, bounds, and additionalProperties
+    for roster_key, bad_val in [
+        ("formation", "Hexagon"),
+        ("syncPattern", "RandomShuffle"),
+        ("cameraMode", "DroneOrbit"),
+        ("stageMode", "SpaceStation"),
+        ("squadCount", 9),
+        ("canonBeatLag", 5.5),
+    ]:
+        bad_roster = _make_full_desktop_bundle()
+        bad_roster["characterRoster"]["groupConfig"][roster_key] = bad_val
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate(bad_roster)
+
+    bad_roster_style = _make_full_desktop_bundle()
+    bad_roster_style["characterRoster"]["characters"][0]["renderStyleMode"] = "Voxel"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_roster_style)
+
+    bad_roster_extra = _make_full_desktop_bundle()
+    bad_roster_extra["characterRoster"]["groupConfig"]["extraField"] = True
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_roster_extra)

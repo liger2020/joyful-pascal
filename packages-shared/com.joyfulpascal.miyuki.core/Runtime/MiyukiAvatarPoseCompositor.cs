@@ -66,6 +66,7 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<HumanBodyBones, Transform> _humanBoneCache = new Dictionary<HumanBodyBones, Transform>(64);
         private float _restFootMinLocalY = 0.1363f;
         private float _restToeMinLocalY = 0.035f;
+        private float _restRootScaleY = 1.0f;
 
         private readonly Dictionary<string, MiyukiRuntimeGestureClip> _gestureLookup =
             new Dictionary<string, MiyukiRuntimeGestureClip>(StringComparer.OrdinalIgnoreCase);
@@ -145,7 +146,26 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<string, Quaternion> _skelLocalRotScratch = new Dictionary<string, Quaternion>(StringComparer.Ordinal);
         private readonly Dictionary<string, Vector3> _skelLocalPosScratch = new Dictionary<string, Vector3>(StringComparer.Ordinal);
         private readonly List<VRM10SpringBoneColliderGroup> _bodyHairGroupsScratch = new List<VRM10SpringBoneColliderGroup>(10);
+        private readonly MirroredPairScratch[] _mirrorPairScratch = new MirroredPairScratch[32];
+        private readonly MirroredCenterScratch[] _mirrorCenterScratch = new MirroredCenterScratch[12];
         private MiyukiAvatarContext _context;
+
+        private struct MirroredPairScratch
+        {
+            public Transform leftTf;
+            public Transform rightTf;
+            public MiyukiBoneRestPose leftBase;
+            public MiyukiBoneRestPose rightBase;
+            public Quaternion leftCharDelta;
+            public Quaternion rightCharDelta;
+        }
+
+        private struct MirroredCenterScratch
+        {
+            public Transform tf;
+            public MiyukiBoneRestPose basePose;
+            public Quaternion charDelta;
+        }
 
         public MiyukiAvatarContext AvatarContext => _context;
         public void BindContext(MiyukiAvatarContext context) => _context = context;
@@ -162,6 +182,11 @@ namespace JoyfulPascal.Miyuki.Core
         public Transform LeftToesBone => _leftToesBone;
         public Transform RightToesBone => _rightToesBone;
         public float RestFootMinLocalY => _restFootMinLocalY;
+        public float CurrentFootScaleRatio(Transform rootTf)
+        {
+            if (rootTf == null) return 1.0f;
+            return Mathf.Max(0.1f, Mathf.Abs(rootTf.lossyScale.y)) / Mathf.Max(0.1f, _restRootScaleY);
+        }
         public float SeatHeightOffsetMeters => _seatHeightOffsetMeters;
 
         public void SetSeatHeightOffsetMeters(float offsetMeters)
@@ -190,6 +215,20 @@ namespace JoyfulPascal.Miyuki.Core
 
         public bool TryGetRestPose(Transform tf, out MiyukiBoneRestPose pose)
         {
+            if (tf != null && _restPoseByTransform.TryGetValue(tf, out pose))
+            {
+                return true;
+            }
+            pose = default;
+            return false;
+        }
+
+        public bool TryGetBasePose(Transform tf, bool useVrmaTPoseBasis, out MiyukiBoneRestPose pose)
+        {
+            if (useVrmaTPoseBasis && _vrmaTPoseByTransform != null && tf != null && _vrmaTPoseByTransform.TryGetValue(tf, out pose))
+            {
+                return true;
+            }
             if (tf != null && _restPoseByTransform.TryGetValue(tf, out pose))
             {
                 return true;
@@ -304,6 +343,12 @@ namespace JoyfulPascal.Miyuki.Core
                 return vrmBone;
             }
 
+            Transform fallback = GetBoundFallbackBone(unityBone);
+            if (fallback != null)
+            {
+                return fallback;
+            }
+
             return FindDescendantRecursive(rootTf, humanoidBone);
         }
 
@@ -382,6 +427,19 @@ namespace JoyfulPascal.Miyuki.Core
             return !string.IsNullOrWhiteSpace(clipName) && _gestureLookup.ContainsKey(clipName.Trim());
         }
 
+        public bool TryGetGestureClip(string clipName, out MiyukiRuntimeGestureClip clip)
+        {
+            if (!string.IsNullOrWhiteSpace(clipName) &&
+                _gestureLookup.TryGetValue(clipName.Trim(), out MiyukiRuntimeGestureClip found) &&
+                found != null)
+            {
+                clip = found;
+                return true;
+            }
+            clip = null;
+            return false;
+        }
+
         public bool TryGetGestureDuration(string clipName, out float duration)
         {
             if (!string.IsNullOrWhiteSpace(clipName) &&
@@ -407,6 +465,7 @@ namespace JoyfulPascal.Miyuki.Core
             _vrmaTPoseCacheBuilt = false;
             _springBoneInitPoses.Clear();
             _springBoneInitRotByTransform.Clear();
+            _restRootScaleY = rootTf != null ? Mathf.Max(0.1f, Mathf.Abs(rootTf.lossyScale.y)) : 1.0f;
             if (rootTf == null) return;
 
             _gestureTrackTransformsScratch.Clear();
@@ -480,6 +539,10 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     vrmInstance.TryGetBoneTransform(hb, out bt);
                 }
+                if (bt == null && (characterAnimator == null || !characterAnimator.isHuman) && vrmInstance == null)
+                {
+                    bt = GetBoundFallbackBone(hb);
+                }
                 if (bt != null)
                 {
                     _humanBoneCache[hb] = bt;
@@ -549,11 +612,47 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 vrmInstance.TryGetBoneTransform(boneId, out found);
             }
+            if (found == null)
+            {
+                found = GetBoundFallbackBone(boneId);
+            }
             if (found != null)
             {
                 _humanBoneCache[boneId] = found;
             }
             return found;
+        }
+
+        private Transform GetBoundFallbackBone(HumanBodyBones boneId)
+        {
+            return boneId switch
+            {
+                HumanBodyBones.Hips => _hipsBone,
+                HumanBodyBones.Chest => _chestBone,
+                HumanBodyBones.UpperChest => _upperChestBone,
+                HumanBodyBones.Neck => _neckBone,
+                HumanBodyBones.Head => _headBone,
+                HumanBodyBones.Jaw => _jawBone,
+                HumanBodyBones.LeftEye => _leftEyeBone,
+                HumanBodyBones.RightEye => _rightEyeBone,
+                HumanBodyBones.LeftUpperLeg => _leftUpperLegBone,
+                HumanBodyBones.RightUpperLeg => _rightUpperLegBone,
+                HumanBodyBones.LeftLowerLeg => _leftLowerLegBone,
+                HumanBodyBones.RightLowerLeg => _rightLowerLegBone,
+                HumanBodyBones.LeftFoot => _leftFootBone,
+                HumanBodyBones.RightFoot => _rightFootBone,
+                HumanBodyBones.LeftToes => _leftToesBone,
+                HumanBodyBones.RightToes => _rightToesBone,
+                HumanBodyBones.LeftShoulder => _leftShoulderBone,
+                HumanBodyBones.RightShoulder => _rightShoulderBone,
+                HumanBodyBones.LeftUpperArm => _leftUpperArmBone,
+                HumanBodyBones.RightUpperArm => _rightUpperArmBone,
+                HumanBodyBones.LeftLowerArm => _leftLowerArmBone,
+                HumanBodyBones.RightLowerArm => _rightLowerArmBone,
+                HumanBodyBones.LeftHand => _leftHandBone,
+                HumanBodyBones.RightHand => _rightHandBone,
+                _ => null
+            };
         }
 
         public void ActivateGestureClip(string gestureName, bool isSeatedMode, bool crossFade)
@@ -1448,9 +1547,10 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (rootTf == null || _hipsBone == null || (_leftFootBone == null && _rightFootBone == null)) return;
             float rootY = rootTf.position.y;
+            float scaleRatio = CurrentFootScaleRatio(rootTf);
             float lift = 0f;
 
-            float floorMinAnkleY = rootY + (_restFootMinLocalY - clearanceMeters);
+            float floorMinAnkleY = rootY + ((_restFootMinLocalY * scaleRatio) - clearanceMeters);
             float lowestAnkleY = float.MaxValue;
             if (_leftFootBone != null) lowestAnkleY = Mathf.Min(lowestAnkleY, _leftFootBone.position.y);
             if (_rightFootBone != null) lowestAnkleY = Mathf.Min(lowestAnkleY, _rightFootBone.position.y);
@@ -1461,7 +1561,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (_leftToesBone != null || _rightToesBone != null)
             {
-                float floorMinToeY = rootY + (_restToeMinLocalY - clearanceMeters);
+                float floorMinToeY = rootY + ((_restToeMinLocalY * scaleRatio) - clearanceMeters);
                 float lowestToeY = float.MaxValue;
                 if (_leftToesBone != null) lowestToeY = Mathf.Min(lowestToeY, _leftToesBone.position.y);
                 if (_rightToesBone != null) lowestToeY = Mathf.Min(lowestToeY, _rightToesBone.position.y);
@@ -1474,6 +1574,117 @@ namespace JoyfulPascal.Miyuki.Core
             if (lift > 1e-5f)
             {
                 _hipsBone.position += new Vector3(0f, lift, 0f);
+            }
+        }
+
+        /// <summary>
+        /// Mirrors the current posed skeleton across the character's sagittal (YZ) plane in-place.
+        /// Reads all L/R pairs, centerline bones, and hips offset into scratch arrays before writing.
+        /// </summary>
+        public void MirrorCurrentPoseAcrossSagittalPlane(
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance,
+            bool useVrmaTPoseBasis = false)
+        {
+            if (rootTf == null) return;
+            if (useVrmaTPoseBasis)
+            {
+                EnsureVrmaTPoseCache(rootTf, characterAnimator);
+            }
+
+            IReadOnlyList<MirroredBonePair> pairs = GroupDanceMirrorUtility.LeftRightPairs;
+            int pairCount = 0;
+            for (int i = 0; i < pairs.Count && pairCount < _mirrorPairScratch.Length; i++)
+            {
+                MirroredBonePair p = pairs[i];
+                Transform leftTf = GetHumanoidBoneTransform(p.Left, characterAnimator, vrmInstance);
+                Transform rightTf = GetHumanoidBoneTransform(p.Right, characterAnimator, vrmInstance);
+                if (leftTf == null || rightTf == null || ReferenceEquals(leftTf, rightTf)) continue;
+                if (!TryGetBasePose(leftTf, useVrmaTPoseBasis, out MiyukiBoneRestPose leftBase)) continue;
+                if (!TryGetBasePose(rightTf, useVrmaTPoseBasis, out MiyukiBoneRestPose rightBase)) continue;
+
+                Quaternion leftCharDelta = leftBase.initWorldRotation *
+                    (Quaternion.Inverse(leftBase.localRotation) * leftTf.localRotation) *
+                    Quaternion.Inverse(leftBase.initWorldRotation);
+                Quaternion rightCharDelta = rightBase.initWorldRotation *
+                    (Quaternion.Inverse(rightBase.localRotation) * rightTf.localRotation) *
+                    Quaternion.Inverse(rightBase.initWorldRotation);
+
+                _mirrorPairScratch[pairCount++] = new MirroredPairScratch
+                {
+                    leftTf = leftTf,
+                    rightTf = rightTf,
+                    leftBase = leftBase,
+                    rightBase = rightBase,
+                    leftCharDelta = leftCharDelta,
+                    rightCharDelta = rightCharDelta
+                };
+            }
+
+            IReadOnlyList<HumanBodyBones> centerBones = GroupDanceMirrorUtility.CenterlineBones;
+            int centerCount = 0;
+            for (int i = 0; i < centerBones.Count && centerCount < _mirrorCenterScratch.Length; i++)
+            {
+                Transform tf = GetHumanoidBoneTransform(centerBones[i], characterAnimator, vrmInstance);
+                if (tf == null) continue;
+                if (!TryGetBasePose(tf, useVrmaTPoseBasis, out MiyukiBoneRestPose basePose)) continue;
+
+                Quaternion charDelta = basePose.initWorldRotation *
+                    (Quaternion.Inverse(basePose.localRotation) * tf.localRotation) *
+                    Quaternion.Inverse(basePose.initWorldRotation);
+
+                _mirrorCenterScratch[centerCount++] = new MirroredCenterScratch
+                {
+                    tf = tf,
+                    basePose = basePose,
+                    charDelta = charDelta
+                };
+            }
+
+            if (_hipsBone == null)
+            {
+                _hipsBone = GetHumanoidBoneTransform(HumanBodyBones.Hips, characterAnimator, vrmInstance);
+            }
+            bool writeHipsPos = false;
+            Vector3 mirroredHipsLocalPos = Vector3.zero;
+            if (_hipsBone != null && TryGetBasePose(_hipsBone, useVrmaTPoseBasis, out MiyukiBoneRestPose hipsBase))
+            {
+                Vector3 localDelta = _hipsBone.localPosition - hipsBase.localPosition;
+                Vector3 charDelta = (_hipsBone.parent != null && _hipsBone.parent != rootTf)
+                    ? rootTf.InverseTransformVector(_hipsBone.parent.TransformVector(localDelta))
+                    : localDelta;
+                Vector3 mirroredCharDelta = GroupDanceMirrorUtility.MirrorCharSpaceOffset(charDelta);
+                mirroredHipsLocalPos = hipsBase.localPosition + ConvertCharacterOffsetToHipsParentSpace(rootTf, mirroredCharDelta);
+                writeHipsPos = true;
+            }
+
+            if (writeHipsPos)
+            {
+                _hipsBone.localPosition = mirroredHipsLocalPos;
+            }
+
+            for (int i = 0; i < pairCount; i++)
+            {
+                MirroredPairScratch s = _mirrorPairScratch[i];
+                Quaternion mirroredFromRight = GroupDanceMirrorUtility.MirrorCharSpaceDelta(s.rightCharDelta);
+                s.leftTf.localRotation = Quaternion.Normalize(
+                    s.leftBase.localRotation *
+                    (Quaternion.Inverse(s.leftBase.initWorldRotation) * mirroredFromRight * s.leftBase.initWorldRotation));
+
+                Quaternion mirroredFromLeft = GroupDanceMirrorUtility.MirrorCharSpaceDelta(s.leftCharDelta);
+                s.rightTf.localRotation = Quaternion.Normalize(
+                    s.rightBase.localRotation *
+                    (Quaternion.Inverse(s.rightBase.initWorldRotation) * mirroredFromLeft * s.rightBase.initWorldRotation));
+            }
+
+            for (int i = 0; i < centerCount; i++)
+            {
+                MirroredCenterScratch c = _mirrorCenterScratch[i];
+                Quaternion mirroredCenter = GroupDanceMirrorUtility.MirrorCharSpaceDelta(c.charDelta);
+                c.tf.localRotation = Quaternion.Normalize(
+                    c.basePose.localRotation *
+                    (Quaternion.Inverse(c.basePose.initWorldRotation) * mirroredCenter * c.basePose.initWorldRotation));
             }
         }
 
@@ -2032,7 +2243,7 @@ namespace JoyfulPascal.Miyuki.Core
             return null;
         }
 
-        private static Quaternion SampleTrackRotation(MiyukiRuntimeBoneTrack track, float time)
+        public static Quaternion SampleTrackRotation(MiyukiRuntimeBoneTrack track, float time)
         {
             if (track.rotations == null || track.rotations.Length == 0) return Quaternion.identity;
             if (track.rotations.Length == 1 || track.times == null || track.times.Length < 2)
@@ -2058,7 +2269,7 @@ namespace JoyfulPascal.Miyuki.Core
             return Quaternion.Slerp(track.rotations[lo], track.rotations[hi], t);
         }
 
-        private static Vector3 SampleTrackPosition(MiyukiRuntimeBoneTrack track, float time)
+        public static Vector3 SampleTrackPosition(MiyukiRuntimeBoneTrack track, float time)
         {
             if (track.localPositions == null || track.localPositions.Length == 0) return Vector3.zero;
             if (track.localPositions.Length == 1 || track.times == null || track.times.Length < 2)

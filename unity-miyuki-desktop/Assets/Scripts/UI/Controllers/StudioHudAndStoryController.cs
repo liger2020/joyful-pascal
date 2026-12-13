@@ -91,6 +91,7 @@ namespace JoyfulPascal.Desktop.UI
 
             view.StudioPomoHomeButton?.onClick.AddListener(() => { ResetPointerIdle(); OnStudioHomeClicked(); });
             view.FloatingStoryIndicatorButton?.onClick.AddListener(TriggerFloatingStoryIndicator);
+            view.StudioSquadPillButton?.onClick.AddListener(() => { ResetPointerIdle(); _ctx.ToggleDrawer(ActiveDrawer.RosterAndGroup); });
 
             // Pill Dock
             view.PillDockScheduleButton?.onClick.AddListener(() => _ctx.ToggleDrawer(ActiveDrawer.Schedule));
@@ -230,7 +231,8 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.McpBridge ||
                 drawer == ActiveDrawer.LanSync ||
                 drawer == ActiveDrawer.DanceStudio ||
-                drawer == ActiveDrawer.ImportCalibration);
+                drawer == ActiveDrawer.ImportCalibration ||
+                drawer == ActiveDrawer.RosterAndGroup);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _ctx.Bridge.CameraDirector.SetScreenHorizontalOffset(offset);
@@ -393,6 +395,7 @@ namespace JoyfulPascal.Desktop.UI
                     nearEdgeOrCornerCard =
                         (view.StudioPomodoroRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioPomodoroRect, pointerPx, cam)) ||
                         (view.StudioClockRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioClockRect, pointerPx, cam)) ||
+                        (view.StudioSquadPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioSquadPillRect, pointerPx, cam)) ||
                         (view.StudioMiniMusicRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioMiniMusicRect, pointerPx, cam)) ||
                         (view.StudioPillDockRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioPillDockRect, pointerPx, cam));
                 }
@@ -431,6 +434,7 @@ namespace JoyfulPascal.Desktop.UI
             ApplyGroupAlpha(view?.StudioMiniMusicGroup, bottomAlpha, interactive);
             ApplyGroupAlpha(view?.StudioPillDockGroup, bottomAlpha, interactive);
             ApplyGroupAlpha(view?.FloatingStoryIndicatorGroup, _currentHudCornerAlpha, interactive);
+            ApplyGroupAlpha(view?.StudioSquadPillGroup, _currentHudCornerAlpha, interactive);
         }
 
         private static void ApplyGroupAlpha(CanvasGroup cg, float alpha, bool interactive)
