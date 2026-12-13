@@ -357,8 +357,9 @@ namespace JoyfulPascal.Desktop.AI
             {
                 throw;
             }
-            catch
+            catch (Exception ex)
             {
+                UnityEngine.Debug.LogWarning($"[MemoryDistillationService] LLM distillation fallback: {ex.Message}");
                 return null;
             }
         }

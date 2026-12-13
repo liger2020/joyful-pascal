@@ -35,8 +35,7 @@ namespace JoyfulPascal.Desktop
         public static ILmStudioProcessManager LmStudioManagerOverrideForTests { get; set; }
         public static ISttProvider SttProviderOverrideForTests { get; set; }
 
-        private readonly List<ICompanionModule> _modules = new List<ICompanionModule>(8);
-        private readonly List<ICompanionModule> _extensionModules = new List<ICompanionModule>(4);
+        private readonly List<ICompanionModule> _modules = new List<ICompanionModule>(15);
 
         private IWindowNativeAdapter _windowAdapter;
         private IVoiceProvider _voiceProvider;
@@ -69,6 +68,21 @@ namespace JoyfulPascal.Desktop
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
 
+        /// <summary>
+        /// Resolves a registered <see cref="ICompanionModule"/> instance by concrete or interface type.
+        /// </summary>
+        public T GetModule<T>() where T : class, ICompanionModule
+        {
+            for (int i = 0; i < _modules.Count; i++)
+            {
+                if (_modules[i] is T match)
+                {
+                    return match;
+                }
+            }
+            return null;
+        }
+
         private void Start()
         {
             if (!AutoInitializeOnAwake) return;
@@ -84,10 +98,6 @@ namespace JoyfulPascal.Desktop
             {
                 _modules[i].Tick(dt);
             }
-            for (int i = 0; i < _extensionModules.Count; i++)
-            {
-                _extensionModules[i].Tick(dt);
-            }
         }
 
         private void OnApplicationQuit()
@@ -101,7 +111,7 @@ namespace JoyfulPascal.Desktop
         }
 
         /// <summary>
-        /// Initializes core services, registers all 7 modules in deterministic order,
+        /// Initializes core services, registers all 15 modules in deterministic order,
         /// applies persisted settings, and schedules optional custom VRM restoration.
         /// </summary>
         public void InitializeApp()
@@ -210,29 +220,22 @@ namespace JoyfulPascal.Desktop
             _modules.Clear();
             _modules.Add(WindowController);
             _modules.Add(VoiceManager);
-            _modules.Add(CursorController);
-            _modules.Add(AutonomyController);
-            _modules.Add(PomodoroController);
-            _modules.Add(ReminderController);
-            _modules.Add(CompanionUi);
             if (VoiceSidecarManager is ICompanionModule sidecarModule)
             {
                 _modules.Add(sidecarModule);
             }
-
-            _extensionModules.Clear();
-            _extensionModules.Add(SoundscapeMixer);
-            _extensionModules.Add(StoryController);
-            _extensionModules.Add(PushToTalkController);
-            _extensionModules.Add(MemoryDistillationService);
-            _extensionModules.Add(McpBridgeService);
-            _extensionModules.Add(LanQrSyncService);
-            _extensionModules.Add(TextToDanceService);
-
-            for (int i = 0; i < _extensionModules.Count; i++)
-            {
-                _extensionModules[i].Initialize(Context);
-            }
+            _modules.Add(PushToTalkController);
+            _modules.Add(SoundscapeMixer);
+            _modules.Add(CursorController);
+            _modules.Add(AutonomyController);
+            _modules.Add(PomodoroController);
+            _modules.Add(ReminderController);
+            _modules.Add(StoryController);
+            _modules.Add(MemoryDistillationService);
+            _modules.Add(McpBridgeService);
+            _modules.Add(LanQrSyncService);
+            _modules.Add(TextToDanceService);
+            _modules.Add(CompanionUi);
 
             for (int i = 0; i < _modules.Count; i++)
             {
@@ -290,18 +293,6 @@ namespace JoyfulPascal.Desktop
                         Debug.LogWarning($"[DesktopCompanionApp] Module '{_modules[i].ModuleId}' shutdown warning: {ex.Message}");
                     }
                 }
-
-                for (int i = _extensionModules.Count - 1; i >= 0; i--)
-                {
-                    try
-                    {
-                        _extensionModules[i].Shutdown();
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogWarning($"[DesktopCompanionApp] Extension '{_extensionModules[i].ModuleId}' shutdown warning: {ex.Message}");
-                    }
-                }
             }
 
             DisposeSafe(LanQrSyncService);
@@ -315,7 +306,6 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(LmStudioManager as IDisposable);
 
             _modules.Clear();
-            _extensionModules.Clear();
             IsInitialized = false;
         }
 
@@ -485,7 +475,7 @@ namespace JoyfulPascal.Desktop
             {
                 // Expected during shutdown
             }
-            catch
+            catch (Exception)
             {
                 // Passive startup probe fails silently when local LLM is offline
             }

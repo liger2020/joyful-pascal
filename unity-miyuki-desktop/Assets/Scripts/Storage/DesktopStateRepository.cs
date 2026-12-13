@@ -612,8 +612,7 @@ namespace JoyfulPascal.Desktop.Storage
             {
                 if (File.Exists(tempPath))
                 {
-                    try { File.Delete(tempPath); }
-                    catch { /* Best-effort staging cleanup */ }
+                    SafeExecution.TryBestEffort(() => File.Delete(tempPath));
                 }
             }
         }

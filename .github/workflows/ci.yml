@@ -1,0 +1,124 @@
+name: Joyful Pascal CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  parity-python-and-guardrails:
+    name: Parity, Python Tests & Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip pytest numpy scipy pillow av
+
+      - name: Check Desktop / Studio parity
+        run: python tools/parity/check_parity.py
+
+      - name: Run Python test suite
+        run: pytest tests/python -q
+
+      - name: Run static guardrail audit
+        shell: python
+        run: |
+          import hashlib
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          repo_root = Path(".").resolve()
+          errors = []
+
+          # 1. Locked Android VRM SHA-256
+          vrm_path = repo_root / "android-companion-app/app/src/main/assets/models/shiba_miyuki.vrm"
+          expected_sha = "2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF"
+          actual_sha = hashlib.sha256(vrm_path.read_bytes()).hexdigest().upper()
+          if actual_sha != expected_sha:
+              errors.append(f"Android VRM SHA-256 mismatch: {actual_sha} != {expected_sha}")
+
+          # 2. 11 Studio Baseline* constants
+          urp_path = repo_root / "unity-miyuki-studio/Assets/Scripts/MiyukiUrpSetup.cs"
+          urp_text = urp_path.read_text(encoding="utf-8")
+          expected_baselines = [
+              "BaselineTonemappingMode",
+              "BaselineBloomThreshold",
+              "BaselineBloomIntensity",
+              "BaselineBloomScatter",
+              "BaselineVignetteIntensity",
+              "BaselineDofMode",
+              "BaselineDofGaussianStart",
+              "BaselineDofGaussianEnd",
+              "BaselineKeyIntensity",
+              "BaselineFillIntensity",
+              "BaselineRimIntensity",
+          ]
+          for const_name in expected_baselines:
+              if not re.search(rf"\bconst\b.*\b{re.escape(const_name)}\b", urp_text):
+                  errors.append(f"Missing Baseline constant in Studio MiyukiUrpSetup.cs: {const_name}")
+
+          # 3. Zero DllImport in Desktop UI/*.cs
+          ui_dir = repo_root / "unity-miyuki-desktop/Assets/Scripts/UI"
+          for cs in sorted(ui_dir.rglob("*.cs")):
+              if "DllImport" in cs.read_text(encoding="utf-8", errors="ignore"):
+                  errors.append(f"DllImport forbidden in UI script: {cs.relative_to(repo_root)}")
+
+          # 4. Zero async void and zero bare catch { in C# runtime scripts
+          cs_roots = [
+              repo_root / "unity-miyuki-desktop/Assets/Scripts",
+              repo_root / "unity-miyuki-studio/Assets/Scripts",
+              repo_root / "packages-shared",
+          ]
+          for root in cs_roots:
+              if not root.exists():
+                  continue
+              for cs in sorted(root.rglob("*.cs")):
+                  txt = cs.read_text(encoding="utf-8", errors="ignore")
+                  if re.search(r"\basync\s+void\b", txt):
+                      errors.append(f"async void found in {cs.relative_to(repo_root)}")
+                  if re.search(r"\bcatch\s*\{", txt):
+                      errors.append(f"Bare catch {{}} found in {cs.relative_to(repo_root)}")
+
+          # 5. No root unity_*.log files
+          for log_file in repo_root.glob("unity_*.log"):
+              errors.append(f"Root log file found: {log_file.name}")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}", file=sys.stderr)
+              sys.exit(1)
+          print("All static guardrails passed.")
+
+  android-build-test-lint:
+    name: Android Unit Test, Lint & R8 Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Grant execute permission for gradlew
+        working-directory: android-companion-app
+        run: chmod +x gradlew
+
+      - name: Run unit tests, lint, and R8 release build
+        working-directory: android-companion-app
+        run: ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"

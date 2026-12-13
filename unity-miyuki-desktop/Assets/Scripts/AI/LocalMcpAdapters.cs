@@ -448,9 +448,9 @@ namespace JoyfulPascal.Desktop.AI
                         }
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    // Skip unreadable log
+                    UnityEngine.Debug.LogWarning($"[LocalMcpAdapters] Skipping unreadable log '{fi.FullName}': {ex.Message}");
                 }
             }
 
@@ -467,9 +467,9 @@ namespace JoyfulPascal.Desktop.AI
                     dest.Add(new FileInfo(files[i]));
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                // Ignore inaccessible directory
+                UnityEngine.Debug.LogWarning($"[LocalMcpAdapters] Inaccessible log directory '{dir}': {ex.Message}");
             }
         }
 
@@ -509,7 +509,18 @@ namespace JoyfulPascal.Desktop.AI
 
                 if (!proc.WaitForExit(Math.Clamp(timeoutMs, 250, 15000)))
                 {
-                    try { proc.Kill(); } catch { }
+                    try
+                    {
+                        proc.Kill();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Process exited before Kill() ran.
+                    }
+                    catch (System.ComponentModel.Win32Exception)
+                    {
+                        // Process termination denied or already tearing down.
+                    }
                     return (false, string.Empty, $"Process timed out after {timeoutMs}ms.");
                 }
 

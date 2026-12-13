@@ -749,7 +749,11 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     return sjis.GetString(raw, 0, len);
                 }
-                catch
+                catch (DecoderFallbackException)
+                {
+                    // Fall through to ASCII
+                }
+                catch (ArgumentException)
                 {
                     // Fall through to ASCII
                 }
@@ -774,7 +778,7 @@ namespace JoyfulPascal.Miyuki.Core
                 _cachedShiftJis = Encoding.GetEncoding(932);
                 return _cachedShiftJis;
             }
-            catch
+            catch (Exception)
             {
                 // Try registering System.Text.CodePagesEncodingProvider if available in runtime
                 try
@@ -790,7 +794,7 @@ namespace JoyfulPascal.Miyuki.Core
                         }
                     }
                 }
-                catch
+                catch (Exception)
                 {
                     _cachedShiftJis = null;
                 }

@@ -279,8 +279,9 @@ namespace JoyfulPascal.Desktop.AI
             {
                 throw;
             }
-            catch
+            catch (Exception ex)
             {
+                UnityEngine.Debug.LogWarning($"[TextToDanceService] LLM choreography fallback: {ex.Message}");
                 return null;
             }
         }
@@ -500,7 +501,7 @@ namespace JoyfulPascal.Desktop.AI
                 value = Convert.ToSingle(dict[key]);
                 return !float.IsNaN(value) && !float.IsInfinity(value);
             }
-            catch
+            catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException)
             {
                 return false;
             }

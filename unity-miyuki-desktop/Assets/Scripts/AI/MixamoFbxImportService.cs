@@ -387,7 +387,18 @@ namespace JoyfulPascal.Desktop.AI
                 {
                     if (ct.IsCancellationRequested)
                     {
-                        try { proc.Kill(); } catch { }
+                        try
+                        {
+                            proc.Kill();
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // Process exited before Kill() ran.
+                        }
+                        catch (System.ComponentModel.Win32Exception)
+                        {
+                            // Process termination denied or already tearing down.
+                        }
                         ct.ThrowIfCancellationRequested();
                     }
                 }
@@ -425,8 +436,9 @@ namespace JoyfulPascal.Desktop.AI
                     }
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException)
             {
+                UnityEngine.Debug.LogWarning($"[MixamoFbxImportService] Could not read Blender config '{cfgPath}': {ex.Message}");
             }
             return null;
         }
@@ -454,8 +466,9 @@ namespace JoyfulPascal.Desktop.AI
                         results.Add(full);
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
                 {
+                    UnityEngine.Debug.LogWarning($"[MixamoFbxImportService] Skipping invalid search root '{c}': {ex.Message}");
                 }
             }
             return results;

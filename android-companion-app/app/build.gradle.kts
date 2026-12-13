@@ -11,8 +11,8 @@ android {
     applicationId = "com.joyfulpascal.companion"
     minSdk = 31
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = (project.findProperty("miyukiVersionCode")?.toString()?.toIntOrNull() ?: 20400)
+    versionName = (project.findProperty("miyukiVersionName")?.toString() ?: "2.4.0")
   }
 
   lint {
@@ -27,7 +27,8 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

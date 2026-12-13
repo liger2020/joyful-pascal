@@ -1311,7 +1311,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 DesktopCompanionApp app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
                 Assert.That(app, Is.Not.Null, "MiyukiDesktopRoot with DesktopCompanionApp must exist in DesktopCompanion.unity.");
                 Assert.That(app.IsInitialized, Is.True);
-                Assert.That(app.Modules.Count, Is.EqualTo(8));
+                Assert.That(app.Modules.Count, Is.EqualTo(15));
                 Assert.That(app.StartupManager.IsStartupEnabled(), Is.False);
                 Assert.That(mockStartup.SetCalls, Is.EqualTo(0), "Startup registry must stay untouched by default.");
 
@@ -1551,7 +1551,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 DesktopCompanionApp app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
                 Assert.That(app, Is.Not.Null);
                 Assert.That(app.IsInitialized, Is.True);
-                Assert.That(app.Modules.Count, Is.EqualTo(8));
+                Assert.That(app.Modules.Count, Is.EqualTo(15));
                 Assert.That(app.VoiceSidecarManager, Is.SameAs(mockSidecar));
                 Assert.That(app.LmStudioManager, Is.SameAs(mockLmMgr));
                 Assert.That(app.Storage.LoadDesktopSettings().autoStartLmStudio, Is.False);

@@ -1102,8 +1102,9 @@ namespace JoyfulPascal.Miyuki.Core
                 tex = candidate;
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                Debug.LogWarning($"[MiyukiBackdropController] Could not load custom wall art '{canonicalPath}': {ex.Message}");
                 return false;
             }
         }

@@ -340,7 +340,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
 
             try
             {
-                Assert.AreEqual(8, app.Modules.Count, "TextToDanceService must be in _extensionModules so Modules.Count == 8.");
+                Assert.AreEqual(15, app.Modules.Count, "All 15 ICompanionModules (including TextToDanceService) must be registered in app.Modules.");
+                Assert.IsNotNull(app.GetModule<TextToDanceService>());
                 Assert.IsNotNull(app.TextToDanceService);
                 Assert.IsNotNull(app.MixamoFbxImportService);
 

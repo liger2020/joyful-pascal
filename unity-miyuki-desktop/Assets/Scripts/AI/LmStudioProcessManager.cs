@@ -577,7 +577,7 @@ namespace JoyfulPascal.Desktop.AI
             {
                 return readTask.Wait(1000) ? readTask.Result : string.Empty;
             }
-            catch
+            catch (Exception ex) when (ex is AggregateException || ex is OperationCanceledException || ex is ObjectDisposedException)
             {
                 return string.Empty;
             }
@@ -592,7 +592,7 @@ namespace JoyfulPascal.Desktop.AI
                     proc.Kill();
                 }
             }
-            catch
+            catch (Exception)
             {
                 // Best-effort child CLI helper termination
             }

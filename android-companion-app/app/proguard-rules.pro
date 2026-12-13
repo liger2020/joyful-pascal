@@ -5,9 +5,10 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# 2. Companion Three.js Bridge & Persistence Data Models
--keep @kotlinx.serialization.Serializable class com.joyfulpascal.companion.data.** { *; }
+# 2. Companion Three.js Bridge, Sync Envelope & Persistence Data Models
+-keep @kotlinx.serialization.Serializable class com.joyfulpascal.companion.** { *; }
 -keep enum com.joyfulpascal.companion.data.MessageRole { *; }
+-keep enum com.joyfulpascal.companion.data.MemoryCategory { *; }
 
 # 3. Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses

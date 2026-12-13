@@ -327,7 +327,7 @@ namespace JoyfulPascal.Desktop.AI
             {
                 return false;
             }
-            catch
+            catch (Exception)
             {
                 return false;
             }

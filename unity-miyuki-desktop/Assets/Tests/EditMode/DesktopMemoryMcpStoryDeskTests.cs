@@ -292,7 +292,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(payloadJson, Does.Contain("Memory Mind Map"));
             Assert.That(payloadJson, Does.Contain("[Identity] User name is Sora"));
 
-            // Verify DesktopCompanionApp keeps app.Modules.Count == 8 with extension modules registered
+            // Verify DesktopCompanionApp registers all 15 modules in unified app.Modules
             DesktopCompanionApp.AutoInitializeOnAwake = false;
             DesktopCompanionApp.StorageRootOverrideForTests = Path.Combine(_tempDir, "AppRoot");
             DesktopCompanionApp.WindowAdapterOverrideForTests = new FakeWindowAdapter();
@@ -302,7 +302,9 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             var appGo = Track(new GameObject("TestApp"));
             var app = appGo.AddComponent<DesktopCompanionApp>();
             app.InitializeApp();
-            Assert.That(app.Modules.Count, Is.EqualTo(8));
+            Assert.That(app.Modules.Count, Is.EqualTo(15));
+            Assert.That(app.GetModule<MemoryDistillationService>(), Is.SameAs(app.MemoryDistillationService));
+            Assert.That(app.GetModule<LocalMcpBridgeService>(), Is.SameAs(app.McpBridgeService));
             Assert.That(app.MemoryDistillationService, Is.Not.Null);
             Assert.That(app.McpBridgeService, Is.Not.Null);
             app.ShutdownApp();

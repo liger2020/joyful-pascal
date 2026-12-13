@@ -1171,15 +1171,7 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_pendingAudioLoadReq != null)
             {
-                try
-                {
-                    _pendingAudioLoadReq.Abort();
-                    _pendingAudioLoadReq.Dispose();
-                }
-                catch
-                {
-                    // Ignore best-effort abort
-                }
+                SafeExecution.SafeAbortAndDispose(_pendingAudioLoadReq);
                 _pendingAudioLoadReq = null;
                 _pendingAudioLoadOp = null;
                 _pendingAudioLoadTrackId = null;

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
@@ -325,7 +327,7 @@ namespace JoyfulPascal.Desktop.UI
             });
             _view.PlaylistDanceButton?.onClick.AddListener(() => { ResetPointerIdle(); OnToggleDanceModeClicked(); });
             _view.PlaylistDanceStageButton?.onClick.AddListener(() => { ResetPointerIdle(); OnToggleDanceStageClicked(); });
-            _view.PlaylistDanceImportButton?.onClick.AddListener(OnImportExternalDanceClicked);
+            _view.PlaylistDanceImportButton?.onClick.AddListener(() => OnImportExternalDanceClickedAsync().SafeFireAndForget(nameof(OnImportExternalDanceClickedAsync)));
 
             // Studio Dance Mini-Transport & Selector (Phase 14)
             foreach (var kvp in _view.DanceRoutineButtons)
@@ -342,7 +344,7 @@ namespace JoyfulPascal.Desktop.UI
                     UpdateDanceUiControls();
                 });
             }
-            _view.DanceImportButton?.onClick.AddListener(OnImportExternalDanceClicked);
+            _view.DanceImportButton?.onClick.AddListener(() => OnImportExternalDanceClickedAsync().SafeFireAndForget(nameof(OnImportExternalDanceClickedAsync)));
             _view.DanceStudioOpenButton?.onClick.AddListener(() =>
             {
                 ResetPointerIdle();
@@ -381,7 +383,7 @@ namespace JoyfulPascal.Desktop.UI
             _view.WardrobeGlassesButton?.onClick.AddListener(OnToggleWardrobeGlassesClicked);
             _view.WardrobeHeadphonesButton?.onClick.AddListener(OnToggleWardrobeHeadphonesClicked);
             _view.WardrobeAutoAttireButton?.onClick.AddListener(OnToggleSmartAutoAttireClicked);
-            _view.WardrobeImportVrmButton?.onClick.AddListener(OnImportWardrobeSlotClicked);
+            _view.WardrobeImportVrmButton?.onClick.AddListener(() => OnImportWardrobeSlotClickedAsync().SafeFireAndForget(nameof(OnImportWardrobeSlotClickedAsync)));
             _view.WardrobeReturnBuiltInButton?.onClick.AddListener(OnReturnBuiltInWardrobeClicked);
         }
 
@@ -1361,7 +1363,12 @@ namespace JoyfulPascal.Desktop.UI
             UpdateStudioPillDockHighlights();
         }
 
-        private async void HandleStoryChatContinuationRequested(StoryChatContinuationRequestedEvent evt)
+        private void HandleStoryChatContinuationRequested(StoryChatContinuationRequestedEvent evt)
+        {
+            HandleStoryChatContinuationRequestedAsync(evt).SafeFireAndForget(nameof(HandleStoryChatContinuationRequestedAsync));
+        }
+
+        private async Task HandleStoryChatContinuationRequestedAsync(StoryChatContinuationRequestedEvent evt)
         {
             if (_isShutdown || _view == null) return;
             OpenChatDrawer();
@@ -1369,9 +1376,16 @@ namespace JoyfulPascal.Desktop.UI
             {
                 await SendChatMessageAsync(evt.PromptText, isClipboardAssist: false, displayUserSummary: evt.ChoiceLabel);
             }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[DesktopCompanionUi] Story chat continuation failed: {ex.Message}");
+                if (!_isShutdown)
+                {
+                    Debug.LogWarning($"[DesktopCompanionUi] Story chat continuation failed: {ex.Message}");
+                }
             }
         }
 
@@ -1572,7 +1586,7 @@ namespace JoyfulPascal.Desktop.UI
 
             _view.MemoryMapAddButton?.onClick.AddListener(OnAddMemoryBlockClicked);
             _view.MemoryMapInputField?.onSubmit.AddListener(_ => OnAddMemoryBlockClicked());
-            _view.MemoryMapDistillButton?.onClick.AddListener(OnDistillMemoryNowClicked);
+            _view.MemoryMapDistillButton?.onClick.AddListener(() => OnDistillMemoryNowClickedAsync().SafeFireAndForget(nameof(OnDistillMemoryNowClickedAsync)));
         }
 
         private void OnAddMemoryBlockClicked()
@@ -1608,22 +1622,32 @@ namespace JoyfulPascal.Desktop.UI
             RebuildMemoriesList();
         }
 
-        private async void OnDistillMemoryNowClicked()
+        private async Task OnDistillMemoryNowClickedAsync()
         {
             if (_memoryDistillationService == null || _isShutdown) return;
             try
             {
-                await _memoryDistillationService.DistillNowAsync(_shutdownCts != null ? _shutdownCts.Token : System.Threading.CancellationToken.None);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                await _memoryDistillationService.DistillNowAsync(ct);
                 if (!_isShutdown && _view != null)
                 {
                     RebuildMemoryMindMapList();
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
             }
             catch (Exception ex)
             {
                 if (!_isShutdown)
                 {
                     Debug.LogWarning($"[DesktopCompanionUi] DistillNow failed: {ex.Message}");
+                    if (_view?.MemoryMapStatsText != null)
+                    {
+                        _view.MemoryMapStatsText.text = $"Distillation failed: {ex.Message}";
+                        _view.MemoryMapStatsText.color = DesktopUiTheme.AccentDanger;
+                    }
                 }
             }
         }
@@ -1655,6 +1679,7 @@ namespace JoyfulPascal.Desktop.UI
             {
                 bool autoOn = _desktopSettings == null || _desktopSettings.memoryDistillationEnabled;
                 _view.MemoryMapStatsText.text = $"{all.Count} memory block(s)  •  Idle distillation: {(autoOn ? "On" : "Off")}";
+                _view.MemoryMapStatsText.color = DesktopUiTheme.AccentCyan;
             }
 
             ClearChildren(_view.MemoryMapListContent);
@@ -1739,9 +1764,9 @@ namespace JoyfulPascal.Desktop.UI
             _view.McpGitPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
             _view.McpNotesDirInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
 
-            _view.McpIcsTestButton?.onClick.AddListener(() => RunMcpToolFromUi(LocalIcsCalendarAdapter.ToolName));
-            _view.McpGitTestButton?.onClick.AddListener(() => RunMcpToolFromUi(LocalGitAndBuildLogAdapter.ToolName));
-            _view.McpNotesTestButton?.onClick.AddListener(() => RunMcpToolFromUi(LocalStudyNotesAdapter.ListSearchToolName));
+            _view.McpIcsTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalIcsCalendarAdapter.ToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
+            _view.McpGitTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalGitAndBuildLogAdapter.ToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
+            _view.McpNotesTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalStudyNotesAdapter.ListSearchToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
 
             _view.McpDailyBriefingToggle?.onValueChanged.AddListener(val =>
             {
@@ -1750,8 +1775,8 @@ namespace JoyfulPascal.Desktop.UI
                 SaveDesktopSettings();
                 SyncMcpBridgeControls();
             });
-            _view.McpMorningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUi(DailyBriefingKind.Morning));
-            _view.McpEveningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUi(DailyBriefingKind.Evening));
+            _view.McpMorningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Morning).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
+            _view.McpEveningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Evening).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
         }
 
         private void SaveMcpPathsFromInputs()
@@ -1763,13 +1788,14 @@ namespace JoyfulPascal.Desktop.UI
             SaveDesktopSettings();
         }
 
-        private async void RunMcpToolFromUi(string toolName)
+        private async Task RunMcpToolFromUiAsync(string toolName)
         {
             if (_mcpBridgeService == null || _isShutdown) return;
             SaveMcpPathsFromInputs();
             try
             {
-                McpToolExecutionResult res = await _mcpBridgeService.InvokeToolAsync(toolName);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                McpToolExecutionResult res = await _mcpBridgeService.InvokeToolAsync(toolName, ct: ct);
                 if (_isShutdown || _view == null) return;
                 if (_view.McpStatusText != null)
                 {
@@ -1777,6 +1803,10 @@ namespace JoyfulPascal.Desktop.UI
                     _view.McpStatusText.color = res.Success ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentAmber;
                 }
                 SyncMcpBridgeControls();
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
             }
             catch (Exception ex)
             {
@@ -1788,18 +1818,23 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private async void TriggerBriefingFromUi(DailyBriefingKind kind)
+        private async Task TriggerBriefingFromUiAsync(DailyBriefingKind kind)
         {
             if (_mcpBridgeService == null || _isShutdown) return;
             SaveMcpPathsFromInputs();
             try
             {
-                string summary = await _mcpBridgeService.BuildDailyBriefingAsync(kind, forceManual: true);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                string summary = await _mcpBridgeService.BuildDailyBriefingAsync(kind, forceManual: true, ct: ct);
                 if (!_isShutdown && _view?.McpStatusText != null)
                 {
                     _view.McpStatusText.text = summary;
                     _view.McpStatusText.color = DesktopUiTheme.AccentCyan;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
             }
             catch (Exception ex)
             {
@@ -2129,10 +2164,10 @@ namespace JoyfulPascal.Desktop.UI
             UpdateWardrobeControls();
         }
 
-        private async void OnImportWardrobeSlotClicked()
+        private async Task OnImportWardrobeSlotClickedAsync()
         {
             ResetPointerIdle();
-            if (_windowAdapter == null) return;
+            if (_isShutdown || _windowAdapter == null) return;
             if (!(_avatarLoader is VrmRuntimeAvatarLoader slotLoader))
             {
                 if (_view?.WardrobeStatusText != null)
@@ -2153,9 +2188,11 @@ namespace JoyfulPascal.Desktop.UI
                 _view.WardrobeStatusText.text = "Importing .vrm outfit slot...";
             }
 
+            bool statusSet = false;
             try
             {
-                AvatarLoadResult result = await slotLoader.ImportWardrobeSlotAsync(path, displayName: null, activateImmediately: true);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                AvatarLoadResult result = await slotLoader.ImportWardrobeSlotAsync(path, displayName: null, activateImmediately: true, cancellationToken: ct);
                 if (_isShutdown || _view == null) return;
                 if (result.Success)
                 {
@@ -2169,21 +2206,30 @@ namespace JoyfulPascal.Desktop.UI
                     {
                         string fileLabel = System.IO.Path.GetFileNameWithoutExtension(path);
                         _view.WardrobeStatusText.text = $"Equipped external .vrm: {fileLabel}";
+                        statusSet = true;
                     }
                 }
                 else if (_view.WardrobeStatusText != null)
                 {
                     _view.WardrobeStatusText.text = $"Import failed: {result.ErrorMessage}";
+                    statusSet = true;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             catch (Exception ex)
             {
                 if (!_isShutdown && _view?.WardrobeStatusText != null)
                 {
                     _view.WardrobeStatusText.text = $"Import failed: {ex.Message}";
+                    statusSet = true;
                 }
             }
-            UpdateWardrobeControls();
+
+            if (_isShutdown || _view == null) return;
+            UpdateWardrobeControls(preserveStatusText: statusSet);
             if (_view.WardrobeModalRoot != null && _view.WardrobeModalRoot.activeSelf)
             {
                 RebuildWardrobeSlotsList();
@@ -2217,7 +2263,7 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private void UpdateWardrobeControls()
+        private void UpdateWardrobeControls(bool preserveStatusText = false)
         {
             if (_view == null) return;
 
@@ -2265,7 +2311,7 @@ namespace JoyfulPascal.Desktop.UI
             Image autoImg = _view.WardrobeAutoAttireButton != null ? _view.WardrobeAutoAttireButton.GetComponent<Image>() : null;
             if (autoImg != null) autoImg.color = autoOn ? DesktopUiTheme.ButtonSelectedBg : DesktopUiTheme.ButtonBg;
 
-            if (_view.WardrobeStatusText != null)
+            if (!preserveStatusText && _view.WardrobeStatusText != null)
             {
                 if (customActive)
                 {
@@ -2368,27 +2414,7 @@ namespace JoyfulPascal.Desktop.UI
                     26f,
                     false,
                     out _);
-                equipBtn.onClick.AddListener(async () =>
-                {
-                    ResetPointerIdle();
-                    AvatarLoadResult result = await slotLoader.ActivateWardrobeSlotAsync(capturedSlotId);
-                    if (_isShutdown || _view == null) return;
-                    if (result.Success)
-                    {
-                        if (_desktopSettings != null)
-                        {
-                            _desktopSettings.activeWardrobeSlotId = capturedSlotId;
-                            SaveDesktopSettings();
-                        }
-                        _bridge?.WardrobeController?.TriggerFrostShimmerFx();
-                    }
-                    else if (_view.WardrobeStatusText != null)
-                    {
-                        _view.WardrobeStatusText.text = $"Load failed: {result.ErrorMessage}";
-                    }
-                    UpdateWardrobeControls();
-                    RebuildWardrobeSlotsList();
-                });
+                equipBtn.onClick.AddListener(() => OnEquipWardrobeSlotClickedAsync(slotLoader, capturedSlotId).SafeFireAndForget(nameof(OnEquipWardrobeSlotClickedAsync)));
 
                 Button delBtn = DesktopUiTheme.CreateButton(
                     $"DelSlot_{i}",
@@ -2452,22 +2478,110 @@ namespace JoyfulPascal.Desktop.UI
             UpdateWardrobeControls();
         }
 
-        private async void OnImportExternalDanceClicked()
+        private async Task OnEquipWardrobeSlotClickedAsync(VrmRuntimeAvatarLoader slotLoader, string slotId)
         {
             ResetPointerIdle();
-            if (_windowAdapter == null || _bridge?.DanceController == null) return;
+            if (_isShutdown || slotLoader == null || string.IsNullOrWhiteSpace(slotId)) return;
+
+            bool statusSet = false;
+            try
+            {
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                AvatarLoadResult result = await slotLoader.ActivateWardrobeSlotAsync(slotId, ct);
+                if (_isShutdown || _view == null) return;
+                if (result.Success)
+                {
+                    if (_desktopSettings != null)
+                    {
+                        _desktopSettings.activeWardrobeSlotId = slotId;
+                        SaveDesktopSettings();
+                    }
+                    _bridge?.WardrobeController?.TriggerFrostShimmerFx();
+                    if (_view.WardrobeStatusText != null)
+                    {
+                        string activeLabel = System.IO.Path.GetFileName(result.ActivePath);
+                        _view.WardrobeStatusText.text = $"Equipped external .vrm: {activeLabel}";
+                        statusSet = true;
+                    }
+                }
+                else if (_view.WardrobeStatusText != null)
+                {
+                    _view.WardrobeStatusText.text = $"Load failed: {result.ErrorMessage}";
+                    statusSet = true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown && _view?.WardrobeStatusText != null)
+                {
+                    _view.WardrobeStatusText.text = $"Load failed: {ex.Message}";
+                    statusSet = true;
+                }
+            }
+
+            if (_isShutdown || _view == null) return;
+            UpdateWardrobeControls(preserveStatusText: statusSet);
+            RebuildWardrobeSlotsList();
+        }
+
+        private async Task OnImportExternalDanceClickedAsync()
+        {
+            ResetPointerIdle();
+            if (_isShutdown || _windowAdapter == null || _bridge?.DanceController == null) return;
             string path = _windowAdapter.OpenFileDialog(
                 "Load Dance Motion (.vrma / .vmd)",
                 "Dance Motions (*.vrma;*.vmd)|*.vrma;*.vmd|VRM Animation (*.vrma)|*.vrma|MMD Motion (*.vmd)|*.vmd|All Files (*.*)|*.*",
                 "vrma");
             if (string.IsNullOrWhiteSpace(path)) return;
 
-            bool ok = await _bridge.DanceController.LoadExternalDanceFileAsync(path, enterDanceIfInactive: true);
-            if (_isShutdown) return;
-            if (ok)
+            try
             {
-                UpdateDanceUiControls();
-                UpdateWardrobeControls();
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                bool ok = await _bridge.DanceController.LoadExternalDanceFileAsync(path, enterDanceIfInactive: true, externalToken: ct);
+                if (_isShutdown || _view == null) return;
+                if (ok)
+                {
+                    string fileLabel = System.IO.Path.GetFileName(path);
+                    if (_view.DanceStudioStatusText != null)
+                    {
+                        _view.DanceStudioStatusText.text = $"Loaded dance: {fileLabel}";
+                    }
+                    UpdateDanceUiControls();
+                    UpdateWardrobeControls();
+                }
+                else
+                {
+                    string fileLabel = System.IO.Path.GetFileName(path);
+                    Debug.LogWarning($"[DesktopCompanionUi] Failed to import dance file '{path}'.");
+                    if (_view.DanceStudioStatusText != null)
+                    {
+                        _view.DanceStudioStatusText.text = $"Failed to load dance: {fileLabel}";
+                    }
+                    ShowSpeechBubble($"I couldn't load '{fileLabel}' as a dance motion.", "sad", "Think", autoHide: true);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
+            catch (Exception ex)
+            {
+                if (!_isShutdown)
+                {
+                    Debug.LogWarning($"[DesktopCompanionUi] External dance import failed for '{path}': {ex.Message}");
+                    if (_view != null)
+                    {
+                        if (_view.DanceStudioStatusText != null)
+                        {
+                            _view.DanceStudioStatusText.text = $"Dance import error: {ex.Message}";
+                        }
+                        ShowSpeechBubble($"Dance import failed: {ex.Message}", "sad", "Think", autoHide: true);
+                    }
+                }
             }
         }
 
@@ -2599,11 +2713,11 @@ namespace JoyfulPascal.Desktop.UI
             _view.DanceStudioCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
             _view.DanceStudioBpmDownButton?.onClick.AddListener(() => AdjustDanceStudioBpm(-5f));
             _view.DanceStudioBpmUpButton?.onClick.AddListener(() => AdjustDanceStudioBpm(5f));
-            _view.DanceStudioGenerateButton?.onClick.AddListener(OnGenerateDanceFromPromptClicked);
-            _view.DanceStudioPromptInput?.onSubmit.AddListener(_ => OnGenerateDanceFromPromptClicked());
+            _view.DanceStudioGenerateButton?.onClick.AddListener(() => OnGenerateDanceFromPromptClickedAsync().SafeFireAndForget(nameof(OnGenerateDanceFromPromptClickedAsync)));
+            _view.DanceStudioPromptInput?.onSubmit.AddListener(_ => OnGenerateDanceFromPromptClickedAsync().SafeFireAndForget(nameof(OnGenerateDanceFromPromptClickedAsync)));
             _view.DanceStudioPlayButton?.onClick.AddListener(OnPlayDanceStudioGridClicked);
             _view.DanceStudioSaveButton?.onClick.AddListener(OnSaveDanceStudioChoreoClicked);
-            _view.DanceStudioMixamoImportButton?.onClick.AddListener(OnImportMixamoFbxClicked);
+            _view.DanceStudioMixamoImportButton?.onClick.AddListener(() => OnImportMixamoFbxClickedAsync().SafeFireAndForget(nameof(OnImportMixamoFbxClickedAsync)));
             _view.DanceStudioExitDanceButton?.onClick.AddListener(() =>
             {
                 ResetPointerIdle();
@@ -2675,10 +2789,10 @@ namespace JoyfulPascal.Desktop.UI
             SyncDanceStudioControls();
         }
 
-        private async void OnGenerateDanceFromPromptClicked()
+        private async Task OnGenerateDanceFromPromptClickedAsync()
         {
             ResetPointerIdle();
-            if (_isGeneratingDance || _view == null) return;
+            if (_isShutdown || _isGeneratingDance || _view == null) return;
             _isGeneratingDance = true;
 
             ChoreographySequenceDto current = EnsureDanceStudioSequence();
@@ -2692,7 +2806,7 @@ namespace JoyfulPascal.Desktop.UI
             {
                 ChoreographySequenceDto generated;
                 string sourceNote;
-                System.Threading.CancellationToken ct = _shutdownCts != null ? _shutdownCts.Token : System.Threading.CancellationToken.None;
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
                 if (_textToDanceService != null)
                 {
                     generated = await _textToDanceService.GenerateFromPromptAsync(prompt, current.bpm, 16, ct);
@@ -2714,6 +2828,10 @@ namespace JoyfulPascal.Desktop.UI
                 }
                 UpdateDanceUiControls();
                 SyncDanceStudioControls();
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
             }
             catch (Exception ex)
             {
@@ -2756,10 +2874,10 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private async void OnImportMixamoFbxClicked()
+        private async Task OnImportMixamoFbxClickedAsync()
         {
             ResetPointerIdle();
-            if (_isImportingMixamoFbx || _windowAdapter == null) return;
+            if (_isShutdown || _isImportingMixamoFbx || _windowAdapter == null) return;
 
             string fbxPath = _windowAdapter.OpenFileDialog(
                 "Import Mixamo Motion (.fbx)",
@@ -2776,7 +2894,7 @@ namespace JoyfulPascal.Desktop.UI
             try
             {
                 MixamoFbxImportService svc = _mixamoFbxImportService ?? new MixamoFbxImportService(_bridge?.DanceController);
-                System.Threading.CancellationToken ct = _shutdownCts != null ? _shutdownCts.Token : System.Threading.CancellationToken.None;
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
                 MixamoFbxImportResult result = await svc.ImportMixamoFbxAsync(fbxPath, ct);
                 if (_isShutdown || _view == null) return;
 
@@ -2793,6 +2911,10 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     _view.DanceStudioStatusText.text = result.ErrorMessage;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
             }
             catch (Exception ex)
             {

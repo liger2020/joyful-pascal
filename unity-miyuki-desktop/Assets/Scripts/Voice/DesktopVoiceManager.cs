@@ -1526,15 +1526,7 @@ namespace JoyfulPascal.Desktop.Voice
             if (_prefetch == null) return;
             if (_prefetch.Request != null)
             {
-                try
-                {
-                    _prefetch.Request.Abort();
-                    _prefetch.Request.Dispose();
-                }
-                catch
-                {
-                    // Ignore best-effort abort errors
-                }
+                SafeExecution.SafeAbortAndDispose(_prefetch.Request);
                 _prefetch.Request = null;
                 _prefetch.Op = null;
             }
@@ -1726,16 +1718,7 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_pendingWebRequest != null)
             {
-                try
-                {
-                    _pendingWebRequest.Abort();
-                    _pendingWebRequest.Dispose();
-                }
-                catch
-                {
-                    // Ignore best-effort abort errors
-                }
-
+                SafeExecution.SafeAbortAndDispose(_pendingWebRequest);
                 _pendingWebRequest = null;
                 _pendingOp = null;
             }

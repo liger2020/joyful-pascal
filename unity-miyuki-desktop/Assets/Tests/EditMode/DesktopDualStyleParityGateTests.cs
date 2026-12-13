@@ -402,7 +402,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             try
             {
                 app.InitializeApp();
-                Assert.That(app.Modules.Count, Is.EqualTo(8));
+                Assert.That(app.Modules.Count, Is.EqualTo(15));
+                Assert.That(app.GetModule<DesktopCompanionUi>(), Is.SameAs(app.CompanionUi));
                 DesktopUiView view = app.CompanionUi.View;
 
                 // Backdrop buttons include new stages without expanding EnvBackdropButtons beyond 3

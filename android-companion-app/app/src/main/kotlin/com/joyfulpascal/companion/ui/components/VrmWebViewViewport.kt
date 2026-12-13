@@ -447,6 +447,39 @@ class VrmViewportController {
   }
 }
 
+private class MiyukiAndroidBridge(
+  private val mainHandler: Handler,
+  private val json: Json,
+  private val controller: VrmViewportController,
+  private val onModelLoaded: (ModelStats) -> Unit,
+  private val onModelError: (String) -> Unit,
+  private val onAvatarTouched: (String) -> Unit
+) {
+  @JavascriptInterface
+  @JvmOverloads
+  fun onBridgeReady(@Suppress("UNUSED_PARAMETER") payload: String = "") {
+    mainHandler.post { controller.onPageReady() }
+  }
+
+  @JavascriptInterface
+  fun onModelLoaded(payloadJson: String) {
+    runCatching {
+      val stats = json.decodeFromString<ModelStats>(payloadJson)
+      mainHandler.post { onModelLoaded(stats) }
+    }
+  }
+
+  @JavascriptInterface
+  fun onModelError(errorMsg: String) {
+    mainHandler.post { onModelError(errorMsg) }
+  }
+
+  @JavascriptInterface
+  fun onAvatarTouched(zone: String) {
+    mainHandler.post { onAvatarTouched(zone) }
+  }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun VrmWebViewViewport(
@@ -515,30 +548,14 @@ fun VrmWebViewViewport(
           }
 
           addJavascriptInterface(
-            object {
-              @JavascriptInterface
-              fun onBridgeReady(@Suppress("UNUSED_PARAMETER") payload: String = "") {
-                mainHandler.post { controller.onPageReady() }
-              }
-
-              @JavascriptInterface
-              fun onModelLoaded(payloadJson: String) {
-                runCatching {
-                  val stats = json.decodeFromString<ModelStats>(payloadJson)
-                  mainHandler.post { currentOnModelLoaded(stats) }
-                }
-              }
-
-              @JavascriptInterface
-              fun onModelError(errorMsg: String) {
-                mainHandler.post { currentOnModelError(errorMsg) }
-              }
-
-              @JavascriptInterface
-              fun onAvatarTouched(zone: String) {
-                mainHandler.post { currentOnAvatarTouched(zone) }
-              }
-            },
+            MiyukiAndroidBridge(
+              mainHandler = mainHandler,
+              json = json,
+              controller = controller,
+              onModelLoaded = { currentOnModelLoaded(it) },
+              onModelError = { currentOnModelError(it) },
+              onAvatarTouched = { currentOnAvatarTouched(it) }
+            ),
             "AndroidBridge"
           )
 

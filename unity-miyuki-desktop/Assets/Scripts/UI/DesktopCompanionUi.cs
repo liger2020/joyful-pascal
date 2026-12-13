@@ -433,7 +433,8 @@ namespace JoyfulPascal.Desktop.UI
 
             CancelActiveChat();
             long chatGeneration = ++_activeChatGeneration;
-            _activeChatCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+            CancellationToken shutdownToken = _shutdownCts?.Token ?? CancellationToken.None;
+            _activeChatCts = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
             CancellationToken ct = _activeChatCts.Token;
 
             long nowMs = _context?.Clock != null ? _context.Clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -462,11 +463,11 @@ namespace JoyfulPascal.Desktop.UI
             string streamedEmotion = "neutral";
             string streamedGesture = "Idle";
 
-            var request = BuildLlmRequest(trimmedPrompt);
             LlmChatResponse response = null;
 
             try
             {
+                var request = BuildLlmRequest(trimmedPrompt);
                 if (_llmProvider != null)
                 {
                     Action<string> handlePartialText = partialText =>
@@ -834,7 +835,8 @@ namespace JoyfulPascal.Desktop.UI
 
             try
             {
-                LmStudioConnectResult result = await _lmStudioManager.StartServerAndLoadModelAsync(candidateModel, _shutdownCts.Token);
+                CancellationToken shutdownToken = _shutdownCts?.Token ?? CancellationToken.None;
+                LmStudioConnectResult result = await _lmStudioManager.StartServerAndLoadModelAsync(candidateModel, shutdownToken);
                 if (_isShutdown || _view == null)
                 {
                     return result;
@@ -919,18 +921,18 @@ namespace JoyfulPascal.Desktop.UI
 
             // Clipboard Sub-Menu
             _view.ClipCloseButton.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
-            _view.ClipSummarizeButton.onClick.AddListener(() => RunClipboardClick(ClipboardActionMode.Summarize));
-            _view.ClipExplainButton.onClick.AddListener(() => RunClipboardClick(ClipboardActionMode.ExplainCode));
-            _view.ClipProofreadButton.onClick.AddListener(() => RunClipboardClick(ClipboardActionMode.Proofread));
-            _view.ClipTranslateButton.onClick.AddListener(() => RunClipboardClick(ClipboardActionMode.Translate));
-            _view.ClipCustomAskButton.onClick.AddListener(() => RunClipboardClick(ClipboardActionMode.CustomAsk, _view.ClipCustomInput.text));
+            _view.ClipSummarizeButton.onClick.AddListener(() => RunClipboardClickAsync(ClipboardActionMode.Summarize).SafeFireAndForget(nameof(RunClipboardClickAsync)));
+            _view.ClipExplainButton.onClick.AddListener(() => RunClipboardClickAsync(ClipboardActionMode.ExplainCode).SafeFireAndForget(nameof(RunClipboardClickAsync)));
+            _view.ClipProofreadButton.onClick.AddListener(() => RunClipboardClickAsync(ClipboardActionMode.Proofread).SafeFireAndForget(nameof(RunClipboardClickAsync)));
+            _view.ClipTranslateButton.onClick.AddListener(() => RunClipboardClickAsync(ClipboardActionMode.Translate).SafeFireAndForget(nameof(RunClipboardClickAsync)));
+            _view.ClipCustomAskButton.onClick.AddListener(() => RunClipboardClickAsync(ClipboardActionMode.CustomAsk, _view.ClipCustomInput.text).SafeFireAndForget(nameof(RunClipboardClickAsync)));
 
             // Chat Drawer
             _view.ChatCloseButton.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
             _view.ChatMemoryMapButton?.onClick.AddListener(() => ToggleDrawer(ActiveDrawer.MemoryMindMap));
-            _view.ChatConnectLlmButton.onClick.AddListener(OnConnectLmStudioClicked);
-            _view.ChatSendButton.onClick.AddListener(OnSendChatClicked);
-            _view.ChatInputField.onSubmit.AddListener(_ => OnSendChatClicked());
+            _view.ChatConnectLlmButton.onClick.AddListener(() => OnConnectLmStudioClickedAsync().SafeFireAndForget(nameof(OnConnectLmStudioClickedAsync)));
+            _view.ChatSendButton.onClick.AddListener(() => OnSendChatClickedAsync().SafeFireAndForget(nameof(OnSendChatClickedAsync)));
+            _view.ChatInputField.onSubmit.AddListener(_ => OnSendChatClickedAsync().SafeFireAndForget(nameof(OnSendChatClickedAsync)));
             var chatRelay = _view.ChatInputField.gameObject.AddComponent<TypingFocusRelay>();
             chatRelay.OnTypingFocusChanged = typing =>
             {
@@ -972,7 +974,7 @@ namespace JoyfulPascal.Desktop.UI
             _view.TabDesktopButton.onClick.AddListener(() => SelectSettingsTab(2));
 
             // Avatar Tab
-            _view.LoadCustomVrmButton.onClick.AddListener(OnLoadCustomVrmClicked);
+            _view.LoadCustomVrmButton.onClick.AddListener(() => OnLoadCustomVrmClickedAsync().SafeFireAndForget(nameof(OnLoadCustomVrmClickedAsync)));
             _view.ResetDefaultVrmButton.onClick.AddListener(OnResetDefaultVrmClicked);
             _view.RenderStyleCycleButton?.onClick.AddListener(OnCycleAvatarRenderStyleClicked);
             _view.OpenImportCalibrationButton?.onClick.AddListener(OpenImportCalibrationModal);
@@ -1071,7 +1073,7 @@ namespace JoyfulPascal.Desktop.UI
             }
 
             // AI & Memory Tab
-            _view.ConnectLmStudioButton.onClick.AddListener(OnConnectLmStudioClicked);
+            _view.ConnectLmStudioButton.onClick.AddListener(() => OnConnectLmStudioClickedAsync().SafeFireAndForget(nameof(OnConnectLmStudioClickedAsync)));
             _view.AutoStartLmStudioToggle.onValueChanged.AddListener(val =>
             {
                 if (_suppressUiEvents) return;
@@ -1083,7 +1085,7 @@ namespace JoyfulPascal.Desktop.UI
             _view.CyclePreferredModelButton.onClick.AddListener(CyclePreferredLmStudioModel);
             _view.LmStudioUrlInput.onValueChanged.AddListener(OnLmStudioUrlEdited);
             _view.LmStudioUrlInput.onEndEdit.AddListener(_ => SaveAiTabSettings());
-            _view.RefreshModelsButton.onClick.AddListener(OnRefreshModelsClicked);
+            _view.RefreshModelsButton.onClick.AddListener(() => OnRefreshModelsClickedAsync().SafeFireAndForget(nameof(OnRefreshModelsClickedAsync)));
             _view.ApplySystemPromptButton.onClick.AddListener(SaveAiTabSettings);
             _view.TemperatureSlider.onValueChanged.AddListener(val =>
             {
@@ -1216,7 +1218,7 @@ namespace JoyfulPascal.Desktop.UI
             _view.WizardModelModeButton?.onClick.AddListener(OnWizardModelModeToggled);
             _view.WizardLlmUrlInput?.onValueChanged.AddListener(url => ValidateUrlFieldStatus(_view.WizardLlmUrlStatusText, url));
             _view.WizardLlmUrlInput?.onEndEdit.AddListener(_ => SaveWizardLlmUrl());
-            _view.WizardDiscoverWarmupButton?.onClick.AddListener(OnWizardDiscoverAndWarmupClicked);
+            _view.WizardDiscoverWarmupButton?.onClick.AddListener(() => OnWizardDiscoverAndWarmupClickedAsync().SafeFireAndForget(nameof(OnWizardDiscoverAndWarmupClickedAsync)));
             _view.WizardTestVoiceButton?.onClick.AddListener(() =>
             {
                 float rate = _view.SpeechRateSlider != null ? _view.SpeechRateSlider.value : 1.04f;
@@ -1225,7 +1227,7 @@ namespace JoyfulPascal.Desktop.UI
             });
             _view.WizardWhisperUrlInput?.onValueChanged.AddListener(url => ValidateUrlFieldStatus(_view.WizardWhisperUrlStatusText, url));
             _view.WizardWhisperUrlInput?.onEndEdit.AddListener(_ => SaveWizardWhisperUrl());
-            _view.WizardCheckWhisperButton?.onClick.AddListener(OnWizardCheckWhisperClicked);
+            _view.WizardCheckWhisperButton?.onClick.AddListener(() => OnWizardCheckWhisperClickedAsync().SafeFireAndForget(nameof(OnWizardCheckWhisperClickedAsync)));
             _view.WizardPushToTalkToggle?.onValueChanged.AddListener(val =>
             {
                 if (_suppressUiEvents) return;
@@ -1499,21 +1501,29 @@ namespace JoyfulPascal.Desktop.UI
             UpdateTtsButtonLabel();
         }
 
-        private async void RunClipboardClick(ClipboardActionMode mode, string customQuestion = null)
+        private async Task RunClipboardClickAsync(ClipboardActionMode mode, string customQuestion = null)
         {
+            if (_isShutdown || _view == null) return;
             try
             {
                 await TriggerClipboardActionAsync(mode, customQuestion);
             }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
+            }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[DesktopCompanionUi] Clipboard assist error: {ex.Message}");
+                if (!_isShutdown)
+                {
+                    Debug.LogWarning($"[DesktopCompanionUi] Clipboard assist error: {ex.Message}");
+                }
             }
         }
 
-        private async void OnSendChatClicked()
+        private async Task OnSendChatClickedAsync()
         {
-            if (_view == null || _view.ChatInputField == null) return;
+            if (_isShutdown || _view == null || _view.ChatInputField == null) return;
             string text = _view.ChatInputField.text;
             if (string.IsNullOrWhiteSpace(text)) return;
 
@@ -1524,9 +1534,19 @@ namespace JoyfulPascal.Desktop.UI
             {
                 await SendChatMessageAsync(text);
             }
+            catch (OperationCanceledException)
+            {
+                _isStreamingChat = false;
+                _bridge?.SetThinking(false);
+            }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[DesktopCompanionUi] SendChat failed: {ex.Message}");
+                _isStreamingChat = false;
+                _bridge?.SetThinking(false);
+                if (!_isShutdown)
+                {
+                    Debug.LogWarning($"[DesktopCompanionUi] SendChat failed: {ex.Message}");
+                }
             }
         }
 
@@ -1595,9 +1615,9 @@ namespace JoyfulPascal.Desktop.UI
             if (_view?.ActiveReminderBanner != null) _view.ActiveReminderBanner.SetActive(false);
         }
 
-        private async void OnLoadCustomVrmClicked()
+        private async Task OnLoadCustomVrmClickedAsync()
         {
-            if (_windowAdapter == null || _avatarLoader == null) return;
+            if (_isShutdown || _view == null || _windowAdapter == null || _avatarLoader == null) return;
 
             string path = _windowAdapter.OpenFileDialog(
                 "Select Custom VRM Avatar",
@@ -1609,7 +1629,9 @@ namespace JoyfulPascal.Desktop.UI
             SetSettingsFeedback("Loading custom VRM avatar...", isError: false);
             try
             {
-                AvatarLoadResult result = await _avatarLoader.LoadCustomVrmAsync(path, _shutdownCts.Token);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                AvatarLoadResult result = await _avatarLoader.LoadCustomVrmAsync(path, ct);
+                if (_isShutdown || _view == null) return;
                 if (result.Success)
                 {
                     _companionSettings.activeModelSource = result.ActivePath;
@@ -1628,7 +1650,10 @@ namespace JoyfulPascal.Desktop.UI
             }
             catch (Exception ex)
             {
-                SetSettingsFeedback($"VRM load failed: {ex.Message}", isError: true);
+                if (!_isShutdown && _view != null)
+                {
+                    SetSettingsFeedback($"VRM load failed: {ex.Message}", isError: true);
+                }
             }
         }
 
@@ -1696,11 +1721,16 @@ namespace JoyfulPascal.Desktop.UI
             SaveCompanionSettings();
         }
 
-        private async void OnConnectLmStudioClicked()
+        private async Task OnConnectLmStudioClickedAsync()
         {
+            if (_isShutdown || _view == null) return;
             try
             {
                 await ConnectAndLoadLmStudioAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignored on shutdown
             }
             catch (Exception ex)
             {
@@ -1732,9 +1762,9 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private async void OnRefreshModelsClicked()
+        private async Task OnRefreshModelsClickedAsync()
         {
-            if (_llmProvider == null || _view == null) return;
+            if (_isShutdown || _llmProvider == null || _view == null) return;
             string url = _view.LmStudioUrlInput.text;
             if (!LoopbackUrlValidator.TryValidate(url, out _, out string err))
             {
@@ -1746,7 +1776,8 @@ namespace JoyfulPascal.Desktop.UI
             SetSettingsFeedback("Discovering local LM Studio models...", isError: false);
             try
             {
-                IReadOnlyList<string> models = await _llmProvider.DiscoverModelsAsync(url, _shutdownCts.Token);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                IReadOnlyList<string> models = await _llmProvider.DiscoverModelsAsync(url, ct);
                 if (_isShutdown || _view == null) return;
 
                 _discoveredModels.Clear();
@@ -1757,7 +1788,7 @@ namespace JoyfulPascal.Desktop.UI
 
                 if (_lmStudioManager != null && _lmStudioManager.IsCliAvailable)
                 {
-                    IReadOnlyList<string> downloaded = await _lmStudioManager.ListDownloadedModelsAsync(_shutdownCts.Token);
+                    IReadOnlyList<string> downloaded = await _lmStudioManager.ListDownloadedModelsAsync(ct);
                     if (_isShutdown || _view == null) return;
 
                     _downloadedCliModels.Clear();
@@ -2811,7 +2842,7 @@ namespace JoyfulPascal.Desktop.UI
             _pushToTalkController?.ApplySettings(_desktopSettings);
         }
 
-        private async void OnWizardDiscoverAndWarmupClicked()
+        private async Task OnWizardDiscoverAndWarmupClickedAsync()
         {
             if (_isShutdown || _view == null || _llmProvider == null) return;
 
@@ -2835,7 +2866,8 @@ namespace JoyfulPascal.Desktop.UI
 
             try
             {
-                IReadOnlyList<string> models = await _llmProvider.DiscoverModelsAsync(url, backend, _shutdownCts.Token);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                IReadOnlyList<string> models = await _llmProvider.DiscoverModelsAsync(url, backend, ct);
                 if (_isShutdown || _view == null) return;
 
                 _discoveredModels.Clear();
@@ -2851,7 +2883,7 @@ namespace JoyfulPascal.Desktop.UI
                     targetModel = _discoveredModels[0];
                 }
 
-                await _llmProvider.WarmupAsync(url, backend, targetModel, _shutdownCts.Token);
+                await _llmProvider.WarmupAsync(url, backend, targetModel, ct);
                 if (!_isShutdown && _view != null)
                 {
                     SyncSetupWizardControls();
@@ -2871,7 +2903,7 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private async void OnWizardCheckWhisperClicked()
+        private async Task OnWizardCheckWhisperClickedAsync()
         {
             if (_isShutdown || _view == null || _sttProvider == null) return;
 
@@ -2893,7 +2925,8 @@ namespace JoyfulPascal.Desktop.UI
             SaveWizardWhisperUrl();
             try
             {
-                await _sttProvider.ProbeHealthAsync(url, _shutdownCts.Token);
+                CancellationToken ct = _shutdownCts?.Token ?? CancellationToken.None;
+                await _sttProvider.ProbeHealthAsync(url, ct);
                 if (!_isShutdown && _view != null)
                 {
                     UpdateWhisperStatusReadout();
@@ -3041,7 +3074,7 @@ namespace JoyfulPascal.Desktop.UI
                 string moduleFile = Process.GetCurrentProcess()?.MainModule?.FileName;
                 if (!string.IsNullOrWhiteSpace(moduleFile)) return moduleFile;
             }
-            catch
+            catch (Exception)
             {
                 // Fall back to command line args below.
             }

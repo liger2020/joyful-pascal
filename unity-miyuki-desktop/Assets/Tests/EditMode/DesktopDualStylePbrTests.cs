@@ -425,7 +425,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             {
                 app.InitializeApp();
                 Assert.That(app.IsInitialized, Is.True);
-                Assert.That(app.Modules.Count, Is.EqualTo(8));
+                Assert.That(app.Modules.Count, Is.EqualTo(15));
 
                 DesktopUiView view = app.CompanionUi.View;
                 Assert.That(view, Is.Not.Null);

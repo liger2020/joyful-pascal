@@ -294,9 +294,13 @@ namespace JoyfulPascal.Miyuki.Core
                     });
                 }
             }
-            catch
+            catch (UnauthorizedAccessException ex)
             {
-                // Keep empty list safely on restricted filesystems
+                Debug.LogWarning($"[MiyukiDanceController] Restricted access enumerating external dances: {ex.Message}");
+            }
+            catch (IOException ex)
+            {
+                Debug.LogWarning($"[MiyukiDanceController] I/O error enumerating external dances: {ex.Message}");
             }
 
             OnExternalDancesRefreshed?.Invoke(_discoveredDances);
@@ -503,8 +507,9 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 json = File.ReadAllText(path, System.Text.Encoding.UTF8);
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
+                Debug.LogWarning($"[MiyukiDanceController] Could not read choreography '{path}': {ex.Message}");
                 return false;
             }
 
@@ -590,8 +595,9 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 data = VmdMotionParser.Parse(motionBytes);
             }
-            catch
+            catch (Exception ex)
             {
+                Debug.LogWarning($"[MiyukiDanceController] Failed to parse VMD motion '{displayName}': {ex.Message}");
                 return false;
             }
             if (data == null || (data.BoneTracks.Count == 0 && data.MorphTracks.Count == 0))
@@ -617,8 +623,9 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     _activeCameraVmdData = VmdMotionParser.Parse(cameraBytes);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    Debug.LogWarning($"[MiyukiDanceController] Ignoring invalid camera VMD track: {ex.Message}");
                     _activeCameraVmdData = data.HasCameraTrack ? data : null;
                 }
             }
@@ -757,7 +764,14 @@ namespace JoyfulPascal.Miyuki.Core
             _externalLoadGeneration++;
             if (_externalLoadCts != null)
             {
-                try { _externalLoadCts.Cancel(); } catch { }
+                try
+                {
+                    _externalLoadCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // CTS may already be disposed during teardown.
+                }
                 _externalLoadCts.Dispose();
                 _externalLoadCts = null;
             }
@@ -1291,8 +1305,9 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
             {
+                Debug.LogWarning($"[MiyukiDanceController] Could not resolve paired dance files for '{motionPath}': {ex.Message}");
                 pairedAudioPath = null;
                 pairedCamVmdPath = null;
             }

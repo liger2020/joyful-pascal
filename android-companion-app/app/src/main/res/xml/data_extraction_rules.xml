@@ -5,6 +5,7 @@
         <exclude domain="sharedpref" path="miyuki_companion_prefs.xml" />
         <exclude domain="sharedpref" path="com.joyfulpascal.companion_preferences.xml" />
         <exclude domain="file" path="custom_models" />
+        <exclude domain="file" path="custom_dances" />
         <exclude domain="file" path=".jvm_crypto_key" />
         <exclude domain="root" path="app_webview" />
     </cloud-backup>
@@ -13,6 +14,7 @@
         <exclude domain="sharedpref" path="miyuki_companion_prefs.xml" />
         <exclude domain="sharedpref" path="com.joyfulpascal.companion_preferences.xml" />
         <exclude domain="file" path="custom_models" />
+        <exclude domain="file" path="custom_dances" />
         <exclude domain="file" path=".jvm_crypto_key" />
         <exclude domain="root" path="app_webview" />
     </device-transfer>

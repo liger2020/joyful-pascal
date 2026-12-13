@@ -448,7 +448,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 syncSvc.Dispose();
             }
 
-            // Verify app.Modules.Count == 8 invariant & UI bounds
+            // Verify unified app.Modules.Count == 15 invariant & UI bounds
             DesktopCompanionApp.AutoInitializeOnAwake = false;
             DesktopCompanionApp.StorageRootOverrideForTests = Path.Combine(_tempDir, "AppRoot");
             DesktopCompanionApp.WindowAdapterOverrideForTests = new FakeWindowAdapter();
@@ -460,7 +460,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             app.InitializeApp();
             try
             {
-                Assert.That(app.Modules.Count, Is.EqualTo(8));
+                Assert.That(app.Modules.Count, Is.EqualTo(15));
+                Assert.That(app.GetModule<LanQrSyncService>(), Is.SameAs(app.LanQrSyncService));
                 Assert.That(app.LanQrSyncService, Is.Not.Null);
 
                 DesktopUiView view = app.CompanionUi.View;

@@ -238,9 +238,9 @@ namespace JoyfulPascal.Desktop.Voice
                         voice.Speak(null, SpfAsync | SpfPurgeBeforeSpeak, out _);
                         Marshal.ReleaseComObject(voice);
                     }
-                    catch
+                    catch (Exception)
                     {
-                        // Ignore shutdown cleanup errors
+                        // Ignore COM shutdown cleanup errors
                     }
                 }
 

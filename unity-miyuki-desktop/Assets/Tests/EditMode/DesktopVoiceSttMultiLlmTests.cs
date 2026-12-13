@@ -817,7 +817,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             {
                 app.InitializeApp();
                 Assert.That(app.IsInitialized, Is.True);
-                Assert.That(app.Modules.Count, Is.EqualTo(8), "Core module count must remain 8.");
+                Assert.That(app.Modules.Count, Is.EqualTo(15), "Unified module registry must contain all 15 modules.");
+                Assert.That(app.GetModule<DesktopPushToTalkController>(), Is.SameAs(app.PushToTalkController));
                 Assert.That(app.SttProvider, Is.Not.Null);
                 Assert.That(app.PushToTalkController, Is.Not.Null);
                 Assert.That(app.Context.TryGetService(out ISttProvider resolvedStt), Is.True);

@@ -350,14 +350,7 @@ namespace JoyfulPascal.Desktop.Voice
 
             if (_micClip != null && !string.IsNullOrEmpty(_activeMicDevice))
             {
-                try
-                {
-                    Microphone.End(_activeMicDevice);
-                }
-                catch
-                {
-                    // Ignore editor/headless mic teardown
-                }
+                SafeExecution.TryBestEffort(() => Microphone.End(_activeMicDevice));
                 UnityEngine.Object.DestroyImmediate(_micClip);
                 _micClip = null;
                 _activeMicDevice = null;
@@ -420,7 +413,7 @@ namespace JoyfulPascal.Desktop.Voice
                 _micClip.GetData(data, 0);
                 return new CapturedAudioBuffer(data, channels, rate);
             }
-            catch
+            catch (Exception)
             {
                 return new CapturedAudioBuffer(Array.Empty<float>(), 1, RecordingSampleRate);
             }

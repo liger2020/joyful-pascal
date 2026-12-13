@@ -360,7 +360,7 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 return Path.GetFullPath(raw).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
-            catch
+            catch (Exception ex) when (ex is ArgumentException || ex is PathTooLongException || ex is NotSupportedException)
             {
                 return raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
@@ -440,16 +440,7 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_probeRequest != null)
             {
-                try
-                {
-                    _probeRequest.Abort();
-                    _probeRequest.Dispose();
-                }
-                catch
-                {
-                    // Best-effort cleanup
-                }
-
+                SafeExecution.SafeAbortAndDispose(_probeRequest);
                 _probeRequest = null;
                 _probeOp = null;
             }
@@ -668,9 +659,9 @@ namespace JoyfulPascal.Desktop.Voice
                     return dict;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore malformed manifest and fall back to standard layout
+                UnityEngine.Debug.LogWarning($"[LocalVoiceSidecarManager] Ignoring malformed manifest '{manifestPath}': {ex.Message}");
             }
 
             return null;
@@ -730,7 +721,7 @@ namespace JoyfulPascal.Desktop.Voice
                         _childProcess.WaitForExit(1500);
                     }
                 }
-                catch
+                catch (Exception)
                 {
                     // Best-effort process cleanup
                 }

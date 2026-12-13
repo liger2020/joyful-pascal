@@ -1,0 +1,53 @@
+* text=auto eol=lf
+
+# Explicit LF source, config, web, and Unity YAML assets
+*.cs text eol=lf
+*.asmdef text eol=lf
+*.shader text eol=lf
+*.hlsl text eol=lf
+*.cginc text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.xml text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.unity text eol=lf
+*.prefab text eol=lf
+*.mat text eol=lf
+*.asset text eol=lf
+*.meta text eol=lf
+*.compute text eol=lf
+
+# Explicit CRLF Windows scripts
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Explicit binary assets
+*.vrm -text
+*.vrma -text
+*.glb -text
+*.gltf -text
+*.fbx -text
+*.png -text
+*.jpg -text
+*.jpeg -text
+*.tga -text
+*.ogg -text
+*.wav -text
+*.mp3 -text
+*.ttf -text
+*.otf -text
+*.apk -text
+*.exe -text
+*.dll -text
+*.so -text
+*.aar -text
+*.jar -text
+*.zip -text

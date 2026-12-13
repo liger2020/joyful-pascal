@@ -201,13 +201,13 @@ namespace JoyfulPascal.Desktop.Sync
 
             if (ctsToCancel != null)
             {
-                try { ctsToCancel.Cancel(); } catch { }
-                try { ctsToCancel.Dispose(); } catch { }
+                SafeExecution.TryBestEffort(() => ctsToCancel.Cancel());
+                SafeExecution.TryBestEffort(() => ctsToCancel.Dispose());
             }
 
             if (listenerToStop != null)
             {
-                try { listenerToStop.Stop(); } catch { }
+                SafeExecution.TryBestEffort(() => listenerToStop.Stop());
             }
 
             if (texToDestroy != null)
@@ -359,7 +359,7 @@ namespace JoyfulPascal.Desktop.Sync
         private async Task HandleClientAsync(TcpClient client, LanSyncSession session, CancellationToken ct)
         {
             using (client)
-            using (CancellationTokenRegistration cancelReg = ct.Register(() => { try { client.Close(); } catch { } }))
+            using (CancellationTokenRegistration cancelReg = ct.Register(() => SafeExecution.TryBestEffort(() => client.Close())))
             {
                 try
                 {
@@ -481,7 +481,7 @@ namespace JoyfulPascal.Desktop.Sync
                     UnityEngine.Object.DestroyImmediate(tex);
                 }
             }
-            catch
+            catch (Exception)
             {
                 // Ignore if invoked off-thread during teardown
             }

@@ -388,9 +388,9 @@ namespace JoyfulPascal.Desktop.Desktop
                 }
                 UnityEngine.Object.DestroyImmediate(tex);
             }
-            catch
+            catch (Exception ex)
             {
-                // Best-effort thumbnail load
+                Debug.LogWarning($"[VrmRuntimeAvatarLoader] Could not load slot thumbnail '{thumbPath}': {ex.Message}");
             }
             return null;
         }
@@ -536,7 +536,7 @@ namespace JoyfulPascal.Desktop.Desktop
                 Buffer.BlockCopy(bytes, binStart + bvOffset, pngBytes, 0, bvLength);
                 return true;
             }
-            catch
+            catch (Exception)
             {
                 // Fallback to generated badge
             }

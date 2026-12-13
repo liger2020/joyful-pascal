@@ -445,7 +445,7 @@ namespace JoyfulPascal.Desktop.Sync
                 bytes = Convert.FromBase64String(s);
                 return true;
             }
-            catch
+            catch (FormatException)
             {
                 return false;
             }
@@ -838,7 +838,7 @@ namespace JoyfulPascal.Desktop.Sync
 
                 return bestPrimary ?? bestFallback ?? "127.0.0.1";
             }
-            catch
+            catch (Exception)
             {
                 return "127.0.0.1";
             }
@@ -879,7 +879,7 @@ namespace JoyfulPascal.Desktop.Sync
                 bytes = Convert.FromBase64String(s);
                 return true;
             }
-            catch
+            catch (FormatException)
             {
                 return false;
             }
