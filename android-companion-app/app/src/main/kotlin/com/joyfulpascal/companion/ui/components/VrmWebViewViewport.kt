@@ -30,6 +30,7 @@ import com.joyfulpascal.companion.data.BodyProportions
 import com.joyfulpascal.companion.data.ModelStats
 import java.io.File
 import java.lang.ref.WeakReference
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 
@@ -255,9 +256,35 @@ object MiyukiBridgeScriptBuilder {
   }
 }
 
+@Serializable
+private data class VrmaDanceStatePayload(
+  val playing: Boolean = false,
+  val name: String = ""
+)
+
 class VrmViewportController {
   private val lock = Any()
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val bridgeJson = Json { ignoreUnknownKeys = true }
+
+  @Volatile var onVrmaDanceStateChangedListener: ((playing: Boolean, name: String) -> Unit)? = null
+  @Volatile var onVrmaDanceErrorListener: ((errorMsg: String) -> Unit)? = null
+
+  fun notifyVrmaDanceStateChanged(payloadJson: String) {
+    val payload = if (payloadJson.isBlank()) {
+      null
+    } else {
+      runCatching { bridgeJson.decodeFromString<VrmaDanceStatePayload>(payloadJson) }.getOrNull()
+    }
+    val playing = payload?.playing ?: false
+    val name = payload?.name.orEmpty()
+    onVrmaDanceStateChangedListener?.invoke(playing, name)
+  }
+
+  fun notifyVrmaDanceError(errorMsg: String) {
+    val clean = errorMsg.trim().ifEmpty { "Unknown .vrma playback error" }
+    onVrmaDanceErrorListener?.invoke(clean)
+  }
 
   private var webViewRef: WeakReference<WebView>? = null
   internal var webView: WebView?
@@ -453,7 +480,9 @@ private class MiyukiAndroidBridge(
   private val controller: VrmViewportController,
   private val onModelLoaded: (ModelStats) -> Unit,
   private val onModelError: (String) -> Unit,
-  private val onAvatarTouched: (String) -> Unit
+  private val onAvatarTouched: (String) -> Unit,
+  private val onVrmaDanceStateChanged: (String) -> Unit = {},
+  private val onVrmaDanceError: (String) -> Unit = {}
 ) {
   @JavascriptInterface
   @JvmOverloads
@@ -478,6 +507,24 @@ private class MiyukiAndroidBridge(
   fun onAvatarTouched(zone: String) {
     mainHandler.post { onAvatarTouched(zone) }
   }
+
+  @JavascriptInterface
+  @JvmOverloads
+  fun onVrmaDanceStateChanged(payloadJson: String = "") {
+    mainHandler.post {
+      controller.notifyVrmaDanceStateChanged(payloadJson)
+      onVrmaDanceStateChanged(payloadJson)
+    }
+  }
+
+  @JavascriptInterface
+  @JvmOverloads
+  fun onVrmaDanceError(errorMsg: String = "") {
+    mainHandler.post {
+      controller.notifyVrmaDanceError(errorMsg)
+      onVrmaDanceError(errorMsg)
+    }
+  }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -488,7 +535,9 @@ fun VrmWebViewViewport(
   onModelError: (String) -> Unit,
   onAvatarTouched: (String) -> Unit,
   modifier: Modifier = Modifier,
-  isTransparent: Boolean = false
+  isTransparent: Boolean = false,
+  onVrmaDanceStateChanged: (String) -> Unit = {},
+  onVrmaDanceError: (String) -> Unit = {}
 ) {
   val json = remember { Json { ignoreUnknownKeys = true } }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -497,6 +546,8 @@ fun VrmWebViewViewport(
   val currentOnModelLoaded by rememberUpdatedState(onModelLoaded)
   val currentOnModelError by rememberUpdatedState(onModelError)
   val currentOnAvatarTouched by rememberUpdatedState(onAvatarTouched)
+  val currentOnVrmaDanceStateChanged by rememberUpdatedState(onVrmaDanceStateChanged)
+  val currentOnVrmaDanceError by rememberUpdatedState(onVrmaDanceError)
 
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner, controller) {
@@ -554,7 +605,9 @@ fun VrmWebViewViewport(
               controller = controller,
               onModelLoaded = { currentOnModelLoaded(it) },
               onModelError = { currentOnModelError(it) },
-              onAvatarTouched = { currentOnAvatarTouched(it) }
+              onAvatarTouched = { currentOnAvatarTouched(it) },
+              onVrmaDanceStateChanged = { currentOnVrmaDanceStateChanged(it) },
+              onVrmaDanceError = { currentOnVrmaDanceError(it) }
             ),
             "AndroidBridge"
           )

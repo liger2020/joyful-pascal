@@ -366,6 +366,280 @@ namespace JoyfulPascal.Desktop.Voice
             }
         }
 
+        public static bool TryValidateContainedSidecarPath(
+            string rootDir,
+            string candidatePath,
+            bool expectDirectory,
+            out string canonicalPath,
+            out string error)
+        {
+            canonicalPath = string.Empty;
+            error = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(rootDir) || ContainsUnsafePathChars(rootDir))
+            {
+                error = "Voice engines root directory is invalid.";
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(candidatePath))
+            {
+                error = "Sidecar path is empty.";
+                return false;
+            }
+
+            string trimmedCandidate = candidatePath.Trim();
+            if (ContainsUnsafePathChars(trimmedCandidate) || trimmedCandidate.Contains("..", StringComparison.Ordinal))
+            {
+                error = "Sidecar path contains disallowed characters or '..' traversal.";
+                return false;
+            }
+
+            string trimmedRoot = rootDir.Trim();
+            if (trimmedRoot.Contains("..", StringComparison.Ordinal))
+            {
+                error = "Voice engines root contains disallowed '..' traversal.";
+                return false;
+            }
+
+            string canonicalRoot;
+            try
+            {
+                canonicalRoot = Path.GetFullPath(trimmedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string combined = Path.IsPathRooted(trimmedCandidate)
+                    ? trimmedCandidate
+                    : Path.Combine(canonicalRoot, trimmedCandidate);
+                canonicalPath = Path.GetFullPath(combined).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch (Exception ex)
+            {
+                error = $"Invalid sidecar path: {ex.Message}";
+                return false;
+            }
+
+            if (ContainsUnsafePathChars(canonicalPath))
+            {
+                error = "Resolved sidecar path contains disallowed control or quote characters.";
+                return false;
+            }
+
+            string rootPrefix = canonicalRoot + Path.DirectorySeparatorChar;
+            bool insideRoot = canonicalPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) ||
+                              (expectDirectory && string.Equals(canonicalPath, canonicalRoot, StringComparison.OrdinalIgnoreCase));
+            if (!insideRoot)
+            {
+                error = "Sidecar path escapes allowed voice_engines directory.";
+                return false;
+            }
+
+            if (expectDirectory)
+            {
+                if (!Directory.Exists(canonicalPath))
+                {
+                    error = "Sidecar directory does not exist.";
+                    return false;
+                }
+            }
+            else
+            {
+                if (!File.Exists(canonicalPath))
+                {
+                    error = "Sidecar executable or script does not exist.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool ContainsUnsafePathChars(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            for (int i = 0; i < path.Length; i++)
+            {
+                char ch = path[i];
+                if (ch == '"' || ch == '\n' || ch == '\r' || char.IsControl(ch))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool TryResolveSidecarPaths(
+            string rootDir,
+            VoiceLanguage language,
+            string loopbackHost,
+            int port,
+            out string exePath,
+            out string arguments,
+            out string workingDir,
+            out string error)
+        {
+            exePath = string.Empty;
+            arguments = string.Empty;
+            workingDir = rootDir;
+            error = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(rootDir) ||
+                ContainsUnsafePathChars(rootDir) ||
+                rootDir.Contains("..", StringComparison.Ordinal))
+            {
+                error = "Voice engines root directory is invalid.";
+                return false;
+            }
+
+            string canonicalRoot;
+            try
+            {
+                canonicalRoot = Path.GetFullPath(rootDir.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch (Exception ex)
+            {
+                error = $"Invalid voice engines root: {ex.Message}";
+                return false;
+            }
+
+            if (!string.Equals(loopbackHost, "127.0.0.1", StringComparison.Ordinal) &&
+                !string.Equals(loopbackHost, "::1", StringComparison.Ordinal))
+            {
+                error = "Invalid loopback bind host for voice sidecar.";
+                return false;
+            }
+            if (port < 1 || port > 65535)
+            {
+                error = "Invalid port for voice sidecar.";
+                return false;
+            }
+
+            Dictionary<string, object> manifest = TryReadEngineManifest(canonicalRoot);
+
+            if (language == VoiceLanguage.Japanese)
+            {
+                string manifestVvExe = ReadManifestString(manifest, "voiceVoxExe");
+                string vvExe;
+                if (!string.IsNullOrEmpty(manifestVvExe))
+                {
+                    if (!TryValidateContainedSidecarPath(canonicalRoot, manifestVvExe, expectDirectory: false, out vvExe, out error))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    string candidateA = Path.Combine(canonicalRoot, "voicevox", "windows-cpu", "run.exe");
+                    string candidateB = Path.Combine(canonicalRoot, "voicevox", "run.exe");
+                    string chosen = File.Exists(candidateA) ? candidateA : candidateB;
+                    if (!TryValidateContainedSidecarPath(canonicalRoot, chosen, expectDirectory: false, out vvExe, out _))
+                    {
+                        error = "VOICEVOX Engine (run.exe) is not installed.";
+                        return false;
+                    }
+                }
+
+                exePath = vvExe;
+                workingDir = Path.GetDirectoryName(vvExe) ?? canonicalRoot;
+                arguments = $"--host {loopbackHost} --port {port}";
+                return true;
+            }
+
+            string manifestPyExe = ReadManifestString(manifest, "kokoroPythonExe");
+            string manifestScript = ReadManifestString(manifest, "kokoroServerScript");
+            string manifestModels = ReadManifestString(manifest, "kokoroModelsDir");
+
+            string pyExe;
+            if (!string.IsNullOrEmpty(manifestPyExe))
+            {
+                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestPyExe, expectDirectory: false, out pyExe, out error))
+                {
+                    return false;
+                }
+            }
+            else if (!TryValidateContainedSidecarPath(
+                canonicalRoot,
+                Path.Combine(canonicalRoot, "kokoro", "venv", "Scripts", "python.exe"),
+                expectDirectory: false,
+                out pyExe,
+                out _))
+            {
+                error = "Kokoro local voice engine is not installed.";
+                return false;
+            }
+
+            string serverScript;
+            if (!string.IsNullOrEmpty(manifestScript))
+            {
+                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestScript, expectDirectory: false, out serverScript, out error))
+                {
+                    return false;
+                }
+            }
+            else if (!TryValidateContainedSidecarPath(
+                canonicalRoot,
+                Path.Combine(canonicalRoot, "kokoro", "miyuki_kokoro_server.py"),
+                expectDirectory: false,
+                out serverScript,
+                out _))
+            {
+                error = "Kokoro local voice engine is not installed.";
+                return false;
+            }
+
+            string modelsDir;
+            if (!string.IsNullOrEmpty(manifestModels))
+            {
+                if (!TryValidateContainedSidecarPath(canonicalRoot, manifestModels, expectDirectory: true, out modelsDir, out error))
+                {
+                    return false;
+                }
+            }
+            else if (!TryValidateContainedSidecarPath(
+                canonicalRoot,
+                Path.Combine(canonicalRoot, "kokoro"),
+                expectDirectory: true,
+                out modelsDir,
+                out _))
+            {
+                error = "Kokoro models directory is missing.";
+                return false;
+            }
+
+            exePath = pyExe;
+            workingDir = modelsDir;
+            arguments = $"\"{serverScript}\" --host {loopbackHost} --port {port} --models-dir \"{modelsDir}\"";
+            return true;
+        }
+
+        private static Dictionary<string, object> TryReadEngineManifest(string rootDir)
+        {
+            string manifestPath = Path.Combine(rootDir, "engine_manifest.json");
+            if (!File.Exists(manifestPath)) return null;
+
+            try
+            {
+                string json = File.ReadAllText(manifestPath);
+                if (MiniJson.TryDeserialize(json, out object parsed, out _) &&
+                    parsed is Dictionary<string, object> dict)
+                {
+                    return dict;
+                }
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogWarning($"[LocalVoiceSidecarManager] Ignoring malformed manifest '{manifestPath}': {ex.Message}");
+            }
+
+            return null;
+        }
+
+        private static string ReadManifestString(Dictionary<string, object> manifest, string key)
+        {
+            if (manifest != null && manifest.TryGetValue(key, out object val) && val is string s)
+            {
+                return s.Trim();
+            }
+            return string.Empty;
+        }
+
         public void Shutdown()
         {
             if (!_initialized && _activeStatus == VoiceEngineStatus.Stopped) return;
@@ -587,93 +861,15 @@ namespace JoyfulPascal.Desktop.Voice
             out string workingDir,
             out string error)
         {
-            exePath = string.Empty;
-            arguments = string.Empty;
-            workingDir = rootDir;
-            error = string.Empty;
-
-            Dictionary<string, object> manifest = TryReadEngineManifest(rootDir);
-
-            if (language == VoiceLanguage.Japanese)
-            {
-                string vvExe = ReadManifestString(manifest, "voiceVoxExe");
-                if (string.IsNullOrEmpty(vvExe) || !File.Exists(vvExe))
-                {
-                    string candidateA = Path.Combine(rootDir, "voicevox", "windows-cpu", "run.exe");
-                    string candidateB = Path.Combine(rootDir, "voicevox", "run.exe");
-                    vvExe = File.Exists(candidateA) ? candidateA : candidateB;
-                }
-
-                if (string.IsNullOrEmpty(vvExe) || !File.Exists(vvExe))
-                {
-                    error = "VOICEVOX Engine (run.exe) is not installed.";
-                    return false;
-                }
-
-                exePath = vvExe;
-                workingDir = Path.GetDirectoryName(vvExe) ?? rootDir;
-                arguments = $"--host {_activeLoopbackHost} --port {_activePort}";
-                return true;
-            }
-
-            string pyExe = ReadManifestString(manifest, "kokoroPythonExe");
-            string serverScript = ReadManifestString(manifest, "kokoroServerScript");
-            string modelsDir = ReadManifestString(manifest, "kokoroModelsDir");
-
-            if (string.IsNullOrEmpty(pyExe) || !File.Exists(pyExe))
-            {
-                pyExe = Path.Combine(rootDir, "kokoro", "venv", "Scripts", "python.exe");
-            }
-            if (string.IsNullOrEmpty(serverScript) || !File.Exists(serverScript))
-            {
-                serverScript = Path.Combine(rootDir, "kokoro", "miyuki_kokoro_server.py");
-            }
-            if (string.IsNullOrEmpty(modelsDir) || !Directory.Exists(modelsDir))
-            {
-                modelsDir = Path.Combine(rootDir, "kokoro");
-            }
-
-            if (!File.Exists(pyExe) || !File.Exists(serverScript))
-            {
-                error = "Kokoro local voice engine is not installed.";
-                return false;
-            }
-
-            exePath = pyExe;
-            workingDir = modelsDir;
-            arguments = $"\"{serverScript}\" --host {_activeLoopbackHost} --port {_activePort} --models-dir \"{modelsDir}\"";
-            return true;
-        }
-
-        private static Dictionary<string, object> TryReadEngineManifest(string rootDir)
-        {
-            string manifestPath = Path.Combine(rootDir, "engine_manifest.json");
-            if (!File.Exists(manifestPath)) return null;
-
-            try
-            {
-                string json = File.ReadAllText(manifestPath);
-                if (MiniJson.TryDeserialize(json, out object parsed, out _) &&
-                    parsed is Dictionary<string, object> dict)
-                {
-                    return dict;
-                }
-            }
-            catch (Exception ex)
-            {
-                UnityEngine.Debug.LogWarning($"[LocalVoiceSidecarManager] Ignoring malformed manifest '{manifestPath}': {ex.Message}");
-            }
-
-            return null;
-        }
-
-        private static string ReadManifestString(Dictionary<string, object> manifest, string key)
-        {
-            if (manifest != null && manifest.TryGetValue(key, out object val) && val is string s)
-            {
-                return s.Trim();
-            }
-            return string.Empty;
+            return TryResolveSidecarPaths(
+                rootDir,
+                language,
+                _activeLoopbackHost,
+                _activePort,
+                out exePath,
+                out arguments,
+                out workingDir,
+                out error);
         }
 
         private bool EnsureJobObject(out string error)

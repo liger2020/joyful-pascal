@@ -91,9 +91,7 @@ internal class SettingsStore(
     val encrypted = prefs.getString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, null) ?: return@synchronized emptyList()
     runCatching {
       val raw = cryptoManager.decrypt(encrypted)
-      json.decodeFromString<List<DailyFocusBucket>>(raw)
-        .sortedBy { it.dateIso }
-        .takeLast(MAX_DAILY_FOCUS_DAYS)
+      normalizeDailyFocusHistory(json.decodeFromString<List<DailyFocusBucket>>(raw))
     }.getOrDefault(emptyList())
   }
 
@@ -102,14 +100,29 @@ internal class SettingsStore(
   }
 
   fun saveDailyFocusHistoryLocked(history: List<DailyFocusBucket>) {
-    val safe = history
-      .filter { it.dateIso.isNotBlank() }
+    val safe = normalizeDailyFocusHistory(history)
+    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
+    prefs.edit { putString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, encrypted) }
+  }
+
+  private fun normalizeDailyFocusHistory(history: List<DailyFocusBucket>): List<DailyFocusBucket> {
+    return history
+      .mapNotNull { bucket ->
+        val date = bucket.dateIso.trim()
+        if (!DataRepository.DATE_ISO_REGEX.matches(date)) {
+          null
+        } else {
+          DailyFocusBucket(
+            dateIso = date,
+            focusMinutes = bucket.focusMinutes.coerceIn(0, 1440),
+            sessions = bucket.sessions.coerceIn(0, 200)
+          )
+        }
+      }
       .associateBy { it.dateIso }
       .values
       .sortedBy { it.dateIso }
       .takeLast(MAX_DAILY_FOCUS_DAYS)
-    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
-    prefs.edit { putString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, encrypted) }
   }
 
   fun loadStoryArcProgress(): List<StoryArcProgress> = synchronized(repoLock) {
@@ -150,11 +163,6 @@ internal class SettingsStore(
   }
 
   private fun normalizeSettings(settings: CompanionSettings): CompanionSettings {
-    return settings.copy(
-      workPeriod = DataRepository.normalizeWorkPeriod(settings.workPeriod),
-      weatherPreset = DataRepository.normalizeWeatherPreset(settings.weatherPreset),
-      backdropPreset = DataRepository.normalizeBackdropPreset(settings.backdropPreset),
-      roomRealismBlend = DataRepository.sanitizeRoomRealismBlend(settings.roomRealismBlend)
-    )
+    return DataRepository.normalizeCompanionSettings(settings)
   }
 }

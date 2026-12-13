@@ -16,9 +16,11 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -182,6 +184,33 @@ class MainScreenViewModelTest {
     assertThrows(IllegalArgumentException::class.java) {
       factory.create(DummyVm::class.java)
     }
+  }
+
+  @Test
+  fun viewModel_vrmaDanceBridgeCallbacksUpdatePlaybackStateAndErrors() {
+    val vm = MainScreenViewModel(createTestApplication())
+
+    assertFalse(vm.uiState.value.isVrmaDancePlaying)
+
+    // JS notifies dance started
+    vm.viewportController.notifyVrmaDanceStateChanged("""{"playing":true,"name":"Idol Spin"}""")
+    assertTrue(vm.uiState.value.isVrmaDancePlaying)
+    assertEquals("Idol Spin", vm.uiState.value.activeVrmaDanceName)
+
+    // JS notifies non-looping dance finished
+    vm.viewportController.notifyVrmaDanceStateChanged("""{"playing":false,"name":""}""")
+    assertFalse(vm.uiState.value.isVrmaDancePlaying)
+    assertTrue(vm.uiState.value.statusBannerMessage?.contains("Dance finished") == true)
+
+    // JS notifies dance error
+    vm.viewportController.notifyVrmaDanceStateChanged("""{"playing":true,"name":"Broken"}""")
+    assertTrue(vm.uiState.value.isVrmaDancePlaying)
+    vm.viewportController.notifyVrmaDanceError("Invalid VRMA file: missing VRMC_vrm_animation data.")
+    assertFalse(vm.uiState.value.isVrmaDancePlaying)
+    assertEquals(
+      "Dance error: Invalid VRMA file: missing VRMC_vrm_animation data.",
+      vm.uiState.value.statusBannerMessage
+    )
   }
 
   private class InMemorySharedPreferences : SharedPreferences {

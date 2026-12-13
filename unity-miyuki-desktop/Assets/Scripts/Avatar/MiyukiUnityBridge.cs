@@ -144,6 +144,28 @@ namespace JoyfulPascal.Desktop.Avatar
         private bool _studioPoseActivated;
 
         private bool CanWriteGlobalState => MiyukiAvatarContext.CanWriteGlobals(_avatarContext);
+        private bool IsPrimaryAvatarContext() => _avatarContext == null || _avatarContext.IsPrimaryAvatar;
+        private bool CanMutateCamera => mainCamera != null && (IsPrimaryAvatarContext() || (_avatarContext != null && _avatarContext.MainCamera != null && !ReferenceEquals(mainCamera, Camera.main)));
+
+        private bool HasOtherInitializedPrimaryBridge()
+        {
+            return FindPrimaryAvatarContextExcludingSelf() != null;
+        }
+
+        private MiyukiAvatarContext FindPrimaryAvatarContextExcludingSelf()
+        {
+            var bridges = FindObjectsByType<MiyukiUnityBridge>();
+            for (int i = 0; i < bridges.Length; i++)
+            {
+                var other = bridges[i];
+                if (other == null || ReferenceEquals(other, this)) continue;
+                if (other._avatarContext != null && other._avatarContext.IsPrimaryAvatar)
+                {
+                    return other._avatarContext;
+                }
+            }
+            return null;
+        }
 
         public MiyukiAvatarContext AvatarContext => _avatarContext;
         public string CurrentEmotion => currentEmotion;
@@ -373,14 +395,37 @@ namespace JoyfulPascal.Desktop.Avatar
             if (context.Vrm10Instance != null) vrmInstance = context.Vrm10Instance;
             if (context.IkController != null) ikController = context.IkController;
             if (context.MainCamera != null) mainCamera = context.MainCamera;
+            else if (!context.IsPrimaryAvatar && mainCamera != null && !mainCamera.transform.IsChildOf(transform)) mainCamera = null;
+            MiyukiAvatarContext fallbackPrimary = context.IsPrimaryAvatar ? null : FindPrimaryAvatarContextExcludingSelf();
             if (context.StudioVolume != null) studioVolume = context.StudioVolume;
             else if (!context.IsPrimaryAvatar && studioVolume != null && !studioVolume.transform.IsChildOf(transform)) studioVolume = null;
             if (context.BackdropController != null) backdropController = context.BackdropController;
-            else if (!context.IsPrimaryAvatar && backdropController != null && !backdropController.transform.IsChildOf(transform)) backdropController = null;
+            else if (!context.IsPrimaryAvatar && backdropController != null && !backdropController.transform.IsChildOf(transform))
+            {
+                if (backdropController.AvatarContext != null && ReferenceEquals(backdropController.AvatarContext.BridgeBehaviour, this))
+                {
+                    backdropController.BindContext(fallbackPrimary);
+                }
+                backdropController = null;
+            }
             if (context.EnvironmentDirector != null) environmentDirector = context.EnvironmentDirector;
-            else if (!context.IsPrimaryAvatar && environmentDirector != null && !environmentDirector.transform.IsChildOf(transform)) environmentDirector = null;
+            else if (!context.IsPrimaryAvatar && environmentDirector != null && !environmentDirector.transform.IsChildOf(transform))
+            {
+                if (environmentDirector.AvatarContext != null && ReferenceEquals(environmentDirector.AvatarContext.BridgeBehaviour, this))
+                {
+                    environmentDirector.BindContext(fallbackPrimary);
+                }
+                environmentDirector = null;
+            }
             if (context.CameraDirector != null) cameraDirector = context.CameraDirector;
-            else if (!context.IsPrimaryAvatar && cameraDirector != null && !cameraDirector.transform.IsChildOf(transform)) cameraDirector = null;
+            else if (!context.IsPrimaryAvatar && cameraDirector != null && !cameraDirector.transform.IsChildOf(transform))
+            {
+                if (cameraDirector.AvatarContext != null && ReferenceEquals(cameraDirector.AvatarContext.BridgeBehaviour, this))
+                {
+                    cameraDirector.BindContext(fallbackPrimary);
+                }
+                cameraDirector = null;
+            }
             if (context.ActivityController != null) activityController = context.ActivityController;
             else if (activityController != null && !activityController.transform.IsChildOf(transform)) activityController = null;
             if (context.WardrobeController != null) wardrobeController = context.WardrobeController;
@@ -425,7 +470,17 @@ namespace JoyfulPascal.Desktop.Avatar
                     ?? GetComponentInParent<MiyukiIkController>();
             }
 
-            if (mainCamera == null) mainCamera = _avatarContext.MainCamera ?? Camera.main;
+            if (mainCamera == null)
+            {
+                if (!IsPrimaryAvatarContext())
+                {
+                    mainCamera = _avatarContext.MainCamera;
+                }
+                else if (_hasExternalAvatarContext || !HasOtherInitializedPrimaryBridge())
+                {
+                    mainCamera = _avatarContext.MainCamera ?? Camera.main;
+                }
+            }
             if (activityController == null) activityController = _avatarContext.ActivityController ?? GetComponent<MiyukiActivityController>() ?? GetComponentInChildren<MiyukiActivityController>(true) ?? targetRoot.GetComponentInChildren<MiyukiActivityController>(true) ?? GetComponentInParent<MiyukiActivityController>();
             if (wardrobeController == null) wardrobeController = _avatarContext.WardrobeController ?? GetComponent<MiyukiWardrobeController>() ?? GetComponentInChildren<MiyukiWardrobeController>(true) ?? targetRoot.GetComponentInChildren<MiyukiWardrobeController>(true) ?? GetComponentInParent<MiyukiWardrobeController>();
             if (danceController == null) danceController = _avatarContext.DanceController ?? GetComponent<MiyukiDanceController>() ?? GetComponentInChildren<MiyukiDanceController>(true) ?? targetRoot.GetComponentInChildren<MiyukiDanceController>(true) ?? GetComponentInParent<MiyukiDanceController>();
@@ -438,7 +493,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 if (environmentDirector == null) environmentDirector = _avatarContext.EnvironmentDirector;
                 if (_urpSetup == null) _urpSetup = _avatarContext.UrpSetup as MiyukiUrpSetup;
             }
-            else
+            else if (!HasOtherInitializedPrimaryBridge())
             {
                 if (studioVolume == null) studioVolume = _avatarContext.StudioVolume ?? FindAnyObjectByType<Volume>();
                 if (backdropController == null) backdropController = _avatarContext.BackdropController ?? FindAnyObjectByType<MiyukiBackdropController>();
@@ -504,15 +559,20 @@ namespace JoyfulPascal.Desktop.Avatar
             activityController?.BindContext(_avatarContext);
             danceController?.BindContext(_avatarContext);
             wardrobeController?.BindContext(_avatarContext);
-            cameraDirector?.BindContext(_avatarContext);
+            bool canClaimSharedSceneDirector = CanWriteGlobalState && (_hasExternalAvatarContext || !HasOtherInitializedPrimaryBridge());
+            if (cameraDirector != null &&
+                (canClaimSharedSceneDirector || cameraDirector.transform.IsChildOf(transform)))
+            {
+                cameraDirector.BindContext(_avatarContext);
+            }
             if (environmentDirector != null &&
-                ((CanWriteGlobalState && (_hasExternalAvatarContext || environmentDirector.AvatarContext == null || environmentDirector.AvatarContext.BridgeBehaviour == null || environmentDirector.AvatarContext.BridgeBehaviour == this)) ||
+                ((canClaimSharedSceneDirector && (_hasExternalAvatarContext || environmentDirector.AvatarContext == null || environmentDirector.AvatarContext.BridgeBehaviour == null || environmentDirector.AvatarContext.BridgeBehaviour == this)) ||
                  environmentDirector.transform.IsChildOf(transform)))
             {
                 environmentDirector.BindContext(_avatarContext);
             }
             if (backdropController != null &&
-                ((CanWriteGlobalState && (_hasExternalAvatarContext || backdropController.AvatarContext == null || backdropController.AvatarContext.BridgeBehaviour == null || backdropController.AvatarContext.BridgeBehaviour == this)) ||
+                ((canClaimSharedSceneDirector && (_hasExternalAvatarContext || backdropController.AvatarContext == null || backdropController.AvatarContext.BridgeBehaviour == null || backdropController.AvatarContext.BridgeBehaviour == this)) ||
                  backdropController.transform.IsChildOf(transform)))
             {
                 backdropController.BindContext(_avatarContext);
@@ -1078,7 +1138,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void ApplyCameraPreset(string preset, bool immediate = false)
         {
-            if (mainCamera == null) return;
+            if (!CanMutateCamera) return;
             if (cameraDirector != null)
             {
                 cameraDirector.SetView(preset, isSeatedMode, immediate);
@@ -1132,7 +1192,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 cameraDirector.Step(dt);
                 return;
             }
-            if (mainCamera == null || !_hasCameraInitialized || dt <= 1e-6f) return;
+            if (!CanMutateCamera || !_hasCameraInitialized || dt <= 1e-6f) return;
 
             if ((mainCamera.transform.position - _camGoalPos).sqrMagnitude < 1e-7f &&
                 (_camCurrentTarget - _camGoalTarget).sqrMagnitude < 1e-7f)
@@ -1490,7 +1550,7 @@ namespace JoyfulPascal.Desktop.Avatar
             if (!overlay) _studioPoseActivated = true;
             isArPassthrough = overlay;
 
-            if (mainCamera != null)
+            if (CanMutateCamera)
             {
                 mainCamera.clearFlags = CameraClearFlags.SolidColor;
                 mainCamera.backgroundColor = overlay
@@ -1659,7 +1719,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void SetPassthroughInternal(bool enabled)
         {
-            if (mainCamera != null)
+            if (CanMutateCamera)
             {
                 mainCamera.clearFlags = CameraClearFlags.SolidColor;
                 mainCamera.backgroundColor = enabled

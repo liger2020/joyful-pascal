@@ -27,6 +27,8 @@ class DataRepository(
     internal const val DEFAULT_BUNDLED_MODEL = "shiba_miyuki.vrm"
     internal const val MOBILE_V2_BUNDLED_MODEL = "shiba_miyuki_v2_mobile.vrm"
 
+    internal val DATE_ISO_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
     internal fun normalizeWeatherPreset(raw: String): String {
       val norm = raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()
       return when {
@@ -62,6 +64,68 @@ class DataRepository(
 
     internal fun sanitizeRoomRealismBlend(value: Float): Float {
       return if (value.isFinite()) value.coerceIn(0.0f, 1.0f) else 0.0f
+    }
+
+    internal fun normalizeEnvironmentPreset(raw: String): String {
+      return when (raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()) {
+        "daylightsun" -> "Daylight Sun"
+        "sunsetwarmth" -> "Sunset Warmth"
+        "midnightneon" -> "Midnight Neon"
+        "ardeskmode" -> "AR Desk Mode"
+        else -> "Studio Dark"
+      }
+    }
+
+    internal fun normalizeInteractionLiveliness(raw: String): String {
+      return when (raw.trim().lowercase()) {
+        "calm" -> "calm"
+        "expressive" -> "expressive"
+        else -> "natural"
+      }
+    }
+
+    internal fun normalizeAvatarRenderStyle(raw: String): String {
+      return when (raw.trim().replace(" ", "").replace("-", "").replace("_", "").lowercase()) {
+        "animetoon", "anime", "animecel", "toon" -> "AnimeToon"
+        "semirealisticpbr", "semirealpbr", "pbr", "semirealistic" -> "SemiRealisticPBR"
+        else -> "Auto"
+      }
+    }
+
+    internal fun normalizeCharacterName(raw: String): String {
+      val cleaned = raw.filterNot { it.code < 0x20 || it.code == 0x7F }.trim()
+      return cleaned.take(64).trim().ifEmpty { "Miyuki" }
+    }
+
+    internal fun normalizeSystemPrompt(raw: String): String {
+      val trimmed = raw.trim()
+      val sb = StringBuilder(minOf(trimmed.length, 4000))
+      var i = 0
+      while (i < trimmed.length && sb.length < 4000) {
+        val ch = trimmed[i]
+        if (ch == '\r') {
+          if (i + 1 < trimmed.length && trimmed[i + 1] == '\n') i++
+          sb.append('\n')
+        } else if (ch == '\n' || ch == '\t' || (ch.code >= 0x20 && ch.code != 0x7F)) {
+          sb.append(ch)
+        }
+        i++
+      }
+      return sb.toString().trim().take(4000)
+    }
+
+    internal fun normalizeCompanionSettings(settings: CompanionSettings): CompanionSettings {
+      return settings.copy(
+        characterName = normalizeCharacterName(settings.characterName),
+        systemPrompt = normalizeSystemPrompt(settings.systemPrompt),
+        environmentPreset = normalizeEnvironmentPreset(settings.environmentPreset),
+        workPeriod = normalizeWorkPeriod(settings.workPeriod),
+        weatherPreset = normalizeWeatherPreset(settings.weatherPreset),
+        interactionLiveliness = normalizeInteractionLiveliness(settings.interactionLiveliness),
+        avatarRenderStyle = normalizeAvatarRenderStyle(settings.avatarRenderStyle),
+        backdropPreset = normalizeBackdropPreset(settings.backdropPreset),
+        roomRealismBlend = sanitizeRoomRealismBlend(settings.roomRealismBlend)
+      )
     }
 
     internal fun sanitizeImportedChatMessage(msg: ChatMessage): ChatMessage {
@@ -205,6 +269,11 @@ class DataRepository(
     chatAndMemoryStore.exportSyncBundle(nowMs)
 
   fun applyMergedSyncBundle(merged: CompanionSyncBundle) = chatAndMemoryStore.applyMergedSyncBundle(merged)
+
+  fun applyMergedSyncBundleWithLocalCatchup(
+    merged: CompanionSyncBundle,
+    exportedLocalBundle: CompanionSyncBundle
+  ): CompanionSyncBundle = chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)
 
   fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? =
     mediaImportStore.resolveModelLoadTarget(activeModelSource)

@@ -422,11 +422,11 @@ export function applyEnvironmentPreset(preset) {
   }
 
   viewerState.currentEnvironmentPreset = matched;
+  if (matched !== 'AR Desk Mode') {
+    viewerState.previousNonArEnvironmentPreset = matched;
+  }
   viewerState.isArPassthrough = (matched === 'AR Desk Mode');
 
-  if (viewerState.studioRoomRoot) {
-    viewerState.studioRoomRoot.visible = !viewerState.isArPassthrough;
-  }
   syncRoomStageVisibility();
 
   const { vignetteOverlay, renderer, grid, shadowCatcherPlane } = sceneContext;

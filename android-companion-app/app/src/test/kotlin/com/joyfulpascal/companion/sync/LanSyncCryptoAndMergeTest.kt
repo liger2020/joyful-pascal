@@ -1,16 +1,24 @@
 package com.joyfulpascal.companion.sync
 
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
+import com.joyfulpascal.companion.data.CryptoManager
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.DesktopFocusBridge
+import com.joyfulpascal.companion.data.ImportedVrmaDance
+import com.joyfulpascal.companion.data.MediaImportStore
 import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MemoryCategory
 import com.joyfulpascal.companion.data.MessageRole
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.Executors
 import kotlinx.coroutines.test.runTest
@@ -68,7 +76,7 @@ class LanSyncCryptoAndMergeTest {
       env.ciphertextB64
     )
     assertEquals(
-      "tDyyjAEzf3SkAyppMAxQvbpWiLh8Un1MjzNln8p15TU=",
+      "fLFoeAbPJuDTVVUSwJOIz2rfgYWuIeyyXM91a4A9Hjo=",
       env.macB64
     )
 
@@ -120,6 +128,17 @@ class LanSyncCryptoAndMergeTest {
       LanSyncCrypto.decryptEnvelope(
         masterKey, sessionId, LanSyncCrypto.DIRECTION_CLIENT_TO_DESKTOP, tamperedMac, timestampMs
       ).isFailure
+    )
+
+    // Nonce tamper rejection (HMAC covers nonce)
+    val tamperedNonce = envJson.replace(nonce, "nonce_tampered_999")
+    val nonceRes = LanSyncCrypto.decryptEnvelope(
+      masterKey, sessionId, LanSyncCrypto.DIRECTION_CLIENT_TO_DESKTOP, tamperedNonce, timestampMs
+    )
+    assertTrue("Modifying envelope.nonce must fail HMAC verification", nonceRes.isFailure)
+    assertTrue(
+      "Failure must come from MAC verification",
+      nonceRes.exceptionOrNull()?.message?.contains("MAC") == true
     )
 
     // SessionId, direction, and timestamp skew rejections
@@ -294,6 +313,196 @@ class LanSyncCryptoAndMergeTest {
       serverFuture.get()
     } finally {
       executor.shutdownNow()
+    }
+  }
+
+  @Test
+  fun mergeBundles_enforcesDateIsoRegexAndCapsMemoryContentTo500Chars() {
+    val longText = "A".repeat(650)
+    val local = CompanionSyncBundle(
+      exportedAtMs = 1000L,
+      memoryBlocks = listOf(
+        MemoryBlock(id = "m_long", category = MemoryCategory.Preferences, content = "  $longText  ", updatedAtMs = 500L)
+      ),
+      dailyFocusHistory = listOf(
+        DailyFocusBucket(dateIso = "2026-12-12", focusMinutes = 25, sessions = 1),
+        DailyFocusBucket(dateIso = "not-a-date", focusMinutes = 99, sessions = 4),
+        DailyFocusBucket(dateIso = "2026/12/13", focusMinutes = 15, sessions = 1)
+      )
+    )
+    val remote = CompanionSyncBundle(
+      exportedAtMs = 2000L,
+      pinnedMemories = listOf("B".repeat(700)),
+      dailyFocusHistory = listOf(
+        DailyFocusBucket(dateIso = "2026-12-13", focusMinutes = 40, sessions = 2),
+        DailyFocusBucket(dateIso = "2026-1-3", focusMinutes = 10, sessions = 1)
+      )
+    )
+
+    val (merged, _) = LanSyncMergeEngine.mergeBundles(local, remote)
+    assertEquals(500, merged.memoryBlocks.first { it.id == "m_long" }.content.length)
+    assertTrue(merged.memoryBlocks.all { it.content.length <= 500 })
+    assertTrue(merged.pinnedMemories.all { it.length <= 500 })
+    assertEquals(listOf("2026-12-12", "2026-12-13"), merged.dailyFocusHistory.map { it.dateIso })
+  }
+
+  @Test
+  fun settingsStoreAndDataRepository_normalizeSchemaAndPreserveConcurrentWritesDuringLanSync() = runTest {
+    val tempDir = Files.createTempDirectory("miyuki_sync_catchup_").toFile()
+    val prefs = InMemoryTestSharedPreferences()
+    val app = object : Application() {
+      override fun getApplicationContext(): Context = this
+      override fun getFilesDir(): File = tempDir
+      override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+    }
+
+    try {
+      val repo = DataRepository(app, CryptoManager(context = null))
+
+      // 1. SettingsStore DTO v2 normalization on save/load
+      val unnormalized = CompanionSettings(
+        characterName = "   ",
+        systemPrompt = "S".repeat(4500),
+        environmentPreset = "sunset-warmth",
+        interactionLiveliness = "EXPRESSIVE",
+        avatarRenderStyle = "Semi-Realistic PBR"
+      )
+      repo.saveSettings(unnormalized)
+      val loaded = repo.loadSettings()
+      assertEquals("Miyuki", loaded.characterName)
+      assertEquals(4000, loaded.systemPrompt.length)
+      assertEquals("Sunset Warmth", loaded.environmentPreset)
+      assertEquals("expressive", loaded.interactionLiveliness)
+      assertEquals("SemiRealisticPBR", loaded.avatarRenderStyle)
+
+      repo.saveSettings(
+        loaded.copy(
+          characterName = "N".repeat(90),
+          environmentPreset = "bogus_env",
+          interactionLiveliness = "invalid",
+          avatarRenderStyle = "bogus_style"
+        )
+      )
+      val loaded2 = repo.loadSettings()
+      assertEquals(64, loaded2.characterName.length)
+      assertEquals("Studio Dark", loaded2.environmentPreset)
+      assertEquals("natural", loaded2.interactionLiveliness)
+      assertEquals("Auto", loaded2.avatarRenderStyle)
+
+      // DailyFocusBucket dateIso normalization
+      repo.saveDailyFocusHistory(
+        listOf(
+          DailyFocusBucket(dateIso = "2026-12-12", focusMinutes = 30, sessions = 1),
+          DailyFocusBucket(dateIso = "invalid-date", focusMinutes = 50, sessions = 2),
+          DailyFocusBucket(dateIso = "2026-12-13", focusMinutes = 45, sessions = 2)
+        )
+      )
+      assertEquals(listOf("2026-12-12", "2026-12-13"), repo.loadDailyFocusHistory().map { it.dateIso })
+
+      // 2. Trimmed removePinnedMemory
+      repo.addPinnedMemory("User drinks sencha")
+      val afterRemove = repo.removePinnedMemory("  User drinks sencha  ")
+      assertFalse(afterRemove.contains("User drinks sencha"))
+      assertTrue(repo.loadMemoryBlocks().none { it.content == "User drinks sencha" })
+
+      // 3. TOCTOU catch-up: concurrent local write between exportSyncBundle() and applyMergedSyncBundleWithLocalCatchup()
+      val preSyncExport = repo.exportSyncBundle(nowMs = 10_000L)
+      val desktopMerged = CompanionSyncBundle(
+        schemaVersion = 2,
+        exportedAtMs = 15_000L,
+        memoryBlocks = listOf(
+          MemoryBlock(id = "desk_block", category = MemoryCategory.Identity, content = "From Desktop", updatedAtMs = 15_000L, isPinned = true)
+        ),
+        pinnedMemories = listOf("From Desktop"),
+        chatHistory = listOf(
+          ChatMessage(id = "desk_msg", role = MessageRole.ASSISTANT, text = "Synced from Desktop", timestampMs = 14_000L)
+        )
+      )
+
+      // Simulate concurrent local writes during TCP I/O (pinned + unpinned block + focus bucket)
+      repo.addPinnedMemory("Concurrent local fact during sync")
+      val existingBlocks = repo.loadMemoryBlocks()
+      repo.saveMemoryBlocks(
+        existingBlocks + MemoryBlock(
+          id = "local_concurrent_block",
+          category = MemoryCategory.Projects,
+          content = "Concurrent unpinned project note",
+          updatedAtMs = 16_000L,
+          isPinned = false
+        )
+      )
+      repo.saveDailyFocusHistory(
+        repo.loadDailyFocusHistory() + DailyFocusBucket(dateIso = "2026-12-14", focusMinutes = 20, sessions = 1)
+      )
+
+      val finalMerged = repo.applyMergedSyncBundleWithLocalCatchup(
+        merged = desktopMerged,
+        exportedLocalBundle = preSyncExport
+      )
+      assertTrue(finalMerged.memoryBlocks.any { it.content == "From Desktop" })
+      assertTrue(finalMerged.memoryBlocks.any { it.content == "Concurrent local fact during sync" })
+      assertTrue(finalMerged.memoryBlocks.any { it.id == "local_concurrent_block" && !it.isPinned })
+      assertTrue(finalMerged.dailyFocusHistory.any { it.dateIso == "2026-12-14" && it.focusMinutes == 20 })
+      assertTrue(repo.loadPinnedMemories().contains("Concurrent local fact during sync"))
+      assertTrue(repo.loadPinnedMemories().contains("From Desktop"))
+      assertTrue(repo.loadMemoryBlocks().any { it.id == "local_concurrent_block" })
+
+      // 4. Evicted .vrma dance files deleted on disk when exceeding 24 dances
+      val store = MediaImportStore(app, prefs, json, CryptoManager(context = null), Any())
+      val dancesDir = store.customDancesDirectory()
+      val dances = (1..26).map { idx ->
+        val fileName = "dance_${idx}.vrma"
+        File(dancesDir, fileName).writeBytes(byteArrayOf(1, 2, 3, 4))
+        ImportedVrmaDance(
+          id = "id_$idx",
+          displayName = "Dance $idx",
+          fileName = fileName,
+          fileBytes = 4L,
+          importedAtMs = (1000L + idx)
+        )
+      }
+      store.saveImportedVrmaDancesLocked(dances)
+      assertEquals(24, store.loadImportedVrmaDances().size)
+      assertFalse("Evicted dance_25.vrma must be deleted from disk", File(dancesDir, "dance_25.vrma").exists())
+      assertFalse("Evicted dance_26.vrma must be deleted from disk", File(dancesDir, "dance_26.vrma").exists())
+      assertTrue("Retained dance_1.vrma must remain on disk", File(dancesDir, "dance_1.vrma").exists())
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  private class InMemoryTestSharedPreferences : SharedPreferences {
+    private val data = mutableMapOf<String, Any?>()
+    override fun getAll(): MutableMap<String, *> = data.toMutableMap()
+    override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+      (data[key] as? MutableSet<String>) ?: defValues
+    override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+    override fun contains(key: String?): Boolean = data.containsKey(key)
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+      private val pending = mutableMapOf<String, Any?>()
+      private val removals = mutableSetOf<String>()
+      private var clearAll = false
+      override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply { if (key != null) pending[key] = values }
+      override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
+      override fun remove(key: String?): SharedPreferences.Editor = apply { if (key != null) removals.add(key) }
+      override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+      override fun commit(): Boolean { apply(); return true }
+      override fun apply() {
+        if (clearAll) data.clear()
+        removals.forEach { data.remove(it) }
+        data.putAll(pending)
+      }
     }
   }
 }

@@ -125,7 +125,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 nonceOverride: nonce);
 
             Assert.That(env.ciphertextB64, Is.EqualTo("ZSk7Wj0fiv21g4L0OWTIibLAOjPhuMs9QXMg5qqV8TK6waIMWJ8jfV5RskZXgTMP"));
-            Assert.That(env.macB64, Is.EqualTo("tDyyjAEzf3SkAyppMAxQvbpWiLh8Un1MjzNln8p15TU="));
+            Assert.That(env.macB64, Is.EqualTo("fLFoeAbPJuDTVVUSwJOIz2rfgYWuIeyyXM91a4A9Hjo="));
 
             string envJson = env.ToJson();
             var seenNonces = new HashSet<string>(StringComparer.Ordinal);
@@ -178,6 +178,13 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(
                 LanSyncCrypto.TryDecryptEnvelope(masterKey, sessionId, LanSyncCrypto.DirectionClientToDesktop, tamperedMac, timestampMs, out _, out _),
                 Is.False);
+
+            // Nonce tamper rejection (MAC covers nonce)
+            string tamperedNonce = envJson.Replace(nonce, "nonce_tampered_999");
+            Assert.That(
+                LanSyncCrypto.TryDecryptEnvelope(masterKey, sessionId, LanSyncCrypto.DirectionClientToDesktop, tamperedNonce, timestampMs, out _, out string nonceTamperErr),
+                Is.False);
+            Assert.That(nonceTamperErr, Does.Contain("MAC"));
 
             // Session ID mismatch & direction mismatch
             Assert.That(
@@ -483,6 +490,94 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             foreach (string file in Directory.GetFiles(uiDir, "*.cs", SearchOption.AllDirectories))
             {
                 Assert.That(File.ReadAllText(file), Does.Not.Contain("DllImport"), file);
+            }
+        }
+
+        [Test]
+        public async Task LanQrSyncService_AbortsStalledClientTimeout_AndEnforcesConcurrentClientGate()
+        {
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            var ctx = new CompanionContext(clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+
+            var syncSvc = new LanQrSyncService
+            {
+                ClientIoTimeoutMsOverride = 250
+            };
+            syncSvc.Initialize(ctx);
+
+            var stalledClients = new List<TcpClient>();
+            try
+            {
+                LanSyncSession session = syncSvc.StartPairingSession(
+                    ttlSeconds: 300,
+                    bindAddressOverride: IPAddress.Loopback,
+                    advertisedHostOverride: "127.0.0.1");
+                Assert.That(LanSyncPairingUri.TryParse(session.PairingUri, clock.UtcNowMs, out LanSyncPairingUri parsedUri, out _), Is.True);
+
+                // Saturate MaxConcurrentClients (4) with silent stalled sockets that never send bytes
+                for (int i = 0; i < LanQrSyncService.MaxConcurrentClients; i++)
+                {
+                    var tcp = new TcpClient();
+                    await tcp.ConnectAsync(IPAddress.Loopback, parsedUri.Port);
+                    stalledClients.Add(tcp);
+                }
+
+                // Wait for the 250ms per-client I/O timeout to abort all 4 stalled peers and release the gate
+                await Task.Delay(750);
+
+                // A legitimate sync client must now acquire the gate and complete cleanly
+                var clientBundle = new CompanionBackupBundleDto
+                {
+                    exportedAtMs = clock.UtcNowMs + 50L,
+                    memoryBlocks = new List<MemoryBlockDto>
+                    {
+                        new MemoryBlockDto { id = "gate_ok_1", category = "Projects", content = "Recovered after stalled peers", updatedAtMs = 1500L, isPinned = true }
+                    }
+                };
+                string clientJson = CompanionBackupSerializer.ExportJson(clientBundle, prettyPrint: false);
+                LanSyncEnvelope reqEnv = LanSyncCrypto.EncryptEnvelope(
+                    parsedUri.MasterKey,
+                    parsedUri.SessionId,
+                    LanSyncCrypto.DirectionClientToDesktop,
+                    clock.UtcNowMs,
+                    clientJson);
+
+                using (var goodTcp = new TcpClient())
+                {
+                    await goodTcp.ConnectAsync(IPAddress.Loopback, parsedUri.Port);
+                    using NetworkStream stream = goodTcp.GetStream();
+                    await LanSyncCrypto.WriteFramedUtf8Async(stream, reqEnv.ToJson(), CancellationToken.None);
+                    string replyEnvJson = await LanSyncCrypto.ReadFramedUtf8Async(stream, CancellationToken.None);
+
+                    Assert.That(
+                        LanSyncCrypto.TryDecryptEnvelope(
+                            parsedUri.MasterKey,
+                            parsedUri.SessionId,
+                            LanSyncCrypto.DirectionDesktopToClient,
+                            replyEnvJson,
+                            clock.UtcNowMs,
+                            out string replyPlain,
+                            out string replyErr),
+                        Is.True,
+                        replyErr);
+                    Assert.That(CompanionBackupSerializer.TryImportJson(replyPlain, out CompanionBackupBundleDto replyBundle, out _), Is.True);
+                    Assert.That(replyBundle.memoryBlocks.Any(b => b.id == "gate_ok_1"), Is.True);
+                }
+
+                syncSvc.Tick(0.016f);
+                Assert.That(syncSvc.CompletedSyncCount, Is.EqualTo(1));
+                syncSvc.StopPairingSession();
+            }
+            finally
+            {
+                for (int i = 0; i < stalledClients.Count; i++)
+                {
+                    try { stalledClients[i].Dispose(); } catch { }
+                }
+                syncSvc.Dispose();
             }
         }
     }

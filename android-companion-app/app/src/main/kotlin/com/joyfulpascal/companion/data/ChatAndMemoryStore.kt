@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.content.edit
 import androidx.core.database.sqlite.transaction
+import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -268,6 +269,15 @@ internal class ChatAndMemoryStore(
 
   suspend fun removePinnedMemory(fact: String): List<String> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
+      val target = fact.trim()
+      if (target.isEmpty()) {
+        val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+        return@synchronized if (db != null) {
+          readAndMigratePinnedMemoriesLocked(db)
+        } else {
+          loadMemoryBlocksLocked().filter { it.isPinned }.map { it.content }
+        }
+      }
       val db = runCatching { dbHelper.writableDatabase }.getOrNull()
       val remaining = if (db != null) {
         val idsToDelete = mutableListOf<Long>()
@@ -275,8 +285,8 @@ internal class ChatAndMemoryStore(
           while (cursor.moveToNext()) {
             val id = cursor.getLong(0)
             val rawFact = cursor.getString(1)
-            val decrypted = cryptoManager.decrypt(rawFact)
-            if (decrypted == fact || rawFact == fact) {
+            val decrypted = cryptoManager.decrypt(rawFact).trim()
+            if (decrypted == target || rawFact.trim() == target) {
               idsToDelete.add(id)
             }
           }
@@ -290,9 +300,9 @@ internal class ChatAndMemoryStore(
         }
         readAndMigratePinnedMemoriesLocked(db)
       } else {
-        loadMemoryBlocksLocked().filter { it.isPinned && it.content != fact }.map { it.content }
+        loadMemoryBlocksLocked().filter { it.isPinned && it.content.trim() != target }.map { it.content }
       }
-      syncPinnedFactIntoMemoryBlocksLocked(fact.trim(), isPinned = false)
+      syncPinnedFactIntoMemoryBlocksLocked(target, isPinned = false)
       remaining
     }
   }
@@ -347,10 +357,11 @@ internal class ChatAndMemoryStore(
   }
 
   private fun syncPinnedFactIntoMemoryBlocksLocked(fact: String, isPinned: Boolean) {
-    if (fact.isBlank()) return
+    val cleanFact = fact.trim()
+    if (cleanFact.isBlank()) return
     val current = loadMemoryBlocksLocked().toMutableList()
     val now = System.currentTimeMillis()
-    val idx = current.indexOfFirst { it.content.equals(fact, ignoreCase = true) }
+    val idx = current.indexOfFirst { it.content.trim().equals(cleanFact, ignoreCase = true) }
     if (idx >= 0) {
       if (isPinned) {
         current[idx] = current[idx].copy(isPinned = true, updatedAtMs = now)
@@ -361,8 +372,8 @@ internal class ChatAndMemoryStore(
       current.add(
         MemoryBlock(
           id = UUID.randomUUID().toString(),
-          category = DataRepository.inferMemoryCategory(fact),
-          content = fact,
+          category = DataRepository.inferMemoryCategory(cleanFact),
+          content = cleanFact,
           confidence = 1.0f,
           createdAtMs = now,
           updatedAtMs = now,
@@ -392,6 +403,10 @@ internal class ChatAndMemoryStore(
   }
 
   fun exportSyncBundle(nowMs: Long = System.currentTimeMillis()): CompanionSyncBundle = synchronized(repoLock) {
+    exportSyncBundleLocked(nowMs)
+  }
+
+  private fun exportSyncBundleLocked(nowMs: Long): CompanionSyncBundle {
     val settings = settingsStore.loadSettings()
     val blocks = loadMemoryBlocksLocked()
     val db = runCatching { dbHelper.writableDatabase }.getOrNull()
@@ -404,7 +419,7 @@ internal class ChatAndMemoryStore(
     val focus = settingsStore.loadDailyFocusHistory()
     val arcs = settingsStore.loadStoryArcProgress()
 
-    CompanionSyncBundle(
+    return CompanionSyncBundle(
       schemaVersion = 2,
       exportedAtMs = nowMs,
       settings = settings,
@@ -417,6 +432,66 @@ internal class ChatAndMemoryStore(
   }
 
   fun applyMergedSyncBundle(merged: CompanionSyncBundle) = synchronized(repoLock) {
+    applyMergedSyncBundleLocked(merged)
+  }
+
+  fun applyMergedSyncBundleWithLocalCatchup(
+    merged: CompanionSyncBundle,
+    exportedLocalBundle: CompanionSyncBundle
+  ): CompanionSyncBundle = synchronized(repoLock) {
+    val currentLocal = exportSyncBundleLocked(nowMs = System.currentTimeMillis())
+    val exportTs = exportedLocalBundle.exportedAtMs
+
+    val exportedMsgIds = exportedLocalBundle.chatHistory.mapTo(HashSet()) { it.id }
+    val newMessages = currentLocal.chatHistory.filter { msg ->
+      msg.timestampMs > exportTs || msg.id !in exportedMsgIds
+    }
+
+    val exportedBlockIds = exportedLocalBundle.memoryBlocks.mapTo(HashSet()) { it.id }
+    val exportedBlockContents = exportedLocalBundle.memoryBlocks.mapTo(HashSet()) { it.content.trim().lowercase() }
+    val newBlocks = currentLocal.memoryBlocks.filter { block ->
+      block.updatedAtMs > exportTs ||
+        (block.id !in exportedBlockIds && block.content.trim().lowercase() !in exportedBlockContents)
+    }
+
+    val exportedPins = exportedLocalBundle.pinnedMemories.mapTo(HashSet()) { it.trim().lowercase() }
+    val newPins = currentLocal.pinnedMemories.filter { pin ->
+      pin.trim().lowercase() !in exportedPins
+    }
+
+    val exportedFocus = exportedLocalBundle.resolveDailyFocusHistory().toSet()
+    val newFocus = currentLocal.dailyFocusHistory.filter { it !in exportedFocus }
+
+    val exportedArcs = exportedLocalBundle.storyArcs.toSet()
+    val newArcs = currentLocal.storyArcs.filter { it !in exportedArcs }
+
+    val hasLocalUpdates = newMessages.isNotEmpty() ||
+      newBlocks.isNotEmpty() ||
+      newPins.isNotEmpty() ||
+      newFocus.isNotEmpty() ||
+      newArcs.isNotEmpty()
+
+    val finalBundle = if (hasLocalUpdates) {
+      val catchupDelta = CompanionSyncBundle(
+        schemaVersion = 2,
+        exportedAtMs = merged.exportedAtMs,
+        settings = merged.settings,
+        pinnedMemories = newPins,
+        memoryBlocks = newBlocks,
+        chatHistory = newMessages,
+        dailyFocusHistory = newFocus,
+        storyArcs = newArcs
+      )
+      LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
+    } else {
+      merged
+    }
+
+    applyMergedSyncBundleLocked(finalBundle)
+    finalBundle
+  }
+
+  private fun applyMergedSyncBundleLocked(merged: CompanionSyncBundle) {
     settingsStore.saveSettingsLocked(merged.settings)
 
     val safeBlocks = merged.memoryBlocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)

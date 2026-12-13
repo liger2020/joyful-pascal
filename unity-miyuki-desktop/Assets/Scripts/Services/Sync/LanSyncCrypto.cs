@@ -463,9 +463,9 @@ namespace JoyfulPascal.Desktop.Sync
             macKey = hmac.ComputeHash(MacContext);
         }
 
-        public static byte[] BuildAuthBytes(string sessionId, string direction, long timestampMs, byte[] iv, byte[] ciphertext)
+        public static byte[] BuildAuthBytes(string sessionId, string direction, string nonce, long timestampMs, byte[] iv, byte[] ciphertext)
         {
-            string header = $"v{ProtocolVersion}|{sessionId}|{direction}|{timestampMs.ToString(CultureInfo.InvariantCulture)}|";
+            string header = $"v{ProtocolVersion}|{sessionId}|{direction}|{nonce}|{timestampMs.ToString(CultureInfo.InvariantCulture)}|";
             byte[] headerBytes = Encoding.UTF8.GetBytes(header);
             var authBytes = new byte[headerBytes.Length + iv.Length + ciphertext.Length];
             Buffer.BlockCopy(headerBytes, 0, authBytes, 0, headerBytes.Length);
@@ -524,7 +524,7 @@ namespace JoyfulPascal.Desktop.Sync
                 ciphertext = encryptor.TransformFinalBlock(plainBytes, 0, plainBytes.Length);
             }
 
-            byte[] authBytes = BuildAuthBytes(sessionId, direction, timestampMs, iv, ciphertext);
+            byte[] authBytes = BuildAuthBytes(sessionId, direction, nonce, timestampMs, iv, ciphertext);
             byte[] mac;
             using (var hmac = new HMACSHA256(macKey))
             {
@@ -656,7 +656,7 @@ namespace JoyfulPascal.Desktop.Sync
             }
 
             DeriveSubkeys(masterKey, out byte[] encKey, out byte[] macKey);
-            byte[] authBytes = BuildAuthBytes(sessionId, direction, timestampMs, iv, ciphertext);
+            byte[] authBytes = BuildAuthBytes(sessionId, direction, nonce, timestampMs, iv, ciphertext);
             byte[] expectedMac;
             using (var hmac = new HMACSHA256(macKey))
             {

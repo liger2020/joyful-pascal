@@ -46,6 +46,10 @@ namespace JoyfulPascal.Desktop.Sync
     public sealed class LanQrSyncService : ICompanionModule, IDisposable
     {
         public const int DefaultPairingTtlSeconds = 300;
+        public const int MaxConcurrentClients = 4;
+        public const int ClientIoTimeoutMs = 10000;
+
+        public int ClientIoTimeoutMsOverride { get; set; } = ClientIoTimeoutMs;
 
         private readonly object _sessionLock = new object();
         private readonly object _storageSyncLock = new object();
@@ -150,7 +154,8 @@ namespace JoyfulPascal.Desktop.Sync
                 throw new InvalidOperationException($"Refusing to advertise disallowed host '{host}'.");
             }
 
-            IPAddress bindAddr = bindAddressOverride ?? IPAddress.Any;
+            IPAddress bindAddr = bindAddressOverride
+                ?? (LanIpValidator.TryParseAllowedAddress(host, out IPAddress selectedAddr) ? selectedAddr : IPAddress.Loopback);
             var listener = new TcpListener(bindAddr, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -329,25 +334,40 @@ namespace JoyfulPascal.Desktop.Sync
 
         private async Task AcceptLoopAsync(TcpListener listener, LanSyncSession session, CancellationToken ct)
         {
+            var clientGate = new SemaphoreSlim(MaxConcurrentClients, MaxConcurrentClients);
             while (!ct.IsCancellationRequested)
             {
+                bool gateAcquired = false;
                 TcpClient client = null;
                 try
                 {
+                    await clientGate.WaitAsync(ct).ConfigureAwait(false);
+                    gateAcquired = true;
                     client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
-                    _ = Task.Run(() => HandleClientAsync(client, session, ct));
+                    TcpClient acceptedClient = client;
+                    client = null;
+                    Task.Run(() => HandleClientWithGateAsync(acceptedClient, session, clientGate, ct))
+                        .SafeFireAndForget("LanQrSyncService.HandleClient");
+                }
+                catch (OperationCanceledException)
+                {
+                    if (gateAcquired) clientGate.Release();
+                    break;
                 }
                 catch (ObjectDisposedException)
                 {
+                    if (gateAcquired) clientGate.Release();
                     break;
                 }
                 catch (SocketException)
                 {
+                    if (gateAcquired) clientGate.Release();
                     if (ct.IsCancellationRequested) break;
                 }
                 catch (Exception ex)
                 {
                     client?.Dispose();
+                    if (gateAcquired) clientGate.Release();
                     if (!ct.IsCancellationRequested)
                     {
                         EnqueueStatusUpdate($"Accept error: {ex.Message}");
@@ -356,86 +376,122 @@ namespace JoyfulPascal.Desktop.Sync
             }
         }
 
+        private async Task HandleClientWithGateAsync(
+            TcpClient client,
+            LanSyncSession session,
+            SemaphoreSlim clientGate,
+            CancellationToken ct)
+        {
+            try
+            {
+                await HandleClientAsync(client, session, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                clientGate.Release();
+            }
+        }
+
         private async Task HandleClientAsync(TcpClient client, LanSyncSession session, CancellationToken ct)
         {
             using (client)
-            using (CancellationTokenRegistration cancelReg = ct.Register(() => SafeExecution.TryBestEffort(() => client.Close())))
             {
+                if (ct.IsCancellationRequested) return;
+
+                CancellationTokenSource ioCts;
                 try
                 {
-                    client.ReceiveTimeout = 10000;
-                    client.SendTimeout = 10000;
-                    using NetworkStream stream = client.GetStream();
+                    ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
 
-                    string reqEnvelopeJson = await LanSyncCrypto.ReadFramedUtf8Async(stream, ct).ConfigureAwait(false);
-                    long nowMs = NowUtcMs();
-
-                    if (!session.TryDecryptClientFrame(reqEnvelopeJson, nowMs, out string remoteBundleJson, out string decErr))
+                int ioTimeoutMs = Math.Max(50, ClientIoTimeoutMsOverride);
+                using (ioCts)
+                {
+                    ioCts.CancelAfter(ioTimeoutMs);
+                    CancellationToken ioCt = ioCts.Token;
+                    using (CancellationTokenRegistration cancelReg = ioCt.Register(() => SafeExecution.TryBestEffort(() => client.Close())))
                     {
-                        EnqueueStatusUpdate($"Rejected LAN packet: {decErr}");
-                        return;
-                    }
-
-                    if (!CompanionBackupSerializer.TryImportJson(remoteBundleJson, out CompanionBackupBundleDto remoteBundle, out string parseErr))
-                    {
-                        EnqueueStatusUpdate($"Rejected bundle JSON: {parseErr}");
-                        return;
-                    }
-
-                    CompanionBackupBundleDto merged;
-                    LanSyncMergeReport report;
-                    lock (_storageSyncLock)
-                    {
-                        CompanionBackupBundleDto localBundle = _storage != null
-                            ? _storage.ExportBackupBundle()
-                            : new CompanionBackupBundleDto();
-                        merged = LanSyncMergeEngine.MergeBundles(localBundle, remoteBundle, out report);
-
-                        if (_storage is DesktopStateRepository repo)
+                        try
                         {
-                            // Persist atomically under repository lock without touching Unity UI on background thread
-                            repo.ApplyBackupBundle(merged, publishEvents: false);
-                        }
-                        else
-                        {
-                            _storage?.ApplyBackupBundle(merged);
-                        }
-                    }
+                            client.ReceiveTimeout = ioTimeoutMs;
+                            client.SendTimeout = ioTimeoutMs;
+                            using NetworkStream stream = client.GetStream();
 
-                    string mergedJson = CompanionBackupSerializer.ExportJson(merged, prettyPrint: false);
-                    LanSyncEnvelope replyEnv = session.EncryptDesktopReply(mergedJson, NowUtcMs());
-                    await LanSyncCrypto.WriteFramedUtf8Async(stream, replyEnv.ToJson(), ct).ConfigureAwait(false);
+                            string reqEnvelopeJson = await LanSyncCrypto.ReadFramedUtf8Async(stream, ioCt).ConfigureAwait(false);
+                            long nowMs = NowUtcMs();
 
-                    _mainThreadQueue.Enqueue(() =>
-                    {
-                        _completedSyncCount++;
-                        _lastReport = report;
-                        _statusText = report.ToSummaryString();
-
-                        if (_storage is DesktopStateRepository && _eventBus != null)
-                        {
-                            var tasks = new TasksAndRemindersStateDto
+                            if (!session.TryDecryptClientFrame(reqEnvelopeJson, nowMs, out string remoteBundleJson, out string decErr))
                             {
-                                todos = merged.todos,
-                                reminders = merged.reminders
-                            };
-                            _eventBus.Publish(new SettingsUpdatedEvent(merged.settings.Clone(), merged.desktopSettings.Clone()));
-                            _eventBus.Publish(new TasksAndRemindersUpdatedEvent(tasks));
-                            _eventBus.Publish(new MemoryMindMapUpdatedEvent(merged.memoryBlocks));
-                        }
+                                EnqueueStatusUpdate($"Rejected LAN packet: {decErr}");
+                                return;
+                            }
 
-                        PublishStateChanged();
-                    });
-                }
-                catch (OperationCanceledException)
-                {
-                    // Expected during stop/shutdown
-                }
-                catch (Exception ex)
-                {
-                    if (!ct.IsCancellationRequested)
-                    {
-                        EnqueueStatusUpdate($"Sync error: {ex.Message}");
+                            if (!CompanionBackupSerializer.TryImportJson(remoteBundleJson, out CompanionBackupBundleDto remoteBundle, out string parseErr))
+                            {
+                                EnqueueStatusUpdate($"Rejected bundle JSON: {parseErr}");
+                                return;
+                            }
+
+                            CompanionBackupBundleDto merged;
+                            LanSyncMergeReport report;
+                            lock (_storageSyncLock)
+                            {
+                                CompanionBackupBundleDto localBundle = _storage != null
+                                    ? _storage.ExportBackupBundle()
+                                    : new CompanionBackupBundleDto();
+                                merged = LanSyncMergeEngine.MergeBundles(localBundle, remoteBundle, out report);
+
+                                if (_storage is DesktopStateRepository repo)
+                                {
+                                    // Persist atomically under repository lock without touching Unity UI on background thread
+                                    repo.ApplyBackupBundle(merged, publishEvents: false);
+                                }
+                                else
+                                {
+                                    _storage?.ApplyBackupBundle(merged);
+                                }
+                            }
+
+                            string mergedJson = CompanionBackupSerializer.ExportJson(merged, prettyPrint: false);
+                            LanSyncEnvelope replyEnv = session.EncryptDesktopReply(mergedJson, NowUtcMs());
+                            await LanSyncCrypto.WriteFramedUtf8Async(stream, replyEnv.ToJson(), ioCt).ConfigureAwait(false);
+
+                            _mainThreadQueue.Enqueue(() =>
+                            {
+                                _completedSyncCount++;
+                                _lastReport = report;
+                                _statusText = report.ToSummaryString();
+
+                                if (_storage is DesktopStateRepository && _eventBus != null)
+                                {
+                                    var tasks = new TasksAndRemindersStateDto
+                                    {
+                                        todos = merged.todos,
+                                        reminders = merged.reminders
+                                    };
+                                    _eventBus.Publish(new SettingsUpdatedEvent(merged.settings.Clone(), merged.desktopSettings.Clone()));
+                                    _eventBus.Publish(new TasksAndRemindersUpdatedEvent(tasks));
+                                    _eventBus.Publish(new MemoryMindMapUpdatedEvent(merged.memoryBlocks));
+                                }
+
+                                PublishStateChanged();
+                            });
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // Expected during per-client I/O timeout or stop/shutdown
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!ioCt.IsCancellationRequested)
+                            {
+                                EnqueueStatusUpdate($"Sync error: {ex.Message}");
+                            }
+                        }
                     }
                 }
             }

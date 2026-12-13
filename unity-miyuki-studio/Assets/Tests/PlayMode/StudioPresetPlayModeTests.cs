@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -244,6 +245,7 @@ namespace JoyfulPascal.Companion.Tests.PlayMode
 
                 Assert.That(backdrop.AvatarContext, Is.SameAs(primaryBridge.AvatarContext));
                 Assert.That(envDirector.AvatarContext, Is.SameAs(primaryBridge.AvatarContext));
+                Assert.That(envDirector.AvatarContext.IsPrimaryAvatar, Is.True);
                 Assert.That(secondaryBridge.WardrobeController, Is.SameAs(secondaryWardrobe));
                 Assert.That(secondaryBridge.WardrobeController, Is.Not.SameAs(primaryBridge.WardrobeController));
                 Assert.That(secondaryBridge.ActivityController, Is.SameAs(secondaryActivity));
@@ -251,12 +253,39 @@ namespace JoyfulPascal.Companion.Tests.PlayMode
                 Assert.That(secondaryBridge.DanceController, Is.SameAs(secondaryDance));
                 Assert.That(secondaryBridge.DanceController, Is.Not.SameAs(primaryBridge.DanceController));
 
+                const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+                Assert.That(typeof(MiyukiActivityController).GetField("cameraDirector", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiActivityController).GetField("teacupTransform", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiActivityController).GetField("saucerTransform", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiActivityController).GetField("deskChairTransform", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiActivityController).GetField("holoKeyboardTransform", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiActivityController).GetField("forearmShadowLeft", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiActivityController).GetField("forearmShadowRight", privateInstance)?.GetValue(secondaryActivity), Is.Null);
+                Assert.That(typeof(MiyukiDanceController).GetField("backdropController", privateInstance)?.GetValue(secondaryDance), Is.Null);
+                Assert.That(typeof(MiyukiDanceController).GetField("cameraDirector", privateInstance)?.GetValue(secondaryDance), Is.Null);
+
+                Camera mainCam = Camera.main;
+                Assert.That(mainCam, Is.Not.Null);
+                Vector3 camPosBefore = mainCam.transform.position;
+                Quaternion camRotBefore = mainCam.transform.rotation;
+                float camFovBefore = mainCam.fieldOfView;
+                Color camBgBefore = mainCam.backgroundColor;
+                int camMaskBefore = mainCam.cullingMask;
+
                 secondaryBridge.SetRoomRealismBlend(0.95f);
                 secondaryBridge.SetAvatarRenderStyle("SemiRealisticPBR");
+                secondaryBridge.SetCameraPreset("face");
+                secondaryBridge.SetDesktopOverlayMode(true);
+                secondaryBridge.SetArPassthrough(true);
                 yield return null;
 
                 Assert.That(Shader.GetGlobalFloat("_MiyukiRoomRealismBlend"), Is.EqualTo(0.35f).Within(1e-4f));
                 Assert.That(MiyukiOutlineRenderFeature.SuppressOutlines, Is.False);
+                Assert.That(mainCam.transform.position, Is.EqualTo(camPosBefore));
+                Assert.That(mainCam.transform.rotation, Is.EqualTo(camRotBefore));
+                Assert.That(mainCam.fieldOfView, Is.EqualTo(camFovBefore).Within(1e-4f));
+                Assert.That(mainCam.backgroundColor, Is.EqualTo(camBgBefore));
+                Assert.That(mainCam.cullingMask, Is.EqualTo(camMaskBefore));
                 LogAssert.NoUnexpectedReceived();
             }
             finally

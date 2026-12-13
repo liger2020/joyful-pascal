@@ -21,6 +21,7 @@ import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.ModelStats
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.sync.LanSyncClient
+import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import com.joyfulpascal.companion.ui.components.VrmViewportController
 import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
@@ -156,6 +157,34 @@ class MainScreenViewModel(
   )
 
   init {
+    viewportController.onVrmaDanceStateChangedListener = { playing, name ->
+      _uiState.update { state ->
+        val resolvedName = if (playing) {
+          name.ifBlank { state.activeVrmaDanceName }
+        } else {
+          state.activeVrmaDanceName
+        }
+        val finishedBanner = if (!playing && state.isVrmaDancePlaying) {
+          "Dance finished${resolvedName?.let { ": $it" } ?: ""}"
+        } else {
+          state.statusBannerMessage
+        }
+        state.copy(
+          isVrmaDancePlaying = playing,
+          activeVrmaDanceName = resolvedName,
+          statusBannerMessage = finishedBanner
+        )
+      }
+    }
+    viewportController.onVrmaDanceErrorListener = { errorMsg ->
+      _uiState.update { state ->
+        state.copy(
+          isVrmaDancePlaying = false,
+          statusBannerMessage = "Dance error: $errorMsg"
+        )
+      }
+    }
+
     viewModelScope.launch(Dispatchers.IO) {
       val savedSettings = repository.loadSettings()
       val modelTarget = repository.resolveModelLoadTarget(savedSettings.activeModelSource)
@@ -950,8 +979,17 @@ class MainScreenViewModel(
 
       val result = withContext(Dispatchers.IO) {
         val localBundle = repository.exportSyncBundle()
-        lanSyncClient.syncWithDesktop(trimmed, localBundle).onSuccess { syncRes ->
-          repository.applyMergedSyncBundle(syncRes.mergedBundle)
+        lanSyncClient.syncWithDesktop(trimmed, localBundle).map { syncRes ->
+          val finalBundle = repository.applyMergedSyncBundleWithLocalCatchup(
+            merged = syncRes.mergedBundle,
+            exportedLocalBundle = localBundle
+          )
+          val finalReport = syncRes.report.copy(
+            memoriesCount = finalBundle.memoryBlocks.size,
+            chatMessagesCount = finalBundle.chatHistory.size,
+            focusDaysCount = finalBundle.resolveDailyFocusHistory().size
+          )
+          LanSyncResult(mergedBundle = finalBundle, report = finalReport)
         }
       }
 
@@ -1065,6 +1103,8 @@ class MainScreenViewModel(
     soundscapeEngine.shutdown()
     voiceManager.shutdown()
     geminiNanoEngine.close()
+    viewportController.onVrmaDanceStateChangedListener = null
+    viewportController.onVrmaDanceErrorListener = null
     viewportController.detachWebView()
   }
 }

@@ -1358,8 +1358,14 @@ namespace JoyfulPascal.Miyuki.Core
                 bridge = context.BridgeBehaviour ?? (context.PoseHost as MonoBehaviour);
                 _poseHost = context.PoseHost ?? (bridge as IMiyukiAvatarPoseHost);
             }
-            if (context.BackdropController != null) backdropController = context.BackdropController;
-            if (context.CameraDirector != null) cameraDirector = context.CameraDirector;
+            if (context.BackdropController != null || !context.IsPrimaryAvatar)
+            {
+                backdropController = context.BackdropController;
+            }
+            if (context.CameraDirector != null || !context.IsPrimaryAvatar)
+            {
+                cameraDirector = context.CameraDirector;
+            }
             if (context.WardrobeController != null)
             {
                 wardrobeController = context.WardrobeController;

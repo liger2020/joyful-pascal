@@ -33,6 +33,21 @@ CS_LAN_CRYPTO_PATH = (
 CS_BACKDROP_PATH = (
     REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Runtime" / "MiyukiBackdropController.cs"
 )
+CS_MOTION_DYNAMICS_PATH = (
+    REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Runtime" / "MiyukiMotionDynamics.cs"
+)
+CS_STYLE_PROFILE_PATH = (
+    REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Runtime" / "MiyukiAvatarStyleProfile.cs"
+)
+CS_WINDOW_TYPES_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "DesktopWindowTypes.cs"
+)
+CS_VOICE_PROSODY_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Services" / "Voice" / "VoiceProsodyMapper.cs"
+)
+CS_LLM_PROVIDER_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "ILlmProvider.cs"
+)
 
 KT_MODELS_PATH = (
     REPO_ROOT
@@ -72,6 +87,20 @@ KT_LAN_CRYPTO_PATH = (
     / "companion"
     / "sync"
     / "LanSyncCrypto.kt"
+)
+KT_WEBVIEW_PATH = (
+    REPO_ROOT
+    / "android-companion-app"
+    / "app"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "com"
+    / "joyfulpascal"
+    / "companion"
+    / "ui"
+    / "components"
+    / "VrmWebViewViewport.kt"
 )
 
 
@@ -121,18 +150,96 @@ def _extract_cs_dict_keys(method_body: str, exclude: Set[str] | None = None) -> 
 
 
 def _extract_cs_public_fields(class_body: str) -> Set[str]:
-    return set(
-        re.findall(
-            r"^\s*public\s+(?!const\b|static\b|class\b|sealed\b)[A-Za-z0-9_<>\[\]?]+\s+([A-Za-z0-9_]+)\s*(?:=|;)",
-            class_body,
-            flags=re.MULTILINE,
-        )
+    return set(_extract_cs_public_field_types(class_body).keys())
+
+
+def _extract_cs_public_field_types(class_body: str) -> Dict[str, str]:
+    matches = re.findall(
+        r"^\s*public\s+(?!const\b|static\b|class\b|sealed\b)([A-Za-z0-9_<>\[\]?]+)\s+([A-Za-z0-9_]+)\s*(?:=|;)",
+        class_body,
+        flags=re.MULTILINE,
     )
+    return {name: typ for typ, name in matches}
 
 
 def _extract_kt_data_class_fields(kt_text: str, class_name: str) -> Set[str]:
+    return set(_extract_kt_data_class_field_types(kt_text, class_name).keys())
+
+
+def _extract_kt_data_class_field_types(kt_text: str, class_name: str) -> Dict[str, str]:
     block = _extract_paren_block(kt_text, f"data class {class_name}(")
-    return set(re.findall(r"^\s*(?:val|var)\s+([A-Za-z0-9_]+)\s*:", block, flags=re.MULTILINE))
+    matches = re.findall(
+        r"^\s*(?:val|var)\s+([A-Za-z0-9_]+)\s*:\s*([A-Za-z0-9_<>\?]+)",
+        block,
+        flags=re.MULTILINE,
+    )
+    return {name: typ for name, typ in matches}
+
+
+def _extract_enum_members(text: str, anchor: str) -> Set[str]:
+    block = _extract_brace_block(text, anchor)
+    members: Set[str] = set()
+    for raw_line in block.splitlines():
+        line = raw_line.strip().rstrip(",")
+        if not line or line in ("{", "}") or line.startswith("//"):
+            continue
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\b", line)
+        if m:
+            members.add(m.group(1))
+    return members
+
+
+def _schema_allowed_types(prop_schema: Dict[str, Any], defs: Dict[str, Any]) -> Set[str]:
+    if "type" in prop_schema:
+        t = prop_schema["type"]
+        return set(t) if isinstance(t, list) else {t}
+    if "$ref" in prop_schema:
+        ref_name = prop_schema["$ref"].split("/")[-1]
+        return _schema_allowed_types(defs[ref_name], defs)
+    if "oneOf" in prop_schema:
+        allowed: Set[str] = set()
+        for sub in prop_schema["oneOf"]:
+            allowed |= _schema_allowed_types(sub, defs)
+        return allowed
+    raise AssertionError(f"Unsupported schema type spec: {prop_schema}")
+
+
+def _cs_type_to_schema_types(cs_type: str) -> Set[str]:
+    if cs_type == "string":
+        return {"string"}
+    if cs_type in ("int", "long"):
+        return {"integer"}
+    if cs_type in ("float", "double"):
+        return {"number"}
+    if cs_type == "bool":
+        return {"boolean"}
+    if cs_type.startswith("List<"):
+        return {"array"}
+    if cs_type.endswith("Dto"):
+        return {"object"}
+    raise AssertionError(f"Unmapped C# field type: {cs_type}")
+
+
+def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
+    nullable = kt_type.endswith("?")
+    base = kt_type[:-1] if nullable else kt_type
+    if base in ("String", "MessageRole", "MemoryCategory"):
+        out = {"string"}
+    elif base in ("Int", "Long"):
+        out = {"integer"}
+    elif base in ("Float", "Double"):
+        out = {"number"}
+    elif base == "Boolean":
+        out = {"boolean"}
+    elif base.startswith("List<"):
+        out = {"array"}
+    elif base in ("BodyProportions", "CompanionSettings", "DesktopFocusBridge"):
+        out = {"object"}
+    else:
+        raise AssertionError(f"Unmapped Kotlin field type: {kt_type}")
+    if nullable:
+        out.add("null")
+    return out
 
 
 def _make_valid_companion_settings() -> Dict[str, Any]:
@@ -385,85 +492,134 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_models = CS_MODELS_PATH.read_text(encoding="utf-8")
     cs_lan = CS_LAN_CRYPTO_PATH.read_text(encoding="utf-8")
     cs_backdrop = CS_BACKDROP_PATH.read_text(encoding="utf-8")
+    cs_motion = CS_MOTION_DYNAMICS_PATH.read_text(encoding="utf-8")
+    cs_style = CS_STYLE_PROFILE_PATH.read_text(encoding="utf-8")
+    cs_window = CS_WINDOW_TYPES_PATH.read_text(encoding="utf-8")
+    cs_voice = CS_VOICE_PROSODY_PATH.read_text(encoding="utf-8")
+    cs_llm = CS_LLM_PROVIDER_PATH.read_text(encoding="utf-8")
 
     kt_models = KT_MODELS_PATH.read_text(encoding="utf-8")
     kt_repo = KT_REPO_PATH.read_text(encoding="utf-8")
     kt_lan = KT_LAN_CRYPTO_PATH.read_text(encoding="utf-8")
+    kt_webview = KT_WEBVIEW_PATH.read_text(encoding="utf-8")
 
-    # 1. Top-level bundle fields
+    # 1. Top-level bundle fields (CompanionBackupSerializer + DesktopModels.cs + CompanionModels.kt)
     cs_export_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "public static string ExportJson("))
-    kt_bundle_keys = _extract_kt_data_class_fields(kt_models, "CompanionSyncBundle")
+    cs_dto_bundle_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class CompanionBackupBundleDto"))
+    kt_bundle_types = _extract_kt_data_class_field_types(kt_models, "CompanionSyncBundle")
     schema_top_keys = set(schema["properties"].keys())
+    assert set(cs_dto_bundle_types.keys()) == cs_export_keys
     assert cs_export_keys <= schema_top_keys
-    assert kt_bundle_keys <= schema_top_keys
-    assert cs_export_keys | kt_bundle_keys == schema_top_keys
+    assert set(kt_bundle_types.keys()) <= schema_top_keys
+    assert cs_export_keys | set(kt_bundle_types.keys()) == schema_top_keys
 
     # 2. CompanionSettings (22 fields) & BodyProportions (4 fields)
     cs_comp_block = _extract_brace_block(cs_ser, "private static Dictionary<string, object> SerializeCompanionSettings(")
     cs_body_keys = _extract_cs_dict_keys(_extract_brace_block(cs_comp_block, '"bodyProportions"'))
     cs_comp_keys = _extract_cs_dict_keys(cs_comp_block, exclude=cs_body_keys)
-    kt_comp_keys = _extract_kt_data_class_fields(kt_models, "CompanionSettings")
-    kt_body_keys = _extract_kt_data_class_fields(kt_models, "BodyProportions")
+    cs_dto_comp_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class CompanionSettingsDto"))
+    cs_dto_body_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class BodyProportionsDto"))
+    kt_comp_types = _extract_kt_data_class_field_types(kt_models, "CompanionSettings")
+    kt_body_types = _extract_kt_data_class_field_types(kt_models, "BodyProportions")
 
     assert len(cs_comp_keys) == 22
-    assert cs_comp_keys == set(defs["CompanionSettings"]["properties"].keys())
-    assert kt_comp_keys == set(defs["CompanionSettings"]["properties"].keys())
-    assert cs_body_keys == set(defs["BodyProportions"]["properties"].keys()) == kt_body_keys
+    assert cs_comp_keys == set(cs_dto_comp_types.keys()) == set(defs["CompanionSettings"]["properties"].keys()) == set(kt_comp_types.keys())
+    assert cs_body_keys == set(cs_dto_body_types.keys()) == set(defs["BodyProportions"]["properties"].keys()) == set(kt_body_types.keys())
     assert len(cs_body_keys) == 4
 
     # 3. DesktopSettings (69 fields)
     cs_desktop_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static Dictionary<string, object> SerializeDesktopSettings(")
     )
+    cs_dto_desktop_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class DesktopSettingsDto"))
     assert len(cs_desktop_keys) == 69
-    assert cs_desktop_keys == set(defs["DesktopSettings"]["properties"].keys())
+    assert cs_desktop_keys == set(cs_dto_desktop_types.keys()) == set(defs["DesktopSettings"]["properties"].keys())
 
     # 4. ChatMessage
     cs_chat_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static List<object> SerializeChatHistory(")
     )
-    kt_chat_keys = _extract_kt_data_class_fields(kt_models, "ChatMessage")
+    cs_dto_chat_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class ChatMessageDto"))
+    kt_chat_types = _extract_kt_data_class_field_types(kt_models, "ChatMessage")
     schema_chat_keys = set(defs["ChatMessage"]["properties"].keys())
+    assert cs_chat_keys == set(cs_dto_chat_types.keys())
     assert cs_chat_keys <= schema_chat_keys
-    assert kt_chat_keys == schema_chat_keys
+    assert set(kt_chat_types.keys()) == schema_chat_keys
     assert schema_chat_keys - cs_chat_keys == {"isStreaming"}
 
     # 5. MemoryBlock
     cs_mem_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static List<object> SerializeMemoryBlocks(")
     )
-    kt_mem_keys = _extract_kt_data_class_fields(kt_models, "MemoryBlock")
-    assert cs_mem_keys == set(defs["MemoryBlock"]["properties"].keys()) == kt_mem_keys
+    cs_dto_mem_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class MemoryBlockDto"))
+    kt_mem_types = _extract_kt_data_class_field_types(kt_models, "MemoryBlock")
+    assert cs_mem_keys == set(cs_dto_mem_types.keys()) == set(defs["MemoryBlock"]["properties"].keys()) == set(kt_mem_types.keys())
 
     # 6. DailyFocusBucket
     cs_focus_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static List<object> SerializeDailyFocusHistory(")
     )
-    kt_focus_keys = _extract_kt_data_class_fields(kt_models, "DailyFocusBucket")
-    assert cs_focus_keys == set(defs["DailyFocusBucket"]["properties"].keys()) == kt_focus_keys
+    cs_dto_focus_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class DailyFocusBucketDto"))
+    kt_focus_types = _extract_kt_data_class_field_types(kt_models, "DailyFocusBucket")
+    assert cs_focus_keys == set(cs_dto_focus_types.keys()) == set(defs["DailyFocusBucket"]["properties"].keys()) == set(kt_focus_types.keys())
 
     # 7. StoryArcProgress
-    cs_story_keys = _extract_cs_public_fields(_extract_brace_block(cs_models, "public sealed class StoryArcProgressDto"))
-    kt_story_keys = _extract_kt_data_class_fields(kt_models, "StoryArcProgress")
-    assert cs_story_keys == set(defs["StoryArcProgress"]["properties"].keys()) == kt_story_keys
+    cs_dto_story_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class StoryArcProgressDto"))
+    kt_story_types = _extract_kt_data_class_field_types(kt_models, "StoryArcProgress")
+    assert set(cs_dto_story_types.keys()) == set(defs["StoryArcProgress"]["properties"].keys()) == set(kt_story_types.keys())
 
     # 8. TodoItem & CompanionReminder
     cs_todo_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static List<object> SerializeTodos(")
     )
+    cs_dto_todo_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class TodoItemDto"))
     cs_rem_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static List<object> SerializeReminders(")
     )
-    assert cs_todo_keys == set(defs["TodoItem"]["properties"].keys())
-    assert cs_rem_keys == set(defs["CompanionReminder"]["properties"].keys())
+    cs_dto_rem_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class CompanionReminderDto"))
+    assert cs_todo_keys == set(cs_dto_todo_types.keys()) == set(defs["TodoItem"]["properties"].keys())
+    assert cs_rem_keys == set(cs_dto_rem_types.keys()) == set(defs["CompanionReminder"]["properties"].keys())
 
     # 9. LanSyncEnvelope (8 fields)
-    cs_env_keys = _extract_cs_dict_keys(_extract_brace_block(cs_lan, "public sealed class LanSyncEnvelope"))
-    kt_env_keys = _extract_kt_data_class_fields(kt_lan, "LanSyncEnvelope")
+    cs_env_block = _extract_brace_block(cs_lan, "public sealed class LanSyncEnvelope")
+    cs_env_keys = _extract_cs_dict_keys(cs_env_block)
+    cs_dto_env_types = _extract_cs_public_field_types(cs_env_block)
+    kt_env_types = _extract_kt_data_class_field_types(kt_lan, "LanSyncEnvelope")
     assert len(cs_env_keys) == 8
-    assert cs_env_keys == set(defs["LanSyncEnvelope"]["properties"].keys()) == kt_env_keys
+    assert cs_env_keys == set(cs_dto_env_types.keys()) == set(defs["LanSyncEnvelope"]["properties"].keys()) == set(kt_env_types.keys())
 
-    # 10. Canonical Enum parity (weatherPreset 9-form union, workPeriod, backdropPreset)
+    # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
+    type_checks = [
+        (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
+        (defs["CompanionSettings"]["properties"], cs_dto_comp_types, kt_comp_types),
+        (defs["BodyProportions"]["properties"], cs_dto_body_types, kt_body_types),
+        (defs["DesktopSettings"]["properties"], cs_dto_desktop_types, None),
+        (defs["ChatMessage"]["properties"], cs_dto_chat_types, kt_chat_types),
+        (defs["MemoryBlock"]["properties"], cs_dto_mem_types, kt_mem_types),
+        (defs["DailyFocusBucket"]["properties"], cs_dto_focus_types, kt_focus_types),
+        (defs["StoryArcProgress"]["properties"], cs_dto_story_types, kt_story_types),
+        (defs["TodoItem"]["properties"], cs_dto_todo_types, None),
+        (defs["CompanionReminder"]["properties"], cs_dto_rem_types, None),
+        (defs["LanSyncEnvelope"]["properties"], cs_dto_env_types, kt_env_types),
+    ]
+    for schema_props, cs_fields, kt_fields in type_checks:
+        for prop_name, prop_schema in schema_props.items():
+            allowed = _schema_allowed_types(prop_schema, defs)
+            if prop_name in cs_fields:
+                cs_t = _cs_type_to_schema_types(cs_fields[prop_name])
+                assert cs_t <= allowed, f"C# field {prop_name} ({cs_fields[prop_name]} -> {cs_t}) incompatible with schema {allowed}"
+            if kt_fields is not None and prop_name in kt_fields:
+                kt_t = _kt_type_to_schema_types(kt_fields[prop_name])
+                assert kt_t <= allowed, f"Kotlin field {prop_name} ({kt_fields[prop_name]} -> {kt_t}) incompatible with schema {allowed}"
+
+    # Verify nullable fields explicitly match schema nullability
+    assert kt_bundle_types["desktopSettings"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["desktopSettings"], defs)
+    assert kt_chat_types["tokensPerSec"].endswith("?")
+    assert "null" in _schema_allowed_types(defs["ChatMessage"]["properties"]["tokensPerSec"], defs)
+
+    # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
+    # 11a. weatherPreset (9-form union)
     cs_weather_fn = _extract_brace_block(cs_ser, "public static string NormalizeWeatherPreset(")
     kt_weather_fn = _extract_brace_block(kt_repo, "internal fun normalizeWeatherPreset(")
     cs_weather_vals = set(re.findall(r'return\s+"([^"]+)";', cs_weather_fn))
@@ -472,20 +628,100 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert len(schema_weather_vals) == 9
     assert cs_weather_vals | kt_weather_vals == schema_weather_vals
 
+    # 11b. workPeriod
     cs_work_fn = _extract_brace_block(cs_ser, "public static string NormalizeWorkPeriod(")
     kt_work_fn = _extract_brace_block(kt_repo, "internal fun normalizeWorkPeriod(")
     cs_work_vals = set(re.findall(r'return\s+"([^"]+)";', cs_work_fn))
     kt_work_vals = set(re.findall(r'->\s*"([^"]+)"', kt_work_fn))
     schema_work_vals = set(defs["CompanionSettings"]["properties"]["workPeriod"]["enum"])
-    assert cs_work_vals | kt_work_vals == schema_work_vals
+    assert cs_work_vals == kt_work_vals == schema_work_vals
 
+    # 11c. backdropPreset
     cs_backdrop_fn = _extract_brace_block(cs_backdrop, "public static string NormalizePresetName(")
-    kt_backdrop_fn = _extract_brace_block(kt_repo, "normalizeBackdropPreset(")
+    kt_backdrop_fn = _extract_brace_block(kt_repo, "internal fun normalizeBackdropPreset(")
     cs_backdrop_vals = set(re.findall(r'=>\s*"([^"]+)"', cs_backdrop_fn))
     kt_backdrop_vals = set(re.findall(r'->\s*"([^"]+)"', kt_backdrop_fn))
     schema_backdrop_vals = set(defs["CompanionSettings"]["properties"]["backdropPreset"]["enum"])
     assert len(schema_backdrop_vals) == 5
     assert cs_backdrop_vals == kt_backdrop_vals == schema_backdrop_vals
+
+    # 11d. environmentPreset
+    cs_env_fn = _extract_brace_block(cs_ser, "public static string NormalizeEnvironmentPreset(")
+    cs_env_vals = set(re.findall(r'return\s+"([^"]+)";', cs_env_fn))
+    kt_env_line = re.search(r"val\s+VALID_ENVIRONMENT_PRESETS\s*=\s*setOf\(([^)]+)\)", kt_webview)
+    assert kt_env_line is not None
+    kt_env_vals = set(re.findall(r'"([^"]+)"', kt_env_line.group(1)))
+    schema_env_vals = set(defs["CompanionSettings"]["properties"]["environmentPreset"]["enum"])
+    assert len(schema_env_vals) == 5
+    assert cs_env_vals == kt_env_vals == schema_env_vals
+
+    # 11e. interactionLiveliness
+    cs_live_fn = _extract_brace_block(cs_motion, "public static string Normalize(string raw)")
+    cs_live_vals = set(re.findall(r'return\s+"([^"]+)";', cs_live_fn))
+    kt_live_line = re.search(r"val\s+VALID_LIVELINESS\s*=\s*setOf\(([^)]+)\)", kt_webview)
+    assert kt_live_line is not None
+    kt_live_vals = set(re.findall(r'"([^"]+)"', kt_live_line.group(1)))
+    schema_live_vals = set(defs["CompanionSettings"]["properties"]["interactionLiveliness"]["enum"])
+    assert cs_live_vals == kt_live_vals == schema_live_vals
+
+    # 11f. avatarRenderStyle
+    cs_style_consts = dict(re.findall(r'public\s+const\s+string\s+(Mode[A-Za-z0-9_]+)\s*=\s*"([^"]+)";', cs_style))
+    cs_style_vals = set(cs_style_consts.values())
+    assert len(cs_style_vals) == 3
+    kt_style_line = re.search(r"val\s+VALID_RENDER_STYLES\s*=\s*setOf\(([^)]+)\)", kt_webview)
+    assert kt_style_line is not None
+    kt_style_vals = set(re.findall(r'"([^"]+)"', kt_style_line.group(1)))
+    schema_style_vals = set(defs["CompanionSettings"]["properties"]["avatarRenderStyle"]["enum"])
+    assert cs_style_vals == kt_style_vals == schema_style_vals
+
+    # 11g. ChatMessage.role
+    cs_roles_block = _extract_brace_block(cs_ser, "ValidRoles = new HashSet<string>")
+    cs_role_vals = set(re.findall(r'"([^"]+)"', cs_roles_block))
+    kt_role_vals = _extract_enum_members(kt_models, "enum class MessageRole")
+    schema_role_vals = set(defs["ChatMessage"]["properties"]["role"]["enum"])
+    assert cs_role_vals == kt_role_vals == schema_role_vals
+
+    # 11h. MemoryBlock.category
+    cs_mem_enum_vals = _extract_enum_members(cs_models, "public enum MemoryCategory")
+    kt_mem_enum_vals = _extract_enum_members(kt_models, "enum class MemoryCategory")
+    schema_mem_vals = set(defs["MemoryBlock"]["properties"]["category"]["enum"])
+    assert cs_mem_enum_vals == kt_mem_enum_vals == schema_mem_vals
+
+    # 11i. LanSyncEnvelope.direction
+    cs_dir_vals = set(re.findall(r'public\s+const\s+string\s+Direction[A-Za-z0-9_]+\s*=\s*"([^"]+)";', cs_lan))
+    kt_dir_vals = set(re.findall(r'const\s+val\s+DIRECTION_[A-Z0-9_]+\s*=\s*"([^"]+)"', kt_lan))
+    schema_dir_vals = set(defs["LanSyncEnvelope"]["properties"]["direction"]["enum"])
+    assert cs_dir_vals == kt_dir_vals == schema_dir_vals
+
+    # 11j. DesktopSettings.windowMode
+    cs_wmode_enum = _extract_enum_members(cs_window, "public enum DesktopWindowMode")
+    cs_wmode_valid = set(re.findall(r'"([^"]+)"', _extract_brace_block(cs_ser, "ValidWindowModes = new HashSet<string>")))
+    schema_wmode_vals = set(defs["DesktopSettings"]["properties"]["windowMode"]["enum"])
+    assert cs_wmode_enum == cs_wmode_valid == schema_wmode_vals
+
+    # 11k. DesktopSettings.cornerAnchor
+    cs_anchor_enum = _extract_enum_members(cs_window, "public enum DesktopCornerAnchor")
+    cs_anchor_dict = set(re.findall(r'\{\s*"([^"]+)"\s*,', _extract_brace_block(cs_ser, "CanonicalCornerAnchors =")))
+    schema_anchor_vals = set(defs["DesktopSettings"]["properties"]["cornerAnchor"]["enum"])
+    assert cs_anchor_enum == cs_anchor_dict == schema_anchor_vals
+
+    # 11l. DesktopSettings.voiceLanguage
+    cs_lang_fn = _extract_brace_block(cs_voice, "public static string ToLanguageCode(")
+    cs_lang_vals = set(re.findall(r'"([^"]+)"', cs_lang_fn))
+    schema_lang_vals = set(defs["DesktopSettings"]["properties"]["voiceLanguage"]["enum"])
+    assert cs_lang_vals == schema_lang_vals
+
+    # 11m. DesktopSettings.musicLoopMode
+    cs_loop_fn = _extract_brace_block(cs_ser, "public static string NormalizeMusicLoopMode(")
+    cs_loop_vals = set(re.findall(r'return\s+"([^"]+)";', cs_loop_fn))
+    schema_loop_vals = set(defs["DesktopSettings"]["properties"]["musicLoopMode"]["enum"])
+    assert cs_loop_vals == schema_loop_vals
+
+    # 11n. DesktopSettings.llmBackend
+    cs_llm_fn = _extract_brace_block(cs_llm, "public static string ToConfigString(")
+    cs_llm_vals = set(re.findall(r'=>\s*"([^"]+)"', cs_llm_fn))
+    schema_llm_vals = set(defs["DesktopSettings"]["properties"]["llmBackend"]["enum"])
+    assert cs_llm_vals == schema_llm_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -521,6 +757,40 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     bad_backdrop["settings"]["backdropPreset"] = "Moon Base"
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_backdrop)
+
+    # Invalid enum values for all remaining schema enums
+    for comp_key, bad_val in [
+        ("environmentPreset", "Volcano Lair"),
+        ("workPeriod", "MidnightSnack"),
+        ("interactionLiveliness", "hyper"),
+        ("avatarRenderStyle", "PixelArt"),
+    ]:
+        bad = _make_full_desktop_bundle()
+        bad["settings"][comp_key] = bad_val
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate(bad)
+
+    for desk_key, bad_val in [
+        ("windowMode", "Fullscreen"),
+        ("cornerAnchor", "MiddleLeft"),
+        ("voiceLanguage", "fr"),
+        ("musicLoopMode", "ShuffleAll"),
+        ("llmBackend", "OpenAI"),
+    ]:
+        bad = _make_full_desktop_bundle()
+        bad["desktopSettings"][desk_key] = bad_val
+        with pytest.raises(jsonschema.ValidationError):
+            validator.validate(bad)
+
+    bad_role = _make_full_desktop_bundle()
+    bad_role["chatHistory"][0]["role"] = "ADMIN"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_role)
+
+    bad_cat = _make_full_desktop_bundle()
+    bad_cat["memoryBlocks"][0]["category"] = "Secrets"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_cat)
 
     # Missing required field in DesktopSettings when non-null
     bad_desktop = _make_full_desktop_bundle()

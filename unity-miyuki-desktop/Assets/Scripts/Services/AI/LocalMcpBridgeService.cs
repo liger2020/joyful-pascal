@@ -144,6 +144,8 @@ namespace JoyfulPascal.Desktop.AI
             public McpToolDescriptor Descriptor;
             public Dictionary<string, string> Arguments;
             public TaskCompletionSource<McpToolExecutionResult> Tcs;
+            public CancellationTokenRegistration CancelRegistration;
+            public bool Completed;
         }
 
         private readonly List<McpToolDescriptor> _tools = new List<McpToolDescriptor>
@@ -173,6 +175,7 @@ namespace JoyfulPascal.Desktop.AI
         private readonly Dictionary<string, McpToolDescriptor> _toolByName = new Dictionary<string, McpToolDescriptor>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, PendingConsentEntry> _pendingConsents = new Dictionary<string, PendingConsentEntry>(StringComparer.Ordinal);
         private readonly List<PendingMcpConsentRequest> _pendingOrder = new List<PendingMcpConsentRequest>();
+        private readonly object _consentLock = new object();
 
         private ICompanionStorage _storage;
         private CompanionEventBus _eventBus;
@@ -185,7 +188,16 @@ namespace JoyfulPascal.Desktop.AI
 
         public string ModuleId => nameof(LocalMcpBridgeService);
         public IReadOnlyList<McpToolDescriptor> Tools => _tools;
-        public IReadOnlyList<PendingMcpConsentRequest> PendingConsents => _pendingOrder;
+        public IReadOnlyList<PendingMcpConsentRequest> PendingConsents
+        {
+            get
+            {
+                lock (_consentLock)
+                {
+                    return _pendingOrder.ToArray();
+                }
+            }
+        }
         public LocalGitAndBuildLogAdapter.ProcessRunner GitRunnerOverride
         {
             get => _gitRunnerOverride;
@@ -234,11 +246,20 @@ namespace JoyfulPascal.Desktop.AI
 
             _eventBus?.Unsubscribe<FullscreenDndChangedEvent>(HandleFullscreenDndChanged);
 
-            var pendingSnapshot = new List<PendingConsentEntry>(_pendingConsents.Values);
-            _pendingConsents.Clear();
-            _pendingOrder.Clear();
+            List<PendingConsentEntry> pendingSnapshot;
+            lock (_consentLock)
+            {
+                pendingSnapshot = new List<PendingConsentEntry>(_pendingConsents.Values);
+                for (int i = 0; i < pendingSnapshot.Count; i++)
+                {
+                    pendingSnapshot[i].Completed = true;
+                }
+                _pendingConsents.Clear();
+                _pendingOrder.Clear();
+            }
             for (int i = 0; i < pendingSnapshot.Count; i++)
             {
+                pendingSnapshot[i].CancelRegistration.Dispose();
                 pendingSnapshot[i].Tcs.TrySetCanceled();
             }
         }
@@ -425,20 +446,51 @@ namespace JoyfulPascal.Desktop.AI
                 Tcs = tcs
             };
 
-            _pendingConsents[reqId] = entry;
-            _pendingOrder.Add(pendingReq);
+            lock (_consentLock)
+            {
+                if (_isShutdown)
+                {
+                    tcs.TrySetCanceled();
+                    return tcs.Task;
+                }
+                _pendingConsents[reqId] = entry;
+                _pendingOrder.Add(pendingReq);
+            }
 
             if (ct.CanBeCanceled)
             {
-                ct.Register(() =>
+                CancellationTokenRegistration reg = ct.Register(() =>
                 {
-                    if (_pendingConsents.Remove(reqId))
+                    bool removed;
+                    lock (_consentLock)
                     {
-                        _pendingOrder.RemoveAll(r => string.Equals(r.RequestId, reqId, StringComparison.Ordinal));
+                        removed = _pendingConsents.Remove(reqId);
+                        if (removed)
+                        {
+                            entry.Completed = true;
+                            _pendingOrder.RemoveAll(r => string.Equals(r.RequestId, reqId, StringComparison.Ordinal));
+                        }
+                    }
+                    if (removed)
+                    {
                         tcs.TrySetCanceled(ct);
                         PublishStateChanged();
                     }
                 });
+
+                bool shouldDisposeReg;
+                lock (_consentLock)
+                {
+                    shouldDisposeReg = entry.Completed;
+                    if (!shouldDisposeReg)
+                    {
+                        entry.CancelRegistration = reg;
+                    }
+                }
+                if (shouldDisposeReg)
+                {
+                    reg.Dispose();
+                }
             }
 
             RecordAudit(desc, "AskBeforeRun", $"Awaiting user consent ({argsSummary})");
@@ -449,13 +501,25 @@ namespace JoyfulPascal.Desktop.AI
 
         public bool ResolvePendingConsent(string requestId, McpConsentResolution resolution)
         {
-            if (string.IsNullOrWhiteSpace(requestId) || !_pendingConsents.TryGetValue(requestId.Trim(), out PendingConsentEntry entry))
+            if (string.IsNullOrWhiteSpace(requestId))
             {
                 return false;
             }
 
-            _pendingConsents.Remove(requestId.Trim());
-            _pendingOrder.RemoveAll(r => string.Equals(r.RequestId, requestId.Trim(), StringComparison.Ordinal));
+            string cleanRequestId = requestId.Trim();
+            PendingConsentEntry entry;
+            lock (_consentLock)
+            {
+                if (!_pendingConsents.TryGetValue(cleanRequestId, out entry))
+                {
+                    return false;
+                }
+
+                entry.Completed = true;
+                _pendingConsents.Remove(cleanRequestId);
+                _pendingOrder.RemoveAll(r => string.Equals(r.RequestId, cleanRequestId, StringComparison.Ordinal));
+            }
+            entry.CancelRegistration.Dispose();
 
             McpToolExecutionResult result;
             if (resolution == McpConsentResolution.Deny)
@@ -500,98 +564,110 @@ namespace JoyfulPascal.Desktop.AI
             bool forceManual = false,
             CancellationToken ct = default)
         {
-            ct.ThrowIfCancellationRequested();
-
-            DesktopSettingsDto desktop = _storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
-            TasksAndRemindersStateDto tasks = _storage?.LoadTasksAndReminders() ?? new TasksAndRemindersStateDto();
-            DateTime now = _clock != null ? _clock.LocalNow : DateTime.Now;
-            string todayIso = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-            int todayMinutes = string.Equals(desktop.lastFocusDateIso, todayIso, StringComparison.Ordinal)
-                ? desktop.todayFocusMinutes
-                : 0;
-            int openTodos = 0;
-            if (tasks.todos != null)
+            try
             {
-                for (int i = 0; i < tasks.todos.Count; i++)
+                ct.ThrowIfCancellationRequested();
+
+                DesktopSettingsDto desktop = _storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
+                TasksAndRemindersStateDto tasks = _storage?.LoadTasksAndReminders() ?? new TasksAndRemindersStateDto();
+                DateTime now = _clock != null ? _clock.LocalNow : DateTime.Now;
+                string todayIso = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+                int todayMinutes = string.Equals(desktop.lastFocusDateIso, todayIso, StringComparison.Ordinal)
+                    ? desktop.todayFocusMinutes
+                    : 0;
+                int openTodos = 0;
+                if (tasks.todos != null)
                 {
-                    if (tasks.todos[i] != null && !tasks.todos[i].completed) openTodos++;
+                    for (int i = 0; i < tasks.todos.Count; i++)
+                    {
+                        if (tasks.todos[i] != null && !tasks.todos[i].completed) openTodos++;
+                    }
                 }
-            }
-            int activeReminders = 0;
-            if (tasks.reminders != null)
-            {
-                for (int i = 0; i < tasks.reminders.Count; i++)
+                int activeReminders = 0;
+                if (tasks.reminders != null)
                 {
-                    if (tasks.reminders[i] != null && tasks.reminders[i].enabled) activeReminders++;
+                    for (int i = 0; i < tasks.reminders.Count; i++)
+                    {
+                        if (tasks.reminders[i] != null && tasks.reminders[i].enabled) activeReminders++;
+                    }
                 }
-            }
 
-            var parts = new List<string>(4);
-            if (kind == DailyBriefingKind.Morning)
-            {
-                parts.Add($"Good morning! You have {openTodos} open task(s) and {activeReminders} active reminder(s) today.");
-            }
-            else
-            {
-                parts.Add($"Good evening! You logged {todayMinutes} focus minute(s) today across {desktop.totalFocusSessions} total session(s), with {openTodos} task(s) remaining.");
-            }
-
-            // ONLY query MCP adapters if ALREADY permitted (never trigger unapproved consent prompts in background)
-            if (!string.IsNullOrWhiteSpace(desktop.mcpCalendarIcsPath) &&
-                GetToolPermission(LocalIcsCalendarAdapter.ToolName) == McpPermissionDecision.AllowReadOnly)
-            {
-                McpToolExecutionResult calRes = await InvokeToolAsync(
-                    LocalIcsCalendarAdapter.ToolName,
-                    new Dictionary<string, string> { { "path", desktop.mcpCalendarIcsPath } },
-                    ct);
-                if (calRes.Success && !string.IsNullOrWhiteSpace(calRes.Summary))
+                var parts = new List<string>(4);
+                if (kind == DailyBriefingKind.Morning)
                 {
-                    parts.Add(calRes.Summary);
+                    parts.Add($"Good morning! You have {openTodos} open task(s) and {activeReminders} active reminder(s) today.");
                 }
-            }
-
-            if (!string.IsNullOrWhiteSpace(desktop.mcpGitRepoPath) &&
-                GetToolPermission(LocalGitAndBuildLogAdapter.ToolName) == McpPermissionDecision.AllowReadOnly)
-            {
-                McpToolExecutionResult gitRes = await InvokeToolAsync(
-                    LocalGitAndBuildLogAdapter.ToolName,
-                    new Dictionary<string, string> { { "directory", desktop.mcpGitRepoPath } },
-                    ct);
-                if (gitRes.Success && !string.IsNullOrWhiteSpace(gitRes.Summary))
+                else
                 {
-                    parts.Add(gitRes.Summary);
+                    parts.Add($"Good evening! You logged {todayMinutes} focus minute(s) today across {desktop.totalFocusSessions} total session(s), with {openTodos} task(s) remaining.");
                 }
-            }
 
-            if (!string.IsNullOrWhiteSpace(desktop.mcpStudyNotesDir) &&
-                GetToolPermission(LocalStudyNotesAdapter.ListSearchToolName) == McpPermissionDecision.AllowReadOnly)
-            {
-                McpToolExecutionResult notesRes = await InvokeToolAsync(
-                    LocalStudyNotesAdapter.ListSearchToolName,
-                    new Dictionary<string, string> { { "directory", desktop.mcpStudyNotesDir } },
-                    ct);
-                if (notesRes.Success && !string.IsNullOrWhiteSpace(notesRes.Summary))
+                // ONLY query MCP adapters if ALREADY permitted (never trigger unapproved consent prompts in background)
+                if (!string.IsNullOrWhiteSpace(desktop.mcpCalendarIcsPath) &&
+                    GetToolPermission(LocalIcsCalendarAdapter.ToolName) == McpPermissionDecision.AllowReadOnly)
                 {
-                    parts.Add(notesRes.Summary);
+                    McpToolExecutionResult calRes = await InvokeToolAsync(
+                        LocalIcsCalendarAdapter.ToolName,
+                        new Dictionary<string, string> { { "path", desktop.mcpCalendarIcsPath } },
+                        ct);
+                    if (calRes.Success && !string.IsNullOrWhiteSpace(calRes.Summary))
+                    {
+                        parts.Add(calRes.Summary);
+                    }
                 }
+
+                if (!string.IsNullOrWhiteSpace(desktop.mcpGitRepoPath) &&
+                    GetToolPermission(LocalGitAndBuildLogAdapter.ToolName) == McpPermissionDecision.AllowReadOnly)
+                {
+                    McpToolExecutionResult gitRes = await InvokeToolAsync(
+                        LocalGitAndBuildLogAdapter.ToolName,
+                        new Dictionary<string, string> { { "directory", desktop.mcpGitRepoPath } },
+                        ct);
+                    if (gitRes.Success && !string.IsNullOrWhiteSpace(gitRes.Summary))
+                    {
+                        parts.Add(gitRes.Summary);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(desktop.mcpStudyNotesDir) &&
+                    GetToolPermission(LocalStudyNotesAdapter.ListSearchToolName) == McpPermissionDecision.AllowReadOnly)
+                {
+                    McpToolExecutionResult notesRes = await InvokeToolAsync(
+                        LocalStudyNotesAdapter.ListSearchToolName,
+                        new Dictionary<string, string> { { "directory", desktop.mcpStudyNotesDir } },
+                        ct);
+                    if (notesRes.Success && !string.IsNullOrWhiteSpace(notesRes.Summary))
+                    {
+                        parts.Add(notesRes.Summary);
+                    }
+                }
+
+                string message = string.Join(" ", parts);
+                string jp = kind == DailyBriefingKind.Morning
+                    ? "おはようございます。本日の予定とタスクをまとめましたわ。"
+                    : "お疲れ様です。本日の集中の振り返りをお届けいたしますわ。";
+
+                _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                    message,
+                    emotion: kind == DailyBriefingKind.Morning ? "happy" : "relaxed",
+                    gesture: kind == DailyBriefingKind.Morning ? "Wave" : "Nod",
+                    speakVoice: true,
+                    isAmbient: !forceManual,
+                    spokenJapaneseText: jp,
+                    curatedLineId: kind == DailyBriefingKind.Morning ? "daily_briefing_morning" : "daily_briefing_evening"));
+
+                return message;
             }
-
-            string message = string.Join(" ", parts);
-            string jp = kind == DailyBriefingKind.Morning
-                ? "おはようございます。本日の予定とタスクをまとめましたわ。"
-                : "お疲れ様です。本日の集中の振り返りをお届けいたしますわ。";
-
-            _eventBus?.Publish(new CompanionSpeechRequestedEvent(
-                message,
-                emotion: kind == DailyBriefingKind.Morning ? "happy" : "relaxed",
-                gesture: kind == DailyBriefingKind.Morning ? "Wave" : "Nod",
-                speakVoice: true,
-                isAmbient: !forceManual,
-                spokenJapaneseText: jp,
-                curatedLineId: kind == DailyBriefingKind.Morning ? "daily_briefing_morning" : "daily_briefing_evening"));
-
-            return message;
+            catch (OperationCanceledException)
+            {
+                return string.Empty;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[LocalMcpBridgeService] Daily briefing failed: {ex.Message}");
+                return string.Empty;
+            }
         }
 
         public bool CheckAndTriggerScheduledBriefing()
@@ -611,7 +687,8 @@ namespace JoyfulPascal.Desktop.AI
             {
                 desktop.lastMorningBriefingDateIso = todayIso;
                 _storage.SaveDesktopSettings(desktop);
-                _ = BuildDailyBriefingAsync(DailyBriefingKind.Morning, forceManual: false);
+                BuildDailyBriefingAsync(DailyBriefingKind.Morning, forceManual: false)
+                    .SafeFireAndForget("LocalMcpBridgeService.MorningBriefing");
                 return true;
             }
 
@@ -620,7 +697,8 @@ namespace JoyfulPascal.Desktop.AI
             {
                 desktop.lastEveningBriefingDateIso = todayIso;
                 _storage.SaveDesktopSettings(desktop);
-                _ = BuildDailyBriefingAsync(DailyBriefingKind.Evening, forceManual: false);
+                BuildDailyBriefingAsync(DailyBriefingKind.Evening, forceManual: false)
+                    .SafeFireAndForget("LocalMcpBridgeService.EveningBriefing");
                 return true;
             }
 
@@ -764,8 +842,13 @@ namespace JoyfulPascal.Desktop.AI
 
         private void PublishStateChanged()
         {
+            int pendingCount;
+            lock (_consentLock)
+            {
+                pendingCount = _pendingOrder.Count;
+            }
             int auditCount = _storage != null ? _storage.LoadMcpStore().auditLog.Count : 0;
-            _eventBus?.Publish(new McpBridgeStateChangedEvent(_pendingOrder.Count, auditCount));
+            _eventBus?.Publish(new McpBridgeStateChangedEvent(pendingCount, auditCount));
         }
 
         private static string BuildArgumentsSummary(Dictionary<string, string> args)

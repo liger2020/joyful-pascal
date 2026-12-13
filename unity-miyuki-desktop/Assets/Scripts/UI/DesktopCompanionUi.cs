@@ -19,7 +19,7 @@ namespace JoyfulPascal.Desktop.UI
     /// Main glassmorphic UI coordinator implementing <see cref="ICompanionModule"/> with zero Win32 P/Invoke
     /// and SDF TextMeshProUGUI. Orchestrates focused <see cref="IDrawerController"/> modules under <c>UI/Controllers/</c>.
     /// </summary>
-    public sealed partial class DesktopCompanionUi : ICompanionModule, ICompanionChatDispatcher
+    public sealed class DesktopCompanionUi : ICompanionModule, ICompanionChatDispatcher
     {
         public const float CinemaCornerAlpha = StudioHudAndStoryController.CinemaCornerAlpha;
         public const float ZenPeekIdleDelaySeconds = StudioHudAndStoryController.ZenPeekIdleDelaySeconds;

@@ -10,19 +10,28 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.joyfulpascal.companion.ai.StoryBeat
 import com.joyfulpascal.companion.ai.StoryChoiceOption
 import com.joyfulpascal.companion.ai.StoryUiState
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
+import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioAvatarTab
+import com.joyfulpascal.companion.ui.components.StudioLanSyncTab
+import com.joyfulpascal.companion.ui.components.StudioNanoTab
+import com.joyfulpascal.companion.ui.components.StudioRigTab
+import com.joyfulpascal.companion.ui.components.StudioSoundStoryDanceTab
 import com.joyfulpascal.companion.ui.components.TopHudBar
 import com.joyfulpascal.companion.ui.theme.MiyukiCompanionTheme
+import com.joyfulpascal.companion.voice.SoundscapeUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -216,5 +225,205 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("ASMR Head Rest").performScrollTo().performClick()
     assertEquals("AsmrHeadRest", selectedActivity)
+  }
+
+  @Test
+  fun pureAvatarSubtitleCard_displaysMessageAndHandlesStopMicExitActions() {
+    var stopped = false
+    var micClicked = false
+    var exited = false
+
+    val msg = ChatMessage(
+      id = "pure_1",
+      role = MessageRole.ASSISTANT,
+      text = "I am right here beside you.",
+      emotion = "relaxed",
+      gesture = "Idle",
+      timestampMs = 2000L
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        PureAvatarSubtitleCard(
+          latestAssistantMessage = msg,
+          isListening = false,
+          isGeneratingOrSpeaking = true,
+          onStopGeneration = { stopped = true },
+          onMicClick = { micClicked = true },
+          onExitPureMode = { exited = true }
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("I am right here beside you.").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Stop response").performClick()
+    assertTrue(stopped)
+
+    composeRule.onNodeWithContentDescription("Start voice listening").performClick()
+    assertTrue(micClicked)
+
+    composeRule.onNodeWithContentDescription("Show Full Chat Overlay").performClick()
+    assertTrue(exited)
+  }
+
+  @Test
+  fun studioRigTab_andStudioNanoTab_renderControlsAndInvokeActions() {
+    var selectedEmotion = ""
+    var selectedGesture = ""
+    var triggeredViseme: String? = "unset"
+    var autoTalkToggled = false
+    var refreshedNano = false
+    var extractedNano = false
+    var removedMemory = ""
+    var addedMemory = ""
+    var updatedSettings: CompanionSettings? = null
+    var clearedChat = false
+
+    val state = CompanionUiState(
+      nanoStatus = NanoStatus.Available,
+      pinnedMemories = listOf("User enjoys sencha"),
+      settings = CompanionSettings(characterName = "Miyuki", systemPrompt = "Be warm and concise.")
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioRigTab(
+            state = state,
+            onSelectEmotion = { selectedEmotion = it },
+            onSelectGesture = { selectedGesture = it },
+            onTriggerViseme = { triggeredViseme = it },
+            onToggleAutoTalk = { autoTalkToggled = true }
+          )
+          StudioNanoTab(
+            state = state,
+            onRefreshNano = { refreshedNano = true },
+            onExtractMemoryNano = { extractedNano = true },
+            onRemoveMemory = { removedMemory = it },
+            onAddMemory = { addedMemory = it },
+            onUpdateSettings = { updatedSettings = it },
+            onClearChat = { clearedChat = true }
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("😊 Happy").performScrollTo().performClick()
+    assertEquals("happy", selectedEmotion)
+
+    composeRule.onNodeWithText("✌️ Peace Sign (Fingers)").performScrollTo().performClick()
+    assertEquals("Peace", selectedGesture)
+
+    composeRule.onNodeWithText("👄 aa").performScrollTo().performClick()
+    assertEquals("aa", triggeredViseme)
+
+    composeRule.onNodeWithText("🔇 Reset Mouth").performScrollTo().performClick()
+    assertEquals(null, triggeredViseme)
+
+    composeRule.onNodeWithText("👄 Lip-Sync Demo: OFF").performScrollTo().performClick()
+    assertTrue(autoTalkToggled)
+
+    composeRule.onNodeWithContentDescription("Refresh AICore status").performScrollTo().performClick()
+    assertTrue(refreshedNano)
+
+    composeRule.onNodeWithText("Extract from Chat").performScrollTo().performClick()
+    assertTrue(extractedNano)
+
+    composeRule.onNodeWithText("• User enjoys sencha").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Delete memory fact: User enjoys sencha").performScrollTo().performClick()
+    assertEquals("User enjoys sencha", removedMemory)
+
+    composeRule.onNodeWithText("Add a persistent fact for Miyuki...").performScrollTo().performTextInput("Loves Lo-Fi")
+    composeRule.onNodeWithContentDescription("Add persistent memory fact").performScrollTo().performClick()
+    assertEquals("Loves Lo-Fi", addedMemory)
+
+    composeRule.onNodeWithText("Save Persona & System Prompt").performScrollTo().performClick()
+    assertTrue(updatedSettings != null)
+
+    composeRule.onNodeWithText("Clear Conversation History").performScrollTo().performClick()
+    composeRule.onNodeWithText("Clear").performClick()
+    assertTrue(clearedChat)
+  }
+
+  @Test
+  fun studioSoundStoryDanceTab_andStudioLanSyncTab_renderAndInvokeCallbacks() {
+    var toggledSound = false
+    var startedTimeStory = false
+    var startedArc = false
+    var importedDance = false
+    var stoppedDance = false
+    var deletedDanceId = ""
+    var updatedUri = ""
+    var performedSync = false
+
+    val dance = ImportedVrmaDance(
+      id = "dance_1",
+      displayName = "Idol Spin",
+      fileName = "dance_1_idol_spin.vrma",
+      fileBytes = 2048L,
+      importedAtMs = 1000L
+    )
+    val state = CompanionUiState(
+      soundscapeState = SoundscapeUiState(),
+      importedVrmaDances = listOf(dance),
+      isVrmaDancePlaying = true,
+      activeVrmaDanceId = "dance_1",
+      activeVrmaDanceName = "Idol Spin",
+      lanSyncUriDraft = "miyuki-sync://v2?host=192.168.1.42&port=54321&sid=abc&key=AAEC&exp=9999999999999",
+      lanSyncLastSummary = "Synced: 2 memories, 4 chat msgs, 1 focus days"
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioSoundStoryDanceTab(
+            state = state,
+            onToggleSoundscapePlay = { toggledSound = true },
+            onSelectSoundscapeTrack = {},
+            onSoundscapeMasterVolume = {},
+            onSoundscapeAmbient = { _, _, _, _ -> },
+            onStartStoryEpisode = {},
+            onStartTimeOfDayStory = { startedTimeStory = true },
+            onStartResearchArc = { startedArc = true },
+            onImportVrmaDance = { importedDance = true },
+            onPlayVrmaDance = {},
+            onStopVrmaDance = { stoppedDance = true },
+            onVrmaDanceSpeed = {},
+            onDeleteVrmaDance = { deletedDanceId = it.id }
+          )
+          StudioLanSyncTab(
+            state = state,
+            onLanSyncUriChanged = { updatedUri = it },
+            onPerformLanSync = { performedSync = true }
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("Play").performScrollTo().performClick()
+    assertTrue(toggledSound)
+
+    composeRule.onNodeWithText("Time-of-Day Story").performScrollTo().performClick()
+    assertTrue(startedTimeStory)
+
+    composeRule.onNodeWithText("3-Day Arc").performScrollTo().performClick()
+    assertTrue(startedArc)
+
+    composeRule.onNodeWithText("Import .vrma").performScrollTo().performClick()
+    assertTrue(importedDance)
+
+    composeRule.onNodeWithText("Stop Dance").performScrollTo().performClick()
+    assertTrue(stoppedDance)
+
+    composeRule.onNodeWithContentDescription("Delete Idol Spin").performScrollTo().performClick()
+    assertEquals("dance_1", deletedDanceId)
+
+    composeRule.onNodeWithText("Encrypted LAN Sync (Desktop ↔ Android)").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Last Sync: Synced: 2 memories, 4 chat msgs, 1 focus days").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Sync Now with Desktop").performScrollTo().performClick()
+    assertTrue(performedSync)
+
+    composeRule.onNodeWithText("miyuki-sync://v2 Pairing URI").performScrollTo().performTextReplacement("miyuki-sync://v2?host=10.0.0.2")
+    assertEquals("miyuki-sync://v2?host=10.0.0.2", updatedUri)
   }
 }

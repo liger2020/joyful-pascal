@@ -153,21 +153,28 @@ namespace JoyfulPascal.Miyuki.Core
             Light keyLight,
             Light fillLight,
             Light rimLight,
-            in MiyukiUrpEffectiveSettings settings)
+            in MiyukiUrpEffectiveSettings settings,
+            bool allowGlobalWrites = true)
         {
-            Color fillBounce = settings.FillColor * (settings.FillIntensity * 0.45f);
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = Color.white * settings.AmbientSkyIntensity + fillBounce * 0.35f;
-            RenderSettings.ambientEquatorColor = new Color(0.6f, 0.65f, 0.75f) * settings.AmbientEquatorIntensity + fillBounce * 0.50f;
-            RenderSettings.ambientGroundColor = new Color(0.200f, 0.255f, 0.333f) * settings.AmbientGroundIntensity + fillBounce * 0.25f;
+            if (allowGlobalWrites)
+            {
+                Color fillBounce = settings.FillColor * (settings.FillIntensity * 0.45f);
+                RenderSettings.ambientMode = AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = Color.white * settings.AmbientSkyIntensity + fillBounce * 0.35f;
+                RenderSettings.ambientEquatorColor = new Color(0.6f, 0.65f, 0.75f) * settings.AmbientEquatorIntensity + fillBounce * 0.50f;
+                RenderSettings.ambientGroundColor = new Color(0.200f, 0.255f, 0.333f) * settings.AmbientGroundIntensity + fillBounce * 0.25f;
+            }
 
             ConfigureDirectionalLight(keyLight, settings.KeyColor, settings.KeyIntensity, settings.KeyPosition, Vector3.up * 1.2f);
             DisableExtraDirectionalLight(fillLight);
             DisableExtraDirectionalLight(rimLight);
 
-            Shader.SetGlobalColor("_MiyukiRimColor", settings.RimColor);
-            Shader.SetGlobalFloat("_MiyukiRimIntensity", settings.RimIntensity);
-            Shader.SetGlobalColor("_MiyukiFillColor", settings.FillColor * settings.FillIntensity);
+            if (allowGlobalWrites)
+            {
+                Shader.SetGlobalColor("_MiyukiRimColor", settings.RimColor);
+                Shader.SetGlobalFloat("_MiyukiRimIntensity", settings.RimIntensity);
+                Shader.SetGlobalColor("_MiyukiFillColor", settings.FillColor * settings.FillIntensity);
+            }
         }
 
         public static void ApplySceneMToonPolish(GameObject targetRoot)

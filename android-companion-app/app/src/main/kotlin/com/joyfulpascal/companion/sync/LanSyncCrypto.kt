@@ -326,11 +326,12 @@ object LanSyncCrypto {
   fun buildAuthBytes(
     sessionId: String,
     direction: String,
+    nonce: String,
     timestampMs: Long,
     iv: ByteArray,
     ciphertext: ByteArray
   ): ByteArray {
-    val header = "v$PROTOCOL_VERSION|$sessionId|$direction|$timestampMs|".toByteArray(StandardCharsets.UTF_8)
+    val header = "v$PROTOCOL_VERSION|$sessionId|$direction|$nonce|$timestampMs|".toByteArray(StandardCharsets.UTF_8)
     val out = ByteArray(header.size + iv.size + ciphertext.size)
     System.arraycopy(header, 0, out, 0, header.size)
     System.arraycopy(iv, 0, out, header.size, iv.size)
@@ -367,7 +368,7 @@ object LanSyncCrypto {
     cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(encKey, "AES"), IvParameterSpec(iv))
     val ciphertext = cipher.doFinal(plaintextJson.toByteArray(StandardCharsets.UTF_8))
 
-    val authBytes = buildAuthBytes(sessionId, direction, timestampMs, iv, ciphertext)
+    val authBytes = buildAuthBytes(sessionId, direction, nonce, timestampMs, iv, ciphertext)
     val hmac = Mac.getInstance("HmacSHA256")
     hmac.init(SecretKeySpec(macKey, "HmacSHA256"))
     val macBytes = hmac.doFinal(authBytes)
@@ -447,7 +448,7 @@ object LanSyncCrypto {
     }
 
     val (encKey, macKey) = deriveSubkeys(masterKey)
-    val authBytes = buildAuthBytes(env.sessionId, env.direction, env.timestampMs, iv, ciphertext)
+    val authBytes = buildAuthBytes(env.sessionId, env.direction, env.nonce, env.timestampMs, iv, ciphertext)
     val hmac = Mac.getInstance("HmacSHA256")
     hmac.init(SecretKeySpec(macKey, "HmacSHA256"))
     val expectedMac = hmac.doFinal(authBytes)

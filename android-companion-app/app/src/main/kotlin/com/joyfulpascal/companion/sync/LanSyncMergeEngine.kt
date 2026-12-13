@@ -25,6 +25,7 @@ data class LanSyncMergeReport(
  */
 object LanSyncMergeEngine {
   private const val MAX_MEMORY_BLOCKS = 80
+  private const val MAX_MEMORY_CONTENT_LENGTH = 500
   private const val MAX_PINNED_MEMORIES = 50
   private const val MAX_CHAT_MESSAGES = 200
   private const val MAX_DAILY_FOCUS_DAYS = 28
@@ -78,7 +79,7 @@ object LanSyncMergeEngine {
     val byKey = LinkedHashMap<String, MemoryBlock>()
 
     fun upsert(src: MemoryBlock) {
-      val cleanContent = src.content.trim()
+      val cleanContent = src.content.trim().take(MAX_MEMORY_CONTENT_LENGTH)
       if (cleanContent.isEmpty()) return
       val normContent = "${src.category.name}|${cleanContent.lowercase()}"
       val idKey = if (src.id.isNotBlank()) "id:${src.id.trim()}" else "txt:$normContent"
@@ -104,7 +105,7 @@ object LanSyncMergeEngine {
       }
       byKey[matchKey] = winner.copy(
         id = winner.id.ifBlank { cur.id.ifBlank { src.id } },
-        content = winner.content.trim(),
+        content = winner.content.trim().take(MAX_MEMORY_CONTENT_LENGTH),
         isPinned = cur.isPinned || src.isPinned,
         confidence = maxOf(cur.confidence, src.confidence).coerceIn(0.05f, 1.0f),
         createdAtMs = createdMin,
@@ -119,7 +120,7 @@ object LanSyncMergeEngine {
     val safeTs = maxOf(0L, fallbackTimestampMs)
     for (rawPin in localPinned + remotePinned) {
       if (byKey.size >= MAX_MEMORY_BLOCKS) break
-      val clean = rawPin.trim()
+      val clean = rawPin.trim().take(MAX_MEMORY_CONTENT_LENGTH)
       if (clean.isNotEmpty() && existingContents.add(clean.lowercase())) {
         val cat = DataRepository.inferMemoryCategory(clean)
         val block = MemoryBlock(
@@ -150,7 +151,7 @@ object LanSyncMergeEngine {
     val result = mutableListOf<String>()
 
     fun addIfNew(raw: String) {
-      val clean = raw.trim()
+      val clean = raw.trim().take(MAX_MEMORY_CONTENT_LENGTH)
       if (clean.isNotEmpty() && result.size < MAX_PINNED_MEMORIES && seen.add(clean.lowercase())) {
         result.add(clean)
       }
@@ -197,7 +198,7 @@ object LanSyncMergeEngine {
     fun fold(list: List<DailyFocusBucket>) {
       for (bucket in list) {
         val date = bucket.dateIso.trim()
-        if (date.isEmpty()) continue
+        if (!DataRepository.DATE_ISO_REGEX.matches(date)) continue
         val mins = bucket.focusMinutes.coerceIn(0, 1440)
         val sess = bucket.sessions.coerceIn(0, 200)
         val existing = byDate[date]
@@ -264,12 +265,8 @@ object LanSyncMergeEngine {
     } else {
       DataRepository.DEFAULT_BUNDLED_MODEL
     }
-    return chosen.copy(
-      activeModelSource = safeModel,
-      workPeriod = DataRepository.normalizeWorkPeriod(chosen.workPeriod),
-      weatherPreset = DataRepository.normalizeWeatherPreset(chosen.weatherPreset),
-      backdropPreset = DataRepository.normalizeBackdropPreset(chosen.backdropPreset),
-      roomRealismBlend = DataRepository.sanitizeRoomRealismBlend(chosen.roomRealismBlend)
+    return DataRepository.normalizeCompanionSettings(
+      chosen.copy(activeModelSource = safeModel)
     )
   }
 

@@ -23,6 +23,14 @@
 *.asset text eol=lf
 *.meta text eol=lf
 *.compute text eol=lf
+*.anim text eol=lf
+*.shadergraph text eol=lf
+*.uxml text eol=lf
+*.uss text eol=lf
+*.controller text eol=lf
+*.mask text eol=lf
+*.tss text eol=lf
+*.jslib text eol=lf
 
 # Explicit CRLF Windows scripts
 *.ps1 text eol=crlf
@@ -51,3 +59,9 @@
 *.aar -text
 *.jar -text
 *.zip -text
+*.mp4 -text
+*.webp -text
+*.exr -text
+*.dds -text
+*.gif -text
+*.hdr -text

@@ -191,7 +191,7 @@ namespace JoyfulPascal.Desktop.Voice
                 return BeginRecording();
             }
 
-            _ = StopRecordingAndTranscribeAsync();
+            StopRecordingAndTranscribeAsync().SafeFireAndForget("DesktopPushToTalkController.StopRecordingAndTranscribe");
             return false;
         }
 
@@ -234,39 +234,39 @@ namespace JoyfulPascal.Desktop.Voice
                 return string.Empty;
             }
 
-            CapturedAudioBuffer buffer;
-            if (overrideSamples != null)
-            {
-                _isRecording = false;
-                buffer = new CapturedAudioBuffer(overrideSamples, overrideChannels, overrideSampleRate);
-            }
-            else
-            {
-                _isRecording = false;
-                buffer = _stopCaptureOverride != null
-                    ? (_stopCaptureOverride() ?? new CapturedAudioBuffer(Array.Empty<float>(), 1, RecordingSampleRate))
-                    : StopUnityMicrophone();
-            }
-
-            _bridge?.SetListening(false, 0f);
-            _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Transcribing..."));
-
-            float[] trimmed = WavPcmParser.TrimSilence(buffer.Samples, buffer.Channels);
-            if (trimmed.Length == 0 || !WavPcmParser.HasSpeechActivity(trimmed))
-            {
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "No speech detected."));
-                return string.Empty;
-            }
-
-            if (_sttProvider == null)
-            {
-                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Whisper STT unavailable."));
-                return string.Empty;
-            }
-
-            _isTranscribing = true;
             try
             {
+                CapturedAudioBuffer buffer;
+                if (overrideSamples != null)
+                {
+                    _isRecording = false;
+                    buffer = new CapturedAudioBuffer(overrideSamples, overrideChannels, overrideSampleRate);
+                }
+                else
+                {
+                    _isRecording = false;
+                    buffer = _stopCaptureOverride != null
+                        ? (_stopCaptureOverride() ?? new CapturedAudioBuffer(Array.Empty<float>(), 1, RecordingSampleRate))
+                        : StopUnityMicrophone();
+                }
+
+                _bridge?.SetListening(false, 0f);
+                _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Transcribing..."));
+
+                float[] trimmed = WavPcmParser.TrimSilence(buffer.Samples, buffer.Channels);
+                if (trimmed.Length == 0 || !WavPcmParser.HasSpeechActivity(trimmed))
+                {
+                    _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "No speech detected."));
+                    return string.Empty;
+                }
+
+                if (_sttProvider == null)
+                {
+                    _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Whisper STT unavailable."));
+                    return string.Empty;
+                }
+
+                _isTranscribing = true;
                 using var linkedCts = _transcribeCts != null
                     ? CancellationTokenSource.CreateLinkedTokenSource(_transcribeCts.Token, ct)
                     : CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -397,6 +397,11 @@ namespace JoyfulPascal.Desktop.Voice
 
             try
             {
+                if (Microphone.devices == null || Microphone.devices.Length == 0)
+                {
+                    return new CapturedAudioBuffer(Array.Empty<float>(), 1, RecordingSampleRate);
+                }
+
                 int pos = Microphone.GetPosition(_activeMicDevice);
                 Microphone.End(_activeMicDevice);
 
@@ -412,8 +417,9 @@ namespace JoyfulPascal.Desktop.Voice
                 _micClip.GetData(data, 0);
                 return new CapturedAudioBuffer(data, channels, rate);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Debug.LogWarning($"[DesktopPushToTalkController] StopUnityMicrophone warning: {ex.Message}");
                 return new CapturedAudioBuffer(Array.Empty<float>(), 1, RecordingSampleRate);
             }
             finally

@@ -223,11 +223,18 @@ export function createCompanionBridge() {
     setArPassthrough(enabled) {
       const flag = Boolean(enabled);
       if (flag) {
+        if (viewerState.currentEnvironmentPreset && viewerState.currentEnvironmentPreset !== 'AR Desk Mode') {
+          viewerState.previousNonArEnvironmentPreset = viewerState.currentEnvironmentPreset;
+        }
         applyEnvironmentPreset('AR Desk Mode');
       } else {
+        const restorePreset =
+          viewerState.previousNonArEnvironmentPreset && viewerState.previousNonArEnvironmentPreset !== 'AR Desk Mode'
+            ? viewerState.previousNonArEnvironmentPreset
+            : 'Studio Dark';
         applyEnvironmentPreset(
           viewerState.currentEnvironmentPreset === 'AR Desk Mode'
-            ? 'Studio Dark'
+            ? restorePreset
             : viewerState.currentEnvironmentPreset
         );
       }

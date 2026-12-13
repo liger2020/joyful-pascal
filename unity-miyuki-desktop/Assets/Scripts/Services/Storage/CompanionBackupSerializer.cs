@@ -106,11 +106,28 @@ namespace JoyfulPascal.Desktop.Storage
                 return false;
             }
 
-            int schemaVersion = ReadInt(root, "schemaVersion", CompanionBackupBundleDto.CurrentSchemaVersion, 0, int.MaxValue);
-            if (schemaVersion > CompanionBackupBundleDto.CurrentSchemaVersion)
+            if (root.TryGetValue("schemaVersion", out object rawSchemaVersion))
             {
-                error = $"Unsupported backup schemaVersion {schemaVersion}.";
-                return false;
+                if (!TryReadStrictInt(rawSchemaVersion, out int schemaVersion) ||
+                    (schemaVersion != 1 && schemaVersion != CompanionBackupBundleDto.CurrentSchemaVersion))
+                {
+                    error = $"Unsupported backup schemaVersion '{rawSchemaVersion ?? "null"}'.";
+                    return false;
+                }
+            }
+            else
+            {
+                // Preserve migration support for legacy Android/v1 exports that omit schemaVersion when bundle content exists.
+                bool hasBundleContent = root.ContainsKey("settings") ||
+                                        root.ContainsKey("pinnedMemories") ||
+                                        root.ContainsKey("memoryBlocks") ||
+                                        root.ContainsKey("chatHistory") ||
+                                        root.ContainsKey("desktopSettings");
+                if (!hasBundleContent)
+                {
+                    error = "Backup JSON is missing required schemaVersion.";
+                    return false;
+                }
             }
 
             DesktopSettingsDto parsedDesktop = ParseDesktopSettings(GetObject(root, "desktopSettings"));
@@ -206,7 +223,7 @@ namespace JoyfulPascal.Desktop.Storage
                 outlineEnabled = src.outlineEnabled,
                 backgroundTheme = CleanString(src.backgroundTheme, "magic-academy", MaxShortStringLength, allowNewlines: false),
                 backdropPreset = NormalizeBackdropPreset(src.backdropPreset),
-                environmentPreset = CleanString(src.environmentPreset, "Studio Dark", MaxShortStringLength, allowNewlines: false),
+                environmentPreset = NormalizeEnvironmentPreset(src.environmentPreset),
                 workPeriod = NormalizeWorkPeriod(src.workPeriod),
                 weatherPreset = NormalizeWeatherPreset(src.weatherPreset),
                 activeModelSource = CleanString(src.activeModelSource, "shiba_miyuki.vrm", 256, allowNewlines: false),
@@ -697,6 +714,19 @@ namespace JoyfulPascal.Desktop.Storage
             return MiyukiBackdropController.NormalizePresetName(raw);
         }
 
+        public static string NormalizeEnvironmentPreset(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Studio Dark";
+            switch (raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", ""))
+            {
+                case "daylightsun": return "Daylight Sun";
+                case "sunsetwarmth": return "Sunset Warmth";
+                case "midnightneon": return "Midnight Neon";
+                case "ardeskmode": return "AR Desk Mode";
+                default: return "Studio Dark";
+            }
+        }
+
         public static string NormalizeWorkPeriod(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "Auto";
@@ -1031,6 +1061,22 @@ namespace JoyfulPascal.Desktop.Storage
             return obj.TryGetValue(key, out object val) && val is bool b ? b : fallback;
         }
 
+        private static bool TryReadStrictInt(object val, out int result)
+        {
+            result = 0;
+            if (val is long l && l >= int.MinValue && l <= int.MaxValue)
+            {
+                result = (int)l;
+                return true;
+            }
+            if (val is int i)
+            {
+                result = i;
+                return true;
+            }
+            return false;
+        }
+
         private static int ReadInt(Dictionary<string, object> obj, string key, int fallback, int min, int max)
         {
             if (!obj.TryGetValue(key, out object val) || val == null) return fallback;
@@ -1104,7 +1150,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "outlineEnabled", s.outlineEnabled },
                 { "backgroundTheme", s.backgroundTheme },
                 { "backdropPreset", NormalizeBackdropPreset(s.backdropPreset) },
-                { "environmentPreset", s.environmentPreset },
+                { "environmentPreset", NormalizeEnvironmentPreset(s.environmentPreset) },
                 { "workPeriod", NormalizeWorkPeriod(s.workPeriod) },
                 { "weatherPreset", NormalizeWeatherPreset(s.weatherPreset) },
                 { "activeModelSource", s.activeModelSource },

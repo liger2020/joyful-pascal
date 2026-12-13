@@ -91,16 +91,18 @@ namespace JoyfulPascal.Miyuki.Core
             return mat;
         }
 
-        public static GameObject CreateStageBox(
+        public static GameObject CreateStagePrimitive(
             List<UnityEngine.Object> ownedAssets,
+            PrimitiveType type,
             string name,
             Transform parent,
             Vector3 localPos,
             Vector3 localScale,
             Material mat,
-            Vector3? euler = null)
+            Vector3? euler = null,
+            bool receiveShadows = true)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var go = GameObject.CreatePrimitive(type);
             go.name = name;
             go.hideFlags = HideFlags.HideAndDontSave;
             go.transform.SetParent(parent, false);
@@ -112,10 +114,22 @@ namespace JoyfulPascal.Miyuki.Core
             if (mr != null && mat != null)
             {
                 mr.sharedMaterial = mat;
-                mr.receiveShadows = true;
+                mr.receiveShadows = receiveShadows;
             }
             RegisterOwnedAsset(ownedAssets, go);
             return go;
+        }
+
+        public static GameObject CreateStageBox(
+            List<UnityEngine.Object> ownedAssets,
+            string name,
+            Transform parent,
+            Vector3 localPos,
+            Vector3 localScale,
+            Material mat,
+            Vector3? euler = null)
+        {
+            return CreateStagePrimitive(ownedAssets, PrimitiveType.Cube, name, parent, localPos, localScale, mat, euler);
         }
 
         public static void CreateOrbitTorus(

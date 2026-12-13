@@ -85,15 +85,7 @@ namespace JoyfulPascal.Miyuki.Core
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "LoftLampBase", root.transform, new Vector3(-1.18f, 0.02f, -1.35f), new Vector3(0.28f, 0.04f, 0.28f), brassMat);
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "LoftLampPole", root.transform, new Vector3(-1.18f, 0.92f, -1.35f), new Vector3(0.032f, 1.80f, 0.032f), brassMat);
 
-            var shade = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            shade.name = "LoftLampShade";
-            shade.hideFlags = HideFlags.HideAndDontSave;
-            shade.transform.SetParent(root.transform, false);
-            shade.transform.localPosition = new Vector3(-1.18f, 1.82f, -1.35f);
-            shade.transform.localScale = new Vector3(0.32f, 0.16f, 0.32f);
-            StageBuilderUtilities.StripCollider(shade);
-            if (lampShadeMat != null) shade.GetComponent<MeshRenderer>().sharedMaterial = lampShadeMat;
-            StageBuilderUtilities.RegisterOwnedAsset(_ownedAssets, shade);
+            StageBuilderUtilities.CreateStagePrimitive(_ownedAssets, PrimitiveType.Cylinder, "LoftLampShade", root.transform, new Vector3(-1.18f, 1.82f, -1.35f), new Vector3(0.32f, 0.16f, 0.32f), lampShadeMat);
 
             var lampGo = new GameObject("ModernLoftFloorLampLight") { hideFlags = HideFlags.HideAndDontSave };
             lampGo.transform.SetParent(root.transform, false);

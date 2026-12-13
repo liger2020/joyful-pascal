@@ -267,5 +267,37 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(CompanionBackupSerializer.TryImportJson(badJson, out CompanionBackupBundleDto sanitized, out _), Is.True);
             Assert.That(sanitized.settings.interactionLiveliness, Is.EqualTo("natural"));
         }
+
+        [Test]
+        public void CompanionBackupSerializer_NormalizesEnvironmentPresetAndRejectsInvalidSchemaVersion()
+        {
+            var bundle = new CompanionBackupBundleDto();
+            bundle.settings.environmentPreset = "sunset-warmth";
+            string json = CompanionBackupSerializer.ExportJson(bundle, prettyPrint: false);
+            Assert.That(CompanionBackupSerializer.TryImportJson(json, out CompanionBackupBundleDto imported, out string err), Is.True, err);
+            Assert.That(imported.settings.environmentPreset, Is.EqualTo("Sunset Warmth"));
+
+            CompanionSettingsDto badEnv = CompanionBackupSerializer.SanitizeCompanionSettings(
+                new CompanionSettingsDto { environmentPreset = "Volcano Lair" });
+            Assert.That(badEnv.environmentPreset, Is.EqualTo("Studio Dark"));
+
+            string[] invalidBundles =
+            {
+                "{}",
+                "{\"schemaVersion\": 0, \"settings\": {}}",
+                "{\"schemaVersion\": -1, \"settings\": {}}",
+                "{\"schemaVersion\": 3, \"settings\": {}}",
+                "{\"schemaVersion\": \"2\", \"settings\": {}}",
+                "{\"schemaVersion\": null, \"settings\": {}}"
+            };
+            foreach (string bad in invalidBundles)
+            {
+                Assert.That(
+                    CompanionBackupSerializer.TryImportJson(bad, out _, out string badErr),
+                    Is.False,
+                    $"Expected rejection for payload: {bad}");
+                Assert.That(badErr, Is.Not.Empty);
+            }
+        }
     }
 }

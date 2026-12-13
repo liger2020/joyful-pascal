@@ -572,6 +572,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         private MiyukiAvatarContext _context;
 
+        public MiyukiAvatarContext AvatarContext => _context;
+
         public void BindContext(MiyukiAvatarContext context)
         {
             _context = context;

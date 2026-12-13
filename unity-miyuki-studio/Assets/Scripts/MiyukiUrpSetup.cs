@@ -104,7 +104,7 @@ namespace JoyfulPascal.Companion
         {
             SetupVolumeProfile();
             SetupLightingRig();
-            var bridge = FindAnyObjectByType<MiyukiUnityBridge>();
+            var bridge = ResolvePrimaryOrBoundBridge();
             if (bridge == null || bridge.ActiveRenderProfile != ResolvedAvatarRenderProfile.SemiRealisticPbr)
             {
                 ApplyCharacterMToonPolishInScene();
@@ -113,13 +113,18 @@ namespace JoyfulPascal.Companion
 
         public void SetupVolumeProfile()
         {
+            var bridge = ResolvePrimaryOrBoundBridge();
+            if (bridge != null && !MiyukiAvatarContext.CanWriteGlobals(bridge.AvatarContext)) return;
+
             MiyukiUrpSharedHelpers.EnsureGlobalVolumeAndProfile(gameObject, ref globalVolume, ref profile);
             MiyukiUrpSharedHelpers.ApplyVolumeProfileSettings(profile, BuildEffectiveSettings(), _activeRenderProfileOverride);
         }
 
         public void SetupLightingRig()
         {
-            MiyukiUrpSharedHelpers.ApplyLightingRigSettings(keyLight, fillLight, rimLight, BuildEffectiveSettings());
+            var bridge = ResolvePrimaryOrBoundBridge();
+            bool allowGlobalWrites = bridge == null || MiyukiAvatarContext.CanWriteGlobals(bridge.AvatarContext);
+            MiyukiUrpSharedHelpers.ApplyLightingRigSettings(keyLight, fillLight, rimLight, BuildEffectiveSettings(), allowGlobalWrites);
         }
 
         public void SetRenderStyleTonemappingOverride(ResolvedAvatarRenderProfile renderProfile)
@@ -158,12 +163,36 @@ namespace JoyfulPascal.Companion
             };
         }
 
-        private static void ApplyCharacterMToonPolishInScene()
+        private MiyukiUnityBridge ResolvePrimaryOrBoundBridge()
         {
-            var bridge = FindAnyObjectByType<MiyukiUnityBridge>();
+            var localBridge = GetComponent<MiyukiUnityBridge>() ?? GetComponentInParent<MiyukiUnityBridge>();
+            if (localBridge != null)
+            {
+                return localBridge;
+            }
+
+            var bridges = FindObjectsByType<MiyukiUnityBridge>();
+            for (int i = 0; i < bridges.Length; i++)
+            {
+                var candidate = bridges[i];
+                if (candidate != null && MiyukiAvatarContext.CanWriteGlobals(candidate.AvatarContext))
+                {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
+        private void ApplyCharacterMToonPolishInScene()
+        {
+            var bridge = ResolvePrimaryOrBoundBridge();
             if (bridge != null)
             {
-                MiyukiUrpSharedHelpers.ApplySceneMToonPolish(bridge.AvatarRoot);
+                if (MiyukiAvatarContext.CanWriteGlobals(bridge.AvatarContext) &&
+                    bridge.ActiveRenderProfile != ResolvedAvatarRenderProfile.SemiRealisticPbr)
+                {
+                    MiyukiUrpSharedHelpers.ApplySceneMToonPolish(bridge.AvatarRoot);
+                }
             }
             else
             {

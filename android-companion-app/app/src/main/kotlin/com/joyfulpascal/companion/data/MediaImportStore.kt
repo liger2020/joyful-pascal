@@ -32,66 +32,68 @@ internal class MediaImportStore(
     private const val KEY_IMPORTED_VRMA_DANCES_ENCRYPTED = "imported_vrma_dances_encrypted"
   }
 
-  fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? {
+  fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? = synchronized(repoLock) {
     val dir = context.filesDir?.let { File(it, "custom_models") }
-    return DataRepository.resolveModelLoadTarget(activeModelSource, dir)
+    DataRepository.resolveModelLoadTarget(activeModelSource, dir)
   }
 
   suspend fun importCustomModel(uri: Uri): Pair<String, String>? = withContext(Dispatchers.IO) {
-    try {
-      var displayName = "custom_avatar.vrm"
-      context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (nameIndex >= 0 && cursor.moveToFirst()) {
-          val n = cursor.getString(nameIndex)
-          if (!n.isNullOrBlank()) displayName = n
-        }
-      }
-
-      val ext = if (displayName.lowercase().endsWith(".glb")) "glb" else "vrm"
-      val safeFileName = "user_loaded_model.$ext"
-      val dir = File(context.filesDir, "custom_models").apply { mkdirs() }
-      val destFile = File(dir, safeFileName)
-      val tempFile = File(dir, "import_${System.currentTimeMillis()}_${UUID.randomUUID()}.tmp")
-
-      val inputStream = context.contentResolver.openInputStream(uri)
-      if (inputStream == null) {
-        safeRepoLogW(TAG, "Cannot open input stream for URI: $uri")
-        return@withContext null
-      }
-
+    synchronized(repoLock) {
       try {
-        val (accepted, totalBytes) = inputStream.use { input ->
-          tempFile.outputStream().use { output ->
-            DataRepository.copyAndValidateModelStream(input, output)
+        var displayName = "custom_avatar.vrm"
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+          val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (nameIndex >= 0 && cursor.moveToFirst()) {
+            val n = cursor.getString(nameIndex)
+            if (!n.isNullOrBlank()) displayName = n
           }
         }
 
-        if (!accepted) {
-          safeRepoLogW(
-            TAG,
-            "Aborting model import: invalid glTF magic header or size ($totalBytes bytes) exceeds limit (${DataRepository.MAX_MODEL_BYTES} bytes)"
-          )
-          return@withContext null
+        val ext = if (displayName.lowercase().endsWith(".glb")) "glb" else "vrm"
+        val safeFileName = "user_loaded_model.$ext"
+        val dir = File(context.filesDir, "custom_models").apply { mkdirs() }
+        val destFile = File(dir, safeFileName)
+        val tempFile = File(dir, "import_${System.currentTimeMillis()}_${UUID.randomUUID()}.tmp")
+
+        val inputStream = context.contentResolver.openInputStream(uri)
+        if (inputStream == null) {
+          safeRepoLogW(TAG, "Cannot open input stream for URI: $uri")
+          return@synchronized null
         }
 
-        File(dir, "user_loaded_model.vrm").delete()
-        File(dir, "user_loaded_model.glb").delete()
+        try {
+          val (accepted, totalBytes) = inputStream.use { input ->
+            tempFile.outputStream().use { output ->
+              DataRepository.copyAndValidateModelStream(input, output)
+            }
+          }
 
-        if (!tempFile.renameTo(destFile)) {
-          tempFile.copyTo(destFile, overwrite = true)
+          if (!accepted) {
+            safeRepoLogW(
+              TAG,
+              "Aborting model import: invalid glTF magic header or size ($totalBytes bytes) exceeds limit (${DataRepository.MAX_MODEL_BYTES} bytes)"
+            )
+            return@synchronized null
+          }
+
+          File(dir, "user_loaded_model.vrm").delete()
+          File(dir, "user_loaded_model.glb").delete()
+
+          if (!tempFile.renameTo(destFile)) {
+            tempFile.copyTo(destFile, overwrite = true)
+          }
+        } finally {
+          if (tempFile.exists()) {
+            tempFile.delete()
+          }
         }
-      } finally {
-        if (tempFile.exists()) {
-          tempFile.delete()
-        }
+
+        val webUrl = "https://appassets.androidplatform.net/custom-models/$safeFileName?t=${System.currentTimeMillis()}"
+        Pair(webUrl, displayName)
+      } catch (e: Exception) {
+        safeRepoLogW(TAG, "Failed to import custom model from URI: $uri", e)
+        null
       }
-
-      val webUrl = "https://appassets.androidplatform.net/custom-models/$safeFileName?t=${System.currentTimeMillis()}"
-      Pair(webUrl, displayName)
-    } catch (e: Exception) {
-      safeRepoLogW(TAG, "Failed to import custom model from URI: $uri", e)
-      null
     }
   }
 
@@ -113,8 +115,23 @@ internal class MediaImportStore(
     }.getOrElse { emptyList() }
   }
 
-  private fun saveImportedVrmaDancesLocked(dances: List<ImportedVrmaDance>) {
-    val encrypted = cryptoManager.encrypt(json.encodeToString(dances.take(24)))
+  internal fun saveImportedVrmaDancesLocked(dances: List<ImportedVrmaDance>) = synchronized(repoLock) {
+    val kept = dances.take(24)
+    val keptFileNames = kept.map { File(it.fileName).name }.toSet()
+    val evicted = dances.drop(24)
+    if (evicted.isNotEmpty()) {
+      val dir = customDancesDirectory()
+      for (oldDance in evicted) {
+        val cleanName = File(oldDance.fileName).name
+        if (cleanName.isNotEmpty() && cleanName !in keptFileNames) {
+          val file = File(dir, cleanName)
+          if (file.exists()) {
+            file.delete()
+          }
+        }
+      }
+    }
+    val encrypted = cryptoManager.encrypt(json.encodeToString(kept))
     prefs.edit { putString(KEY_IMPORTED_VRMA_DANCES_ENCRYPTED, encrypted) }
   }
 

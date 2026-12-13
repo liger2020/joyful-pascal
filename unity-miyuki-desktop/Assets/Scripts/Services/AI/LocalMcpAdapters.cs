@@ -580,6 +580,12 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            if ((File.GetAttributes(canonicalRoot) & FileAttributes.ReparsePoint) != 0)
+            {
+                error = "Study notes root folder cannot be a symbolic link or junction.";
+                return false;
+            }
+
             return true;
         }
 
@@ -625,6 +631,26 @@ namespace JoyfulPascal.Desktop.AI
                     return false;
                 }
 
+                string relFromRoot = Path.GetRelativePath(canonicalRoot, combined);
+                if (string.IsNullOrEmpty(relFromRoot) || relFromRoot == "." || relFromRoot.StartsWith("..", StringComparison.Ordinal))
+                {
+                    error = "Resolved path escapes approved study notes directory.";
+                    return false;
+                }
+
+                string[] segments = relFromRoot.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+                string probe = canonicalRoot;
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    probe = Path.Combine(probe, segments[i]);
+                    if ((Directory.Exists(probe) || File.Exists(probe)) &&
+                        (File.GetAttributes(probe) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        error = "Symbolic links and junctions are blocked inside study notes directory.";
+                        return false;
+                    }
+                }
+
                 fullPath = combined;
                 return true;
             }
@@ -649,16 +675,15 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
-            var enumOpts = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true };
-            string[] files = Directory.GetFiles(canonicalRoot, "*.md", enumOpts);
+            var files = CollectSafeMarkdownFiles(canonicalRoot);
             string needle = string.IsNullOrWhiteSpace(query) ? string.Empty : query.Trim();
-            int scanned = Math.Min(MaxNotesScanned, files.Length);
+            int scanned = Math.Min(MaxNotesScanned, files.Count);
 
             for (int i = 0; i < scanned; i++)
             {
                 string file = files[i];
                 var info = new FileInfo(file);
-                if (info.Length > MaxNoteFileBytes) continue;
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > MaxNoteFileBytes) continue;
 
                 string rel = Path.GetRelativePath(canonicalRoot, file);
                 if (needle.Length == 0)
@@ -679,9 +704,57 @@ namespace JoyfulPascal.Desktop.AI
             }
 
             summary = needle.Length == 0
-                ? $"Found {files.Length} markdown note(s) in {Path.GetFileName(canonicalRoot)}."
+                ? $"Found {files.Count} markdown note(s) in {Path.GetFileName(canonicalRoot)}."
                 : $"Found {matchedSnippets.Count} note match(es) for '{needle}'.";
             return true;
+        }
+
+        private static List<string> CollectSafeMarkdownFiles(string canonicalRoot)
+        {
+            var results = new List<string>();
+            var pendingDirs = new Queue<string>();
+            pendingDirs.Enqueue(canonicalRoot);
+
+            while (pendingDirs.Count > 0)
+            {
+                string dirPath = pendingDirs.Dequeue();
+                try
+                {
+                    var dirInfo = new DirectoryInfo(dirPath);
+                    if (!dirInfo.Exists || (dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+
+                    FileInfo[] mdFiles = dirInfo.GetFiles("*.md", SearchOption.TopDirectoryOnly);
+                    Array.Sort(mdFiles, (a, b) => string.CompareOrdinal(a.FullName, b.FullName));
+                    for (int i = 0; i < mdFiles.Length; i++)
+                    {
+                        FileInfo fi = mdFiles[i];
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) == 0)
+                        {
+                            results.Add(fi.FullName);
+                        }
+                    }
+
+                    DirectoryInfo[] subDirs = dirInfo.GetDirectories("*", SearchOption.TopDirectoryOnly);
+                    Array.Sort(subDirs, (a, b) => string.CompareOrdinal(a.FullName, b.FullName));
+                    for (int i = 0; i < subDirs.Length; i++)
+                    {
+                        DirectoryInfo sub = subDirs[i];
+                        if ((sub.Attributes & FileAttributes.ReparsePoint) == 0)
+                        {
+                            pendingDirs.Enqueue(sub.FullName);
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    UnityEngine.Debug.LogWarning($"[LocalMcpAdapters] Skipping inaccessible notes directory '{dirPath}': {ex.Message}");
+                }
+            }
+
+            return results;
         }
 
         public static bool TryAppendNote(

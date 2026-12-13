@@ -95,6 +95,7 @@ export const viewerState = {
   vrmaDanceSpeed: 1.0,
   vrmaMixer: null,
   vrmaAction: null,
+  vrmaFinishedListener: null,
   vrmaSceneRoot: null,
   vrmaBoneEntries: [],
   vrmaExprEntries: [],
@@ -111,6 +112,7 @@ export const viewerState = {
 
   // Rooms, environment & lighting
   currentEnvironmentPreset: 'Studio Dark',
+  previousNonArEnvironmentPreset: 'Studio Dark',
   currentWorkPeriod: 'Auto',
   currentWeatherPreset: 'Clear',
   currentActivity: 'SeatedIdle',

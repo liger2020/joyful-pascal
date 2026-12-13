@@ -45,6 +45,9 @@ export function stopVrmaDance(silent) {
   const wasActive = viewerState.isVrmaDanceActive;
   viewerState.isVrmaDanceActive = false;
   if (viewerState.vrmaMixer) {
+    if (viewerState.vrmaFinishedListener) {
+      viewerState.vrmaMixer.removeEventListener('finished', viewerState.vrmaFinishedListener);
+    }
     viewerState.vrmaMixer.stopAllAction();
     if (viewerState.vrmaSceneRoot) {
       viewerState.vrmaMixer.uncacheRoot(viewerState.vrmaSceneRoot);
@@ -52,6 +55,7 @@ export function stopVrmaDance(silent) {
   }
   viewerState.vrmaMixer = null;
   viewerState.vrmaAction = null;
+  viewerState.vrmaFinishedListener = null;
   viewerState.vrmaSceneRoot = null;
   viewerState.vrmaBoneEntries = [];
   viewerState.vrmaExprEntries = [];
@@ -201,6 +205,15 @@ export async function loadVrmaDance(url, displayName, loop = true) {
     const isLoop = loop !== false;
     viewerState.vrmaAction.setLoop(isLoop ? THREE.LoopRepeat : THREE.LoopOnce, isLoop ? Infinity : 1);
     viewerState.vrmaAction.clampWhenFinished = !isLoop;
+    const activeMixer = viewerState.vrmaMixer;
+    const activeAction = viewerState.vrmaAction;
+    const onVrmaFinished = (e) => {
+      if (viewerState.vrmaMixer !== activeMixer) return;
+      if (e && e.action && e.action !== activeAction) return;
+      stopVrmaDance(false);
+    };
+    viewerState.vrmaFinishedListener = onVrmaFinished;
+    viewerState.vrmaMixer.addEventListener('finished', onVrmaFinished);
     viewerState.vrmaAction.play();
 
     morphTargetsGoal['Sit_Chair_Drape'] = 0.0;

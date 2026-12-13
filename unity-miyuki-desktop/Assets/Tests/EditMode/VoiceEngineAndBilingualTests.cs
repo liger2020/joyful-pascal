@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text.RegularExpressions;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Behavior;
@@ -573,6 +574,132 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             mgr.Speak("おはようございます。", isAmbient: false);
             Assert.That(fallbackVoice.SpeakCount, Is.EqualTo(1));
             mgr.Shutdown();
+        }
+
+        [Test]
+        public void LocalVoiceSidecarManager_TryValidateContainedSidecarPath_EnforcesContainmentAndRejectsUnsafeChars()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "MiyukiVoiceSidecarPathTest_" + Guid.NewGuid().ToString("N"));
+            string engineRoot = Path.Combine(tempRoot, "VoiceEngines");
+            string kokoroDir = Path.Combine(engineRoot, "kokoro");
+            string serverScript = Path.Combine(kokoroDir, "miyuki_kokoro_server.py");
+            string outsideScript = Path.Combine(tempRoot, "evil.py");
+
+            Directory.CreateDirectory(kokoroDir);
+            File.WriteAllText(serverScript, "# ok\n");
+            File.WriteAllText(outsideScript, "# outside\n");
+
+            try
+            {
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, serverScript, expectDirectory: false, out string resolvedScript, out string err),
+                    Is.True,
+                    err);
+                Assert.That(resolvedScript, Is.EqualTo(Path.GetFullPath(serverScript)));
+
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, kokoroDir, expectDirectory: true, out string resolvedDir, out err),
+                    Is.True,
+                    err);
+                Assert.That(resolvedDir, Is.EqualTo(Path.GetFullPath(kokoroDir)));
+
+                // Reject parent traversal even if normalized target exists inside or outside
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, Path.Combine(kokoroDir, "..", "kokoro", "miyuki_kokoro_server.py"), expectDirectory: false, out _, out _),
+                    Is.False);
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, outsideScript, expectDirectory: false, out _, out _),
+                    Is.False);
+
+                // Reject quotes, newlines, and control characters
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, serverScript + "\" --inject", expectDirectory: false, out _, out _),
+                    Is.False);
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, serverScript + "\n--inject", expectDirectory: false, out _, out _),
+                    Is.False);
+                Assert.That(
+                    LocalVoiceSidecarManager.TryValidateContainedSidecarPath(engineRoot, serverScript + "\r--inject", expectDirectory: false, out _, out _),
+                    Is.False);
+
+                // Direct end-to-end TryResolveSidecarPaths manifest tests (EN Kokoro + JA VOICEVOX + escape rejection)
+                string pyExe = Path.Combine(kokoroDir, "venv", "Scripts", "python.exe");
+                string vvExe = Path.Combine(engineRoot, "voicevox", "run.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(pyExe));
+                Directory.CreateDirectory(Path.GetDirectoryName(vvExe));
+                File.WriteAllText(pyExe, "py");
+                File.WriteAllText(vvExe, "vv");
+
+                File.WriteAllText(
+                    Path.Combine(engineRoot, "engine_manifest.json"),
+                    "{\n" +
+                    "  \"kokoroPythonExe\": \"kokoro/venv/Scripts/python.exe\",\n" +
+                    "  \"kokoroServerScript\": \"kokoro/miyuki_kokoro_server.py\",\n" +
+                    "  \"kokoroModelsDir\": \"kokoro\",\n" +
+                    "  \"voiceVoxExe\": \"voicevox/run.exe\"\n" +
+                    "}");
+
+                Assert.That(
+                    LocalVoiceSidecarManager.TryResolveSidecarPaths(
+                        engineRoot,
+                        VoiceLanguage.English,
+                        "127.0.0.1",
+                        5002,
+                        out string resPy,
+                        out string resArgs,
+                        out string resWorkDir,
+                        out string resErr),
+                    Is.True,
+                    resErr);
+                Assert.That(resPy, Is.EqualTo(Path.GetFullPath(pyExe)));
+                Assert.That(resWorkDir, Is.EqualTo(Path.GetFullPath(kokoroDir)));
+                Assert.That(resArgs, Does.Contain("--host 127.0.0.1 --port 5002"));
+
+                Assert.That(
+                    LocalVoiceSidecarManager.TryResolveSidecarPaths(
+                        engineRoot,
+                        VoiceLanguage.Japanese,
+                        "127.0.0.1",
+                        50021,
+                        out string resVv,
+                        out string resVvArgs,
+                        out _,
+                        out string vvErr),
+                    Is.True,
+                    vvErr);
+                Assert.That(resVv, Is.EqualTo(Path.GetFullPath(vvExe)));
+                Assert.That(resVvArgs, Is.EqualTo("--host 127.0.0.1 --port 50021"));
+
+                // Manifest traversal / outside-root / quote injection must fail
+                string escapedOutside = outsideScript.Replace("\\", "\\\\");
+                File.WriteAllText(
+                    Path.Combine(engineRoot, "engine_manifest.json"),
+                    "{\"kokoroServerScript\": \"" + escapedOutside + "\"}");
+                Assert.That(
+                    LocalVoiceSidecarManager.TryResolveSidecarPaths(engineRoot, VoiceLanguage.English, "127.0.0.1", 5002, out _, out _, out _, out _),
+                    Is.False);
+
+                File.WriteAllText(
+                    Path.Combine(engineRoot, "engine_manifest.json"),
+                    "{\"kokoroServerScript\": \"kokoro/../kokoro/miyuki_kokoro_server.py\"}");
+                Assert.That(
+                    LocalVoiceSidecarManager.TryResolveSidecarPaths(engineRoot, VoiceLanguage.English, "127.0.0.1", 5002, out _, out _, out _, out _),
+                    Is.False);
+
+                File.WriteAllText(
+                    Path.Combine(engineRoot, "engine_manifest.json"),
+                    "{\"kokoroModelsDir\": \"kokoro\\\" --bad\"}");
+                Assert.That(
+                    LocalVoiceSidecarManager.TryResolveSidecarPaths(engineRoot, VoiceLanguage.English, "127.0.0.1", 5002, out _, out _, out _, out _),
+                    Is.False);
+            }
+            finally
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, true);
+                }
+            }
         }
     }
 }

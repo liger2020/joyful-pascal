@@ -723,5 +723,116 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             pomo.Shutdown();
             windowCtrl.Shutdown();
         }
+
+        [Test]
+        public async Task LocalMcpBridgeService_ConcurrentConsentCancellation_AndStudyNotesReparsePointRejection()
+        {
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            var ctx = new CompanionContext(clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+
+            string notesRoot = Path.Combine(_tempDir, "StudyNotesRoot");
+            string safeDir = Path.Combine(notesRoot, "notes");
+            Directory.CreateDirectory(safeDir);
+            File.WriteAllText(Path.Combine(safeDir, "safe.md"), "# Safe\nAlgebra practice");
+
+            DesktopSettingsDto settings = repo.LoadDesktopSettings();
+            settings.mcpStudyNotesDir = notesRoot;
+            repo.SaveDesktopSettings(settings);
+
+            string outsideDir = Path.Combine(Path.GetTempPath(), "MiyukiOutsideNotes_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(outsideDir);
+            File.WriteAllText(Path.Combine(outsideDir, "secret.md"), "# Secret\nOutside root");
+
+            string junctionDir = Path.Combine(notesRoot, "junction_notes");
+            bool junctionCreated = false;
+
+            try
+            {
+                try
+                {
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/c mklink /J \"{junctionDir}\" \"{outsideDir}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using var p = System.Diagnostics.Process.Start(psi);
+                    p?.WaitForExit(3000);
+                    junctionCreated = p != null && p.ExitCode == 0 && Directory.Exists(junctionDir);
+                }
+                catch (Exception)
+                {
+                    junctionCreated = false;
+                }
+
+                if (junctionCreated)
+                {
+                    Assert.That(
+                        LocalStudyNotesAdapter.TryListAndSearch(notesRoot, "Outside", out List<string> snippets, out _, out string err),
+                        Is.True,
+                        err);
+                    Assert.That(snippets, Is.Empty);
+
+                    Assert.That(
+                        LocalStudyNotesAdapter.TryResolveSafeNotePath(notesRoot, Path.Combine("junction_notes", "secret.md"), out _, out string noteErr),
+                        Is.False);
+                    Assert.That(noteErr, Does.Contain("Symbolic links and junctions"));
+                }
+
+                var svc = new LocalMcpBridgeService();
+                svc.Initialize(ctx);
+
+                using var cts = new CancellationTokenSource();
+                var reqTasks = new List<Task<McpToolExecutionResult>>();
+                for (int i = 0; i < 6; i++)
+                {
+                    reqTasks.Add(svc.InvokeToolAsync(
+                        LocalStudyNotesAdapter.ListSearchToolName,
+                        new Dictionary<string, string> { ["query"] = "Algebra" },
+                        cts.Token));
+                }
+
+                Assert.That(svc.PendingConsents.Count, Is.EqualTo(6));
+                string firstId = svc.PendingConsents[0].RequestId;
+                Assert.That(svc.ResolvePendingConsent(firstId, McpConsentResolution.ApproveOnce), Is.True);
+                cts.Cancel();
+
+                McpToolExecutionResult firstResult = await reqTasks[0];
+                Assert.That(firstResult.Success, Is.True);
+                Assert.That(firstResult.Summary, Does.Contain("Found 1 note match"));
+                Assert.That((firstResult.Data as IEnumerable<string>)?.Any(s => s.Contains("safe.md")), Is.True);
+
+                for (int i = 1; i < reqTasks.Count; i++)
+                {
+                    try
+                    {
+                        await reqTasks[i];
+                        Assert.Fail("Expected cancelled MCP consent request to throw TaskCanceledException.");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected
+                    }
+                }
+
+                Assert.That(svc.PendingConsents.Count, Is.EqualTo(0));
+                svc.Shutdown();
+            }
+            finally
+            {
+                if (junctionCreated && Directory.Exists(junctionDir))
+                {
+                    Directory.Delete(junctionDir, false);
+                }
+                if (Directory.Exists(outsideDir))
+                {
+                    Directory.Delete(outsideDir, true);
+                }
+            }
+        }
     }
 }

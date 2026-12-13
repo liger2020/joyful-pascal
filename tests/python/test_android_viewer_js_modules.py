@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import threading
@@ -100,8 +101,9 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
             return
         if route_path in self.virtual_routes:
             payload = self.virtual_routes[route_path]
+            content_type = "application/octet-stream" if route_path.endswith(".vrma") else "text/html; charset=utf-8"
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -266,6 +268,52 @@ def test_static_es_import_graph_and_offline_hygiene() -> None:
         assert call_idx != -1 and ready_idx < call_idx, f"onBridgeReady must precede {call} in main.js"
 
 
+def _build_minimal_test_vrma_glb() -> bytes:
+    gltf_json = json.dumps(
+        {
+            "asset": {"version": "2.0"},
+            "extensionsUsed": ["VRMC_vrm_animation"],
+            "extensions": {
+                "VRMC_vrm_animation": {
+                    "specVersion": "1.0",
+                    "humanoid": {"humanBones": {"hips": {"node": 0}}},
+                }
+            },
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "hips", "translation": [0.0, 0.9, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0]}],
+            "buffers": [{"byteLength": 40}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 8},
+                {"buffer": 0, "byteOffset": 8, "byteLength": 32},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [0.1]},
+                {"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC4"},
+            ],
+            "animations": [
+                {
+                    "name": "TestDance",
+                    "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}],
+                    "channels": [{"sampler": 0, "target": {"node": 0, "path": "rotation"}}],
+                }
+            ],
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    pad = (4 - (len(gltf_json) % 4)) % 4
+    json_chunk = gltf_json + (b" " * pad)
+    bin_chunk = struct.pack("<2f8f", 0.0, 0.1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    total_len = 12 + 8 + len(json_chunk) + 8 + len(bin_chunk)
+    return (
+        struct.pack("<3I", 0x46546C67, 2, total_len)
+        + struct.pack("<2I", len(json_chunk), 0x4E4F534A)
+        + json_chunk
+        + struct.pack("<2I", len(bin_chunk), 0x004E4942)
+        + bin_chunk
+    )
+
+
 def test_v8_es_module_unit_contracts() -> None:
     runner_html = """<!DOCTYPE html>
 <html lang="en">
@@ -300,7 +348,7 @@ def test_v8_es_module_unit_contracts() -> None:
       normalizeRoomStage,
       matchBridgeEnum,
     } from './src/rooms.js';
-    import { MELLOW_REPEAT_CLIPS, MELLOW_ALL_CLIPS, setVrmaDanceSpeed } from './src/vrmaPlayer.js';
+    import { MELLOW_REPEAT_CLIPS, MELLOW_ALL_CLIPS, setVrmaDanceSpeed, loadVrmaDance, stopVrmaDance } from './src/vrmaPlayer.js';
     import { createCompanionBridge } from './src/bridge.js';
 
     const results = { passed: 0, total: 0, failures: [] };
@@ -440,13 +488,78 @@ def test_v8_es_module_unit_contracts() -> None:
       skinnedMeshes.length = 0;
       viewerState.hasArkit52Fallback = false;
 
-      // 7. AR passthrough toggle-off restores active 3D stage visibility + remaining bridge methods
+      // 7. AR passthrough toggle-off restores active 3D stage visibility AND previous non-AR environment preset
       bridge.setRoomStage('Modern Loft');
       check('loft_visible_before_ar', viewerState.modernLoftGroup && viewerState.modernLoftGroup.visible === true);
+      bridge.setEnvironmentPreset('Sunset Warmth');
+      check('sunset_preset_before_ar', viewerState.currentEnvironmentPreset === 'Sunset Warmth');
       bridge.setArPassthrough(true);
-      check('loft_hidden_in_ar', viewerState.isArPassthrough === true && viewerState.modernLoftGroup.visible === false);
+      check('loft_hidden_in_ar', viewerState.isArPassthrough === true && viewerState.modernLoftGroup.visible === false && viewerState.currentEnvironmentPreset === 'AR Desk Mode');
       bridge.setArPassthrough(false);
-      check('loft_restored_after_ar', viewerState.isArPassthrough === false && viewerState.modernLoftGroup.visible === true);
+      check(
+        'ar_restores_sunset_and_loft',
+        viewerState.isArPassthrough === false &&
+          viewerState.modernLoftGroup.visible === true &&
+          viewerState.currentEnvironmentPreset === 'Sunset Warmth',
+        viewerState.currentEnvironmentPreset
+      );
+
+      // 8. vrmaPlayer non-looping finish ('finished' event -> stopVrmaDance(false) -> onVrmaDanceStateChanged) & load failure -> onVrmaDanceError
+      const vrmaBridgeCalls = { stateChanged: [], errors: [] };
+      window.AndroidBridge = {
+        onVrmaDanceStateChanged(payload) { vrmaBridgeCalls.stateChanged.push(payload); },
+        onVrmaDanceError(msg) { vrmaBridgeCalls.errors.push(msg); },
+      };
+      viewerState.currentVRM = {
+        humanoid: {
+          resetNormalizedPose() {},
+          getNormalizedBoneNode() { return null; },
+          update() {},
+          autoUpdateHumanBones: false,
+        },
+      };
+
+      await loadVrmaDance('/__test_dance.vrma', 'Test Spin', false);
+      check('vrma_loaded_active', viewerState.isVrmaDanceActive === true && viewerState.vrmaMixer !== null);
+      check(
+        'vrma_started_bridge_event',
+        vrmaBridgeCalls.stateChanged.some((p) => {
+          const parsed = JSON.parse(p);
+          return parsed.playing === true && parsed.name === 'Test Spin';
+        }),
+        JSON.stringify(vrmaBridgeCalls.stateChanged)
+      );
+
+      // Advance mixer past 0.1s clip duration to trigger Three.js LoopOnce 'finished' event
+      viewerState.vrmaMixer.update(0.05);
+      viewerState.vrmaMixer.update(0.2);
+      check('vrma_finished_clears_active', viewerState.isVrmaDanceActive === false);
+      check(
+        'vrma_finished_emits_state_changed',
+        vrmaBridgeCalls.stateChanged.some((p) => {
+          const parsed = JSON.parse(p);
+          return parsed.playing === false;
+        }),
+        JSON.stringify(vrmaBridgeCalls.stateChanged)
+      );
+
+      // Repeated load without explicit stop must not leak duplicate 'finished' listeners
+      vrmaBridgeCalls.stateChanged.length = 0;
+      await loadVrmaDance('/__test_dance.vrma', 'Spin 1', true);
+      await loadVrmaDance('/__test_dance.vrma', 'Spin 2', false);
+      viewerState.vrmaMixer.update(0.25);
+      const stopEventsAfterReload = vrmaBridgeCalls.stateChanged.filter((p) => JSON.parse(p).playing === false);
+      check(
+        'vrma_repeated_load_single_finish_event',
+        stopEventsAfterReload.length === 1 && viewerState.isVrmaDanceActive === false,
+        JSON.stringify(vrmaBridgeCalls.stateChanged)
+      );
+
+      // Verify load failure emits onVrmaDanceError
+      await loadVrmaDance('/__missing_dance_404.vrma', 'Missing', false);
+      check('vrma_error_emitted', vrmaBridgeCalls.errors.length >= 1, JSON.stringify(vrmaBridgeCalls.errors));
+
+      viewerState.currentVRM = null;
 
       bridge.setCameraPreset('face');
       bridge.setCameraView('full');
@@ -476,7 +589,13 @@ def test_v8_es_module_unit_contracts() -> None:
 </html>
 """.replace("__EXPECTED_METHODS__", json.dumps(EXPECTED_BRIDGE_METHODS))
 
-    dom = _run_headless_dom("/__test_runner.html", {"/__test_runner.html": runner_html.encode("utf-8")})
+    dom = _run_headless_dom(
+        "/__test_runner.html",
+        {
+            "/__test_runner.html": runner_html.encode("utf-8"),
+            "/__test_dance.vrma": _build_minimal_test_vrma_glb(),
+        },
+    )
     payload = _extract_pre_json(dom, "test-results")
     assert payload["failures"] == [], f"V8 ES module checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 50

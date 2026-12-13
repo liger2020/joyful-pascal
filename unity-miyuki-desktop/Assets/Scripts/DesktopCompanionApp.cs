@@ -41,6 +41,7 @@ namespace JoyfulPascal.Desktop
         private IWindowNativeAdapter _windowAdapter;
         private IVoiceProvider _voiceProvider;
         private CancellationTokenSource _appCts;
+        private int _initializedModuleCount;
         private bool _isShutDown;
 
         public bool IsInitialized { get; private set; }
@@ -244,9 +245,11 @@ namespace JoyfulPascal.Desktop
             _modules.Add(TextToDanceService);
             _modules.Add(CompanionUi);
 
+            _initializedModuleCount = 0;
             for (int i = 0; i < _modules.Count; i++)
             {
                 _modules[i].Initialize(Context);
+                _initializedModuleCount = i + 1;
             }
 
             if (bridge != null)
@@ -287,9 +290,10 @@ namespace JoyfulPascal.Desktop
                 Context.EventBus.Unsubscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
             }
 
-            if (IsInitialized)
+            if (IsInitialized || _initializedModuleCount > 0)
             {
-                for (int i = _modules.Count - 1; i >= 0; i--)
+                int count = IsInitialized ? _modules.Count : Math.Min(_initializedModuleCount, _modules.Count);
+                for (int i = count - 1; i >= 0; i--)
                 {
                     try
                     {
@@ -301,6 +305,8 @@ namespace JoyfulPascal.Desktop
                     }
                 }
             }
+            _initializedModuleCount = 0;
+            IsInitialized = false;
 
             DisposeSafe(LanQrSyncService);
             DisposeSafe(SoundscapeMixer);
@@ -328,19 +334,20 @@ namespace JoyfulPascal.Desktop
                 return new LmStudioConnectResult(false, string.Empty, "LM Studio manager is not initialized.");
             }
 
-            DesktopSettingsDto desktop = Storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
-            string targetModel = string.IsNullOrWhiteSpace(preferredModelId)
-                ? desktop.preferredLmStudioModel
-                : preferredModelId.Trim();
-
-            (LmStudioManager as LmStudioProcessManager)?.ConfigureBaseUrl(desktop.lmStudioUrl);
-
-            using var linkedCts = _appCts != null
-                ? CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token, ct)
-                : CancellationTokenSource.CreateLinkedTokenSource(ct);
-
+            CancellationTokenSource linkedCts = null;
             try
             {
+                DesktopSettingsDto desktop = Storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
+                string targetModel = string.IsNullOrWhiteSpace(preferredModelId)
+                    ? desktop.preferredLmStudioModel
+                    : preferredModelId.Trim();
+
+                (LmStudioManager as LmStudioProcessManager)?.ConfigureBaseUrl(desktop.lmStudioUrl);
+
+                linkedCts = _appCts != null
+                    ? CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token, ct)
+                    : CancellationTokenSource.CreateLinkedTokenSource(ct);
+
                 LmStudioConnectResult result = await LmStudioManager.StartServerAndLoadModelAsync(targetModel, linkedCts.Token);
                 if (_isShutDown || linkedCts.IsCancellationRequested)
                 {
@@ -378,6 +385,10 @@ namespace JoyfulPascal.Desktop
                     Debug.LogWarning($"[DesktopCompanionApp] LM Studio connect failed: {ex.Message}");
                 }
                 return new LmStudioConnectResult(false, string.Empty, ex.Message);
+            }
+            finally
+            {
+                linkedCts?.Dispose();
             }
         }
 
@@ -454,11 +465,13 @@ namespace JoyfulPascal.Desktop
 
             if (desktop.autoStartLmStudio && activeBackend == LlmBackendKind.LmStudio)
             {
-                _ = ConnectAndLoadLmStudioAsync(desktop.preferredLmStudioModel, _appCts.Token);
+                ConnectAndLoadLmStudioAsync(desktop.preferredLmStudioModel, _appCts.Token)
+                    .SafeFireAndForget("DesktopCompanionApp.ConnectAndLoadLmStudio");
             }
             else
             {
-                _ = ProbeAndWarmupLlmOnBootAsync(activeLlmUrl, activeBackend, activeModel, _appCts.Token);
+                ProbeAndWarmupLlmOnBootAsync(activeLlmUrl, activeBackend, activeModel, _appCts.Token)
+                    .SafeFireAndForget("DesktopCompanionApp.ProbeAndWarmupLlmOnBoot");
             }
         }
 

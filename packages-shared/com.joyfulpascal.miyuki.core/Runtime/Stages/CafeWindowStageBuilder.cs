@@ -64,7 +64,7 @@ namespace JoyfulPascal.Miyuki.Core
                 float bx = Mathf.Lerp(-0.90f, 0.90f, i / 5f);
                 float by = 1.25f + (i % 3) * 0.34f;
                 float bs = 0.14f + (i % 2) * 0.08f;
-                CreateStagePrimitive(PrimitiveType.Sphere, $"CafeStreetBokeh_{i}", root.transform, new Vector3(bx, by, -2.44f), new Vector3(bs, bs, 0.03f), _cafeBokehMats[i]);
+                StageBuilderUtilities.CreateStagePrimitive(_ownedAssets, PrimitiveType.Sphere, $"CafeStreetBokeh_{i}", root.transform, new Vector3(bx, by, -2.44f), new Vector3(bs, bs, 0.03f), _cafeBokehMats[i]);
             }
 
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "CafeWindowSill", root.transform, new Vector3(0f, 0.90f, -2.14f), new Vector3(2.40f, 0.06f, 0.16f), wainscotMat);
@@ -76,15 +76,15 @@ namespace JoyfulPascal.Miyuki.Core
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "CafeBrassMullionMid", root.transform, new Vector3(0f, 1.86f, -2.14f), new Vector3(2.20f, 0.04f, 0.05f), brassMat);
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "CafeBrassArchTop", root.transform, new Vector3(0f, 2.80f, -2.14f), new Vector3(2.24f, 0.07f, 0.06f), brassMat);
 
-            CreateStagePrimitive(PrimitiveType.Cylinder, "CafeBistroTableTop", root.transform, new Vector3(0.86f, 0.74f, -1.12f), new Vector3(0.68f, 0.025f, 0.68f), bistroMat);
+            StageBuilderUtilities.CreateStagePrimitive(_ownedAssets, PrimitiveType.Cylinder, "CafeBistroTableTop", root.transform, new Vector3(0.86f, 0.74f, -1.12f), new Vector3(0.68f, 0.025f, 0.68f), bistroMat);
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "CafeBistroPedestal", root.transform, new Vector3(0.86f, 0.36f, -1.12f), new Vector3(0.06f, 0.72f, 0.06f), wainscotMat);
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "CafeBistroFoot", root.transform, new Vector3(0.86f, 0.02f, -1.12f), new Vector3(0.42f, 0.03f, 0.42f), wainscotMat);
 
-            CreateStagePrimitive(PrimitiveType.Cylinder, "CafeEspressoSaucer", root.transform, new Vector3(0.76f, 0.77f, -1.04f), new Vector3(0.14f, 0.008f, 0.14f), ceramicMat);
-            CreateStagePrimitive(PrimitiveType.Cylinder, "CafeEspressoCup", root.transform, new Vector3(0.76f, 0.81f, -1.04f), new Vector3(0.085f, 0.038f, 0.085f), ceramicMat);
+            StageBuilderUtilities.CreateStagePrimitive(_ownedAssets, PrimitiveType.Cylinder, "CafeEspressoSaucer", root.transform, new Vector3(0.76f, 0.77f, -1.04f), new Vector3(0.14f, 0.008f, 0.14f), ceramicMat);
+            StageBuilderUtilities.CreateStagePrimitive(_ownedAssets, PrimitiveType.Cylinder, "CafeEspressoCup", root.transform, new Vector3(0.76f, 0.81f, -1.04f), new Vector3(0.085f, 0.038f, 0.085f), ceramicMat);
 
             StageBuilderUtilities.CreateStageBox(_ownedAssets, "CafePendantCord", root.transform, new Vector3(-0.78f, 2.68f, -1.05f), new Vector3(0.015f, 1.15f, 0.015f), brassMat);
-            CreateStagePrimitive(PrimitiveType.Sphere, "CafePendantAmberDome", root.transform, new Vector3(-0.78f, 2.08f, -1.05f), new Vector3(0.24f, 0.18f, 0.24f), pendantGlassMat);
+            StageBuilderUtilities.CreateStagePrimitive(_ownedAssets, PrimitiveType.Sphere, "CafePendantAmberDome", root.transform, new Vector3(-0.78f, 2.08f, -1.05f), new Vector3(0.24f, 0.18f, 0.24f), pendantGlassMat);
 
             var pendGo = new GameObject("CafePendantAmberLight") { hideFlags = HideFlags.HideAndDontSave };
             pendGo.transform.SetParent(root.transform, false);
@@ -142,19 +142,6 @@ namespace JoyfulPascal.Miyuki.Core
                     StageBuilderUtilities.SetMatColor(_cafeBokehMats[i], c);
                 }
             }
-        }
-
-        private void CreateStagePrimitive(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 localScale, Material mat)
-        {
-            var go = GameObject.CreatePrimitive(type);
-            go.name = name;
-            go.hideFlags = HideFlags.HideAndDontSave;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localScale = localScale;
-            StageBuilderUtilities.StripCollider(go);
-            if (mat != null) go.GetComponent<MeshRenderer>().sharedMaterial = mat;
-            StageBuilderUtilities.RegisterOwnedAsset(_ownedAssets, go);
         }
     }
 }

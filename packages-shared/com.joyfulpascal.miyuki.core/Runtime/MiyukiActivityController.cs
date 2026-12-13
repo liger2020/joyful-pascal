@@ -565,7 +565,10 @@ namespace JoyfulPascal.Miyuki.Core
                 bridge = context.BridgeBehaviour ?? (context.ActivityBridgeHost as MonoBehaviour);
                 _bridgeHost = context.ActivityBridgeHost ?? (bridge as IMiyukiActivityBridgeHost);
             }
-            if (context.CameraDirector != null) cameraDirector = context.CameraDirector;
+            if (context.CameraDirector != null || !context.IsPrimaryAvatar)
+            {
+                cameraDirector = context.CameraDirector;
+            }
             if (context.WardrobeController != null) _wardrobeController = context.WardrobeController;
             else if (_wardrobeController != null && !IsInAvatarHierarchy(_wardrobeController.transform, context.AvatarRoot))
             {
@@ -582,6 +585,19 @@ namespace JoyfulPascal.Miyuki.Core
             if (context.BackdropController != null)
             {
                 ResolveBackdropProps(context.BackdropController);
+            }
+            else if (!context.IsPrimaryAvatar)
+            {
+                teacupTransform = null;
+                saucerTransform = null;
+                deskChairTransform = null;
+                holoKeyboardTransform = null;
+                forearmShadowLeft = null;
+                forearmShadowRight = null;
+                _teacupRestCaptured = false;
+                _teacupOriginalParent = null;
+                _hasSipGripOffset = false;
+                _chairRestCaptured = false;
             }
             ResolveReferences();
         }
