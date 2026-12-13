@@ -157,7 +157,9 @@ fun GlassmorphicChatOverlay(
   onSend: () -> Unit,
   onStopGeneration: () -> Unit = {},
   onMicClick: () -> Unit,
-  onToggleTts: () -> Unit
+  onToggleTts: () -> Unit,
+  onPickStudyImage: (() -> Unit)? = null,
+  onClearStudyImage: (() -> Unit)? = null
 ) {
   Surface(
     color = GlassBg,
@@ -220,6 +222,24 @@ fun GlassmorphicChatOverlay(
               borderColor = RoyalBlue.copy(alpha = 0.7f),
               onClick = { onOpenStudioTab(4) }
             )
+          }
+          item {
+            QuickPromptChip(
+              label = "📚 Study",
+              clickLabel = "Open Study and Vision Coach studio tab",
+              borderColor = MintAccent.copy(alpha = 0.6f),
+              onClick = { onOpenStudioTab(6) }
+            )
+          }
+          if (onPickStudyImage != null) {
+            item {
+              QuickPromptChip(
+                label = "📷 Photo",
+                clickLabel = "Attach photo or screenshot in RAM",
+                borderColor = MintAccent.copy(alpha = 0.7f),
+                onClick = onPickStudyImage
+              )
+            }
           }
         }
 
@@ -284,6 +304,38 @@ fun GlassmorphicChatOverlay(
               ChatBubbleItem(
                 msg = msg,
                 characterName = state.settings.characterName
+              )
+            }
+          }
+        }
+      }
+
+      if (state.attachedStudyImageLabel != null || state.attachedStudyImageBitmap != null) {
+        Surface(
+          color = Color(0xFF0F172A),
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.55f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Text(
+              text = "📷 ${state.attachedStudyImageLabel ?: "Image attached (RAM-only)"}",
+              color = MintAccent,
+              fontSize = 11.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f)
+            )
+            if (onClearStudyImage != null) {
+              QuickPromptChip(
+                label = "Clear",
+                clickLabel = "Clear attached study image",
+                borderColor = Color.White.copy(alpha = 0.25f),
+                onClick = onClearStudyImage
               )
             }
           }

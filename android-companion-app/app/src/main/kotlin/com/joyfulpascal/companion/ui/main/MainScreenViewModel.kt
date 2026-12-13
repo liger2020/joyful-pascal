@@ -1,14 +1,18 @@
 package com.joyfulpascal.companion.ui.main
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
+import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.MiyukiStoryEngine
 import com.joyfulpascal.companion.ai.StoryBeatPresentation
 import com.joyfulpascal.companion.ai.StoryUiState
 import com.joyfulpascal.companion.ai.StreamingSentenceExtractor
+import com.joyfulpascal.companion.ai.StudyImageDecoder
 import com.joyfulpascal.companion.data.BodyProportions
 import com.joyfulpascal.companion.data.CharacterRosterEntry
 import com.joyfulpascal.companion.data.CharacterRosterStore
@@ -22,6 +26,10 @@ import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.ModelStats
 import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.data.RagDocumentRecord
+import com.joyfulpascal.companion.data.RagDocumentSummary
+import com.joyfulpascal.companion.data.RagKnowledgeStore
+import com.joyfulpascal.companion.data.RagQuizCard
 import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.sync.LanSyncClient
 import com.joyfulpascal.companion.sync.LanSyncResult
@@ -83,7 +91,19 @@ data class CompanionUiState(
   val isVrmaDancePlaying: Boolean = false,
   val vrmaDanceSpeed: Float = 1.0f,
   val characterRoster: CharacterRosterStore = CharacterRosterStore(),
-  val isGroupDanceActive: Boolean = false
+  val isGroupDanceActive: Boolean = false,
+  val ragDocuments: List<RagDocumentRecord> = emptyList(),
+  val ragRemoteSummaries: List<RagDocumentSummary> = emptyList(),
+  val ragTotalChunkCount: Int = 0,
+  val ragChatContextEnabled: Boolean = true,
+  val ragQuizCorrectCount: Int = 0,
+  val ragQuizTotalCount: Int = 0,
+  val activeQuizCard: RagQuizCard? = null,
+  val isQuizAnswerRevealed: Boolean = false,
+  val ragAnswerPreview: String? = null,
+  val isRagBusy: Boolean = false,
+  val attachedStudyImageBitmap: Bitmap? = null,
+  val attachedStudyImageLabel: String? = null
 )
 
 class MainScreenViewModel(
@@ -91,7 +111,8 @@ class MainScreenViewModel(
   private val repository: DataRepository = DataRepository(application.applicationContext),
   private val geminiNanoEngine: GeminiNanoEngine = GeminiNanoEngine(),
   private val lanSyncClient: LanSyncClient = LanSyncClient(),
-  val viewportController: VrmViewportController = VrmViewportController()
+  val viewportController: VrmViewportController = VrmViewportController(),
+  private val ragStudyEngine: LocalRagStudyEngine = LocalRagStudyEngine(repository)
 ) : AndroidViewModel(application) {
 
   constructor(application: Application) : this(
@@ -224,6 +245,7 @@ class MainScreenViewModel(
       val savedArcs = repository.loadStoryArcProgress()
       val savedDances = repository.loadImportedVrmaDances()
       val savedRoster = repository.loadRosterStore()
+      val savedRag = repository.loadRagKnowledgeStore()
 
       soundscapeEngine.updateSettings(savedSoundscape, persist = false)
       storyEngine.replaceStoredArcs(savedArcs)
@@ -237,7 +259,13 @@ class MainScreenViewModel(
           soundscapeState = soundscapeEngine.uiState.value,
           storyState = storyEngine.uiState.value,
           importedVrmaDances = savedDances,
-          characterRoster = savedRoster
+          characterRoster = savedRoster,
+          ragDocuments = savedRag.documents,
+          ragRemoteSummaries = savedRag.syncedRemoteSummaries,
+          ragTotalChunkCount = savedRag.documents.sumOf { doc -> doc.chunks.size },
+          ragChatContextEnabled = savedRag.ragChatContextEnabled,
+          ragQuizCorrectCount = savedRag.quizCorrectCount,
+          ragQuizTotalCount = savedRag.quizTotalCount
         )
       }
     }
@@ -375,11 +403,15 @@ class MainScreenViewModel(
     val snapshotHistory = _uiState.value.messages
     val snapshotMemories = _uiState.value.pinnedMemories
     val snapshotSettings = _uiState.value.settings
+    val snapshotImageBitmap = if (!isTouchAction) _uiState.value.attachedStudyImageBitmap else null
+    val useRagContext = _uiState.value.ragChatContextEnabled && !isTouchAction
 
     _uiState.update {
       it.copy(
         messages = it.messages + userMessage + placeholderAssistant,
-        isGenerating = true
+        isGenerating = true,
+        attachedStudyImageBitmap = if (!isTouchAction) null else it.attachedStudyImageBitmap,
+        attachedStudyImageLabel = if (!isTouchAction) null else it.attachedStudyImageLabel
       )
     }
 
@@ -400,12 +432,19 @@ class MainScreenViewModel(
         withContext(NonCancellable) {
           repository.insertOrUpdateMessage(userMessage)
         }
+        val ragContextChunks = if (useRagContext) {
+          withContext(Dispatchers.IO) { ragStudyEngine.buildAugmentedPromptContext(trimmed, 3) }
+        } else {
+          emptyList()
+        }
 
         geminiNanoEngine.generateCompanionReplyStream(
           userPrompt = trimmed,
           recentHistory = snapshotHistory,
           pinnedMemories = snapshotMemories,
-          settings = snapshotSettings
+          settings = snapshotSettings,
+          ragContextChunks = ragContextChunks,
+          attachedImageBitmap = snapshotImageBitmap
         ).collect { chunk ->
           val parsed = EmotionGestureParser.parse(
             rawText = chunk.accumulatedRawText,
@@ -1003,7 +1042,8 @@ class MainScreenViewModel(
           val finalReport = syncRes.report.copy(
             memoriesCount = finalBundle.memoryBlocks.size,
             chatMessagesCount = finalBundle.chatHistory.size,
-            focusDaysCount = finalBundle.resolveDailyFocusHistory().size
+            focusDaysCount = finalBundle.resolveDailyFocusHistory().size,
+            ragDocumentsCount = finalBundle.ragDocuments.size
           )
           LanSyncResult(mergedBundle = finalBundle, report = finalReport)
         }
@@ -1014,6 +1054,7 @@ class MainScreenViewModel(
         val summary = syncRes.report.toSummaryString()
         storyEngine.replaceStoredArcs(merged.storyArcs)
         val syncedRoster = merged.characterRoster ?: repository.loadRosterStore()
+        val syncedRag = withContext(Dispatchers.IO) { repository.loadRagKnowledgeStore() }
         _uiState.update {
           it.copy(
             isLanSyncing = false,
@@ -1024,6 +1065,12 @@ class MainScreenViewModel(
             dailyFocusHistory = merged.resolveDailyFocusHistory(),
             storyState = storyEngine.uiState.value,
             characterRoster = syncedRoster,
+            ragDocuments = syncedRag.documents,
+            ragRemoteSummaries = syncedRag.syncedRemoteSummaries,
+            ragTotalChunkCount = syncedRag.documents.sumOf { doc -> doc.chunks.size },
+            ragChatContextEnabled = syncedRag.ragChatContextEnabled,
+            ragQuizCorrectCount = syncedRag.quizCorrectCount,
+            ragQuizTotalCount = syncedRag.quizTotalCount,
             lanSyncStatusText = "Sync complete! $summary",
             lanSyncLastSummary = summary,
             statusBannerMessage = "LAN Sync complete: $summary"
@@ -1265,6 +1312,165 @@ class MainScreenViewModel(
   fun stopGroupDance() {
     viewportController.stopGroupDance()
     _uiState.update { it.copy(isGroupDanceActive = false) }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Release 3.0-B Offline RAG Study & Zero-Disk Vision Q&A
+  // ---------------------------------------------------------------------------
+
+  private fun applyRagStore(store: RagKnowledgeStore, statusBanner: String? = null) {
+    _uiState.update {
+      it.copy(
+        ragDocuments = store.documents,
+        ragRemoteSummaries = store.syncedRemoteSummaries,
+        ragTotalChunkCount = store.documents.sumOf { doc -> doc.chunks.size },
+        ragChatContextEnabled = store.ragChatContextEnabled,
+        ragQuizCorrectCount = store.quizCorrectCount,
+        ragQuizTotalCount = store.quizTotalCount,
+        statusBannerMessage = statusBanner ?: it.statusBannerMessage
+      )
+    }
+  }
+
+  fun importStudyDocument(uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isRagBusy = true) }
+      val res = ragStudyEngine.ingestDocumentUri(getApplication(), uri)
+      val store = withContext(Dispatchers.IO) { ragStudyEngine.loadStore() }
+      _uiState.update { it.copy(isRagBusy = false) }
+      res.onSuccess { doc ->
+        applyRagStore(store, "Indexed '${doc.fileName}' (${doc.chunkCount} chunks)")
+      }.onFailure { err ->
+        _uiState.update { it.copy(statusBannerMessage = "Study import failed: ${err.message ?: "Unsupported file"}") }
+      }
+    }
+  }
+
+  fun removeStudyDocument(docId: String) {
+    viewModelScope.launch {
+      val removed = withContext(Dispatchers.IO) { ragStudyEngine.removeDocument(docId) }
+      val store = withContext(Dispatchers.IO) { ragStudyEngine.loadStore() }
+      applyRagStore(store, if (removed) "Removed study document from vault." else null)
+      if (removed && _uiState.value.activeQuizCard?.docId == docId) {
+        _uiState.update { it.copy(activeQuizCard = null, isQuizAnswerRevealed = false) }
+      }
+    }
+  }
+
+  fun toggleRagChatContext(enabled: Boolean) {
+    viewModelScope.launch {
+      val store = withContext(Dispatchers.IO) { ragStudyEngine.setRagChatContextEnabled(enabled) }
+      applyRagStore(store, if (enabled) "Study Vault context enabled in Chat." else "Study Vault chat context paused.")
+    }
+  }
+
+  fun askRagQuestion(question: String) {
+    val trimmed = question.trim()
+    if (trimmed.isEmpty()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isRagBusy = true) }
+      val (contextLines, hits) = withContext(Dispatchers.IO) { ragStudyEngine.buildQuestionContext(trimmed) }
+      val answer = if (hits.isEmpty()) {
+        "I could not find a matching passage in your indexed study documents yet."
+      } else {
+        val nanoReply = geminiNanoEngine.generateStudyReplyOrNull(
+          systemInstruction = "You are Shiba Miyuki acting as a study coach. Answer using ONLY the provided Study Material Context and cite [File §Section] inline.",
+          userPrompt = trimmed,
+          ragContextChunks = contextLines
+        )
+        val groundedReply = nanoReply?.let { reply ->
+          if ('[' in reply) reply
+          else "$reply (${hits.map { it.formatCitation() }.distinct().joinToString(", ")})"
+        }
+        groundedReply ?: withContext(Dispatchers.IO) { ragStudyEngine.formatOfflineExtractiveAnswer(trimmed) }
+      }
+      _uiState.update { it.copy(isRagBusy = false, ragAnswerPreview = answer) }
+    }
+  }
+
+  fun summarizeRagDocument(docId: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isRagBusy = true) }
+      val ctx = withContext(Dispatchers.IO) { ragStudyEngine.buildDocumentSummaryContext(docId) }
+      val summary = if (ctx == null) {
+        "Selected study document was not found."
+      } else {
+        val (doc, sampled) = ctx
+        val nanoReply = geminiNanoEngine.generateStudyReplyOrNull(
+          systemInstruction = "Summarize the key study points from the provided document excerpts in 3 concise bullets with [File §Section] citations.",
+          userPrompt = "Summarize ${doc.fileName}",
+          ragContextChunks = sampled,
+          temperature = 0.3f
+        )
+        nanoReply ?: withContext(Dispatchers.IO) { ragStudyEngine.formatOfflineDocumentSummary(docId) }
+      }
+      _uiState.update { it.copy(isRagBusy = false, ragAnswerPreview = summary) }
+    }
+  }
+
+  fun generateRagQuiz(docId: String? = null) {
+    viewModelScope.launch {
+      val card = withContext(Dispatchers.IO) { ragStudyEngine.generateQuizCard(docId) }
+      if (card == null) {
+        _uiState.update { it.copy(statusBannerMessage = "Import a study document first to generate a quiz card.") }
+      } else {
+        _uiState.update { it.copy(activeQuizCard = card, isQuizAnswerRevealed = false) }
+      }
+    }
+  }
+
+  fun revealRagQuizAnswer() {
+    _uiState.update { it.copy(isQuizAnswerRevealed = true) }
+  }
+
+  fun recordRagQuizAttempt(correct: Boolean) {
+    viewModelScope.launch {
+      val store = withContext(Dispatchers.IO) { ragStudyEngine.markQuizResult(correct) }
+      val nextCard = withContext(Dispatchers.IO) { ragStudyEngine.generateQuizCard(_uiState.value.activeQuizCard?.docId) }
+      applyRagStore(store)
+      _uiState.update { it.copy(activeQuizCard = nextCard, isQuizAnswerRevealed = false) }
+    }
+  }
+
+  fun attachStudyImage(uri: Uri) {
+    viewModelScope.launch {
+      val ctx = getApplication<Application>()
+      val label = withContext(Dispatchers.IO) {
+        var name = "Selected image"
+        runCatching {
+          ctx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) {
+              val n = cursor.getString(idx)
+              if (!n.isNullOrBlank()) name = n
+            }
+          }
+        }
+        name
+      }
+      val decoded = withContext(Dispatchers.IO) {
+        StudyImageDecoder.decodeSampledBitmapFromUri(ctx.contentResolver, uri)
+      }
+      decoded.onSuccess { bitmap ->
+        _uiState.update {
+          it.copy(
+            attachedStudyImageBitmap = bitmap,
+            attachedStudyImageLabel = "$label (${bitmap.width}×${bitmap.height}, RAM-only)",
+            statusBannerMessage = "Attached '$label' in RAM (zero disk writes)."
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(statusBannerMessage = "Could not decode image: ${err.message ?: "Unsupported format"}")
+        }
+      }
+    }
+  }
+
+  fun clearAttachedStudyImage() {
+    _uiState.update {
+      it.copy(attachedStudyImageBitmap = null, attachedStudyImageLabel = null)
+    }
   }
 
   override fun onCleared() {

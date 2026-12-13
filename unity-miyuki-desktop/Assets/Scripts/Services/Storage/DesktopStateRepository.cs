@@ -22,6 +22,8 @@ namespace JoyfulPascal.Desktop.Storage
         public const string McpBridgeFileName = "mcp_bridge.dat";
         public const string TasksAndRemindersFileName = "tasks_and_reminders.dat";
         public const string CharacterRosterFileName = "character_roster.dat";
+        public const string RagKnowledgeFileName = "rag_knowledge.dat";
+        public const string WatchAlongSettingsFileName = "watch_along.dat";
 
         private sealed class PassthroughCryptoProvider : ICryptoProvider
         {
@@ -403,6 +405,53 @@ namespace JoyfulPascal.Desktop.Storage
             _eventBus?.Publish(new CharacterRosterUpdatedEvent(safe.activeCharacterId, safe.characters.Count));
         }
 
+        public RagKnowledgeStoreDto LoadRagKnowledgeStore()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeRagKnowledgeStore(loaded);
+                }
+
+                return new RagKnowledgeStoreDto();
+            }
+        }
+
+        public void SaveRagKnowledgeStore(RagKnowledgeStoreDto store)
+        {
+            RagKnowledgeStoreDto safe = CompanionBackupSerializer.SanitizeRagKnowledgeStore(store);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(RagKnowledgeFileName, safe);
+            }
+        }
+
+        public WatchAlongSettingsDto LoadWatchAlongSettings()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(WatchAlongSettingsFileName, out WatchAlongSettingsDto loaded) && loaded != null)
+                {
+                    WatchAlongSettingsDto safe = CompanionBackupSerializer.SanitizeWatchAlongSettings(loaded);
+                    safe.enabled = false; // Strictly opt-in on every boot
+                    return safe;
+                }
+
+                return new WatchAlongSettingsDto { enabled = false };
+            }
+        }
+
+        public void SaveWatchAlongSettings(WatchAlongSettingsDto settings)
+        {
+            WatchAlongSettingsDto safe = CompanionBackupSerializer.SanitizeWatchAlongSettings(settings);
+            safe.enabled = false; // Never auto-arm Watch-Along across restarts
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(WatchAlongSettingsFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -458,6 +507,16 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 TasksAndRemindersStateDto tasks = LoadTasksAndReminders();
+                RagKnowledgeStoreDto ragStore = LoadRagKnowledgeStore();
+                var ragSummaries = new List<RagDocumentSummaryDto>(ragStore.documents.Count);
+                for (int i = 0; i < ragStore.documents.Count; i++)
+                {
+                    if (ragStore.documents[i] != null)
+                    {
+                        ragSummaries.Add(ragStore.documents[i].ToSummary());
+                    }
+                }
+
                 return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
                 {
                     schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
@@ -469,7 +528,8 @@ namespace JoyfulPascal.Desktop.Storage
                     chatHistory = new List<ChatMessageDto>(LoadChatHistory()),
                     todos = tasks.todos,
                     reminders = tasks.reminders,
-                    characterRoster = LoadCharacterRosterStore()
+                    characterRoster = LoadCharacterRosterStore(),
+                    ragDocuments = ragSummaries
                 });
             }
         }

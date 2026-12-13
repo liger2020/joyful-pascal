@@ -31,6 +31,7 @@ namespace JoyfulPascal.Desktop.UI
             BuildAsmrToast(contentRoot, theme, view);
             BuildFloatingStoryIndicator(contentRoot, theme, view);
             BuildSquadPill(contentRoot, theme, view);
+            StudioWatchAlongRagBuilder.BuildWatchRagPillAndLiveBadge(contentRoot, theme, view);
             BuildMiniMusicBar(contentRoot, theme, view);
             BuildPillDock(contentRoot, theme, view);
             BuildDanceBar(contentRoot, theme, view);

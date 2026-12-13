@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+
+namespace JoyfulPascal.Desktop.AI
+{
+    /// <summary>
+    /// Supported Watch-Along companion commentary modes.
+    /// </summary>
+    public enum WatchAlongMode
+    {
+        AnimeMovie = 0,
+        Gaming = 1,
+        CodingStudy = 2
+    }
+
+    public static class WatchAlongModeHelper
+    {
+        public const string ModeAnimeMovie = "AnimeMovie";
+        public const string ModeGaming = "Gaming";
+        public const string ModeCodingStudy = "CodingStudy";
+
+        public static WatchAlongMode Parse(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return WatchAlongMode.AnimeMovie;
+            string n = raw.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
+            return n switch
+            {
+                "gaming" or "game" => WatchAlongMode.Gaming,
+                "codingstudy" or "coding" or "study" => WatchAlongMode.CodingStudy,
+                _ => WatchAlongMode.AnimeMovie
+            };
+        }
+
+        public static string ToConfigString(WatchAlongMode mode) => mode switch
+        {
+            WatchAlongMode.Gaming => ModeGaming,
+            WatchAlongMode.CodingStudy => ModeCodingStudy,
+            _ => ModeAnimeMovie
+        };
+
+        public static string Normalize(string raw) => ToConfigString(Parse(raw));
+    }
+
+    /// <summary>
+    /// Privacy blocklist helper ensuring sensitive password managers, private browsing windows,
+    /// banking pages, authenticators, and OS security prompts are never captured or read.
+    /// </summary>
+    public static class WatchAlongPrivacyFilter
+    {
+        public static readonly string[] SensitiveWindowTokens =
+        {
+            "1Password",
+            "Bitwarden",
+            "KeePass",
+            "Incognito",
+            "InPrivate",
+            "Private Browsing",
+            "Password",
+            "Sign in",
+            "Bank",
+            "Authenticator",
+            "Windows Security"
+        };
+
+        public static bool IsSensitiveWindowTitle(string windowTitle)
+        {
+            return TryMatchSensitiveToken(windowTitle, out _);
+        }
+
+        public static bool TryMatchSensitiveToken(string windowTitle, out string matchedToken)
+        {
+            matchedToken = string.Empty;
+            if (string.IsNullOrWhiteSpace(windowTitle))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < SensitiveWindowTokens.Length; i++)
+            {
+                string token = SensitiveWindowTokens[i];
+                if (windowTitle.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    matchedToken = token;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+}
+
+namespace JoyfulPascal.Desktop.Storage
+{
+    [Serializable]
+    public sealed class WatchAlongSettingsDto
+    {
+        public bool enabled;
+        public string mode = "AnimeMovie";
+        public int intervalSeconds = 8;
+        public bool groupBanterEnabled;
+        public float changeThreshold01 = 0.08f;
+        public bool privacyBlocklistEnabled = true;
+
+        public WatchAlongSettingsDto Clone()
+        {
+            return new WatchAlongSettingsDto
+            {
+                enabled = enabled,
+                mode = AI.WatchAlongModeHelper.Normalize(mode),
+                intervalSeconds = Math.Clamp(intervalSeconds, 5, 30),
+                groupBanterEnabled = groupBanterEnabled,
+                changeThreshold01 = float.IsNaN(changeThreshold01) || float.IsInfinity(changeThreshold01)
+                    ? 0.08f
+                    : Math.Clamp(changeThreshold01, 0.01f, 0.90f),
+                privacyBlocklistEnabled = privacyBlocklistEnabled
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class WatchAlongReactionDto
+    {
+        public long timestampMs;
+        public string windowTitle = string.Empty;
+        public string mode = "AnimeMovie";
+        public string reactionText = string.Empty;
+        public string emotion = "neutral";
+        public string gesture = "Idle";
+        public bool usedVlm;
+        public bool blockedByPrivacy;
+
+        public WatchAlongReactionDto Clone()
+        {
+            return new WatchAlongReactionDto
+            {
+                timestampMs = timestampMs,
+                windowTitle = windowTitle ?? string.Empty,
+                mode = mode ?? "AnimeMovie",
+                reactionText = reactionText ?? string.Empty,
+                emotion = emotion ?? "neutral",
+                gesture = gesture ?? "Idle",
+                usedVlm = usedVlm,
+                blockedByPrivacy = blockedByPrivacy
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class RagDocumentSummaryDto
+    {
+        public string docId = string.Empty;
+        public string fileName = string.Empty;
+        public string contentHash = string.Empty;
+        public string sourceKind = string.Empty;
+        public int chunkCount;
+        public long indexedAtMs;
+
+        public RagDocumentSummaryDto Clone()
+        {
+            return new RagDocumentSummaryDto
+            {
+                docId = docId ?? string.Empty,
+                fileName = fileName ?? string.Empty,
+                contentHash = contentHash ?? string.Empty,
+                sourceKind = sourceKind ?? string.Empty,
+                chunkCount = chunkCount,
+                indexedAtMs = indexedAtMs
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class RagChunkDto
+    {
+        public string chunkId = string.Empty;
+        public string docId = string.Empty;
+        public string fileName = string.Empty;
+        public string sectionHeading = string.Empty;
+        public int chunkIndex;
+        public string text = string.Empty;
+
+        public string FormatCitation()
+        {
+            string safeFile = string.IsNullOrWhiteSpace(fileName) ? "Document" : fileName.Trim();
+            return string.IsNullOrWhiteSpace(sectionHeading)
+                ? $"[{safeFile}]"
+                : $"[{safeFile} §{sectionHeading.Trim()}]";
+        }
+
+        public RagChunkDto Clone()
+        {
+            return new RagChunkDto
+            {
+                chunkId = chunkId ?? string.Empty,
+                docId = docId ?? string.Empty,
+                fileName = fileName ?? string.Empty,
+                sectionHeading = sectionHeading ?? string.Empty,
+                chunkIndex = chunkIndex,
+                text = text ?? string.Empty
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class RagDocumentRecordDto
+    {
+        public string docId = string.Empty;
+        public string fileName = string.Empty;
+        public string contentHash = string.Empty;
+        public string sourceKind = string.Empty;
+        public int charCount;
+        public int chunkCount;
+        public long indexedAtMs;
+        public List<RagChunkDto> chunks = new List<RagChunkDto>();
+
+        public RagDocumentSummaryDto ToSummary()
+        {
+            return new RagDocumentSummaryDto
+            {
+                docId = docId ?? string.Empty,
+                fileName = fileName ?? string.Empty,
+                contentHash = contentHash ?? string.Empty,
+                sourceKind = sourceKind ?? string.Empty,
+                chunkCount = chunks != null && chunks.Count > 0 ? chunks.Count : chunkCount,
+                indexedAtMs = indexedAtMs
+            };
+        }
+
+        public RagDocumentRecordDto Clone()
+        {
+            var copy = new RagDocumentRecordDto
+            {
+                docId = docId ?? string.Empty,
+                fileName = fileName ?? string.Empty,
+                contentHash = contentHash ?? string.Empty,
+                sourceKind = sourceKind ?? string.Empty,
+                charCount = charCount,
+                chunkCount = chunkCount,
+                indexedAtMs = indexedAtMs,
+                chunks = new List<RagChunkDto>(chunks != null ? chunks.Count : 0)
+            };
+            if (chunks != null)
+            {
+                for (int i = 0; i < chunks.Count; i++)
+                {
+                    if (chunks[i] != null) copy.chunks.Add(chunks[i].Clone());
+                }
+            }
+            return copy;
+        }
+    }
+
+    [Serializable]
+    public sealed class RagKnowledgeStoreDto
+    {
+        public int version = 1;
+        public bool ragChatContextEnabled = true;
+        public int quizCorrectCount;
+        public int quizTotalCount;
+        public List<RagDocumentRecordDto> documents = new List<RagDocumentRecordDto>();
+
+        public RagKnowledgeStoreDto Clone()
+        {
+            var copy = new RagKnowledgeStoreDto
+            {
+                version = version,
+                ragChatContextEnabled = ragChatContextEnabled,
+                quizCorrectCount = quizCorrectCount,
+                quizTotalCount = quizTotalCount,
+                documents = new List<RagDocumentRecordDto>(documents != null ? documents.Count : 0)
+            };
+            if (documents != null)
+            {
+                for (int i = 0; i < documents.Count; i++)
+                {
+                    if (documents[i] != null) copy.documents.Add(documents[i].Clone());
+                }
+            }
+            return copy;
+        }
+    }
+
+    [Serializable]
+    public sealed class RagSearchHitDto
+    {
+        public string docId = string.Empty;
+        public string fileName = string.Empty;
+        public string sectionHeading = string.Empty;
+        public int chunkIndex;
+        public string text = string.Empty;
+        public float score;
+
+        public string FormatCitation()
+        {
+            string safeFile = string.IsNullOrWhiteSpace(fileName) ? "Document" : fileName.Trim();
+            return string.IsNullOrWhiteSpace(sectionHeading)
+                ? $"[{safeFile}]"
+                : $"[{safeFile} §{sectionHeading.Trim()}]";
+        }
+    }
+
+    [Serializable]
+    public sealed class RagQuizCardDto
+    {
+        public string cardId = string.Empty;
+        public string docId = string.Empty;
+        public string fileName = string.Empty;
+        public string sectionHeading = string.Empty;
+        public string question = string.Empty;
+        public string answer = string.Empty;
+        public string hint = string.Empty;
+        public List<string> options = new List<string>();
+    }
+
+    public readonly struct WatchAlongStateChangedEvent
+    {
+        public readonly bool IsWatching;
+        public readonly string Mode;
+        public readonly int IntervalSeconds;
+        public readonly bool GroupBanterEnabled;
+        public readonly string StatusNote;
+
+        public WatchAlongStateChangedEvent(
+            bool isWatching,
+            string mode,
+            int intervalSeconds,
+            bool groupBanterEnabled,
+            string statusNote = null)
+        {
+            IsWatching = isWatching;
+            Mode = mode ?? "AnimeMovie";
+            IntervalSeconds = intervalSeconds;
+            GroupBanterEnabled = groupBanterEnabled;
+            StatusNote = statusNote ?? string.Empty;
+        }
+    }
+
+    public readonly struct WatchAlongObservationEvent
+    {
+        public readonly WatchAlongReactionDto Reaction;
+        public readonly bool IsQuestionResponse;
+
+        public WatchAlongObservationEvent(WatchAlongReactionDto reaction, bool isQuestionResponse = false)
+        {
+            Reaction = reaction;
+            IsQuestionResponse = isQuestionResponse;
+        }
+    }
+
+    public readonly struct RagIndexUpdatedEvent
+    {
+        public readonly int DocumentCount;
+        public readonly int TotalChunkCount;
+        public readonly bool RagChatContextEnabled;
+        public readonly string StatusNote;
+
+        public RagIndexUpdatedEvent(
+            int documentCount,
+            int totalChunkCount,
+            bool ragChatContextEnabled,
+            string statusNote = null)
+        {
+            DocumentCount = documentCount;
+            TotalChunkCount = totalChunkCount;
+            RagChatContextEnabled = ragChatContextEnabled;
+            StatusNote = statusNote ?? string.Empty;
+        }
+    }
+}

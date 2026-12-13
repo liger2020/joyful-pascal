@@ -232,10 +232,17 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.LanSync ||
                 drawer == ActiveDrawer.DanceStudio ||
                 drawer == ActiveDrawer.ImportCalibration ||
-                drawer == ActiveDrawer.RosterAndGroup);
+                drawer == ActiveDrawer.RosterAndGroup ||
+                drawer == ActiveDrawer.WatchAlongAndRag);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _ctx.Bridge.CameraDirector.SetScreenHorizontalOffset(offset);
+            if (_ctx.View?.SpeechBubbleRect != null && isStudioMode)
+            {
+                _ctx.View.SpeechBubbleRect.anchoredPosition = rightSideModalOpen
+                    ? new Vector2(-442f, -58f)
+                    : new Vector2(-18f, -88f);
+            }
         }
 
         public void UpdateStudioPillDockHighlights()
@@ -259,6 +266,16 @@ namespace JoyfulPascal.Desktop.UI
             SetDockActive(view.PillDockDanceButton, danceActive);
             SetDockActive(view.PillDockStoryChatButton, storyActive || active == ActiveDrawer.Chat || active == ActiveDrawer.MemoryMindMap);
             SetDockActive(view.PillDockSettingsButton, active == ActiveDrawer.Settings || active == ActiveDrawer.SetupWizard || active == ActiveDrawer.McpBridge || active == ActiveDrawer.LanSync || active == ActiveDrawer.ImportCalibration);
+            if (view.StudioWatchRagPillButton != null)
+            {
+                bool watchRagActive = active == ActiveDrawer.WatchAlongAndRag || (_ctx.WatchAlongService != null && _ctx.WatchAlongService.IsWatching);
+                Image pillImg = view.StudioWatchRagPillButton.GetComponent<Image>();
+                if (pillImg != null && pillImg.material != null && pillImg.material.HasProperty("_FrostTint"))
+                {
+                    pillImg.material.SetColor("_FrostTint", watchRagActive ? new Color(0.10f, 0.25f, 0.42f, 0.86f) : new Color(0.08f, 0.14f, 0.25f, 0.78f));
+                    pillImg.material.SetColor("_BorderColor", watchRagActive ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentCyan);
+                }
+            }
         }
 
         public void HandleStoryStateChanged(StoryStateChangedEvent evt)
@@ -396,6 +413,7 @@ namespace JoyfulPascal.Desktop.UI
                         (view.StudioPomodoroRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioPomodoroRect, pointerPx, cam)) ||
                         (view.StudioClockRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioClockRect, pointerPx, cam)) ||
                         (view.StudioSquadPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioSquadPillRect, pointerPx, cam)) ||
+                        (view.StudioWatchRagPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioWatchRagPillRect, pointerPx, cam)) ||
                         (view.StudioMiniMusicRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioMiniMusicRect, pointerPx, cam)) ||
                         (view.StudioPillDockRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioPillDockRect, pointerPx, cam));
                 }
@@ -435,6 +453,7 @@ namespace JoyfulPascal.Desktop.UI
             ApplyGroupAlpha(view?.StudioPillDockGroup, bottomAlpha, interactive);
             ApplyGroupAlpha(view?.FloatingStoryIndicatorGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioSquadPillGroup, _currentHudCornerAlpha, interactive);
+            ApplyGroupAlpha(view?.StudioWatchRagPillGroup, _currentHudCornerAlpha, interactive);
         }
 
         private static void ApplyGroupAlpha(CanvasGroup cg, float alpha, bool interactive)

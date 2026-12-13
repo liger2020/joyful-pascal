@@ -24,6 +24,10 @@ import com.joyfulpascal.companion.data.GroupDanceConfig
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.NanoStatus
+import com.joyfulpascal.companion.data.RagChunk
+import com.joyfulpascal.companion.data.RagDocumentRecord
+import com.joyfulpascal.companion.data.RagDocumentSummary
+import com.joyfulpascal.companion.data.RagQuizCard
 import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
@@ -33,6 +37,7 @@ import com.joyfulpascal.companion.ui.components.StudioNanoTab
 import com.joyfulpascal.companion.ui.components.StudioRigTab
 import com.joyfulpascal.companion.ui.components.StudioSoundStoryDanceTab
 import com.joyfulpascal.companion.ui.components.StudioSquadTab
+import com.joyfulpascal.companion.ui.components.StudioStudyCoachTab
 import com.joyfulpascal.companion.ui.components.TopHudBar
 import com.joyfulpascal.companion.ui.theme.MiyukiCompanionTheme
 import com.joyfulpascal.companion.voice.SoundscapeUiState
@@ -521,5 +526,160 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("Start Group Dance").performScrollTo().performClick()
     assertTrue(startedGroup)
+  }
+
+  @Test
+  fun studioStudyCoachTab_rendersControlsAndInvokesCallbacks() {
+    var pickedImage = false
+    var clearedImage = false
+    var askedImagePrompt = ""
+    var importedDoc = false
+    var removedDocId = ""
+    var toggledContext: Boolean? = null
+    var askedQuestion = ""
+    var summarizedDocId = ""
+    var generatedQuizDocId: String? = "unset"
+    var revealedQuiz = false
+    var recordedCorrect: Boolean? = null
+
+    val doc = RagDocumentRecord(
+      docId = "rag_doc1",
+      fileName = "linear_algebra.md",
+      contentHash = "abc123",
+      sourceKind = "md",
+      chunkCount = 2,
+      chunks = listOf(
+        RagChunk(chunkId = "c0", docId = "rag_doc1", fileName = "linear_algebra.md", sectionHeading = "Intro", chunkIndex = 0, text = "Matrix rank equals pivot count.")
+      )
+    )
+    val remoteSummary = RagDocumentSummary(
+      docId = "rag_desk1",
+      fileName = "desktop_notes.pdf",
+      contentHash = "def456",
+      sourceKind = "pdf",
+      chunkCount = 7,
+      indexedAtMs = 1000L
+    )
+    val quizCard = RagQuizCard(
+      cardId = "q1",
+      docId = "rag_doc1",
+      fileName = "linear_algebra.md",
+      sectionHeading = "Intro",
+      question = "Fill in the missing term: Matrix rank equals _____ count.",
+      answer = "pivot",
+      hint = "Source: [linear_algebra.md §Intro]"
+    )
+    val state = CompanionUiState(
+      attachedStudyImageLabel = "screen_01.png (1024×768, RAM-only)",
+      ragDocuments = listOf(doc),
+      ragRemoteSummaries = listOf(remoteSummary),
+      ragTotalChunkCount = 1,
+      ragChatContextEnabled = true,
+      ragQuizCorrectCount = 2,
+      ragQuizTotalCount = 3,
+      ragAnswerPreview = "From [linear_algebra.md §Intro]: Matrix rank equals pivot count.",
+      activeQuizCard = quizCard,
+      isQuizAnswerRevealed = false
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioStudyCoachTab(
+            state = state,
+            onPickStudyImage = { pickedImage = true },
+            onClearStudyImage = { clearedImage = true },
+            onAskImageInChat = { askedImagePrompt = it },
+            onImportStudyDoc = { importedDoc = true },
+            onRemoveStudyDoc = { removedDocId = it },
+            onToggleRagChatContext = { toggledContext = it },
+            onAskRagQuestion = { askedQuestion = it },
+            onSummarizeRagDoc = { summarizedDocId = it },
+            onGenerateRagQuiz = { generatedQuizDocId = it },
+            onRevealRagQuizAnswer = { revealedQuiz = true },
+            onRecordRagQuizAttempt = { recordedCorrect = it }
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("Pick Photo / Screenshot").performScrollTo().performClick()
+    assertTrue(pickedImage)
+
+    composeRule.onNodeWithText("Clear Image").performScrollTo().performClick()
+    assertTrue(clearedImage)
+
+    composeRule.onNodeWithText("Explain this screen").performScrollTo().performClick()
+    assertTrue(askedImagePrompt.contains("Explain"))
+
+    composeRule.onNodeWithText("+ Import Doc").performScrollTo().performClick()
+    assertTrue(importedDoc)
+
+    composeRule.onNodeWithText("Docs: 1 • Chunks: 1").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Use Study Vault context in Chat").performScrollTo().performClick()
+    assertEquals(false, toggledContext)
+
+    composeRule.onNodeWithContentDescription("Summarize linear_algebra.md").performScrollTo().performClick()
+    assertEquals("rag_doc1", summarizedDocId)
+
+    composeRule.onNodeWithContentDescription("Quiz me on linear_algebra.md").performScrollTo().performClick()
+    assertEquals("rag_doc1", generatedQuizDocId)
+
+    composeRule.onNodeWithContentDescription("Delete linear_algebra.md").performScrollTo().performClick()
+    assertEquals("rag_doc1", removedDocId)
+
+    composeRule.onNodeWithText("Synced from Desktop (re-import file for offline chunks)").performScrollTo().assertIsDisplayed()
+
+    composeRule.onNodeWithText("Ask a question across your docs...").performScrollTo().performTextInput("What is matrix rank?")
+    composeRule.onNodeWithText("Ask Docs").performScrollTo().performClick()
+    assertEquals("What is matrix rank?", askedQuestion)
+
+    composeRule.onNodeWithText("Score: 2 / 3").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Reveal").performScrollTo().performClick()
+    assertTrue(revealedQuiz)
+
+    composeRule.onNodeWithText("Got It!").performScrollTo().performClick()
+    assertEquals(true, recordedCorrect)
+  }
+
+  @Test
+  fun chatOverlay_rendersSingleRamOnlyAttachmentBannerAndStudyChips() {
+    var cleared = false
+    var pickedPhoto = false
+    var openedStudyTab = -1
+
+    val state = CompanionUiState(
+      isChatExpanded = true,
+      attachedStudyImageLabel = "screen.png (1024×768, RAM-only)"
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        val listState = rememberLazyListState()
+        GlassmorphicChatOverlay(
+          state = state,
+          listState = listState,
+          onToggleExpand = {},
+          onQuickPrompt = {},
+          onOpenStudioTab = { openedStudyTab = it },
+          onDraftChanged = {},
+          onSend = {},
+          onMicClick = {},
+          onToggleTts = {},
+          onPickStudyImage = { pickedPhoto = true },
+          onClearStudyImage = { cleared = true }
+        )
+      }
+    }
+
+    composeRule.onNodeWithText("📷 screen.png (1024×768, RAM-only)").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Clear attached study image").performClick()
+    assertTrue(cleared)
+
+    composeRule.onNodeWithText("📚 Study").performScrollTo().performClick()
+    assertEquals(6, openedStudyTab)
+
+    composeRule.onNodeWithText("📷 Photo").performScrollTo().performClick()
+    assertTrue(pickedPhoto)
   }
 }

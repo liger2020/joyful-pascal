@@ -54,6 +54,9 @@ CS_ROSTER_MODELS_PATH = (
 CS_GROUP_MODELS_PATH = (
     REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Runtime" / "GroupDance" / "GroupDanceModels.cs"
 )
+CS_RAG_MODELS_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "WatchAlongAndRagModels.cs"
+)
 
 KT_MODELS_PATH = (
     REPO_ROOT
@@ -261,6 +264,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "CharacterRosterEntry",
         "GroupDanceConfig",
         "GroupChatTurn",
+        "RagDocumentSummary",
     ):
         out = {"object"}
     else:
@@ -469,6 +473,16 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 }
             ],
         },
+        "ragDocuments": [
+            {
+                "docId": "rag_0123456789ab",
+                "fileName": "quantum_notes.md",
+                "contentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "sourceKind": "md",
+                "chunkCount": 4,
+                "indexedAtMs": 1765500004000,
+            }
+        ],
     }
 
 
@@ -535,6 +549,16 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
             }
         ],
         "characterRoster": None,
+        "ragDocuments": [
+            {
+                "docId": "rag_abcdef123456",
+                "fileName": "study_guide.pdf",
+                "contentHash": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                "sourceKind": "pdf",
+                "chunkCount": 6,
+                "indexedAtMs": 1765500006000,
+            }
+        ],
     }
     validator.validate(android_bundle)
 
@@ -572,6 +596,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_llm = CS_LLM_PROVIDER_PATH.read_text(encoding="utf-8")
     cs_roster_models = CS_ROSTER_MODELS_PATH.read_text(encoding="utf-8")
     cs_group_models = CS_GROUP_MODELS_PATH.read_text(encoding="utf-8")
+    cs_rag_models = CS_RAG_MODELS_PATH.read_text(encoding="utf-8")
 
     kt_models = KT_MODELS_PATH.read_text(encoding="utf-8")
     kt_repo = KT_REPO_PATH.read_text(encoding="utf-8")
@@ -684,6 +709,15 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert len(cs_dto_roster_types) == 5
     assert set(cs_dto_roster_types.keys()) == set(defs["CharacterRosterStore"]["properties"].keys()) == set(kt_roster_types.keys())
 
+    # 9c. RagDocumentSummary (6 fields)
+    cs_rag_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "private static List<object> SerializeRagDocumentSummaries(")
+    )
+    cs_dto_rag_types = _extract_cs_public_field_types(_extract_brace_block(cs_rag_models, "public sealed class RagDocumentSummaryDto"))
+    kt_rag_types = _extract_kt_data_class_field_types(kt_models, "RagDocumentSummary")
+    assert len(cs_dto_rag_types) == 6
+    assert cs_rag_ser_keys == set(cs_dto_rag_types.keys()) == set(defs["RagDocumentSummary"]["properties"].keys()) == set(kt_rag_types.keys())
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -701,6 +735,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["GroupDanceConfig"]["properties"], cs_dto_group_types, kt_group_types),
         (defs["GroupChatTurn"]["properties"], cs_dto_turn_types, kt_turn_types),
         (defs["CharacterRosterStore"]["properties"], cs_dto_roster_types, kt_roster_types),
+        (defs["RagDocumentSummary"]["properties"], cs_dto_rag_types, kt_rag_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1001,3 +1036,24 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     bad_roster_extra["characterRoster"]["groupConfig"]["extraField"] = True
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_roster_extra)
+
+    # Invalid RagDocumentSummary bounds, extra property, maxLength, and missing required field
+    bad_rag_neg_chunks = _make_full_desktop_bundle()
+    bad_rag_neg_chunks["ragDocuments"][0]["chunkCount"] = -1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_rag_neg_chunks)
+
+    bad_rag_extra = _make_full_desktop_bundle()
+    bad_rag_extra["ragDocuments"][0]["extraField"] = "nope"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_rag_extra)
+
+    bad_rag_long_name = _make_full_desktop_bundle()
+    bad_rag_long_name["ragDocuments"][0]["fileName"] = "a" * 201
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_rag_long_name)
+
+    bad_rag_missing_ts = _make_full_desktop_bundle()
+    del bad_rag_missing_ts["ragDocuments"][0]["indexedAtMs"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_rag_missing_ts)

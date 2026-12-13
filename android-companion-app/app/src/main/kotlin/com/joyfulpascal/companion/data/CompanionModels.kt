@@ -167,6 +167,91 @@ data class CharacterRosterStore(
 )
 
 @Serializable
+data class RagDocumentSummary(
+  val docId: String = "",
+  val fileName: String = "",
+  val contentHash: String = "",
+  val sourceKind: String = "",
+  val chunkCount: Int = 0,
+  val indexedAtMs: Long = 0L
+)
+
+@Serializable
+data class RagChunk(
+  val chunkId: String = "",
+  val docId: String = "",
+  val fileName: String = "",
+  val sectionHeading: String = "",
+  val chunkIndex: Int = 0,
+  val text: String = ""
+) {
+  fun formatCitation(): String {
+    val safeFile = fileName.trim().ifEmpty { "Document" }
+    val safeHeading = sectionHeading.trim()
+    return if (safeHeading.isEmpty()) "[$safeFile]" else "[$safeFile §$safeHeading]"
+  }
+}
+
+@Serializable
+data class RagDocumentRecord(
+  val docId: String = "",
+  val fileName: String = "",
+  val contentHash: String = "",
+  val sourceKind: String = "",
+  val charCount: Int = 0,
+  val chunkCount: Int = 0,
+  val indexedAtMs: Long = 0L,
+  val chunks: List<RagChunk> = emptyList()
+) {
+  fun toSummary(): RagDocumentSummary = RagDocumentSummary(
+    docId = docId,
+    fileName = fileName,
+    contentHash = contentHash,
+    sourceKind = sourceKind,
+    chunkCount = if (chunks.isNotEmpty()) chunks.size else chunkCount,
+    indexedAtMs = indexedAtMs
+  )
+}
+
+@Serializable
+data class RagKnowledgeStore(
+  val version: Int = 1,
+  val ragChatContextEnabled: Boolean = true,
+  val quizCorrectCount: Int = 0,
+  val quizTotalCount: Int = 0,
+  val documents: List<RagDocumentRecord> = emptyList(),
+  val syncedRemoteSummaries: List<RagDocumentSummary> = emptyList()
+)
+
+@Serializable
+data class RagSearchHit(
+  val docId: String = "",
+  val fileName: String = "",
+  val sectionHeading: String = "",
+  val chunkIndex: Int = 0,
+  val text: String = "",
+  val score: Float = 0f
+) {
+  fun formatCitation(): String {
+    val safeFile = fileName.trim().ifEmpty { "Document" }
+    val safeHeading = sectionHeading.trim()
+    return if (safeHeading.isEmpty()) "[$safeFile]" else "[$safeFile §$safeHeading]"
+  }
+}
+
+@Serializable
+data class RagQuizCard(
+  val cardId: String = "",
+  val docId: String = "",
+  val fileName: String = "",
+  val sectionHeading: String = "",
+  val question: String = "",
+  val answer: String = "",
+  val hint: String = "",
+  val options: List<String> = emptyList()
+)
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -177,7 +262,8 @@ data class CompanionSyncBundle(
   val chatHistory: List<ChatMessage> = emptyList(),
   val dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
   val storyArcs: List<StoryArcProgress> = emptyList(),
-  val characterRoster: CharacterRosterStore? = null
+  val characterRoster: CharacterRosterStore? = null,
+  val ragDocuments: List<RagDocumentSummary> = emptyList()
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

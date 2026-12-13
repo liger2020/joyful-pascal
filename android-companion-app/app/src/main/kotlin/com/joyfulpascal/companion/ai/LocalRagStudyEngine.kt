@@ -1,0 +1,349 @@
+package com.joyfulpascal.companion.ai
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.data.RagChunk
+import com.joyfulpascal.companion.data.RagDocumentRecord
+import com.joyfulpascal.companion.data.RagKnowledgeStore
+import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
+import com.joyfulpascal.companion.data.RagQuizCard
+import com.joyfulpascal.companion.data.RagSearchHit
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.ln
+import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * 100% offline Local RAG Study Engine matching Desktop LocalRagStudyService.cs:
+ * PDF/Markdown/Text/Code ingestion (<=16 MB, <=16 docs, <=400 chunks), SHA-256 dedup,
+ * 450-char overlapping heading-aware chunks, hybrid BM25 + char-trigram retrieval,
+ * grounded extractive answers, document summaries, and flashcard quiz scoring.
+ */
+class LocalRagStudyEngine(
+  private val repository: DataRepository,
+  private val nowMsProvider: () -> Long = { System.currentTimeMillis() }
+) {
+
+  companion object {
+    const val MAX_FILE_BYTES = 16 * 1024 * 1024
+    const val MAX_DOCUMENTS = RagKnowledgeStoreManager.MAX_RAG_DOCUMENTS
+    const val MAX_TOTAL_CHUNKS = RagKnowledgeStoreManager.MAX_RAG_CHUNKS
+    const val CHUNK_TARGET_CHARS = 450
+    const val CHUNK_OVERLAP_CHARS = 80
+    val ALLOWED_EXTENSIONS = setOf("pdf", "md", "txt", "cs", "kt", "py", "js", "ts", "json", "csv", "xml", "html")
+    private val FALLBACK_DISTRACTORS = listOf("Encapsulation", "Polymorphism", "Concurrency", "Normalization", "Backpropagation", "Memoization")
+    private val HEADING_LINE_REGEX = Regex("""^(?:#{1,6}\s+(.+)|(?:Chapter|Section)\s+[\w.\-]+[:.\s]*(.*)|(?:\d+(?:\.\d+)*)[.)]\s+([A-Z].{2,64}))$""")
+    private val HTML_TAG_REGEX = Regex("<[^>]+>")
+    private val MULTI_WS_REGEX = Regex("\\s+")
+  }
+
+  private val quizCursor = AtomicInteger(0)
+
+  fun loadStore(): RagKnowledgeStore = repository.loadRagKnowledgeStore()
+
+  fun setRagChatContextEnabled(enabled: Boolean): RagKnowledgeStore =
+    repository.updateRagKnowledgeStore { it.copy(ragChatContextEnabled = enabled) }
+
+  fun removeDocument(docId: String): Boolean {
+    val cleanId = docId.trim()
+    if (cleanId.isEmpty()) return false
+    var removed = false
+    repository.updateRagKnowledgeStore { store ->
+      val nextDocs = store.documents.filterNot { (it.docId == cleanId).also { m -> if (m) removed = true } }
+      val nextRemote = store.syncedRemoteSummaries.filterNot { (it.docId == cleanId).also { m -> if (m) removed = true } }
+      store.copy(documents = nextDocs, syncedRemoteSummaries = nextRemote)
+    }
+    return removed
+  }
+
+  suspend fun ingestDocumentUri(context: Context, uri: Uri): Result<RagDocumentRecord> = withContext(Dispatchers.IO) {
+    runCatching {
+      var displayName = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { '.' in it } ?: "study_note.txt"
+      runCatching {
+        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+          val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0 && c.moveToFirst()) c.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+        }
+      }
+      val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream(); val buf = ByteArray(16384); var total = 0
+        while (true) {
+          val read = input.read(buf); if (read < 0) break
+          total += read; if (total > MAX_FILE_BYTES) throw IllegalArgumentException("Selected study file exceeds 16 MB limit.")
+          out.write(buf, 0, read)
+        }
+        out.toByteArray()
+      } ?: throw IllegalStateException("Cannot open selected document URI.")
+      ingestBytes(displayName, bytes).getOrThrow()
+    }
+  }
+
+  fun ingestBytes(fileName: String, bytes: ByteArray): Result<RagDocumentRecord> {
+    if (bytes.isEmpty()) return Result.failure(IllegalArgumentException("Selected study file is empty."))
+    if (bytes.size > MAX_FILE_BYTES) return Result.failure(IllegalArgumentException("File size (${bytes.size} bytes) exceeds 16 MB limit."))
+    val safeName = File(fileName.trim().ifEmpty { "study_note.txt" }).name
+    val ext = safeName.substringAfterLast('.', "").lowercase()
+    if (ext !in ALLOWED_EXTENSIONS) return Result.failure(IllegalArgumentException("Unsupported study file extension '.$ext'."))
+    val extracted = if (ext == "pdf") {
+      val pdfRes = ManagedPdfTextExtractor.tryExtractText(bytes)
+      if (pdfRes.isFailure) return Result.failure(pdfRes.exceptionOrNull()!!)
+      pdfRes.getOrThrow()
+    } else {
+      val raw = String(bytes, Charsets.UTF_8)
+      if (ext == "html") HTML_TAG_REGEX.replace(raw, " ") else raw
+    }
+    return ingestText(safeName, extracted, ext)
+  }
+
+  fun ingestText(fileName: String, rawText: String, sourceKind: String = "txt"): Result<RagDocumentRecord> {
+    val safeName = File(fileName.trim().ifEmpty { "study_note.txt" }).name.take(RagKnowledgeStoreManager.MAX_FILE_NAME_LEN)
+    val safeKind = sourceKind.trim().lowercase().ifEmpty { "txt" }.take(RagKnowledgeStoreManager.MAX_SOURCE_KIND_LEN)
+    val normalized = normalizeDocumentText(rawText)
+    if (normalized.isEmpty()) return Result.failure(IllegalArgumentException("Document contains no indexable text."))
+    val contentHash = computeSha256Hex(normalized)
+    val docId = "rag_${contentHash.take(12)}"
+
+    var resultDoc: RagDocumentRecord? = null
+    var failure: Throwable? = null
+    repository.updateRagKnowledgeStore { store ->
+      val existing = store.documents.firstOrNull { it.contentHash.equals(contentHash, ignoreCase = true) }
+      if (existing != null) { resultDoc = existing; return@updateRagKnowledgeStore store }
+      if (store.documents.size >= MAX_DOCUMENTS) {
+        failure = IllegalStateException("Maximum indexed documents ($MAX_DOCUMENTS) reached."); return@updateRagKnowledgeStore store
+      }
+      val remainingBudget = MAX_TOTAL_CHUNKS - store.documents.sumOf { it.chunks.size }
+      if (remainingBudget <= 0) {
+        failure = IllegalStateException("Maximum total chunks ($MAX_TOTAL_CHUNKS) reached."); return@updateRagKnowledgeStore store
+      }
+      val chunks = buildOverlappingChunks(docId, safeName, normalized, remainingBudget)
+      if (chunks.isEmpty()) {
+        failure = IllegalStateException("Failed to produce chunks from document."); return@updateRagKnowledgeStore store
+      }
+      val record = RagDocumentRecord(
+        docId = docId, fileName = safeName, contentHash = contentHash, sourceKind = safeKind,
+        charCount = normalized.length, chunkCount = chunks.size, indexedAtMs = nowMsProvider(), chunks = chunks
+      )
+      resultDoc = record
+      val filteredRemote = store.syncedRemoteSummaries.filterNot {
+        it.contentHash.equals(contentHash, ignoreCase = true) || it.docId.equals(docId, ignoreCase = true)
+      }
+      store.copy(documents = store.documents + record, syncedRemoteSummaries = filteredRemote)
+    }
+    return failure?.let { Result.failure(it) } ?: resultDoc?.let { Result.success(it) }
+      ?: Result.failure(IllegalStateException("Failed to ingest document."))
+  }
+
+  fun search(query: String, topK: Int = 4, docIdFilter: String? = null): List<RagSearchHit> {
+    if (query.isBlank() || topK <= 0) return emptyList()
+    val store = repository.loadRagKnowledgeStore()
+    val filter = docIdFilter?.trim().orEmpty()
+    val allChunks = store.documents.asSequence().filter { filter.isEmpty() || it.docId == filter }.flatMap { it.chunks.asSequence() }.toList()
+    if (allChunks.isEmpty()) return emptyList()
+
+    val queryTerms = tokenizeWords(query); val queryTrigrams = buildCharTrigrams(query)
+    val n = allChunks.size; val docTokenFreqs = ArrayList<Map<String, Int>>(n); val docLengths = IntArray(n)
+    val df = HashMap<String, Int>(); var totalLen = 0.0
+    for (i in 0 until n) {
+      val ch = allChunks[i]; val tokens = tokenizeWords("${ch.fileName} ${ch.sectionHeading} ${ch.text}")
+      docLengths[i] = maxOf(1, tokens.size); totalLen += docLengths[i]
+      val tf = HashMap<String, Int>(); for (t in tokens) tf[t] = (tf[t] ?: 0) + 1
+      docTokenFreqs.add(tf); for (uniqueTerm in tf.keys) df[uniqueTerm] = (df[uniqueTerm] ?: 0) + 1
+    }
+    val avgDocLen = maxOf(1.0, totalLen / n); val k1 = 1.5; val b = 0.75; val hits = ArrayList<RagSearchHit>(n)
+    for (i in 0 until n) {
+      val chunk = allChunks[i]; val tf = docTokenFreqs[i]; var bm25 = 0.0
+      for (qTerm in queryTerms) {
+        val freq = tf[qTerm] ?: 0; if (freq <= 0) continue
+        val termDf = df[qTerm] ?: 0; val idf = ln((n - termDf + 0.5) / (termDf + 0.5) + 1.0)
+        bm25 += idf * ((freq * (k1 + 1.0)) / maxOf(0.0001, freq + k1 * (1.0 - b + b * (docLengths[i] / avgDocLen))))
+      }
+      val hybridScore = bm25 + cosineSimilarity(queryTrigrams, buildCharTrigrams("${chunk.sectionHeading} ${chunk.text}")) * 2.5
+      if (hybridScore > 0.01) hits.add(RagSearchHit(chunk.docId, chunk.fileName, chunk.sectionHeading, chunk.chunkIndex, chunk.text, hybridScore.toFloat()))
+    }
+    return hits.sortedWith(compareByDescending<RagSearchHit> { it.score }.thenBy { it.chunkIndex }).take(topK)
+  }
+
+  fun buildAugmentedPromptContext(query: String, maxChunks: Int = 3): List<String> {
+    val store = repository.loadRagKnowledgeStore()
+    if (!store.ragChatContextEnabled || query.isBlank() || maxChunks <= 0) return emptyList()
+    return search(query, maxChunks).map { "${it.formatCitation()} ${it.text}" }
+  }
+
+  fun buildQuestionContext(question: String, docId: String? = null, maxChunks: Int = 3): Pair<List<String>, List<RagSearchHit>> {
+    val hits = search(question, maxChunks, docId)
+    return hits.map { "${it.formatCitation()} ${it.text}" } to hits
+  }
+
+  fun formatOfflineExtractiveAnswer(question: String, docId: String? = null): String {
+    if (question.isBlank()) return "Please ask a question about your study material."
+    val hits = search(question, topK = 3, docIdFilter = docId)
+    if (hits.isEmpty()) return "I could not find a matching passage in your indexed study documents yet."
+    val snippet = hits[0].text.let { if (it.length > 260) it.take(257).trimEnd() + "..." else it }
+    return "From ${hits[0].formatCitation()}: $snippet"
+  }
+
+  fun buildDocumentSummaryContext(docId: String): Pair<RagDocumentRecord, List<String>>? {
+    val doc = repository.loadRagKnowledgeStore().documents.firstOrNull { it.docId == docId } ?: return null
+    if (doc.chunks.isEmpty()) return null
+    val indices = if (doc.chunks.size <= 3) listOf(0, 1, 2) else listOf(0, doc.chunks.size / 2, doc.chunks.size - 1)
+    return doc to indices.filter { it < doc.chunks.size }.map { "${doc.chunks[it].formatCitation()} ${doc.chunks[it].text}" }
+  }
+
+  fun formatOfflineDocumentSummary(docId: String): String {
+    val (doc, sampled) = buildDocumentSummaryContext(docId) ?: return "Selected study document was not found."
+    val raw = "Summary of [${doc.fileName}] (${doc.chunks.size} chunks): ${sampled.first()}"
+    return if (raw.length > 340) raw.take(337).trimEnd() + "..." else raw
+  }
+
+  fun generateQuizCard(docId: String? = null): RagQuizCard? {
+    val store = repository.loadRagKnowledgeStore()
+    val candidates = ArrayList<RagChunk>(); val vocab = ArrayList<String>()
+    for (doc in store.documents) for (ch in doc.chunks) if (ch.text.isNotBlank()) {
+      if (docId.isNullOrBlank() || doc.docId == docId) candidates.add(ch)
+      collectVocabTerms(ch.text, vocab)
+    }
+    if (candidates.isEmpty()) return null
+    val idx = (quizCursor.getAndIncrement() and Int.MAX_VALUE) % candidates.size
+    val picked = candidates[idx]; val (question, answer) = extractQuestionAndAnswer(picked)
+    val options = ArrayList<String>(4).apply { add(answer) }; val used = HashSet<String>().apply { add(answer.lowercase()) }
+    for (i in vocab.indices) { if (options.size >= 4) break; val c = vocab[(i + idx * 3) % vocab.size]; if (used.add(c.lowercase())) options.add(c) }
+    for (d in FALLBACK_DISTRACTORS) { if (options.size >= 4) break; if (used.add(d.lowercase())) options.add(d) }
+    val rotate = idx % options.size
+    if (rotate > 0) { val first = options[0]; options[0] = options[rotate]; options[rotate] = first }
+    return RagQuizCard(
+      cardId = UUID.randomUUID().toString().replace("-", ""), docId = picked.docId, fileName = picked.fileName,
+      sectionHeading = picked.sectionHeading, question = question, answer = answer,
+      hint = "Source: ${picked.formatCitation()}", options = options
+    )
+  }
+
+  fun evaluateQuizAnswer(card: RagQuizCard?, selectedAnswer: String): Boolean {
+    if (card == null || card.answer.isBlank()) return false
+    val correct = selectedAnswer.trim().equals(card.answer.trim(), ignoreCase = true)
+    markQuizResult(correct)
+    return correct
+  }
+
+  fun markQuizResult(correct: Boolean): RagKnowledgeStore = repository.updateRagKnowledgeStore { store ->
+    store.copy(quizTotalCount = store.quizTotalCount + 1, quizCorrectCount = store.quizCorrectCount + if (correct) 1 else 0)
+  }
+
+  private fun buildOverlappingChunks(docId: String, fileName: String, text: String, maxChunks: Int): List<RagChunk> {
+    val chunks = ArrayList<RagChunk>()
+    val sectionBlocks = ArrayList<Pair<String, String>>()
+    var activeHeading = ""
+    val currentBody = StringBuilder()
+
+    for (rawLine in text.split('\n')) {
+      val line = rawLine.trim()
+      if (line.isEmpty()) { if (currentBody.isNotEmpty()) currentBody.append('\n'); continue }
+      if (line.length <= 80 && HEADING_LINE_REGEX.matches(line)) {
+        if (currentBody.isNotEmpty()) { sectionBlocks.add(activeHeading to currentBody.toString().trim()); currentBody.setLength(0) }
+        activeHeading = line.trimStart('#', ' ', '\t').trim(); continue
+      }
+      if (currentBody.isNotEmpty()) currentBody.append(' ')
+      currentBody.append(line)
+    }
+    if (currentBody.isNotEmpty()) sectionBlocks.add(activeHeading to currentBody.toString().trim())
+    if (sectionBlocks.isEmpty()) sectionBlocks.add("" to text)
+
+    for ((heading, body) in sectionBlocks) {
+      if (chunks.size >= maxChunks || body.isBlank()) continue
+      var start = 0
+      while (start < body.length && chunks.size < maxChunks) {
+        var end = minOf(body.length, start + CHUNK_TARGET_CHARS)
+        if (end < body.length) {
+          val split = findSentenceBreak(body, start + CHUNK_TARGET_CHARS / 2, end)
+          if (split > start + 80) end = split
+        }
+        val slice = body.substring(start, end).trim()
+        if (slice.isNotEmpty()) {
+          val idx = chunks.size
+          chunks.add(RagChunk("${docId}_c$idx", docId, fileName, heading.take(RagKnowledgeStoreManager.MAX_SECTION_HEADING_LEN), idx, slice))
+        }
+        if (end >= body.length) break
+        start = maxOf(start + 1, end - CHUNK_OVERLAP_CHARS)
+      }
+    }
+    return chunks
+  }
+
+  private fun findSentenceBreak(text: String, minIdx: Int, maxIdx: Int): Int {
+    for (i in (maxIdx - 1) downTo minIdx) if (text[i] == '.' || text[i] == '!' || text[i] == '?' || text[i] == '\n') return i + 1
+    for (i in (maxIdx - 1) downTo minIdx) if (text[i].isWhitespace()) return i + 1
+    return maxIdx
+  }
+
+  private fun extractQuestionAndAnswer(chunk: RagChunk): Pair<String, String> {
+    val text = chunk.text.trim()
+    val chosen = text.split('.', '!', '?', '\n').map { it.trim() }.firstOrNull { it.length >= 24 } ?: text
+    var bestWord = ""
+    val words = chosen.split(' ', '\t', ',', ';', ':', '(', ')', '[', ']').filter { it.isNotEmpty() }
+    for (raw in words) {
+      val w = raw.trim('\'', '"', '`')
+      if (w.length >= 5 && w[0].isLetter() && w.length > bestWord.length) bestWord = w
+    }
+    if (bestWord.isEmpty()) {
+      return "According to ${chunk.formatCitation()}, which concept completes: \"$chosen (_____)\"?" to (words.firstOrNull() ?: "Concept")
+    }
+    val pos = chosen.indexOf(bestWord)
+    val blanked = if (pos >= 0) chosen.substring(0, pos) + "_____" + chosen.substring(pos + bestWord.length) else chosen
+    return "Fill in the missing term from ${chunk.formatCitation()}: \"$blanked\"" to bestWord
+  }
+
+  private fun collectVocabTerms(text: String, vocab: MutableList<String>) {
+    for (raw in text.split(' ', '\t', ',', '.', ';', ':', '(', ')', '[', ']', '\n')) {
+      if (vocab.size >= 120) break
+      val w = raw.trim('\'', '"', '`')
+      if (w.length >= 5 && w[0].isLetter() && w !in vocab) vocab.add(w)
+    }
+  }
+
+  private fun tokenizeWords(text: String): List<String> {
+    if (text.isBlank()) return emptyList()
+    val tokens = ArrayList<String>()
+    val cur = StringBuilder(24)
+    for (ch in text) {
+      val lower = ch.lowercaseChar()
+      if (lower.isLetterOrDigit()) cur.append(lower)
+      else if (cur.isNotEmpty()) { if (cur.length >= 2) tokens.add(cur.toString()); cur.setLength(0) }
+    }
+    if (cur.length >= 2) tokens.add(cur.toString())
+    return tokens
+  }
+
+  private fun buildCharTrigrams(text: String): Map<String, Int> {
+    if (text.isBlank()) return emptyMap()
+    val clean = MULTI_WS_REGEX.replace(text.lowercase(), " ").trim()
+    if (clean.length < 3) return if (clean.isNotEmpty()) mapOf(clean to 1) else emptyMap()
+    val grams = HashMap<String, Int>()
+    for (i in 0..(clean.length - 3)) { val g = clean.substring(i, i + 3); grams[g] = (grams[g] ?: 0) + 1 }
+    return grams
+  }
+
+  private fun cosineSimilarity(a: Map<String, Int>, b: Map<String, Int>): Double {
+    if (a.isEmpty() || b.isEmpty()) return 0.0
+    var dot = 0.0; var normA = 0.0; var normB = 0.0
+    for ((k, v) in a) { normA += v.toDouble() * v; b[k]?.let { bv -> dot += v.toDouble() * bv } }
+    for (v in b.values) normB += v.toDouble() * v
+    val denom = sqrt(normA) * sqrt(normB)
+    return if (denom > 0.0) dot / denom else 0.0
+  }
+
+  private fun normalizeDocumentText(raw: String): String {
+    val unified = raw.replace("\r\n", "\n").replace('\r', '\n')
+    val sb = StringBuilder(unified.length)
+    for (ch in unified) if (ch == '\n' || ch == '\t' || !ch.isISOControl()) sb.append(ch)
+    return sb.toString().trim()
+  }
+
+  private fun computeSha256Hex(text: String): String =
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+}

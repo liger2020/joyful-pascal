@@ -231,7 +231,8 @@ class DataRepository(
 
   private val settingsStore = SettingsStore(prefs, json, cryptoManager, repoLock)
   private val rosterStore = RosterStore(prefs, json, cryptoManager, repoLock)
-  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore)
+  private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock)
+  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock)
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
@@ -314,4 +315,11 @@ class DataRepository(
 
   fun updateGroupDanceConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore =
     rosterStore.updateGroupConfig(transform)
+
+  fun loadRagKnowledgeStore(): RagKnowledgeStore = ragStoreManager.loadStore()
+
+  fun saveRagKnowledgeStore(store: RagKnowledgeStore): RagKnowledgeStore = ragStoreManager.saveStore(store)
+
+  fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore =
+    ragStoreManager.updateStore(transform)
 }

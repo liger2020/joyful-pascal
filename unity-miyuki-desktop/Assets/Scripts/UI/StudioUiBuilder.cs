@@ -58,5 +58,8 @@ namespace JoyfulPascal.Desktop.UI
 
         internal static void BuildRosterAndGroupModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view) =>
             StudioRosterAndGroupBuilder.BuildRosterAndGroupModal(parent, theme, view);
+
+        internal static void BuildWatchAlongAndRagModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view) =>
+            StudioWatchAlongRagBuilder.BuildWatchAlongAndRagModal(parent, theme, view);
     }
 }

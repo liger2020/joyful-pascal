@@ -24,7 +24,8 @@ namespace JoyfulPascal.Desktop.UI
         LanSync = 12,
         DanceStudio = 13,
         ImportCalibration = 14,
-        RosterAndGroup = 15
+        RosterAndGroup = 15,
+        WatchAlongAndRag = 16
     }
 
     /// <summary>

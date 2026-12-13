@@ -60,6 +60,7 @@ namespace JoyfulPascal.Desktop.Sync
 
             long mergedExportedAt = Math.Max(local.exportedAtMs, remote.exportedAtMs);
             CharacterRosterStoreDto mergedRoster = MergeCharacterRosters(local.characterRoster, remote.characterRoster);
+            List<RagDocumentSummaryDto> mergedRagDocs = MergeRagDocuments(local.ragDocuments, remote.ragDocuments);
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -72,8 +73,46 @@ namespace JoyfulPascal.Desktop.Sync
                 chatHistory = mergedChat,
                 todos = mergedTodos,
                 reminders = mergedReminders,
-                characterRoster = mergedRoster
+                characterRoster = mergedRoster,
+                ragDocuments = mergedRagDocs
             });
+        }
+
+        private static List<RagDocumentSummaryDto> MergeRagDocuments(
+            List<RagDocumentSummaryDto> localDocs,
+            List<RagDocumentSummaryDto> remoteDocs)
+        {
+            var byKey = new Dictionary<string, RagDocumentSummaryDto>(StringComparer.OrdinalIgnoreCase);
+
+            void Fold(List<RagDocumentSummaryDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    RagDocumentSummaryDto doc = list[i];
+                    if (doc == null || string.IsNullOrWhiteSpace(doc.docId) || string.IsNullOrWhiteSpace(doc.fileName)) continue;
+                    string key = !string.IsNullOrWhiteSpace(doc.contentHash) ? doc.contentHash.Trim() : doc.docId.Trim();
+                    if (!byKey.TryGetValue(key, out RagDocumentSummaryDto existing) || doc.indexedAtMs > existing.indexedAtMs)
+                    {
+                        byKey[key] = doc.Clone();
+                    }
+                }
+            }
+
+            Fold(localDocs);
+            Fold(remoteDocs);
+
+            var merged = new List<RagDocumentSummaryDto>(byKey.Values);
+            merged.Sort((a, b) =>
+            {
+                int tsCmp = b.indexedAtMs.CompareTo(a.indexedAtMs);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.docId, b.docId);
+            });
+            if (merged.Count > CompanionBackupSerializer.MaxRagDocuments)
+            {
+                merged.RemoveRange(CompanionBackupSerializer.MaxRagDocuments, merged.Count - CompanionBackupSerializer.MaxRagDocuments);
+            }
+            return merged;
         }
 
         private static CharacterRosterStoreDto MergeCharacterRosters(CharacterRosterStoreDto local, CharacterRosterStoreDto remote)

@@ -25,7 +25,8 @@ internal class ChatAndMemoryStore(
   private val cryptoManager: CryptoManager,
   private val repoLock: Any,
   private val settingsStore: SettingsStore,
-  private val rosterStore: RosterStore
+  private val rosterStore: RosterStore,
+  private val ragStoreManager: RagKnowledgeStoreManager
 ) {
 
   companion object {
@@ -420,6 +421,11 @@ internal class ChatAndMemoryStore(
     val focus = settingsStore.loadDailyFocusHistory()
     val arcs = settingsStore.loadStoryArcProgress()
     val roster = rosterStore.loadRosterStoreLocked()
+    val ragStore = ragStoreManager.loadStoreLocked()
+    val exportedRagDocs = LanSyncMergeEngine.mergeRagDocuments(
+      ragStore.documents.map { it.toSummary() },
+      ragStore.syncedRemoteSummaries
+    )
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -430,7 +436,8 @@ internal class ChatAndMemoryStore(
       chatHistory = chat.takeLast(MAX_CHAT_HISTORY),
       dailyFocusHistory = focus.takeLast(SettingsStore.MAX_DAILY_FOCUS_DAYS),
       storyArcs = arcs,
-      characterRoster = roster
+      characterRoster = roster,
+      ragDocuments = exportedRagDocs
     )
   }
 
@@ -470,12 +477,21 @@ internal class ChatAndMemoryStore(
 
     val rosterChanged = currentLocal.characterRoster != exportedLocalBundle.characterRoster
 
+    val exportedRagKeys = exportedLocalBundle.ragDocuments.mapTo(HashSet()) {
+      (it.contentHash.ifBlank { it.docId }).trim().lowercase()
+    }
+    val newRagDocs = currentLocal.ragDocuments.filter { doc ->
+      val key = (doc.contentHash.ifBlank { doc.docId }).trim().lowercase()
+      key !in exportedRagKeys
+    }
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
       newFocus.isNotEmpty() ||
       newArcs.isNotEmpty() ||
-      rosterChanged
+      rosterChanged ||
+      newRagDocs.isNotEmpty()
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -487,7 +503,8 @@ internal class ChatAndMemoryStore(
         chatHistory = newMessages,
         dailyFocusHistory = newFocus,
         storyArcs = newArcs,
-        characterRoster = if (rosterChanged) currentLocal.characterRoster else null
+        characterRoster = if (rosterChanged) currentLocal.characterRoster else null,
+        ragDocuments = newRagDocs
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -510,6 +527,18 @@ internal class ChatAndMemoryStore(
     if (merged.storyArcs.isNotEmpty()) {
       settingsStore.saveStoryArcProgressLocked(merged.storyArcs)
     }
+
+    val currentRag = ragStoreManager.loadStoreLocked()
+    val localHashes = currentRag.documents.mapNotNullTo(HashSet()) {
+      it.contentHash.trim().lowercase().takeIf(String::isNotEmpty)
+    }
+    val localIds = currentRag.documents.mapTo(HashSet()) { it.docId.trim().lowercase() }
+    val remoteOnlySummaries = merged.ragDocuments.filter { summary ->
+      val hash = summary.contentHash.trim().lowercase()
+      val id = summary.docId.trim().lowercase()
+      (hash.isEmpty() || hash !in localHashes) && id !in localIds
+    }
+    ragStoreManager.saveStoreLocked(currentRag.copy(syncedRemoteSummaries = remoteOnlySummaries))
 
     val db = runCatching { dbHelper.writableDatabase }.getOrNull()
     if (db != null) {

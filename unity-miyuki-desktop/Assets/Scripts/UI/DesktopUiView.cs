@@ -511,6 +511,18 @@ namespace JoyfulPascal.Desktop.UI
         public Button StudioSquadPillButton;
         public TextMeshProUGUI StudioSquadPillLabel;
         public Button SettingsSquadButton;
+        public Button SettingsWatchRagButton;
+
+        // Release 3.0-B Watch-Along VLM & Study RAG Coach Modal + Pill/Live Badge (ActiveDrawer.WatchAlongAndRag = 16)
+        public GameObject WatchAlongRagModalRoot;
+        public RectTransform WatchAlongRagModalRect;
+        public WatchAlongRagModalView WatchAlongRagView;
+        public RectTransform StudioWatchRagPillRect;
+        public CanvasGroup StudioWatchRagPillGroup;
+        public Button StudioWatchRagPillButton;
+        public GameObject WatchAlongLiveBadgeRoot;
+        public Button WatchAlongLiveStopButton;
+        public TextMeshProUGUI WatchAlongLiveLabelText;
 
         /// <summary>
         /// Shows the shared hover tooltip anchored cleanly above <paramref name="anchor"/>.
@@ -644,6 +656,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(DanceStudioModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(ImportCalibrationModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(RosterGroupModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(WatchAlongRagModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(412f, 466f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)

@@ -272,6 +272,7 @@ namespace JoyfulPascal.Desktop.UI
             view.RenderStyleCycleButton?.onClick.AddListener(OnCycleAvatarRenderStyleClicked);
             view.OpenImportCalibrationButton?.onClick.AddListener(() => _ctx.SetActiveDrawer(ActiveDrawer.ImportCalibration));
             view.SettingsSquadButton?.onClick.AddListener(() => _ctx.SetActiveDrawer(ActiveDrawer.RosterAndGroup));
+            view.SettingsWatchRagButton?.onClick.AddListener(() => _ctx.SetActiveDrawer(ActiveDrawer.WatchAlongAndRag));
             view.BustSlider?.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
             view.WaistSlider?.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
             view.HipSlider?.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());

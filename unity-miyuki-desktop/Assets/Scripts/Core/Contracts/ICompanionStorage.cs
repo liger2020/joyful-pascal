@@ -39,6 +39,12 @@ namespace JoyfulPascal.Desktop.Storage
         CharacterRosterStoreDto LoadCharacterRosterStore();
         void SaveCharacterRosterStore(CharacterRosterStoreDto store);
 
+        RagKnowledgeStoreDto LoadRagKnowledgeStore();
+        void SaveRagKnowledgeStore(RagKnowledgeStoreDto store);
+
+        WatchAlongSettingsDto LoadWatchAlongSettings();
+        void SaveWatchAlongSettings(WatchAlongSettingsDto settings);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

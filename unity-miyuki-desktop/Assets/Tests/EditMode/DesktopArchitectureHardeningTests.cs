@@ -428,7 +428,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 Assert.That(controllersField, Is.Not.Null);
                 var controllers = controllersField.GetValue(ui) as IList;
                 Assert.That(controllers, Is.Not.Null);
-                Assert.That(controllers.Count, Is.EqualTo(13));
+                Assert.That(controllers.Count, Is.EqualTo(14));
 
                 ui.OpenChatDrawer();
                 ui.OpenSettingsDrawer(1);
@@ -438,6 +438,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 ui.OpenDanceStudioModal();
                 ui.OpenImportCalibrationModal();
                 ui.OpenRosterAndGroupModal();
+                ui.OpenWatchAlongAndRagModal();
 
                 // Verify Studio Pomodoro inline steppers sync across Studio & Settings views
                 ui.View.StudioPomoLoopPlusButton.onClick.Invoke();
@@ -554,7 +555,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                     win32DllImportFiles++;
                 }
             }
-            Assert.That(win32DllImportFiles, Is.EqualTo(5), "Expected all 5 Win32 P/Invoke files in Assets/Scripts/Platform/Win32/.");
+            Assert.That(win32DllImportFiles, Is.EqualTo(6), "Expected all 6 Win32 P/Invoke files in Assets/Scripts/Platform/Win32/.");
         }
 
         [Test]

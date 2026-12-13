@@ -9,6 +9,8 @@ import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.GroupChatTurn
 import com.joyfulpascal.companion.data.MemoryBlock
+import com.joyfulpascal.companion.data.RagDocumentSummary
+import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.data.StoryArcProgress
 
@@ -18,10 +20,12 @@ data class LanSyncMergeReport(
   val memoriesCount: Int,
   val chatMessagesCount: Int,
   val focusDaysCount: Int,
-  val adoptedRemoteSettings: Boolean
+  val adoptedRemoteSettings: Boolean,
+  val ragDocumentsCount: Int = 0
 ) {
   fun toSummaryString(): String =
-    "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days"
+    "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days" +
+      if (ragDocumentsCount > 0) ", $ragDocumentsCount study docs" else ""
 }
 
 /**
@@ -53,6 +57,7 @@ object LanSyncMergeEngine {
     val adoptRemote = remote.exportedAtMs > local.exportedAtMs && remote.exportedAtMs > 0L
     val mergedSettings = mergeSettings(local.settings, remote.settings, adoptRemote)
     val mergedRoster = mergeCharacterRosters(local.characterRoster, remote.characterRoster)
+    val mergedRagDocs = mergeRagDocuments(local.ragDocuments, remote.ragDocuments)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -63,14 +68,16 @@ object LanSyncMergeEngine {
       chatHistory = mergedChat,
       dailyFocusHistory = mergedFocus,
       storyArcs = mergedArcs,
-      characterRoster = mergedRoster
+      characterRoster = mergedRoster,
+      ragDocuments = mergedRagDocs
     )
 
     val report = LanSyncMergeReport(
       memoriesCount = mergedBlocks.size,
       chatMessagesCount = mergedChat.size,
       focusDaysCount = mergedFocus.size,
-      adoptedRemoteSettings = adoptRemote
+      adoptedRemoteSettings = adoptRemote,
+      ragDocumentsCount = mergedRagDocs.size
     )
     return Pair(mergedBundle, report)
   }
@@ -328,6 +335,31 @@ object LanSyncMergeEngine {
         recentGroupTurns = mergedTurns
       )
     )
+  }
+
+  fun mergeRagDocuments(
+    localDocs: List<RagDocumentSummary>,
+    remoteDocs: List<RagDocumentSummary>
+  ): List<RagDocumentSummary> {
+    val byKey = LinkedHashMap<String, RagDocumentSummary>()
+
+    fun fold(list: List<RagDocumentSummary>) {
+      for (raw in list) {
+        val clean = RagKnowledgeStoreManager.sanitizeSummary(raw) ?: continue
+        val key = (clean.contentHash.ifBlank { clean.docId }).lowercase()
+        val existing = byKey[key]
+        if (existing == null || clean.indexedAtMs > existing.indexedAtMs) {
+          byKey[key] = clean
+        }
+      }
+    }
+
+    fold(localDocs)
+    fold(remoteDocs)
+
+    return byKey.values
+      .sortedWith(compareByDescending<RagDocumentSummary> { it.indexedAtMs }.thenBy { it.docId })
+      .take(RagKnowledgeStoreManager.MAX_RAG_DOCUMENTS)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

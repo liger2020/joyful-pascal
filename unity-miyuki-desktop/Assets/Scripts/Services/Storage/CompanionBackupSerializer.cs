@@ -25,6 +25,8 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxRosterCharacters = 24;
         public const int MaxGroupSquadMembers = 5;
         public const int MaxRecentGroupTurns = 60;
+        public const int MaxRagDocuments = 16;
+        public const int MaxRagChunks = 400;
 
         private const int MaxShortStringLength = 64;
         private const int MaxTitleLength = 200;
@@ -68,7 +70,8 @@ namespace JoyfulPascal.Desktop.Storage
                 { "memoryBlocks", SerializeMemoryBlocks(safe.memoryBlocks) },
                 { "chatHistory", SerializeChatHistory(safe.chatHistory) },
                 { "todos", SerializeTodos(safe.todos) },
-                { "reminders", SerializeReminders(safe.reminders) }
+                { "reminders", SerializeReminders(safe.reminders) },
+                { "ragDocuments", SerializeRagDocumentSummaries(safe.ragDocuments) }
             };
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
@@ -152,7 +155,8 @@ namespace JoyfulPascal.Desktop.Storage
                 chatHistory = ParseChatHistory(GetArray(root, "chatHistory")),
                 todos = ParseTodos(GetArray(root, "todos")),
                 reminders = ParseReminders(GetArray(root, "reminders")),
-                characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster"))
+                characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster")),
+                ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -207,7 +211,8 @@ namespace JoyfulPascal.Desktop.Storage
                 chatHistory = SanitizeChatHistory(src.chatHistory),
                 todos = SanitizeTodos(src.todos),
                 reminders = SanitizeReminders(src.reminders),
-                characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null
+                characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null,
+                ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments)
             };
         }
 
@@ -1590,6 +1595,163 @@ namespace JoyfulPascal.Desktop.Storage
                     { "dueAtMs", r.dueAtMs },
                     { "repeatIntervalMinutes", r.repeatIntervalMinutes },
                     { "enabled", r.enabled }
+                });
+            }
+            return list;
+        }
+
+        public static WatchAlongSettingsDto SanitizeWatchAlongSettings(WatchAlongSettingsDto input)
+        {
+            WatchAlongSettingsDto src = input ?? new WatchAlongSettingsDto();
+            return new WatchAlongSettingsDto
+            {
+                enabled = false, // Always disarmed on disk load/save
+                mode = WatchAlongModeHelper.Normalize(src.mode),
+                intervalSeconds = Math.Clamp(src.intervalSeconds <= 0 ? 8 : src.intervalSeconds, 5, 30),
+                groupBanterEnabled = src.groupBanterEnabled,
+                changeThreshold01 = SanitizeFloat(src.changeThreshold01 <= 0f ? 0.08f : src.changeThreshold01, 0.08f, 0.01f, 0.90f),
+                privacyBlocklistEnabled = src.privacyBlocklistEnabled
+            };
+        }
+
+        public static RagKnowledgeStoreDto SanitizeRagKnowledgeStore(RagKnowledgeStoreDto input)
+        {
+            RagKnowledgeStoreDto src = input ?? new RagKnowledgeStoreDto();
+            var safe = new RagKnowledgeStoreDto
+            {
+                version = Math.Max(1, src.version),
+                ragChatContextEnabled = src.ragChatContextEnabled,
+                quizCorrectCount = Math.Max(0, src.quizCorrectCount),
+                quizTotalCount = Math.Max(0, src.quizTotalCount),
+                documents = new List<RagDocumentRecordDto>()
+            };
+            if (safe.quizCorrectCount > safe.quizTotalCount)
+            {
+                safe.quizCorrectCount = safe.quizTotalCount;
+            }
+
+            if (src.documents == null) return safe;
+
+            var seenDocIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int totalChunks = 0;
+
+            for (int i = 0; i < src.documents.Count && safe.documents.Count < MaxRagDocuments && totalChunks < MaxRagChunks; i++)
+            {
+                RagDocumentRecordDto raw = src.documents[i];
+                if (raw == null) continue;
+
+                string docId = CleanString(raw.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                string fileName = CleanString(raw.fileName, string.Empty, MaxTitleLength, allowNewlines: false);
+                if (docId.Length == 0 || fileName.Length == 0 || !seenDocIds.Add(docId)) continue;
+
+                string hash = CleanString(raw.contentHash, string.Empty, 128, allowNewlines: false);
+                if (hash.Length > 0 && !seenHashes.Add(hash)) continue;
+
+                var chunks = new List<RagChunkDto>();
+                if (raw.chunks != null)
+                {
+                    for (int c = 0; c < raw.chunks.Count && totalChunks < MaxRagChunks; c++)
+                    {
+                        RagChunkDto rc = raw.chunks[c];
+                        if (rc == null) continue;
+                        string text = CleanString(rc.text, string.Empty, MaxLongTextLength, allowNewlines: true);
+                        if (text.Length == 0) continue;
+
+                        chunks.Add(new RagChunkDto
+                        {
+                            chunkId = CleanString(rc.chunkId, $"{docId}_c{chunks.Count}", MaxShortStringLength, allowNewlines: false),
+                            docId = docId,
+                            fileName = fileName,
+                            sectionHeading = CleanString(rc.sectionHeading, string.Empty, MaxTitleLength, allowNewlines: false),
+                            chunkIndex = Math.Max(0, rc.chunkIndex),
+                            text = text
+                        });
+                        totalChunks++;
+                    }
+                }
+
+                safe.documents.Add(new RagDocumentRecordDto
+                {
+                    docId = docId,
+                    fileName = fileName,
+                    contentHash = hash,
+                    sourceKind = CleanString(raw.sourceKind, "txt", 32, allowNewlines: false),
+                    charCount = Math.Max(0, raw.charCount),
+                    chunkCount = chunks.Count,
+                    indexedAtMs = Math.Max(0L, raw.indexedAtMs),
+                    chunks = chunks
+                });
+            }
+
+            return safe;
+        }
+
+        public static List<RagDocumentSummaryDto> SanitizeRagDocumentSummaries(IEnumerable<RagDocumentSummaryDto> input)
+        {
+            var result = new List<RagDocumentSummaryDto>();
+            if (input == null) return result;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (RagDocumentSummaryDto item in input)
+            {
+                if (result.Count >= MaxRagDocuments) break;
+                if (item == null) continue;
+
+                string docId = CleanString(item.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                string fileName = CleanString(item.fileName, string.Empty, MaxTitleLength, allowNewlines: false);
+                if (docId.Length == 0 || fileName.Length == 0 || !seen.Add(docId)) continue;
+
+                result.Add(new RagDocumentSummaryDto
+                {
+                    docId = docId,
+                    fileName = fileName,
+                    contentHash = CleanString(item.contentHash, string.Empty, 128, allowNewlines: false),
+                    sourceKind = CleanString(item.sourceKind, "txt", 32, allowNewlines: false),
+                    chunkCount = Math.Clamp(item.chunkCount, 0, MaxRagChunks),
+                    indexedAtMs = Math.Max(0L, item.indexedAtMs)
+                });
+            }
+            return result;
+        }
+
+        private static List<RagDocumentSummaryDto> ParseRagDocumentSummaries(List<object> arr)
+        {
+            var list = new List<RagDocumentSummaryDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new RagDocumentSummaryDto
+                {
+                    docId = ReadString(item, "docId", string.Empty),
+                    fileName = ReadString(item, "fileName", string.Empty),
+                    contentHash = ReadString(item, "contentHash", string.Empty),
+                    sourceKind = ReadString(item, "sourceKind", string.Empty),
+                    chunkCount = ReadInt(item, "chunkCount", 0, 0, MaxRagChunks),
+                    indexedAtMs = ReadLong(item, "indexedAtMs", 0L, 0L, long.MaxValue)
+                });
+            }
+            return list;
+        }
+
+        private static List<object> SerializeRagDocumentSummaries(IReadOnlyList<RagDocumentSummaryDto> docs)
+        {
+            var list = new List<object>(docs != null ? docs.Count : 0);
+            if (docs == null) return list;
+            for (int i = 0; i < docs.Count; i++)
+            {
+                RagDocumentSummaryDto d = docs[i];
+                if (d == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "docId", d.docId },
+                    { "fileName", d.fileName },
+                    { "contentHash", d.contentHash },
+                    { "sourceKind", d.sourceKind },
+                    { "chunkCount", d.chunkCount },
+                    { "indexedAtMs", d.indexedAtMs }
                 });
             }
             return list;

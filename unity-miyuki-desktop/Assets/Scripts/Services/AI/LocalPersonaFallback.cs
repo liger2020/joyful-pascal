@@ -25,7 +25,8 @@ namespace JoyfulPascal.Desktop.AI
         public string GenerateReply(
             string userMessage,
             IReadOnlyList<string> pinnedMemories = null,
-            bool preferBilingualJapanese = false)
+            bool preferBilingualJapanese = false,
+            bool hasScreenImage = false)
         {
             string input = (userMessage ?? string.Empty).Trim();
             string lower = input.ToLowerInvariant();
@@ -40,6 +41,16 @@ namespace JoyfulPascal.Desktop.AI
                     "Headpat_React",
                     "Hehe, thank you for the gentle headpat! Having you nearby makes every task feel lighter.",
                     "ふふっ、優しく撫でてくださってありがとうございます。お側にいられて嬉しいですわ。",
+                    preferBilingualJapanese);
+            }
+
+            if (hasScreenImage)
+            {
+                return FormatReply(
+                    "relaxed",
+                    "Think",
+                    "Local vision LLM is currently offline, so I cannot inspect your screen right now. Connect LM Studio or Ollama with a vision model whenever you would like me to look together.",
+                    "ローカルのビジョンLLMがオフラインですので、ただいま画面を拝見できません。準備ができたらお声がけくださいね。",
                     preferBilingualJapanese);
             }
 

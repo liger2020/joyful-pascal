@@ -49,6 +49,8 @@ namespace JoyfulPascal.Desktop.UI
         public MiyukiStoryController StoryController;
         public CharacterRosterService RosterService;
         public GroupChatDirectorService GroupChatService;
+        public WatchAlongVlmService WatchAlongService;
+        public LocalRagStudyService RagStudyService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -136,6 +138,8 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.StoryController);
             context.TryGetService(out ctx.RosterService);
             context.TryGetService(out ctx.GroupChatService);
+            context.TryGetService(out ctx.WatchAlongService);
+            context.TryGetService(out ctx.RagStudyService);
 
             if (ctx.VoiceSidecarManager != null)
             {

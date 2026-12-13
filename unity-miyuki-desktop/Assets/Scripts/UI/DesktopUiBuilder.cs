@@ -58,6 +58,7 @@ namespace JoyfulPascal.Desktop.UI
             StudioUiBuilder.BuildDanceStudioModal(root, theme, view);
             StudioUiBuilder.BuildImportCalibrationModal(root, theme, view);
             StudioUiBuilder.BuildRosterAndGroupModal(root, theme, view);
+            StudioUiBuilder.BuildWatchAlongAndRagModal(root, theme, view);
             BuildTooltip(root, theme, view);
 
             view.SpeechBubbleRoot.SetActive(false);
@@ -73,6 +74,7 @@ namespace JoyfulPascal.Desktop.UI
             if (view.DanceStudioModalRoot != null) view.DanceStudioModalRoot.SetActive(false);
             if (view.ImportCalibrationModalRoot != null) view.ImportCalibrationModalRoot.SetActive(false);
             if (view.RosterGroupModalRoot != null) view.RosterGroupModalRoot.SetActive(false);
+            if (view.WatchAlongRagModalRoot != null) view.WatchAlongRagModalRoot.SetActive(false);
             view.TooltipRoot.SetActive(false);
             view.ApplyWindowLayout(DesktopWindowMode.Overlay);
             SetLayerRecursively(canvasGo, 5); // Unity built-in "UI" layer

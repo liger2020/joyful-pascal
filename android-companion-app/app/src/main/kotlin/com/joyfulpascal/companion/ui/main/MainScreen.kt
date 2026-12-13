@@ -3,6 +3,7 @@ package com.joyfulpascal.companion.ui.main
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +69,7 @@ import com.joyfulpascal.companion.ui.components.StudioNanoTab
 import com.joyfulpascal.companion.ui.components.StudioRigTab
 import com.joyfulpascal.companion.ui.components.StudioSoundStoryDanceTab
 import com.joyfulpascal.companion.ui.components.StudioSquadTab
+import com.joyfulpascal.companion.ui.components.StudioStudyCoachTab
 import com.joyfulpascal.companion.ui.components.TopHudBar
 import com.joyfulpascal.companion.ui.components.VrmWebViewViewport
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -113,6 +115,14 @@ fun MainScreen(
   ) { uri ->
     if (uri != null) viewModel.importVrmaDanceFromUri(uri)
   }
+
+  val studyDocPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri -> if (uri != null) viewModel.importStudyDocument(uri) }
+
+  val studyImagePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia()
+  ) { uri -> if (uri != null) viewModel.attachStudyImage(uri) }
 
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission()
@@ -212,7 +222,11 @@ fun MainScreen(
             },
             onStopGeneration = viewModel::stopGeneration,
             onMicClick = requestMicVoice,
-            onToggleTts = viewModel::toggleTtsEnabled
+            onToggleTts = viewModel::toggleTtsEnabled,
+            onPickStudyImage = {
+              studyImagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onClearStudyImage = viewModel::clearAttachedStudyImage
           )
         }
       }
@@ -310,6 +324,26 @@ fun MainScreen(
               onStartGroupDance = viewModel::startGroupDance,
               onStopGroupDance = viewModel::stopGroupDance
             )
+            6 -> StudioStudyCoachTab(
+              state = state,
+              onPickStudyImage = {
+                studyImagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+              },
+              onClearStudyImage = viewModel::clearAttachedStudyImage,
+              onAskImageInChat = { prompt ->
+                viewModel.setStudioSheetOpen(false)
+                viewModel.setChatExpanded(true)
+                if (prompt.isNotBlank()) viewModel.sendMessage(prompt)
+              },
+              onImportStudyDoc = { studyDocPickerLauncher.launch(arrayOf("*/*")) },
+              onRemoveStudyDoc = viewModel::removeStudyDocument,
+              onToggleRagChatContext = viewModel::toggleRagChatContext,
+              onAskRagQuestion = viewModel::askRagQuestion,
+              onSummarizeRagDoc = viewModel::summarizeRagDocument,
+              onGenerateRagQuiz = viewModel::generateRagQuiz,
+              onRevealRagQuizAnswer = viewModel::revealRagQuizAnswer,
+              onRecordRagQuizAttempt = viewModel::recordRagQuizAttempt
+            )
           }
         }
       }
@@ -331,7 +365,8 @@ private fun StudioBottomSheetShell(
     "3. Nano & Memory",
     "4. Sound, Story & Dance",
     "5. LAN Sync",
-    "6. Squad & Group"
+    "6. Squad & Group",
+    "7. Study & Vision"
   )
   Column(
     modifier = Modifier

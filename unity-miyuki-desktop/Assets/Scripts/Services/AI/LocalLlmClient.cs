@@ -399,6 +399,7 @@ namespace JoyfulPascal.Desktop.AI
             (bool requestSucceeded, long responseCode, string errorMsg) = await StreamPostAsync(
                 chatUri.AbsoluteUri,
                 payloadJson,
+                request.TimeoutSeconds,
                 accumulator,
                 onPartialCleanText,
                 onPartialParsed,
@@ -415,6 +416,7 @@ namespace JoyfulPascal.Desktop.AI
                 (requestSucceeded, responseCode, errorMsg) = await StreamPostAsync(
                     ollamaUri.AbsoluteUri,
                     ollamaJson,
+                    request.TimeoutSeconds,
                     accumulator,
                     onPartialCleanText,
                     onPartialParsed,
@@ -656,7 +658,7 @@ namespace JoyfulPascal.Desktop.AI
         /// </summary>
         public static string BuildOllamaChatPayloadJson(LlmChatRequest request, string resolvedModel)
         {
-            List<object> messages = BuildChatMessagesList(request);
+            List<object> messages = BuildChatMessagesList(request, useOllamaNativeImages: true);
             float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
                 ? 0.65f
                 : Math.Clamp(request.Temperature, 0f, 2f);
@@ -686,7 +688,7 @@ namespace JoyfulPascal.Desktop.AI
         /// </summary>
         public static string BuildChatCompletionsPayloadJson(LlmChatRequest request, string resolvedModel)
         {
-            List<object> messages = BuildChatMessagesList(request);
+            List<object> messages = BuildChatMessagesList(request, useOllamaNativeImages: false);
 
             float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
                 ? 0.65f
@@ -705,12 +707,13 @@ namespace JoyfulPascal.Desktop.AI
             return MiniJson.Serialize(payload, prettyPrint: false);
         }
 
-        private static List<object> BuildChatMessagesList(LlmChatRequest request)
+        public static List<object> BuildChatMessagesList(LlmChatRequest request, bool useOllamaNativeImages = false)
         {
             string systemContent = ComposeSystemPrompt(
                 request.SystemPrompt,
                 request.PinnedMemories,
                 request.MemoryBlocks,
+                request.RagContextChunks,
                 request.PreferBilingualJapanese);
             var messages = new List<object>
             {
@@ -739,16 +742,70 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(request.UserMessage))
+            string rawB64 = NormalizeImageBase64(request.ImageBase64Jpeg);
+            bool hasValidImage = !string.IsNullOrEmpty(rawB64);
+            string userText = (request.UserMessage ?? string.Empty).Trim();
+
+            if (!string.IsNullOrWhiteSpace(request.UserMessage) || hasValidImage)
             {
-                messages.Add(new Dictionary<string, object>
+                if (!hasValidImage)
                 {
-                    { "role", "user" },
-                    { "content", request.UserMessage.Trim() }
-                });
+                    messages.Add(new Dictionary<string, object>
+                    {
+                        { "role", "user" },
+                        { "content", userText }
+                    });
+                }
+                else if (useOllamaNativeImages)
+                {
+                    messages.Add(new Dictionary<string, object>
+                    {
+                        { "role", "user" },
+                        { "content", userText },
+                        { "images", new List<object> { rawB64 } }
+                    });
+                }
+                else
+                {
+                    string mime = string.IsNullOrWhiteSpace(request.ImageMimeType) ? "image/jpeg" : request.ImageMimeType.Trim();
+                    var parts = new List<object>(2)
+                    {
+                        new Dictionary<string, object>
+                        {
+                            { "type", "text" },
+                            { "text", userText }
+                        },
+                        new Dictionary<string, object>
+                        {
+                            { "type", "image_url" },
+                            { "image_url", new Dictionary<string, object> { { "url", $"data:{mime};base64,{rawB64}" } } }
+                        }
+                    };
+                    messages.Add(new Dictionary<string, object>
+                    {
+                        { "role", "user" },
+                        { "content", parts }
+                    });
+                }
             }
 
             return messages;
+        }
+
+        private static string NormalizeImageBase64(string rawImage)
+        {
+            if (string.IsNullOrWhiteSpace(rawImage)) return string.Empty;
+            string trimmed = rawImage.Trim();
+            if (trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                int markerIdx = trimmed.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase);
+                if (markerIdx >= 0)
+                {
+                    trimmed = trimmed.Substring(markerIdx + 8);
+                }
+            }
+            trimmed = trimmed.Replace("\r", string.Empty).Replace("\n", string.Empty).Replace(" ", string.Empty).Trim();
+            return trimmed;
         }
 
         private async Task<(bool Ok, long StatusCode, string Body, string Error)> SendGetAsync(
@@ -816,6 +873,7 @@ namespace JoyfulPascal.Desktop.AI
         private async Task<(bool Succeeded, long ResponseCode, string Error)> StreamPostAsync(
             string url,
             string payloadJson,
+            int timeoutSeconds,
             SseStreamAccumulator accumulator,
             Action<string> onPartialCleanText,
             Action<ParsedCompanionReply> onPartialParsed,
@@ -844,7 +902,7 @@ namespace JoyfulPascal.Desktop.AI
                 webRequest.disposeUploadHandlerOnDispose = false;
                 webRequest.disposeDownloadHandlerOnDispose = false;
                 webRequest.redirectLimit = 0;
-                webRequest.timeout = ChatTimeoutSeconds;
+                webRequest.timeout = timeoutSeconds > 0 ? Math.Clamp(timeoutSeconds, 3, 180) : ChatTimeoutSeconds;
 
                 await SendAndWaitAsync(webRequest, ct);
                 ct.ThrowIfCancellationRequested();
@@ -866,10 +924,12 @@ namespace JoyfulPascal.Desktop.AI
         {
             UpdateStatus(state, "Offline Persona", statusNote);
 
+            bool hasScreenImage = !string.IsNullOrEmpty(NormalizeImageBase64(request.ImageBase64Jpeg));
             string raw = _fallback.GenerateReply(
                 request.UserMessage,
                 request.PinnedMemories,
-                request.PreferBilingualJapanese);
+                request.PreferBilingualJapanese,
+                hasScreenImage);
             ParsedCompanionReply parsed = EmotionGestureParser.Parse(raw);
             onPartialParsed?.Invoke(parsed);
             EmitFallbackTokens(parsed.CleanText, onPartialCleanText);
@@ -936,7 +996,7 @@ namespace JoyfulPascal.Desktop.AI
             IReadOnlyList<string> pinnedMemories,
             bool preferBilingualJapanese = false)
         {
-            return ComposeSystemPrompt(systemPrompt, pinnedMemories, null, preferBilingualJapanese);
+            return ComposeSystemPrompt(systemPrompt, pinnedMemories, null, null, preferBilingualJapanese);
         }
 
         private static string ComposeSystemPrompt(
@@ -945,13 +1005,35 @@ namespace JoyfulPascal.Desktop.AI
             IReadOnlyList<MemoryBlockDto> memoryBlocks,
             bool preferBilingualJapanese = false)
         {
+            return ComposeSystemPrompt(systemPrompt, pinnedMemories, memoryBlocks, null, preferBilingualJapanese);
+        }
+
+        private static string ComposeSystemPrompt(
+            string systemPrompt,
+            IReadOnlyList<string> pinnedMemories,
+            IReadOnlyList<MemoryBlockDto> memoryBlocks,
+            IReadOnlyList<string> ragContextChunks,
+            bool preferBilingualJapanese = false)
+        {
             string basePrompt = string.IsNullOrWhiteSpace(systemPrompt)
                 ? CompanionSettingsDto.DefaultSystemPrompt
                 : systemPrompt.Trim();
 
             bool hasPinned = pinnedMemories != null && pinnedMemories.Count > 0;
             bool hasBlocks = memoryBlocks != null && memoryBlocks.Count > 0;
-            if (!hasPinned && !hasBlocks && !preferBilingualJapanese)
+            bool hasRag = false;
+            if (ragContextChunks != null)
+            {
+                for (int i = 0; i < ragContextChunks.Count; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(ragContextChunks[i]))
+                    {
+                        hasRag = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasPinned && !hasBlocks && !hasRag && !preferBilingualJapanese)
             {
                 return basePrompt;
             }
@@ -1018,6 +1100,28 @@ namespace JoyfulPascal.Desktop.AI
                         wroteBlockHeader = true;
                     }
                     sb.Append("\n- [").Append(cat).Append("] ").Append(b.content.Trim());
+                }
+            }
+
+            if (hasRag)
+            {
+                const int MaxRagTotalChars = 2400;
+                int writtenChars = 0;
+                bool wroteRagHeader = false;
+                for (int i = 0; i < ragContextChunks.Count && i < 6; i++)
+                {
+                    string rawChunk = ragContextChunks[i];
+                    if (string.IsNullOrWhiteSpace(rawChunk)) continue;
+                    string cleanChunk = rawChunk.Trim();
+                    if (cleanChunk.Length > 750) cleanChunk = cleanChunk.Substring(0, 747).TrimEnd() + "...";
+                    if (writtenChars + cleanChunk.Length > MaxRagTotalChars) break;
+                    if (!wroteRagHeader)
+                    {
+                        sb.Append("\n\nStudy Material Context (cite [File §Section] when helpful):");
+                        wroteRagHeader = true;
+                    }
+                    sb.Append("\n- ").Append(cleanChunk);
+                    writtenChars += cleanChunk.Length;
                 }
             }
 

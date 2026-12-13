@@ -1,11 +1,13 @@
 package com.joyfulpascal.companion.ai
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.ImagePart
 import com.google.mlkit.genai.prompt.SystemInstruction
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
@@ -114,25 +116,39 @@ class GeminiNanoEngine {
     userPrompt: String,
     recentHistory: List<ChatMessage>,
     pinnedMemories: List<String>,
-    settings: CompanionSettings
+    settings: CompanionSettings,
+    ragContextChunks: List<String> = emptyList(),
+    attachedImageBitmap: Bitmap? = null
   ): Flow<StreamChunkUpdate> = flow {
     var startNs = System.nanoTime()
 
     if (isNanoHardwareReady) {
-      val systemText = buildSystemInstructionText(settings, pinnedMemories)
+      val systemText = buildSystemInstructionText(settings, pinnedMemories, ragContextChunks)
       val conversationBlock = buildConversationPrompt(recentHistory, userPrompt, settings.characterName)
 
       var accumulated = ""
       var tokenEstimate = 0
 
       try {
-        val requestWithSys = generateContentRequest(
-          SystemInstruction(systemText),
-          TextPart(conversationBlock)
-        ) {
-          temperature = settings.temperature
-          topK = settings.topK
-          maxOutputTokens = settings.maxOutputTokens
+        val requestWithSys = if (attachedImageBitmap != null) {
+          generateContentRequest(
+            SystemInstruction(systemText),
+            ImagePart(attachedImageBitmap),
+            TextPart(conversationBlock)
+          ) {
+            temperature = settings.temperature
+            topK = settings.topK
+            maxOutputTokens = settings.maxOutputTokens
+          }
+        } else {
+          generateContentRequest(
+            SystemInstruction(systemText),
+            TextPart(conversationBlock)
+          ) {
+            temperature = settings.temperature
+            topK = settings.topK
+            maxOutputTokens = settings.maxOutputTokens
+          }
         }
 
         generativeModel.generateContentStream(requestWithSys).collect { chunk ->
@@ -154,7 +170,7 @@ class GeminiNanoEngine {
       } catch (e: CancellationException) {
         throw e
       } catch (e: GenAiException) {
-        Log.w(TAG, "SystemInstruction call fallback to unified TextPart prompt: ${e.message}")
+        Log.w(TAG, "SystemInstruction call fallback to unified prompt: ${e.message}")
       } catch (e: Exception) {
         Log.w(TAG, "Streaming with SystemInstruction exception, retrying unified prompt: ${e.message}")
       }
@@ -168,10 +184,21 @@ class GeminiNanoEngine {
         tokenEstimate = 0
         startNs = System.nanoTime()
         val unifiedPrompt = "$systemText\n\n$conversationBlock"
-        val unifiedRequest = generateContentRequest(TextPart(unifiedPrompt)) {
-          temperature = settings.temperature
-          topK = settings.topK
-          maxOutputTokens = settings.maxOutputTokens
+        val unifiedRequest = if (attachedImageBitmap != null) {
+          generateContentRequest(
+            ImagePart(attachedImageBitmap),
+            TextPart(unifiedPrompt)
+          ) {
+            temperature = settings.temperature
+            topK = settings.topK
+            maxOutputTokens = settings.maxOutputTokens
+          }
+        } else {
+          generateContentRequest(TextPart(unifiedPrompt)) {
+            temperature = settings.temperature
+            topK = settings.topK
+            maxOutputTokens = settings.maxOutputTokens
+          }
         }
 
         generativeModel.generateContentStream(unifiedRequest).collect { chunk ->
@@ -200,7 +227,13 @@ class GeminiNanoEngine {
 
     // Fallback when running on an emulator without hardware AICore or if AICore quota is reached
     startNs = System.nanoTime()
-    val fallbackReply = craftContextualFallbackReply(userPrompt, pinnedMemories, settings.characterName)
+    val fallbackReply = craftContextualFallbackReply(
+      userPrompt = userPrompt,
+      pinnedMemories = pinnedMemories,
+      characterName = settings.characterName,
+      ragContextChunks = ragContextChunks,
+      hasAttachedImage = attachedImageBitmap != null
+    )
     val words = fallbackReply.split(" ")
     var built = ""
     words.forEachIndexed { idx, w ->
@@ -215,6 +248,54 @@ class GeminiNanoEngine {
           usedOnDeviceNano = false
         )
       )
+    }
+  }
+
+  suspend fun generateStudyReplyOrNull(
+    systemInstruction: String,
+    userPrompt: String,
+    ragContextChunks: List<String>,
+    temperature: Float = 0.25f,
+    maxOutputTokens: Int = 260
+  ): String? {
+    if (!isNanoHardwareReady) return null
+    val contextBlock = if (ragContextChunks.isEmpty()) {
+      ""
+    } else {
+      "\n[Local Study Context]\n" + ragContextChunks.take(4).joinToString("\n") { "- $it" }
+    }
+    val fullSystem = systemInstruction.trim() + contextBlock
+    try {
+      val req = generateContentRequest(
+        SystemInstruction(fullSystem),
+        TextPart(userPrompt)
+      ) {
+        this.temperature = temperature
+        this.maxOutputTokens = maxOutputTokens
+      }
+      val res = generativeModel.generateContent(req)
+      val text = res.candidates.firstOrNull()?.text?.trim()
+      if (!text.isNullOrBlank()) return text
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: GenAiException) {
+      Log.w(TAG, "Study SystemInstruction fallback: ${e.message}")
+    } catch (e: Exception) {
+      Log.w(TAG, "Study inference exception: ${e.message}")
+    }
+
+    return try {
+      val req = generateContentRequest(TextPart("$fullSystem\n\n$userPrompt")) {
+        this.temperature = temperature
+        this.maxOutputTokens = maxOutputTokens
+      }
+      val res = generativeModel.generateContent(req)
+      res.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Study unified inference fallback failed: ${e.message}")
+      null
     }
   }
 
@@ -246,7 +327,8 @@ class GeminiNanoEngine {
 
   private fun buildSystemInstructionText(
     settings: CompanionSettings,
-    pinnedMemories: List<String>
+    pinnedMemories: List<String>,
+    ragContextChunks: List<String> = emptyList()
   ): String {
     val memorySection = if (pinnedMemories.isEmpty()) {
       ""
@@ -254,7 +336,13 @@ class GeminiNanoEngine {
       "\nKey facts you remember about the user:\n" +
         pinnedMemories.take(6).joinToString("\n") { "- $it" }
     }
-    return settings.systemPrompt.trim() + memorySection
+    val ragSection = if (ragContextChunks.isEmpty()) {
+      ""
+    } else {
+      "\n[Local Study Context]\n" +
+        ragContextChunks.take(4).joinToString("\n") { "- $it" }
+    }
+    return settings.systemPrompt.trim() + memorySection + ragSection
   }
 
   private fun buildConversationPrompt(
@@ -287,10 +375,18 @@ class GeminiNanoEngine {
   private fun craftContextualFallbackReply(
     userPrompt: String,
     pinnedMemories: List<String>,
-    characterName: String
+    characterName: String,
+    ragContextChunks: List<String> = emptyList(),
+    hasAttachedImage: Boolean = false
   ): String {
     val lower = userPrompt.lowercase()
     return when {
+      hasAttachedImage ->
+        "[emotion:happy][gesture:Think] I received your attached screenshot in RAM! Once AICore Gemini Nano multimodal vision is active on your device, I'll examine the image directly alongside your question."
+      ragContextChunks.isNotEmpty() -> {
+        val excerpt = ragContextChunks.first().take(210).trimEnd()
+        "[emotion:happy][gesture:Nod] Based on your study notes: $excerpt"
+      }
       lower.contains("patted your head") || lower.contains("head-pat") || lower.contains("headpat") ->
         "[emotion:happy][gesture:Nod] Hehe, thank you for the gentle head-pat! It always brightens my mood when you check in on me."
       lower.contains("tapped your face") || lower.contains("face_poke") ->

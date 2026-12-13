@@ -86,6 +86,12 @@
           "type": "null"
         }
       ]
+    },
+    "ragDocuments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RagDocumentSummary"
+      }
     }
   },
   "$defs": {
@@ -1133,6 +1139,44 @@
           "items": {
             "$ref": "#/$defs/GroupChatTurn"
           }
+        }
+      }
+    },
+    "RagDocumentSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "docId",
+        "fileName",
+        "contentHash",
+        "sourceKind",
+        "chunkCount",
+        "indexedAtMs"
+      ],
+      "properties": {
+        "docId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sourceKind": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "chunkCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexedAtMs": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

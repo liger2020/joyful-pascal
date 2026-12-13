@@ -513,31 +513,26 @@ namespace JoyfulPascal.Desktop.UI
 
         private LlmChatRequest BuildLlmRequest(string userPrompt)
         {
-            IReadOnlyList<ChatMessageDto> stored = _ctx.Storage != null
-                ? _ctx.Storage.LoadChatHistory()
-                : Array.Empty<ChatMessageDto>();
+            IReadOnlyList<ChatMessageDto> stored = _ctx.Storage != null ? _ctx.Storage.LoadChatHistory() : Array.Empty<ChatMessageDto>();
             var turns = new List<LlmChatTurn>(Math.Min(12, stored.Count));
-            int start = Math.Max(0, stored.Count - 13);
-            int end = Math.Max(0, stored.Count - 1);
-            for (int i = start; i < end; i++)
-            {
+            for (int i = Math.Max(0, stored.Count - 13), end = Math.Max(0, stored.Count - 1); i < end; i++)
                 turns.Add(new LlmChatTurn(stored[i].role, stored[i].text));
-            }
+
+            DesktopSettingsDto ds = _ctx.DesktopSettings;
+            CompanionSettingsDto cs = _ctx.CompanionSettings;
+            IReadOnlyList<string> ragChunks = (_ctx.RagStudyService != null && _ctx.RagStudyService.IsRagChatContextEnabled)
+                ? _ctx.RagStudyService.BuildAugmentedPromptContext(userPrompt, 3) : null;
 
             return new LlmChatRequest
             {
-                BaseUrl = _ctx.DesktopSettings != null ? _ctx.DesktopSettings.ResolveActiveLlmUrl() : DesktopSettingsDto.DefaultLmStudioUrl,
-                BackendKind = _ctx.DesktopSettings != null ? _ctx.DesktopSettings.ResolveLlmBackendKind() : LlmBackendKind.LmStudio,
-                Model = _ctx.DesktopSettings != null ? _ctx.DesktopSettings.ResolveActiveChatModel() : string.Empty,
-                SystemPrompt = _ctx.CompanionSettings?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
-                UserMessage = userPrompt,
-                PinnedMemories = _ctx.Storage?.LoadPinnedMemories(),
-                MemoryBlocks = _ctx.Storage?.LoadMemoryBlocks(),
-                History = turns,
-                Temperature = _ctx.CompanionSettings != null ? _ctx.CompanionSettings.temperature : 0.65f,
-                MaxTokens = _ctx.CompanionSettings != null ? _ctx.CompanionSettings.maxOutputTokens : 256,
-                LlmEnabled = true,
-                PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive()
+                BaseUrl = ds != null ? ds.ResolveActiveLlmUrl() : DesktopSettingsDto.DefaultLmStudioUrl,
+                BackendKind = ds != null ? ds.ResolveLlmBackendKind() : LlmBackendKind.LmStudio,
+                Model = ds != null ? ds.ResolveActiveChatModel() : string.Empty,
+                SystemPrompt = cs?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
+                UserMessage = userPrompt, PinnedMemories = _ctx.Storage?.LoadPinnedMemories(),
+                MemoryBlocks = _ctx.Storage?.LoadMemoryBlocks(), RagContextChunks = ragChunks, History = turns,
+                Temperature = cs != null ? cs.temperature : 0.65f, MaxTokens = cs != null ? cs.maxOutputTokens : 256,
+                LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive()
             };
         }
 
