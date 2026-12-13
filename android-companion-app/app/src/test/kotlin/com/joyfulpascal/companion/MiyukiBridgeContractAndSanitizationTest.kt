@@ -421,7 +421,7 @@ class MiyukiBridgeContractAndSanitizationTest {
   @Test
   fun testIndexHtml_toneMappingAndPostProcessingParity() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText()
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     // 1. Tone Mapping Neutral & Exposure 1.05
     assertTrue(

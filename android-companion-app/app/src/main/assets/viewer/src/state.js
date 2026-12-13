@@ -1,0 +1,137 @@
+/**
+ * Centralized mutable viewer state context keeping the ES module import graph strictly acyclic.
+ * @module state
+ */
+import * as THREE from 'three';
+
+/** @type {Record<string, THREE.Object3D>} */
+export const boneMap = {};
+
+/** @type {Record<string, THREE.Quaternion>} */
+export const boneInitQuats = {};
+
+/** @type {Record<string, THREE.Vector3>} */
+export const boneInitPositions = {};
+
+/** @type {Record<string, THREE.Quaternion>} */
+export const boneWorldQuats = {};
+
+/** @type {Record<string, {x: number, y: number, z: number}>} */
+export const boneAnglesCurrent = {};
+
+/** @type {Record<string, {x: number, y: number, z: number}>} */
+export const boneAnglesGoal = {};
+
+/** @type {Record<string, number>} */
+export const morphTargetsCurrent = {};
+
+/** @type {Record<string, number>} */
+export const morphTargetsGoal = {};
+
+/** @type {Record<string, number>} */
+export const microExpressionOverrides = {};
+
+/** @type {Array<THREE.Object3D>} */
+export const skinnedMeshes = [];
+
+/** @type {Array<{mesh: THREE.Mesh, basePositions: Float32Array}>} */
+export const sculptableBodyMeshes = [];
+
+/** @type {Array<THREE.Material>} */
+export const mtoonOutlineMaterials = [];
+
+/** @type {Record<string, THREE.AnimationAction>} */
+export const animationActions = {};
+
+/** @type {Record<string, {left: boolean, right: boolean}>} */
+export const clipFingerCoverage = {};
+
+/** @type {Record<string, boolean>} */
+export const clipHasHipsPosition = {};
+
+/** @type {Array<THREE.MeshStandardMaterial>} */
+export const stageRealismMaterials = [];
+
+/**
+ * Shared scalar and object-reference state for the 3D companion viewer.
+ */
+export const viewerState = {
+  // Model & VRM state
+  currentModelRoot: null,
+  currentVRM: null,
+  currentGLTF: null,
+  activeLoadToken: 0,
+  outlineEnabled: true,
+  isTPoseBind: true,
+  hasArkit52Fallback: false,
+
+  // Render profile & PMREM IBL
+  activeRenderStyleMode: 'Auto',
+  resolvedRenderProfile: 'AnimeToon',
+  pmremEnvTarget: null,
+  pmremBakedKey: '',
+
+  // Emotion, gesture, speech & liveliness
+  activeEmotion: 'neutral',
+  activeGesture: 'Idle',
+  gestureAutoResetTimer: 0,
+  headPatTimer: 0,
+  isSpeaking: false,
+  explicitVisemeTimer: 0,
+  livelinessPreset: 'natural',
+  isListening: false,
+  listeningIntensity: 0.0,
+  listeningIntensityCurrent: 0.0,
+  isThinking: false,
+  thinkingBlend: 0.0,
+  speakingBlend: 0.0,
+  headpatBlend: 0.0,
+
+  // Skeletal animation mixer & VRMA dance player
+  animationMixer: null,
+  currentAction: null,
+  currentActionName: 'Idle',
+  isVrmaDanceActive: false,
+  vrmaDanceSpeed: 1.0,
+  vrmaMixer: null,
+  vrmaAction: null,
+  vrmaSceneRoot: null,
+  vrmaBoneEntries: [],
+  vrmaExprEntries: [],
+  vrmaHipsRestNormPos: null,
+  vrmaHipsNormHeight: 0.85,
+  vrmaLoadToken: 0,
+
+  // Look-at & touch interaction
+  lookAtTarget: new THREE.Vector2(0, 0),
+  lookAtActive: false,
+  eyeLookAtYaw: 0.0,
+  eyeLookAtPitch: 0.0,
+  headpatVelocity: 0,
+
+  // Rooms, environment & lighting
+  currentEnvironmentPreset: 'Studio Dark',
+  currentWorkPeriod: 'Auto',
+  currentWeatherPreset: 'Clear',
+  currentActivity: 'SeatedIdle',
+  hasExplicitActivity: false,
+  isArPassthrough: false,
+  studioRoomRoot: null,
+  currentRoomStage: 'Cozy Study Desk',
+  roomRealismBlend: 0.0,
+  modernLoftGroup: null,
+  cafeWindowGroup: null,
+  hasAppliedInitialLighting: false,
+  baseEnvironmentLighting: null,
+  lightStartState: null,
+  lightGoalState: null,
+  lightTransitionElapsed: 0,
+
+  // Camera transition
+  cameraGoalPos: null,
+  cameraGoalTarget: null,
+  cameraTransitionTimer: 0,
+
+  // Runtime hooks registered by upper modules to avoid circular imports
+  fadeToActionFn: null,
+};

@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.data
 
+import com.joyfulpascal.companion.ViewerTestBundle
 import com.joyfulpascal.companion.ui.components.VrmViewportController
 import java.io.File
 import java.nio.ByteBuffer
@@ -191,7 +192,7 @@ class MiyukiAnimationAndIkTest {
   @Test
   fun testIndexHtmlLookAtAndAnimationMixerIntegration() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText(Charsets.UTF_8)
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     // Three.js AnimationMixer & glTF loading
     assertTrue("Must initialize THREE.AnimationMixer", content.contains("THREE.AnimationMixer"))
@@ -223,7 +224,7 @@ class MiyukiAnimationAndIkTest {
   @Test
   fun testIndexHtmlEyeRestPoseRestorationAndCompoundingPrevention() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText(Charsets.UTF_8)
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     // Verify leftEye and rightEye are reset to boneInitQuats before applying Look-At deltas
     assertTrue(
@@ -248,7 +249,7 @@ class MiyukiAnimationAndIkTest {
   @Test
   fun testIndexHtmlEyeCoordinateSpaceTransformationAvoidsOpticalRoll() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText(Charsets.UTF_8)
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     // Verify applyLookAtRotationDelta transforms yaw and pitch using boneWorldQuats and invWorldQ
     assertTrue(
@@ -268,7 +269,7 @@ class MiyukiAnimationAndIkTest {
   @Test
   fun testIndexHtmlOrbitControlsDragContentionResolution() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText(Charsets.UTF_8)
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     // Verify controls.enabled is set to false when dragging begins
     val pointerMoveIdx = content.indexOf("renderer.domElement.addEventListener('pointermove'")
@@ -329,7 +330,7 @@ class MiyukiAnimationAndIkTest {
   @Test
   fun testIndexHtmlSpringBoneColliderAndContinuousHeadpatSaccades() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText(Charsets.UTF_8)
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     // VRMSpringBoneCollider integration
     assertTrue("Must import VRMSpringBoneCollider", content.contains("VRMSpringBoneCollider"))

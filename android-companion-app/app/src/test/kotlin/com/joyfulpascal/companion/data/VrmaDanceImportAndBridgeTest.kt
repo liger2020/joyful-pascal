@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.data
 
+import com.joyfulpascal.companion.ViewerTestBundle
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -107,15 +108,7 @@ class VrmaDanceImportAndBridgeTest {
 
   @Test
   fun indexHtml_containsSelfContainedVrmaPlayerWithoutCdnImports() {
-    val candidates = listOf(
-      File("app/src/main/assets/viewer/index.html"),
-      File("src/main/assets/viewer/index.html"),
-      File("android-companion-app/app/src/main/assets/viewer/index.html")
-    )
-    val indexHtml = candidates.firstOrNull { it.isFile }
-      ?: error("Could not locate index.html from ${File(".").absolutePath}")
-
-    val content = indexHtml.readText()
+    val content = ViewerTestBundle.readCombinedViewerText()
     assertTrue(content.contains("loadVrmaDance("))
     assertTrue(content.contains("stopVrmaDance("))
     assertTrue(content.contains("setVrmaDanceSpeed("))
@@ -124,6 +117,9 @@ class VrmaDanceImportAndBridgeTest {
     assertTrue(content.contains("autoUpdateHumanBones"))
     assertTrue(content.contains("sanitizeNodeName"))
     assertTrue(content.contains("EMOTIONS.includes(exprEntry.name)"))
-    assertFalse("index.html must not import remote CDN scripts", content.contains("https://cdn."))
+    assertFalse("index.html must not import remote CDN scripts", ViewerTestBundle.readIndexHtml().contains("https://cdn."))
+    for ((modName, modText) in ViewerTestBundle.readAllSourceModules()) {
+      assertFalse("src/$modName must not import remote CDN scripts", modText.contains("https://cdn."))
+    }
   }
 }

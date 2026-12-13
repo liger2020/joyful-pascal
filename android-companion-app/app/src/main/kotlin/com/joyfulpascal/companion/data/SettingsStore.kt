@@ -1,0 +1,160 @@
+package com.joyfulpascal.companion.data
+
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.core.content.edit
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+internal fun safeRepoLogW(tag: String, message: String, throwable: Throwable? = null) {
+  try {
+    if (throwable != null) {
+      Log.w(tag, message, throwable)
+    } else {
+      Log.w(tag, message)
+    }
+  } catch (_: Throwable) {
+    System.err.println("[$tag] WARN: $message ${throwable?.message ?: ""}")
+  }
+}
+
+/**
+ * Encrypted SharedPreferences persistence for companion settings, soundscape settings,
+ * daily focus history, and story arc progress.
+ */
+internal class SettingsStore(
+  private val prefs: SharedPreferences,
+  private val json: Json,
+  private val cryptoManager: CryptoManager,
+  private val repoLock: Any
+) {
+
+  companion object {
+    private const val TAG = "SettingsStore"
+    private const val KEY_SETTINGS_ENCRYPTED = "companion_settings_encrypted"
+    private const val KEY_SETTINGS_LEGACY_JSON = "companion_settings_json"
+    private const val KEY_DAILY_FOCUS_HISTORY_ENCRYPTED = "daily_focus_history_encrypted"
+    private const val KEY_STORY_ARC_PROGRESS_ENCRYPTED = "story_arc_progress_encrypted"
+    private const val KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED = "soundscape_settings_encrypted"
+    internal const val MAX_DAILY_FOCUS_DAYS = 28
+  }
+
+  fun loadSettings(): CompanionSettings = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_SETTINGS_ENCRYPTED, null)
+    if (encrypted != null) {
+      return@synchronized try {
+        val decrypted = cryptoManager.decrypt(encrypted)
+        val decoded = json.decodeFromString<CompanionSettings>(decrypted)
+        normalizeSettings(decoded)
+      } catch (e: Exception) {
+        safeRepoLogW(TAG, "Failed to decode encrypted companion settings, falling back to defaults", e)
+        CompanionSettings()
+      }
+    }
+
+    val legacyRaw = prefs.getString(KEY_SETTINGS_LEGACY_JSON, null)
+    if (legacyRaw != null) {
+      return@synchronized try {
+        val jsonStr = if (cryptoManager.isEncrypted(legacyRaw)) {
+          cryptoManager.decrypt(legacyRaw)
+        } else {
+          legacyRaw
+        }
+        val settings = json.decodeFromString<CompanionSettings>(jsonStr)
+        val normalized = normalizeSettings(settings)
+        saveSettingsLocked(normalized)
+        normalized
+      } catch (e: Exception) {
+        safeRepoLogW(TAG, "Failed to decode legacy companion settings", e)
+        CompanionSettings()
+      }
+    }
+
+    CompanionSettings()
+  }
+
+  fun saveSettings(settings: CompanionSettings) = synchronized(repoLock) {
+    saveSettingsLocked(settings)
+  }
+
+  fun saveSettingsLocked(settings: CompanionSettings) {
+    val normalized = normalizeSettings(settings)
+    val jsonString = json.encodeToString(normalized)
+    val encrypted = cryptoManager.encrypt(jsonString)
+    prefs.edit {
+      putString(KEY_SETTINGS_ENCRYPTED, encrypted)
+      remove(KEY_SETTINGS_LEGACY_JSON)
+    }
+  }
+
+  fun loadDailyFocusHistory(): List<DailyFocusBucket> = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, null) ?: return@synchronized emptyList()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<List<DailyFocusBucket>>(raw)
+        .sortedBy { it.dateIso }
+        .takeLast(MAX_DAILY_FOCUS_DAYS)
+    }.getOrDefault(emptyList())
+  }
+
+  fun saveDailyFocusHistory(history: List<DailyFocusBucket>) = synchronized(repoLock) {
+    saveDailyFocusHistoryLocked(history)
+  }
+
+  fun saveDailyFocusHistoryLocked(history: List<DailyFocusBucket>) {
+    val safe = history
+      .filter { it.dateIso.isNotBlank() }
+      .associateBy { it.dateIso }
+      .values
+      .sortedBy { it.dateIso }
+      .takeLast(MAX_DAILY_FOCUS_DAYS)
+    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
+    prefs.edit { putString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, encrypted) }
+  }
+
+  fun loadStoryArcProgress(): List<StoryArcProgress> = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_STORY_ARC_PROGRESS_ENCRYPTED, null) ?: return@synchronized emptyList()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<List<StoryArcProgress>>(raw)
+    }.getOrDefault(emptyList())
+  }
+
+  fun saveStoryArcProgress(arcs: List<StoryArcProgress>) = synchronized(repoLock) {
+    saveStoryArcProgressLocked(arcs)
+  }
+
+  fun saveStoryArcProgressLocked(arcs: List<StoryArcProgress>) {
+    val encrypted = cryptoManager.encrypt(json.encodeToString(arcs))
+    prefs.edit { putString(KEY_STORY_ARC_PROGRESS_ENCRYPTED, encrypted) }
+  }
+
+  fun loadSoundscapeSettings(): SoundscapeSettings = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED, null) ?: return@synchronized SoundscapeSettings()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<SoundscapeSettings>(raw)
+    }.getOrDefault(SoundscapeSettings())
+  }
+
+  fun saveSoundscapeSettings(settings: SoundscapeSettings) = synchronized(repoLock) {
+    val clamped = settings.copy(
+      masterVolume = settings.masterVolume.coerceIn(0f, 1f),
+      rainVolume = settings.rainVolume.coerceIn(0f, 1f),
+      snowWindVolume = settings.snowWindVolume.coerceIn(0f, 1f),
+      windChimesVolume = settings.windChimesVolume.coerceIn(0f, 1f),
+      nightAmbienceVolume = settings.nightAmbienceVolume.coerceIn(0f, 1f)
+    )
+    val encrypted = cryptoManager.encrypt(json.encodeToString(clamped))
+    prefs.edit { putString(KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED, encrypted) }
+  }
+
+  private fun normalizeSettings(settings: CompanionSettings): CompanionSettings {
+    return settings.copy(
+      workPeriod = DataRepository.normalizeWorkPeriod(settings.workPeriod),
+      weatherPreset = DataRepository.normalizeWeatherPreset(settings.weatherPreset),
+      backdropPreset = DataRepository.normalizeBackdropPreset(settings.backdropPreset),
+      roomRealismBlend = DataRepository.sanitizeRoomRealismBlend(settings.roomRealismBlend)
+    )
+  }
+}

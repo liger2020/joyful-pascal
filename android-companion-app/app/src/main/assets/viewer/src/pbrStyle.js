@@ -1,0 +1,389 @@
+/**
+ * Dual-style render profile solver, PMREM procedural IBL environment, and MToon/MeshPhysicalMaterial conversion.
+ * @module pbrStyle
+ */
+import * as THREE from 'three';
+import { viewerState, mtoonOutlineMaterials } from './state.js';
+import { sceneContext } from './scene.js';
+
+export const VALID_RENDER_STYLES = ['Auto', 'AnimeToon', 'SemiRealisticPBR'];
+
+let pmremGenerator = null;
+
+function getPmremGenerator(renderer) {
+  if (!renderer) return null;
+  if (!pmremGenerator) {
+    pmremGenerator = new THREE.PMREMGenerator(renderer);
+  }
+  return pmremGenerator;
+}
+
+/**
+ * Normalizes raw render style strings to canonical enum values.
+ * @param {string} mode
+ * @returns {'Auto'|'AnimeToon'|'SemiRealisticPBR'}
+ */
+export function normalizeRenderStyleMode(mode) {
+  const clean = String(mode || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (clean === 'animetoon' || clean === 'anime' || clean === 'animecel' || clean === 'toon') {
+    return 'AnimeToon';
+  }
+  if (clean === 'semirealisticpbr' || clean === 'semirealpbr' || clean === 'pbr' || clean === 'semirealistic') {
+    return 'SemiRealisticPBR';
+  }
+  return 'Auto';
+}
+
+/**
+ * Computes sky/ground/panel IBL colors for procedural PMREM baking.
+ * @param {string} workPeriod
+ * @param {string} envPreset
+ */
+export function getPbrEnvironmentPalette(workPeriod, envPreset) {
+  const preset = String(envPreset || 'Studio Dark');
+  const period = String(workPeriod || 'Auto');
+
+  if (period === 'Morning') {
+    return { top: 0x60a5fa, horizon: 0xfef3c7, ground: 0x3b2f2f, key: 0xfff3df, fill: 0x93c5fd, keyIntensity: 3.4 };
+  }
+  if (period === 'Noon') {
+    return { top: 0x38bdf8, horizon: 0xe0f2fe, ground: 0x334155, key: 0xffffff, fill: 0xbae6fd, keyIntensity: 3.8 };
+  }
+  if (period === 'Sunset') {
+    return { top: 0x4c1d95, horizon: 0xfb923c, ground: 0x2a1816, key: 0xfdba74, fill: 0xc084fc, keyIntensity: 3.6 };
+  }
+  if (period === 'Night') {
+    return { top: 0x090d1a, horizon: 0x1e293b, ground: 0x0b1020, key: 0x93c5fd, fill: 0x22d3ee, keyIntensity: 2.8 };
+  }
+
+  if (preset === 'Daylight Sun') {
+    return { top: 0x38bdf8, horizon: 0xfef9c3, ground: 0x334155, key: 0xfffbeb, fill: 0xbae6fd, keyIntensity: 3.8 };
+  }
+  if (preset === 'Sunset Warmth') {
+    return { top: 0x4c1d95, horizon: 0xf97316, ground: 0x2e1513, key: 0xfdba74, fill: 0xa855f7, keyIntensity: 3.5 };
+  }
+  if (preset === 'Midnight Neon') {
+    return { top: 0x0b0f26, horizon: 0x312e81, ground: 0x090d16, key: 0xa855f7, fill: 0x22d3ee, keyIntensity: 3.1 };
+  }
+  if (preset === 'AR Desk Mode') {
+    return { top: 0xdbeafe, horizon: 0xf8fafc, ground: 0x475569, key: 0xffffff, fill: 0xe2e8f0, keyIntensity: 3.0 };
+  }
+  return { top: 0x1e293b, horizon: 0x334155, ground: 0x0f172a, key: 0xfffaf5, fill: 0x93c5fd, keyIntensity: 3.1 };
+}
+
+/**
+ * Ensures the procedural PMREM HDR/IBL environment texture is baked and attached in SemiRealisticPBR mode.
+ * @param {boolean} forceRebuild
+ */
+export function ensurePbrEnvironment(forceRebuild = false) {
+  const { scene, renderer } = sceneContext;
+  if (!scene || !renderer) return;
+  if (viewerState.resolvedRenderProfile !== 'SemiRealisticPBR') {
+    scene.environment = null;
+    return;
+  }
+
+  const key = `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}`;
+  if (!forceRebuild && viewerState.pmremEnvTarget && viewerState.pmremBakedKey === key) {
+    scene.environment = viewerState.pmremEnvTarget.texture;
+    scene.environmentIntensity = 0.85;
+    return;
+  }
+
+  const gen = getPmremGenerator(renderer);
+  if (!gen) return;
+
+  const pal = getPbrEnvironmentPalette(viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset);
+  const envScene = new THREE.Scene();
+  const skyGeo = new THREE.SphereGeometry(12, 24, 16);
+  const posAttr = skyGeo.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+  const topCol = new THREE.Color(pal.top);
+  const horCol = new THREE.Color(pal.horizon);
+  const gndCol = new THREE.Color(pal.ground);
+  const tmpCol = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const ny = THREE.MathUtils.clamp(posAttr.getY(i) / 12.0, -1.0, 1.0);
+    if (ny >= 0) {
+      tmpCol.copy(horCol).lerp(topCol, Math.pow(ny, 0.75));
+    } else {
+      tmpCol.copy(horCol).lerp(gndCol, Math.pow(-ny, 0.7));
+    }
+    colors[i * 3] = tmpCol.r;
+    colors[i * 3 + 1] = tmpCol.g;
+    colors[i * 3 + 2] = tmpCol.b;
+  }
+  skyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
+  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+  envScene.add(skyMesh);
+
+  const panelGeo = new THREE.PlaneGeometry(4.5, 4.5);
+  const keyColor = new THREE.Color(pal.key).multiplyScalar(pal.keyIntensity);
+  const keyPanelMat = new THREE.MeshBasicMaterial({ color: keyColor, side: THREE.DoubleSide });
+  const keyPanel = new THREE.Mesh(panelGeo, keyPanelMat);
+  keyPanel.position.set(4.5, 5.2, 4.2);
+  keyPanel.lookAt(0, 0, 0);
+  envScene.add(keyPanel);
+
+  const fillColor = new THREE.Color(pal.fill).multiplyScalar(1.65);
+  const fillPanelMat = new THREE.MeshBasicMaterial({ color: fillColor, side: THREE.DoubleSide });
+  const fillPanel = new THREE.Mesh(panelGeo, fillPanelMat);
+  fillPanel.position.set(-5.0, 2.4, -3.5);
+  fillPanel.lookAt(0, 0, 0);
+  envScene.add(fillPanel);
+
+  const nextTarget = gen.fromScene(envScene, 0.035);
+  skyGeo.dispose();
+  skyMat.dispose();
+  panelGeo.dispose();
+  keyPanelMat.dispose();
+  fillPanelMat.dispose();
+
+  if (viewerState.pmremEnvTarget) {
+    viewerState.pmremEnvTarget.dispose();
+  }
+  viewerState.pmremEnvTarget = nextTarget;
+  viewerState.pmremBakedKey = key;
+  scene.environment = viewerState.pmremEnvTarget.texture;
+  scene.environmentIntensity = 0.85;
+}
+
+/**
+ * Resolves the effective render profile (`AnimeToon` vs `SemiRealisticPBR`) from explicit mode or model materials.
+ * @param {object|null} gltf
+ * @param {object|null} vrm
+ * @param {string} mode
+ * @returns {'AnimeToon'|'SemiRealisticPBR'}
+ */
+export function detectRenderProfile(gltf, vrm, mode) {
+  const normalized = normalizeRenderStyleMode(mode);
+  if (normalized === 'AnimeToon' || normalized === 'SemiRealisticPBR') {
+    return normalized;
+  }
+
+  let animeCount = 0;
+  let pbrCount = 0;
+  const root = viewerState.currentModelRoot || (vrm && vrm.scene) || (gltf && gltf.scene);
+  if (root && typeof root.traverse === 'function') {
+    root.traverse((obj) => {
+      if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (!m) return;
+        if (m.isMToonMaterial) {
+          animeCount++;
+        } else {
+          pbrCount++;
+        }
+      });
+    });
+  }
+
+  if (animeCount === 0 && vrm && vrm.meta) {
+    animeCount++;
+  }
+  if (animeCount > 0) {
+    return 'AnimeToon';
+  }
+  if (pbrCount > 0) {
+    return 'SemiRealisticPBR';
+  }
+  return 'AnimeToon';
+}
+
+/**
+ * Classifies a material/mesh pair into a surface category for PBR material generation.
+ * @param {string} matName
+ * @param {string} meshName
+ * @returns {'outline'|'lash'|'skin'|'eye'|'hair'|'clothing'}
+ */
+export function classifyPbrSurface(matName, meshName) {
+  const matLower = String(matName || '').toLowerCase();
+  const combined = `${matLower} ${String(meshName || '').toLowerCase()}`;
+  if (combined.includes('outline')) return 'outline';
+  if (matLower.includes('eyelash') || matLower.includes('brow') || matLower.includes('lash')) return 'lash';
+  if (matLower.includes('face_skin') || matLower.includes('body_skin') || (matLower.includes('skin') && !matLower.includes('face_eye'))) return 'skin';
+  if (matLower.includes('face_eye') || matLower.includes('cornea') || matLower.includes('sclera') || (combined.includes('eye') && !matLower.includes('skin'))) return 'eye';
+  if (combined.includes('hair') || combined.includes('bang') || combined.includes('ahoge') || combined.includes('twin')) return 'hair';
+  if (combined.includes('skin') || combined.includes('face') || combined.includes('body') || combined.includes('hand') || combined.includes('leg')) return 'skin';
+  return 'clothing';
+}
+
+/**
+ * Converts a source MToon or standard material into a calibrated THREE.MeshPhysicalMaterial.
+ * @param {THREE.Material} srcMat
+ * @param {string} meshName
+ * @returns {THREE.Material}
+ */
+export function createPhysicalMaterialFromSource(srcMat, meshName) {
+  if (!srcMat) return srcMat;
+  const surface = classifyPbrSurface(srcMat.name, meshName);
+  if (srcMat.isOutline || surface === 'outline') {
+    return new THREE.MeshBasicMaterial({ visible: false });
+  }
+  const baseColor = srcMat.color ? srcMat.color.clone() : new THREE.Color(0xffffff);
+  const srcAlpha = (srcMat.uniforms && srcMat.uniforms.colorAlpha && srcMat.uniforms.colorAlpha.value !== undefined)
+    ? srcMat.uniforms.colorAlpha.value
+    : (srcMat.opacity !== undefined ? srcMat.opacity : 1.0);
+  const params = {
+    name: `${srcMat.name || 'mat'}_PBR`,
+    color: baseColor,
+    map: srcMat.map || null,
+    normalMap: srcMat.normalMap || null,
+    normalScale: srcMat.normalScale ? srcMat.normalScale.clone() : new THREE.Vector2(1, 1),
+    roughnessMap: srcMat.roughnessMap || null,
+    metalnessMap: srcMat.metalnessMap || null,
+    aoMap: srcMat.aoMap || null,
+    emissive: srcMat.emissive ? srcMat.emissive.clone() : new THREE.Color(0x000000),
+    emissiveMap: srcMat.emissiveMap || null,
+    emissiveIntensity: srcMat.emissiveIntensity !== undefined ? srcMat.emissiveIntensity : 1.0,
+    transparent: Boolean(srcMat.transparent),
+    opacity: srcAlpha,
+    alphaTest: srcMat.alphaTest || 0,
+    depthWrite: srcMat.depthWrite !== undefined ? srcMat.depthWrite : !srcMat.transparent,
+    side: srcMat.side !== undefined ? srcMat.side : THREE.FrontSide,
+    vertexColors: Boolean(srcMat.vertexColors),
+    toneMapped: true,
+  };
+
+  if (surface === 'skin') {
+    params.roughness = 0.45;
+    params.metalness = 0.0;
+    params.sheen = 0.45;
+    params.sheenRoughness = 0.55;
+    params.sheenColor = new THREE.Color(0xfca5a5);
+    params.clearcoat = 0.06;
+    params.clearcoatRoughness = 0.45;
+    params.envMapIntensity = 0.85;
+  } else if (surface === 'hair') {
+    params.roughness = 0.42;
+    params.metalness = 0.04;
+    params.sheen = 0.85;
+    params.sheenRoughness = 0.32;
+    params.sheenColor = new THREE.Color(0xdbeafe);
+    params.clearcoat = 0.25;
+    params.clearcoatRoughness = 0.28;
+    params.envMapIntensity = 0.72;
+  } else if (surface === 'eye') {
+    params.roughness = 0.08;
+    params.metalness = 0.0;
+    params.clearcoat = 1.0;
+    params.clearcoatRoughness = 0.04;
+    params.ior = 1.38;
+    params.reflectivity = 0.9;
+    params.envMapIntensity = 1.25;
+  } else if (surface === 'lash') {
+    params.roughness = 0.72;
+    params.metalness = 0.0;
+    params.sheen = 0.0;
+    params.clearcoat = 0.0;
+    params.envMapIntensity = 0.45;
+  } else {
+    params.roughness = srcMat.roughness !== undefined ? srcMat.roughness : 0.62;
+    params.metalness = srcMat.metalness !== undefined ? srcMat.metalness : 0.08;
+    params.sheen = 0.22;
+    params.sheenRoughness = 0.70;
+    params.envMapIntensity = 0.85;
+  }
+
+  const physMat = new THREE.MeshPhysicalMaterial(params);
+  if (srcMat.alphaMap) physMat.alphaMap = srcMat.alphaMap;
+  return physMat;
+}
+
+/**
+ * Applies Miyuki's mint MToon parametric rim defaults to all MToon materials on the active model.
+ */
+export function applyAnimeMToonRimDefaults() {
+  if (!viewerState.currentModelRoot) return;
+  viewerState.currentModelRoot.traverse((obj) => {
+    if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((m) => {
+      if (m && m.isMToonMaterial) {
+        if (m.parametricRimColor !== undefined) {
+          m.parametricRimColor.setHex(0x6ee7b7);
+        }
+        if (m.parametricRimFresnelPower !== undefined) {
+          m.parametricRimFresnelPower = 4.2;
+        }
+        if (m.parametricRimLift !== undefined) {
+          m.parametricRimLift = 0.08;
+        }
+        if (m.rimLightingMix !== undefined) {
+          m.rimLightingMix = 0.65;
+        }
+        m.needsUpdate = true;
+      }
+    });
+  });
+}
+
+/**
+ * Switches between AnimeToon (NeutralToneMapping) and SemiRealisticPBR (ACESFilmicToneMapping + PMREM IBL).
+ * @param {string} mode
+ */
+export function applyRenderStyleProfile(mode) {
+  viewerState.activeRenderStyleMode = normalizeRenderStyleMode(mode);
+  viewerState.resolvedRenderProfile = detectRenderProfile(
+    viewerState.currentGLTF,
+    viewerState.currentVRM,
+    viewerState.activeRenderStyleMode
+  );
+
+  if (viewerState.currentModelRoot) {
+    viewerState.currentModelRoot.traverse((obj) => {
+      if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+      if (!obj.userData._origDualStyleMat) {
+        obj.userData._origDualStyleMat = obj.material;
+        obj.userData._origDualStyleVisible = obj.visible;
+      }
+
+      const meshLower = (obj.name || '').toLowerCase();
+      if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+        if (!obj.userData._pbrDualStyleMat) {
+          const orig = obj.userData._origDualStyleMat;
+          obj.userData._pbrDualStyleMat = Array.isArray(orig)
+            ? orig.map((m) => createPhysicalMaterialFromSource(m, obj.name))
+            : createPhysicalMaterialFromSource(orig, obj.name);
+        }
+        obj.material = obj.userData._pbrDualStyleMat;
+        if (meshLower.includes('outline')) {
+          obj.visible = false;
+        }
+      } else {
+        obj.material = obj.userData._origDualStyleMat;
+        obj.visible = obj.userData._origDualStyleVisible !== false;
+      }
+    });
+  }
+
+  const { renderer, scene } = sceneContext;
+  if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+    mtoonOutlineMaterials.forEach((m) => {
+      m.outlineWidthMode = 'none';
+      m.needsUpdate = true;
+    });
+    if (renderer) {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.02;
+    }
+    ensurePbrEnvironment(true);
+  } else {
+    const allowOutlines = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
+    mtoonOutlineMaterials.forEach((m) => {
+      m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
+      m.needsUpdate = true;
+    });
+    applyAnimeMToonRimDefaults();
+    if (renderer) {
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.toneMappingExposure = 1.05;
+    }
+    if (scene) {
+      scene.environment = null;
+    }
+  }
+}

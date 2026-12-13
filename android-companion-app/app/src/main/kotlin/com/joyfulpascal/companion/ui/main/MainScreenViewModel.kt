@@ -77,12 +77,18 @@ data class CompanionUiState(
   val vrmaDanceSpeed: Float = 1.0f
 )
 
-class MainScreenViewModel(application: Application) : AndroidViewModel(application) {
+class MainScreenViewModel(
+  application: Application,
+  private val repository: DataRepository = DataRepository(application.applicationContext),
+  private val geminiNanoEngine: GeminiNanoEngine = GeminiNanoEngine(),
+  private val lanSyncClient: LanSyncClient = LanSyncClient(),
+  val viewportController: VrmViewportController = VrmViewportController()
+) : AndroidViewModel(application) {
 
-  private val repository = DataRepository(application.applicationContext)
-  private val geminiNanoEngine = GeminiNanoEngine()
-  private val lanSyncClient = LanSyncClient()
-  val viewportController = VrmViewportController()
+  constructor(application: Application) : this(
+    application = application,
+    repository = DataRepository(application.applicationContext)
+  )
 
   private val _uiState = MutableStateFlow(CompanionUiState())
   val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()

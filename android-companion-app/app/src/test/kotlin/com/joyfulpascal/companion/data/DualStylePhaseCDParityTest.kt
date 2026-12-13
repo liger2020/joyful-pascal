@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.data
 
+import com.joyfulpascal.companion.ViewerTestBundle
 import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import java.io.File
@@ -93,7 +94,7 @@ class DualStylePhaseCDParityTest {
   @Test
   fun indexHtml_containsArkit52RoomsRealismAndPreservesModelsLock() {
     assertTrue("Missing index.html at ${indexHtmlFile.absolutePath}", indexHtmlFile.exists())
-    val html = indexHtmlFile.readText()
+    val html = ViewerTestBundle.readCombinedViewerText()
 
     assertTrue(html.contains("ARKIT52_CANONICAL_NAMES"))
     assertTrue(html.contains("applyArkit52FallbackWeights"))

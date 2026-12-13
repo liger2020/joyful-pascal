@@ -308,7 +308,7 @@ class MiyukiEnvironmentAndArTest {
   @Test
   fun testIndexHtml_roomBackdropAndEnvironmentHandling() {
     assertTrue("index.html must exist", indexHtmlFile.exists())
-    val html = indexHtmlFile.readText()
+    val html = ViewerTestBundle.readCombinedViewerText()
 
     // Room loading
     assertTrue(
@@ -336,7 +336,7 @@ class MiyukiEnvironmentAndArTest {
   @Test
   fun testMainScreen_uiTouchTargetsAndAccessibilitySemantics() {
     assertTrue("MainScreen.kt must exist", mainScreenFile.exists())
-    val content = mainScreenFile.readText()
+    val content = ViewerTestBundle.readCombinedMainUiText()
 
     // 5 Environment Presets present
     val expectedPresets = listOf(

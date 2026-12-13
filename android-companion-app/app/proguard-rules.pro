@@ -48,3 +48,9 @@
 # 5. Google ML Kit GenAI Prompt API / AICore
 -keep class com.google.mlkit.genai.** { *; }
 -dontwarn com.google.mlkit.genai.**
+
+# 6. Dependency Injection ViewModel & Factory
+-keep class com.joyfulpascal.companion.ui.main.MainScreenViewModelFactory { *; }
+-keepclassmembers class com.joyfulpascal.companion.ui.main.MainScreenViewModel {
+    public <init>(android.app.Application);
+}

@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.data
 
+import com.joyfulpascal.companion.ViewerTestBundle
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -168,7 +169,7 @@ class VrmModelBlendShapeAndSpringBoneTest {
   @Test
   fun testIndexHtmlSupportsGpuMorphTargetsWithCpuFallback() {
     assertTrue("viewer/index.html must exist", indexHtmlFile.exists())
-    val content = indexHtmlFile.readText(Charsets.UTF_8)
+    val content = ViewerTestBundle.readCombinedViewerText()
 
     assertTrue(
       "index.html must implement hasNativeBodyMorphTargets()",

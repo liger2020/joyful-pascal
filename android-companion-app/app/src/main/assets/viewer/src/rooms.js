@@ -1,0 +1,566 @@
+/**
+ * Environment presets, mood/time/weather lighting solver, 3D room stages, and activity state dispatcher.
+ * @module rooms
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  viewerState,
+  morphTargetsGoal,
+  animationActions,
+  mtoonOutlineMaterials,
+  stageRealismMaterials,
+} from './state.js';
+import { sceneContext } from './scene.js';
+import { ensurePbrEnvironment } from './pbrStyle.js';
+
+export const VALID_ENVIRONMENT_PRESETS = [
+  'Studio Dark',
+  'Daylight Sun',
+  'Sunset Warmth',
+  'Midnight Neon',
+  'AR Desk Mode',
+];
+
+export const VALID_WORK_PERIODS = ['Auto', 'Morning', 'Noon', 'Sunset', 'Night'];
+export const VALID_WEATHER_PRESETS = ['Clear', 'LightRain', 'Snowflakes', 'CherryBlossoms', 'ShootingStars', 'Fireworks'];
+export const VALID_ACTIVITIES = ['SeatedIdle', 'WorkingFocus', 'SippingTea', 'BreakStretch', 'GreetingWave', 'ChatListening', 'AsmrHeadRest'];
+
+export const ACTIVITY_CONFIG = {
+  SeatedIdle: { clip: 'Seated_Idle_Breathe', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 0.0 },
+  WorkingFocus: { clip: 'Seated_Typing_CAD', fallbackGesture: 'Nod', duration: 2.0, sitDrape: 1.0, leanDrape: 0.35 },
+  SippingTea: { clip: 'Seated_Sip_Tea', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 0.25 },
+  BreakStretch: { clip: 'Seated_Overhead_Stretch_Yawn', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 0.0 },
+  GreetingWave: { clip: 'StandUp_Wave_And_Sit', fallbackGesture: 'Wave', duration: 3.0, sitDrape: 0.35, leanDrape: 0.0 },
+  ChatListening: { clip: 'Seated_Chat_Listen', fallbackGesture: 'Nod', duration: 1.5, sitDrape: 1.0, leanDrape: 0.20 },
+  AsmrHeadRest: { clip: 'Desk_HeadRest_ASMR_Loop', fallbackGesture: 'Idle', duration: 0, sitDrape: 1.0, leanDrape: 1.0 },
+};
+
+export const LIGHT_TRANSITION_DURATION = 0.55;
+
+/**
+ * Matches an arbitrary string token against an enum whitelist using separator-insensitive comparison.
+ * @param {string} raw
+ * @param {string[]} validList
+ * @param {string} fallback
+ * @returns {string}
+ */
+export function matchBridgeEnum(raw, validList, fallback) {
+  const norm = String(raw || '').trim().replace(/[\s_-]+/g, '').toLowerCase();
+  if (!norm) return fallback;
+  for (const item of validList) {
+    if (item.replace(/[\s_-]+/g, '').toLowerCase() === norm) {
+      return item;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Applies a Mellow companion activity clip and skirt/torso drape morphs.
+ * @param {string} activity
+ */
+export function applyActivityState(activity) {
+  viewerState.currentActivity = matchBridgeEnum(activity, VALID_ACTIVITIES, 'SeatedIdle');
+  const cfg = ACTIVITY_CONFIG[viewerState.currentActivity] || ACTIVITY_CONFIG.SeatedIdle;
+  morphTargetsGoal['Sit_Chair_Drape'] = cfg.sitDrape;
+  morphTargetsGoal['Lean_Desk_Drape'] = cfg.leanDrape;
+  if (animationActions[cfg.clip] && typeof viewerState.fadeToActionFn === 'function') {
+    viewerState.activeGesture = cfg.fallbackGesture;
+    viewerState.gestureAutoResetTimer = 0;
+    viewerState.fadeToActionFn(cfg.clip, 0.28);
+  } else if (typeof window !== 'undefined' && window.CompanionBridge && typeof window.CompanionBridge.setGesture === 'function') {
+    window.CompanionBridge.setGesture(cfg.fallbackGesture, cfg.duration);
+    morphTargetsGoal['Sit_Chair_Drape'] = cfg.sitDrape;
+    morphTargetsGoal['Lean_Desk_Drape'] = cfg.leanDrape;
+  }
+}
+
+function cloneLightingState(src) {
+  return {
+    hemiColor: src.hemiColor.clone(),
+    hemiGround: src.hemiGround.clone(),
+    hemiIntensity: src.hemiIntensity,
+    keyColor: src.keyColor.clone(),
+    keyIntensity: src.keyIntensity,
+    keyPos: src.keyPos.clone(),
+    fillColor: src.fillColor.clone(),
+    fillIntensity: src.fillIntensity,
+    fillPos: src.fillPos.clone(),
+    rimColor: src.rimColor.clone(),
+    rimIntensity: src.rimIntensity,
+    rimPos: src.rimPos.clone(),
+  };
+}
+
+function computeEffectiveLightingState(baseState) {
+  const effective = cloneLightingState(baseState);
+  if (viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode') {
+    return effective;
+  }
+
+  if (viewerState.currentWorkPeriod !== 'Auto') {
+    const moodTweaks = {
+      Morning: { keyTint: 0xfff3df, rimTint: 0xfde68a, keyScale: 1.05, rimScale: 0.92 },
+      Noon: { keyTint: 0xffffff, rimTint: 0x93c5fd, keyScale: 1.08, rimScale: 0.90 },
+      Sunset: { keyTint: 0xfdba74, rimTint: 0xf59e0b, keyScale: 0.96, rimScale: 1.15 },
+      Night: { keyTint: 0xbfdbfe, rimTint: 0x67e8f9, keyScale: 0.85, rimScale: 1.20 },
+    };
+    const tweak = moodTweaks[viewerState.currentWorkPeriod];
+    if (tweak) {
+      effective.keyColor.lerp(new THREE.Color(tweak.keyTint), 0.35);
+      effective.rimColor.lerp(new THREE.Color(tweak.rimTint), 0.40);
+      effective.keyIntensity = THREE.MathUtils.clamp(effective.keyIntensity * tweak.keyScale, 0.5, 2.2);
+      effective.rimIntensity = THREE.MathUtils.clamp(effective.rimIntensity * tweak.rimScale, 0.3, 2.0);
+    }
+  }
+
+  if (viewerState.currentWeatherPreset === 'LightRain') {
+    effective.rimColor.lerp(new THREE.Color(0x60a5fa), 0.25);
+  } else if (viewerState.currentWeatherPreset === 'CherryBlossoms') {
+    effective.rimColor.lerp(new THREE.Color(0xf9a8d4), 0.25);
+  } else if (viewerState.currentWeatherPreset === 'Snowflakes') {
+    effective.rimColor.lerp(new THREE.Color(0xe0f2fe), 0.25);
+  } else if (viewerState.currentWeatherPreset === 'Fireworks' || viewerState.currentWeatherPreset === 'ShootingStars') {
+    effective.rimColor.lerp(new THREE.Color(0xfde047), 0.20);
+  }
+
+  return effective;
+}
+
+function captureCurrentLightingState() {
+  const { hemiLight, keyLight, fillLight, rimLight } = sceneContext;
+  if (!hemiLight || !keyLight || !fillLight || !rimLight) return null;
+  return {
+    hemiColor: hemiLight.color.clone(),
+    hemiGround: hemiLight.groundColor.clone(),
+    hemiIntensity: hemiLight.intensity,
+    keyColor: keyLight.color.clone(),
+    keyIntensity: keyLight.intensity,
+    keyPos: keyLight.position.clone(),
+    fillColor: fillLight.color.clone(),
+    fillIntensity: fillLight.intensity,
+    fillPos: fillLight.position.clone(),
+    rimColor: rimLight.color.clone(),
+    rimIntensity: rimLight.intensity,
+    rimPos: rimLight.position.clone(),
+  };
+}
+
+function applyLightingInstant(goal) {
+  const { hemiLight, keyLight, fillLight, rimLight } = sceneContext;
+  if (!hemiLight || !keyLight || !fillLight || !rimLight || !goal) return;
+  hemiLight.color.copy(goal.hemiColor);
+  hemiLight.groundColor.copy(goal.hemiGround);
+  hemiLight.intensity = goal.hemiIntensity;
+  keyLight.color.copy(goal.keyColor);
+  keyLight.intensity = goal.keyIntensity;
+  keyLight.position.copy(goal.keyPos);
+  fillLight.color.copy(goal.fillColor);
+  fillLight.intensity = goal.fillIntensity;
+  fillLight.position.copy(goal.fillPos);
+  rimLight.color.copy(goal.rimColor);
+  rimLight.intensity = goal.rimIntensity;
+  rimLight.position.copy(goal.rimPos);
+}
+
+function recomputeLightingGoal() {
+  if (!viewerState.baseEnvironmentLighting || viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode') return;
+  const current = captureCurrentLightingState();
+  if (!current) return;
+  viewerState.lightStartState = current;
+  viewerState.lightGoalState = computeEffectiveLightingState(viewerState.baseEnvironmentLighting);
+  viewerState.lightTransitionElapsed = 0;
+}
+
+/**
+ * Updates work period lighting mood.
+ * @param {string} period
+ */
+export function applyWorkPeriodMood(period) {
+  viewerState.currentWorkPeriod = matchBridgeEnum(period, VALID_WORK_PERIODS, 'Auto');
+  recomputeLightingGoal();
+  if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+    ensurePbrEnvironment(false);
+  }
+}
+
+/**
+ * Updates weather rim-tint lighting mood.
+ * @param {string} preset
+ */
+export function applyWeatherMood(preset) {
+  viewerState.currentWeatherPreset = matchBridgeEnum(preset, VALID_WEATHER_PRESETS, 'Clear');
+  recomputeLightingGoal();
+}
+
+/**
+ * Normalizes a 3D room stage string to one of the 5 supported stage names.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function normalizeRoomStage(raw) {
+  const n = String(raw || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (n.includes('loft')) return 'Modern Loft';
+  if (n.includes('cafe') || n.includes('bistro')) return 'Cafe Window';
+  if (n.includes('stage') || n.includes('minimal') || n.includes('webgl')) return 'Studio Stage';
+  if (n.includes('anime') || n.includes('2.5d') || n === 'room') return 'Anime Room';
+  return 'Cozy Study Desk';
+}
+
+function createStageMesh(geo, colorHex, roughness = 0.72, metalness = 0.06, emissiveHex = 0x000000, emissiveInt = 0.0) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness,
+    metalness,
+    emissive: emissiveHex,
+    emissiveIntensity: emissiveInt,
+  });
+  mat.userData.baseRoughness = roughness;
+  stageRealismMaterials.push(mat);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Lazily builds and caches the procedural Modern Loft stage group.
+ * @returns {THREE.Group|null}
+ */
+export function ensureModernLoftGroup() {
+  if (viewerState.modernLoftGroup) return viewerState.modernLoftGroup;
+  const g = new THREE.Group();
+  g.name = 'ModernLoftStage';
+  const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
+    const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
+    mesh.position.set(x, y, z);
+    g.add(mesh);
+    return mesh;
+  };
+  addBox(7.2, 0.04, 6.2, 0, -0.02, -0.3, 0x997047, 0.58, 0.04);
+  addBox(2.8, 0.01, 2.2, 0, 0.005, -0.2, 0xc9c4bb, 0.90, 0.0);
+  addBox(3.0, 3.6, 0.08, -2.1, 1.8, -2.2, 0x969da6, 0.85, 0.02);
+  addBox(2.8, 0.9, 0.08, 0.75, 0.45, -2.2, 0x969da6, 0.85, 0.02);
+  addBox(2.8, 0.95, 0.08, 0.75, 3.12, -2.2, 0x969da6, 0.85, 0.02);
+  addBox(1.5, 3.6, 0.08, 2.85, 1.8, -2.2, 0x969da6, 0.85, 0.02);
+  addBox(2.75, 2.0, 0.04, 0.75, 1.8, -2.35, 0x84add8, 0.95, 0.0, 0x4b6a94, 0.65);
+  for (let i = 0; i < 4; i++) {
+    addBox(0.045, 1.86, 0.06, THREE.MathUtils.lerp(-0.55, 2.05, i / 3), 1.78, -2.14, 0x242933, 0.45, 0.65);
+  }
+  for (let r = 0; r < 3; r++) {
+    addBox(2.65, 0.045, 0.06, 0.75, THREE.MathUtils.lerp(0.92, 2.64, r / 2), -2.14, 0x242933, 0.45, 0.65);
+  }
+  addBox(1.16, 0.045, 0.56, 1.08, 0.74, -1.25, 0x573824, 0.55, 0.06);
+  addBox(0.04, 0.72, 0.50, 0.55, 0.36, -1.25, 0x242933, 0.45, 0.65);
+  addBox(0.04, 0.72, 0.50, 1.61, 0.36, -1.25, 0x242933, 0.45, 0.65);
+  addBox(0.28, 0.04, 0.28, -1.18, 0.02, -1.32, 0xd6b061, 0.32, 0.82);
+  addBox(0.032, 1.8, 0.032, -1.18, 0.92, -1.32, 0xd6b061, 0.32, 0.82);
+  const shade = createStageMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.22, 18), 0xfaf0d9, 0.75, 0.0, 0x8c703c, 0.55);
+  shade.position.set(-1.18, 1.82, -1.32);
+  g.add(shade);
+  const loftLight = new THREE.PointLight(0xffd694, 1.1, 4.8);
+  loftLight.position.set(-1.18, 1.72, -1.25);
+  g.add(loftLight);
+
+  g.visible = false;
+  if (sceneContext.scene) {
+    sceneContext.scene.add(g);
+  }
+  viewerState.modernLoftGroup = g;
+  return g;
+}
+
+/**
+ * Lazily builds and caches the procedural Cafe Window stage group.
+ * @returns {THREE.Group|null}
+ */
+export function ensureCafeWindowGroup() {
+  if (viewerState.cafeWindowGroup) return viewerState.cafeWindowGroup;
+  const g = new THREE.Group();
+  g.name = 'CafeWindowStage';
+  const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
+    const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
+    mesh.position.set(x, y, z);
+    g.add(mesh);
+    return mesh;
+  };
+  addBox(7.2, 0.04, 6.2, 0, -0.02, -0.3, 0x6b472b, 0.62, 0.04);
+  addBox(7.2, 0.88, 0.08, 0, 0.44, -2.18, 0x52331f, 0.58, 0.04);
+  addBox(2.5, 2.65, 0.08, -2.35, 2.2, -2.18, 0xe6d9c4, 0.88, 0.0);
+  addBox(2.5, 2.65, 0.08, 2.35, 2.2, -2.18, 0xe6d9c4, 0.88, 0.0);
+  addBox(2.3, 0.7, 0.08, 0, 3.18, -2.18, 0xe6d9c4, 0.88, 0.0);
+  addBox(2.6, 2.15, 0.04, 0, 1.85, -2.5, 0xd68a5c, 0.95, 0.0, 0x734229, 0.65);
+  for (let i = 0; i < 6; i++) {
+    const orbCol = i % 2 === 0 ? 0xffc75c : 0xfa9e6b;
+    const orb = createStageMesh(new THREE.SphereGeometry(0.08 + (i % 2) * 0.04, 12, 12), orbCol, 0.9, 0.0, orbCol, 0.95);
+    orb.position.set(THREE.MathUtils.lerp(-0.88, 0.88, i / 5), 1.25 + (i % 3) * 0.34, -2.38);
+    g.add(orb);
+  }
+  addBox(2.4, 0.06, 0.16, 0, 0.90, -2.12, 0x52331f, 0.58, 0.04);
+  for (let c = 0; c < 3; c++) {
+    addBox(0.04, 1.92, 0.05, THREE.MathUtils.lerp(-1.08, 1.08, c / 2), 1.86, -2.12, 0xdbad57, 0.30, 0.85);
+  }
+  addBox(2.2, 0.04, 0.05, 0, 1.86, -2.12, 0xdbad57, 0.30, 0.85);
+  addBox(2.24, 0.07, 0.06, 0, 2.80, -2.12, 0xdbad57, 0.30, 0.85);
+  const tableTop = createStageMesh(new THREE.CylinderGeometry(0.34, 0.34, 0.025, 24), 0x855733, 0.48, 0.05);
+  tableTop.position.set(0.86, 0.74, -1.12);
+  g.add(tableTop);
+  addBox(0.06, 0.72, 0.06, 0.86, 0.36, -1.12, 0x3b2415, 0.55, 0.1);
+  const saucer = createStageMesh(new THREE.CylinderGeometry(0.07, 0.06, 0.01, 18), 0xf5f0e6, 0.25, 0.05);
+  saucer.position.set(0.76, 0.76, -1.04);
+  g.add(saucer);
+  const cup = createStageMesh(new THREE.CylinderGeometry(0.042, 0.036, 0.065, 18), 0xf5f0e6, 0.22, 0.05);
+  cup.position.set(0.76, 0.795, -1.04);
+  g.add(cup);
+  const pendant = createStageMesh(new THREE.SphereGeometry(0.12, 16, 14), 0xffd170, 0.35, 0.0, 0xd18529, 0.85);
+  pendant.position.set(-0.78, 2.08, -1.05);
+  g.add(pendant);
+  const cafeLight = new THREE.PointLight(0xffc266, 1.3, 4.4);
+  cafeLight.position.set(-0.78, 1.98, -1.05);
+  g.add(cafeLight);
+
+  g.visible = false;
+  if (sceneContext.scene) {
+    sceneContext.scene.add(g);
+  }
+  viewerState.cafeWindowGroup = g;
+  return g;
+}
+
+/**
+ * Synchronizes visibility of the 3D studio room, procedural loft, and procedural cafe stages.
+ */
+export function syncRoomStageVisibility() {
+  const arHide = viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode';
+  if (arHide) {
+    if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
+    if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
+    if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+    return;
+  }
+  if (viewerState.currentRoomStage === 'Modern Loft') {
+    ensureModernLoftGroup();
+    if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
+    if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = true;
+    if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+  } else if (viewerState.currentRoomStage === 'Cafe Window') {
+    ensureCafeWindowGroup();
+    if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
+    if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
+    if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = true;
+  } else {
+    if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = (viewerState.currentRoomStage !== 'Studio Stage');
+    if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
+    if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+  }
+}
+
+/**
+ * Adjusts stage roughness and anime outline suppression according to `roomRealismBlend` [0..1].
+ * @param {number} blend01
+ */
+export function applyRoomRealismBlend(blend01) {
+  const num = Number(blend01);
+  viewerState.roomRealismBlend = Number.isFinite(num) ? THREE.MathUtils.clamp(num, 0.0, 1.0) : 0.0;
+  for (const m of stageRealismMaterials) {
+    if (!m) continue;
+    const baseR = m.userData.baseRoughness !== undefined ? m.userData.baseRoughness : 0.65;
+    m.roughness = THREE.MathUtils.lerp(Math.min(0.95, baseR + 0.12), baseR * 0.85, viewerState.roomRealismBlend);
+    m.needsUpdate = true;
+  }
+  if (viewerState.resolvedRenderProfile !== 'SemiRealisticPBR') {
+    const allowOutlines = viewerState.outlineEnabled && viewerState.roomRealismBlend < 0.98;
+    mtoonOutlineMaterials.forEach((m) => {
+      m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
+      m.needsUpdate = true;
+    });
+  }
+}
+
+/**
+ * Loads the bundled cozy study desk glTF stage from WebViewAssetLoader.
+ */
+export async function loadStudioRoom() {
+  const roomLoader = new GLTFLoader();
+  const roomUrl = 'https://appassets.androidplatform.net/assets/models/miyuki_studio_room.glb';
+  try {
+    const gltf = await roomLoader.loadAsync(roomUrl);
+    viewerState.studioRoomRoot = gltf.scene;
+    viewerState.studioRoomRoot.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.receiveShadow = true;
+      }
+    });
+    if (sceneContext.scene) {
+      sceneContext.scene.add(viewerState.studioRoomRoot);
+    }
+    syncRoomStageVisibility();
+    console.log('[Room] Successfully loaded miyuki_studio_room.glb');
+  } catch (err) {
+    console.warn('[Room] Failed to load miyuki_studio_room.glb:', err);
+  }
+}
+
+/**
+ * Applies one of the 5 studio lighting & background environment presets.
+ * @param {string} preset
+ */
+export function applyEnvironmentPreset(preset) {
+  const clean = (preset || 'Studio Dark').trim();
+  let matched = 'Studio Dark';
+
+  for (const p of VALID_ENVIRONMENT_PRESETS) {
+    if (
+      p.toLowerCase() === clean.toLowerCase() ||
+      p.toLowerCase().replace(/\s+/g, '-') === clean.toLowerCase() ||
+      p.toLowerCase().replace(/\s+/g, '_') === clean.toLowerCase()
+    ) {
+      matched = p;
+      break;
+    }
+  }
+
+  viewerState.currentEnvironmentPreset = matched;
+  viewerState.isArPassthrough = (matched === 'AR Desk Mode');
+
+  if (viewerState.studioRoomRoot) {
+    viewerState.studioRoomRoot.visible = !viewerState.isArPassthrough;
+  }
+  syncRoomStageVisibility();
+
+  const { vignetteOverlay, renderer, grid, shadowCatcherPlane } = sceneContext;
+  if (vignetteOverlay) {
+    vignetteOverlay.style.display = matched === 'AR Desk Mode' ? 'none' : 'block';
+  }
+
+  let goalLighting;
+  if (matched === 'Daylight Sun') {
+    viewerState.isArPassthrough = false;
+    goalLighting = {
+      hemiColor: new THREE.Color(0xfef3c7),
+      hemiGround: new THREE.Color(0x94a3b8),
+      hemiIntensity: 1.35,
+      keyColor: new THREE.Color(0xfffbeb),
+      keyIntensity: 1.75,
+      keyPos: new THREE.Vector3(2.0, 3.2, 2.2),
+      fillColor: new THREE.Color(0xe0f2fe),
+      fillIntensity: 0.65,
+      fillPos: new THREE.Vector3(-1.5, 1.2, 1.8),
+      rimColor: new THREE.Color(0xfef08a),
+      rimIntensity: 0.60,
+      rimPos: new THREE.Vector3(0, 2.2, -2.4),
+    };
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.style.background = 'linear-gradient(180deg, #38bdf8 0%, #bae6fd 45%, #f0fdf4 100%)';
+    }
+    if (renderer) renderer.setClearColor(0x000000, 0);
+    if (grid) grid.visible = true;
+    if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
+  } else if (matched === 'Sunset Warmth') {
+    viewerState.isArPassthrough = false;
+    goalLighting = {
+      hemiColor: new THREE.Color(0xfdba74),
+      hemiGround: new THREE.Color(0x475569),
+      hemiIntensity: 1.25,
+      keyColor: new THREE.Color(0xf97316),
+      keyIntensity: 1.85,
+      keyPos: new THREE.Vector3(2.2, 1.6, 1.6),
+      fillColor: new THREE.Color(0xa855f7),
+      fillIntensity: 0.75,
+      fillPos: new THREE.Vector3(-1.6, 1.4, 1.8),
+      rimColor: new THREE.Color(0xfbbf24),
+      rimIntensity: 1.20,
+      rimPos: new THREE.Vector3(0, 2.0, -2.4),
+    };
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.style.background = 'linear-gradient(180deg, #4c1d95 0%, #9a3412 55%, #7c2d12 100%)';
+    }
+    if (renderer) renderer.setClearColor(0x000000, 0);
+    if (grid) grid.visible = true;
+    if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
+  } else if (matched === 'Midnight Neon') {
+    viewerState.isArPassthrough = false;
+    goalLighting = {
+      hemiColor: new THREE.Color(0x38bdf8),
+      hemiGround: new THREE.Color(0x1e1b4b),
+      hemiIntensity: 1.10,
+      keyColor: new THREE.Color(0xa855f7),
+      keyIntensity: 1.50,
+      keyPos: new THREE.Vector3(1.4, 2.0, 2.0),
+      fillColor: new THREE.Color(0x06b6d4),
+      fillIntensity: 1.10,
+      fillPos: new THREE.Vector3(-1.8, 1.5, 1.8),
+      rimColor: new THREE.Color(0xf43f5e),
+      rimIntensity: 1.55,
+      rimPos: new THREE.Vector3(0, 2.0, -2.2),
+    };
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.style.background = 'radial-gradient(circle at 50% 30%, #1e1b4b 0%, #0f172a 60%, #030712 100%)';
+    }
+    if (renderer) renderer.setClearColor(0x000000, 0);
+    if (grid) grid.visible = true;
+    if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
+  } else if (matched === 'AR Desk Mode') {
+    viewerState.isArPassthrough = true;
+    goalLighting = {
+      hemiColor: new THREE.Color(0xffffff),
+      hemiGround: new THREE.Color(0x64748b),
+      hemiIntensity: 1.30,
+      keyColor: new THREE.Color(0xffffff),
+      keyIntensity: 1.45,
+      keyPos: new THREE.Vector3(1.2, 2.5, 2.2),
+      fillColor: new THREE.Color(0xf1f5f9),
+      fillIntensity: 0.55,
+      fillPos: new THREE.Vector3(-1.5, 1.5, 1.8),
+      rimColor: new THREE.Color(0x6ee7b7),
+      rimIntensity: 0.65,
+      rimPos: new THREE.Vector3(0, 2.2, -2.4),
+    };
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.style.background = 'transparent';
+    }
+    if (renderer) renderer.setClearColor(0x000000, 0);
+    if (grid) grid.visible = false;
+    if (shadowCatcherPlane) shadowCatcherPlane.visible = true;
+  } else {
+    viewerState.isArPassthrough = false;
+    goalLighting = {
+      hemiColor: new THREE.Color(0xffffff),
+      hemiGround: new THREE.Color(0x334155),
+      hemiIntensity: 1.25,
+      keyColor: new THREE.Color(0xfffaf5),
+      keyIntensity: 1.45,
+      keyPos: new THREE.Vector3(1.2, 2.2, 2.6),
+      fillColor: new THREE.Color(0xdbeafe),
+      fillIntensity: 0.75,
+      fillPos: new THREE.Vector3(-1.6, 1.5, 2.0),
+      rimColor: new THREE.Color(0x6ee7b7),
+      rimIntensity: 0.85,
+      rimPos: new THREE.Vector3(0, 2.2, -2.4),
+    };
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.style.background = 'radial-gradient(circle at 50% 28%, #233152 0%, #111829 62%, #080c15 100%)';
+    }
+    if (renderer) renderer.setClearColor(0x000000, 0);
+    if (grid) grid.visible = true;
+    if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
+  }
+
+  viewerState.baseEnvironmentLighting = goalLighting;
+  const effectiveLighting = computeEffectiveLightingState(viewerState.baseEnvironmentLighting);
+
+  if (!viewerState.hasAppliedInitialLighting) {
+    viewerState.hasAppliedInitialLighting = true;
+    applyLightingInstant(effectiveLighting);
+    viewerState.lightGoalState = null;
+  } else {
+    viewerState.lightStartState = captureCurrentLightingState();
+    viewerState.lightGoalState = effectiveLighting;
+    viewerState.lightTransitionElapsed = 0;
+  }
+
+  if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+    ensurePbrEnvironment(false);
+  }
+}

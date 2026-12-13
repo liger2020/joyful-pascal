@@ -12,11 +12,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModelProvider
 import com.joyfulpascal.companion.ui.main.MainScreen
 import com.joyfulpascal.companion.ui.main.MainScreenViewModel
+import com.joyfulpascal.companion.ui.main.MainScreenViewModelFactory
 import com.joyfulpascal.companion.ui.theme.MiyukiCompanionTheme
 
 class MainActivity : ComponentActivity() {
   private val viewModel: MainScreenViewModel by lazy {
-    ViewModelProvider(this)[MainScreenViewModel::class.java]
+    ViewModelProvider(this, MainScreenViewModelFactory(application))[MainScreenViewModel::class.java]
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

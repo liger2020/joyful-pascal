@@ -3,8 +3,10 @@ package com.joyfulpascal.companion.ui.main
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.lifecycle.ViewModel
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.EmotionGestureParser
+import com.joyfulpascal.companion.ui.components.VrmViewportController
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +17,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
@@ -158,6 +162,26 @@ class MainScreenViewModelTest {
       repo.resolveModelLoadTarget("shiba_miyuki_v2_mobile.vrm")
     )
     assertNull(repo.resolveModelLoadTarget("shiba_miyuki.vrm"))
+  }
+
+  @Test
+  fun viewModelFactory_injectsDependenciesAndRejectsUnknownViewModel() {
+    val app = createTestApplication()
+    val customController = VrmViewportController()
+    val customRepo = DataRepository(app)
+    val factory = MainScreenViewModelFactory(
+      application = app,
+      repositoryFactory = { customRepo },
+      viewportControllerFactory = { customController }
+    )
+
+    val vm = factory.create(MainScreenViewModel::class.java)
+    assertSame(customController, vm.viewportController)
+
+    class DummyVm : ViewModel()
+    assertThrows(IllegalArgumentException::class.java) {
+      factory.create(DummyVm::class.java)
+    }
   }
 
   private class InMemorySharedPreferences : SharedPreferences {

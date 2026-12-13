@@ -1,0 +1,539 @@
+"""Real headless Chrome V8 & static ES import-graph verification for Android 3D WebView viewer."""
+
+from __future__ import annotations
+
+import functools
+import html as html_lib
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+VIEWER_DIR = REPO_ROOT / "android-companion-app" / "app" / "src" / "main" / "assets" / "viewer"
+SRC_DIR = VIEWER_DIR / "src"
+LIB_DIR = VIEWER_DIR / "lib"
+
+CHROME_CANDIDATES = [
+    Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+    Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+]
+
+EXPECTED_BRIDGE_METHODS = [
+    "setExpression",
+    "setGesture",
+    "setViseme",
+    "setSpeaking",
+    "setBodyMorph",
+    "setBodyProportions",
+    "resetBodyMorphs",
+    "setCameraPreset",
+    "setCameraView",
+    "setEnvironmentPreset",
+    "setLookAtTarget",
+    "setArPassthrough",
+    "setOutline",
+    "setTheme",
+    "loadModelUrl",
+    "setLiveliness",
+    "setListening",
+    "setThinking",
+    "setWorkPeriod",
+    "setWeatherPreset",
+    "setActivity",
+    "setMicroExpression",
+    "loadVrmaDance",
+    "stopVrmaDance",
+    "setVrmaDanceSpeed",
+    "setRenderStyle",
+    "setRoomStage",
+    "setRoomRealismBlend",
+]
+
+IMPORT_RE = re.compile(
+    r"""(?:import\s+(?:[^'"]+?\s+from\s+)?|import\s*\(\s*)['"]([^'"]+)['"]""",
+    re.MULTILINE,
+)
+URL_RE = re.compile(r"""https?://[^\s'"`<>)]+""", re.IGNORECASE)
+
+
+def _find_browser() -> Path | None:
+    for candidate in CHROME_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".js": "application/javascript; charset=utf-8",
+        ".mjs": "application/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".html": "text/html; charset=utf-8",
+        ".vrm": "application/octet-stream",
+        ".glb": "application/octet-stream",
+    }
+
+    def __init__(self, *args, directory: str, virtual_routes: dict[str, bytes], **kwargs):
+        self.virtual_routes = virtual_routes
+        super().__init__(*args, directory=directory, **kwargs)
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self) -> None:
+        route_path = self.path.split("?", 1)[0]
+        if route_path == "/favicon.ico" and route_path not in self.virtual_routes:
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if route_path in self.virtual_routes:
+            payload = self.virtual_routes[route_path]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        super().do_GET()
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+
+class _ThreadingServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
+def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes]) -> str:
+    browser = _find_browser()
+    if browser is None:
+        pytest.skip("Neither Chrome nor Edge is installed for headless V8 tests.")
+
+    handler = functools.partial(
+        _QuietViewerHandler,
+        directory=str(VIEWER_DIR),
+        virtual_routes=virtual_routes,
+    )
+    server = _ThreadingServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    user_data_dir = tempfile.mkdtemp(prefix="miyuki_chrome_v8_")
+    proc: subprocess.Popen[str] | None = None
+    try:
+        cmd = [
+            str(browser),
+            "--headless=new",
+            f"--user-data-dir={user_data_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--use-gl=angle",
+            "--use-angle=swiftshader",
+            "--enable-webgl",
+            "--enable-unsafe-swiftshader",
+            "--virtual-time-budget=4000",
+            "--dump-dom",
+            f"http://127.0.0.1:{port}{url_path}",
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        stdout, stderr = proc.communicate(timeout=30)
+        if proc.returncode != 0:
+            raise AssertionError(f"Headless browser exited {proc.returncode}: {stderr[:1000]}")
+        return stdout
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        shutil.rmtree(user_data_dir, ignore_errors=True)
+
+
+def _extract_pre_json(dom_html: str, element_id: str) -> dict:
+    match = re.search(
+        rf'<pre[^>]*id=["\']{re.escape(element_id)}["\'][^>]*>(.*?)</pre>',
+        dom_html,
+        re.DOTALL | re.IGNORECASE,
+    )
+    assert match is not None, f"Missing <pre id='{element_id}'> in dumped DOM:\n{dom_html[:2000]}"
+    raw = html_lib.unescape(match.group(1)).strip()
+    assert raw, f"Empty <pre id='{element_id}'> payload in DOM:\n{dom_html[:2000]}"
+    return json.loads(raw)
+
+
+def test_static_es_import_graph_and_offline_hygiene() -> None:
+    index_path = VIEWER_DIR / "index.html"
+    styles_path = VIEWER_DIR / "styles.css"
+    assert index_path.is_file()
+    assert styles_path.is_file()
+    assert SRC_DIR.is_dir()
+
+    index_text = index_path.read_text(encoding="utf-8")
+    index_lines = index_text.splitlines()
+    assert len(index_lines) < 120, f"index.html must be < 120 lines, got {len(index_lines)}"
+    assert "./styles.css" in index_text
+    assert "./src/main.js" in index_text
+
+    # Verify importmap points strictly to existing ./lib/*.js files
+    im_match = re.search(
+        r'<script\s+type="importmap">\s*(\{.*?\})\s*</script>',
+        index_text,
+        re.DOTALL,
+    )
+    assert im_match is not None, "index.html must contain <script type='importmap'>"
+    import_map = json.loads(im_match.group(1))["imports"]
+    for spec, rel_target in import_map.items():
+        assert rel_target.startswith("./lib/"), f"Importmap target for {spec} must stay under ./lib/: {rel_target}"
+        resolved = (VIEWER_DIR / rel_target).resolve()
+        assert resolved.is_file(), f"Importmap target missing on disk: {resolved}"
+
+    # Verify zero external http(s):// URLs (only Android WebViewAssetLoader local origin allowed)
+    allowed_origin = "https://appassets.androidplatform.net/"
+    files_to_scan = [index_path, styles_path, *sorted(SRC_DIR.glob("*.js"))]
+    for fpath in files_to_scan:
+        content = fpath.read_text(encoding="utf-8")
+        for url in URL_RE.findall(content):
+            assert url.startswith(allowed_origin), f"External HTTP(S) URL forbidden in {fpath.name}: {url}"
+
+    # Verify every relative import resolves on disk and graph is strictly acyclic (DAG)
+    adjacency: dict[str, list[str]] = {}
+    for js_file in sorted(SRC_DIR.glob("*.js")):
+        content = js_file.read_text(encoding="utf-8")
+        deps: list[str] = []
+        for spec in IMPORT_RE.findall(content):
+            if spec in import_map:
+                continue
+            assert spec.startswith("./") or spec.startswith("../"), (
+                f"Bare non-importmap specifier {spec!r} in {js_file.name}"
+            )
+            target = (js_file.parent / spec).resolve()
+            assert target.is_file(), f"Broken import {spec!r} in {js_file.name} -> {target}"
+            if target.parent == SRC_DIR.resolve():
+                deps.append(target.name)
+        adjacency[js_file.name] = deps
+
+    # DFS cycle detection
+    state: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+
+    def dfs(node: str, stack: list[str]) -> None:
+        state[node] = 1
+        for dep in adjacency.get(node, []):
+            st = state.get(dep, 0)
+            assert st != 1, f"Circular ES module import detected: {' -> '.join([*stack, dep])}"
+            if st == 0:
+                dfs(dep, [*stack, dep])
+        state[node] = 2
+
+    for mod in adjacency:
+        if state.get(mod, 0) == 0:
+            dfs(mod, [mod])
+
+    # Verify headpat drag (>= 1.38) and tap (>= 1.50) thresholds are preserved in vrmaPlayer.js
+    vrma_src = (SRC_DIR / "vrmaPlayer.js").read_text(encoding="utf-8")
+    assert "hit.point.y >= 1.38" in vrma_src, "Missing headpat drag threshold hit.point.y >= 1.38"
+    assert "hitY >= 1.50" in vrma_src, "Missing headpat tap threshold hitY >= 1.50"
+
+    # Verify main.js fires onBridgeReady BEFORE animate(), loadStudioRoom(), and loadFromURL(...)
+    main_src = (SRC_DIR / "main.js").read_text(encoding="utf-8")
+    ready_idx = main_src.find("notifyAndroid('onBridgeReady'")
+    assert ready_idx != -1, "main.js must invoke notifyAndroid('onBridgeReady', '')"
+    for call in ("animate()", "loadStudioRoom()", "loadFromURL("):
+        call_idx = main_src.find(call)
+        assert call_idx != -1 and ready_idx < call_idx, f"onBridgeReady must precede {call} in main.js"
+
+
+def test_v8_es_module_unit_contracts() -> None:
+    runner_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <pre id="test-results"></pre>
+  <script type="module">
+    import { viewerState, morphTargetsGoal, morphTargetsCurrent, skinnedMeshes } from './src/state.js';
+    import { classifyPbrSurface, detectRenderProfile, normalizeRenderStyleMode } from './src/pbrStyle.js';
+    import {
+      ARKIT52_CANONICAL_NAMES,
+      ARKIT52_TOKEN_TO_CANONICAL,
+      normalizeArkitShapeToken,
+      detectArkit52FallbackAvailability,
+      applyArkit52FallbackWeights,
+    } from './src/expressions.js';
+    import {
+      VALID_ACTIVITIES,
+      VALID_WEATHER_PRESETS,
+      normalizeRoomStage,
+      matchBridgeEnum,
+    } from './src/rooms.js';
+    import { MELLOW_REPEAT_CLIPS, MELLOW_ALL_CLIPS, setVrmaDanceSpeed } from './src/vrmaPlayer.js';
+    import { createCompanionBridge } from './src/bridge.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) {
+        results.passed++;
+      } else {
+        results.failures.push(`${name}${detail ? ': ' + detail : ''}`);
+      }
+    }
+
+    try {
+
+      // 1. pbrStyle.js
+      check('pbr_skin', classifyPbrSurface('Face_skin', 'Face') === 'skin');
+      check('pbr_eye', classifyPbrSurface('Face_eye', 'Face') === 'eye');
+      check('pbr_hair', classifyPbrSurface('Hair_front', 'Hair') === 'hair');
+      check('pbr_lash', classifyPbrSurface('Eyelash_mat', 'Face') === 'lash');
+      check('pbr_outline', classifyPbrSurface('Body_outline', 'Outline') === 'outline');
+      check('pbr_clothing', classifyPbrSurface('Uniform_top', 'Uniform') === 'clothing');
+      check('profile_auto_vrm', detectRenderProfile(null, { meta: {} }, 'Auto') === 'AnimeToon');
+      check('profile_explicit_pbr', detectRenderProfile(null, null, 'Semi-Realistic PBR') === 'SemiRealisticPBR');
+      check('normalize_style_alias', normalizeRenderStyleMode('anime cel') === 'AnimeToon');
+
+      // 2. expressions.js (ARKit-52)
+      check('arkit52_count', ARKIT52_CANONICAL_NAMES.length === 52, String(ARKIT52_CANONICAL_NAMES.length));
+      check('arkit_norm_prefix', normalizeArkitShapeToken('ARKit.eyeBlinkLeft') === 'eyeblinkleft');
+      check('arkit_norm_sep', normalizeArkitShapeToken('blendShape1.cheek_puff') === 'cheekpuff');
+      check(
+        'arkit_alias_blink',
+        ARKIT52_TOKEN_TO_CANONICAL[normalizeArkitShapeToken('Face.eyeBlinkLeft')] === 'eyeBlinkLeft'
+      );
+      check(
+        'arkit_alias_cheek',
+        ARKIT52_TOKEN_TO_CANONICAL[normalizeArkitShapeToken('bs.cheek_puff')] === 'cheekPuff'
+      );
+
+      // 3. rooms.js
+      check('stage_loft', normalizeRoomStage('modern-loft') === 'Modern Loft');
+      check('stage_cafe', normalizeRoomStage('cafe_window') === 'Cafe Window');
+      check('stage_xss_fallback', normalizeRoomStage('\\x3cscript>alert(1)\\x3c/script>') === 'Cozy Study Desk');
+      check('enum_weather', matchBridgeEnum('light_rain', VALID_WEATHER_PRESETS, 'Clear') === 'LightRain');
+      check('enum_activity_invalid', matchBridgeEnum('bad_input', VALID_ACTIVITIES, 'SeatedIdle') === 'SeatedIdle');
+
+      // 4. vrmaPlayer.js
+      check('mellow_repeat', MELLOW_REPEAT_CLIPS.has('Seated_Idle_Breathe'));
+      check('mellow_count', MELLOW_ALL_CLIPS.size === 7, String(MELLOW_ALL_CLIPS.size));
+      setVrmaDanceSpeed(10.0);
+      check('vrma_speed_max', viewerState.vrmaDanceSpeed === 2.0, String(viewerState.vrmaDanceSpeed));
+      setVrmaDanceSpeed(0.01);
+      check('vrma_speed_min', viewerState.vrmaDanceSpeed === 0.25, String(viewerState.vrmaDanceSpeed));
+      setVrmaDanceSpeed(Number.NaN);
+      check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
+
+      // 5. bridge.js (28 methods + sanitization/clamping)
+      const bridge = createCompanionBridge();
+      const expectedMethods = __EXPECTED_METHODS__;
+      check('bridge_method_count', expectedMethods.length === 28);
+      for (const m of expectedMethods) {
+        check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
+      }
+
+      bridge.setExpression('"; alert(1); //');
+      check('bridge_expr_sanitize', viewerState.activeEmotion === 'neutral');
+      bridge.setExpression('HAPPY');
+      check('bridge_expr_happy', viewerState.activeEmotion === 'happy' && morphTargetsGoal.happy === 1.0);
+
+      bridge.setGesture('<img src=x>', 999);
+      check('bridge_gesture_sanitize', viewerState.activeGesture === 'Idle' && viewerState.gestureAutoResetTimer === 60);
+
+      bridge.setViseme('aa', 5.0);
+      check('bridge_viseme_clamp', morphTargetsGoal.aa === 1.0);
+      bridge.setViseme('<svg>', 0.5);
+      check('bridge_viseme_invalid', morphTargetsGoal.aa === 0.0);
+
+      bridge.setBodyProportions(99.0, -5.0, Number.NaN, 1.25);
+      check(
+        'bridge_body_clamp',
+        morphTargetsGoal.Body_Bust_Size === 1.5 &&
+          morphTargetsGoal.Body_Waist_Slim === 0.0 &&
+          morphTargetsGoal.Body_Hip_Width === 0.0 &&
+          morphTargetsGoal.Body_Thigh_Full === 1.25
+      );
+
+      bridge.setLookAtTarget(5.0, -9.0, true);
+      check('bridge_lookat_clamp', viewerState.lookAtTarget.x === 1.0 && viewerState.lookAtTarget.y === -1.0);
+
+      bridge.setTheme('javascript:alert(1)');
+      check('bridge_theme_sanitize', document.body.className === 'theme-magic-academy');
+
+      bridge.setLiveliness('EXPRESSIVE');
+      check('bridge_liveliness', viewerState.livelinessPreset === 'expressive');
+      bridge.setLiveliness('bogus');
+      check('bridge_liveliness_fallback', viewerState.livelinessPreset === 'natural');
+
+      bridge.setListening(true, 99);
+      check('bridge_listening_clamp', viewerState.listeningIntensity === 1.0);
+      bridge.setWorkPeriod('sunset');
+      check('bridge_work_period', viewerState.currentWorkPeriod === 'Sunset');
+      bridge.setWeatherPreset('cherry_blossoms');
+      check('bridge_weather', viewerState.currentWeatherPreset === 'CherryBlossoms');
+      bridge.setActivity('asmr-head-rest');
+      check('bridge_activity', viewerState.currentActivity === 'AsmrHeadRest');
+      bridge.setRoomStage('modern_loft');
+      check('bridge_room_stage', viewerState.currentRoomStage === 'Modern Loft');
+      bridge.setRoomRealismBlend(2.5);
+      check('bridge_realism_clamp', viewerState.roomRealismBlend === 1.0);
+      bridge.setRoomRealismBlend(Number.NaN);
+      check('bridge_realism_nan', viewerState.roomRealismBlend === 0.0);
+
+      // 6. ARKit-52 fallback weight synthesis
+      skinnedMeshes.length = 0;
+      const mockArkitMesh = {
+        userData: {},
+        morphTargetDictionary: {
+          'ARKit.eyeBlinkLeft': 0,
+          'Face.mouthSmileLeft': 1,
+          'bs.jaw_open': 2,
+        },
+        morphTargetInfluences: [0, 0, 0],
+      };
+      skinnedMeshes.push(mockArkitMesh);
+      detectArkit52FallbackAvailability();
+      check('arkit52_fallback_enabled', viewerState.hasArkit52Fallback === true);
+      morphTargetsCurrent['blink'] = 0.8;
+      morphTargetsCurrent['happy'] = 1.0;
+      morphTargetsCurrent['aa'] = 0.5;
+      applyArkit52FallbackWeights();
+      check(
+        'arkit52_weights_applied',
+        Math.abs(mockArkitMesh.morphTargetInfluences[0] - 0.8) < 1e-4 &&
+          Math.abs(mockArkitMesh.morphTargetInfluences[1] - 0.85) < 1e-4 &&
+          Math.abs(mockArkitMesh.morphTargetInfluences[2] - 0.39) < 1e-4,
+        JSON.stringify(mockArkitMesh.morphTargetInfluences)
+      );
+      skinnedMeshes.length = 0;
+      viewerState.hasArkit52Fallback = false;
+
+      // 7. AR passthrough toggle-off restores active 3D stage visibility + remaining bridge methods
+      bridge.setRoomStage('Modern Loft');
+      check('loft_visible_before_ar', viewerState.modernLoftGroup && viewerState.modernLoftGroup.visible === true);
+      bridge.setArPassthrough(true);
+      check('loft_hidden_in_ar', viewerState.isArPassthrough === true && viewerState.modernLoftGroup.visible === false);
+      bridge.setArPassthrough(false);
+      check('loft_restored_after_ar', viewerState.isArPassthrough === false && viewerState.modernLoftGroup.visible === true);
+
+      bridge.setCameraPreset('face');
+      bridge.setCameraView('full');
+      bridge.setEnvironmentPreset('Midnight Neon');
+      bridge.setBodyMorph('Body_Bust_Size', 0.75);
+      bridge.resetBodyMorphs();
+      bridge.setOutline(false);
+      bridge.setOutline(true);
+      bridge.setSpeaking(true);
+      bridge.setSpeaking(false);
+      bridge.setThinking(true);
+      bridge.setThinking(false);
+      bridge.setMicroExpression('cheekBlush', 0.5);
+      bridge.setMicroExpression('cheekBlush', null);
+      bridge.setRenderStyle('SemiRealisticPBR');
+      bridge.setRenderStyle('AnimeToon');
+      bridge.stopVrmaDance();
+      check('bridge_full_invocation_ok', viewerState.resolvedRenderProfile === 'AnimeToon');
+    } catch (err) {
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }
+
+    document.getElementById('test-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+""".replace("__EXPECTED_METHODS__", json.dumps(EXPECTED_BRIDGE_METHODS))
+
+    dom = _run_headless_dom("/__test_runner.html", {"/__test_runner.html": runner_html.encode("utf-8")})
+    payload = _extract_pre_json(dom, "test-results")
+    assert payload["failures"] == [], f"V8 ES module checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 50
+
+
+def test_live_index_html_swiftshader_webgl2_boot() -> None:
+    index_html = (VIEWER_DIR / "index.html").read_text(encoding="utf-8")
+
+    # Inject an AndroidBridge stub + uncaught error recorder before evaluating real ./src/main.js
+    stub_head = """  <script>
+    window.__pageErrors = [];
+    window.__bridgeReadyCount = 0;
+    window.addEventListener('error', (e) => window.__pageErrors.push(String(e.message || e.error || e)));
+    window.addEventListener('unhandledrejection', (e) => window.__pageErrors.push(String(e.reason || e)));
+    window.AndroidBridge = {
+      onBridgeReady() { window.__bridgeReadyCount++; },
+      onModelLoaded() {},
+      onModelError() {},
+      onAvatarTouched() {},
+      onVrmaDanceStateChanged() {},
+      onVrmaDanceError() {}
+    };
+  </script>
+"""
+    probe_tail = """  <pre id="boot-results"></pre>
+  <script type="module">
+    window.addEventListener('load', () => {
+      const bridge = window.CompanionBridge;
+      const methodsOk = typeof bridge === 'object' && bridge !== null &&
+        __EXPECTED_METHODS__.every((m) => typeof bridge[m] === 'function');
+      const canvas = document.querySelector('#canvas-container canvas');
+      const gl = canvas ? (canvas.getContext('webgl2') || canvas.getContext('webgl')) : null;
+      document.getElementById('boot-results').textContent = JSON.stringify({
+        bridgeType: typeof bridge,
+        methodsOk,
+        bridgeReadyCount: window.__bridgeReadyCount,
+        hasCanvas: Boolean(canvas),
+        hasWebGL: Boolean(gl),
+        pageErrors: window.__pageErrors,
+      });
+    });
+  </script>
+"""
+    boot_html = index_html.replace("</head>", stub_head + "</head>").replace(
+        "</body>",
+        probe_tail.replace("__EXPECTED_METHODS__", json.dumps(EXPECTED_BRIDGE_METHODS)) + "</body>",
+    )
+
+    dom = _run_headless_dom("/__boot_test.html", {"/__boot_test.html": boot_html.encode("utf-8")})
+    boot = _extract_pre_json(dom, "boot-results")
+    assert boot["bridgeType"] == "object"
+    assert boot["methodsOk"] is True
+    assert boot["bridgeReadyCount"] >= 1
+    assert boot["hasCanvas"] is True
+    assert boot["hasWebGL"] is True
+    assert boot["pageErrors"] == [], f"Uncaught page errors during SwiftShader boot: {boot['pageErrors']}"
+
+    # Also verify real index.html directly boots and mounts <canvas> cleanly
+    real_dom = _run_headless_dom("/index.html", {})
+    assert "<canvas" in real_dom.lower(), "Real index.html failed to mount WebGL canvas in SwiftShader Chrome"

@@ -1,0 +1,655 @@
+/**
+ * World-aligned bone solver, procedural finger curls, look-at IK, blink/viseme scheduler, and 60-120Hz render loop.
+ * @module animationLoop
+ */
+import * as THREE from 'three';
+import {
+  viewerState,
+  boneMap,
+  boneInitQuats,
+  boneWorldQuats,
+  boneAnglesCurrent,
+  boneAnglesGoal,
+  morphTargetsCurrent,
+  morphTargetsGoal,
+  microExpressionOverrides,
+  skinnedMeshes,
+  animationActions,
+  clipFingerCoverage,
+} from './state.js';
+import { sceneContext, updateRendererSize } from './scene.js';
+import {
+  EMOTIONS,
+  VISEMES,
+  MICRO_EXPRESSIONS,
+  DRAPE_MORPHS,
+  MORPH_ALIASES,
+  LIVELINESS_SCALES,
+  applyArkit52FallbackWeights,
+  ensureBoneAngleState,
+  setBoneGoal,
+} from './expressions.js';
+import {
+  fadeToAction,
+  applyLookAtRotationDelta,
+  applyAdditiveWorldDelta,
+} from './vrmaPlayer.js';
+import { applyActivityState, LIGHT_TRANSITION_DURATION } from './rooms.js';
+
+const _vX = new THREE.Vector3(1, 0, 0);
+const _vY = new THREE.Vector3(0, 1, 0);
+const _vZ = new THREE.Vector3(0, 0, 1);
+const _qDelta = new THREE.Quaternion();
+const _qAxis = new THREE.Quaternion();
+const _vrmaScratchQuat = new THREE.Quaternion();
+const _vrmaScratchVec = new THREE.Vector3();
+
+/**
+ * Applies character-space Euler rotations relative to the bone's rest quaternion.
+ * @param {string} boneName
+ * @param {number} rx
+ * @param {number} ry
+ * @param {number} rz
+ */
+export function applyCharacterSpaceRotation(boneName, rx, ry, rz) {
+  const bone = boneMap[boneName];
+  const initQ = boneInitQuats[boneName];
+  const worldQ = boneWorldQuats[boneName];
+  if (!bone || !initQ || !worldQ) return;
+
+  const invWorldQ = worldQ.clone().invert();
+  _qDelta.identity();
+
+  if (Math.abs(rx) > 1e-5) {
+    const ax = _vX.clone().applyQuaternion(invWorldQ).normalize();
+    _qAxis.setFromAxisAngle(ax, rx);
+    _qDelta.multiply(_qAxis);
+  }
+  if (Math.abs(ry) > 1e-5) {
+    const ay = _vY.clone().applyQuaternion(invWorldQ).normalize();
+    _qAxis.setFromAxisAngle(ay, ry);
+    _qDelta.multiply(_qAxis);
+  }
+  if (Math.abs(rz) > 1e-5) {
+    const az = _vZ.clone().applyQuaternion(invWorldQ).normalize();
+    _qAxis.setFromAxisAngle(az, rz);
+    _qDelta.multiply(_qAxis);
+  }
+
+  bone.quaternion.copy(initQ).multiply(_qDelta);
+}
+
+function setRightFingerCurl(fingerName, curlAngle, spreadY = 0) {
+  const segs = fingerName === 'Thumb'
+    ? ['Metacarpal', 'Proximal', 'Distal']
+    : ['Proximal', 'Intermediate', 'Distal'];
+  segs.forEach((seg, idx) => {
+    const bName = `right${fingerName}${seg}`;
+    if (ensureBoneAngleState(bName)) {
+      boneAnglesGoal[bName].z = curlAngle * (idx === 0 ? 0.45 : 0.35);
+      boneAnglesGoal[bName].y = idx === 0 ? spreadY : 0;
+      boneAnglesGoal[bName].x = 0;
+    }
+  });
+}
+
+function setLeftFingerCurl(fingerName, curlAngle, spreadY = 0) {
+  const segs = fingerName === 'Thumb'
+    ? ['Metacarpal', 'Proximal', 'Distal']
+    : ['Proximal', 'Intermediate', 'Distal'];
+  segs.forEach((seg, idx) => {
+    const bName = `left${fingerName}${seg}`;
+    if (ensureBoneAngleState(bName)) {
+      boneAnglesGoal[bName].z = -curlAngle * (idx === 0 ? 0.45 : 0.35);
+      boneAnglesGoal[bName].y = idx === 0 ? -spreadY : 0;
+      boneAnglesGoal[bName].x = 0;
+    }
+  });
+}
+
+function applyCascadingFingerGoals(t, applyLeft, applyRight) {
+  const fingerBreath = Math.sin(t * 2.0) * 0.02;
+  if (applyLeft) {
+    setLeftFingerCurl('Thumb', 0.24 + fingerBreath * 0.5, 0.08);
+    setLeftFingerCurl('Index', 0.28 + fingerBreath, 0);
+    setLeftFingerCurl('Middle', 0.38 + fingerBreath, 0);
+    setLeftFingerCurl('Ring', 0.48 + fingerBreath, 0);
+    setLeftFingerCurl('Little', 0.58 + fingerBreath, 0);
+  }
+  if (applyRight) {
+    setRightFingerCurl('Thumb', 0.24 + fingerBreath * 0.5, 0.08);
+    setRightFingerCurl('Index', 0.28 + fingerBreath, 0);
+    setRightFingerCurl('Middle', 0.38 + fingerBreath, 0);
+    setRightFingerCurl('Ring', 0.48 + fingerBreath, 0);
+    setRightFingerCurl('Little', 0.58 + fingerBreath, 0);
+  }
+}
+
+function lerpAndApplyFingerBones(dt, applyLeft, applyRight) {
+  const fingerLerp = Math.min(1.0, dt * 10.0);
+  const prefixes = [];
+  if (applyLeft) prefixes.push('left');
+  if (applyRight) prefixes.push('right');
+  const names = [
+    'ThumbMetacarpal', 'ThumbProximal', 'ThumbDistal',
+    'IndexProximal', 'IndexIntermediate', 'IndexDistal',
+    'MiddleProximal', 'MiddleIntermediate', 'MiddleDistal',
+    'RingProximal', 'RingIntermediate', 'RingDistal',
+    'LittleProximal', 'LittleIntermediate', 'LittleDistal',
+  ];
+  for (const p of prefixes) {
+    for (const n of names) {
+      const bName = `${p}${n}`;
+      const cur = boneAnglesCurrent[bName];
+      const goal = boneAnglesGoal[bName];
+      if (!cur || !goal) continue;
+      cur.x = THREE.MathUtils.lerp(cur.x, goal.x, fingerLerp);
+      cur.y = THREE.MathUtils.lerp(cur.y, goal.y, fingerLerp);
+      cur.z = THREE.MathUtils.lerp(cur.z, goal.z, fingerLerp);
+      applyCharacterSpaceRotation(bName, cur.x, cur.y, cur.z);
+    }
+  }
+}
+
+const clock = new THREE.Clock();
+let elapsedTime = 0;
+let nextTalkStep = 0;
+let nextBlinkTime = 2.6;
+let blinkTimer = -1;
+let blinkDuration = 0.15;
+let pendingDoubleBlink = false;
+let doubleBlinkPauseTimer = 0;
+
+let currentLookAtYaw = 0.0;
+let currentLookAtPitch = 0.0;
+let eyeLookAtYaw = 0.0;
+let eyeLookAtPitch = 0.0;
+let chestLookAtYaw = 0.0;
+let chestLookAtPitch = 0.0;
+let saccadeOffsetYaw = 0.0;
+let saccadeOffsetPitch = 0.0;
+let nextSaccadeTime = 1.2;
+
+/**
+ * Advances lighting transitions, skeletal mixer, additive motion layers, look-at IK, blink, visemes, and SpringBones.
+ * @param {number} dt
+ */
+export function updateProceduralAnimation(dt) {
+  elapsedTime += dt;
+  const t = elapsedTime;
+  const liveliness = LIVELINESS_SCALES[viewerState.livelinessPreset] || 1.0;
+
+  const { hemiLight, keyLight, fillLight, rimLight, camera, controls } = sceneContext;
+
+  if (viewerState.lightGoalState && viewerState.lightStartState && hemiLight && keyLight && fillLight && rimLight) {
+    viewerState.lightTransitionElapsed += dt;
+    const rawAlpha = Math.min(1.0, viewerState.lightTransitionElapsed / LIGHT_TRANSITION_DURATION);
+    const alpha = rawAlpha * rawAlpha * (3.0 - 2.0 * rawAlpha);
+    hemiLight.color.lerpColors(viewerState.lightStartState.hemiColor, viewerState.lightGoalState.hemiColor, alpha);
+    hemiLight.groundColor.lerpColors(viewerState.lightStartState.hemiGround, viewerState.lightGoalState.hemiGround, alpha);
+    hemiLight.intensity = THREE.MathUtils.lerp(viewerState.lightStartState.hemiIntensity, viewerState.lightGoalState.hemiIntensity, alpha);
+    keyLight.color.lerpColors(viewerState.lightStartState.keyColor, viewerState.lightGoalState.keyColor, alpha);
+    keyLight.intensity = THREE.MathUtils.lerp(viewerState.lightStartState.keyIntensity, viewerState.lightGoalState.keyIntensity, alpha);
+    keyLight.position.lerpVectors(viewerState.lightStartState.keyPos, viewerState.lightGoalState.keyPos, alpha);
+    fillLight.color.lerpColors(viewerState.lightStartState.fillColor, viewerState.lightGoalState.fillColor, alpha);
+    fillLight.intensity = THREE.MathUtils.lerp(viewerState.lightStartState.fillIntensity, viewerState.lightGoalState.fillIntensity, alpha);
+    fillLight.position.lerpVectors(viewerState.lightStartState.fillPos, viewerState.lightGoalState.fillPos, alpha);
+    rimLight.color.lerpColors(viewerState.lightStartState.rimColor, viewerState.lightGoalState.rimColor, alpha);
+    rimLight.intensity = THREE.MathUtils.lerp(viewerState.lightStartState.rimIntensity, viewerState.lightGoalState.rimIntensity, alpha);
+    rimLight.position.lerpVectors(viewerState.lightStartState.rimPos, viewerState.lightGoalState.rimPos, alpha);
+    if (rawAlpha >= 1.0) {
+      viewerState.lightGoalState = null;
+      viewerState.lightStartState = null;
+    }
+  }
+
+  if (viewerState.cameraTransitionTimer > 0 && viewerState.cameraGoalPos && viewerState.cameraGoalTarget && camera && controls) {
+    viewerState.cameraTransitionTimer -= dt;
+    const camLerp = Math.min(1.0, dt * 7.5);
+    camera.position.lerp(viewerState.cameraGoalPos, camLerp);
+    controls.target.lerp(viewerState.cameraGoalTarget, camLerp);
+  }
+
+  if (viewerState.gestureAutoResetTimer > 0) {
+    viewerState.gestureAutoResetTimer -= dt;
+    if (viewerState.gestureAutoResetTimer <= 0) {
+      viewerState.activeGesture = 'Idle';
+      if (viewerState.hasExplicitActivity) {
+        applyActivityState(viewerState.currentActivity);
+      } else if (animationActions['Idle']) {
+        fadeToAction('Idle', 0.25);
+      }
+    }
+  }
+
+  if (viewerState.headPatTimer > 0) viewerState.headPatTimer -= dt;
+  if (viewerState.explicitVisemeTimer > 0) viewerState.explicitVisemeTimer -= dt;
+
+  viewerState.speakingBlend = THREE.MathUtils.lerp(
+    viewerState.speakingBlend,
+    viewerState.isSpeaking ? 1.0 : 0.0,
+    Math.min(1.0, dt * 8.0)
+  );
+  viewerState.listeningIntensityCurrent = THREE.MathUtils.lerp(
+    viewerState.listeningIntensityCurrent,
+    viewerState.isListening ? viewerState.listeningIntensity : 0.0,
+    Math.min(1.0, dt * 10.0)
+  );
+  viewerState.thinkingBlend = THREE.MathUtils.lerp(
+    viewerState.thinkingBlend,
+    viewerState.isThinking ? 1.0 : 0.0,
+    Math.min(1.0, dt * 6.5)
+  );
+  viewerState.headpatBlend = THREE.MathUtils.lerp(
+    viewerState.headpatBlend,
+    viewerState.headPatTimer > 0 ? 1.0 : 0.0,
+    Math.min(1.0, dt * 8.0)
+  );
+
+  if (!viewerState.currentModelRoot) return;
+
+  const breathPrimary = Math.sin(t * 1.47) * 0.013 + Math.sin(t * 0.63 + 0.7) * 0.004;
+  const swaySlow = Math.sin(t * 0.71) * 0.008 + Math.sin(t * 0.37 + 1.2) * 0.004;
+
+  const currentVRM = viewerState.currentVRM;
+  const _vrmaTmpQuat = _vrmaScratchQuat;
+  const _vrmaTmpVec = _vrmaScratchVec;
+  if (viewerState.isVrmaDanceActive && viewerState.vrmaMixer && currentVRM && currentVRM.humanoid) {
+    viewerState.vrmaMixer.update(dt * viewerState.vrmaDanceSpeed);
+    currentVRM.humanoid.resetNormalizedPose();
+
+    const isVrm0 = currentVRM.meta && currentVRM.meta.metaVersion === '0';
+    for (let i = 0; i < viewerState.vrmaBoneEntries.length; i++) {
+      const entry = viewerState.vrmaBoneEntries[i];
+      const normNode = currentVRM.humanoid.getNormalizedBoneNode(entry.humanBone);
+      if (!normNode) continue;
+
+      _vrmaTmpQuat
+        .copy(entry.parentRestWorld)
+        .multiply(entry.node.quaternion)
+        .multiply(entry.invRestLocal)
+        .multiply(entry.invParentRestWorld);
+      if (isVrm0) {
+        _vrmaTmpQuat.x = -_vrmaTmpQuat.x;
+        _vrmaTmpQuat.z = -_vrmaTmpQuat.z;
+      }
+      normNode.quaternion.copy(_vrmaTmpQuat);
+
+      if (entry.humanBone === 'hips' && entry.hasPositionTrack && viewerState.vrmaHipsRestNormPos) {
+        const scale = viewerState.vrmaHipsNormHeight / Math.max(0.2, entry.hipsRestY);
+        _vrmaTmpVec.copy(entry.node.position).sub(entry.hipsRestPos).multiplyScalar(scale);
+        if (isVrm0) {
+          _vrmaTmpVec.x = -_vrmaTmpVec.x;
+          _vrmaTmpVec.z = -_vrmaTmpVec.z;
+        }
+        normNode.position.copy(viewerState.vrmaHipsRestNormPos).add(_vrmaTmpVec);
+      }
+    }
+    currentVRM.humanoid.update();
+  } else if (viewerState.animationMixer && viewerState.currentAction) {
+    viewerState.animationMixer.update(dt);
+    const cov = clipFingerCoverage[viewerState.currentActionName] || { left: false, right: false };
+    const needLeft = !cov.left;
+    const needRight = !cov.right && viewerState.activeGesture !== 'Peace' && viewerState.activeGesture !== 'Think';
+    if (needLeft || needRight) {
+      applyCascadingFingerGoals(t, needLeft, needRight);
+      lerpAndApplyFingerBones(dt, needLeft, needRight);
+    }
+
+    applyAdditiveWorldDelta('spine', breathPrimary * 0.45 * liveliness, 0, swaySlow * 0.5 * liveliness);
+    applyAdditiveWorldDelta('chest', breathPrimary * 0.85 * liveliness, 0, 0);
+    applyAdditiveWorldDelta('upperChest', breathPrimary * 0.65 * liveliness, 0, 0);
+    applyAdditiveWorldDelta(
+      'head',
+      -breathPrimary * 0.35 * liveliness,
+      Math.sin(t * 0.43) * 0.018 * liveliness,
+      Math.cos(t * 0.57) * 0.014 * liveliness
+    );
+
+    if (viewerState.speakingBlend > 0.01) {
+      const spk = viewerState.speakingBlend * liveliness;
+      const beatHeadPitch = (Math.sin(t * 5.3) * 0.022 + Math.sin(t * 3.1) * 0.015) * spk;
+      const beatHeadRoll = Math.sin(t * 2.41) * 0.025 * spk;
+      applyAdditiveWorldDelta('chest', Math.sin(t * 3.7) * 0.012 * spk, 0, 0);
+      applyAdditiveWorldDelta('head', beatHeadPitch, Math.sin(t * 1.9) * 0.018 * spk, beatHeadRoll);
+      applyAdditiveWorldDelta('rightUpperArm', -0.04 * spk, 0, Math.sin(t * 3.2) * 0.03 * spk);
+      applyAdditiveWorldDelta('rightLowerArm', -0.05 * spk, Math.sin(t * 3.2 + 0.5) * 0.035 * spk, 0);
+    }
+
+    if (viewerState.listeningIntensityCurrent > 0.01 || viewerState.isListening) {
+      const activeAmt = viewerState.isListening
+        ? Math.max(0.35, viewerState.listeningIntensityCurrent)
+        : viewerState.listeningIntensityCurrent;
+      const lst = activeAmt * liveliness;
+      const listenNod = (0.03 + Math.sin(t * 4.2) * 0.025 * activeAmt) * liveliness;
+      applyAdditiveWorldDelta('neck', listenNod * 0.5, 0, 0.025 * lst);
+      applyAdditiveWorldDelta('head', listenNod, 0, 0.045 * lst);
+    }
+
+    if (viewerState.thinkingBlend > 0.01) {
+      const thk = viewerState.thinkingBlend * liveliness;
+      applyAdditiveWorldDelta('head', -0.05 * thk, -0.06 * thk, 0.08 * thk);
+      applyAdditiveWorldDelta('neck', -0.02 * thk, 0, 0.03 * thk);
+    }
+    if (viewerState.headpatBlend > 0.01) {
+      const hp = viewerState.headpatBlend * liveliness;
+      const hpSway = Math.sin(t * 5.2) * (0.045 + viewerState.headpatVelocity * 0.03) * hp;
+      applyAdditiveWorldDelta('head', 0.07 * hp + Math.sin(t * 3.8) * 0.02 * hp, 0, hpSway);
+      applyAdditiveWorldDelta('neck', 0.03 * hp, 0, hpSway * 0.4);
+    }
+  } else {
+    for (const bName of Object.keys(boneAnglesGoal)) {
+      boneAnglesGoal[bName].x = 0;
+      boneAnglesGoal[bName].y = 0;
+      boneAnglesGoal[bName].z = 0;
+    }
+
+    const breathPitch = breathPrimary * 1.15 * liveliness;
+    const swayRoll = swaySlow * 1.15 * liveliness;
+
+    setBoneGoal('spine', 'x', breathPitch * 0.5);
+    setBoneGoal('spine', 'z', swayRoll * 0.5);
+    setBoneGoal('chest', 'x', breathPitch);
+    setBoneGoal('upperChest', 'x', breathPitch * 0.8);
+
+    const baseDropZ = viewerState.isTPoseBind ? 1.24 : 0.04;
+    setBoneGoal('leftShoulder', 'z', -0.04);
+    setBoneGoal('leftUpperArm', 'z', -baseDropZ + Math.sin(t * 1.47) * 0.016 * liveliness);
+    setBoneGoal('leftLowerArm', 'x', -0.08);
+    setBoneGoal('leftLowerArm', 'z', viewerState.isTPoseBind ? -0.08 : 0.0);
+    setBoneGoal('leftLowerArm', 'y', viewerState.isTPoseBind ? 0.16 : 0.0);
+    setBoneGoal('leftHand', 'z', -0.05);
+
+    setBoneGoal('rightShoulder', 'z', 0.04);
+    setBoneGoal('rightUpperArm', 'z', baseDropZ - Math.sin(t * 1.47) * 0.016 * liveliness);
+    setBoneGoal('rightLowerArm', 'x', -0.08);
+    setBoneGoal('rightLowerArm', 'z', viewerState.isTPoseBind ? 0.08 : 0.0);
+    setBoneGoal('rightLowerArm', 'y', viewerState.isTPoseBind ? -0.16 : 0.0);
+    setBoneGoal('rightHand', 'z', 0.05);
+
+    applyCascadingFingerGoals(t, true, true);
+
+    if (viewerState.headPatTimer > 0) {
+      setBoneGoal('head', 'z', Math.sin(t * 6.5) * (0.08 + viewerState.headpatVelocity * 0.03) * liveliness);
+      setBoneGoal('head', 'x', (0.08 + Math.sin(t * 4.5) * 0.04) * liveliness);
+    } else if (viewerState.activeGesture === 'Idle') {
+      setBoneGoal('head', 'y', Math.sin(t * 0.43) * 0.045 * liveliness);
+      setBoneGoal('head', 'z', Math.cos(t * 0.57) * 0.025 * liveliness);
+    } else if (viewerState.activeGesture === 'Wave') {
+      const waveOsc = Math.sin(t * 6.8);
+      setBoneGoal('rightUpperArm', 'z', viewerState.isTPoseBind ? 1.06 : -1.10);
+      setBoneGoal('rightUpperArm', 'x', -0.26);
+      setBoneGoal('rightLowerArm', 'y', viewerState.isTPoseBind ? -1.88 : -1.25);
+      setBoneGoal('rightLowerArm', 'z', viewerState.isTPoseBind ? (-0.38 + waveOsc * 0.18) : (-0.75 + waveOsc * 0.25));
+      setBoneGoal('rightHand', 'z', waveOsc * 0.18);
+      setBoneGoal('head', 'z', -0.06);
+      setBoneGoal('head', 'y', 0.05);
+    } else if (viewerState.activeGesture === 'Peace') {
+      setBoneGoal('rightUpperArm', 'z', viewerState.isTPoseBind ? 0.96 : -1.05);
+      setBoneGoal('rightUpperArm', 'x', -0.35);
+      setBoneGoal('rightLowerArm', 'y', viewerState.isTPoseBind ? -1.95 : -1.15);
+      setBoneGoal('rightLowerArm', 'z', viewerState.isTPoseBind ? -0.45 : -1.05);
+      setBoneGoal('head', 'z', -0.09);
+      setRightFingerCurl('Index', 0.0, -0.16);
+      setRightFingerCurl('Middle', 0.0, 0.16);
+      setRightFingerCurl('Ring', 1.35, 0);
+      setRightFingerCurl('Little', 1.45, 0);
+      setRightFingerCurl('Thumb', 0.95, 0.20);
+    } else if (viewerState.activeGesture === 'Nod') {
+      const nodAngle = Math.sin(t * 6.0) * 0.20 + 0.06;
+      setBoneGoal('neck', 'x', nodAngle * 0.45);
+      setBoneGoal('head', 'x', nodAngle * 0.85);
+    } else if (viewerState.activeGesture === 'Think') {
+      setBoneGoal('rightUpperArm', 'z', viewerState.isTPoseBind ? 1.12 : -0.70);
+      setBoneGoal('rightUpperArm', 'x', -0.38);
+      setBoneGoal('rightLowerArm', 'y', viewerState.isTPoseBind ? -2.05 : -1.25);
+      setBoneGoal('rightLowerArm', 'z', viewerState.isTPoseBind ? -0.25 : -0.95);
+      setBoneGoal('head', 'z', 0.10);
+      setBoneGoal('head', 'x', 0.08);
+      setBoneGoal('head', 'y', -0.06);
+      setRightFingerCurl('Index', 0.0, 0);
+      setRightFingerCurl('Middle', 1.35, 0);
+      setRightFingerCurl('Ring', 1.45, 0);
+      setRightFingerCurl('Little', 1.50, 0);
+      setRightFingerCurl('Thumb', 0.45, 0);
+    } else if (viewerState.activeGesture === 'Bow') {
+      setBoneGoal('spine', 'x', 0.26);
+      setBoneGoal('chest', 'x', 0.22);
+      setBoneGoal('neck', 'x', 0.14);
+      setBoneGoal('head', 'x', 0.16);
+      setBoneGoal('leftUpperArm', 'z', viewerState.isTPoseBind ? -1.30 : -0.15);
+      setBoneGoal('rightUpperArm', 'z', viewerState.isTPoseBind ? 1.30 : 0.15);
+      setBoneGoal('leftLowerArm', 'y', viewerState.isTPoseBind ? 0.55 : 0.35);
+      setBoneGoal('rightLowerArm', 'y', viewerState.isTPoseBind ? -0.55 : -0.35);
+    }
+
+    const boneLerpFactor = Math.min(1.0, dt * 10.0);
+    for (const [bName, cur] of Object.entries(boneAnglesCurrent)) {
+      const goal = boneAnglesGoal[bName];
+      cur.x = THREE.MathUtils.lerp(cur.x, goal.x, boneLerpFactor);
+      cur.y = THREE.MathUtils.lerp(cur.y, goal.y, boneLerpFactor);
+      cur.z = THREE.MathUtils.lerp(cur.z, goal.z, boneLerpFactor);
+      applyCharacterSpaceRotation(bName, cur.x, cur.y, cur.z);
+    }
+  }
+
+  // 2. Staggered Damped Bone-Space Look-At + Micro-Saccades with Safe Anatomical Angle Clamping
+  const maxTargetYaw = 45.0 * (Math.PI / 180.0);
+  const minTargetPitch = -25.0 * (Math.PI / 180.0);
+  const maxTargetPitch = 30.0 * (Math.PI / 180.0);
+
+  if (t >= nextSaccadeTime) {
+    nextSaccadeTime = t + 0.9 + Math.random() * 1.5;
+    if (viewerState.isThinking) {
+      saccadeOffsetYaw = (0.08 + Math.random() * 0.06) * liveliness;
+      saccadeOffsetPitch = (0.09 + Math.random() * 0.05) * liveliness;
+    } else if (!viewerState.lookAtActive) {
+      saccadeOffsetYaw = (Math.random() - 0.5) * 0.06 * liveliness;
+      saccadeOffsetPitch = (Math.random() - 0.5) * 0.04 * liveliness;
+    } else {
+      saccadeOffsetYaw = (Math.random() - 0.5) * 0.025 * liveliness;
+      saccadeOffsetPitch = (Math.random() - 0.5) * 0.02 * liveliness;
+    }
+  }
+
+  const goalYaw = viewerState.lookAtActive
+    ? THREE.MathUtils.clamp(viewerState.lookAtTarget.x * maxTargetYaw, -maxTargetYaw, maxTargetYaw)
+    : 0.0;
+  const goalPitch = viewerState.lookAtActive
+    ? (viewerState.lookAtTarget.y >= 0
+      ? THREE.MathUtils.clamp(viewerState.lookAtTarget.y * maxTargetPitch, 0.0, maxTargetPitch)
+      : THREE.MathUtils.clamp(viewerState.lookAtTarget.y * Math.abs(minTargetPitch), minTargetPitch, 0.0))
+    : 0.0;
+
+  const eyeGoalYaw = THREE.MathUtils.clamp(goalYaw + saccadeOffsetYaw, -maxTargetYaw, maxTargetYaw);
+  const eyeGoalPitch = THREE.MathUtils.clamp(goalPitch + saccadeOffsetPitch, minTargetPitch, maxTargetPitch);
+
+  eyeLookAtYaw = THREE.MathUtils.lerp(eyeLookAtYaw, eyeGoalYaw, Math.min(1.0, dt * 22.0));
+  eyeLookAtPitch = THREE.MathUtils.lerp(eyeLookAtPitch, eyeGoalPitch, Math.min(1.0, dt * 22.0));
+  currentLookAtYaw = THREE.MathUtils.lerp(currentLookAtYaw, goalYaw, Math.min(1.0, dt * 8.0));
+  currentLookAtPitch = THREE.MathUtils.lerp(currentLookAtPitch, goalPitch, Math.min(1.0, dt * 8.0));
+  chestLookAtYaw = THREE.MathUtils.lerp(chestLookAtYaw, goalYaw, Math.min(1.0, dt * 3.5));
+  chestLookAtPitch = THREE.MathUtils.lerp(chestLookAtPitch, goalPitch, Math.min(1.0, dt * 3.5));
+
+  if (Math.abs(currentLookAtYaw) < 1e-4) currentLookAtYaw = 0.0;
+  if (Math.abs(currentLookAtPitch) < 1e-4) currentLookAtPitch = 0.0;
+  if (Math.abs(eyeLookAtYaw) < 1e-4) eyeLookAtYaw = 0.0;
+  if (Math.abs(eyeLookAtPitch) < 1e-4) eyeLookAtPitch = 0.0;
+  if (Math.abs(chestLookAtYaw) < 1e-4) chestLookAtYaw = 0.0;
+  if (Math.abs(chestLookAtPitch) < 1e-4) chestLookAtPitch = 0.0;
+
+  viewerState.eyeLookAtYaw = eyeLookAtYaw;
+  viewerState.eyeLookAtPitch = eyeLookAtPitch;
+
+  if (boneMap['leftEye'] && boneInitQuats['leftEye']) {
+    boneMap['leftEye'].quaternion.copy(boneInitQuats['leftEye']);
+  }
+  if (boneMap['rightEye'] && boneInitQuats['rightEye']) {
+    boneMap['rightEye'].quaternion.copy(boneInitQuats['rightEye']);
+  }
+
+  if (
+    !viewerState.isVrmaDanceActive &&
+    (Math.abs(currentLookAtYaw) > 1e-4 || Math.abs(currentLookAtPitch) > 1e-4 ||
+    Math.abs(eyeLookAtYaw) > 1e-4 || Math.abs(eyeLookAtPitch) > 1e-4 ||
+    Math.abs(chestLookAtYaw) > 1e-4 || Math.abs(chestLookAtPitch) > 1e-4)
+  ) {
+    // Anatomical distribution: eyes 30%, head 45%, neck 15%, upper chest 10%
+    applyLookAtRotationDelta('upperChest', chestLookAtYaw * 0.10, chestLookAtPitch * 0.10);
+    applyLookAtRotationDelta('neck', currentLookAtYaw * 0.15, currentLookAtPitch * 0.15);
+    applyLookAtRotationDelta('head', currentLookAtYaw * 0.45, currentLookAtPitch * 0.45);
+    applyLookAtRotationDelta('leftEye', eyeLookAtYaw * 0.30, eyeLookAtPitch * 0.30);
+    applyLookAtRotationDelta('rightEye', eyeLookAtYaw * 0.30, eyeLookAtPitch * 0.30);
+  }
+
+  // Randomized Eye Blink Scheduler (2.4 - 5.8s) with ~18% double-blinks
+  if (viewerState.activeEmotion === 'happy' || viewerState.activeEmotion === 'relaxed') {
+    morphTargetsGoal['blink'] = 0.0;
+  } else if (doubleBlinkPauseTimer > 0) {
+    doubleBlinkPauseTimer -= dt;
+    morphTargetsGoal['blink'] = 0.0;
+    if (doubleBlinkPauseTimer <= 0) {
+      blinkTimer = 0;
+      blinkDuration = 0.13;
+    }
+  } else if (blinkTimer >= 0) {
+    blinkTimer += dt;
+    if (blinkTimer < blinkDuration) {
+      morphTargetsGoal['blink'] = Math.sin((blinkTimer / blinkDuration) * Math.PI);
+    } else {
+      morphTargetsGoal['blink'] = 0.0;
+      blinkTimer = -1;
+      if (pendingDoubleBlink) {
+        pendingDoubleBlink = false;
+        doubleBlinkPauseTimer = 0.065;
+      } else {
+        nextBlinkTime = t + 2.4 + Math.random() * 3.4;
+      }
+    }
+  } else if (t >= nextBlinkTime) {
+    blinkTimer = 0;
+    blinkDuration = 0.14 + Math.random() * 0.03;
+    pendingDoubleBlink = Math.random() < 0.18;
+    morphTargetsGoal['blink'] = 0.0;
+  } else {
+    morphTargetsGoal['blink'] = 0.0;
+  }
+
+  if (viewerState.isSpeaking && viewerState.explicitVisemeTimer <= 0 && t >= nextTalkStep) {
+    nextTalkStep = t + 0.10 + Math.random() * 0.08;
+    const pick = VISEMES[Math.floor(Math.random() * VISEMES.length)];
+    const weight = 0.45 + Math.random() * 0.50;
+    VISEMES.forEach((v) => {
+      morphTargetsGoal[v] = v === pick ? weight : 0.0;
+    });
+  }
+
+  const isHeadpat = viewerState.headPatTimer > 0 || viewerState.activeGesture === 'Headpat_React';
+  const isAsmr = (viewerState.hasExplicitActivity && viewerState.currentActivity === 'AsmrHeadRest') ||
+    viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop';
+  const isBreakStretch = viewerState.currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
+    (viewerState.hasExplicitActivity && viewerState.currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']);
+  const proceduralMicro = {
+    cheekBlush: isHeadpat ? 0.65 : (viewerState.activeEmotion === 'happy' || isAsmr) ? 0.38 : (viewerState.activeEmotion === 'relaxed' || viewerState.activeEmotion === 'surprised') ? 0.18 : 0.0,
+    softCatSmile: isHeadpat ? 0.55 : (viewerState.activeEmotion === 'happy') ? 0.45 : (viewerState.activeEmotion === 'relaxed' || isAsmr) ? 0.30 : 0.0,
+    sleepyHalfLid: isAsmr ? 0.55 : isBreakStretch ? 0.45 : (viewerState.activeEmotion === 'relaxed') ? 0.25 : 0.0,
+    curiousPout: (viewerState.isThinking || viewerState.activeGesture === 'Think') ? 0.40 : (viewerState.activeEmotion === 'angry' || viewerState.activeEmotion === 'sad') ? 0.32 : 0.0,
+    yawnOpen: isBreakStretch ? (0.45 + 0.25 * Math.sin(t * 2.0)) : 0.0,
+  };
+  for (const mName of MICRO_EXPRESSIONS) {
+    morphTargetsGoal[mName] = microExpressionOverrides[mName] !== undefined
+      ? microExpressionOverrides[mName]
+      : proceduralMicro[mName];
+  }
+
+  if (viewerState.isVrmaDanceActive && viewerState.vrmaExprEntries.length > 0) {
+    for (let i = 0; i < viewerState.vrmaExprEntries.length; i++) {
+      const exprEntry = viewerState.vrmaExprEntries[i];
+      const w = THREE.MathUtils.clamp(exprEntry.node.position.x, 0.0, 1.0);
+      if (VISEMES.includes(exprEntry.name) && (viewerState.isSpeaking || viewerState.explicitVisemeTimer > 0)) {
+        continue;
+      }
+      if (exprEntry.name === 'blinkLeft' || exprEntry.name === 'blinkRight') {
+        morphTargetsGoal['blink'] = Math.max(morphTargetsGoal['blink'] || 0.0, w);
+      } else if (EMOTIONS.includes(exprEntry.name)) {
+        morphTargetsGoal[exprEntry.name] = w;
+      } else if (Object.prototype.hasOwnProperty.call(morphTargetsGoal, exprEntry.name)) {
+        morphTargetsGoal[exprEntry.name] = Math.max(morphTargetsGoal[exprEntry.name] || 0.0, w);
+      }
+    }
+  }
+
+  const morphLerp = Math.min(1.0, dt * 15.0);
+  const visemeOpenLerp = Math.min(1.0, dt * 25.0);
+  const visemeCloseLerp = Math.min(1.0, dt * 11.8);
+  for (const key of Object.keys(morphTargetsGoal)) {
+    const rate = VISEMES.includes(key)
+      ? (morphTargetsGoal[key] > morphTargetsCurrent[key] ? visemeOpenLerp : visemeCloseLerp)
+      : morphLerp;
+    morphTargetsCurrent[key] = THREE.MathUtils.lerp(
+      morphTargetsCurrent[key],
+      morphTargetsGoal[key],
+      rate
+    );
+  }
+  morphTargetsCurrent['blink'] = morphTargetsGoal['blink'];
+
+  if (currentVRM && currentVRM.expressionManager) {
+    [...EMOTIONS, 'blink', ...VISEMES, ...MICRO_EXPRESSIONS, ...DRAPE_MORPHS].forEach((expName) => {
+      currentVRM.expressionManager.setValue(expName, morphTargetsCurrent[expName]);
+    });
+  }
+
+  if (currentVRM) {
+    currentVRM.update(dt);
+  }
+
+  if (viewerState.hasArkit52Fallback) {
+    applyArkit52FallbackWeights();
+  } else if (!currentVRM) {
+    for (const mesh of skinnedMeshes) {
+      const dict = mesh.morphTargetDictionary;
+      const infl = mesh.morphTargetInfluences;
+      if (!dict || !infl) continue;
+      for (const [canonicalName, aliases] of Object.entries(MORPH_ALIASES)) {
+        const val = morphTargetsCurrent[canonicalName] || 0.0;
+        for (const alias of aliases) {
+          const idx = dict[alias];
+          if (idx !== undefined) {
+            infl[idx] = val;
+          }
+        }
+      }
+      for (const extraName of [...MICRO_EXPRESSIONS, ...DRAPE_MORPHS]) {
+        const idx = dict[extraName];
+        if (idx !== undefined) {
+          infl[idx] = morphTargetsCurrent[extraName] || 0.0;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Starts the 60-120Hz `requestAnimationFrame` render loop.
+ */
+export function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.1);
+  updateProceduralAnimation(dt);
+  if (sceneContext.controls) {
+    sceneContext.controls.update();
+  }
+  if (sceneContext.renderer && sceneContext.scene && sceneContext.camera) {
+    sceneContext.renderer.render(sceneContext.scene, sceneContext.camera);
+  }
+}
+
+/**
+ * Attaches the window resize handler to keep camera aspect and renderer dimensions in sync.
+ */
+export function attachResizeListener() {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', updateRendererSize);
+  }
+}

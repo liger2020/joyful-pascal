@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.data
 
+import com.joyfulpascal.companion.ViewerTestBundle
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import java.io.File
 import java.security.MessageDigest
@@ -82,7 +83,7 @@ class DualStylePbrAndBridgeTest {
   @Test
   fun indexHtml_containsPbrPmremAces_preservesNeutralInitBridgeV2AndAssetsModels() {
     assertTrue("Missing index.html at ${indexHtmlFile.absolutePath}", indexHtmlFile.exists())
-    val html = indexHtmlFile.readText()
+    val html = ViewerTestBundle.readCombinedViewerText()
 
     // Dual-Style PBR + PMREM + ACES assertions
     assertTrue(html.contains("setRenderStyle(mode)"))

@@ -13,6 +13,7 @@ android {
     targetSdk = 36
     versionCode = (project.findProperty("miyukiVersionCode")?.toString()?.toIntOrNull() ?: 20400)
     versionName = (project.findProperty("miyukiVersionName")?.toString() ?: "2.4.0")
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   lint {
