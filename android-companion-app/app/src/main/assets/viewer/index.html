@@ -427,8 +427,9 @@
         renderer.toneMappingExposure = 1.02;
         ensurePbrEnvironment(true);
       } else {
+        const allowOutlines = outlineEnabled && roomRealismBlend < 0.98;
         mtoonOutlineMaterials.forEach((m) => {
-          m.outlineWidthMode = outlineEnabled ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
+          m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
           m.needsUpdate = true;
         });
         applyAnimeMToonRimDefaults();
@@ -538,6 +539,157 @@
       ee: ['ee', 'Face.M_F00_000_00_Fcl_MTH_E'],
       oh: ['oh', 'Face.M_F00_000_00_Fcl_MTH_O'],
     };
+
+    const ARKIT52_CANONICAL_NAMES = [
+      'eyeBlinkLeft', 'eyeLookDownLeft', 'eyeLookInLeft', 'eyeLookOutLeft', 'eyeLookUpLeft', 'eyeSquintLeft', 'eyeWideLeft',
+      'eyeBlinkRight', 'eyeLookDownRight', 'eyeLookInRight', 'eyeLookOutRight', 'eyeLookUpRight', 'eyeSquintRight', 'eyeWideRight',
+      'jawForward', 'jawLeft', 'jawRight', 'jawOpen',
+      'mouthClose', 'mouthFunnel', 'mouthPucker', 'mouthLeft', 'mouthRight',
+      'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight',
+      'mouthDimpleLeft', 'mouthDimpleRight', 'mouthStretchLeft', 'mouthStretchRight',
+      'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper',
+      'mouthPressLeft', 'mouthPressRight', 'mouthLowerDownLeft', 'mouthLowerDownRight',
+      'mouthUpperUpLeft', 'mouthUpperUpRight',
+      'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+      'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight',
+      'noseSneerLeft', 'noseSneerRight',
+      'tongueOut'
+    ];
+    const ARKIT52_TOKEN_TO_CANONICAL = Object.fromEntries(
+      ARKIT52_CANONICAL_NAMES.map((name) => [name.toLowerCase(), name])
+    );
+    let hasArkit52Fallback = false;
+
+    function normalizeArkitShapeToken(rawName) {
+      let s = String(rawName || '').trim();
+      while (true) {
+        const dotIdx = s.indexOf('.');
+        if (dotIdx > 0 && dotIdx < s.length - 1) {
+          const prefix = s.slice(0, dotIdx).toLowerCase();
+          if (prefix === 'arkit' || prefix.startsWith('blendshape') || prefix === 'face' || prefix === 'bs' || prefix === 'morph') {
+            s = s.slice(dotIdx + 1);
+            continue;
+          }
+        }
+        break;
+      }
+      return s.replace(/[_\-\s]+/g, '').toLowerCase();
+    }
+
+    function detectArkit52FallbackAvailability() {
+      let hasVrm1Presets = false;
+      if (currentVRM && currentVRM.expressionManager && Array.isArray(currentVRM.expressionManager.expressions)) {
+        const names = new Set(currentVRM.expressionManager.expressions.map((e) => (e && e.expressionName ? String(e.expressionName).toLowerCase() : '')));
+        hasVrm1Presets = names.has('happy') || names.has('aa') || names.has('blink');
+      }
+      let hasNativeFclOrVrm = false;
+      let arkitCount = 0;
+      const seenArkit = new Set();
+      for (const mesh of skinnedMeshes) {
+        const dict = mesh.morphTargetDictionary;
+        if (!dict) continue;
+        mesh.userData._arkit52Map = {};
+        for (const [shapeName, idx] of Object.entries(dict)) {
+          if (shapeName === 'Face.M_F00_000_00_Fcl_ALL_Joy' || shapeName === 'Face.M_F00_000_00_Fcl_MTH_A' ||
+              shapeName === 'Face.M_F00_000_00_Fcl_EYE_Close' || shapeName === 'happy' || shapeName === 'aa' || shapeName === 'blink') {
+            hasNativeFclOrVrm = true;
+          }
+          const tok = normalizeArkitShapeToken(shapeName);
+          const canonical = ARKIT52_TOKEN_TO_CANONICAL[tok];
+          if (canonical && mesh.userData._arkit52Map[canonical] === undefined) {
+            mesh.userData._arkit52Map[canonical] = idx;
+            seenArkit.add(canonical);
+          }
+        }
+      }
+      arkitCount = seenArkit.size;
+      hasArkit52Fallback = !hasVrm1Presets && !hasNativeFclOrVrm && arkitCount > 0;
+    }
+
+    function applyArkit52FallbackWeights() {
+      if (!hasArkit52Fallback || skinnedMeshes.length === 0) return;
+      const w = Object.fromEntries(ARKIT52_CANONICAL_NAMES.map((n) => [n, 0.0]));
+      const add = (name, delta) => {
+        if (delta > 0) w[name] = Math.min(1.0, (w[name] || 0.0) + delta);
+      };
+
+      const happy = Math.max(0, morphTargetsCurrent['happy'] || 0);
+      const relaxed = Math.max(0, morphTargetsCurrent['relaxed'] || 0);
+      const sad = Math.max(0, morphTargetsCurrent['sad'] || 0);
+      const angry = Math.max(0, morphTargetsCurrent['angry'] || 0);
+      const surprised = Math.max(0, morphTargetsCurrent['surprised'] || 0);
+
+      if (happy > 0) {
+        add('mouthSmileLeft', happy * 0.85);
+        add('mouthSmileRight', happy * 0.85);
+        add('cheekSquintLeft', happy * 0.55);
+        add('cheekSquintRight', happy * 0.55);
+        add('eyeSquintLeft', happy * 0.35);
+        add('eyeSquintRight', happy * 0.35);
+      }
+      if (relaxed > 0) {
+        add('mouthSmileLeft', relaxed * 0.42);
+        add('mouthSmileRight', relaxed * 0.42);
+        add('eyeSquintLeft', relaxed * 0.28);
+        add('eyeSquintRight', relaxed * 0.28);
+      }
+      if (sad > 0) {
+        add('mouthFrownLeft', sad * 0.72);
+        add('mouthFrownRight', sad * 0.72);
+        add('browInnerUp', sad * 0.75);
+      }
+      if (angry > 0) {
+        add('browDownLeft', angry * 0.85);
+        add('browDownRight', angry * 0.85);
+        add('noseSneerLeft', angry * 0.45);
+        add('noseSneerRight', angry * 0.45);
+        add('mouthFrownLeft', angry * 0.45);
+        add('mouthFrownRight', angry * 0.45);
+      }
+      if (surprised > 0) {
+        add('eyeWideLeft', surprised * 0.80);
+        add('eyeWideRight', surprised * 0.80);
+        add('browInnerUp', surprised * 0.70);
+        add('jawOpen', surprised * 0.38);
+      }
+
+      const aa = Math.max(0, morphTargetsCurrent['aa'] || 0);
+      const ih = Math.max(0, morphTargetsCurrent['ih'] || 0);
+      const ou = Math.max(0, morphTargetsCurrent['ou'] || 0);
+      const ee = Math.max(0, morphTargetsCurrent['ee'] || 0);
+      const oh = Math.max(0, morphTargetsCurrent['oh'] || 0);
+      if (aa > 0) { add('jawOpen', aa * 0.78); add('mouthLowerDownLeft', aa * 0.35); add('mouthLowerDownRight', aa * 0.35); }
+      if (ih > 0) { add('mouthStretchLeft', ih * 0.55); add('mouthStretchRight', ih * 0.55); add('jawOpen', ih * 0.22); }
+      if (ou > 0) { add('mouthPucker', ou * 0.82); add('mouthFunnel', ou * 0.45); add('jawOpen', ou * 0.25); }
+      if (ee > 0) { add('mouthStretchLeft', ee * 0.65); add('mouthStretchRight', ee * 0.65); add('mouthSmileLeft', ee * 0.30); add('mouthSmileRight', ee * 0.30); }
+      if (oh > 0) { add('mouthFunnel', oh * 0.82); add('jawOpen', oh * 0.52); }
+
+      const blink = Math.max(0, morphTargetsCurrent['blink'] || 0);
+      add('eyeBlinkLeft', blink);
+      add('eyeBlinkRight', blink);
+
+      const lookUpAmt = THREE.MathUtils.clamp(-eyeLookAtPitch * 2.0, 0, 1);
+      const lookDownAmt = THREE.MathUtils.clamp(eyeLookAtPitch * 2.0, 0, 1);
+      const lookLeftAmt = THREE.MathUtils.clamp(-eyeLookAtYaw * 1.6, 0, 1);
+      const lookRightAmt = THREE.MathUtils.clamp(eyeLookAtYaw * 1.6, 0, 1);
+      add('eyeLookUpLeft', lookUpAmt);
+      add('eyeLookUpRight', lookUpAmt);
+      add('eyeLookDownLeft', lookDownAmt);
+      add('eyeLookDownRight', lookDownAmt);
+      add('eyeLookOutLeft', lookLeftAmt);
+      add('eyeLookInRight', lookLeftAmt);
+      add('eyeLookInLeft', lookRightAmt);
+      add('eyeLookOutRight', lookRightAmt);
+
+      for (const mesh of skinnedMeshes) {
+        const map = mesh.userData && mesh.userData._arkit52Map;
+        const infl = mesh.morphTargetInfluences;
+        if (!map || !infl) continue;
+        for (const [canonical, idx] of Object.entries(map)) {
+          infl[idx] = w[canonical] || 0.0;
+        }
+      }
+    }
 
     // Maps VRoid J_Bip_* node names in shiba_miyuki.glb / shiba_miyuki.vrm to VRM humanoid bone keys
     const JBIP_TO_HUMANOID = {
@@ -707,6 +859,7 @@
       }
       currentVRM = null;
       currentGLTF = null;
+      hasArkit52Fallback = false;
       skinnedMeshes = [];
       sculptableBodyMeshes = [];
       mtoonOutlineMaterials = [];
@@ -971,6 +1124,7 @@
       }
 
       window.CompanionBridge.setOutline(outlineEnabled);
+      detectArkit52FallbackAvailability();
       applyRenderStyleProfile(activeRenderStyleMode);
       applyBodyProportions();
       if (vrm && vrm.springBoneManager && vrm.springBoneManager.joints) {
@@ -1641,6 +1795,11 @@
     let hasExplicitActivity = false;
     let isArPassthrough = false;
     let studioRoomRoot = null;
+    let currentRoomStage = 'Cozy Study Desk';
+    let roomRealismBlend = 0.0;
+    let modernLoftGroup = null;
+    let cafeWindowGroup = null;
+    const stageRealismMaterials = [];
 
     const VALID_ENVIRONMENT_PRESETS = [
       'Studio Dark',
@@ -1802,6 +1961,172 @@
       rimLight.position.copy(goal.rimPos);
     }
 
+    function normalizeRoomStage(raw) {
+      const n = String(raw || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+      if (n.includes('loft')) return 'Modern Loft';
+      if (n.includes('cafe') || n.includes('bistro')) return 'Cafe Window';
+      if (n.includes('stage') || n.includes('minimal') || n.includes('webgl')) return 'Studio Stage';
+      if (n.includes('anime') || n.includes('2.5d') || n === 'room') return 'Anime Room';
+      return 'Cozy Study Desk';
+    }
+
+    function createStageMesh(geo, colorHex, roughness = 0.72, metalness = 0.06, emissiveHex = 0x000000, emissiveInt = 0.0) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness,
+        metalness,
+        emissive: emissiveHex,
+        emissiveIntensity: emissiveInt,
+      });
+      mat.userData.baseRoughness = roughness;
+      stageRealismMaterials.push(mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function ensureModernLoftGroup() {
+      if (modernLoftGroup) return modernLoftGroup;
+      const g = new THREE.Group();
+      g.name = 'ModernLoftStage';
+      const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
+        const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
+        mesh.position.set(x, y, z);
+        g.add(mesh);
+        return mesh;
+      };
+      // Warm oak floor & area rug
+      addBox(7.2, 0.04, 6.2, 0, -0.02, -0.3, 0x997047, 0.58, 0.04);
+      addBox(2.8, 0.01, 2.2, 0, 0.005, -0.2, 0xc9c4bb, 0.90, 0.0);
+      // Concrete walls & steel loft window mullions
+      addBox(3.0, 3.6, 0.08, -2.1, 1.8, -2.2, 0x969da6, 0.85, 0.02);
+      addBox(2.8, 0.9, 0.08, 0.75, 0.45, -2.2, 0x969da6, 0.85, 0.02);
+      addBox(2.8, 0.95, 0.08, 0.75, 3.12, -2.2, 0x969da6, 0.85, 0.02);
+      addBox(1.5, 3.6, 0.08, 2.85, 1.8, -2.2, 0x969da6, 0.85, 0.02);
+      addBox(2.75, 2.0, 0.04, 0.75, 1.8, -2.35, 0x84add8, 0.95, 0.0, 0x4b6a94, 0.65);
+      for (let i = 0; i < 4; i++) {
+        addBox(0.045, 1.86, 0.06, THREE.MathUtils.lerp(-0.55, 2.05, i / 3), 1.78, -2.14, 0x242933, 0.45, 0.65);
+      }
+      for (let r = 0; r < 3; r++) {
+        addBox(2.65, 0.045, 0.06, 0.75, THREE.MathUtils.lerp(0.92, 2.64, r / 2), -2.14, 0x242933, 0.45, 0.65);
+      }
+      // Walnut studio desk + brass floor lamp
+      addBox(1.16, 0.045, 0.56, 1.08, 0.74, -1.25, 0x573824, 0.55, 0.06);
+      addBox(0.04, 0.72, 0.50, 0.55, 0.36, -1.25, 0x242933, 0.45, 0.65);
+      addBox(0.04, 0.72, 0.50, 1.61, 0.36, -1.25, 0x242933, 0.45, 0.65);
+      addBox(0.28, 0.04, 0.28, -1.18, 0.02, -1.32, 0xd6b061, 0.32, 0.82);
+      addBox(0.032, 1.8, 0.032, -1.18, 0.92, -1.32, 0xd6b061, 0.32, 0.82);
+      const shade = createStageMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.22, 18), 0xfaf0d9, 0.75, 0.0, 0x8c703c, 0.55);
+      shade.position.set(-1.18, 1.82, -1.32);
+      g.add(shade);
+      const loftLight = new THREE.PointLight(0xffd694, 1.1, 4.8);
+      loftLight.position.set(-1.18, 1.72, -1.25);
+      g.add(loftLight);
+
+      g.visible = false;
+      scene.add(g);
+      modernLoftGroup = g;
+      return modernLoftGroup;
+    }
+
+    function ensureCafeWindowGroup() {
+      if (cafeWindowGroup) return cafeWindowGroup;
+      const g = new THREE.Group();
+      g.name = 'CafeWindowStage';
+      const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
+        const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
+        mesh.position.set(x, y, z);
+        g.add(mesh);
+        return mesh;
+      };
+      // Timber floor, wainscot & plaster
+      addBox(7.2, 0.04, 6.2, 0, -0.02, -0.3, 0x6b472b, 0.62, 0.04);
+      addBox(7.2, 0.88, 0.08, 0, 0.44, -2.18, 0x52331f, 0.58, 0.04);
+      addBox(2.5, 2.65, 0.08, -2.35, 2.2, -2.18, 0xe6d9c4, 0.88, 0.0);
+      addBox(2.5, 2.65, 0.08, 2.35, 2.2, -2.18, 0xe6d9c4, 0.88, 0.0);
+      addBox(2.3, 0.7, 0.08, 0, 3.18, -2.18, 0xe6d9c4, 0.88, 0.0);
+      addBox(2.6, 2.15, 0.04, 0, 1.85, -2.5, 0xd68a5c, 0.95, 0.0, 0x734229, 0.65);
+      for (let i = 0; i < 6; i++) {
+        const orbCol = i % 2 === 0 ? 0xffc75c : 0xfa9e6b;
+        const orb = createStageMesh(new THREE.SphereGeometry(0.08 + (i % 2) * 0.04, 12, 12), orbCol, 0.9, 0.0, orbCol, 0.95);
+        orb.position.set(THREE.MathUtils.lerp(-0.88, 0.88, i / 5), 1.25 + (i % 3) * 0.34, -2.38);
+        g.add(orb);
+      }
+      // Brass window mullions & sill
+      addBox(2.4, 0.06, 0.16, 0, 0.90, -2.12, 0x52331f, 0.58, 0.04);
+      for (let c = 0; c < 3; c++) {
+        addBox(0.04, 1.92, 0.05, THREE.MathUtils.lerp(-1.08, 1.08, c / 2), 1.86, -2.12, 0xdbad57, 0.30, 0.85);
+      }
+      addBox(2.2, 0.04, 0.05, 0, 1.86, -2.12, 0xdbad57, 0.30, 0.85);
+      addBox(2.24, 0.07, 0.06, 0, 2.80, -2.12, 0xdbad57, 0.30, 0.85);
+      // Bistro table + espresso cup + pendant amber lamp
+      const tableTop = createStageMesh(new THREE.CylinderGeometry(0.34, 0.34, 0.025, 24), 0x855733, 0.48, 0.05);
+      tableTop.position.set(0.86, 0.74, -1.12);
+      g.add(tableTop);
+      addBox(0.06, 0.72, 0.06, 0.86, 0.36, -1.12, 0x3b2415, 0.55, 0.1);
+      const saucer = createStageMesh(new THREE.CylinderGeometry(0.07, 0.06, 0.01, 18), 0xf5f0e6, 0.25, 0.05);
+      saucer.position.set(0.76, 0.76, -1.04);
+      g.add(saucer);
+      const cup = createStageMesh(new THREE.CylinderGeometry(0.042, 0.036, 0.065, 18), 0xf5f0e6, 0.22, 0.05);
+      cup.position.set(0.76, 0.795, -1.04);
+      g.add(cup);
+      const pendant = createStageMesh(new THREE.SphereGeometry(0.12, 16, 14), 0xffd170, 0.35, 0.0, 0xd18529, 0.85);
+      pendant.position.set(-0.78, 2.08, -1.05);
+      g.add(pendant);
+      const cafeLight = new THREE.PointLight(0xffc266, 1.3, 4.4);
+      cafeLight.position.set(-0.78, 1.98, -1.05);
+      g.add(cafeLight);
+
+      g.visible = false;
+      scene.add(g);
+      cafeWindowGroup = g;
+      return cafeWindowGroup;
+    }
+
+    function syncRoomStageVisibility() {
+      const arHide = isArPassthrough || currentEnvironmentPreset === 'AR Desk Mode';
+      if (arHide) {
+        if (studioRoomRoot) studioRoomRoot.visible = false;
+        if (modernLoftGroup) modernLoftGroup.visible = false;
+        if (cafeWindowGroup) cafeWindowGroup.visible = false;
+        return;
+      }
+      if (currentRoomStage === 'Modern Loft') {
+        ensureModernLoftGroup();
+        if (studioRoomRoot) studioRoomRoot.visible = false;
+        if (modernLoftGroup) modernLoftGroup.visible = true;
+        if (cafeWindowGroup) cafeWindowGroup.visible = false;
+      } else if (currentRoomStage === 'Cafe Window') {
+        ensureCafeWindowGroup();
+        if (studioRoomRoot) studioRoomRoot.visible = false;
+        if (modernLoftGroup) modernLoftGroup.visible = false;
+        if (cafeWindowGroup) cafeWindowGroup.visible = true;
+      } else {
+        if (studioRoomRoot) studioRoomRoot.visible = (currentRoomStage !== 'Studio Stage');
+        if (modernLoftGroup) modernLoftGroup.visible = false;
+        if (cafeWindowGroup) cafeWindowGroup.visible = false;
+      }
+    }
+
+    function applyRoomRealismBlend(blend01) {
+      const num = Number(blend01);
+      roomRealismBlend = Number.isFinite(num) ? THREE.MathUtils.clamp(num, 0.0, 1.0) : 0.0;
+      for (const m of stageRealismMaterials) {
+        if (!m) continue;
+        const baseR = m.userData.baseRoughness !== undefined ? m.userData.baseRoughness : 0.65;
+        m.roughness = THREE.MathUtils.lerp(Math.min(0.95, baseR + 0.12), baseR * 0.85, roomRealismBlend);
+        m.needsUpdate = true;
+      }
+      if (resolvedRenderProfile !== 'SemiRealisticPBR') {
+        const allowOutlines = outlineEnabled && roomRealismBlend < 0.98;
+        mtoonOutlineMaterials.forEach((m) => {
+          m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
+          m.needsUpdate = true;
+        });
+      }
+    }
+
     async function loadStudioRoom() {
       const roomLoader = new GLTFLoader();
       const roomUrl = 'https://appassets.androidplatform.net/assets/models/miyuki_studio_room.glb';
@@ -1814,7 +2139,7 @@
           }
         });
         scene.add(studioRoomRoot);
-        studioRoomRoot.visible = (currentEnvironmentPreset !== 'AR Desk Mode');
+        syncRoomStageVisibility();
         console.log('[Room] Successfully loaded miyuki_studio_room.glb');
       } catch (err) {
         console.warn('[Room] Failed to load miyuki_studio_room.glb:', err);
@@ -1841,6 +2166,7 @@
       if (studioRoomRoot) {
         studioRoomRoot.visible = (matched !== 'AR Desk Mode');
       }
+      syncRoomStageVisibility();
 
       if (vignetteOverlay) {
         vignetteOverlay.style.display = matched === 'AR Desk Mode' ? 'none' : 'block';
@@ -2103,7 +2429,7 @@
 
       setOutline(enabled) {
         outlineEnabled = Boolean(enabled);
-        const allowOutline = outlineEnabled && resolvedRenderProfile !== 'SemiRealisticPBR';
+        const allowOutline = outlineEnabled && resolvedRenderProfile !== 'SemiRealisticPBR' && roomRealismBlend < 0.98;
         mtoonOutlineMaterials.forEach((m) => {
           m.outlineWidthMode = allowOutline ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
           m.needsUpdate = true;
@@ -2177,6 +2503,15 @@
 
       setRenderStyle(mode) {
         applyRenderStyleProfile(mode);
+      },
+
+      setRoomStage(stage) {
+        currentRoomStage = normalizeRoomStage(stage);
+        syncRoomStageVisibility();
+      },
+
+      setRoomRealismBlend(blend01) {
+        applyRoomRealismBlend(blend01);
       }
     };
     notifyAndroid('onBridgeReady', '');
@@ -2710,8 +3045,10 @@
         currentVRM.update(dt);
       }
 
-      // Also apply directly via MORPH_ALIASES for raw .glb (shiba_miyuki.glb)
-      if (!currentVRM) {
+      // Also apply directly via MORPH_ALIASES for raw .glb (shiba_miyuki.glb) or ARKit 52 fallback
+      if (hasArkit52Fallback) {
+        applyArkit52FallbackWeights();
+      } else if (!currentVRM) {
         for (const mesh of skinnedMeshes) {
           const dict = mesh.morphTargetDictionary;
           const infl = mesh.morphTargetInfluences;

@@ -163,6 +163,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewportController.setWeatherPreset(savedSettings.weatherPreset)
         viewportController.setLiveliness(savedSettings.interactionLiveliness)
         viewportController.setRenderStyle(savedSettings.avatarRenderStyle)
+        viewportController.setRoomStage(savedSettings.backdropPreset)
+        viewportController.setRoomRealismBlend(savedSettings.roomRealismBlend)
         modelTarget?.let { (url, name) ->
           viewportController.loadModelUrl(url, name)
         }
@@ -243,6 +245,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     viewportController.setWeatherPreset(currentSettings.weatherPreset)
     viewportController.setLiveliness(currentSettings.interactionLiveliness)
     viewportController.setRenderStyle(currentSettings.avatarRenderStyle)
+    viewportController.setRoomStage(currentSettings.backdropPreset)
+    viewportController.setRoomRealismBlend(currentSettings.roomRealismBlend)
     viewportController.setCameraView(state.activeCameraPreset)
     viewportController.setExpression(state.activeEmotion)
     if (hasExplicitActivity) {
@@ -670,6 +674,22 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     scheduleSaveSettings(updated)
   }
 
+  fun setRoomStage(stage: String) {
+    val clean = MiyukiBridgeScriptBuilder.normalizeRoomStage(stage)
+    val updated = _uiState.value.settings.copy(backdropPreset = clean)
+    _uiState.update { it.copy(settings = updated) }
+    viewportController.setRoomStage(clean)
+    scheduleSaveSettings(updated)
+  }
+
+  fun setRoomRealismBlend(blend01: Float) {
+    val safeBlend = if (blend01.isFinite()) blend01.coerceIn(0f, 1f) else 0f
+    val updated = _uiState.value.settings.copy(roomRealismBlend = safeBlend)
+    _uiState.update { it.copy(settings = updated) }
+    viewportController.setRoomRealismBlend(safeBlend)
+    scheduleSaveSettings(updated)
+  }
+
   fun loadCustomModelFromUri(uri: Uri) {
     viewModelScope.launch {
       _uiState.update { it.copy(statusBannerMessage = "Importing 3D model from storage...") }
@@ -953,6 +973,8 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewportController.setWeatherPreset(merged.settings.weatherPreset)
         viewportController.setLiveliness(merged.settings.interactionLiveliness)
         viewportController.setRenderStyle(merged.settings.avatarRenderStyle)
+        viewportController.setRoomStage(merged.settings.backdropPreset)
+        viewportController.setRoomRealismBlend(merged.settings.roomRealismBlend)
       }.onFailure { err ->
         _uiState.update {
           it.copy(

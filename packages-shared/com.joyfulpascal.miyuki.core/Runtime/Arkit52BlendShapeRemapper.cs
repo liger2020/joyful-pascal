@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace JoyfulPascal.Miyuki.Core
+{
+    /// <summary>
+    /// Maps VRM 1.0 preset expressions, visemes, blinks, and eye gaze onto standard Apple ARKit 52
+    /// blendshapes for third-party glTF/VRM avatars that lack native VRM1 ExpressionKey or VRoid Fcl_* shapes.
+    /// </summary>
+    public static class Arkit52BlendShapeRemapper
+    {
+        public static readonly string[] CanonicalArkit52ShapeNames =
+        {
+            // Eyes (14)
+            "eyeBlinkLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft", "eyeLookUpLeft", "eyeSquintLeft", "eyeWideLeft",
+            "eyeBlinkRight", "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight", "eyeSquintRight", "eyeWideRight",
+            // Jaw (4)
+            "jawForward", "jawLeft", "jawRight", "jawOpen",
+            // Mouth (23)
+            "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
+            "mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight",
+            "mouthDimpleLeft", "mouthDimpleRight", "mouthStretchLeft", "mouthStretchRight",
+            "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
+            "mouthPressLeft", "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight",
+            "mouthUpperUpLeft", "mouthUpperUpRight",
+            // Brows (5)
+            "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
+            // Cheeks (3)
+            "cheekPuff", "cheekSquintLeft", "cheekSquintRight",
+            // Nose (2)
+            "noseSneerLeft", "noseSneerRight",
+            // Tongue (1)
+            "tongueOut"
+        };
+
+        private static readonly Dictionary<string, string> NormalizedToCanonicalMap = BuildNormalizedLookup();
+
+        private static Dictionary<string, string> BuildNormalizedLookup()
+        {
+            var map = new Dictionary<string, string>(CanonicalArkit52ShapeNames.Length, StringComparer.Ordinal);
+            for (int i = 0; i < CanonicalArkit52ShapeNames.Length; i++)
+            {
+                string canonical = CanonicalArkit52ShapeNames[i];
+                map[canonical.ToLowerInvariant()] = canonical;
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// Normalizes a raw mesh blendshape name by stripping common vendor prefixes
+        /// (e.g. ARKit., blendShape1., Face.), removing underscores/spaces/hyphens, and lowercasing.
+        /// Returns empty string when null/whitespace.
+        /// </summary>
+        public static string NormalizeShapeToken(string rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) return string.Empty;
+
+            string s = rawName.Trim();
+            while (true)
+            {
+                if (s.StartsWith("ARKit.", StringComparison.OrdinalIgnoreCase))
+                {
+                    s = s.Substring(6);
+                    continue;
+                }
+                if (s.StartsWith("blendShape1.", StringComparison.OrdinalIgnoreCase))
+                {
+                    s = s.Substring(12);
+                    continue;
+                }
+                if (s.StartsWith("Face.", StringComparison.OrdinalIgnoreCase))
+                {
+                    s = s.Substring(5);
+                    continue;
+                }
+                int dotIdx = s.IndexOf('.');
+                if (dotIdx >= 0 && dotIdx < s.Length - 1)
+                {
+                    string prefix = s.Substring(0, dotIdx);
+                    if (prefix.StartsWith("blendShape", StringComparison.OrdinalIgnoreCase) ||
+                        prefix.Equals("arkit", StringComparison.OrdinalIgnoreCase) ||
+                        prefix.Equals("face", StringComparison.OrdinalIgnoreCase) ||
+                        prefix.Equals("bs", StringComparison.OrdinalIgnoreCase) ||
+                        prefix.Equals("morph", StringComparison.OrdinalIgnoreCase))
+                    {
+                        s = s.Substring(dotIdx + 1);
+                        continue;
+                    }
+                }
+                break;
+            }
+
+            if (s.Length == 0) return string.Empty;
+
+            Span<char> buf = s.Length <= 128 ? stackalloc char[s.Length] : new char[s.Length];
+            int count = 0;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '_' || c == '-' || c == ' ') continue;
+                buf[count++] = char.ToLowerInvariant(c);
+            }
+            return count == 0 ? string.Empty : new string(buf.Slice(0, count));
+        }
+
+        /// <summary>
+        /// Attempts to match a raw blendshape name to one of the 52 canonical Apple ARKit blendshape names.
+        /// </summary>
+        public static bool TryMatchCanonicalArkit52Name(string rawName, out string canonicalName)
+        {
+            string token = NormalizeShapeToken(rawName);
+            if (token.Length > 0 && NormalizedToCanonicalMap.TryGetValue(token, out canonicalName))
+            {
+                return true;
+            }
+
+            canonicalName = string.Empty;
+            return false;
+        }
+
+        /// <summary>
+        /// Builds a lookup from canonical ARKit 52 name to blendshape index on a SkinnedMeshRenderer.
+        /// </summary>
+        public static Dictionary<string, int> BuildMeshArkitIndexMap(SkinnedMeshRenderer smr)
+        {
+            var result = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (smr == null || smr.sharedMesh == null) return result;
+
+            Mesh mesh = smr.sharedMesh;
+            int count = mesh.blendShapeCount;
+            for (int i = 0; i < count; i++)
+            {
+                string shapeName = mesh.GetBlendShapeName(i);
+                if (TryMatchCanonicalArkit52Name(shapeName, out string canonical) && !result.ContainsKey(canonical))
+                {
+                    result[canonical] = i;
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Counts distinct canonical Apple ARKit 52 blendshapes across all SkinnedMeshRenderers under <paramref name="root"/>.
+        /// </summary>
+        public static int DetectArkit52Count(GameObject root)
+        {
+            if (root == null) return 0;
+            SkinnedMeshRenderer[] renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            return DetectArkit52Count(null, renderers);
+        }
+
+        /// <summary>
+        /// Counts distinct canonical Apple ARKit 52 blendshapes across the provided renderers.
+        /// </summary>
+        public static int DetectArkit52Count(SkinnedMeshRenderer primary, SkinnedMeshRenderer[] renderers)
+        {
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            void Scan(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.sharedMesh == null) return;
+                Mesh mesh = smr.sharedMesh;
+                int count = mesh.blendShapeCount;
+                for (int i = 0; i < count; i++)
+                {
+                    if (TryMatchCanonicalArkit52Name(mesh.GetBlendShapeName(i), out string canonical))
+                    {
+                        found.Add(canonical);
+                    }
+                }
+            }
+
+            if (renderers != null)
+            {
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    Scan(renderers[i]);
+                }
+            }
+            if (primary != null)
+            {
+                Scan(primary);
+            }
+
+            return found.Count;
+        }
+
+        /// <summary>
+        /// Evaluates composite Apple ARKit 52 blendshape weights [0..1] from VRM1 emotion, viseme,
+        /// blink, and eye-look inputs, zeroing previously active shapes that are no longer driven.
+        /// </summary>
+        public static void EvaluateCompositeArkit52Weights(
+            IReadOnlyDictionary<string, float> emotionWeights,
+            IReadOnlyDictionary<string, float> visemeWeights,
+            float blinkWeight,
+            float blinkLeftExtra,
+            float blinkRightExtra,
+            float lookUpWeight,
+            float lookDownWeight,
+            float lookLeftWeight,
+            float lookRightWeight,
+            Dictionary<string, float> outWeights)
+        {
+            if (outWeights == null) return;
+
+            for (int i = 0; i < CanonicalArkit52ShapeNames.Length; i++)
+            {
+                outWeights[CanonicalArkit52ShapeNames[i]] = 0f;
+            }
+
+            void Add(string shape, float delta)
+            {
+                if (delta <= 0f) return;
+                outWeights.TryGetValue(shape, out float cur);
+                outWeights[shape] = Mathf.Clamp01(cur + delta);
+            }
+
+            float Read(IReadOnlyDictionary<string, float> dict, string key)
+            {
+                if (dict == null || !dict.TryGetValue(key, out float val)) return 0f;
+                return (!float.IsNaN(val) && !float.IsInfinity(val)) ? Mathf.Clamp01(val) : 0f;
+            }
+
+            // 1. Emotions
+            float happy = Read(emotionWeights, "happy");
+            if (happy > 0f)
+            {
+                Add("mouthSmileLeft", happy * 0.85f);
+                Add("mouthSmileRight", happy * 0.85f);
+                Add("cheekSquintLeft", happy * 0.55f);
+                Add("cheekSquintRight", happy * 0.55f);
+                Add("eyeSquintLeft", happy * 0.35f);
+                Add("eyeSquintRight", happy * 0.35f);
+                Add("browOuterUpLeft", happy * 0.15f);
+                Add("browOuterUpRight", happy * 0.15f);
+            }
+
+            float relaxed = Read(emotionWeights, "relaxed");
+            if (relaxed > 0f)
+            {
+                Add("mouthSmileLeft", relaxed * 0.42f);
+                Add("mouthSmileRight", relaxed * 0.42f);
+                Add("eyeSquintLeft", relaxed * 0.28f);
+                Add("eyeSquintRight", relaxed * 0.28f);
+                Add("browInnerUp", relaxed * 0.14f);
+            }
+
+            float sad = Read(emotionWeights, "sad");
+            if (sad > 0f)
+            {
+                Add("mouthFrownLeft", sad * 0.72f);
+                Add("mouthFrownRight", sad * 0.72f);
+                Add("browInnerUp", sad * 0.75f);
+                Add("browDownLeft", sad * 0.20f);
+                Add("browDownRight", sad * 0.20f);
+                Add("mouthShrugLower", sad * 0.25f);
+            }
+
+            float angry = Read(emotionWeights, "angry");
+            if (angry > 0f)
+            {
+                Add("browDownLeft", angry * 0.85f);
+                Add("browDownRight", angry * 0.85f);
+                Add("noseSneerLeft", angry * 0.45f);
+                Add("noseSneerRight", angry * 0.45f);
+                Add("mouthFrownLeft", angry * 0.45f);
+                Add("mouthFrownRight", angry * 0.45f);
+                Add("mouthPressLeft", angry * 0.35f);
+                Add("mouthPressRight", angry * 0.35f);
+                Add("jawForward", angry * 0.20f);
+            }
+
+            float surprised = Read(emotionWeights, "surprised");
+            if (surprised > 0f)
+            {
+                Add("eyeWideLeft", surprised * 0.80f);
+                Add("eyeWideRight", surprised * 0.80f);
+                Add("browInnerUp", surprised * 0.70f);
+                Add("browOuterUpLeft", surprised * 0.65f);
+                Add("browOuterUpRight", surprised * 0.65f);
+                Add("jawOpen", surprised * 0.38f);
+            }
+
+            // 2. Lip-sync visemes
+            float aa = Read(visemeWeights, "aa");
+            if (aa > 0f)
+            {
+                Add("jawOpen", aa * 0.78f);
+                Add("mouthLowerDownLeft", aa * 0.35f);
+                Add("mouthLowerDownRight", aa * 0.35f);
+            }
+
+            float ih = Read(visemeWeights, "ih");
+            if (ih > 0f)
+            {
+                Add("mouthStretchLeft", ih * 0.55f);
+                Add("mouthStretchRight", ih * 0.55f);
+                Add("mouthUpperUpLeft", ih * 0.25f);
+                Add("mouthUpperUpRight", ih * 0.25f);
+                Add("jawOpen", ih * 0.22f);
+            }
+
+            float ou = Read(visemeWeights, "ou");
+            if (ou > 0f)
+            {
+                Add("mouthPucker", ou * 0.82f);
+                Add("mouthFunnel", ou * 0.45f);
+                Add("jawOpen", ou * 0.25f);
+            }
+
+            float ee = Read(visemeWeights, "ee");
+            if (ee > 0f)
+            {
+                Add("mouthStretchLeft", ee * 0.65f);
+                Add("mouthStretchRight", ee * 0.65f);
+                Add("mouthSmileLeft", ee * 0.30f);
+                Add("mouthSmileRight", ee * 0.30f);
+                Add("jawOpen", ee * 0.20f);
+            }
+
+            float oh = Read(visemeWeights, "oh");
+            if (oh > 0f)
+            {
+                Add("mouthFunnel", oh * 0.82f);
+                Add("jawOpen", oh * 0.52f);
+                Add("mouthPucker", oh * 0.35f);
+            }
+
+            // 3. Blink
+            float safeBlink = (!float.IsNaN(blinkWeight) && !float.IsInfinity(blinkWeight)) ? Mathf.Clamp01(blinkWeight) : 0f;
+            float safeBlinkL = (!float.IsNaN(blinkLeftExtra) && !float.IsInfinity(blinkLeftExtra)) ? Mathf.Clamp01(blinkLeftExtra) : 0f;
+            float safeBlinkR = (!float.IsNaN(blinkRightExtra) && !float.IsInfinity(blinkRightExtra)) ? Mathf.Clamp01(blinkRightExtra) : 0f;
+            Add("eyeBlinkLeft", Mathf.Max(safeBlink, safeBlinkL));
+            Add("eyeBlinkRight", Mathf.Max(safeBlink, safeBlinkR));
+
+            // 4. Eye gaze
+            float safeUp = (!float.IsNaN(lookUpWeight) && !float.IsInfinity(lookUpWeight)) ? Mathf.Clamp01(lookUpWeight) : 0f;
+            float safeDown = (!float.IsNaN(lookDownWeight) && !float.IsInfinity(lookDownWeight)) ? Mathf.Clamp01(lookDownWeight) : 0f;
+            float safeLeft = (!float.IsNaN(lookLeftWeight) && !float.IsInfinity(lookLeftWeight)) ? Mathf.Clamp01(lookLeftWeight) : 0f;
+            float safeRight = (!float.IsNaN(lookRightWeight) && !float.IsInfinity(lookRightWeight)) ? Mathf.Clamp01(lookRightWeight) : 0f;
+
+            if (safeUp > 0f)
+            {
+                Add("eyeLookUpLeft", safeUp);
+                Add("eyeLookUpRight", safeUp);
+            }
+            if (safeDown > 0f)
+            {
+                Add("eyeLookDownLeft", safeDown);
+                Add("eyeLookDownRight", safeDown);
+            }
+            if (safeLeft > 0f)
+            {
+                Add("eyeLookOutLeft", safeLeft);
+                Add("eyeLookInRight", safeLeft);
+            }
+            if (safeRight > 0f)
+            {
+                Add("eyeLookInLeft", safeRight);
+                Add("eyeLookOutRight", safeRight);
+            }
+        }
+    }
+}

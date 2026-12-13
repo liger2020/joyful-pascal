@@ -212,6 +212,22 @@ namespace JoyfulPascal.Desktop.Storage
                 activeModelSource = CleanString(src.activeModelSource, "shiba_miyuki.vrm", 256, allowNewlines: false),
                 interactionLiveliness = InteractionLivelinessProfile.Normalize(src.interactionLiveliness),
                 avatarRenderStyle = AvatarStyleProfileHelper.NormalizeMode(src.avatarRenderStyle),
+                avatarSeatHeightOffset = SanitizeFloat(
+                    src.avatarSeatHeightOffset,
+                    0f,
+                    AvatarCalibrationProfile.MinSeatHeightOffsetMeters,
+                    AvatarCalibrationProfile.MaxSeatHeightOffsetMeters),
+                avatarEyeLevelOffset = SanitizeFloat(
+                    src.avatarEyeLevelOffset,
+                    0f,
+                    AvatarCalibrationProfile.MinEyeLevelOffsetMeters,
+                    AvatarCalibrationProfile.MaxEyeLevelOffsetMeters),
+                avatarTeacupGripOffset = SanitizeFloat(
+                    src.avatarTeacupGripOffset,
+                    0f,
+                    AvatarCalibrationProfile.MinTeacupGripOffsetMeters,
+                    AvatarCalibrationProfile.MaxTeacupGripOffsetMeters),
+                roomRealismBlend = SanitizeFloat(src.roomRealismBlend, 0f, 0f, 1f),
                 bodyProportions = new BodyProportionsDto
                 {
                     bustSize = SanitizeFloat(body.bustSize, 0f, 0f, 1.5f),
@@ -678,17 +694,7 @@ namespace JoyfulPascal.Desktop.Storage
 
         private static string NormalizeBackdropPreset(string raw)
         {
-            if (string.IsNullOrWhiteSpace(raw)) return "Cozy Study Desk";
-            string n = raw.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ");
-            if (n.Contains("stage") || n.Contains("minimal") || n.Contains("webgl"))
-            {
-                return "Studio Stage";
-            }
-            if (n.Contains("anime") || n.Contains("2.5d") || n == "option a" || n == "a" || n == "room")
-            {
-                return "Anime Room";
-            }
-            return "Cozy Study Desk";
+            return MiyukiBackdropController.NormalizePresetName(raw);
         }
 
         public static string NormalizeWorkPeriod(string raw)
@@ -790,6 +796,10 @@ namespace JoyfulPascal.Desktop.Storage
             dto.activeModelSource = ReadString(obj, "activeModelSource", dto.activeModelSource);
             dto.interactionLiveliness = ReadString(obj, "interactionLiveliness", dto.interactionLiveliness);
             dto.avatarRenderStyle = ReadString(obj, "avatarRenderStyle", dto.avatarRenderStyle);
+            dto.avatarSeatHeightOffset = ReadFloat(obj, "avatarSeatHeightOffset", dto.avatarSeatHeightOffset);
+            dto.avatarEyeLevelOffset = ReadFloat(obj, "avatarEyeLevelOffset", dto.avatarEyeLevelOffset);
+            dto.avatarTeacupGripOffset = ReadFloat(obj, "avatarTeacupGripOffset", dto.avatarTeacupGripOffset);
+            dto.roomRealismBlend = ReadFloat(obj, "roomRealismBlend", dto.roomRealismBlend);
 
             Dictionary<string, object> bodyObj = GetObject(obj, "bodyProportions");
             if (bodyObj != null)
@@ -1100,6 +1110,10 @@ namespace JoyfulPascal.Desktop.Storage
                 { "activeModelSource", s.activeModelSource },
                 { "interactionLiveliness", InteractionLivelinessProfile.Normalize(s.interactionLiveliness) },
                 { "avatarRenderStyle", AvatarStyleProfileHelper.NormalizeMode(s.avatarRenderStyle) },
+                { "avatarSeatHeightOffset", s.avatarSeatHeightOffset },
+                { "avatarEyeLevelOffset", s.avatarEyeLevelOffset },
+                { "avatarTeacupGripOffset", s.avatarTeacupGripOffset },
+                { "roomRealismBlend", s.roomRealismBlend },
                 {
                     "bodyProportions", new Dictionary<string, object>
                     {

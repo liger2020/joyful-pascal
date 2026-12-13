@@ -47,7 +47,12 @@ data class CompanionSettings(
   val activeModelSource: String = "shiba_miyuki.vrm",
   val bodyProportions: BodyProportions = BodyProportions(),
   val interactionLiveliness: String = "natural",
-  val avatarRenderStyle: String = "Auto"
+  val avatarRenderStyle: String = "Auto",
+  val backdropPreset: String = "Cozy Study Desk",
+  val roomRealismBlend: Float = 0.0f,
+  val avatarSeatHeightOffset: Float = 0.0f,
+  val avatarEyeLevelOffset: Float = 0.0f,
+  val avatarTeacupGripOffset: Float = 0.0f
 ) {
   companion object {
     const val DEFAULT_MIYUKI_SYSTEM_PROMPT =

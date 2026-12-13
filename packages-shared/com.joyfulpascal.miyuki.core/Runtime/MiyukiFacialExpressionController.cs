@@ -107,13 +107,22 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly VisemeCoarticulationDamper _visemeDamper = new VisemeCoarticulationDamper(ValidVisemes);
         private readonly Dictionary<string, float> _visemeWeightsOut = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _currentEmotionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _currentVisemeWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _microExpressionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _arkitWeightsBuffer = new Dictionary<string, float>(64, StringComparer.Ordinal);
 
         private readonly Dictionary<SkinnedMeshRenderer, Dictionary<string, int>> _meshBlendShapeIndexCache =
+            new Dictionary<SkinnedMeshRenderer, Dictionary<string, int>>(12);
+        private readonly Dictionary<SkinnedMeshRenderer, Dictionary<string, int>> _meshArkitIndexCache =
             new Dictionary<SkinnedMeshRenderer, Dictionary<string, int>>(12);
         private readonly HashSet<ExpressionKey> _vrmRuntimeExpressionKeys = new HashSet<ExpressionKey>();
         private Vrm10Instance _cachedVrmKeysOwner;
         private bool _vrmCacheBuilt;
+        private bool _arkitDetectionEvaluated;
+        private bool _hasArkit52Fallback;
+        private int _detectedArkit52Count;
+        private SkinnedMeshRenderer _lastArkitPrimaryMesh;
+        private int _lastArkitMeshArrayLen = -1;
         private readonly Dictionary<string, ExpressionKey> _customExpressionKeyCache =
             new Dictionary<string, ExpressionKey>(16, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, CachedMorphBinding[]> _customMorphBindingCache =
@@ -123,11 +132,16 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _useCoarticulatedVisemes;
         private float _expressionBlendSeconds = 0.16f;
         private float _currentBlinkWeight;
+        private float _currentBlinkLeftExtra;
+        private float _currentBlinkRightExtra;
         private float _coupledJawOpenWeight;
         private float _coupledCheekSmileWeight;
         private float _sitChairDrapeWeight;
         private float _leanDeskDrapeWeight;
         private float _asmrLookUpWeight;
+        private float _currentLookDownWeight;
+        private float _currentLookLeftWeight;
+        private float _currentLookRightWeight;
         private float _asmrConvergenceDeg;
 
         private float _currentBust;
@@ -160,6 +174,8 @@ namespace JoyfulPascal.Miyuki.Core
         public float CurrentThigh => _currentThigh;
         public float HappyWeight => _currentEmotionWeights.TryGetValue("happy", out float v) ? v : 0f;
         public bool IsVrmCacheBuilt => _vrmCacheBuilt;
+        public bool HasArkit52Fallback => _hasArkit52Fallback;
+        public int DetectedArkit52Count => _detectedArkit52Count;
 
         public void InitializeEmotionWeights(string currentEmotion)
         {
@@ -173,9 +189,15 @@ namespace JoyfulPascal.Miyuki.Core
         {
             _cachedVrmKeysOwner = null;
             _vrmCacheBuilt = false;
+            _arkitDetectionEvaluated = false;
+            _hasArkit52Fallback = false;
+            _detectedArkit52Count = 0;
+            _lastArkitPrimaryMesh = null;
+            _lastArkitMeshArrayLen = -1;
             _vrmRuntimeExpressionKeys.Clear();
             _customMorphBindingCache.Clear();
             _meshBlendShapeIndexCache.Clear();
+            _meshArkitIndexCache.Clear();
         }
 
         public static bool IsVrmRuntimeReady(Vrm10Instance vrmInstance)
@@ -308,7 +330,13 @@ namespace JoyfulPascal.Miyuki.Core
             if (IsBlinkSuppressedEmotion(cleanEmotion))
             {
                 _currentBlinkWeight = 0f;
+                _currentBlinkLeftExtra = 0f;
+                _currentBlinkRightExtra = 0f;
                 ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+            }
+            else
+            {
+                FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
             }
         }
 
@@ -325,6 +353,7 @@ namespace JoyfulPascal.Miyuki.Core
             float alpha = 1f - Mathf.Exp(-dt / Mathf.Max(0.04f, _expressionBlendSeconds));
             bool addSpeechWarmth = isSpeaking && string.Equals(currentEmotion, "neutral", StringComparison.OrdinalIgnoreCase);
 
+            bool anyEmotionUpdated = false;
             foreach (var kvp in EmotionBlendShapeMap)
             {
                 float goal = string.Equals(kvp.Key, currentEmotion, StringComparison.OrdinalIgnoreCase) ? 1f : 0f;
@@ -345,6 +374,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 if (itemChanged || addSpeechWarmth)
                 {
+                    anyEmotionUpdated = true;
                     ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, cur, vrmInstance, characterMesh, characterMeshes);
                 }
             }
@@ -352,7 +382,13 @@ namespace JoyfulPascal.Miyuki.Core
             if (IsBlinkSuppressedEmotion(currentEmotion) && _currentBlinkWeight > 0f)
             {
                 _currentBlinkWeight = 0f;
+                _currentBlinkLeftExtra = 0f;
+                _currentBlinkRightExtra = 0f;
                 ApplyBlinkWeights(0f, vrmInstance, characterMesh, characterMeshes);
+            }
+            else if (anyEmotionUpdated)
+            {
+                FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
             }
         }
 
@@ -391,6 +427,10 @@ namespace JoyfulPascal.Miyuki.Core
             else if (_currentBlinkWeight > 0.002f)
             {
                 ApplyBlinkWeights(_currentBlinkWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+            else
+            {
+                FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes, _currentBlinkWeight);
             }
         }
 
@@ -489,6 +529,7 @@ namespace JoyfulPascal.Miyuki.Core
             SkinnedMeshRenderer[] characterMeshes)
         {
             ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, weight01, vrmInstance, characterMesh, characterMeshes);
+            FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes, weight01);
         }
 
         public void SetViseme(
@@ -559,10 +600,12 @@ namespace JoyfulPascal.Miyuki.Core
                 else if (string.Equals(kvp.Key, "ee", StringComparison.OrdinalIgnoreCase)) eeW = w01;
                 else if (string.Equals(kvp.Key, "oh", StringComparison.OrdinalIgnoreCase)) ohW = w01;
 
+                _currentVisemeWeights[kvp.Key] = w01;
                 ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01, vrmInstance, characterMesh, characterMeshes);
             }
 
             UpdateCoupledJawAndCheekWeights(aaW, ihW, ouW, eeW, ohW, currentEmotion, isSpeaking);
+            FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
         }
 
         public void StepVisemeCoarticulation(
@@ -590,10 +633,12 @@ namespace JoyfulPascal.Miyuki.Core
                 else if (string.Equals(kvp.Key, "ee", StringComparison.OrdinalIgnoreCase)) eeW = w01;
                 else if (string.Equals(kvp.Key, "oh", StringComparison.OrdinalIgnoreCase)) ohW = w01;
 
+                _currentVisemeWeights[kvp.Key] = w01;
                 ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01, vrmInstance, characterMesh, characterMeshes);
             }
 
             UpdateCoupledJawAndCheekWeights(aaW, ihW, ouW, eeW, ohW, currentEmotion, isSpeaking);
+            FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
 
             if (!isSpeaking && !anyActive)
             {
@@ -765,6 +810,7 @@ namespace JoyfulPascal.Miyuki.Core
             SkinnedMeshRenderer[] characterMeshes)
         {
             ApplyPresetExpressionWeight(ExpressionPreset.lookUp, LookUpFallbackShapeNames, weight01, vrmInstance, characterMesh, characterMeshes);
+            FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
         }
 
         public void ApplyAsmrEyeGazeOverlay(Animator characterAnimator, MiyukiAvatarPoseCompositor poseCompositor)
@@ -974,6 +1020,8 @@ namespace JoyfulPascal.Miyuki.Core
             float winkExtraL = Mathf.Max(0f, GetClampedWeight(weights, "blinkLeft") - blink);
             float winkExtraR = Mathf.Max(0f, GetClampedWeight(weights, "blinkRight") - blink);
             _currentBlinkWeight = blink;
+            _currentBlinkLeftExtra = GetClampedWeight(weights, "blinkLeft");
+            _currentBlinkRightExtra = GetClampedWeight(weights, "blinkRight");
             ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, blink, vrmInstance, characterMesh, characterMeshes);
             ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, winkExtraL, vrmInstance, characterMesh, characterMeshes);
             ApplyPresetExpressionWeight(ExpressionPreset.blinkRight, BlinkRightFallbackShapeNames, winkExtraR, vrmInstance, characterMesh, characterMeshes);
@@ -981,13 +1029,20 @@ namespace JoyfulPascal.Miyuki.Core
             foreach (var kvp in VisemeBlendShapeMap)
             {
                 float w = GetClampedWeight(weights, kvp.Key);
+                _currentVisemeWeights[kvp.Key] = w;
                 ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w, vrmInstance, characterMesh, characterMeshes);
             }
 
-            ApplyPresetExpressionWeight(ExpressionPreset.lookUp, LookUpFallbackShapeNames, GetClampedWeight(weights, "lookUp"), vrmInstance, characterMesh, characterMeshes);
-            ApplyPresetExpressionWeight(ExpressionPreset.lookDown, LookDownFallbackShapeNames, GetClampedWeight(weights, "lookDown"), vrmInstance, characterMesh, characterMeshes);
-            ApplyPresetExpressionWeight(ExpressionPreset.lookLeft, LookLeftFallbackShapeNames, GetClampedWeight(weights, "lookLeft"), vrmInstance, characterMesh, characterMeshes);
-            ApplyPresetExpressionWeight(ExpressionPreset.lookRight, LookRightFallbackShapeNames, GetClampedWeight(weights, "lookRight"), vrmInstance, characterMesh, characterMeshes);
+            _asmrLookUpWeight = GetClampedWeight(weights, "lookUp");
+            _currentLookDownWeight = GetClampedWeight(weights, "lookDown");
+            _currentLookLeftWeight = GetClampedWeight(weights, "lookLeft");
+            _currentLookRightWeight = GetClampedWeight(weights, "lookRight");
+            ApplyPresetExpressionWeight(ExpressionPreset.lookUp, LookUpFallbackShapeNames, _asmrLookUpWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookDown, LookDownFallbackShapeNames, _currentLookDownWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookLeft, LookLeftFallbackShapeNames, _currentLookLeftWeight, vrmInstance, characterMesh, characterMeshes);
+            ApplyPresetExpressionWeight(ExpressionPreset.lookRight, LookRightFallbackShapeNames, _currentLookRightWeight, vrmInstance, characterMesh, characterMeshes);
+
+            FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
 
             ApplyCustomExpressionWeight("cheekBlush", GetClampedWeight(weights, "cheekBlush"), vrmInstance, characterMesh, characterMeshes);
             ApplyCustomExpressionWeight("softCatSmile", GetClampedWeight(weights, "softCatSmile"), vrmInstance, characterMesh, characterMeshes);
@@ -1026,6 +1081,12 @@ namespace JoyfulPascal.Miyuki.Core
             SkinnedMeshRenderer[] characterMeshes,
             MiyukiAvatarPoseCompositor poseCompositor)
         {
+            _currentBlinkLeftExtra = 0f;
+            _currentBlinkRightExtra = 0f;
+            _asmrLookUpWeight = 0f;
+            _currentLookDownWeight = 0f;
+            _currentLookLeftWeight = 0f;
+            _currentLookRightWeight = 0f;
             ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
             ApplyPresetExpressionWeight(ExpressionPreset.blinkRight, BlinkRightFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
             ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
@@ -1162,6 +1223,135 @@ namespace JoyfulPascal.Miyuki.Core
             if (idx >= 0)
             {
                 smr.SetBlendShapeWeight(idx, weight);
+            }
+        }
+
+        private void EnsureArkit52FallbackDetection(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            EnsureVrmExpressionCache(vrmInstance);
+            int meshArrLen = characterMeshes != null ? characterMeshes.Length : 0;
+            if (_arkitDetectionEvaluated &&
+                _lastArkitPrimaryMesh == characterMesh &&
+                _lastArkitMeshArrayLen == meshArrLen)
+            {
+                return;
+            }
+
+            _arkitDetectionEvaluated = true;
+            _lastArkitPrimaryMesh = characterMesh;
+            _lastArkitMeshArrayLen = meshArrLen;
+
+            bool hasVrm1Preset = IsVrmRuntimeReady(vrmInstance) && (
+                _vrmRuntimeExpressionKeys.Contains(GetPresetExpressionKey(ExpressionPreset.happy)) ||
+                _vrmRuntimeExpressionKeys.Contains(GetPresetExpressionKey(ExpressionPreset.aa)) ||
+                _vrmRuntimeExpressionKeys.Contains(PresetBlinkKey));
+
+            bool hasNativeShape = HasAnyShapeName(characterMesh, characterMeshes,
+                "Face.M_F00_000_00_Fcl_ALL_Joy",
+                "Face.M_F00_000_00_Fcl_MTH_A",
+                "Face.M_F00_000_00_Fcl_EYE_Close",
+                "happy",
+                "aa",
+                "blink");
+
+            _detectedArkit52Count = Arkit52BlendShapeRemapper.DetectArkit52Count(characterMesh, characterMeshes);
+            _hasArkit52Fallback = !hasVrm1Preset && !hasNativeShape && _detectedArkit52Count > 0;
+        }
+
+        private static bool HasAnyShapeName(
+            SkinnedMeshRenderer primary,
+            SkinnedMeshRenderer[] meshes,
+            params string[] candidateNames)
+        {
+            bool CheckRenderer(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.sharedMesh == null) return false;
+                Mesh mesh = smr.sharedMesh;
+                for (int i = 0; i < candidateNames.Length; i++)
+                {
+                    if (mesh.GetBlendShapeIndex(candidateNames[i]) >= 0) return true;
+                }
+                return false;
+            }
+
+            if (CheckRenderer(primary)) return true;
+            if (meshes != null)
+            {
+                for (int i = 0; i < meshes.Length; i++)
+                {
+                    if (CheckRenderer(meshes[i])) return true;
+                }
+            }
+            return false;
+        }
+
+        private void FlushArkit52FallbackIfActive(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes,
+            float? effectiveBlinkOverride = null)
+        {
+            EnsureArkit52FallbackDetection(vrmInstance, characterMesh, characterMeshes);
+            if (!_hasArkit52Fallback) return;
+
+            float effBlink = effectiveBlinkOverride.HasValue
+                ? Mathf.Clamp01(effectiveBlinkOverride.Value)
+                : _currentBlinkWeight;
+
+            Arkit52BlendShapeRemapper.EvaluateCompositeArkit52Weights(
+                _currentEmotionWeights,
+                _currentVisemeWeights,
+                effBlink,
+                _currentBlinkLeftExtra,
+                _currentBlinkRightExtra,
+                _asmrLookUpWeight,
+                _currentLookDownWeight,
+                _currentLookLeftWeight,
+                _currentLookRightWeight,
+                _arkitWeightsBuffer);
+
+            void ApplyToMesh(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.sharedMesh == null) return;
+                if (!_meshArkitIndexCache.TryGetValue(smr, out Dictionary<string, int> arkitMap))
+                {
+                    arkitMap = Arkit52BlendShapeRemapper.BuildMeshArkitIndexMap(smr);
+                    _meshArkitIndexCache[smr] = arkitMap;
+                }
+                if (arkitMap.Count == 0) return;
+
+                foreach (var kvp in arkitMap)
+                {
+                    float w01 = _arkitWeightsBuffer.TryGetValue(kvp.Key, out float val) ? val : 0f;
+                    smr.SetBlendShapeWeight(kvp.Value, Mathf.Clamp(w01 * 100f, 0f, 100f));
+                }
+            }
+
+            if (characterMeshes != null)
+            {
+                for (int i = 0; i < characterMeshes.Length; i++)
+                {
+                    ApplyToMesh(characterMeshes[i]);
+                }
+            }
+            if (characterMesh != null)
+            {
+                bool alreadyApplied = false;
+                if (characterMeshes != null)
+                {
+                    for (int i = 0; i < characterMeshes.Length; i++)
+                    {
+                        if (characterMeshes[i] == characterMesh)
+                        {
+                            alreadyApplied = true;
+                            break;
+                        }
+                    }
+                }
+                if (!alreadyApplied) ApplyToMesh(characterMesh);
             }
         }
     }

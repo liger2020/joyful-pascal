@@ -52,6 +52,18 @@ PRESET_RECIPES: dict[str, list[tuple[str, float]]] = {
         ("bf_emma", 0.55),
         ("af_sky", 0.45),
     ],
+    "aria_natural": [
+        ("af_bella", 0.65),
+        ("af_heart", 0.35),
+    ],
+    "claire_studio": [
+        ("af_nicole", 0.60),
+        ("af_sky", 0.40),
+    ],
+    "elena_warm": [
+        ("bf_emma", 0.60),
+        ("af_bella", 0.40),
+    ],
 }
 
 PRESET_METADATA: dict[str, dict[str, str]] = {
@@ -69,6 +81,21 @@ PRESET_METADATA: dict[str, dict[str, str]] = {
         "id": "miyuki_cool",
         "name": "Miyuki Cool",
         "description": "Composed, crisp blend (0.55 bf_emma + 0.45 af_sky)",
+    },
+    "aria_natural": {
+        "id": "aria_natural",
+        "name": "Aria Natural (Realistic)",
+        "description": "Natural warm Kokoro blend (0.65 af_bella + 0.35 af_heart)",
+    },
+    "claire_studio": {
+        "id": "claire_studio",
+        "name": "Claire Studio (Realistic)",
+        "description": "Poised studio Kokoro blend (0.60 af_nicole + 0.40 af_sky)",
+    },
+    "elena_warm": {
+        "id": "elena_warm",
+        "name": "Elena Warm (Realistic)",
+        "description": "Warm documentary Kokoro blend (0.60 bf_emma + 0.40 af_bella)",
     },
 }
 

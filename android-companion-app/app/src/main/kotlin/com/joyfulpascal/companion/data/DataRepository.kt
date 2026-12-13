@@ -79,6 +79,21 @@ class DataRepository(
       }
     }
 
+    internal fun normalizeBackdropPreset(raw: String): String {
+      val n = raw.trim().replace("_", " ").replace("-", " ").lowercase()
+      return when {
+        n.contains("loft") -> "Modern Loft"
+        n.contains("cafe") || n.contains("bistro") -> "Cafe Window"
+        n.contains("stage") || n.contains("minimal") || n.contains("webgl") -> "Studio Stage"
+        n.contains("anime") || n.contains("2.5d") || n == "room" -> "Anime Room"
+        else -> "Cozy Study Desk"
+      }
+    }
+
+    internal fun sanitizeRoomRealismBlend(value: Float): Float {
+      return if (value.isFinite()) value.coerceIn(0.0f, 1.0f) else 0.0f
+    }
+
     internal fun sanitizeImportedChatMessage(msg: ChatMessage): ChatMessage {
       val safeTps = msg.tokensPerSec?.takeIf { it.isFinite() && it > 0f }
       return msg.copy(
@@ -199,7 +214,9 @@ class DataRepository(
         val decoded = json.decodeFromString<CompanionSettings>(decrypted)
         decoded.copy(
           workPeriod = normalizeWorkPeriod(decoded.workPeriod),
-          weatherPreset = normalizeWeatherPreset(decoded.weatherPreset)
+          weatherPreset = normalizeWeatherPreset(decoded.weatherPreset),
+          backdropPreset = normalizeBackdropPreset(decoded.backdropPreset),
+          roomRealismBlend = sanitizeRoomRealismBlend(decoded.roomRealismBlend)
         )
       } catch (e: Exception) {
         safeLogW(TAG, "Failed to decode encrypted companion settings, falling back to defaults", e)
@@ -219,7 +236,9 @@ class DataRepository(
         val settings = json.decodeFromString<CompanionSettings>(jsonStr)
         val normalized = settings.copy(
           workPeriod = normalizeWorkPeriod(settings.workPeriod),
-          weatherPreset = normalizeWeatherPreset(settings.weatherPreset)
+          weatherPreset = normalizeWeatherPreset(settings.weatherPreset),
+          backdropPreset = normalizeBackdropPreset(settings.backdropPreset),
+          roomRealismBlend = sanitizeRoomRealismBlend(settings.roomRealismBlend)
         )
         // Automatically migrate to encrypted storage
         saveSettingsLocked(normalized)
@@ -244,7 +263,9 @@ class DataRepository(
   private fun saveSettingsLocked(settings: CompanionSettings) {
     val normalized = settings.copy(
       workPeriod = normalizeWorkPeriod(settings.workPeriod),
-      weatherPreset = normalizeWeatherPreset(settings.weatherPreset)
+      weatherPreset = normalizeWeatherPreset(settings.weatherPreset),
+      backdropPreset = normalizeBackdropPreset(settings.backdropPreset),
+      roomRealismBlend = sanitizeRoomRealismBlend(settings.roomRealismBlend)
     )
     val jsonString = json.encodeToString(normalized)
     val encrypted = cryptoManager.encrypt(jsonString)
@@ -726,7 +747,9 @@ class DataRepository(
   fun applyMergedSyncBundle(merged: CompanionSyncBundle) = synchronized(repoLock) {
     val normalizedSettings = merged.settings.copy(
       workPeriod = normalizeWorkPeriod(merged.settings.workPeriod),
-      weatherPreset = normalizeWeatherPreset(merged.settings.weatherPreset)
+      weatherPreset = normalizeWeatherPreset(merged.settings.weatherPreset),
+      backdropPreset = normalizeBackdropPreset(merged.settings.backdropPreset),
+      roomRealismBlend = sanitizeRoomRealismBlend(merged.settings.roomRealismBlend)
     )
     saveSettingsLocked(normalizedSettings)
 

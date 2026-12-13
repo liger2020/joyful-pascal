@@ -992,5 +992,93 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             Assert.That(bridge.IblProbeController.IsIblActive, Is.False);
             Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.Neutral));
         }
+
+        [UnityTest]
+        public IEnumerator Round24E_CaptureRoomsAndCalibrationShowcaseRenders()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var volume = UnityEngine.Object.FindAnyObjectByType<UnityEngine.Rendering.Volume>();
+            Camera mainCam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(volume, Is.Not.Null);
+            Assert.That(mainCam, Is.Not.Null);
+
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string round24eDir = Path.Combine(repoRoot, "renders", "round24e");
+            Directory.CreateDirectory(round24eDir);
+
+            // 1. Modern Loft + SemiRealisticPBR + Room Realism Blend 0.75 + Morning
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            app.CompanionUi.CloseAllDrawers();
+            bridge.SetBackdropPreset("Modern Loft");
+            bridge.SetEnvironmentPreset("Daylight Sun");
+            bridge.SetWorkPeriod("Morning", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            bridge.SetAvatarRenderStyle("SemiRealisticPBR");
+            bridge.SetRoomRealismBlend(0.75f);
+            bridge.SetExpression("happy");
+            bridge.SetGesture("Idle", 0f);
+            yield return new WaitForSeconds(0.55f);
+
+            Assert.That(bridge.BackdropController.ActivePreset, Is.EqualTo(StudioBackdropPreset.ModernLoft));
+            Assert.That(bridge.BackdropController.ModernLoftRoot.activeSelf, Is.True);
+            Assert.That(Shader.GetGlobalFloat("_MiyukiRoomRealismBlend"), Is.EqualTo(0.75f).Within(0.001f));
+
+            string loftPath = Path.Combine(round24eDir, "modern_loft_pbr_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, loftPath);
+            AssertHudHasVisiblePixels(loftPath);
+
+            // 2. Cafe Window + Sunset
+            bridge.SetBackdropPreset("Cafe Window");
+            bridge.SetEnvironmentPreset("Sunset Warmth");
+            bridge.SetWorkPeriod("Sunset", immediate: true);
+            bridge.SetExpression("relaxed");
+            yield return new WaitForSeconds(0.55f);
+
+            Assert.That(bridge.BackdropController.ActivePreset, Is.EqualTo(StudioBackdropPreset.CafeWindow));
+            Assert.That(bridge.BackdropController.CafeWindowRoot.activeSelf, Is.True);
+
+            string cafePath = Path.Combine(round24eDir, "cafe_window_sunset_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, cafePath);
+            AssertHudHasVisiblePixels(cafePath);
+
+            // 3. Import Calibration Wizard Open on Cozy Study Desk
+            bridge.SetRoomRealismBlend(0f);
+            bridge.SetAvatarRenderStyle("Auto");
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetEnvironmentPreset("Studio Dark");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetCameraPreset("Front Seated");
+            bridge.SetExpression("neutral");
+            app.CompanionUi.OpenImportCalibrationModal();
+            yield return new WaitForSeconds(0.50f);
+
+            Assert.That(app.CompanionUi.View.ImportCalibrationModalRoot.activeSelf, Is.True);
+
+            string wizardPath = Path.Combine(round24eDir, "import_calibration_wizard_studio.png");
+            yield return CaptureAndSave(mainCam, 1280, 720, wizardPath);
+            AssertHudHasVisiblePixels(wizardPath);
+
+            // CRITICAL: Restore pure Cozy Study Desk, Auto (AnimeToon), Studio Dark, Night, zero realism & zero calibration offsets
+            app.CompanionUi.CloseAllDrawers();
+            bridge.ApplyAvatarCalibration(new AvatarCalibrationProfile());
+            bridge.SetRoomRealismBlend(0f);
+            bridge.SetAvatarRenderStyle("Auto");
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetEnvironmentPreset("Studio Dark");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            yield return null;
+
+            Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.AnimeToon));
+            Assert.That(Shader.GetGlobalFloat("_MiyukiRoomRealismBlend"), Is.EqualTo(0f).Within(0.001f));
+            Assert.That(volume.sharedProfile.TryGet<Tonemapping>(out var tm), Is.True);
+            Assert.That(tm.mode.value, Is.EqualTo(TonemappingMode.Neutral));
+        }
     }
 }

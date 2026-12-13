@@ -110,6 +110,7 @@ namespace JoyfulPascal.Miyuki.Core
         private Transform _ahogeBone;
 
         private float _headpatDynamicsWeight;
+        private float _seatHeightOffsetMeters;
         private bool _hasCapturedClipArmTargets;
         private Vector3 _clipLeftWristTargetWorld;
         private Vector3 _clipRightWristTargetWorld;
@@ -157,6 +158,16 @@ namespace JoyfulPascal.Miyuki.Core
         public Transform LeftToesBone => _leftToesBone;
         public Transform RightToesBone => _rightToesBone;
         public float RestFootMinLocalY => _restFootMinLocalY;
+        public float SeatHeightOffsetMeters => _seatHeightOffsetMeters;
+
+        public void SetSeatHeightOffsetMeters(float offsetMeters)
+        {
+            float clamped = (!float.IsNaN(offsetMeters) && !float.IsInfinity(offsetMeters))
+                ? Mathf.Clamp(offsetMeters, AvatarCalibrationProfile.MinSeatHeightOffsetMeters, AvatarCalibrationProfile.MaxSeatHeightOffsetMeters)
+                : 0f;
+            _seatHeightOffsetMeters = clamped;
+        }
+
         public float RestHipsHeightMeters =>
             (_hipsBone != null && _restPoseByTransform.TryGetValue(_hipsBone, out MiyukiBoneRestPose hp))
                 ? Mathf.Max(0.45f, hp.localPosition.y)
@@ -1022,7 +1033,13 @@ namespace JoyfulPascal.Miyuki.Core
             if (TryGetBasePose(_hipsBone, out MiyukiBoneRestPose hipsBase))
             {
                 // Seat cushion top is at y=0.45m, centered around z=-0.10m; boots rest cleanly on rug (y=0.006m)
-                _hipsBone.localPosition = hipsBase.localPosition + new Vector3(0f, -0.370f, -0.10f);
+                float rawOffsetY = -0.370f + _seatHeightOffsetMeters;
+                float targetY = hipsBase.localPosition.y + rawOffsetY;
+                if (hipsBase.localPosition.y > 0.25f)
+                {
+                    targetY = Mathf.Max(0.20f, targetY);
+                }
+                _hipsBone.localPosition = new Vector3(hipsBase.localPosition.x, targetY, hipsBase.localPosition.z - 0.10f);
                 if (string.Equals(currentGesture, "Idle", StringComparison.OrdinalIgnoreCase))
                 {
                     _hipsBone.localRotation = hipsBase.localRotation;

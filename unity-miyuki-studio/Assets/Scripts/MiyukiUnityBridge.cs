@@ -142,6 +142,8 @@ namespace JoyfulPascal.Companion
         private AvatarRenderStyleMode _activeRenderStyleMode = AvatarRenderStyleMode.Auto;
         private ResolvedAvatarRenderProfile _activeRenderProfile = ResolvedAvatarRenderProfile.AnimeToon;
         private AvatarStyleDetectionReport _lastStyleDetectionReport;
+        private AvatarCalibrationProfile _activeCalibrationProfile = new AvatarCalibrationProfile();
+        private float _roomRealismBlend;
 
         // Preserved reflection-inspected fields
         private readonly List<MiyukiBoneRestPose> _restPoses = new List<MiyukiBoneRestPose>();
@@ -199,6 +201,8 @@ namespace JoyfulPascal.Companion
         public AvatarStyleDetectionReport LastStyleDetectionReport => _lastStyleDetectionReport;
         public string CurrentRenderStyle => AvatarStyleProfileHelper.NormalizeMode(currentRenderStyle);
         public MiyukiIblProbeController IblProbeController => EnsureIblProbeController();
+        public AvatarCalibrationProfile ActiveCalibrationProfile => _activeCalibrationProfile;
+        public float RoomRealismBlend => _roomRealismBlend;
         public bool IsDesktopOverlayMode => false;
         public float RestHipsHeightMeters => PoseCompositor.RestHipsHeightMeters;
         public bool IsSpeaking => isSpeaking;
@@ -1032,7 +1036,7 @@ namespace JoyfulPascal.Companion
 
             if (string.Equals(preset, "Studio Dark", StringComparison.OrdinalIgnoreCase) &&
                 environmentDirector != null &&
-                string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
+                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
             }
@@ -1049,6 +1053,19 @@ namespace JoyfulPascal.Companion
             if (backdropController != null)
             {
                 backdropController.SetPreset(normalized);
+                backdropController.SetRoomRealismBlend(_roomRealismBlend);
+            }
+            if (environmentDirector != null && !isArPassthrough &&
+                (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase)))
+            {
+                environmentDirector.ApplyImmediate();
+            }
+            if (cameraDirector != null && (danceController == null || !danceController.IsDanceActive) &&
+                (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase)))
+            {
+                cameraDirector.SetView(CameraViewAngle.Standing, "upper", immediate: !Application.isPlaying);
             }
             if (environmentDirector != null && !isArPassthrough &&
                 string.Equals(normalized, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
@@ -1057,6 +1074,11 @@ namespace JoyfulPascal.Companion
             }
             SyncSeatedStateToActivePreset();
             UpdateContactShadowsPublic();
+            if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
+                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+            {
+                environmentDirector.ApplyImmediate();
+            }
         }
 
         public void SetWorkPeriod(string period, bool immediate = false)
@@ -1117,9 +1139,39 @@ namespace JoyfulPascal.Companion
             ResolveUrpSetup()?.SetRenderStyleTonemappingOverride(report.ResolvedProfile);
 
             if (!isPbr && environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase))
+                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
+            }
+        }
+
+        public void ApplyAvatarCalibration(AvatarCalibrationProfile profile)
+        {
+            AvatarCalibrationProfile safe = profile != null ? profile.Clone() : new AvatarCalibrationProfile();
+            _activeCalibrationProfile = safe;
+            PoseCompositor.SetSeatHeightOffsetMeters(safe.seatHeightOffsetMeters);
+            cameraDirector?.SetEyeLevelOffsetMeters(safe.eyeLevelOffsetMeters);
+            activityController?.SetTeacupGripOffsetMeters(safe.teacupGripOffsetMeters);
+        }
+
+        public AvatarCalibrationProfile AutoCalibrateActiveAvatar()
+        {
+            AvatarCalibrationProfile detected = AvatarCalibrationProfile.AutoCalibrateFromAvatar(AvatarRoot, characterAnimator);
+            ApplyAvatarCalibration(detected);
+            return detected.Clone();
+        }
+
+        public void SetRoomRealismBlend(float blend01)
+        {
+            float clamped = (!float.IsNaN(blend01) && !float.IsInfinity(blend01)) ? Mathf.Clamp01(blend01) : 0f;
+            _roomRealismBlend = clamped;
+            if (backdropController != null)
+            {
+                backdropController.SetRoomRealismBlend(clamped);
+            }
+            else
+            {
+                Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", clamped);
             }
         }
 
@@ -1208,8 +1260,15 @@ namespace JoyfulPascal.Companion
         private void StepLightingTransition(float dt)
         {
             bool managedByEnvDirector = environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
-                string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase);
+                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset);
             LightRig.StepLightingTransition(dt, !managedByEnvDirector, keyLight, fillLight, rimLight);
+        }
+
+        private static bool IsEnvironmentDirectorBackdrop(string preset)
+        {
+            return string.Equals(preset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(preset, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(preset, "Cafe Window", StringComparison.OrdinalIgnoreCase);
         }
 
         // ---------------------------------------------------------------------
@@ -1333,6 +1392,11 @@ namespace JoyfulPascal.Companion
             }
             SyncSeatedStateToActivePreset();
             UpdateContactShadowsPublic();
+            if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
+                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+            {
+                environmentDirector.ApplyImmediate();
+            }
         }
 
         public void UpdateContactShadowsPublic()
@@ -1515,6 +1579,11 @@ namespace JoyfulPascal.Companion
             }
             SyncSeatedStateToActivePreset();
             UpdateContactShadowsPublic();
+            if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
+                IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
+            {
+                environmentDirector.ApplyImmediate();
+            }
         }
 
         // ---------------------------------------------------------------------

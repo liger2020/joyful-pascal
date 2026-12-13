@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Voice
@@ -18,6 +19,23 @@ namespace JoyfulPascal.Desktop.Voice
             new VoicePresetOption("miyuki_graceful", "Miyuki Graceful", VoiceLanguage.English, "Poised and clear blend"),
             new VoicePresetOption("miyuki_warm", "Miyuki Warm", VoiceLanguage.English, "Gentle and affectionate blend"),
             new VoicePresetOption("miyuki_cool", "Miyuki Cool", VoiceLanguage.English, "Composed and crisp blend")
+        };
+
+        private static readonly VoicePresetOption[] RealisticEnglishPresetList =
+        {
+            new VoicePresetOption("aria_natural", "Aria Natural (Realistic)", VoiceLanguage.English, "Natural warm Kokoro blend"),
+            new VoicePresetOption("claire_studio", "Claire Studio (Realistic)", VoiceLanguage.English, "Poised studio Kokoro blend"),
+            new VoicePresetOption("elena_warm", "Elena Warm (Realistic)", VoiceLanguage.English, "Warm documentary Kokoro blend")
+        };
+
+        private static readonly VoicePresetOption[] AllEnglishPresetList =
+        {
+            EnglishPresetList[0],
+            EnglishPresetList[1],
+            EnglishPresetList[2],
+            RealisticEnglishPresetList[0],
+            RealisticEnglishPresetList[1],
+            RealisticEnglishPresetList[2]
         };
 
         private static readonly VoicePresetOption[] JapanesePresetList =
@@ -58,10 +76,36 @@ namespace JoyfulPascal.Desktop.Voice
             };
 
         public static IReadOnlyList<VoicePresetOption> EnglishPresets => EnglishPresetList;
+        public static IReadOnlyList<VoicePresetOption> RealisticEnglishPresets => RealisticEnglishPresetList;
+        public static IReadOnlyList<VoicePresetOption> AllEnglishPresets => AllEnglishPresetList;
         public static IReadOnlyList<VoicePresetOption> JapanesePresets => JapanesePresetList;
 
+        public static IReadOnlyList<VoicePresetOption> GetAnimeEnglishPresets() => EnglishPresetList;
+        public static IReadOnlyList<VoicePresetOption> GetAllEnglishPresets() => AllEnglishPresetList;
+
+        public static bool IsRealisticPreset(string presetId)
+        {
+            if (string.IsNullOrWhiteSpace(presetId)) return false;
+            string trimmed = presetId.Trim();
+            for (int i = 0; i < RealisticEnglishPresetList.Length; i++)
+            {
+                if (string.Equals(RealisticEnglishPresetList[i].Id, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static string GetRecommendedEnglishPresetForStyle(ResolvedAvatarRenderProfile profile)
+        {
+            return profile == ResolvedAvatarRenderProfile.SemiRealisticPbr
+                ? "aria_natural"
+                : DefaultEnglishPreset;
+        }
+
         /// <summary>
-        /// Returns available presets for the specified language.
+        /// Returns available presets for the specified language (preserving anime English cycle order on Settings tab).
         /// </summary>
         public static IReadOnlyList<VoicePresetOption> GetPresetsForLanguage(VoiceLanguage language)
         {
@@ -99,7 +143,9 @@ namespace JoyfulPascal.Desktop.Voice
         /// </summary>
         public static string NormalizePresetId(VoiceLanguage language, string presetId)
         {
-            IReadOnlyList<VoicePresetOption> options = GetPresetsForLanguage(language);
+            IReadOnlyList<VoicePresetOption> options = language == VoiceLanguage.Japanese
+                ? JapanesePresetList
+                : AllEnglishPresetList;
             if (!string.IsNullOrWhiteSpace(presetId))
             {
                 string trimmed = presetId.Trim();

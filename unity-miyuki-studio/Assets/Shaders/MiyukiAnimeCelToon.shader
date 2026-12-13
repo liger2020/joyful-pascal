@@ -112,6 +112,7 @@ Shader "JoyfulPascal/AnimeCelToon"
             TEXTURE2D(_GiNightMap);
 
             half4 _MiyukiGiWeights;
+            half _MiyukiRoomRealismBlend;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -200,13 +201,19 @@ Shader "JoyfulPascal/AnimeCelToon"
             {
                 half ndotl = dot(N, light.direction);
                 half atten = light.distanceAttenuation * lerp(1.0h, light.shadowAttenuation, _ReceiveShadows);
-                half ramp = smoothstep(_CelThreshold - _CelSmoothness, _CelThreshold + _CelSmoothness, ndotl * atten);
+                half realism = saturate(_MiyukiRoomRealismBlend);
+                half celRamp = smoothstep(_CelThreshold - _CelSmoothness, _CelThreshold + _CelSmoothness, ndotl * atten);
+                half lambertWrap = saturate(ndotl * 0.5h + 0.5h) * atten;
+                half ramp = lerp(celRamp, lambertWrap, realism);
                 half3 lit = lerp(shadeAlb, baseAlb, ramp) * light.color;
 
-                // Crisp anime cel specular band
+                // Crisp anime cel specular band smoothly transitioning toward Blinn-Phong with _MiyukiRoomRealismBlend
                 half3 H = normalize(light.direction + V);
                 half ndoth = saturate(dot(N, H));
-                half spec = smoothstep(_SpecSize - 0.015h, _SpecSize + 0.015h, ndoth) * ramp * _SpecIntensity;
+                half celSpec = smoothstep(_SpecSize - 0.015h, _SpecSize + 0.015h, ndoth) * celRamp * _SpecIntensity;
+                half pbrSpecPower = lerp(24.0h, 96.0h, saturate(_SpecSize));
+                half pbrSpec = pow(max(ndoth, 0.0001h), pbrSpecPower) * saturate(ndotl) * atten * _SpecIntensity * 0.65h;
+                half spec = lerp(celSpec, pbrSpec, realism);
                 lit += _SpecColor.rgb * light.color * spec;
                 return lit;
             }
@@ -560,6 +567,8 @@ Shader "JoyfulPascal/AnimeCelToon"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            half _MiyukiRoomRealismBlend;
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 float4 _EmissionMap_ST;
@@ -622,7 +631,8 @@ Shader "JoyfulPascal/AnimeCelToon"
                 Varyings output;
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-                float baseW = (_Surface > 0.5 || _HoloGlassMode > 0.5 || _LightConeMode > 0.5 || _SoftDecalMode > 0.5 || _TeaLiquidMode > 0.5 || _OutlineWidth <= 0.00002) ? 0.0 : _OutlineWidth;
+                float outlineScale = saturate(1.0 - _MiyukiRoomRealismBlend);
+                float baseW = (_Surface > 0.5 || _HoloGlassMode > 0.5 || _LightConeMode > 0.5 || _SoftDecalMode > 0.5 || _TeaLiquidMode > 0.5 || _OutlineWidth <= 0.00002 || outlineScale <= 0.00002) ? 0.0 : (_OutlineWidth * outlineScale);
                 float weight = saturate(input.color.a);
                 float width = baseW * weight;
                 output.widthWeight = width;
@@ -640,7 +650,7 @@ Shader "JoyfulPascal/AnimeCelToon"
 
             half4 fragOutline(Varyings input) : SV_Target
             {
-                if (_Surface > 0.5 || _HoloGlassMode > 0.5 || _LightConeMode > 0.5 || _SoftDecalMode > 0.5 || _TeaLiquidMode > 0.5 || input.widthWeight <= 0.00002) discard;
+                if (_Surface > 0.5 || _HoloGlassMode > 0.5 || _LightConeMode > 0.5 || _SoftDecalMode > 0.5 || _TeaLiquidMode > 0.5 || _MiyukiRoomRealismBlend >= 0.9999h || input.widthWeight <= 0.00002) discard;
                 return _OutlineColor;
             }
             ENDHLSL

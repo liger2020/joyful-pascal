@@ -267,7 +267,9 @@ object LanSyncMergeEngine {
     return chosen.copy(
       activeModelSource = safeModel,
       workPeriod = DataRepository.normalizeWorkPeriod(chosen.workPeriod),
-      weatherPreset = DataRepository.normalizeWeatherPreset(chosen.weatherPreset)
+      weatherPreset = DataRepository.normalizeWeatherPreset(chosen.weatherPreset),
+      backdropPreset = DataRepository.normalizeBackdropPreset(chosen.backdropPreset),
+      roomRealismBlend = DataRepository.sanitizeRoomRealismBlend(chosen.roomRealismBlend)
     )
   }
 

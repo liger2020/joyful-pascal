@@ -44,6 +44,7 @@ object MiyukiBridgeScriptBuilder {
   val VALID_ACTIVITIES = setOf("SeatedIdle", "WorkingFocus", "SippingTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest")
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
   val VALID_RENDER_STYLES = setOf("Auto", "AnimeToon", "SemiRealisticPBR")
+  val VALID_ROOM_STAGES = setOf("Cozy Study Desk", "Anime Room", "Studio Stage", "Modern Loft", "Cafe Window")
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
 
   fun isValidCustomDanceUrl(url: String?): Boolean {
@@ -230,6 +231,28 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(matched)
     return "window.CompanionBridge && window.CompanionBridge.setRenderStyle($quoted);"
   }
+
+  fun normalizeRoomStage(stage: String?): String {
+    val norm = normalizeEnumToken(stage ?: "")
+    return when {
+      norm.contains("loft") -> "Modern Loft"
+      norm.contains("cafe") || norm.contains("bistro") -> "Cafe Window"
+      norm.contains("stage") || norm.contains("minimal") || norm.contains("webgl") -> "Studio Stage"
+      norm.contains("anime") || norm.contains("25d") || norm == "room" -> "Anime Room"
+      else -> "Cozy Study Desk"
+    }
+  }
+
+  fun buildSetRoomStage(stage: String): String {
+    val matched = normalizeRoomStage(stage)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setRoomStage($quoted);"
+  }
+
+  fun buildSetRoomRealismBlend(blend01: Float): String {
+    val safeBlend = sanitizeFloat(blend01, 0f, 1f, 0f)
+    return "window.CompanionBridge && window.CompanionBridge.setRoomRealismBlend($safeBlend);"
+  }
 }
 
 class VrmViewportController {
@@ -375,6 +398,14 @@ class VrmViewportController {
 
   fun setRenderStyle(style: String) {
     evalJs(MiyukiBridgeScriptBuilder.buildSetRenderStyle(style))
+  }
+
+  fun setRoomStage(stage: String) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetRoomStage(stage))
+  }
+
+  fun setRoomRealismBlend(blend01: Float) {
+    evalJs(MiyukiBridgeScriptBuilder.buildSetRoomRealismBlend(blend01))
   }
 
   fun setBodyMorph(name: String, value: Float) {

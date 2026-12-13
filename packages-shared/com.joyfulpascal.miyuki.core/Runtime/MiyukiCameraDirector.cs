@@ -44,6 +44,7 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _goalBokehEnabled;
         private bool _isOverlayFraming;
         private float _screenHorizontalOffset;
+        private float _eyeLevelOffsetMeters;
 
         private bool _isDanceMode;
         private bool _hasPreDanceView;
@@ -65,6 +66,7 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsBackgroundBokehEnabled => _goalBokehEnabled;
         public bool IsOverlayFraming => _isOverlayFraming;
         public float ScreenHorizontalOffset => _screenHorizontalOffset;
+        public float EyeLevelOffsetMeters => _eyeLevelOffsetMeters;
         public bool IsDanceMode => _isDanceMode;
         public bool DynamicMvCameraEnabled => dynamicMvCameraEnabled;
         public int CurrentMvShotIndex => _mvShotIndex;
@@ -90,6 +92,16 @@ namespace JoyfulPascal.Miyuki.Core
             SetView(currentView, standingSubPreset, immediate: immediate || !Application.isPlaying || !_initialized);
         }
 
+        public void SetEyeLevelOffsetMeters(float offsetMeters, bool immediate = false)
+        {
+            float clamped = (!float.IsNaN(offsetMeters) && !float.IsInfinity(offsetMeters))
+                ? Mathf.Clamp(offsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters)
+                : 0f;
+            if (Mathf.Approximately(_eyeLevelOffsetMeters, clamped)) return;
+            _eyeLevelOffsetMeters = clamped;
+            SetView(currentView, standingSubPreset, immediate: immediate || !Application.isPlaying || !_initialized);
+        }
+
         public void ConfigureReferences(Camera cam, Volume vol, MonoBehaviour urp = null)
         {
             targetCamera = cam;
@@ -112,7 +124,7 @@ namespace JoyfulPascal.Miyuki.Core
                 standingSubPreset = standingSub.Trim().ToLowerInvariant();
             }
 
-            ComputeCameraPose(angle, standingSubPreset, _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, _isDanceMode);
+            ComputeCameraPose(angle, standingSubPreset, _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, _isDanceMode, _eyeLevelOffsetMeters);
             ApplyBackgroundBokeh(_goalBokehEnabled);
 
             if (targetCamera == null) return;
@@ -438,7 +450,8 @@ namespace JoyfulPascal.Miyuki.Core
             out Vector3 target,
             out float fov,
             out bool backgroundBokeh,
-            bool isDanceMode = false)
+            bool isDanceMode = false,
+            float eyeLevelOffsetMeters = 0f)
         {
             backgroundBokeh = false;
             switch (angle)
@@ -495,6 +508,19 @@ namespace JoyfulPascal.Miyuki.Core
                         target = new Vector3(0f, 0.92f, 0.06f);
                     }
                     break;
+            }
+
+            if (Mathf.Abs(eyeLevelOffsetMeters) > 1e-5f)
+            {
+                bool isPortraitOrSeated = angle != CameraViewAngle.Standing ||
+                    string.Equals(subPreset, "face", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(subPreset, "upper", StringComparison.OrdinalIgnoreCase);
+                if (isPortraitOrSeated)
+                {
+                    float clampedEye = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
+                    pos.y += clampedEye;
+                    target.y += clampedEye;
+                }
             }
 
             if (!isOverlayFraming && Mathf.Abs(screenHorizontalOffset) > 1e-5f)

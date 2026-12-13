@@ -758,6 +758,15 @@ namespace JoyfulPascal.Desktop.UI
                 ("Studio Stage", "Studio Stage")
             }, 3, DesktopUiTheme.TextPrimary, view.EnvBackdropButtons);
 
+            DesktopUiTheme.CreateText("RoomStagesHdr", content, theme, "3D Room Stages", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            AddButtonGrid(content, theme, new[]
+            {
+                ("Modern Loft", "Modern Loft"),
+                ("Cafe Window", "Cafe Window")
+            }, 2, DesktopUiTheme.TextPrimary, view.EnvRoomStageButtons);
+
+            view.EnvRoomRealismSlider = DesktopUiTheme.CreateLabeledSlider("EnvRoomRealismSlider", content, theme, "Room Realism Blend", 0f, 1f, 0f, out view.EnvRoomRealismValueText, DesktopUiTheme.AccentRose);
+
             DesktopUiTheme.CreateText("ActivityHdr", content, theme, "Miyuki Activity", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             AddButtonGrid(content, theme, new[]
             {
@@ -1605,6 +1614,183 @@ namespace JoyfulPascal.Desktop.UI
 
             view.DanceStudioModalRoot = modal.gameObject;
             view.DanceStudioModalRect = rt;
+        }
+
+        internal static void BuildImportCalibrationModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            Image modal = DesktopUiTheme.CreateFrostedPanel(
+                "ImportCalibrationModal",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 18f,
+                blurRadius: 7f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform rt = modal.rectTransform;
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.anchoredPosition = new Vector2(-18f, 10f);
+            rt.sizeDelta = new Vector2(404f, 456f);
+            DesktopUiTheme.AttachSpringPanel(modal.gameObject);
+
+            var vlg = modal.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(12, 12, 10, 10);
+            vlg.spacing = 6f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+
+            RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText(
+                "Title",
+                header,
+                theme,
+                "Import Calibration Wizard",
+                13f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                materialPreset: theme.SdfShadowPresetMaterial);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.ImportCalibCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
+
+            view.ImportCalibSummaryText = DesktopUiTheme.CreateText(
+                "SummaryText",
+                rt,
+                theme,
+                "Detected: AnimeToon • Height 1.65m • ARKit52: 0/52",
+                10.5f,
+                DesktopUiTheme.AccentCyan,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                wrap: true);
+            view.ImportCalibSummaryText.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
+
+            view.ImportCalibSeatSlider = DesktopUiTheme.CreateLabeledSlider(
+                "ImportCalibSeatSlider",
+                rt,
+                theme,
+                "Seat Height (m)",
+                AvatarCalibrationProfile.MinSeatHeightOffsetMeters,
+                AvatarCalibrationProfile.MaxSeatHeightOffsetMeters,
+                0f,
+                out view.ImportCalibSeatValueText,
+                DesktopUiTheme.AccentCyan);
+
+            view.ImportCalibEyeSlider = DesktopUiTheme.CreateLabeledSlider(
+                "ImportCalibEyeSlider",
+                rt,
+                theme,
+                "Eye Level (m)",
+                AvatarCalibrationProfile.MinEyeLevelOffsetMeters,
+                AvatarCalibrationProfile.MaxEyeLevelOffsetMeters,
+                0f,
+                out view.ImportCalibEyeValueText,
+                DesktopUiTheme.AccentRose);
+
+            view.ImportCalibGripSlider = DesktopUiTheme.CreateLabeledSlider(
+                "ImportCalibGripSlider",
+                rt,
+                theme,
+                "Teacup Grip (m)",
+                AvatarCalibrationProfile.MinTeacupGripOffsetMeters,
+                AvatarCalibrationProfile.MaxTeacupGripOffsetMeters,
+                0f,
+                out view.ImportCalibGripValueText,
+                DesktopUiTheme.AccentEmerald);
+
+            RectTransform styleRow = DesktopUiTheme.CreateRow("StyleRow", rt, 6f, 28f);
+            TextMeshProUGUI styleHdr = DesktopUiTheme.CreateText("StyleHdr", styleRow, theme, "Render Style", 11f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            styleHdr.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.ImportCalibRenderStyleButton = DesktopUiTheme.CreateButton(
+                "ImportCalibStyleBtn",
+                styleRow,
+                theme,
+                "Auto",
+                DesktopUiTheme.ButtonActiveBg,
+                DesktopUiTheme.AccentCyan,
+                10.5f,
+                182f,
+                26f,
+                true,
+                out view.ImportCalibRenderStyleLabel);
+
+            RectTransform voiceRow = DesktopUiTheme.CreateRow("VoiceRow", rt, 6f, 28f);
+            view.ImportCalibVoicePresetButton = DesktopUiTheme.CreateButton(
+                "ImportCalibVoiceBtn",
+                voiceRow,
+                theme,
+                "Voice: Miyuki Graceful",
+                DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.TextPrimary,
+                10.5f,
+                null,
+                26f,
+                true,
+                out view.ImportCalibVoicePresetLabel);
+            view.ImportCalibVoicePresetButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.ImportCalibVoiceTestButton = DesktopUiTheme.CreateButton(
+                "ImportCalibVoiceTestBtn",
+                voiceRow,
+                theme,
+                "Voice Test",
+                DesktopUiTheme.ButtonActiveBg,
+                DesktopUiTheme.AccentEmerald,
+                10.5f,
+                84f,
+                26f,
+                true,
+                out _);
+
+            var spacer = DesktopUiTheme.CreateRect("Spacer", rt);
+            spacer.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+
+            RectTransform actionRow = DesktopUiTheme.CreateRow("ActionRow", rt, 6f, 30f);
+            view.ImportCalibAutoDetectButton = DesktopUiTheme.CreateButton(
+                "ImportCalibAutoDetectBtn",
+                actionRow,
+                theme,
+                "Auto-Detect",
+                DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentCyan,
+                10.5f,
+                null,
+                28f,
+                true,
+                out _);
+            view.ImportCalibAutoDetectButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.ImportCalibResetButton = DesktopUiTheme.CreateButton(
+                "ImportCalibResetBtn",
+                actionRow,
+                theme,
+                "Reset",
+                DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentAmber,
+                10.5f,
+                74f,
+                28f,
+                true,
+                out _);
+            view.ImportCalibSaveCloseButton = DesktopUiTheme.CreateButton(
+                "ImportCalibSaveBtn",
+                actionRow,
+                theme,
+                "Save & Close",
+                DesktopUiTheme.ButtonActiveBg,
+                DesktopUiTheme.AccentEmerald,
+                10.5f,
+                108f,
+                28f,
+                true,
+                out _);
+
+            view.ImportCalibrationModalRoot = modal.gameObject;
+            view.ImportCalibrationModalRect = rt;
         }
     }
 }

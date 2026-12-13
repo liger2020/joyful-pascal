@@ -354,6 +354,8 @@ fun MainScreen(
           onSelectWeatherPreset = viewModel::setWeatherPreset,
           onSelectActivity = viewModel::setActivity,
           onSelectRenderStyle = viewModel::setAvatarRenderStyle,
+          onSelectRoomStage = viewModel::setRoomStage,
+          onRoomRealismBlendChanged = viewModel::setRoomRealismBlend,
           onAddMemory = viewModel::addPinnedMemory,
           onRemoveMemory = viewModel::removePinnedMemory,
           onExtractMemoryNano = viewModel::extractMemoryFromChatWithNano,
@@ -1244,6 +1246,8 @@ private fun StudioBottomSheetContent(
   onSelectWeatherPreset: (String) -> Unit = {},
   onSelectActivity: (String) -> Unit = {},
   onSelectRenderStyle: (String) -> Unit = {},
+  onSelectRoomStage: (String) -> Unit = {},
+  onRoomRealismBlendChanged: (Float) -> Unit = {},
   onAddMemory: (String) -> Unit,
   onRemoveMemory: (String) -> Unit,
   onExtractMemoryNano: () -> Unit,
@@ -1527,6 +1531,55 @@ private fun StudioBottomSheetContent(
                     )
                   )
                 }
+              }
+
+              Text("3D Stage", color = TextMuted, fontSize = 12.sp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                val activeStage = com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder.normalizeRoomStage(state.settings.backdropPreset)
+                listOf(
+                  "Cozy Study Desk" to "Study Desk",
+                  "Modern Loft" to "Modern Loft",
+                  "Cafe Window" to "Cafe Window",
+                  "Studio Stage" to "Studio Stage"
+                ).forEach { (stageId, label) ->
+                  val isSelected = activeStage == stageId
+                  FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectRoomStage(stageId) },
+                    label = { Text(label, fontSize = 11.5.sp) },
+                    modifier = Modifier
+                      .defaultMinSize(minHeight = 48.dp)
+                      .semantics {
+                        contentDescription = "Select $label 3D stage"
+                      },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = RoyalBlue,
+                      selectedLabelColor = Color.White
+                    )
+                  )
+                }
+              }
+
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                  Text("Room Realism Blend", color = TextPrimary, fontSize = 12.sp)
+                  Text(
+                    "${(state.settings.roomRealismBlend.coerceIn(0f, 1f) * 100).toInt()}%",
+                    color = MintAccent,
+                    fontSize = 12.sp
+                  )
+                }
+                Slider(
+                  value = state.settings.roomRealismBlend.coerceIn(0f, 1f),
+                  onValueChange = onRoomRealismBlendChanged,
+                  valueRange = 0f..1f
+                )
               }
 
               Row(

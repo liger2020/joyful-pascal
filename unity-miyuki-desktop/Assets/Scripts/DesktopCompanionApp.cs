@@ -118,8 +118,20 @@ namespace JoyfulPascal.Desktop
 
             ISystemClock clock = new SystemClock();
             var eventBus = new CompanionEventBus();
-            MiyukiUnityBridge[] sceneBridges = FindObjectsByType<MiyukiUnityBridge>(FindObjectsSortMode.InstanceID);
+            MiyukiUnityBridge[] sceneBridges = FindObjectsByType<MiyukiUnityBridge>();
             MiyukiUnityBridge bridge = sceneBridges != null && sceneBridges.Length > 0 ? sceneBridges[0] : null;
+            if (!Application.isPlaying && sceneBridges != null && sceneBridges.Length > 1)
+            {
+                for (int i = sceneBridges.Length - 1; i >= 0; i--)
+                {
+                    if (sceneBridges[i] != null &&
+                        !string.Equals(sceneBridges[i].gameObject.name, "MiyukiAvatarHost", StringComparison.Ordinal))
+                    {
+                        bridge = sceneBridges[i];
+                        break;
+                    }
+                }
+            }
             bridge?.ResolveReferences();
 
             string storageRoot = StorageRootOverrideForTests;

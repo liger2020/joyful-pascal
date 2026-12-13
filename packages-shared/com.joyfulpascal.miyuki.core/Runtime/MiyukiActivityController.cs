@@ -53,6 +53,7 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _hasSipGripOffset;
         private Vector3 _sipGripLocalPos;
         private Quaternion _sipGripLocalRot;
+        private float _teacupGripOffsetMeters;
         private bool _isHoldingTeacup;
         private bool _isInManualPreview;
         private bool _isDanceModeActive;
@@ -74,6 +75,21 @@ namespace JoyfulPascal.Miyuki.Core
         public Vector3 TeacupRestWorldPosition => _teacupRestWorldPos;
         public Transform TeacupTransform => teacupTransform;
         public Transform RightHandBone => rightHandBone;
+        public float TeacupGripOffsetMeters => _teacupGripOffsetMeters;
+
+        public void SetTeacupGripOffsetMeters(float offsetMeters)
+        {
+            float clamped = (!float.IsNaN(offsetMeters) && !float.IsInfinity(offsetMeters))
+                ? Mathf.Clamp(offsetMeters, AvatarCalibrationProfile.MinTeacupGripOffsetMeters, AvatarCalibrationProfile.MaxTeacupGripOffsetMeters)
+                : 0f;
+            _teacupGripOffsetMeters = clamped;
+        }
+
+        private Vector3 GetEffectiveSipGripLocalPos()
+        {
+            if (Mathf.Abs(_teacupGripOffsetMeters) <= 1e-6f) return _sipGripLocalPos;
+            return _sipGripLocalPos + new Vector3(0f, _teacupGripOffsetMeters, _teacupGripOffsetMeters * 0.35f);
+        }
 
         private void Awake()
         {
@@ -406,7 +422,7 @@ namespace JoyfulPascal.Miyuki.Core
         public float MeasureTeacupGripDriftMeters()
         {
             if (teacupTransform == null || rightHandBone == null || !_hasSipGripOffset) return 0f;
-            Vector3 expected = rightHandBone.TransformPoint(_sipGripLocalPos);
+            Vector3 expected = rightHandBone.TransformPoint(GetEffectiveSipGripLocalPos());
             return Vector3.Distance(teacupTransform.position, expected);
         }
 
@@ -433,7 +449,7 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     OnFoleyRequested?.Invoke(MiyukiFoleyKind.TeacupClink, 0.78f);
                 }
-                teacupTransform.position = rightHandBone.TransformPoint(_sipGripLocalPos);
+                teacupTransform.position = rightHandBone.TransformPoint(GetEffectiveSipGripLocalPos());
                 teacupTransform.rotation = rightHandBone.rotation * _sipGripLocalRot;
             }
             else

@@ -410,10 +410,20 @@ namespace JoyfulPascal.Desktop.Voice
         /// </summary>
         public void TestVoice(float rate, float volume)
         {
+            TestVoice(rate, volume, null);
+        }
+
+        /// <summary>
+        /// Plays a custom or default preview phrase using explicit rate and volume parameters.
+        /// </summary>
+        public void TestVoice(float rate, float volume, string customSampleText)
+        {
             float safeRate = SanitizeFloat(rate, _speechRate, 0.5f, 2.0f);
             float safeVol = SanitizeFloat(volume, _volume, 0f, 1f);
-            string jpSample = _voiceLanguage == VoiceLanguage.Japanese ? TestVoiceSampleJapanese : null;
-            SpeakInternal(TestVoiceSampleText, safeRate, safeVol, isAmbient: false, bypassTtsToggle: true, emotion: "happy", spokenJapaneseText: jpSample);
+            bool hasCustom = !string.IsNullOrWhiteSpace(customSampleText);
+            string text = hasCustom ? customSampleText.Trim() : TestVoiceSampleText;
+            string jpSample = (!hasCustom && _voiceLanguage == VoiceLanguage.Japanese) ? TestVoiceSampleJapanese : null;
+            SpeakInternal(text, safeRate, safeVol, isAmbient: false, bypassTtsToggle: true, emotion: "happy", spokenJapaneseText: jpSample);
         }
 
         /// <summary>

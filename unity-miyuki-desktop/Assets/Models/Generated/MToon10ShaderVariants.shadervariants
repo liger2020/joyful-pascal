@@ -8,14 +8,78 @@ ShaderVariantCollection:
   m_PrefabAsset: {fileID: 0}
   m_Name: MToon10ShaderVariants
   m_Shaders:
-  - first: {fileID: 4800000, guid: 037dca806a3cfd64c8a014be4983cb86, type: 3}
+  - first: {fileID: 4800000, guid: e0d6e127dd3a2b2498e0e2ac49f600bd, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: 77b25e1397fa65a40a36404d3d469215, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: ebb3a586f9069794e892ecae8275abea, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: f39bf13dd8a28254b809808c28d53a5c, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: f9d8aa042ae61c04e9924ac1a524e83e, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: 415e79fd8d61e6f4f8dc9b5ac4434c95, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: d6e7a602c5a4de74ab838874b1352384, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: 9712d16c599513e40840c46891cbd8c5, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: 328f599a3347af64f9be38d8bb0828ef, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: faafd3a2f3a12564d94e2496ba589e2c, type: 3}
     second:
       variants:
       - keywords: 
         passType: 8
       - keywords: 
         passType: 13
-  - first: {fileID: 4800000, guid: d086e39fa48a07341916a3ddd0e75902, type: 3}
+  - first: {fileID: 4800000, guid: e6b369a9060554e46979ce6e5fc2ccd5, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: c8e1fdb84314b0241885038dbe75a570, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: 0781c64b7f2a1604ea6aa7e252080372, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: 
+        passType: 8
+      - keywords: 
+        passType: 13
+  - first: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
     second:
       variants:
       - keywords: 
@@ -29,81 +93,17 @@ ShaderVariantCollection:
         passType: 8
       - keywords: 
         passType: 13
-  - first: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
+  - first: {fileID: 4800000, guid: d086e39fa48a07341916a3ddd0e75902, type: 3}
     second:
       variants:
       - keywords: 
         passType: 8
       - keywords: 
         passType: 13
-  - first: {fileID: 4800000, guid: 0781c64b7f2a1604ea6aa7e252080372, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 0
-      - keywords: 
-        passType: 8
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: c8e1fdb84314b0241885038dbe75a570, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: e6b369a9060554e46979ce6e5fc2ccd5, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: faafd3a2f3a12564d94e2496ba589e2c, type: 3}
+  - first: {fileID: 4800000, guid: 037dca806a3cfd64c8a014be4983cb86, type: 3}
     second:
       variants:
       - keywords: 
         passType: 8
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: 328f599a3347af64f9be38d8bb0828ef, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 0
-  - first: {fileID: 4800000, guid: 9712d16c599513e40840c46891cbd8c5, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: d6e7a602c5a4de74ab838874b1352384, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: 415e79fd8d61e6f4f8dc9b5ac4434c95, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: f9d8aa042ae61c04e9924ac1a524e83e, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: f39bf13dd8a28254b809808c28d53a5c, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: ebb3a586f9069794e892ecae8275abea, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: 77b25e1397fa65a40a36404d3d469215, type: 3}
-    second:
-      variants:
-      - keywords: 
-        passType: 13
-  - first: {fileID: 4800000, guid: e0d6e127dd3a2b2498e0e2ac49f600bd, type: 3}
-    second:
-      variants:
       - keywords: 
         passType: 13

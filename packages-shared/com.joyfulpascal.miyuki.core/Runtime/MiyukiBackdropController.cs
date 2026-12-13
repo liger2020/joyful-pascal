@@ -9,7 +9,9 @@ namespace JoyfulPascal.Miyuki.Core
     {
         CozyStudyDesk = 0,
         AnimeRoom = 1,
-        StudioStage = 2
+        StudioStage = 2,
+        ModernLoft = 3,
+        CafeWindow = 4
     }
 
     public enum DanceStageMode
@@ -238,6 +240,11 @@ namespace JoyfulPascal.Miyuki.Core
         [SerializeField] private Material stageFloorMaterial;
         [SerializeField] private ParticleSystem stageAmbientParticles;
 
+        [Header("Modern Loft & Cafe Window Stages (Release 2.4-E)")]
+        [SerializeField] private GameObject modernLoftRoot;
+        [SerializeField] private GameObject cafeWindowRoot;
+        [SerializeField, Range(0f, 1f)] private float roomRealismBlend = 0f;
+
         [Header("Parallax Settings (Anime Room Play Mode)")]
         [SerializeField] private Camera trackedCamera;
         [SerializeField] private float parallaxStrength = 0.08f;
@@ -286,6 +293,12 @@ namespace JoyfulPascal.Miyuki.Core
         private Light[] _crystalBeatLights;
         private ParticleSystem _crystalParticles;
         private float _danceBeatPulse;
+
+        private Light _modernLoftLampLight;
+        private Material _loftWindowSkyMat;
+        private Light _cafePendantLight;
+        private Material _cafeWindowSkyMat;
+        private Material[] _cafeBokehMats;
 
         private static readonly string[] OpenFloorHiddenDeskObjects =
         {
@@ -340,18 +353,31 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsDanceMode => _isDanceMode;
         public DanceStageMode ActiveDanceStageMode => danceStageMode;
         public GameObject CrystalHoloStageRoot => crystalHoloStageRoot;
+        public GameObject ModernLoftRoot => modernLoftRoot;
+        public GameObject CafeWindowRoot => cafeWindowRoot;
+        public float RoomRealismBlend => roomRealismBlend;
 
         public string ActivePresetId => activePreset switch
         {
             StudioBackdropPreset.AnimeRoom => "Anime Room",
             StudioBackdropPreset.StudioStage => "Studio Stage",
+            StudioBackdropPreset.ModernLoft => "Modern Loft",
+            StudioBackdropPreset.CafeWindow => "Cafe Window",
             _ => "Cozy Study Desk"
         };
+
+        public void SetRoomRealismBlend(float blend01)
+        {
+            float clamped = (!float.IsNaN(blend01) && !float.IsInfinity(blend01)) ? Mathf.Clamp01(blend01) : 0f;
+            roomRealismBlend = clamped;
+            Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", clamped);
+        }
 
         private void OnEnable()
         {
             AutoResolveChildReferences();
             CaptureBasePositionsIfNeeded();
+            Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", Mathf.Clamp01(roomRealismBlend));
             ApplyPresetImmediate();
             ApplyMoodImmediate(currentMoodPreset);
         }
@@ -360,6 +386,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             AutoResolveChildReferences();
             CaptureBasePositionsIfNeeded();
+            Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", Mathf.Clamp01(roomRealismBlend));
             ApplyPresetImmediate();
             ApplyMoodImmediate(currentMoodPreset);
             OnPresetChanged?.Invoke(activePreset);
@@ -368,6 +395,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void OnDestroy()
         {
+            Shader.SetGlobalFloat("_MiyukiRoomRealismBlend", 0f);
             ReleaseRuntimeOwnedAssets();
         }
 
@@ -409,6 +437,13 @@ namespace JoyfulPascal.Miyuki.Core
             _crystalBackdropMat = null;
             _crystalEqMats = null;
             _crystalSpotCones = null;
+            _modernLoftLampLight = null;
+            _loftWindowSkyMat = null;
+            _cafePendantLight = null;
+            _cafeWindowSkyMat = null;
+            _cafeBokehMats = null;
+            modernLoftRoot = null;
+            cafeWindowRoot = null;
         }
 
         private void LateUpdate()
@@ -1242,6 +1277,14 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (string.IsNullOrWhiteSpace(raw)) return StudioBackdropPreset.CozyStudyDesk;
             string n = raw.Trim().ToLowerInvariant().Replace("_", " ").Replace("-", " ");
+            if (n.Contains("loft"))
+            {
+                return StudioBackdropPreset.ModernLoft;
+            }
+            if (n.Contains("cafe") || n.Contains("bistro"))
+            {
+                return StudioBackdropPreset.CafeWindow;
+            }
             if (n.Contains("stage") || n.Contains("minimal") || n.Contains("webgl") || n == "option b" || n == "b")
             {
                 return StudioBackdropPreset.StudioStage;
@@ -1259,6 +1302,8 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 StudioBackdropPreset.AnimeRoom => "Anime Room",
                 StudioBackdropPreset.StudioStage => "Studio Stage",
+                StudioBackdropPreset.ModernLoft => "Modern Loft",
+                StudioBackdropPreset.CafeWindow => "Cafe Window",
                 _ => "Cozy Study Desk"
             };
         }
@@ -1348,6 +1393,16 @@ namespace JoyfulPascal.Miyuki.Core
                 Transform tf = transform.Find("Stage_Crystal_Holo");
                 if (tf != null) crystalHoloStageRoot = tf.gameObject;
             }
+            if (modernLoftRoot == null)
+            {
+                Transform tf = transform.Find("ModernLoftRoot");
+                if (tf != null) modernLoftRoot = tf.gameObject;
+            }
+            if (cafeWindowRoot == null)
+            {
+                Transform tf = transform.Find("CafeWindowRoot");
+                if (tf != null) cafeWindowRoot = tf.gameObject;
+            }
             if (crystalHoloStageRoot != null && (_crystalFloorMat == null || _crystalEqPillars == null))
             {
                 CacheCrystalHoloStageChildren();
@@ -1393,10 +1448,23 @@ namespace JoyfulPascal.Miyuki.Core
             bool showCozy = showCozyOpenFloorDance || (!hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.CozyStudyDesk);
             bool showRoom = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.AnimeRoom;
             bool showStage = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.StudioStage;
+            bool showModernLoft = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.ModernLoft;
+            bool showCafeWindow = !hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.CafeWindow;
+
+            if (showModernLoft && modernLoftRoot == null)
+            {
+                EnsureModernLoftBuilt();
+            }
+            if (showCafeWindow && cafeWindowRoot == null)
+            {
+                EnsureCafeWindowBuilt();
+            }
 
             if (cozyStudyDeskRoot != null) cozyStudyDeskRoot.SetActive(showCozy);
             if (animeRoomRoot != null) animeRoomRoot.SetActive(showRoom);
             if (studioStageRoot != null) studioStageRoot.SetActive(showStage);
+            if (modernLoftRoot != null) modernLoftRoot.SetActive(showModernLoft);
+            if (cafeWindowRoot != null) cafeWindowRoot.SetActive(showCafeWindow);
             if (crystalHoloStageRoot != null) crystalHoloStageRoot.SetActive(showCrystalHoloDance);
 
             ApplyCozyOpenFloorDeskVisibility(showCozyOpenFloorDance);
@@ -1919,6 +1987,348 @@ namespace JoyfulPascal.Miyuki.Core
                 stageFloorMaterial.SetColor("_SpotlightColor", floorSpot);
                 stageFloorMaterial.SetColor("_GridColor", floorGrid);
             }
+
+            if (_modernLoftLampLight != null)
+            {
+                _modernLoftLampLight.color = lampCol;
+                _modernLoftLampLight.intensity = m.Contains("daylight") ? 0.55f : 1.15f;
+            }
+            if (_cafePendantLight != null)
+            {
+                _cafePendantLight.color = Color.Lerp(lampCol, new Color(1.0f, 0.72f, 0.34f), 0.55f);
+                _cafePendantLight.intensity = m.Contains("daylight") ? 0.70f : 1.35f;
+            }
+            if (_loftWindowSkyMat != null)
+            {
+                Color loftSky = m.Contains("sunset")
+                    ? new Color(0.95f, 0.56f, 0.38f, 1f)
+                    : (m.Contains("daylight")
+                        ? new Color(0.72f, 0.88f, 1.0f, 1f)
+                        : (m.Contains("midnight") || m.Contains("neon")
+                            ? new Color(0.12f, 0.20f, 0.42f, 1f)
+                            : new Color(0.24f, 0.34f, 0.54f, 1f)));
+                SetMatColor(_loftWindowSkyMat, loftSky);
+            }
+            if (_cafeWindowSkyMat != null)
+            {
+                Color cafeSky = m.Contains("sunset")
+                    ? new Color(0.96f, 0.58f, 0.34f, 1f)
+                    : (m.Contains("daylight")
+                        ? new Color(0.84f, 0.92f, 1.0f, 1f)
+                        : new Color(0.18f, 0.22f, 0.38f, 1f));
+                SetMatColor(_cafeWindowSkyMat, cafeSky);
+            }
+        }
+
+        public void UpdateStageWorkPeriodVisuals(WorkPeriod period)
+        {
+            Color skyCol;
+            float lampBoost;
+            switch (period)
+            {
+                case WorkPeriod.Morning:
+                    skyCol = new Color(0.86f, 0.89f, 0.98f, 1f);
+                    lampBoost = 0.75f;
+                    break;
+                case WorkPeriod.Noon:
+                    skyCol = new Color(0.68f, 0.87f, 1.0f, 1f);
+                    lampBoost = 0.45f;
+                    break;
+                case WorkPeriod.Sunset:
+                    skyCol = new Color(0.96f, 0.56f, 0.34f, 1f);
+                    lampBoost = 1.15f;
+                    break;
+                default:
+                    skyCol = new Color(0.14f, 0.20f, 0.36f, 1f);
+                    lampBoost = 1.30f;
+                    break;
+            }
+
+            if (_loftWindowSkyMat != null) SetMatColor(_loftWindowSkyMat, skyCol);
+            if (_cafeWindowSkyMat != null) SetMatColor(_cafeWindowSkyMat, Color.Lerp(skyCol, new Color(0.96f, 0.68f, 0.38f, 1f), 0.28f));
+            if (_modernLoftLampLight != null) _modernLoftLampLight.intensity = 0.85f * lampBoost;
+            if (_cafePendantLight != null) _cafePendantLight.intensity = 1.05f * lampBoost;
+            if (_cafeBokehMats != null)
+            {
+                float bokehAlpha = period == WorkPeriod.Noon ? 0.35f : 0.85f;
+                for (int i = 0; i < _cafeBokehMats.Length; i++)
+                {
+                    if (_cafeBokehMats[i] == null) continue;
+                    Color c = (i % 2 == 0)
+                        ? new Color(1.0f, 0.78f, 0.36f, bokehAlpha)
+                        : new Color(0.98f, 0.62f, 0.42f, bokehAlpha);
+                    SetMatColor(_cafeBokehMats[i], c);
+                }
+            }
+        }
+
+        private static void SetMatColor(Material mat, Color col)
+        {
+            if (mat == null) return;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", col);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", col);
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", col * 0.65f);
+        }
+
+        private Material CreateStageMaterial(string name, Color baseCol, Color shadeCol, Color emCol, float spec = 0.25f, bool unlit = false)
+        {
+            Shader shader = unlit
+                ? (Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard"))
+                : (Shader.Find("JoyfulPascal/AnimeCelToon") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            if (shader == null) return null;
+            var mat = new Material(shader)
+            {
+                name = name,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
+            if (mat.HasProperty("_ShadeColor")) mat.SetColor("_ShadeColor", shadeCol);
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", emCol);
+            if (mat.HasProperty("_SpecIntensity")) mat.SetFloat("_SpecIntensity", spec);
+            if (mat.HasProperty("_OutlineWidth")) mat.SetFloat("_OutlineWidth", 0.0014f);
+            RegisterOwnedAsset(mat);
+            return mat;
+        }
+
+        private GameObject CreateStageBox(string name, Transform parent, Vector3 localPos, Vector3 localScale, Material mat, Vector3? euler = null)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.hideFlags = HideFlags.HideAndDontSave;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = euler.HasValue ? Quaternion.Euler(euler.Value) : Quaternion.identity;
+            go.transform.localScale = localScale;
+            StripCollider(go);
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null && mat != null)
+            {
+                mr.sharedMaterial = mat;
+                mr.receiveShadows = true;
+            }
+            RegisterOwnedAsset(go);
+            return go;
+        }
+
+        public GameObject EnsureModernLoftBuilt()
+        {
+            if (modernLoftRoot != null) return modernLoftRoot;
+            Transform existing = transform.Find("ModernLoftRoot");
+            if (existing != null)
+            {
+                modernLoftRoot = existing.gameObject;
+                return modernLoftRoot;
+            }
+
+            var root = new GameObject("ModernLoftRoot") { hideFlags = HideFlags.HideAndDontSave };
+            root.transform.SetParent(transform, false);
+            RegisterOwnedAsset(root);
+
+            Material oakFloorMat = CreateStageMaterial("LoftOakFloorMat", new Color(0.60f, 0.44f, 0.28f, 1f), new Color(0.38f, 0.26f, 0.16f, 1f), Color.black, 0.22f);
+            Material oakPlankDarkMat = CreateStageMaterial("LoftOakSeamMat", new Color(0.46f, 0.32f, 0.20f, 1f), new Color(0.28f, 0.19f, 0.12f, 1f), Color.black, 0.15f);
+            Material concreteMat = CreateStageMaterial("LoftConcreteMat", new Color(0.60f, 0.63f, 0.67f, 1f), new Color(0.40f, 0.43f, 0.48f, 1f), Color.black, 0.08f);
+            Material steelMat = CreateStageMaterial("LoftCharcoalSteelMat", new Color(0.14f, 0.16f, 0.20f, 1f), new Color(0.08f, 0.09f, 0.12f, 1f), Color.black, 0.42f);
+            Material walnutMat = CreateStageMaterial("LoftWalnutMat", new Color(0.34f, 0.22f, 0.14f, 1f), new Color(0.20f, 0.13f, 0.08f, 1f), Color.black, 0.28f);
+            Material rugMat = CreateStageMaterial("LoftRugMat", new Color(0.78f, 0.76f, 0.72f, 1f), new Color(0.56f, 0.54f, 0.50f, 1f), Color.black, 0.04f);
+            Material brassMat = CreateStageMaterial("LoftBrassMat", new Color(0.84f, 0.69f, 0.38f, 1f), new Color(0.50f, 0.39f, 0.20f, 1f), Color.black, 0.75f);
+            Material lampShadeMat = CreateStageMaterial("LoftLampShadeMat", new Color(0.98f, 0.94f, 0.85f, 1f), new Color(0.82f, 0.75f, 0.64f, 1f), new Color(0.55f, 0.44f, 0.24f, 1f), 0.10f);
+            _loftWindowSkyMat = CreateStageMaterial("LoftWindowSkyMat", new Color(0.52f, 0.68f, 0.88f, 1f), new Color(0.42f, 0.56f, 0.78f, 1f), new Color(0.30f, 0.40f, 0.58f, 1f), 0f, unlit: true);
+
+            // Warm oak wide-plank floor + plank accent lines
+            CreateStageBox("LoftFloor", root.transform, new Vector3(0f, -0.02f, -0.2f), new Vector3(7.4f, 0.04f, 6.4f), oakFloorMat);
+            for (int p = -2; p <= 2; p++)
+            {
+                CreateStageBox($"LoftOakPlank_{p + 2}", root.transform, new Vector3(p * 0.92f, 0.001f, -0.2f), new Vector3(0.018f, 0.002f, 6.2f), oakPlankDarkMat);
+            }
+
+            // Sleek area rug centered under avatar
+            CreateStageBox("LoftAreaRug", root.transform, new Vector3(0f, 0.004f, -0.25f), new Vector3(2.90f, 0.008f, 2.30f), rugMat);
+
+            // Architectural concrete walls (back + left) leaving large industrial window opening on right-center
+            CreateStageBox("LoftBackWallLeft", root.transform, new Vector3(-2.15f, 1.80f, -2.25f), new Vector3(3.10f, 3.60f, 0.08f), concreteMat);
+            CreateStageBox("LoftBackWallBottom", root.transform, new Vector3(0.75f, 0.45f, -2.25f), new Vector3(2.80f, 0.90f, 0.08f), concreteMat);
+            CreateStageBox("LoftBackWallTop", root.transform, new Vector3(0.75f, 3.12f, -2.25f), new Vector3(2.80f, 0.96f, 0.08f), concreteMat);
+            CreateStageBox("LoftBackWallRight", root.transform, new Vector3(2.85f, 1.80f, -2.25f), new Vector3(1.50f, 3.60f, 0.08f), concreteMat);
+            CreateStageBox("LoftSideWallLeft", root.transform, new Vector3(-3.55f, 1.80f, -0.20f), new Vector3(0.10f, 3.60f, 6.40f), concreteMat);
+
+            // Sky backdrop behind steel-framed loft window
+            CreateStageBox("LoftWindowSky", root.transform, new Vector3(0.75f, 1.80f, -2.42f), new Vector3(2.75f, 2.00f, 0.04f), _loftWindowSkyMat);
+
+            // Charcoal steel-framed loft window mullions (4 vertical, 3 horizontal)
+            for (int c = 0; c < 4; c++)
+            {
+                float x = Mathf.Lerp(-0.55f, 2.05f, c / 3f);
+                CreateStageBox($"LoftMullionV_{c}", root.transform, new Vector3(x, 1.78f, -2.20f), new Vector3(0.045f, 1.86f, 0.06f), steelMat);
+            }
+            for (int r = 0; r < 3; r++)
+            {
+                float y = Mathf.Lerp(0.92f, 2.64f, r / 2f);
+                CreateStageBox($"LoftMullionH_{r}", root.transform, new Vector3(0.75f, y, -2.20f), new Vector3(2.65f, 0.045f, 0.06f), steelMat);
+            }
+
+            // Minimalist walnut studio desk (side-rear so standing center stays open)
+            CreateStageBox("LoftWalnutDeskTop", root.transform, new Vector3(1.10f, 0.74f, -1.25f), new Vector3(1.18f, 0.045f, 0.58f), walnutMat);
+            CreateStageBox("LoftDeskLegL", root.transform, new Vector3(0.56f, 0.36f, -1.25f), new Vector3(0.04f, 0.72f, 0.50f), steelMat);
+            CreateStageBox("LoftDeskLegR", root.transform, new Vector3(1.64f, 0.36f, -1.25f), new Vector3(0.04f, 0.72f, 0.50f), steelMat);
+
+            // Gallery frame on left concrete wall
+            CreateStageBox("LoftGalleryFrame", root.transform, new Vector3(-1.45f, 1.62f, -2.18f), new Vector3(0.56f, 0.72f, 0.03f), steelMat);
+            CreateStageBox("LoftGalleryCanvas", root.transform, new Vector3(-1.45f, 1.62f, -2.16f), new Vector3(0.48f, 0.64f, 0.015f), rugMat);
+
+            // Tall brushed-brass floor lamp
+            CreateStageBox("LoftLampBase", root.transform, new Vector3(-1.18f, 0.02f, -1.35f), new Vector3(0.28f, 0.04f, 0.28f), brassMat);
+            CreateStageBox("LoftLampPole", root.transform, new Vector3(-1.18f, 0.92f, -1.35f), new Vector3(0.032f, 1.80f, 0.032f), brassMat);
+            var shade = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            shade.name = "LoftLampShade";
+            shade.hideFlags = HideFlags.HideAndDontSave;
+            shade.transform.SetParent(root.transform, false);
+            shade.transform.localPosition = new Vector3(-1.18f, 1.82f, -1.35f);
+            shade.transform.localScale = new Vector3(0.32f, 0.16f, 0.32f);
+            StripCollider(shade);
+            if (lampShadeMat != null) shade.GetComponent<MeshRenderer>().sharedMaterial = lampShadeMat;
+            RegisterOwnedAsset(shade);
+
+            var lampGo = new GameObject("ModernLoftFloorLampLight") { hideFlags = HideFlags.HideAndDontSave };
+            lampGo.transform.SetParent(root.transform, false);
+            lampGo.transform.localPosition = new Vector3(-1.18f, 1.72f, -1.30f);
+            _modernLoftLampLight = lampGo.AddComponent<Light>();
+            _modernLoftLampLight.type = LightType.Point;
+            _modernLoftLampLight.color = new Color(1.0f, 0.84f, 0.58f);
+            _modernLoftLampLight.intensity = 1.0f;
+            _modernLoftLampLight.range = 4.5f;
+            _modernLoftLampLight.shadows = LightShadows.None;
+            RegisterOwnedAsset(lampGo);
+
+            modernLoftRoot = root;
+            modernLoftRoot.SetActive(!hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.ModernLoft);
+            return modernLoftRoot;
+        }
+
+        public GameObject EnsureCafeWindowBuilt()
+        {
+            if (cafeWindowRoot != null) return cafeWindowRoot;
+            Transform existing = transform.Find("CafeWindowRoot");
+            if (existing != null)
+            {
+                cafeWindowRoot = existing.gameObject;
+                return cafeWindowRoot;
+            }
+
+            var root = new GameObject("CafeWindowRoot") { hideFlags = HideFlags.HideAndDontSave };
+            root.transform.SetParent(transform, false);
+            RegisterOwnedAsset(root);
+
+            Material floorMat = CreateStageMaterial("CafeTimberFloorMat", new Color(0.42f, 0.28f, 0.17f, 1f), new Color(0.26f, 0.16f, 0.10f, 1f), Color.black, 0.20f);
+            Material plasterMat = CreateStageMaterial("CafePlasterWallMat", new Color(0.90f, 0.85f, 0.77f, 1f), new Color(0.68f, 0.62f, 0.54f, 1f), Color.black, 0.05f);
+            Material wainscotMat = CreateStageMaterial("CafeWainscotMat", new Color(0.32f, 0.20f, 0.12f, 1f), new Color(0.18f, 0.11f, 0.06f, 1f), Color.black, 0.22f);
+            Material brassMat = CreateStageMaterial("CafeBrassMat", new Color(0.86f, 0.68f, 0.34f, 1f), new Color(0.54f, 0.38f, 0.18f, 1f), Color.black, 0.78f);
+            Material bistroMat = CreateStageMaterial("CafeBistroTableMat", new Color(0.52f, 0.34f, 0.20f, 1f), new Color(0.32f, 0.20f, 0.11f, 1f), Color.black, 0.32f);
+            Material ceramicMat = CreateStageMaterial("CafeCeramicCupMat", new Color(0.96f, 0.94f, 0.90f, 1f), new Color(0.76f, 0.73f, 0.68f, 1f), Color.black, 0.58f);
+            Material pendantGlassMat = CreateStageMaterial("CafePendantAmberMat", new Color(1.0f, 0.82f, 0.44f, 1f), new Color(0.88f, 0.58f, 0.22f, 1f), new Color(0.82f, 0.52f, 0.16f, 1f), 0.40f);
+            _cafeWindowSkyMat = CreateStageMaterial("CafeWindowSkyMat", new Color(0.84f, 0.54f, 0.36f, 1f), new Color(0.62f, 0.36f, 0.24f, 1f), new Color(0.45f, 0.26f, 0.16f, 1f), 0f, unlit: true);
+
+            // Warm timber floor
+            CreateStageBox("CafeFloor", root.transform, new Vector3(0f, -0.02f, -0.2f), new Vector3(7.4f, 0.04f, 6.4f), floorMat);
+
+            // Wainscot & plaster walls framing wide cafe street window
+            CreateStageBox("CafeWainscotBack", root.transform, new Vector3(0f, 0.44f, -2.20f), new Vector3(7.2f, 0.88f, 0.08f), wainscotMat);
+            CreateStageBox("CafeWallLeft", root.transform, new Vector3(-2.35f, 2.20f, -2.20f), new Vector3(2.50f, 2.65f, 0.08f), plasterMat);
+            CreateStageBox("CafeWallRight", root.transform, new Vector3(2.35f, 2.20f, -2.20f), new Vector3(2.50f, 2.65f, 0.08f), plasterMat);
+            CreateStageBox("CafeWallHeader", root.transform, new Vector3(0f, 3.18f, -2.20f), new Vector3(2.30f, 0.70f, 0.08f), plasterMat);
+
+            // Warm street sky glow & bokeh orbs behind window
+            CreateStageBox("CafeStreetBackdrop", root.transform, new Vector3(0f, 1.85f, -2.55f), new Vector3(2.60f, 2.15f, 0.04f), _cafeWindowSkyMat);
+            _cafeBokehMats = new Material[6];
+            for (int i = 0; i < 6; i++)
+            {
+                Color orbCol = (i % 2 == 0) ? new Color(1.0f, 0.78f, 0.36f, 0.85f) : new Color(0.98f, 0.62f, 0.42f, 0.85f);
+                _cafeBokehMats[i] = CreateStageMaterial($"CafeStreetBokehMat_{i}", orbCol, orbCol, orbCol * 0.9f, 0f, unlit: true);
+                var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                orb.name = $"CafeStreetBokeh_{i}";
+                orb.hideFlags = HideFlags.HideAndDontSave;
+                orb.transform.SetParent(root.transform, false);
+                float bx = Mathf.Lerp(-0.90f, 0.90f, i / 5f);
+                float by = 1.25f + (i % 3) * 0.34f;
+                float bs = 0.14f + (i % 2) * 0.08f;
+                orb.transform.localPosition = new Vector3(bx, by, -2.44f);
+                orb.transform.localScale = new Vector3(bs, bs, 0.03f);
+                StripCollider(orb);
+                if (_cafeBokehMats[i] != null) orb.GetComponent<MeshRenderer>().sharedMaterial = _cafeBokehMats[i];
+                RegisterOwnedAsset(orb);
+            }
+
+            // Arched brass-mullion cafe window frame
+            CreateStageBox("CafeWindowSill", root.transform, new Vector3(0f, 0.90f, -2.14f), new Vector3(2.40f, 0.06f, 0.16f), wainscotMat);
+            for (int c = 0; c < 3; c++)
+            {
+                float wx = Mathf.Lerp(-1.08f, 1.08f, c / 2f);
+                CreateStageBox($"CafeBrassMullionV_{c}", root.transform, new Vector3(wx, 1.86f, -2.14f), new Vector3(0.04f, 1.92f, 0.05f), brassMat);
+            }
+            CreateStageBox("CafeBrassMullionMid", root.transform, new Vector3(0f, 1.86f, -2.14f), new Vector3(2.20f, 0.04f, 0.05f), brassMat);
+            CreateStageBox("CafeBrassArchTop", root.transform, new Vector3(0f, 2.80f, -2.14f), new Vector3(2.24f, 0.07f, 0.06f), brassMat);
+
+            // Warm timber bistro table & chair silhouette on right side + espresso cup/saucer
+            var tableTop = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            tableTop.name = "CafeBistroTableTop";
+            tableTop.hideFlags = HideFlags.HideAndDontSave;
+            tableTop.transform.SetParent(root.transform, false);
+            tableTop.transform.localPosition = new Vector3(0.86f, 0.74f, -1.12f);
+            tableTop.transform.localScale = new Vector3(0.68f, 0.025f, 0.68f);
+            StripCollider(tableTop);
+            if (bistroMat != null) tableTop.GetComponent<MeshRenderer>().sharedMaterial = bistroMat;
+            RegisterOwnedAsset(tableTop);
+
+            CreateStageBox("CafeBistroPedestal", root.transform, new Vector3(0.86f, 0.36f, -1.12f), new Vector3(0.06f, 0.72f, 0.06f), wainscotMat);
+            CreateStageBox("CafeBistroFoot", root.transform, new Vector3(0.86f, 0.02f, -1.12f), new Vector3(0.42f, 0.03f, 0.42f), wainscotMat);
+
+            // Espresso ceramic saucer & cup
+            var saucer = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            saucer.name = "CafeEspressoSaucer";
+            saucer.hideFlags = HideFlags.HideAndDontSave;
+            saucer.transform.SetParent(root.transform, false);
+            saucer.transform.localPosition = new Vector3(0.76f, 0.77f, -1.04f);
+            saucer.transform.localScale = new Vector3(0.14f, 0.008f, 0.14f);
+            StripCollider(saucer);
+            if (ceramicMat != null) saucer.GetComponent<MeshRenderer>().sharedMaterial = ceramicMat;
+            RegisterOwnedAsset(saucer);
+
+            var cup = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            cup.name = "CafeEspressoCup";
+            cup.hideFlags = HideFlags.HideAndDontSave;
+            cup.transform.SetParent(root.transform, false);
+            cup.transform.localPosition = new Vector3(0.76f, 0.81f, -1.04f);
+            cup.transform.localScale = new Vector3(0.085f, 0.038f, 0.085f);
+            StripCollider(cup);
+            if (ceramicMat != null) cup.GetComponent<MeshRenderer>().sharedMaterial = ceramicMat;
+            RegisterOwnedAsset(cup);
+
+            // Pendant amber lamp
+            CreateStageBox("CafePendantCord", root.transform, new Vector3(-0.78f, 2.68f, -1.05f), new Vector3(0.015f, 1.15f, 0.015f), brassMat);
+            var dome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            dome.name = "CafePendantAmberDome";
+            dome.hideFlags = HideFlags.HideAndDontSave;
+            dome.transform.SetParent(root.transform, false);
+            dome.transform.localPosition = new Vector3(-0.78f, 2.08f, -1.05f);
+            dome.transform.localScale = new Vector3(0.24f, 0.18f, 0.24f);
+            StripCollider(dome);
+            if (pendantGlassMat != null) dome.GetComponent<MeshRenderer>().sharedMaterial = pendantGlassMat;
+            RegisterOwnedAsset(dome);
+
+            var pendGo = new GameObject("CafePendantAmberLight") { hideFlags = HideFlags.HideAndDontSave };
+            pendGo.transform.SetParent(root.transform, false);
+            pendGo.transform.localPosition = new Vector3(-0.78f, 1.98f, -1.05f);
+            _cafePendantLight = pendGo.AddComponent<Light>();
+            _cafePendantLight.type = LightType.Point;
+            _cafePendantLight.color = new Color(1.0f, 0.76f, 0.40f);
+            _cafePendantLight.intensity = 1.25f;
+            _cafePendantLight.range = 4.2f;
+            _cafePendantLight.shadows = LightShadows.None;
+            RegisterOwnedAsset(pendGo);
+
+            cafeWindowRoot = root;
+            cafeWindowRoot.SetActive(!hiddenForArPassthrough && !_isDanceMode && activePreset == StudioBackdropPreset.CafeWindow);
+            return cafeWindowRoot;
         }
 
         private void UpdateAnimeRoomParallax(float dt)

@@ -58,7 +58,30 @@ namespace JoyfulPascal.Desktop.Storage
         public string activeModelSource = "shiba_miyuki.vrm";
         public string interactionLiveliness = "natural";
         public string avatarRenderStyle = "Auto";
+        public float avatarSeatHeightOffset = 0.0f;
+        public float avatarEyeLevelOffset = 0.0f;
+        public float avatarTeacupGripOffset = 0.0f;
+        public float roomRealismBlend = 0.0f;
         public BodyProportionsDto bodyProportions = new BodyProportionsDto();
+
+        public AvatarCalibrationProfile ToCalibrationProfile()
+        {
+            return new AvatarCalibrationProfile
+            {
+                seatHeightOffsetMeters = avatarSeatHeightOffset,
+                eyeLevelOffsetMeters = avatarEyeLevelOffset,
+                teacupGripOffsetMeters = avatarTeacupGripOffset,
+                recommendedRenderStyle = avatarRenderStyle
+            }.Clamp();
+        }
+
+        public void ApplyCalibrationProfile(AvatarCalibrationProfile profile)
+        {
+            AvatarCalibrationProfile safe = profile != null ? profile.Clone() : new AvatarCalibrationProfile();
+            avatarSeatHeightOffset = safe.seatHeightOffsetMeters;
+            avatarEyeLevelOffset = safe.eyeLevelOffsetMeters;
+            avatarTeacupGripOffset = safe.teacupGripOffsetMeters;
+        }
 
         public CompanionSettingsDto Clone()
         {
@@ -81,6 +104,10 @@ namespace JoyfulPascal.Desktop.Storage
                 activeModelSource = activeModelSource,
                 interactionLiveliness = InteractionLivelinessProfile.Normalize(interactionLiveliness),
                 avatarRenderStyle = AvatarStyleProfileHelper.NormalizeMode(avatarRenderStyle),
+                avatarSeatHeightOffset = avatarSeatHeightOffset,
+                avatarEyeLevelOffset = avatarEyeLevelOffset,
+                avatarTeacupGripOffset = avatarTeacupGripOffset,
+                roomRealismBlend = roomRealismBlend,
                 bodyProportions = bodyProportions != null ? bodyProportions.Clone() : new BodyProportionsDto()
             };
         }

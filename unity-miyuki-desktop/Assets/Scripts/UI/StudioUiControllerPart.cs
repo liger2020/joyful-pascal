@@ -263,6 +263,11 @@ namespace JoyfulPascal.Desktop.UI
                 string backdrop = kvp.Key;
                 kvp.Value.onClick.AddListener(() => ApplyStudioBackdrop(backdrop));
             }
+            foreach (var kvp in _view.EnvRoomStageButtons)
+            {
+                string stage = kvp.Key;
+                kvp.Value.onClick.AddListener(() => ApplyStudioBackdrop(stage));
+            }
             foreach (var kvp in _view.EnvActivityButtons)
             {
                 string activity = kvp.Key;
@@ -290,6 +295,7 @@ namespace JoyfulPascal.Desktop.UI
             BindMcpBridgeCallbacks();
             BindLanSyncCallbacks();
             BindDanceStudioCallbacks();
+            BindImportCalibrationCallbacks();
 
             // Playlist Modal
             _view.PlaylistCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
@@ -473,7 +479,8 @@ namespace JoyfulPascal.Desktop.UI
                 drawer == ActiveDrawer.MemoryMindMap ||
                 drawer == ActiveDrawer.McpBridge ||
                 drawer == ActiveDrawer.LanSync ||
-                drawer == ActiveDrawer.DanceStudio);
+                drawer == ActiveDrawer.DanceStudio ||
+                drawer == ActiveDrawer.ImportCalibration);
 
             float offset = rightSideModalOpen ? MiyukiCameraDirector.DefaultModalHorizontalOffsetMeters : 0f;
             _bridge.CameraDirector.SetScreenHorizontalOffset(offset);
@@ -709,6 +716,10 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.PlaylistVolumeSlider != null) _view.PlaylistVolumeSlider.value = _desktopSettings.musicVolume;
             if (_view.PlaylistVolumeValueText != null) _view.PlaylistVolumeValueText.text = _desktopSettings.musicVolume.ToString("0.00");
 
+            float realism = _companionSettings != null ? Mathf.Clamp01(_companionSettings.roomRealismBlend) : 0f;
+            if (_view.EnvRoomRealismSlider != null) _view.EnvRoomRealismSlider.value = realism;
+            if (_view.EnvRoomRealismValueText != null) _view.EnvRoomRealismValueText.text = realism.ToString("0.00");
+
             UpdateStudioEnvButtons();
             UpdateDeskSlotControls();
             UpdateMusicControls();
@@ -772,6 +783,11 @@ namespace JoyfulPascal.Desktop.UI
                 }
                 SyncDanceStudioControls();
                 _view.DanceStudioModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+            }
+            else if (drawer == ActiveDrawer.ImportCalibration)
+            {
+                SyncImportCalibrationControls();
+                _view.ImportCalibrationModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
             }
         }
 
@@ -995,7 +1011,7 @@ namespace JoyfulPascal.Desktop.UI
             SetDockActive(_view.PillDockWardrobeButton, _activeDrawer == ActiveDrawer.Wardrobe);
             SetDockActive(_view.PillDockDanceButton, danceActive);
             SetDockActive(_view.PillDockStoryChatButton, storyActive || _activeDrawer == ActiveDrawer.Chat || _activeDrawer == ActiveDrawer.MemoryMindMap);
-            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard || _activeDrawer == ActiveDrawer.McpBridge || _activeDrawer == ActiveDrawer.LanSync);
+            SetDockActive(_view.PillDockSettingsButton, _activeDrawer == ActiveDrawer.Settings || _activeDrawer == ActiveDrawer.SetupWizard || _activeDrawer == ActiveDrawer.McpBridge || _activeDrawer == ActiveDrawer.LanSync || _activeDrawer == ActiveDrawer.ImportCalibration);
         }
 
         private void UpdateStudioEnvButtons()
@@ -1026,6 +1042,11 @@ namespace JoyfulPascal.Desktop.UI
             string rawBackdrop = _bridge != null ? _bridge.CurrentBackdropPreset : _companionSettings?.backdropPreset;
             string activeBackdrop = MiyukiBackdropController.NormalizePresetName(rawBackdrop);
             foreach (var kvp in _view.EnvBackdropButtons)
+            {
+                Image img = kvp.Value != null ? kvp.Value.GetComponent<Image>() : null;
+                if (img != null) img.color = string.Equals(kvp.Key, activeBackdrop, StringComparison.OrdinalIgnoreCase) ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            }
+            foreach (var kvp in _view.EnvRoomStageButtons)
             {
                 Image img = kvp.Value != null ? kvp.Value.GetComponent<Image>() : null;
                 if (img != null) img.color = string.Equals(kvp.Key, activeBackdrop, StringComparison.OrdinalIgnoreCase) ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
@@ -2871,6 +2892,201 @@ namespace JoyfulPascal.Desktop.UI
                         cellBg.color = DesktopUiTheme.ButtonBg;
                     }
                 }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Release 2.4-E Import Calibration Wizard & Room Realism Controls
+        // ---------------------------------------------------------------------
+
+        private void BindImportCalibrationCallbacks()
+        {
+            if (_view == null) return;
+
+            _view.EnvRoomRealismSlider?.onValueChanged.AddListener(v =>
+            {
+                if (_view.EnvRoomRealismValueText != null) _view.EnvRoomRealismValueText.text = v.ToString("0.00");
+                if (_suppressUiEvents) return;
+                float clamped = Mathf.Clamp01(v);
+                if (_companionSettings != null)
+                {
+                    _companionSettings.roomRealismBlend = clamped;
+                    SaveCompanionSettings();
+                }
+                _bridge?.SetRoomRealismBlend(clamped);
+            });
+
+            _view.ImportCalibCloseButton?.onClick.AddListener(() => SetActiveDrawer(ActiveDrawer.None));
+            _view.ImportCalibSeatSlider?.onValueChanged.AddListener(_ => OnImportCalibrationSliderChanged());
+            _view.ImportCalibEyeSlider?.onValueChanged.AddListener(_ => OnImportCalibrationSliderChanged());
+            _view.ImportCalibGripSlider?.onValueChanged.AddListener(_ => OnImportCalibrationSliderChanged());
+            _view.ImportCalibRenderStyleButton?.onClick.AddListener(() =>
+            {
+                OnCycleAvatarRenderStyleClicked();
+                SyncImportCalibrationControls();
+            });
+            _view.ImportCalibVoicePresetButton?.onClick.AddListener(OnCalibrationCycleVoicePresetClicked);
+            _view.ImportCalibVoiceTestButton?.onClick.AddListener(OnCalibrationVoiceTestClicked);
+            _view.ImportCalibAutoDetectButton?.onClick.AddListener(OnCalibrationAutoDetectClicked);
+            _view.ImportCalibResetButton?.onClick.AddListener(OnCalibrationResetClicked);
+            _view.ImportCalibSaveCloseButton?.onClick.AddListener(OnCalibrationSaveAndCloseClicked);
+        }
+
+        private void OnImportCalibrationSliderChanged()
+        {
+            if (_view == null) return;
+            float seat = _view.ImportCalibSeatSlider != null ? _view.ImportCalibSeatSlider.value : 0f;
+            float eye = _view.ImportCalibEyeSlider != null ? _view.ImportCalibEyeSlider.value : 0f;
+            float grip = _view.ImportCalibGripSlider != null ? _view.ImportCalibGripSlider.value : 0f;
+
+            if (_view.ImportCalibSeatValueText != null) _view.ImportCalibSeatValueText.text = seat.ToString("0.00");
+            if (_view.ImportCalibEyeValueText != null) _view.ImportCalibEyeValueText.text = eye.ToString("0.00");
+            if (_view.ImportCalibGripValueText != null) _view.ImportCalibGripValueText.text = grip.ToString("0.00");
+
+            var profile = new AvatarCalibrationProfile
+            {
+                seatHeightOffsetMeters = seat,
+                eyeLevelOffsetMeters = eye,
+                teacupGripOffsetMeters = grip,
+                recommendedRenderStyle = _companionSettings?.avatarRenderStyle ?? "Auto"
+            }.Clamp();
+
+            _bridge?.ApplyAvatarCalibration(profile);
+            if (_suppressUiEvents || _companionSettings == null) return;
+            _companionSettings.ApplyCalibrationProfile(profile);
+            SaveCompanionSettings();
+        }
+
+        private void OnCalibrationAutoDetectClicked()
+        {
+            AvatarCalibrationProfile detected = _bridge != null
+                ? _bridge.AutoCalibrateActiveAvatar()
+                : AvatarCalibrationProfile.AutoCalibrateFromAvatar(null, null);
+
+            if (_companionSettings != null)
+            {
+                _companionSettings.ApplyCalibrationProfile(detected);
+                SaveCompanionSettings();
+            }
+            SyncImportCalibrationControls(detected);
+            SetSettingsFeedback("Auto-detected avatar height, seat, eye, and grip calibration.", isError: false);
+        }
+
+        private void OnCalibrationResetClicked()
+        {
+            var zeroProfile = new AvatarCalibrationProfile
+            {
+                recommendedRenderStyle = _companionSettings?.avatarRenderStyle ?? "Auto"
+            }.Clamp();
+
+            _bridge?.ApplyAvatarCalibration(zeroProfile);
+            if (_companionSettings != null)
+            {
+                _companionSettings.ApplyCalibrationProfile(zeroProfile);
+                SaveCompanionSettings();
+            }
+            SyncImportCalibrationControls();
+            SetSettingsFeedback("Reset avatar calibration offsets to default.", isError: false);
+        }
+
+        private void OnCalibrationCycleVoicePresetClicked()
+        {
+            if (_desktopSettings == null) return;
+            VoiceLanguage lang = VoiceProsodyMapper.ParseLanguage(_desktopSettings.voiceLanguage);
+            IReadOnlyList<VoicePresetOption> options = lang == VoiceLanguage.Japanese
+                ? VoiceProsodyMapper.GetPresetsForLanguage(lang)
+                : VoiceProsodyMapper.GetAllEnglishPresets();
+            if (options.Count == 0) return;
+
+            string currentId = lang == VoiceLanguage.Japanese
+                ? _desktopSettings.japaneseVoicePreset
+                : _desktopSettings.englishVoicePreset;
+
+            int nextIdx = 0;
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (string.Equals(options[i].Id, currentId, StringComparison.OrdinalIgnoreCase))
+                {
+                    nextIdx = (i + 1) % options.Count;
+                    break;
+                }
+            }
+
+            VoicePresetOption chosen = options[nextIdx];
+            if (lang == VoiceLanguage.Japanese)
+            {
+                _desktopSettings.japaneseVoicePreset = chosen.Id;
+            }
+            else
+            {
+                _desktopSettings.englishVoicePreset = chosen.Id;
+            }
+
+            SaveDesktopSettings();
+            ApplyAllSettingsToServices();
+            SyncSettingsControlsFromDto();
+            SyncImportCalibrationControls();
+            SetSettingsFeedback($"Voice preset: {chosen.DisplayName}.", isError: false);
+        }
+
+        private void OnCalibrationVoiceTestClicked()
+        {
+            float rate = _companionSettings != null ? _companionSettings.speechRate : 1.04f;
+            float vol = _voiceManager != null ? _voiceManager.Volume : 0.90f;
+            _voiceManager?.TestVoice(rate, vol, "Calibration voice check complete. Ready when you are!");
+        }
+
+        private void OnCalibrationSaveAndCloseClicked()
+        {
+            SaveCompanionSettings();
+            SaveDesktopSettings();
+            SetActiveDrawer(ActiveDrawer.None);
+            SetSettingsFeedback("Avatar calibration saved.", isError: false);
+        }
+
+        private void SyncImportCalibrationControls(AvatarCalibrationProfile detectedOverride = null)
+        {
+            if (_view == null || _companionSettings == null) return;
+            bool prevSuppress = _suppressUiEvents;
+            _suppressUiEvents = true;
+            try
+            {
+                float seat = _companionSettings.avatarSeatHeightOffset;
+                float eye = _companionSettings.avatarEyeLevelOffset;
+                float grip = _companionSettings.avatarTeacupGripOffset;
+
+                if (_view.ImportCalibSeatSlider != null) _view.ImportCalibSeatSlider.value = seat;
+                if (_view.ImportCalibSeatValueText != null) _view.ImportCalibSeatValueText.text = seat.ToString("0.00");
+                if (_view.ImportCalibEyeSlider != null) _view.ImportCalibEyeSlider.value = eye;
+                if (_view.ImportCalibEyeValueText != null) _view.ImportCalibEyeValueText.text = eye.ToString("0.00");
+                if (_view.ImportCalibGripSlider != null) _view.ImportCalibGripSlider.value = grip;
+                if (_view.ImportCalibGripValueText != null) _view.ImportCalibGripValueText.text = grip.ToString("0.00");
+
+                if (_view.ImportCalibSummaryText != null)
+                {
+                    AvatarCalibrationProfile live = detectedOverride ?? (_bridge != null
+                        ? AvatarCalibrationProfile.AutoCalibrateFromAvatar(_bridge.AvatarRoot, null)
+                        : new AvatarCalibrationProfile());
+                    string styleLabel = string.IsNullOrWhiteSpace(live.recommendedRenderStyle)
+                        ? "AnimeToon"
+                        : live.recommendedRenderStyle;
+                    string heightStr = live.detectedHeightMeters > 0.05f
+                        ? $"{live.detectedHeightMeters:0.00}m"
+                        : "1.65m";
+                    _view.ImportCalibSummaryText.text =
+                        $"Detected: {styleLabel} • Height {heightStr} • ARKit52: {live.detectedArkit52Count}/52";
+                }
+
+                UpdateRenderStyleButtonLabel();
+                if (_view.ImportCalibVoicePresetLabel != null && _desktopSettings != null)
+                {
+                    VoiceLanguage lang = VoiceProsodyMapper.ParseLanguage(_desktopSettings.voiceLanguage);
+                    _view.ImportCalibVoicePresetLabel.text = $"Voice: {GetActiveVoicePresetDisplayName(lang)}";
+                }
+            }
+            finally
+            {
+                _suppressUiEvents = prevSuppress;
             }
         }
     }

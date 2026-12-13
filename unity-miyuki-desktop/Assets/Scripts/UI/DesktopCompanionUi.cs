@@ -57,7 +57,8 @@ namespace JoyfulPascal.Desktop.UI
             MemoryMindMap = 10,
             McpBridge = 11,
             LanSync = 12,
-            DanceStudio = 13
+            DanceStudio = 13,
+            ImportCalibration = 14
         }
 
         private CompanionContext _context;
@@ -268,6 +269,7 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenMcpBridgeModal() => SetActiveDrawer(ActiveDrawer.McpBridge);
         public void OpenLanSyncModal() => SetActiveDrawer(ActiveDrawer.LanSync);
         public void OpenDanceStudioModal() => SetActiveDrawer(ActiveDrawer.DanceStudio);
+        public void OpenImportCalibrationModal() => SetActiveDrawer(ActiveDrawer.ImportCalibration);
 
         public void InterruptActiveSpeechAndChat()
         {
@@ -365,6 +367,8 @@ namespace JoyfulPascal.Desktop.UI
             _bridge?.SetWeatherPreset(_companionSettings.weatherPreset, immediate: true);
             _bridge?.SetLiveliness(_companionSettings.interactionLiveliness);
             _bridge?.SetAvatarRenderStyle(_companionSettings.avatarRenderStyle);
+            _bridge?.SetRoomRealismBlend(_companionSettings.roomRealismBlend);
+            _bridge?.ApplyAvatarCalibration(_companionSettings.ToCalibrationProfile());
             if (_companionSettings.bodyProportions != null)
             {
                 _bridge?.SetBodyProportions(
@@ -971,6 +975,7 @@ namespace JoyfulPascal.Desktop.UI
             _view.LoadCustomVrmButton.onClick.AddListener(OnLoadCustomVrmClicked);
             _view.ResetDefaultVrmButton.onClick.AddListener(OnResetDefaultVrmClicked);
             _view.RenderStyleCycleButton?.onClick.AddListener(OnCycleAvatarRenderStyleClicked);
+            _view.OpenImportCalibrationButton?.onClick.AddListener(OpenImportCalibrationModal);
             _view.BustSlider.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
             _view.WaistSlider.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
             _view.HipSlider.onValueChanged.AddListener(_ => OnBodyProportionSliderChanged());
@@ -1425,6 +1430,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_view.McpBridgeModalRoot != null) _view.McpBridgeModalRoot.SetActive(drawer == ActiveDrawer.McpBridge);
             if (_view.LanSyncModalRoot != null) _view.LanSyncModalRoot.SetActive(drawer == ActiveDrawer.LanSync);
             if (_view.DanceStudioModalRoot != null) _view.DanceStudioModalRoot.SetActive(drawer == ActiveDrawer.DanceStudio);
+            if (_view.ImportCalibrationModalRoot != null) _view.ImportCalibrationModalRoot.SetActive(drawer == ActiveDrawer.ImportCalibration);
 
             bool isStudioMode = _windowController == null || _windowController.CurrentMode == DesktopWindowMode.Studio;
             UpdateCameraModalFraming(drawer, isStudioMode);
@@ -1654,9 +1660,16 @@ namespace JoyfulPascal.Desktop.UI
 
         private void UpdateRenderStyleButtonLabel()
         {
-            if (_view?.RenderStyleCycleLabel == null) return;
             AvatarRenderStyleMode mode = AvatarStyleProfileHelper.ParseMode(_companionSettings?.avatarRenderStyle);
-            _view.RenderStyleCycleLabel.text = AvatarStyleProfileHelper.ToDisplayLabel(mode);
+            string label = AvatarStyleProfileHelper.ToDisplayLabel(mode);
+            if (_view?.RenderStyleCycleLabel != null)
+            {
+                _view.RenderStyleCycleLabel.text = label;
+            }
+            if (_view?.ImportCalibRenderStyleLabel != null)
+            {
+                _view.ImportCalibRenderStyleLabel.text = label;
+            }
         }
 
         private void OnBodyProportionSliderChanged()
@@ -2346,7 +2359,9 @@ namespace JoyfulPascal.Desktop.UI
                 ? _desktopSettings?.japaneseVoicePreset
                 : _desktopSettings?.englishVoicePreset;
             string normalizedId = VoiceProsodyMapper.NormalizePresetId(lang, rawId);
-            IReadOnlyList<VoicePresetOption> options = VoiceProsodyMapper.GetPresetsForLanguage(lang);
+            IReadOnlyList<VoicePresetOption> options = lang == VoiceLanguage.Japanese
+                ? VoiceProsodyMapper.GetPresetsForLanguage(lang)
+                : VoiceProsodyMapper.GetAllEnglishPresets();
 
             for (int i = 0; i < options.Count; i++)
             {
@@ -2461,6 +2476,7 @@ namespace JoyfulPascal.Desktop.UI
                 UpdateWhisperStatusReadout();
                 SyncSetupWizardControls();
                 SyncStudioControlsFromDto();
+                SyncImportCalibrationControls();
             }
             finally
             {

@@ -716,7 +716,12 @@ namespace JoyfulPascal.Miyuki.Core
             _lastAppliedLookState = s;
 
             bool driveSceneLights = backdropController == null ||
-                (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk && backdropController.gameObject.activeInHierarchy);
+                ((backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
+                  backdropController.ActivePreset == StudioBackdropPreset.ModernLoft ||
+                  backdropController.ActivePreset == StudioBackdropPreset.CafeWindow) &&
+                 backdropController.gameObject.activeInHierarchy);
+
+            backdropController?.UpdateStageWorkPeriodVisuals(ResolvedWorkPeriod);
 
             if (driveSceneLights)
             {

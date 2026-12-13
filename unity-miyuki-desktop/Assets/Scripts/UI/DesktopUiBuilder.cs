@@ -123,6 +123,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button ResetDefaultVrmButton;
         public Button RenderStyleCycleButton;
         public TextMeshProUGUI RenderStyleCycleLabel;
+        public Button OpenImportCalibrationButton;
         public Slider BustSlider;
         public TextMeshProUGUI BustValueText;
         public Slider WaistSlider;
@@ -314,6 +315,9 @@ namespace JoyfulPascal.Desktop.UI
         public readonly Dictionary<string, Button> EnvWorkPeriodButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Button> EnvWeatherButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Button> EnvBackdropButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, Button> EnvRoomStageButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        public Slider EnvRoomRealismSlider;
+        public TextMeshProUGUI EnvRoomRealismValueText;
         public readonly Dictionary<string, Button> EnvActivityButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public Slider EnvRainSlider;
         public TextMeshProUGUI EnvRainValueText;
@@ -478,6 +482,26 @@ namespace JoyfulPascal.Desktop.UI
         public Button DanceStudioMixamoImportButton;
         public Button DanceStudioExitDanceButton;
 
+        // Release 2.4-E Import Calibration Wizard Drawer (ActiveDrawer.ImportCalibration = 14)
+        public GameObject ImportCalibrationModalRoot;
+        public RectTransform ImportCalibrationModalRect;
+        public Button ImportCalibCloseButton;
+        public TextMeshProUGUI ImportCalibSummaryText;
+        public Slider ImportCalibSeatSlider;
+        public TextMeshProUGUI ImportCalibSeatValueText;
+        public Slider ImportCalibEyeSlider;
+        public TextMeshProUGUI ImportCalibEyeValueText;
+        public Slider ImportCalibGripSlider;
+        public TextMeshProUGUI ImportCalibGripValueText;
+        public Button ImportCalibRenderStyleButton;
+        public TextMeshProUGUI ImportCalibRenderStyleLabel;
+        public Button ImportCalibVoicePresetButton;
+        public TextMeshProUGUI ImportCalibVoicePresetLabel;
+        public Button ImportCalibVoiceTestButton;
+        public Button ImportCalibAutoDetectButton;
+        public Button ImportCalibResetButton;
+        public Button ImportCalibSaveCloseButton;
+
         public void ShowTooltip(string text, RectTransform anchor)
         {
             if (TooltipRoot == null || TooltipRect == null || TooltipText == null || anchor == null || Canvas == null) return;
@@ -602,6 +626,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(McpBridgeModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(LanSyncModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(DanceStudioModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
+            PositionDrawer(ImportCalibrationModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
         }
 
         private static void PositionDrawer(RectTransform rect, bool studio, Vector2 overlaySize, Vector2 studioSize)
@@ -672,6 +697,7 @@ namespace JoyfulPascal.Desktop.UI
             StudioUiBuilder.BuildMcpBridgeModal(root, theme, view);
             StudioUiBuilder.BuildLanSyncModal(root, theme, view);
             StudioUiBuilder.BuildDanceStudioModal(root, theme, view);
+            StudioUiBuilder.BuildImportCalibrationModal(root, theme, view);
             BuildTooltip(root, theme, view);
 
             view.SpeechBubbleRoot.SetActive(false);
@@ -685,6 +711,7 @@ namespace JoyfulPascal.Desktop.UI
             if (view.McpBridgeModalRoot != null) view.McpBridgeModalRoot.SetActive(false);
             if (view.LanSyncModalRoot != null) view.LanSyncModalRoot.SetActive(false);
             if (view.DanceStudioModalRoot != null) view.DanceStudioModalRoot.SetActive(false);
+            if (view.ImportCalibrationModalRoot != null) view.ImportCalibrationModalRoot.SetActive(false);
             view.TooltipRoot.SetActive(false);
             view.ApplyWindowLayout(DesktopWindowMode.Overlay);
             SetLayerRecursively(canvasGo, 5); // Unity built-in "UI" layer
@@ -1198,7 +1225,8 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform renderStyleRow = DesktopUiTheme.CreateRow("RenderStyleRow", col, 6f, 26f);
             TextMeshProUGUI renderStyleHeader = DesktopUiTheme.CreateText("RenderStyleLabel", renderStyleRow, theme, "Render Style", 11f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             renderStyleHeader.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.RenderStyleCycleButton = DesktopUiTheme.CreateButton("RenderStyleCycleBtn", renderStyleRow, theme, "Auto", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, 152f, 26f, false, out view.RenderStyleCycleLabel);
+            view.RenderStyleCycleButton = DesktopUiTheme.CreateButton("RenderStyleCycleBtn", renderStyleRow, theme, "Auto", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 118f, 26f, false, out view.RenderStyleCycleLabel);
+            view.OpenImportCalibrationButton = DesktopUiTheme.CreateButton("CalibrateAvatarBtn", renderStyleRow, theme, "Calibrate", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10.5f, 76f, 26f, false, out _);
 
             DesktopUiTheme.CreateText("PropsHeader", col, theme, "Body Proportions", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.BustSlider = DesktopUiTheme.CreateLabeledSlider("BustSlider", col, theme, "Bust", 0f, 1.5f, 0f, out view.BustValueText);
@@ -1222,7 +1250,9 @@ namespace JoyfulPascal.Desktop.UI
             {
                 ("Cozy Study Desk", "Cozy Study Desk"),
                 ("2.5D Anime Room", "Anime Room"),
-                ("Studio Stage", "Studio Stage")
+                ("Studio Stage", "Studio Stage"),
+                ("Modern Loft", "Modern Loft"),
+                ("Cafe Window", "Cafe Window")
             }, 3, DesktopUiTheme.TextPrimary, view.BackdropPresetButtons);
 
             DesktopUiTheme.CreateText("WorkPeriodHeader", col, theme, "Work Period (Time-of-Day)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);

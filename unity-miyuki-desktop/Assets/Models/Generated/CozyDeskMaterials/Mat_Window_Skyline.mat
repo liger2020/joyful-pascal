@@ -25,7 +25,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: d769dd995ac4f4e41947d2ac2c25496c, type: 3}
+        m_Texture: {fileID: 2800000, guid: 7e78e545fe92d6041b351fb59f5da241, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
@@ -33,7 +33,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _EmissionMap:
-        m_Texture: {fileID: 2800000, guid: d769dd995ac4f4e41947d2ac2c25496c, type: 3}
+        m_Texture: {fileID: 2800000, guid: 7e78e545fe92d6041b351fb59f5da241, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _GiDayMap:
@@ -76,7 +76,7 @@ Material:
     - _RimPower: 4.2
     - _SkyGradientMode: 2
     - _SkyStarIntensity: 0
-    - _SkyWindowLightScale: 0.05
+    - _SkyWindowLightScale: 0.047424074
     - _SoftDecalMode: 0
     - _SpecIntensity: 0.08
     - _SpecSize: 0.9
@@ -85,7 +85,7 @@ Material:
     - _TeaLiquidMode: 0
     - _UseGiLightmap: 0
     - _VelvetSheen: 0
-    - _VistaBlend: 0
+    - _VistaBlend: 0.7424075
     - _WeatherGlowIntensity: 0
     - _ZWrite: 1
     m_Colors:
@@ -94,10 +94,10 @@ Material:
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}
-    - _SkyBuildingTint: {r: 0.24, g: 0.31, b: 0.44, a: 1}
-    - _SkyHorizonColor: {r: 0.76, g: 0.91, b: 1, a: 1}
-    - _SkySunMoonColor: {r: 1, g: 0.98, b: 0.9, a: 1}
-    - _SkyTopColor: {r: 0.18, g: 0.52, b: 0.92, a: 1}
+    - _SkyBuildingTint: {r: 0.24, g: 0.30742407, b: 0.43484816, a: 1}
+    - _SkyHorizonColor: {r: 0.82182217, g: 0.90484816, b: 0.93302596, a: 1}
+    - _SkySunMoonColor: {r: 1, g: 0.9722722, b: 0.8690889, a: 1}
+    - _SkyTopColor: {r: 0.21606295, g: 0.55606294, b: 0.93545556, a: 1}
     - _SpecColor: {r: 1, g: 0.97999996, b: 0.94, a: 1}
     - _WeatherGlowColor: {r: 0, g: 0, b: 0, a: 1}
   m_BuildTextureStacks: []
