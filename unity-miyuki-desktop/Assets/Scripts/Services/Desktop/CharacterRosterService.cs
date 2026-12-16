@@ -462,6 +462,8 @@ namespace JoyfulPascal.Desktop.Desktop
                 return DanceStageMode.CozyRoomOpenFloor;
             if (string.Equals(raw, "NightBalcony", StringComparison.OrdinalIgnoreCase))
                 return DanceStageMode.NightBalcony;
+            if (string.Equals(raw, "GaussianSplatRoom", StringComparison.OrdinalIgnoreCase))
+                return DanceStageMode.GaussianSplatRoom;
             return DanceStageMode.CrystalHoloStage;
         }
 

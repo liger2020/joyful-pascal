@@ -34,7 +34,8 @@ import {
   applyLookAtRotationDelta,
   applyAdditiveWorldDelta,
 } from './vrmaPlayer.js';
-import { applyActivityState, LIGHT_TRANSITION_DURATION } from './rooms.js';
+import { applyActivityState, computeEffectiveLightingState, LIGHT_TRANSITION_DURATION } from './rooms.js';
+import { updateGaussianSplatSort } from './gaussianSplat.js';
 import {
   HUMANOID_MIRROR_MAP,
   applyGroupMirrorToQuat,
@@ -216,6 +217,37 @@ export function updateProceduralAnimation(dt) {
     const camLerp = Math.min(1.0, dt * 7.5);
     camera.position.lerp(viewerState.cameraGoalPos, camLerp);
     controls.target.lerp(viewerState.cameraGoalTarget, camLerp);
+  }
+
+  // Smooth live AR desk light estimation without re-baking PMREM on sensor ticks (runs even when pose is frozen)
+  if (
+    (viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode') &&
+    viewerState.arLightEstimate &&
+    viewerState.arLightEstimate.active &&
+    !viewerState.lightGoalState &&
+    viewerState.baseEnvironmentLighting &&
+    hemiLight && keyLight && fillLight && rimLight
+  ) {
+    const arTarget = computeEffectiveLightingState(viewerState.baseEnvironmentLighting);
+    const arAlpha = Math.min(1.0, dt * 4.5);
+    hemiLight.color.lerp(arTarget.hemiColor, arAlpha);
+    hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, arTarget.hemiIntensity, arAlpha);
+    keyLight.color.lerp(arTarget.keyColor, arAlpha);
+    keyLight.intensity = THREE.MathUtils.lerp(keyLight.intensity, arTarget.keyIntensity, arAlpha);
+    fillLight.color.lerp(arTarget.fillColor, arAlpha);
+    fillLight.intensity = THREE.MathUtils.lerp(fillLight.intensity, arTarget.fillIntensity, arAlpha);
+    rimLight.color.lerp(arTarget.rimColor, arAlpha);
+    rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, arTarget.rimIntensity, arAlpha);
+    if (sceneContext.scene && sceneContext.scene.environment) {
+      const luxNorm = Number.isFinite(viewerState.arLightEstimate.luxNormalized)
+        ? THREE.MathUtils.clamp(viewerState.arLightEstimate.luxNormalized, 0.0, 1.0)
+        : 0.5;
+      const targetEnvInt = THREE.MathUtils.lerp(0.50, 1.25, luxNorm);
+      const curEnvInt = Number.isFinite(sceneContext.scene.environmentIntensity)
+        ? sceneContext.scene.environmentIntensity
+        : 0.85;
+      sceneContext.scene.environmentIntensity = THREE.MathUtils.lerp(curEnvInt, targetEnvInt, arAlpha);
+    }
   }
 
   if (viewerState.isPoseFrozen) return;
@@ -668,6 +700,9 @@ export function animate() {
   updateProceduralAnimation(dt);
   if (sceneContext.controls) {
     sceneContext.controls.update();
+  }
+  if (sceneContext.camera) {
+    updateGaussianSplatSort(sceneContext.camera);
   }
   if (sceneContext.renderer && sceneContext.scene && sceneContext.camera) {
     sceneContext.renderer.render(sceneContext.scene, sceneContext.camera);

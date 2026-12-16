@@ -22,6 +22,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private SettingsAiTabSection _aiSection;
+        private SettingsVoiceDuplexSection _voiceDuplexSection;
         private int _activeSettingsTab;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Settings;
@@ -34,6 +35,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             _ctx = context;
             _aiSection = new SettingsAiTabSection(_ctx, SyncSettingsControlsFromDto);
+            _voiceDuplexSection = new SettingsVoiceDuplexSection(_ctx);
             DesktopUiView view = _ctx?.View;
             if (view == null) return;
 
@@ -45,6 +47,7 @@ namespace JoyfulPascal.Desktop.UI
             BindAvatarTab(view);
             _aiSection.Bind(view);
             BindDesktopTab(view);
+            _voiceDuplexSection.Bind(view);
         }
 
         public void OnActivated()
@@ -61,7 +64,11 @@ namespace JoyfulPascal.Desktop.UI
         }
 
         public void Tick(float dt) { }
-        public void Dispose() { }
+        public void Dispose()
+        {
+            _voiceDuplexSection?.Dispose();
+            _voiceDuplexSection = null;
+        }
 
         public void SelectSettingsTab(int tabIndex)
         {
@@ -108,7 +115,11 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (_ctx == null || _ctx.IsShutdown || _ctx.View == null) return;
             VoiceLanguage lang = VoiceProsodyMapper.ParseLanguage(_ctx.DesktopSettings.voiceLanguage);
-            IReadOnlyList<VoicePresetOption> options = VoiceProsodyMapper.GetPresetsForLanguage(lang);
+            IReadOnlyList<VoicePresetOption> builtIns = VoiceProsodyMapper.GetPresetsForLanguage(lang);
+            IReadOnlyList<VoicePresetDescriptor> customPresets = VoiceProsodyMapper.GetCustomVoicePresets(lang);
+            var options = new List<(string Id, string DisplayName)>(builtIns.Count + customPresets.Count);
+            for (int i = 0; i < builtIns.Count; i++) options.Add((builtIns[i].Id, builtIns[i].DisplayName));
+            for (int i = 0; i < customPresets.Count; i++) options.Add((customPresets[i].PresetId, customPresets[i].DisplayName));
             if (options.Count == 0) return;
 
             string currentId = lang == VoiceLanguage.Japanese
@@ -125,7 +136,7 @@ namespace JoyfulPascal.Desktop.UI
                 }
             }
 
-            VoicePresetOption chosen = options[nextIdx];
+            (string Id, string DisplayName) chosen = options[nextIdx];
             if (lang == VoiceLanguage.Japanese) _ctx.DesktopSettings.japaneseVoicePreset = chosen.Id;
             else _ctx.DesktopSettings.englishVoicePreset = chosen.Id;
 
@@ -222,6 +233,7 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx.SyncSetupWizardControls();
                 _ctx.SyncStudioControlsFromDto();
                 _ctx.SyncImportCalibrationControls();
+                _voiceDuplexSection?.SyncControls();
             }
             finally
             {

@@ -60,6 +60,9 @@ CS_RAG_MODELS_PATH = (
 CS_CREATIVE_MODELS_PATH = (
     REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "CreativeStudioModels.cs"
 )
+CS_RELEASE30D_MODELS_PATH = (
+    REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Scripts" / "Core" / "Contracts" / "Release30DModels.cs"
+)
 
 KT_MODELS_PATH = (
     REPO_ROOT
@@ -126,6 +129,19 @@ KT_ROSTER_STORE_PATH = (
     / "companion"
     / "data"
     / "RosterStore.kt"
+)
+KT_CREATOR_PACK_STORE_PATH = (
+    REPO_ROOT
+    / "android-companion-app"
+    / "app"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "com"
+    / "joyfulpascal"
+    / "companion"
+    / "data"
+    / "CreatorPackStoreManager.kt"
 )
 
 
@@ -269,6 +285,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "GroupChatTurn",
         "RagDocumentSummary",
         "PhotoDiaryEntrySummary",
+        "ModPackSummary",
     ):
         out = {"object"}
     else:
@@ -501,6 +518,19 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 "sourceDevice": "Desktop",
             }
         ],
+        "creatorPacks": [
+            {
+                "packId": "miyuki_lantern_room_v1",
+                "name": "Cozy Lantern Alcove",
+                "author": "JoyfulPascal",
+                "version": "1.0.0",
+                "kind": "SplatRoom",
+                "voicePresetId": "miyuki_lantern_voice",
+                "entryCount": 4,
+                "contentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "installedAtMs": 1765500010000,
+            }
+        ],
     }
 
 
@@ -591,6 +621,19 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
                 "sourceDevice": "Android",
             }
         ],
+        "creatorPacks": [
+            {
+                "packId": "android_voice_pack_01",
+                "name": "Starlight Soprano Pack",
+                "author": "Miyuki Club",
+                "version": "1.2.0",
+                "kind": "VoicePack",
+                "voicePresetId": "starlight_soprano",
+                "entryCount": 2,
+                "contentHash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                "installedAtMs": 1765500012000,
+            }
+        ],
     }
     validator.validate(android_bundle)
 
@@ -630,12 +673,14 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_group_models = CS_GROUP_MODELS_PATH.read_text(encoding="utf-8")
     cs_rag_models = CS_RAG_MODELS_PATH.read_text(encoding="utf-8")
     cs_creative_models = CS_CREATIVE_MODELS_PATH.read_text(encoding="utf-8")
+    cs_release30d_models = CS_RELEASE30D_MODELS_PATH.read_text(encoding="utf-8")
 
     kt_models = KT_MODELS_PATH.read_text(encoding="utf-8")
     kt_repo = KT_REPO_PATH.read_text(encoding="utf-8")
     kt_lan = KT_LAN_CRYPTO_PATH.read_text(encoding="utf-8")
     kt_webview = KT_WEBVIEW_PATH.read_text(encoding="utf-8")
     kt_roster = KT_ROSTER_STORE_PATH.read_text(encoding="utf-8")
+    kt_creator_packs = KT_CREATOR_PACK_STORE_PATH.read_text(encoding="utf-8")
 
     # 1. Top-level bundle fields (CompanionBackupSerializer + DesktopModels.cs + CompanionModels.kt)
     cs_export_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "public static string ExportJson("))
@@ -767,6 +812,22 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_photo_types.keys())
     )
 
+    # 9e. ModPackSummary (9 fields)
+    cs_modpack_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static List<object> SerializeModPacks(")
+    )
+    cs_dto_modpack_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_release30d_models, "public sealed class ModPackSummaryDto")
+    )
+    kt_modpack_types = _extract_kt_data_class_field_types(kt_models, "ModPackSummary")
+    assert len(cs_dto_modpack_types) == 9
+    assert (
+        cs_modpack_ser_keys
+        == set(cs_dto_modpack_types.keys())
+        == set(defs["ModPackSummary"]["properties"].keys())
+        == set(kt_modpack_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -786,6 +847,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["CharacterRosterStore"]["properties"], cs_dto_roster_types, kt_roster_types),
         (defs["RagDocumentSummary"]["properties"], cs_dto_rag_types, kt_rag_types),
         (defs["PhotoDiaryEntrySummary"]["properties"], cs_dto_photo_types, kt_photo_types),
+        (defs["ModPackSummary"]["properties"], cs_dto_modpack_types, kt_modpack_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -829,7 +891,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_backdrop_vals = set(re.findall(r'=>\s*"([^"]+)"', cs_backdrop_fn))
     kt_backdrop_vals = set(re.findall(r'->\s*"([^"]+)"', kt_backdrop_fn))
     schema_backdrop_vals = set(defs["CompanionSettings"]["properties"]["backdropPreset"]["enum"])
-    assert len(schema_backdrop_vals) == 6
+    assert len(schema_backdrop_vals) == 7
     assert cs_backdrop_vals == kt_backdrop_vals == schema_backdrop_vals
 
     # 11d. environmentPreset
@@ -952,8 +1014,18 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert kt_stage_line is not None
     kt_stage_vals = set(re.findall(r'"([^"]+)"', kt_stage_line.group(1)))
     schema_stage_vals = set(defs["GroupDanceConfig"]["properties"]["stageMode"]["enum"])
-    assert len(schema_stage_vals) == 3
+    assert len(schema_stage_vals) == 4
     assert cs_stage_vals == kt_stage_vals == schema_stage_vals
+
+    # 11t. ModPackSummary.kind
+    cs_modkind_block = _extract_brace_block(cs_release30d_models, "ValidKinds = new HashSet<string>")
+    cs_modkind_vals = set(re.findall(r'"([^"]+)"', cs_modkind_block))
+    kt_modkind_line = re.search(r"val\s+VALID_KINDS\s*=\s*setOf\(([^)]+)\)", kt_creator_packs)
+    assert kt_modkind_line is not None
+    kt_modkind_vals = set(re.findall(r'"([^"]+)"', kt_modkind_line.group(1)))
+    schema_modkind_vals = set(defs["ModPackSummary"]["properties"]["kind"]["enum"])
+    assert len(schema_modkind_vals) == 5
+    assert cs_modkind_vals == kt_modkind_vals == schema_modkind_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -1129,3 +1201,34 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     del bad_photo_missing_req["photoDiaryEntries"][0]["sourceDevice"]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_photo_missing_req)
+
+    # Invalid ModPackSummary kind, extra field, entryCount > 256, empty packId, negative installedAtMs, missing required field
+    bad_pack_kind = _make_full_desktop_bundle()
+    bad_pack_kind["creatorPacks"][0]["kind"] = "ShaderPack"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pack_kind)
+
+    bad_pack_extra = _make_full_desktop_bundle()
+    bad_pack_extra["creatorPacks"][0]["extraField"] = True
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pack_extra)
+
+    bad_pack_entries = _make_full_desktop_bundle()
+    bad_pack_entries["creatorPacks"][0]["entryCount"] = 257
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pack_entries)
+
+    bad_pack_empty_id = _make_full_desktop_bundle()
+    bad_pack_empty_id["creatorPacks"][0]["packId"] = ""
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pack_empty_id)
+
+    bad_pack_neg_ts = _make_full_desktop_bundle()
+    bad_pack_neg_ts["creatorPacks"][0]["installedAtMs"] = -1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pack_neg_ts)
+
+    bad_pack_missing_req = _make_full_desktop_bundle()
+    del bad_pack_missing_req["creatorPacks"][0]["contentHash"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pack_missing_req)

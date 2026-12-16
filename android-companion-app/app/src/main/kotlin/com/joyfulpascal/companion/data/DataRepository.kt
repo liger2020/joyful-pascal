@@ -54,6 +54,7 @@ class DataRepository(
     internal fun normalizeBackdropPreset(raw: String): String {
       val n = raw.trim().replace("_", " ").replace("-", " ").lowercase()
       return when {
+        n.contains("splat") || n.contains("gaussian") -> "Gaussian Splat Room"
         n.contains("balcony") -> "Night Balcony"
         n.contains("loft") -> "Modern Loft"
         n.contains("cafe") || n.contains("bistro") -> "Cafe Window"
@@ -234,103 +235,61 @@ class DataRepository(
   private val rosterStore = RosterStore(prefs, json, cryptoManager, repoLock)
   private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock)
   private val photoDiaryStoreManager = PhotoDiaryStoreManager(context, prefs, json, cryptoManager, repoLock)
-  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager)
+  internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
+  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, creatorPackStoreManager)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock)
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
-
   fun saveSettings(settings: CompanionSettings) = settingsStore.saveSettings(settings)
-
   suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = chatAndMemoryStore.loadChatHistory(limit)
-
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = chatAndMemoryStore.insertOrUpdateMessage(msg)
-
   suspend fun clearChatHistory(): List<ChatMessage> = chatAndMemoryStore.clearChatHistory()
-
   suspend fun loadPinnedMemories(): List<String> = chatAndMemoryStore.loadPinnedMemories()
-
   suspend fun addPinnedMemory(fact: String): List<String> = chatAndMemoryStore.addPinnedMemory(fact)
-
   suspend fun removePinnedMemory(fact: String): List<String> = chatAndMemoryStore.removePinnedMemory(fact)
-
   fun loadMemoryBlocks(): List<MemoryBlock> = chatAndMemoryStore.loadMemoryBlocks()
-
   fun saveMemoryBlocks(blocks: List<MemoryBlock>) = chatAndMemoryStore.saveMemoryBlocks(blocks)
-
   fun loadDailyFocusHistory(): List<DailyFocusBucket> = settingsStore.loadDailyFocusHistory()
-
   fun saveDailyFocusHistory(history: List<DailyFocusBucket>) = settingsStore.saveDailyFocusHistory(history)
-
   fun loadStoryArcProgress(): List<StoryArcProgress> = settingsStore.loadStoryArcProgress()
-
   fun saveStoryArcProgress(arcs: List<StoryArcProgress>) = settingsStore.saveStoryArcProgress(arcs)
-
   fun loadSoundscapeSettings(): SoundscapeSettings = settingsStore.loadSoundscapeSettings()
-
   fun saveSoundscapeSettings(settings: SoundscapeSettings) = settingsStore.saveSoundscapeSettings(settings)
-
-  fun exportSyncBundle(nowMs: Long = System.currentTimeMillis()): CompanionSyncBundle =
-    chatAndMemoryStore.exportSyncBundle(nowMs)
-
+  fun exportSyncBundle(nowMs: Long = System.currentTimeMillis()): CompanionSyncBundle = chatAndMemoryStore.exportSyncBundle(nowMs)
   fun applyMergedSyncBundle(merged: CompanionSyncBundle) = chatAndMemoryStore.applyMergedSyncBundle(merged)
-
-  fun applyMergedSyncBundleWithLocalCatchup(
-    merged: CompanionSyncBundle,
-    exportedLocalBundle: CompanionSyncBundle
-  ): CompanionSyncBundle = chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)
-
-  fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? =
-    mediaImportStore.resolveModelLoadTarget(activeModelSource)
-
+  fun applyMergedSyncBundleWithLocalCatchup(merged: CompanionSyncBundle, exportedLocalBundle: CompanionSyncBundle): CompanionSyncBundle =
+    chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)
+  fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? = mediaImportStore.resolveModelLoadTarget(activeModelSource)
   suspend fun importCustomModelUri(uri: Uri): Pair<String, String>? = mediaImportStore.importCustomModel(uri)
-
   suspend fun importCustomModel(uri: Uri): Pair<String, String>? = mediaImportStore.importCustomModel(uri)
-
   fun customDancesDirectory(): File = mediaImportStore.customDancesDirectory()
-
   fun buildCustomDanceUrl(fileName: String): String = mediaImportStore.buildCustomDanceUrl(fileName)
-
   fun loadImportedVrmaDances(): List<ImportedVrmaDance> = mediaImportStore.loadImportedVrmaDances()
-
   suspend fun importVrmaDance(uri: Uri): Pair<ImportedVrmaDance, String>? = mediaImportStore.importVrmaDance(uri)
-
   fun deleteImportedVrmaDance(danceId: String) = mediaImportStore.deleteImportedVrmaDance(danceId)
-
   fun loadRosterStore(): CharacterRosterStore = rosterStore.loadRosterStore()
-
   fun saveRosterStore(store: CharacterRosterStore) { rosterStore.saveRosterStore(store) }
-
-  fun selectActiveRosterCharacter(characterId: String): CharacterRosterStore =
-    rosterStore.selectActiveCharacter(characterId)
-
-  fun cloneMixedRosterCharacter(sourceId: String? = null): CharacterRosterStore =
-    rosterStore.cloneMixedCharacter(sourceId)
-
-  fun cycleRosterCharacterStyle(characterId: String): CharacterRosterStore =
-    rosterStore.cycleCharacterRenderStyle(characterId)
-
-  fun deleteRosterCharacter(characterId: String): CharacterRosterStore =
-    rosterStore.deleteCharacter(characterId)
-
-  fun toggleRosterSquadMember(characterId: String): CharacterRosterStore =
-    rosterStore.toggleSquadMember(characterId)
-
-  fun updateGroupDanceConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore =
-    rosterStore.updateGroupConfig(transform)
-
+  fun selectActiveRosterCharacter(characterId: String): CharacterRosterStore = rosterStore.selectActiveCharacter(characterId)
+  fun cloneMixedRosterCharacter(sourceId: String? = null): CharacterRosterStore = rosterStore.cloneMixedCharacter(sourceId)
+  fun cycleRosterCharacterStyle(characterId: String): CharacterRosterStore = rosterStore.cycleCharacterRenderStyle(characterId)
+  fun deleteRosterCharacter(characterId: String): CharacterRosterStore = rosterStore.deleteCharacter(characterId)
+  fun toggleRosterSquadMember(characterId: String): CharacterRosterStore = rosterStore.toggleSquadMember(characterId)
+  fun updateGroupDanceConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore = rosterStore.updateGroupConfig(transform)
   fun loadRagKnowledgeStore(): RagKnowledgeStore = ragStoreManager.loadStore()
-
   fun saveRagKnowledgeStore(store: RagKnowledgeStore): RagKnowledgeStore = ragStoreManager.saveStore(store)
-
-  fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore =
-    ragStoreManager.updateStore(transform)
-
+  fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore = ragStoreManager.updateStore(transform)
   fun loadPhotoDiaryStore(): PhotoDiaryStore = photoDiaryStoreManager.loadStore()
-
-  fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> =
-    photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
-
+  fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> = photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
   fun loadPhotoDiaryImageBytes(entryId: String): ByteArray? = photoDiaryStoreManager.loadPhotoBytes(entryId)
-
   fun deletePhotoDiaryEntry(entryId: String): PhotoDiaryStore = photoDiaryStoreManager.deletePhotoEntry(entryId)
+  fun loadModPackStore(): ModPackStore = creatorPackStoreManager.loadStore()
+  fun importCreatorPackUri(uri: Uri): Result<ModPackSummary> = creatorPackStoreManager.importPackUri(uri)
+  fun removeCreatorPack(packId: String): ModPackStore = creatorPackStoreManager.removePack(packId)
+  fun importCustomSplatUri(uri: Uri): Result<Pair<String, String>> = creatorPackStoreManager.importCustomSplatUri(uri)
+  fun setActiveVoicePack(voicePresetId: String): ModPackStore = creatorPackStoreManager.setActiveVoicePack(voicePresetId)
+  fun setActiveSplatFileName(fileName: String): ModPackStore = creatorPackStoreManager.setActiveSplatFileName(fileName)
+  fun resolveCreatorPackManifest(packId: String): ModPackManifest? = creatorPackStoreManager.resolvePackManifest(packId)
+  fun resolveCreatorPackSplatFileName(packId: String): String? = creatorPackStoreManager.resolvePackSplatFileName(packId)
+  fun resolveCreatorPackSplatUrl(packId: String): String? = creatorPackStoreManager.resolvePackSplatUrl(packId)
+  fun resolveActiveSplatUrl(): String? = creatorPackStoreManager.resolveActiveSplatUrl()
 }

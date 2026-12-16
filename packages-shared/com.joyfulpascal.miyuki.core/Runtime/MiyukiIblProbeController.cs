@@ -36,13 +36,17 @@ namespace JoyfulPascal.Miyuki.Core
         private WorkPeriod _cachedWorkPeriod = WorkPeriod.Night;
         private string _cachedEnvPreset = "Studio Dark";
         private bool _cachedFrontFill = true;
+        private bool _customCubemapActive;
+        private Color _customAmbientTint = new Color(0.55f, 0.55f, 0.65f, 1f);
+        private Color _customKeyTint = new Color(1.0f, 0.85f, 0.65f, 1f);
         private MiyukiAvatarContext _context;
 
         public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public Cubemap ActiveCubemap => _cubemap;
         public ReflectionProbe Probe => _probe;
-        public bool IsIblActive => _cachedIblActive && _probe != null && _probe.enabled;
+        public bool IsIblActive => (_cachedIblActive || _customCubemapActive) && _probe != null && _probe.enabled;
+        public bool IsCustomCubemapActive => _customCubemapActive;
         public WorkPeriod LastWorkPeriod => _cachedWorkPeriod;
         public string LastEnvironmentPreset => _cachedEnvPreset;
 
@@ -74,6 +78,11 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (!active)
             {
+                if (_customCubemapActive)
+                {
+                    if (_frontFillLight != null) _frontFillLight.enabled = false;
+                    return;
+                }
                 if (_probe != null)
                 {
                     _probe.enabled = false;
@@ -91,7 +100,14 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             EnsureProbeAndCubemap();
-            RebuildCubemap(resolvedPeriod, normEnv);
+            if (_customCubemapActive)
+            {
+                RebuildCubemapFromPalette(BuildSplatPalette(_customAmbientTint, _customKeyTint));
+            }
+            else
+            {
+                RebuildCubemap(resolvedPeriod, normEnv);
+            }
             _probe.customBakedTexture = _cubemap;
             _probe.enabled = true;
             if (enableFrontFill) ConfigureFrontFillLight(resolvedPeriod, normEnv);
@@ -105,9 +121,52 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void EnsureForWorkPeriod(WorkPeriod period, string environmentPreset = null)
         {
+            if (_customCubemapActive) return;
             if (!_cachedIblActive) return;
             string effectivePreset = string.IsNullOrWhiteSpace(environmentPreset) ? _cachedEnvPreset : environmentPreset;
             SetPbrIblActive(true, period, effectivePreset);
+        }
+
+        /// <summary>
+        /// Synthesizes and locks a custom 64x64 IBL cubemap derived from a Gaussian Splat room's
+        /// ambient and key tints so WorkPeriod updates do not clobber splat reflections while active.
+        /// </summary>
+        public void ApplySplatRoomCubemap(Color ambientTint, Color keyTint)
+        {
+            _customAmbientTint = SanitizeColor01(ambientTint, new Color(0.55f, 0.55f, 0.65f, 1f));
+            _customKeyTint = SanitizeColor01(keyTint, new Color(1.0f, 0.85f, 0.65f, 1f));
+            _customCubemapActive = true;
+
+            EnsureProbeAndCubemap();
+            RebuildCubemapFromPalette(BuildSplatPalette(_customAmbientTint, _customKeyTint));
+            _probe.customBakedTexture = _cubemap;
+            _probe.enabled = true;
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+                RenderSettings.customReflectionTexture = _cubemap;
+            }
+        }
+
+        public void ClearSplatRoomCubemap()
+        {
+            if (!_customCubemapActive) return;
+            _customCubemapActive = false;
+            _hasCachedKey = false;
+
+            if (_cachedIblActive)
+            {
+                SetPbrIblActive(true, _cachedWorkPeriod, _cachedEnvPreset, _cachedFrontFill);
+            }
+            else
+            {
+                if (_probe != null) _probe.enabled = false;
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                    RenderSettings.customReflectionTexture = null;
+                }
+            }
         }
 
         public void RebuildCubemap(WorkPeriod period, string environmentPreset = "Studio Dark")
@@ -116,6 +175,12 @@ namespace JoyfulPascal.Miyuki.Core
             WorkPeriod concrete = ResolveConcretePeriod(period);
             string normEnv = NormalizeEnvPreset(environmentPreset);
             IblPalette pal = BuildPalette(concrete, normEnv);
+            RebuildCubemapFromPalette(pal);
+        }
+
+        private void RebuildCubemapFromPalette(in IblPalette pal)
+        {
+            EnsureProbeAndCubemap();
 
             if (_faceBuffer == null || _faceBuffer.Length != CubemapResolution * CubemapResolution)
             {
@@ -153,6 +218,31 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             _cubemap.Apply(updateMipmaps: true, makeNoLongerReadable: false);
+        }
+
+        private static Color SanitizeColor01(Color c, Color fallback)
+        {
+            float r = (!float.IsNaN(c.r) && !float.IsInfinity(c.r)) ? Mathf.Clamp01(c.r) : fallback.r;
+            float g = (!float.IsNaN(c.g) && !float.IsInfinity(c.g)) ? Mathf.Clamp01(c.g) : fallback.g;
+            float b = (!float.IsNaN(c.b) && !float.IsInfinity(c.b)) ? Mathf.Clamp01(c.b) : fallback.b;
+            return new Color(r, g, b, 1f);
+        }
+
+        private static IblPalette BuildSplatPalette(Color ambientTint, Color keyTint)
+        {
+            Color skyTop = Color.Lerp(ambientTint * 0.72f, keyTint * 0.65f, 0.28f);
+            Color horizon = Color.Lerp(ambientTint, keyTint, 0.42f);
+            Color groundBounce = ambientTint * 0.42f;
+            return new IblPalette
+            {
+                skyTop = new Color(Mathf.Clamp01(skyTop.r), Mathf.Clamp01(skyTop.g), Mathf.Clamp01(skyTop.b), 1f),
+                horizon = new Color(Mathf.Clamp01(horizon.r), Mathf.Clamp01(horizon.g), Mathf.Clamp01(horizon.b), 1f),
+                groundBounce = new Color(Mathf.Clamp01(groundBounce.r), Mathf.Clamp01(groundBounce.g), Mathf.Clamp01(groundBounce.b), 1f),
+                keyLobeColor = new Color(Mathf.Clamp01(keyTint.r), Mathf.Clamp01(keyTint.g), Mathf.Clamp01(keyTint.b), 1f),
+                keyLobeDir = new Vector3(0.25f, 0.62f, 0.74f).normalized,
+                keyLobeIntensity = 1.60f,
+                ambientScale = 0.94f
+            };
         }
 
         private void EnsureProbeAndCubemap()
@@ -196,7 +286,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void ReleaseResources()
         {
-            if (_cachedIblActive)
+            if (_cachedIblActive || _customCubemapActive)
             {
                 if (MiyukiAvatarContext.CanWriteGlobals(_context))
                 {
@@ -204,6 +294,7 @@ namespace JoyfulPascal.Miyuki.Core
                     RenderSettings.customReflectionTexture = null;
                 }
                 _cachedIblActive = false;
+                _customCubemapActive = false;
             }
 
             if (_cubemap != null)

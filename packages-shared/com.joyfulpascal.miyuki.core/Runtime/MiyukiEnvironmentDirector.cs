@@ -152,6 +152,26 @@ namespace JoyfulPascal.Miyuki.Core
         private MiyukiIblProbeController _iblProbeController;
         private MiyukiAvatarContext _context;
         private bool? _lastWeatherBackdropVisible;
+        private bool _weatherCaptureHidden;
+
+        public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
+
+        public void SetWeatherCaptureHidden(bool hidden)
+        {
+            _weatherCaptureHidden = hidden;
+            SetEmitterRendererEnabled(lightRainEmitter, !hidden);
+            SetEmitterRendererEnabled(snowflakesEmitter, !hidden);
+            SetEmitterRendererEnabled(cherryBlossomsEmitter, !hidden);
+            SetEmitterRendererEnabled(shootingStarsEmitter, !hidden);
+            SetEmitterRendererEnabled(fireworksEmitter, !hidden);
+        }
+
+        private static void SetEmitterRendererEnabled(ParticleSystem ps, bool enabled)
+        {
+            if (ps == null) return;
+            var psr = ps.GetComponent<ParticleSystemRenderer>();
+            if (psr != null) psr.enabled = enabled;
+        }
 
         public MiyukiAvatarContext AvatarContext => _context;
 
@@ -731,15 +751,36 @@ namespace JoyfulPascal.Miyuki.Core
             }
             _lastAppliedLookState = s;
 
+            bool isGaussianSplatStage = backdropController != null &&
+                !backdropController.IsArHidden &&
+                ((!backdropController.IsDanceMode && backdropController.ActivePreset == StudioBackdropPreset.GaussianSplatRoom) ||
+                 (backdropController.IsDanceMode && backdropController.ActiveDanceStageMode == DanceStageMode.GaussianSplatRoom)) &&
+                backdropController.gameObject.activeInHierarchy;
+
+            if (isGaussianSplatStage && backdropController.ActiveGaussianSplatAsset != null)
+            {
+                GaussianSplatAsset splatAsset = backdropController.ActiveGaussianSplatAsset;
+                s.keyColor = Color.Lerp(s.keyColor, splatAsset.KeyTint, 0.55f);
+                s.keyIntensity = Mathf.Max(s.keyIntensity, 0.72f);
+                s.ambientSky = Color.Lerp(s.ambientSky, splatAsset.AmbientTint * 0.65f, 0.60f);
+                s.ambientEquator = Color.Lerp(s.ambientEquator, splatAsset.AmbientTint * 0.48f, 0.60f);
+                s.ambientGround = Color.Lerp(s.ambientGround, splatAsset.AmbientTint * 0.30f, 0.60f);
+                s.rimColor = Color.Lerp(s.rimColor, splatAsset.KeyTint, 0.50f);
+                _lastAppliedLookState = s;
+            }
+
             bool driveSceneLights = backdropController == null ||
-                (((!backdropController.IsDanceMode &&
+                (!backdropController.IsArHidden &&
+                 ((!backdropController.IsDanceMode &&
                    (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
                     backdropController.ActivePreset == StudioBackdropPreset.ModernLoft ||
                     backdropController.ActivePreset == StudioBackdropPreset.CafeWindow ||
-                    backdropController.ActivePreset == StudioBackdropPreset.NightBalcony)) ||
+                    backdropController.ActivePreset == StudioBackdropPreset.NightBalcony ||
+                    backdropController.ActivePreset == StudioBackdropPreset.GaussianSplatRoom)) ||
                   (backdropController.IsDanceMode &&
                    (backdropController.ActiveDanceStageMode == DanceStageMode.CozyRoomOpenFloor ||
-                    backdropController.ActiveDanceStageMode == DanceStageMode.NightBalcony))) &&
+                    backdropController.ActiveDanceStageMode == DanceStageMode.NightBalcony ||
+                    backdropController.ActiveDanceStageMode == DanceStageMode.GaussianSplatRoom))) &&
                  backdropController.gameObject.activeInHierarchy);
 
             backdropController?.UpdateStageWorkPeriodVisuals(ResolvedWorkPeriod);
@@ -962,7 +1003,8 @@ namespace JoyfulPascal.Miyuki.Core
         private bool ComputeWeatherBackdropVisible()
         {
             return backdropController == null ||
-                (((!backdropController.IsDanceMode &&
+                (!backdropController.IsArHidden &&
+                 ((!backdropController.IsDanceMode &&
                    (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
                     backdropController.ActivePreset == StudioBackdropPreset.NightBalcony)) ||
                   (backdropController.IsDanceMode &&

@@ -229,7 +229,7 @@ namespace JoyfulPascal.Desktop.UI
             CreativeStudioModalView v = view.CreativeStudioView ??= new CreativeStudioModalView();
 
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
-                parent, theme, "CreativeStudioModal", 412f, 476f, 10f, 5f, out GameObject rootGo);
+                parent, theme, "CreativeStudioModal", 428f, 476f, 10f, 5f, out GameObject rootGo);
             v.Root = rootGo;
             v.Rect = rt;
 
@@ -243,27 +243,31 @@ namespace JoyfulPascal.Desktop.UI
                 11f, 24f, 22f, pill: true, out _);
 
             RectTransform tabsRow = DesktopUiTheme.CreateRow("TabsRow", rt, 4f, 26f);
-            v.TabMvButton = CreateTabBtn("TabMvBtn", tabsRow, theme, "AI MV Director", true, out v.TabMvBg);
-            v.TabWebcamButton = CreateTabBtn("TabWebcamBtn", tabsRow, theme, "Webcam & Practice", false, out v.TabWebcamBg);
-            v.TabPhotoButton = CreateTabBtn("TabPhotoBtn", tabsRow, theme, "4K Photo & Diary", false, out v.TabPhotoBg);
+            v.TabMvButton = CreateTabBtn("TabMvBtn", tabsRow, theme, "MV Director", true, out v.TabMvBg, 1.0f);
+            v.TabWebcamButton = CreateTabBtn("TabWebcamBtn", tabsRow, theme, "Webcam", false, out v.TabWebcamBg, 0.82f);
+            v.TabPhotoButton = CreateTabBtn("TabPhotoBtn", tabsRow, theme, "4K Photo", false, out v.TabPhotoBg, 0.85f);
+            Release30DUiView r30d = StudioRelease30DBuilder.EnsureView(view);
+            r30d.TabBroadcastButton = CreateTabBtn("TabBroadcastBtn", tabsRow, theme, "Broadcast & Packs", false, out r30d.TabBroadcastBg, 1.38f);
 
             BuildMvTab(rt, theme, v);
             BuildWebcamTab(rt, theme, v);
             BuildPhotoTab(rt, theme, v);
+            StudioRelease30DBuilder.BuildBroadcastAndPacksTab(rt, theme, view);
 
             v.TabMvBody.SetActive(true);
             v.TabWebcamBody.SetActive(false);
             v.TabPhotoBody.SetActive(false);
+            if (r30d.TabBroadcastBody != null) r30d.TabBroadcastBody.SetActive(false);
         }
 
-        private static Button CreateTabBtn(string name, Transform parent, DesktopUiThemeResources theme, string label, bool active, out Image bg)
+        private static Button CreateTabBtn(string name, Transform parent, DesktopUiThemeResources theme, string label, bool active, out Image bg, float flexWeight = 1f)
         {
             Button btn = DesktopUiTheme.CreateButton(
                 name, parent, theme, label,
                 active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg,
                 active ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary,
-                9.5f, null, 25f, pill: true, out _);
-            btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                9.2f, null, 25f, pill: true, out _);
+            btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = flexWeight;
             bg = btn.GetComponent<Image>();
             return btn;
         }

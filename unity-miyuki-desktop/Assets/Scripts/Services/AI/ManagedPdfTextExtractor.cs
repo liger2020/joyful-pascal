@@ -24,11 +24,31 @@ namespace JoyfulPascal.Desktop.AI
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
             string full = Path.GetFullPath(path);
-            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) return true;
-            string dirPath = Path.GetDirectoryName(full);
-            if (string.IsNullOrEmpty(dirPath)) return false;
-            for (var dir = new DirectoryInfo(dirPath); dir != null && dir.Exists; dir = dir.Parent)
+            string trimmed = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (trimmed.Length == 0) trimmed = full;
+
+            if ((File.Exists(trimmed) || Directory.Exists(trimmed)) &&
+                (File.GetAttributes(trimmed) & FileAttributes.ReparsePoint) != 0)
+            {
+                return true;
+            }
+
+            DirectoryInfo dir;
+            if (Directory.Exists(trimmed))
+            {
+                dir = new DirectoryInfo(trimmed).Parent;
+            }
+            else
+            {
+                string parentPath = Path.GetDirectoryName(trimmed);
+                dir = !string.IsNullOrEmpty(parentPath) ? new DirectoryInfo(parentPath) : null;
+            }
+
+            for (; dir != null; dir = dir.Parent)
+            {
+                if (!dir.Exists) continue;
                 if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+            }
             return false;
         }
 

@@ -13,6 +13,7 @@ import {
 } from './state.js';
 import { sceneContext } from './scene.js';
 import { ensurePbrEnvironment, updateModelRootOutlines } from './pbrStyle.js';
+import { ensureGaussianSplatGroup } from './gaussianSplat.js';
 
 export const VALID_ENVIRONMENT_PRESETS = [
   'Studio Dark',
@@ -93,9 +94,25 @@ function cloneLightingState(src) {
   };
 }
 
-function computeEffectiveLightingState(baseState) {
+export function computeEffectiveLightingState(baseState) {
   const effective = cloneLightingState(baseState);
   if (viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode') {
+    const est = viewerState.arLightEstimate;
+    if (est && est.active) {
+      const luxNorm = Number.isFinite(est.luxNormalized) ? THREE.MathUtils.clamp(est.luxNormalized, 0.0, 1.0) : 0.5;
+      const luxScale = THREE.MathUtils.lerp(0.65, 1.35, luxNorm);
+      const arTint = new THREE.Color(
+        Number.isFinite(est.r) ? THREE.MathUtils.clamp(est.r, 0.75, 1.25) : 1.0,
+        Number.isFinite(est.g) ? THREE.MathUtils.clamp(est.g, 0.75, 1.25) : 1.0,
+        Number.isFinite(est.b) ? THREE.MathUtils.clamp(est.b, 0.75, 1.25) : 1.0
+      );
+      effective.hemiColor.multiply(arTint);
+      effective.keyColor.multiply(arTint);
+      effective.fillColor.lerp(arTint, 0.35);
+      effective.hemiIntensity = THREE.MathUtils.clamp(effective.hemiIntensity * luxScale, 0.55, 2.2);
+      effective.keyIntensity = THREE.MathUtils.clamp(effective.keyIntensity * luxScale, 0.60, 2.4);
+      effective.fillIntensity = THREE.MathUtils.clamp(effective.fillIntensity * luxScale, 0.25, 1.4);
+    }
     return effective;
   }
 
@@ -123,6 +140,12 @@ function computeEffectiveLightingState(baseState) {
     effective.rimColor.lerp(new THREE.Color(0xe0f2fe), 0.25);
   } else if (viewerState.currentWeatherPreset === 'Fireworks' || viewerState.currentWeatherPreset === 'ShootingStars') {
     effective.rimColor.lerp(new THREE.Color(0xfde047), 0.20);
+  }
+
+  if (viewerState.currentRoomStage === 'Gaussian Splat Room' && viewerState.gaussianSplatRoomColor) {
+    effective.hemiColor.lerp(viewerState.gaussianSplatRoomColor, 0.42);
+    effective.fillColor.lerp(viewerState.gaussianSplatRoomColor, 0.35);
+    effective.rimColor.lerp(viewerState.gaussianSplatRoomColor, 0.30);
   }
 
   return effective;
@@ -164,7 +187,7 @@ function applyLightingInstant(goal) {
   rimLight.position.copy(goal.rimPos);
 }
 
-function recomputeLightingGoal() {
+export function recomputeLightingGoal() {
   if (!viewerState.baseEnvironmentLighting || viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode') return;
   const current = captureCurrentLightingState();
   if (!current) return;
@@ -195,12 +218,13 @@ export function applyWeatherMood(preset) {
 }
 
 /**
- * Normalizes a 3D room stage string to one of the 6 supported stage names.
+ * Normalizes a 3D room stage string to one of the 7 supported stage names.
  * @param {string} raw
  * @returns {string}
  */
 export function normalizeRoomStage(raw) {
   const n = String(raw || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (n.includes('splat') || n.includes('gaussian')) return 'Gaussian Splat Room';
   if (n.includes('balcony')) return 'Night Balcony';
   if (n.includes('loft')) return 'Modern Loft';
   if (n.includes('cafe') || n.includes('bistro')) return 'Cafe Window';
@@ -443,40 +467,59 @@ export function ensureNightBalconyGroup() {
 }
 
 /**
- * Synchronizes visibility of the 3D studio room, procedural loft, cafe, and night balcony stages.
+ * Synchronizes visibility of the 3D studio room, procedural loft, cafe, night balcony, and Gaussian splat stages.
  */
 export function syncRoomStageVisibility() {
   const arHide = viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode';
+  const { grid } = sceneContext;
   if (arHide) {
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
     if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
+    if (viewerState.gaussianSplatGroup) viewerState.gaussianSplatGroup.visible = false;
+    if (grid) grid.visible = false;
     return;
   }
-  if (viewerState.currentRoomStage === 'Modern Loft') {
+  if (viewerState.currentRoomStage === 'Gaussian Splat Room') {
+    ensureGaussianSplatGroup();
+    if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
+    if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
+    if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
+    if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
+    if (viewerState.gaussianSplatGroup) viewerState.gaussianSplatGroup.visible = true;
+    if (grid) grid.visible = false;
+  } else if (viewerState.currentRoomStage === 'Modern Loft') {
     ensureModernLoftGroup();
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = true;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
     if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
+    if (viewerState.gaussianSplatGroup) viewerState.gaussianSplatGroup.visible = false;
+    if (grid) grid.visible = !arHide;
   } else if (viewerState.currentRoomStage === 'Cafe Window') {
     ensureCafeWindowGroup();
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = true;
     if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
+    if (viewerState.gaussianSplatGroup) viewerState.gaussianSplatGroup.visible = false;
+    if (grid) grid.visible = !arHide;
   } else if (viewerState.currentRoomStage === 'Night Balcony') {
     ensureNightBalconyGroup();
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = false;
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
     if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = true;
+    if (viewerState.gaussianSplatGroup) viewerState.gaussianSplatGroup.visible = false;
+    if (grid) grid.visible = !arHide;
   } else {
     if (viewerState.studioRoomRoot) viewerState.studioRoomRoot.visible = (viewerState.currentRoomStage !== 'Studio Stage');
     if (viewerState.modernLoftGroup) viewerState.modernLoftGroup.visible = false;
     if (viewerState.cafeWindowGroup) viewerState.cafeWindowGroup.visible = false;
     if (viewerState.nightBalconyGroup) viewerState.nightBalconyGroup.visible = false;
+    if (viewerState.gaussianSplatGroup) viewerState.gaussianSplatGroup.visible = false;
+    if (grid) grid.visible = !arHide;
   }
 }
 
@@ -556,12 +599,16 @@ export function applyEnvironmentPreset(preset) {
   viewerState.currentEnvironmentPreset = matched;
   if (matched !== 'AR Desk Mode') {
     viewerState.previousNonArEnvironmentPreset = matched;
+    if (viewerState.arLightEstimate) {
+      viewerState.arLightEstimate.active = false;
+    }
   }
   viewerState.isArPassthrough = (matched === 'AR Desk Mode');
 
   syncRoomStageVisibility();
 
   const { vignetteOverlay, renderer, grid, shadowCatcherPlane } = sceneContext;
+  const showNonArGrid = viewerState.currentRoomStage !== 'Gaussian Splat Room';
   if (vignetteOverlay) {
     vignetteOverlay.style.display = matched === 'AR Desk Mode' ? 'none' : 'block';
   }
@@ -587,7 +634,7 @@ export function applyEnvironmentPreset(preset) {
       document.body.style.background = 'linear-gradient(180deg, #38bdf8 0%, #bae6fd 45%, #f0fdf4 100%)';
     }
     if (renderer) renderer.setClearColor(0x000000, 0);
-    if (grid) grid.visible = true;
+    if (grid) grid.visible = showNonArGrid;
     if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
   } else if (matched === 'Sunset Warmth') {
     viewerState.isArPassthrough = false;
@@ -609,7 +656,7 @@ export function applyEnvironmentPreset(preset) {
       document.body.style.background = 'linear-gradient(180deg, #4c1d95 0%, #9a3412 55%, #7c2d12 100%)';
     }
     if (renderer) renderer.setClearColor(0x000000, 0);
-    if (grid) grid.visible = true;
+    if (grid) grid.visible = showNonArGrid;
     if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
   } else if (matched === 'Midnight Neon') {
     viewerState.isArPassthrough = false;
@@ -631,7 +678,7 @@ export function applyEnvironmentPreset(preset) {
       document.body.style.background = 'radial-gradient(circle at 50% 30%, #1e1b4b 0%, #0f172a 60%, #030712 100%)';
     }
     if (renderer) renderer.setClearColor(0x000000, 0);
-    if (grid) grid.visible = true;
+    if (grid) grid.visible = showNonArGrid;
     if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
   } else if (matched === 'AR Desk Mode') {
     viewerState.isArPassthrough = true;
@@ -675,7 +722,7 @@ export function applyEnvironmentPreset(preset) {
       document.body.style.background = 'radial-gradient(circle at 50% 28%, #233152 0%, #111829 62%, #080c15 100%)';
     }
     if (renderer) renderer.setClearColor(0x000000, 0);
-    if (grid) grid.visible = true;
+    if (grid) grid.visible = showNonArGrid;
     if (shadowCatcherPlane) shadowCatcherPlane.visible = false;
   }
 

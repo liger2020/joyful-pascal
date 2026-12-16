@@ -29,8 +29,10 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxRagDocuments = 16;
         public const int MaxRagChunks = 400;
         public const int MaxPhotoDiaryEntries = 32;
+        public const int MaxCreatorModPacks = 32;
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+        private static readonly Regex ValidModPackIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
 
         private const int MaxShortStringLength = 64;
         private const int MaxTitleLength = 200;
@@ -78,6 +80,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "ragDocuments", SerializeRagDocumentSummaries(safe.ragDocuments) },
                 { "photoDiaryEntries", SerializePhotoDiaryEntries(safe.photoDiaryEntries) }
             };
+            root["creatorPacks"] = SerializeModPacks(safe.creatorPacks);
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -162,7 +165,8 @@ namespace JoyfulPascal.Desktop.Storage
                 reminders = ParseReminders(GetArray(root, "reminders")),
                 characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster")),
                 ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments")),
-                photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries"))
+                photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries")),
+                creatorPacks = ParseModPacks(GetArray(root, "creatorPacks"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -219,7 +223,8 @@ namespace JoyfulPascal.Desktop.Storage
                 reminders = SanitizeReminders(src.reminders),
                 characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null,
                 ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments),
-                photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries)
+                photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries),
+                creatorPacks = SanitizeModPacks(src.creatorPacks)
             };
         }
 
@@ -1448,7 +1453,7 @@ namespace JoyfulPascal.Desktop.Storage
                 syncPattern = NormalizeWhitelist(src.syncPattern, "Unison", "Unison", "Mirror", "CanonWave"),
                 canonBeatLag = SanitizeFloat(src.canonBeatLag, 0.5f, 0f, 2.0f),
                 cameraMode = NormalizeWhitelist(src.cameraMode, "WideFormation", "WideFormation", "AutoSoloistCuts"),
-                stageMode = NormalizeWhitelist(src.stageMode, "CrystalHoloStage", "CrystalHoloStage", "CozyRoomOpenFloor", "NightBalcony"),
+                stageMode = NormalizeWhitelist(src.stageMode, "CrystalHoloStage", "CrystalHoloStage", "CozyRoomOpenFloor", "NightBalcony", "GaussianSplatRoom"),
                 groupBanterEnabled = src.groupBanterEnabled,
                 rosterMemberIds = ids
             };
@@ -1852,6 +1857,101 @@ namespace JoyfulPascal.Desktop.Storage
                     { "contentHash", p.contentHash },
                     { "capturedAtMs", p.capturedAtMs },
                     { "sourceDevice", p.sourceDevice }
+                });
+            }
+            return list;
+        }
+
+        public static List<ModPackSummaryDto> ParseModPacks(List<object> arr)
+        {
+            var list = new List<ModPackSummaryDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new ModPackSummaryDto
+                {
+                    packId = ReadString(item, "packId", string.Empty),
+                    name = ReadString(item, "name", string.Empty),
+                    author = ReadString(item, "author", string.Empty),
+                    version = ReadString(item, "version", string.Empty),
+                    kind = ReadString(item, "kind", "Bundle"),
+                    voicePresetId = ReadString(item, "voicePresetId", string.Empty),
+                    entryCount = ReadInt(item, "entryCount", 0, 0, CreatorModPackService.MaxEntries),
+                    contentHash = ReadString(item, "contentHash", string.Empty),
+                    installedAtMs = ReadLong(item, "installedAtMs", 0L, 0L, long.MaxValue)
+                });
+            }
+            return list;
+        }
+
+        public static List<ModPackSummaryDto> SanitizeModPacks(IEnumerable<ModPackSummaryDto> input)
+        {
+            var result = new List<ModPackSummaryDto>();
+            if (input == null) return result;
+
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ModPackSummaryDto item in input)
+            {
+                if (item == null) continue;
+
+                string packId = CleanString(item.packId, string.Empty, 64, allowNewlines: false);
+                if (packId.Length == 0 || !ValidModPackIdRegex.IsMatch(packId) || !seenIds.Add(packId))
+                {
+                    continue;
+                }
+
+                string rawVoiceId = CleanString(item.voicePresetId, string.Empty, 64, allowNewlines: false);
+                string cleanVoiceId = rawVoiceId.Length > 0 && ValidModPackIdRegex.IsMatch(rawVoiceId)
+                    ? rawVoiceId
+                    : string.Empty;
+
+                result.Add(new ModPackSummaryDto
+                {
+                    packId = packId,
+                    name = CleanString(item.name, packId, 120, allowNewlines: false),
+                    author = CleanString(item.author, "Community Creator", 80, allowNewlines: false),
+                    version = CleanString(item.version, "1.0.0", 32, allowNewlines: false),
+                    kind = ModPackKindHelper.Normalize(item.kind),
+                    voicePresetId = cleanVoiceId,
+                    entryCount = Math.Clamp(item.entryCount, 0, CreatorModPackService.MaxEntries),
+                    contentHash = CleanString(item.contentHash, string.Empty, 128, allowNewlines: false),
+                    installedAtMs = Math.Max(0L, item.installedAtMs)
+                });
+            }
+
+            result.Sort((a, b) =>
+            {
+                int tsCmp = b.installedAtMs.CompareTo(a.installedAtMs);
+                return tsCmp != 0 ? tsCmp : string.Compare(a.packId, b.packId, StringComparison.OrdinalIgnoreCase);
+            });
+            if (result.Count > MaxCreatorModPacks)
+            {
+                result.RemoveRange(MaxCreatorModPacks, result.Count - MaxCreatorModPacks);
+            }
+            return result;
+        }
+
+        public static List<object> SerializeModPacks(IReadOnlyList<ModPackSummaryDto> packs)
+        {
+            var list = new List<object>(packs != null ? packs.Count : 0);
+            if (packs == null) return list;
+            for (int i = 0; i < packs.Count; i++)
+            {
+                ModPackSummaryDto p = packs[i];
+                if (p == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "packId", p.packId },
+                    { "name", p.name },
+                    { "author", p.author },
+                    { "version", p.version },
+                    { "kind", p.kind },
+                    { "voicePresetId", p.voicePresetId },
+                    { "entryCount", p.entryCount },
+                    { "contentHash", p.contentHash },
+                    { "installedAtMs", p.installedAtMs }
                 });
             }
             return list;

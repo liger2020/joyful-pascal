@@ -76,6 +76,10 @@ namespace JoyfulPascal.Desktop
         public MusicVideoDirectorService MusicVideoDirectorService { get; private set; }
         public WebcamPoseMirrorService WebcamPoseMirrorService { get; private set; }
         public PhotoModeDiaryService PhotoModeDiaryService { get; private set; }
+        public FullDuplexVoiceService FullDuplexVoiceService { get; private set; }
+        public MiyukiSingingService SingingService { get; private set; }
+        public VirtualCameraOutputService VirtualCameraService { get; private set; }
+        public CreatorModPackService CreatorModPackService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -114,6 +118,9 @@ namespace JoyfulPascal.Desktop
             WatchAlongService?.Tick(dt);
             MusicVideoDirectorService?.Tick(dt);
             WebcamPoseMirrorService?.Tick(dt);
+            FullDuplexVoiceService?.Tick(dt);
+            SingingService?.Tick(dt);
+            VirtualCameraService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -180,6 +187,7 @@ namespace JoyfulPascal.Desktop
                 ? new VrmRuntimeAvatarLoader(bridge, eventBus, customModelsDir)
                 : null;
 
+            CreatorModPackService.PreRegisterInstalledVoicePresets(Storage);
             CompanionSettingsDto startupCompanion = Storage.LoadCompanionSettings();
             DesktopSettingsDto startupDesktop = Storage.LoadDesktopSettings();
 
@@ -237,6 +245,16 @@ namespace JoyfulPascal.Desktop
             WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock);
             PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
             CompanionUi = new DesktopCompanionUi();
+            FullDuplexVoiceService = new FullDuplexVoiceService(
+                bridge,
+                VoiceManager,
+                PushToTalkController,
+                SttProvider,
+                () => CompanionUi,
+                eventBus);
+            SingingService = new MiyukiSingingService(bridge, SoundscapeMixer, VoiceManager, eventBus);
+            VirtualCameraService = new VirtualCameraOutputService(bridge, eventBus);
+            CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);
@@ -260,6 +278,10 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(MusicVideoDirectorService);
             Context.RegisterService(WebcamPoseMirrorService);
             Context.RegisterService(PhotoModeDiaryService);
+            Context.RegisterService(FullDuplexVoiceService);
+            Context.RegisterService(SingingService);
+            Context.RegisterService(VirtualCameraService);
+            Context.RegisterService(CreatorModPackService);
             Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 
@@ -347,6 +369,10 @@ namespace JoyfulPascal.Desktop
             _initializedModuleCount = 0;
             IsInitialized = false;
 
+            DisposeSafe(VirtualCameraService);
+            DisposeSafe(SingingService);
+            DisposeSafe(FullDuplexVoiceService);
+            DisposeSafe(CreatorModPackService);
             DisposeSafe(PhotoModeDiaryService);
             DisposeSafe(WebcamPoseMirrorService);
             DisposeSafe(MusicVideoDirectorService);
@@ -441,6 +467,7 @@ namespace JoyfulPascal.Desktop
 
         private void ApplyPersistedStartupState()
         {
+            CreatorModPackService?.LoadAndRegisterInstalledPacks();
             CompanionSettingsDto companion = Storage.LoadCompanionSettings();
             DesktopSettingsDto desktop = Storage.LoadDesktopSettings();
 
@@ -448,6 +475,7 @@ namespace JoyfulPascal.Desktop
             CompanionUi.ApplyAllSettingsToServices();
             VoiceManager?.UpdateSettings(companion, desktop);
             PushToTalkController?.ApplySettings(desktop);
+            FullDuplexVoiceService?.ApplySettings(desktop);
             SoundscapeMixer?.ApplySettings(desktop);
             Context?.Bridge?.WardrobeController?.ApplyFromSettings(desktop);
             if (Context?.Bridge?.BackdropController != null)

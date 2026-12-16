@@ -47,11 +47,50 @@ object MiyukiBridgeScriptBuilder {
   val VALID_ACTIVITIES = setOf("SeatedIdle", "WorkingFocus", "SippingTea", "BreakStretch", "GreetingWave", "ChatListening", "AsmrHeadRest")
   val VALID_LIVELINESS = setOf("calm", "natural", "expressive")
   val VALID_RENDER_STYLES = setOf("Auto", "AnimeToon", "SemiRealisticPBR")
-  val VALID_ROOM_STAGES = setOf("Cozy Study Desk", "Anime Room", "Studio Stage", "Modern Loft", "Cafe Window", "Night Balcony")
+  val VALID_ROOM_STAGES = setOf(
+    "Cozy Study Desk",
+    "Anime Room",
+    "Studio Stage",
+    "Modern Loft",
+    "Cafe Window",
+    "Night Balcony",
+    "Gaussian Splat Room"
+  )
   val VALID_GROUP_FORMATIONS = setOf("Duo", "Triangle", "VShape")
   val VALID_GROUP_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
+  const val CUSTOM_SPLAT_URL_PREFIX = "https://appassets.androidplatform.net/custom-splats/"
   private val payloadJson = Json { ignoreUnknownKeys = true }
+
+  private val SAFE_CUSTOM_SPLAT_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(splat|ply)$", RegexOption.IGNORE_CASE)
+
+  fun isValidCustomSplatUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    if (!url.startsWith(CUSTOM_SPLAT_URL_PREFIX)) return false
+    if (!url.endsWith(".splat", ignoreCase = true) && !url.endsWith(".ply", ignoreCase = true)) return false
+    if (url.contains("..") || url.contains('?') || url.contains('#') || url.contains('\\') || url.contains('%')) return false
+    if (url.any { it.isWhitespace() || it.code < 32 }) return false
+    val filePart = url.removePrefix(CUSTOM_SPLAT_URL_PREFIX)
+    return filePart.isNotEmpty() && !filePart.contains('/') && SAFE_CUSTOM_SPLAT_FILE_REGEX.matches(filePart)
+  }
+
+  fun buildLoadGaussianSplat(url: String): String {
+    require(isValidCustomSplatUrl(url)) { "Invalid custom splat URL." }
+    val qUrl = quote(url)
+    return "window.CompanionBridge && window.CompanionBridge.loadGaussianSplat($qUrl);"
+  }
+
+  fun buildClearGaussianSplat(): String {
+    return "window.CompanionBridge && window.CompanionBridge.clearGaussianSplat();"
+  }
+
+  fun buildSetArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float): String {
+    val safeLux = sanitizeFloat(luxNormalized, 0f, 1f, 0.5f)
+    val safeR = sanitizeFloat(r, 0.75f, 1.25f, 1.0f)
+    val safeG = sanitizeFloat(g, 0.75f, 1.25f, 1.0f)
+    val safeB = sanitizeFloat(b, 0.75f, 1.25f, 1.0f)
+    return "window.CompanionBridge && window.CompanionBridge.setArLightEstimate($safeLux, $safeR, $safeG, $safeB);"
+  }
 
   fun isValidCustomDanceUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
@@ -241,6 +280,7 @@ object MiyukiBridgeScriptBuilder {
   fun normalizeRoomStage(stage: String?): String {
     val norm = normalizeEnumToken(stage ?: "")
     return when {
+      norm.contains("splat") || norm.contains("gaussian") -> "Gaussian Splat Room"
       norm.contains("balcony") -> "Night Balcony"
       norm.contains("loft") -> "Modern Loft"
       norm.contains("cafe") || norm.contains("bistro") -> "Cafe Window"
@@ -604,8 +644,41 @@ class VrmViewportController {
     evalJs(MiyukiBridgeScriptBuilder.buildSetPoseFrozen(frozen))
   }
 
+  private fun evalTransientJsIfReady(script: String) {
+    val wv = synchronized(lock) {
+      val currentWv = webViewRef?.get()
+      if (currentWv != null && isPageLoaded) currentWv else null
+    } ?: return
+    val isMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
+    if (isMain) {
+      if (webView === wv) {
+        wv.evaluateJavascript(script, null)
+      }
+    } else {
+      mainHandler.post {
+        if (webView === wv) {
+          wv.evaluateJavascript(script, null)
+        }
+      }
+    }
+  }
+
   fun captureSnapshot(maxDim: Int = 720, quality: Float = 0.86f) {
     evalJs(MiyukiBridgeScriptBuilder.buildCaptureSnapshot(maxDim, quality))
+  }
+
+  fun loadGaussianSplat(url: String) {
+    if (!MiyukiBridgeScriptBuilder.isValidCustomSplatUrl(url)) return
+    evalJs(MiyukiBridgeScriptBuilder.buildLoadGaussianSplat(url))
+  }
+
+  fun clearGaussianSplat() {
+    evalJs(MiyukiBridgeScriptBuilder.buildClearGaussianSplat())
+  }
+
+  fun setArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float) {
+    // Drop high-frequency sensor updates while page is not loaded so pendingScripts never floods
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetArLightEstimate(luxNormalized, r, g, b))
   }
 }
 
@@ -723,6 +796,7 @@ fun VrmWebViewViewport(
       factory = { context ->
         val customModelsDir = File(context.filesDir, "custom_models").apply { mkdirs() }
         val customDancesDir = File(context.filesDir, "custom_dances").apply { mkdirs() }
+        val customSplatsDir = File(context.filesDir, "custom_splats").apply { mkdirs() }
         val assetLoader = WebViewAssetLoader.Builder()
           .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
           .addPathHandler(
@@ -732,6 +806,10 @@ fun VrmWebViewViewport(
           .addPathHandler(
             "/custom-dances/",
             WebViewAssetLoader.InternalStoragePathHandler(context, customDancesDir)
+          )
+          .addPathHandler(
+            "/custom-splats/",
+            WebViewAssetLoader.InternalStoragePathHandler(context, customSplatsDir)
           )
           .build()
 

@@ -29,6 +29,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string WatchAlongSettingsFileName = "watch_along.dat";
         public const string PhotoDiaryFileName = "photo_diary.dat";
         public const string PhotoDiaryDirectoryName = "photo_diary";
+        public const string ModPacksFileName = "mod_packs.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
 
@@ -605,6 +606,37 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public ModPackStoreDto LoadModPackStore()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(ModPacksFileName, out ModPackStoreDto store) && store != null)
+                {
+                    return new ModPackStoreDto
+                    {
+                        version = Math.Max(1, store.version),
+                        packs = CompanionBackupSerializer.SanitizeModPacks(store.packs)
+                    };
+                }
+
+                return new ModPackStoreDto();
+            }
+        }
+
+        public void SaveModPackStore(ModPackStoreDto store)
+        {
+            var safe = new ModPackStoreDto
+            {
+                version = store != null ? Math.Max(1, store.version) : 1,
+                packs = CompanionBackupSerializer.SanitizeModPacks(store?.packs)
+            };
+
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(ModPacksFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -683,7 +715,8 @@ namespace JoyfulPascal.Desktop.Storage
                     reminders = tasks.reminders,
                     characterRoster = LoadCharacterRosterStore(),
                     ragDocuments = ragSummaries,
-                    photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries())
+                    photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
+                    creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs)
                 });
             }
         }
@@ -733,6 +766,14 @@ namespace JoyfulPascal.Desktop.Storage
                     version = 1,
                     entries = safe.photoDiaryEntries
                 });
+                if (safe.creatorPacks.Count > 0 || File.Exists(Path.Combine(StorageDirectory, ModPacksFileName)))
+                {
+                    WriteEncryptedJsonAtomic(ModPacksFileName, new ModPackStoreDto
+                    {
+                        version = 1,
+                        packs = safe.creatorPacks
+                    });
+                }
             }
 
             if (publishEvents)
@@ -746,6 +787,7 @@ namespace JoyfulPascal.Desktop.Storage
                         safe.characterRoster.activeCharacterId, safe.characterRoster.characters.Count));
                 }
                 _eventBus?.Publish(new Creative.PhotoDiaryUpdatedEvent(safe.photoDiaryEntries.Count));
+                _eventBus?.Publish(new CreatorModPacksChangedEvent(safe.creatorPacks.Count));
             }
         }
 

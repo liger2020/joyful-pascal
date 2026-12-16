@@ -98,6 +98,12 @@
       "items": {
         "$ref": "#/$defs/PhotoDiaryEntrySummary"
       }
+    },
+    "creatorPacks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ModPackSummary"
+      }
     }
   },
   "$defs": {
@@ -213,7 +219,8 @@
             "Studio Stage",
             "Modern Loft",
             "Cafe Window",
-            "Night Balcony"
+            "Night Balcony",
+            "Gaussian Splat Room"
           ]
         },
         "environmentPreset": {
@@ -1043,7 +1050,8 @@
           "enum": [
             "CozyRoomOpenFloor",
             "CrystalHoloStage",
-            "NightBalcony"
+            "NightBalcony",
+            "GaussianSplatRoom"
           ]
         },
         "groupBanterEnabled": {
@@ -1245,6 +1253,68 @@
         "sourceDevice": {
           "type": "string",
           "maxLength": 64
+        }
+      }
+    },
+    "ModPackSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packId",
+        "name",
+        "author",
+        "version",
+        "kind",
+        "voicePresetId",
+        "entryCount",
+        "contentHash",
+        "installedAtMs"
+      ],
+      "properties": {
+        "packId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "VoicePack",
+            "SplatRoom",
+            "DancePack",
+            "AvatarPack",
+            "Bundle"
+          ]
+        },
+        "voicePresetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "entryCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "installedAtMs": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

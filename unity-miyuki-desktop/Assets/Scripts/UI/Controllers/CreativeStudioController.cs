@@ -19,6 +19,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private CreativePhotoDiarySection _photoSection;
+        private CreativeBroadcastModPackSection _broadcastSection;
         private readonly List<Action> _busUnsubs = new List<Action>(4);
         private int _activeTab;
         private bool _isRecording;
@@ -30,6 +31,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             _ctx = context;
             _photoSection = new CreativePhotoDiarySection(_ctx);
+            _broadcastSection = new CreativeBroadcastModPackSection(_ctx);
             CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
             if (v == null) return;
 
@@ -40,6 +42,7 @@ namespace JoyfulPascal.Desktop.UI
             v.TabMvButton?.onClick.AddListener(() => SelectTab(0));
             v.TabWebcamButton?.onClick.AddListener(() => SelectTab(1));
             v.TabPhotoButton?.onClick.AddListener(() => SelectTab(2));
+            _ctx.View?.Release30DView?.TabBroadcastButton?.onClick.AddListener(() => SelectTab(3));
 
             // Tab 0 — AI MV Director
             DesktopUiControllerContext.BindButtonDictionary(v.MvPresetButtons, presetId =>
@@ -68,6 +71,9 @@ namespace JoyfulPascal.Desktop.UI
 
             // Tab 2 — Photo Mode & Diary
             _photoSection.Bind(v);
+
+            // Tab 3 — OBS Virtual Camera & Creator Mod Packs
+            _broadcastSection.Bind(_ctx.View?.Release30DView);
 
             if (_ctx.EventBus != null)
             {
@@ -101,6 +107,7 @@ namespace JoyfulPascal.Desktop.UI
             SyncMvTab(v);
             SyncWebcamAndPracticeTab(v);
             _photoSection?.SyncPhotoControls(rebuildDiary: false);
+            _broadcastSection?.SyncAll(rebuildPacks: false);
             _ctx.UpdateStudioPillDockHighlights();
         }
 
@@ -114,6 +121,12 @@ namespace JoyfulPascal.Desktop.UI
                 bool frozen = _ctx.PhotoModeDiaryService != null && _ctx.PhotoModeDiaryService.IsPoseFrozen;
                 bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf);
                 if (v.PhotoToolbarRoot.activeSelf != showBar) v.PhotoToolbarRoot.SetActive(showBar);
+            }
+
+            if (_activeTab == 3 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio &&
+                _ctx.VirtualCameraService != null && _ctx.VirtualCameraService.IsRunning)
+            {
+                _broadcastSection?.SyncVirtualCameraControls();
             }
 
             WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
@@ -137,24 +150,30 @@ namespace JoyfulPascal.Desktop.UI
         public void SelectTab(int tabIndex)
         {
             CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            Release30DUiView r30d = _ctx?.View?.Release30DView;
             if (v == null) return;
-            _activeTab = Math.Clamp(tabIndex, 0, 2);
+            _activeTab = Math.Clamp(tabIndex, 0, 3);
 
             if (v.TabMvBody != null) v.TabMvBody.SetActive(_activeTab == 0);
             if (v.TabWebcamBody != null) v.TabWebcamBody.SetActive(_activeTab == 1);
             if (v.TabPhotoBody != null) v.TabPhotoBody.SetActive(_activeTab == 2);
-            if (v.TabMvBg != null) v.TabMvBg.color = _activeTab == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
-            if (v.TabWebcamBg != null) v.TabWebcamBg.color = _activeTab == 1 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
-            if (v.TabPhotoBg != null) v.TabPhotoBg.color = _activeTab == 2 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            if (r30d?.TabBroadcastBody != null) r30d.TabBroadcastBody.SetActive(_activeTab == 3);
+            SetButtonHighlight(v.TabMvButton, _activeTab == 0, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
+            SetButtonHighlight(v.TabWebcamButton, _activeTab == 1, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
+            SetButtonHighlight(v.TabPhotoButton, _activeTab == 2, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
+            SetButtonHighlight(r30d?.TabBroadcastButton, _activeTab == 3, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
 
             SyncFromState();
             if (_activeTab == 2) _photoSection?.SyncPhotoControls(rebuildDiary: true);
+            else if (_activeTab == 3) _broadcastSection?.OnTabActivated();
         }
 
         public void Dispose()
         {
             for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
             _busUnsubs.Clear();
+            _broadcastSection?.Dispose();
+            _broadcastSection = null;
             _photoSection?.Dispose();
             _photoSection = null;
         }

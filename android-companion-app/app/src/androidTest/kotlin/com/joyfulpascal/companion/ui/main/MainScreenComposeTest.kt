@@ -23,6 +23,7 @@ import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.GroupDanceConfig
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MessageRole
+import com.joyfulpascal.companion.data.ModPackSummary
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.data.RagChunk
@@ -34,6 +35,7 @@ import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioAvatarTab
+import com.joyfulpascal.companion.ui.components.StudioCreatorPacksTab
 import com.joyfulpascal.companion.ui.components.StudioLanSyncTab
 import com.joyfulpascal.companion.ui.components.StudioNanoTab
 import com.joyfulpascal.companion.ui.components.StudioPhotoDiaryTab
@@ -237,6 +239,9 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("Night Balcony").performScrollTo().performClick()
     assertEquals("Night Balcony", selectedStage)
+
+    composeRule.onNodeWithText("Gaussian Splat Room").performScrollTo().performClick()
+    assertEquals("Gaussian Splat Room", selectedStage)
 
     composeRule.onNodeWithText("ASMR Head Rest").performScrollTo().performClick()
     assertEquals("AsmrHeadRest", selectedActivity)
@@ -794,5 +799,68 @@ class MainScreenComposeTest {
 
     composeRule.onNodeWithText("Stop").performClick()
     assertTrue(stopped)
+  }
+
+  @Test
+  fun studioCreatorPacksTab_rendersAndInvokesCallbacks() {
+    var importedPack = false
+    var selectedVoice = ""
+    var appliedPackId = ""
+    var removedPackId = ""
+
+    val localPack = ModPackSummary(
+      packId = "cozy_lantern_v1",
+      name = "Cozy Lantern Room",
+      author = "JoyfulPascal",
+      version = "1.0.0",
+      kind = "SplatRoom",
+      voicePresetId = "lantern_voice",
+      entryCount = 3,
+      installedAtMs = 1765600000000L
+    )
+    val remotePack = ModPackSummary(
+      packId = "desk_idol_pack",
+      name = "Desktop Idol Voice Pack",
+      author = "Miyuki Club",
+      version = "1.1.0",
+      kind = "VoicePack",
+      voicePresetId = "idol_bright",
+      entryCount = 2,
+      installedAtMs = 1765500000000L
+    )
+    val state = CompanionUiState(
+      activeVoicePackId = "miyuki_graceful",
+      installedModPacks = listOf(localPack),
+      syncedRemoteModPacks = listOf(remotePack)
+    )
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioCreatorPacksTab(
+            state = state,
+            onImportCreatorPack = { importedPack = true },
+            onSelectVoicePack = { selectedVoice = it },
+            onApplyCreatorPack = { appliedPackId = it.packId },
+            onRemoveCreatorPack = { removedPackId = it }
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("+ Import Mod Pack (.miyukipack/.zip)").performScrollTo().performClick()
+    assertTrue(importedPack)
+
+    composeRule.onNodeWithText("Miyuki Warm (EN)").performScrollTo().performClick()
+    assertEquals("miyuki_warm", selectedVoice)
+
+    composeRule.onNodeWithText("Cozy Lantern Room").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Apply pack Cozy Lantern Room").performScrollTo().performClick()
+    assertEquals("cozy_lantern_v1", appliedPackId)
+
+    composeRule.onNodeWithContentDescription("Remove pack Cozy Lantern Room").performScrollTo().performClick()
+    assertEquals("cozy_lantern_v1", removedPackId)
+
+    composeRule.onNodeWithText("Synced Desktop Packs (1)").performScrollTo().assertIsDisplayed()
   }
 }

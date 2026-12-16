@@ -27,6 +27,8 @@ class BackupRulesAndReleaseConfigTest {
   private val requiredExclusions = setOf(
     "file" to "custom_dances",
     "file" to "custom_models",
+    "file" to "custom_splats",
+    "file" to "creator_packs",
     "file" to "photo_diary",
     "database" to ".",
     "sharedpref" to "miyuki_companion_prefs.xml",
@@ -95,6 +97,10 @@ class BackupRulesAndReleaseConfigTest {
     assertTrue(
       "Proguard must keep MemoryCategory enum",
       proguardText.contains("-keep enum com.joyfulpascal.companion.data.MemoryCategory")
+    )
+    assertTrue(
+      "Proguard must keep MiyukiQuickWidgetProvider",
+      proguardText.contains("-keep class com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider")
     )
 
     val webViewFile = resolveAppFile("src/main/kotlin/com/joyfulpascal/companion/ui/components/VrmWebViewViewport.kt")

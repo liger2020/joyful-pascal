@@ -53,6 +53,9 @@ namespace JoyfulPascal.Desktop.Storage
         Task<byte[]> LoadPhotoDiaryImageBytesAsync(string entryId, bool thumbnail = false, CancellationToken ct = default);
         void DeletePhotoDiaryBlobs(string entryId);
 
+        ModPackStoreDto LoadModPackStore();
+        void SaveModPackStore(ModPackStoreDto store);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

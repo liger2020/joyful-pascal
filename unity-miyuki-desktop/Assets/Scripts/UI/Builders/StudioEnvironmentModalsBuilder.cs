@@ -171,10 +171,12 @@ namespace JoyfulPascal.Desktop.UI
             {
                 ("Modern Loft", "Modern Loft"),
                 ("Cafe Window", "Cafe Window"),
-                ("Night Balcony", "Night Balcony")
-            }, 3, DesktopUiTheme.TextPrimary, view.EnvRoomStageButtons);
+                ("Night Balcony", "Night Balcony"),
+                ("Gaussian Splat Room", "Gaussian Splat Room")
+            }, 2, DesktopUiTheme.TextPrimary, view.EnvRoomStageButtons);
 
             view.EnvRoomRealismSlider = DesktopUiTheme.CreateLabeledSlider("EnvRoomRealismSlider", content, theme, "Room Realism Blend", 0f, 1f, 0f, out view.EnvRoomRealismValueText, DesktopUiTheme.AccentRose);
+            StudioRelease30DBuilder.BuildGaussianSplatRoomSection(content, theme, view);
 
             DesktopUiTheme.CreateText("ActivityHdr", content, theme, "Miyuki Activity", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
@@ -211,7 +213,7 @@ namespace JoyfulPascal.Desktop.UI
         internal static void BuildPlaylistModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
-                parent, theme, "PlaylistModal", 388f, 476f, 8f, 6f, out GameObject rootGo);
+                parent, theme, "PlaylistModal", 396f, 520f, 8f, 5f, out GameObject rootGo);
 
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
             TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Lo-Fi & Local Playlist", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
@@ -233,6 +235,9 @@ namespace JoyfulPascal.Desktop.UI
             view.PlaylistDanceImportButton = DesktopUiTheme.CreateButton("PlaylistDanceImportBtn", danceRow, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 92f, 24f, true, out _);
 
             view.PlaylistVolumeSlider = DesktopUiTheme.CreateLabeledSlider("MusicVolSlider", rt, theme, "Music Volume (auto-ducks on speech)", 0f, 1f, 0.48f, out view.PlaylistVolumeValueText, DesktopUiTheme.AccentRose);
+            LayoutElement volLe = view.PlaylistVolumeSlider.transform.parent?.GetComponent<LayoutElement>();
+            if (volLe != null) volLe.flexibleHeight = 0f;
+            StudioRelease30DBuilder.BuildSingingKaraokeCard(rt, theme, view);
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("PlaylistScroll", rt, theme, DesktopUiTheme.InputBg, out view.PlaylistTracksContent);
             scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;

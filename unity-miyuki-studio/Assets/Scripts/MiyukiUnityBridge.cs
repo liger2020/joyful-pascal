@@ -164,6 +164,7 @@ namespace JoyfulPascal.Companion
         private Color _savedGlobalRimColor;
         private float _savedGlobalRimIntensity;
         private Color _savedGlobalFillColor;
+        private bool _hasSplatLightingOverride;
 
         private ILivePoseOverrideProvider _livePoseOverrideProvider;
         private bool _wasLivePoseOverrideActive;
@@ -250,6 +251,7 @@ namespace JoyfulPascal.Companion
         public float GestureBlendWeightEased => PoseCompositor.GestureBlendWeightEased;
         public bool IsPoseFrozen => _isPoseFrozen;
         public bool HasPhotoLightingOverride => _hasPhotoLightingOverride;
+        public bool HasSplatLightingOverride => _hasSplatLightingOverride;
         public ILivePoseOverrideProvider LivePoseOverrideProvider => _livePoseOverrideProvider;
 
         private void Awake()
@@ -1273,6 +1275,11 @@ namespace JoyfulPascal.Companion
             {
                 environmentDirector.ApplyImmediate();
             }
+            if (_hasSplatLightingOverride && !_isOverlayMode && !isArPassthrough &&
+                string.Equals(CurrentBackdropPreset, "Gaussian Splat Room", StringComparison.OrdinalIgnoreCase))
+            {
+                SyncGaussianSplatLightingState();
+            }
         }
 
         public void SetBackdropPreset(string preset)
@@ -1291,14 +1298,16 @@ namespace JoyfulPascal.Companion
             if (environmentDirector != null && !isArPassthrough &&
                 (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(normalized, "Night Balcony", StringComparison.OrdinalIgnoreCase)))
+                 string.Equals(normalized, "Night Balcony", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(normalized, "Gaussian Splat Room", StringComparison.OrdinalIgnoreCase)))
             {
                 environmentDirector.ApplyImmediate();
             }
             if (cameraDirector != null && (danceController == null || !danceController.IsDanceActive) &&
                 (string.Equals(normalized, "Modern Loft", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(normalized, "Cafe Window", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(normalized, "Night Balcony", StringComparison.OrdinalIgnoreCase)))
+                 string.Equals(normalized, "Night Balcony", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(normalized, "Gaussian Splat Room", StringComparison.OrdinalIgnoreCase)))
             {
                 cameraDirector.SetView(CameraViewAngle.Standing, "upper", immediate: !Application.isPlaying);
             }
@@ -1313,6 +1322,94 @@ namespace JoyfulPascal.Companion
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
+            }
+            SyncGaussianSplatLightingState();
+        }
+
+        public bool LoadGaussianSplatRoom(string path)
+        {
+            return LoadGaussianSplatRoom(path, out _);
+        }
+
+        public bool LoadGaussianSplatRoom(string path, out string error)
+        {
+            if (backdropController == null)
+            {
+                backdropController = _avatarContext?.BackdropController;
+            }
+            if (backdropController == null)
+            {
+                error = "BackdropController is not bound.";
+                return false;
+            }
+            bool ok = backdropController.LoadGaussianSplatFile(path, out error);
+            if (ok)
+            {
+                SetBackdropPreset("Gaussian Splat Room");
+            }
+            return ok;
+        }
+
+        public void SetSplatRoomExposure(float exposure)
+        {
+            if (backdropController == null)
+            {
+                backdropController = _avatarContext?.BackdropController;
+            }
+            backdropController?.SetSplatExposure(exposure);
+        }
+
+        public void SetSplatRoomScale(float scale)
+        {
+            if (backdropController == null)
+            {
+                backdropController = _avatarContext?.BackdropController;
+            }
+            backdropController?.SetSplatScale(scale);
+        }
+
+        private void SyncGaussianSplatLightingState()
+        {
+            bool isSplatRoom = !_isOverlayMode && !isArPassthrough &&
+                string.Equals(CurrentBackdropPreset, "Gaussian Splat Room", StringComparison.OrdinalIgnoreCase);
+
+            if (isSplatRoom)
+            {
+                _hasSplatLightingOverride = true;
+                GaussianSplatAsset asset = backdropController?.ActiveGaussianSplatAsset;
+                if (asset != null)
+                {
+                    EnsureIblProbeController()?.ApplySplatRoomCubemap(asset.AmbientTint, asset.KeyTint);
+                    if (!_hasPhotoLightingOverride)
+                    {
+                        if (environmentDirector != null)
+                        {
+                            environmentDirector.ApplyImmediate();
+                        }
+                        else
+                        {
+                            if (keyLight != null)
+                            {
+                                keyLight.enabled = true;
+                                keyLight.type = LightType.Directional;
+                                keyLight.color = Color.Lerp(Color.white, asset.KeyTint, 0.55f);
+                                keyLight.intensity = 0.85f;
+                            }
+                            if (CanWriteGlobalState)
+                            {
+                                RenderSettings.ambientMode = AmbientMode.Trilight;
+                                RenderSettings.ambientSkyColor = asset.AmbientTint * 0.65f;
+                                RenderSettings.ambientEquatorColor = asset.AmbientTint * 0.48f;
+                                RenderSettings.ambientGroundColor = asset.AmbientTint * 0.30f;
+                            }
+                        }
+                    }
+                }
+            }
+            else if (_hasSplatLightingOverride)
+            {
+                _hasSplatLightingOverride = false;
+                EnsureIblProbeController()?.ClearSplatRoomCubemap();
             }
         }
 
@@ -1492,7 +1589,9 @@ namespace JoyfulPascal.Companion
             }
             bool managedByEnvDirector = environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset);
-            LightRig.StepLightingTransition(dt, !managedByEnvDirector, keyLight, fillLight, rimLight);
+            bool managedBySplatRoom = _hasSplatLightingOverride && !_isOverlayMode && !isArPassthrough &&
+                string.Equals(CurrentBackdropPreset, "Gaussian Splat Room", StringComparison.OrdinalIgnoreCase);
+            LightRig.StepLightingTransition(dt, !managedByEnvDirector && !managedBySplatRoom, keyLight, fillLight, rimLight);
         }
 
         // ---------------------------------------------------------------------
@@ -1625,6 +1724,7 @@ namespace JoyfulPascal.Companion
             {
                 environmentDirector.ApplyImmediate();
             }
+            SyncGaussianSplatLightingState();
         }
 
         public void UpdateContactShadowsPublic()
@@ -1728,6 +1828,7 @@ namespace JoyfulPascal.Companion
             {
                 environmentDirector.ApplyImmediate();
             }
+            SyncGaussianSplatLightingState();
         }
 
         // ---------------------------------------------------------------------
@@ -1894,6 +1995,7 @@ namespace JoyfulPascal.Companion
             {
                 ApplyEnvironmentPreset(currentEnvironmentPreset, immediate: true);
             }
+            SyncGaussianSplatLightingState();
         }
 
         private void ApplyPhotoLightingImmediate()
@@ -1966,15 +2068,24 @@ namespace JoyfulPascal.Companion
 
         public byte[] CaptureCleanRenderTextureRgb24(int width, int height)
         {
-            return CaptureCleanRenderTextureInternal(width, height, encodePng: false);
+            return CaptureCleanRenderTextureInternal(width, height, CleanCaptureBackgroundMode.Studio, encodePng: false);
         }
 
         public byte[] CaptureCleanPngBytes(int width, int height)
         {
-            return CaptureCleanRenderTextureInternal(width, height, encodePng: true);
+            return CaptureCleanRenderTextureInternal(width, height, CleanCaptureBackgroundMode.Studio, encodePng: true);
         }
 
-        private byte[] CaptureCleanRenderTextureInternal(int width, int height, bool encodePng)
+        public byte[] CaptureCleanFrameBytes(int width, int height, CleanCaptureBackgroundMode bgMode, bool encodePng)
+        {
+            return CaptureCleanRenderTextureInternal(width, height, bgMode, encodePng);
+        }
+
+        private byte[] CaptureCleanRenderTextureInternal(
+            int width,
+            int height,
+            CleanCaptureBackgroundMode bgMode,
+            bool encodePng)
         {
             Camera baseWorldCam = mainCamera != null ? mainCamera : Camera.main;
             if (baseWorldCam == null) return Array.Empty<byte>();
@@ -2005,6 +2116,8 @@ namespace JoyfulPascal.Companion
             int prevCullingMask = baseWorldCam.cullingMask;
             RenderTexture prevTargetTex = baseWorldCam.targetTexture;
             RenderTexture prevActiveRt = RenderTexture.active;
+            CameraClearFlags prevClearFlags = baseWorldCam.clearFlags;
+            Color prevBackgroundColor = baseWorldCam.backgroundColor;
             bool prevRenderPost = urpCam != null && urpCam.renderPostProcessing;
             bool prevAllowHdr = baseWorldCam.allowHDR;
             bool prevOverlayCamEnabled = uiOverlayCam != null && uiOverlayCam.enabled;
@@ -2012,6 +2125,12 @@ namespace JoyfulPascal.Companion
             int uiCamStackIdx = hadUiCamInStack ? urpCam.cameraStack.IndexOf(uiOverlayCam) : -1;
             bool prevRenderingOverlaySsaa = _isRenderingOverlaySsaa;
             float prevOverlaySsaaActive = Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive);
+            bool prevBackdropArHidden = backdropController != null && backdropController.IsArHidden;
+            bool separateStudioBackdrop = studioBackdrop != null && (backdropController == null || !ReferenceEquals(studioBackdrop, backdropController.gameObject));
+            bool prevStudioBackdropActive = separateStudioBackdrop && studioBackdrop.activeSelf;
+            bool prevShadowCatcherActive = shadowCatcherPlane != null && shadowCatcherPlane.activeSelf;
+            bool prevContactShadowCaptureHidden = contactShadow != null && contactShadow.IsCaptureHidden;
+            bool prevWeatherCaptureHidden = environmentDirector != null && environmentDirector.IsWeatherCaptureHidden;
 
             RenderTexture tempRt = null;
             Texture2D tempTex = null;
@@ -2028,10 +2147,52 @@ namespace JoyfulPascal.Companion
 
                 int worldMask = (_isOverlayMode && _hasSavedMainCamCullingMask) ? _savedMainCamCullingMask : prevCullingMask;
                 baseWorldCam.cullingMask = worldMask & ~(1 << 5);
-                baseWorldCam.allowHDR = true;
-                if (urpCam != null)
+
+                bool isCustomBackground = bgMode != CleanCaptureBackgroundMode.Studio;
+                if (isCustomBackground)
                 {
-                    urpCam.renderPostProcessing = true;
+                    if (backdropController != null)
+                    {
+                        backdropController.SetArHidden(true);
+                    }
+                    if (separateStudioBackdrop)
+                    {
+                        studioBackdrop.SetActive(false);
+                    }
+                    if (shadowCatcherPlane != null)
+                    {
+                        shadowCatcherPlane.SetActive(false);
+                    }
+                    if (contactShadow != null)
+                    {
+                        contactShadow.SetCaptureHidden(true);
+                    }
+                    if (environmentDirector != null)
+                    {
+                        environmentDirector.SetWeatherCaptureHidden(true);
+                    }
+
+                    baseWorldCam.clearFlags = CameraClearFlags.SolidColor;
+                    baseWorldCam.backgroundColor = bgMode switch
+                    {
+                        CleanCaptureBackgroundMode.ChromaGreen => new Color(0f, 1f, 0f, 1f),
+                        CleanCaptureBackgroundMode.ChromaBlue => new Color(0f, 0f, 1f, 1f),
+                        CleanCaptureBackgroundMode.TransparentAlpha => new Color(0f, 0f, 0f, 0f),
+                        _ => prevBackgroundColor
+                    };
+                    baseWorldCam.allowHDR = false;
+                    if (urpCam != null)
+                    {
+                        urpCam.renderPostProcessing = false;
+                    }
+                }
+                else
+                {
+                    baseWorldCam.allowHDR = true;
+                    if (urpCam != null)
+                    {
+                        urpCam.renderPostProcessing = true;
+                    }
                 }
 
                 _isRenderingOverlaySsaa = true;
@@ -2047,7 +2208,8 @@ namespace JoyfulPascal.Companion
                 RenderTexture.active = tempRt;
                 baseWorldCam.Render();
 
-                tempTex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                bool wantRgba = bgMode == CleanCaptureBackgroundMode.TransparentAlpha;
+                tempTex = new Texture2D(w, h, wantRgba ? TextureFormat.RGBA32 : TextureFormat.RGB24, false);
                 tempTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 tempTex.Apply();
 
@@ -2056,28 +2218,50 @@ namespace JoyfulPascal.Companion
                     return tempTex.EncodeToPNG();
                 }
 
-                byte[] rgb24 = tempTex.GetRawTextureData();
-                int stride = w * 3;
+                byte[] rawPixels = tempTex.GetRawTextureData();
+                int stride = w * (wantRgba ? 4 : 3);
                 byte[] rowBuf = new byte[stride];
                 for (int y = 0; y < h / 2; y++)
                 {
                     int topOff = y * stride;
                     int botOff = (h - 1 - y) * stride;
-                    Buffer.BlockCopy(rgb24, topOff, rowBuf, 0, stride);
-                    Buffer.BlockCopy(rgb24, botOff, rgb24, topOff, stride);
-                    Buffer.BlockCopy(rowBuf, 0, rgb24, botOff, stride);
+                    Buffer.BlockCopy(rawPixels, topOff, rowBuf, 0, stride);
+                    Buffer.BlockCopy(rawPixels, botOff, rawPixels, topOff, stride);
+                    Buffer.BlockCopy(rowBuf, 0, rawPixels, botOff, stride);
                 }
-                return rgb24;
+                return rawPixels;
             }
             finally
             {
                 baseWorldCam.targetTexture = prevTargetTex;
                 RenderTexture.active = prevActiveRt;
                 baseWorldCam.cullingMask = prevCullingMask;
+                baseWorldCam.clearFlags = prevClearFlags;
+                baseWorldCam.backgroundColor = prevBackgroundColor;
                 baseWorldCam.allowHDR = prevAllowHdr;
                 if (urpCam != null)
                 {
                     urpCam.renderPostProcessing = prevRenderPost;
+                }
+                if (backdropController != null)
+                {
+                    backdropController.SetArHidden(prevBackdropArHidden);
+                }
+                if (separateStudioBackdrop)
+                {
+                    studioBackdrop.SetActive(prevStudioBackdropActive);
+                }
+                if (shadowCatcherPlane != null)
+                {
+                    shadowCatcherPlane.SetActive(prevShadowCatcherActive);
+                }
+                if (contactShadow != null)
+                {
+                    contactShadow.SetCaptureHidden(prevContactShadowCaptureHidden);
+                }
+                if (environmentDirector != null)
+                {
+                    environmentDirector.SetWeatherCaptureHidden(prevWeatherCaptureHidden);
                 }
                 if (hadUiCamInStack && uiOverlayCam != null && !urpCam.cameraStack.Contains(uiOverlayCam))
                 {

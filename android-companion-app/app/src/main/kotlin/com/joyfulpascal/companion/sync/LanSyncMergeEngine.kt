@@ -5,10 +5,12 @@ import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
+import com.joyfulpascal.companion.data.CreatorPackStoreManager
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.GroupChatTurn
 import com.joyfulpascal.companion.data.MemoryBlock
+import com.joyfulpascal.companion.data.ModPackSummary
 import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.data.PhotoDiaryStoreManager
 import com.joyfulpascal.companion.data.RagDocumentSummary
@@ -24,12 +26,14 @@ data class LanSyncMergeReport(
   val focusDaysCount: Int,
   val adoptedRemoteSettings: Boolean,
   val ragDocumentsCount: Int = 0,
-  val photoDiaryCount: Int = 0
+  val photoDiaryCount: Int = 0,
+  val creatorPacksCount: Int = 0
 ) {
   fun toSummaryString(): String =
     "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days" +
       (if (ragDocumentsCount > 0) ", $ragDocumentsCount study docs" else "") +
-      (if (photoDiaryCount > 0) ", $photoDiaryCount photos" else "")
+      (if (photoDiaryCount > 0) ", $photoDiaryCount photos" else "") +
+      (if (creatorPacksCount > 0) ", $creatorPacksCount packs" else "")
 }
 
 /**
@@ -63,6 +67,7 @@ object LanSyncMergeEngine {
     val mergedRoster = mergeCharacterRosters(local.characterRoster, remote.characterRoster)
     val mergedRagDocs = mergeRagDocuments(local.ragDocuments, remote.ragDocuments)
     val mergedPhotos = mergePhotoDiaryEntries(local.photoDiaryEntries, remote.photoDiaryEntries)
+    val mergedPacks = mergeModPacks(local.creatorPacks, remote.creatorPacks)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -75,7 +80,8 @@ object LanSyncMergeEngine {
       storyArcs = mergedArcs,
       characterRoster = mergedRoster,
       ragDocuments = mergedRagDocs,
-      photoDiaryEntries = mergedPhotos
+      photoDiaryEntries = mergedPhotos,
+      creatorPacks = mergedPacks
     )
 
     val report = LanSyncMergeReport(
@@ -84,7 +90,8 @@ object LanSyncMergeEngine {
       focusDaysCount = mergedFocus.size,
       adoptedRemoteSettings = adoptRemote,
       ragDocumentsCount = mergedRagDocs.size,
-      photoDiaryCount = mergedPhotos.size
+      photoDiaryCount = mergedPhotos.size,
+      creatorPacksCount = mergedPacks.size
     )
     return Pair(mergedBundle, report)
   }
@@ -410,6 +417,49 @@ object LanSyncMergeEngine {
     return byId.values
       .sortedWith(compareByDescending<PhotoDiaryEntrySummary> { it.capturedAtMs }.thenBy { it.entryId.lowercase() })
       .take(PhotoDiaryStoreManager.MAX_PHOTO_DIARY_ENTRIES)
+  }
+
+  fun mergeModPacks(
+    localPacks: List<ModPackSummary>,
+    remotePacks: List<ModPackSummary>
+  ): List<ModPackSummary> {
+    val byId = LinkedHashMap<String, ModPackSummary>()
+    val hashToId = HashMap<String, String>()
+
+    fun fold(list: List<ModPackSummary>) {
+      for (raw in list) {
+        val clean = CreatorPackStoreManager.sanitizeSummary(raw) ?: continue
+        val idKey = clean.packId.lowercase()
+        val hashKey = clean.contentHash.trim().lowercase()
+        val matchId = when {
+          byId.containsKey(idKey) -> idKey
+          hashKey.isNotEmpty() && hashToId.containsKey(hashKey) -> hashToId[hashKey]
+          else -> null
+        }
+        if (matchId == null) {
+          byId[idKey] = clean
+          if (hashKey.isNotEmpty()) hashToId[hashKey] = idKey
+        } else {
+          val existing = byId.getValue(matchId)
+          if (clean.installedAtMs > existing.installedAtMs) {
+            if (matchId != idKey) {
+              byId.remove(matchId)
+            }
+            byId[idKey] = clean
+            val oldHash = existing.contentHash.trim().lowercase()
+            if (oldHash.isNotEmpty()) hashToId.remove(oldHash)
+            if (hashKey.isNotEmpty()) hashToId[hashKey] = idKey
+          }
+        }
+      }
+    }
+
+    fold(localPacks)
+    fold(remotePacks)
+
+    return byId.values
+      .sortedWith(compareByDescending<ModPackSummary> { it.installedAtMs }.thenBy { it.packId.lowercase() })
+      .take(CreatorPackStoreManager.MAX_INSTALLED_PACKS)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

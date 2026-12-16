@@ -677,6 +677,7 @@ namespace JoyfulPascal.Desktop.Storage
         public CharacterRosterStoreDto characterRoster;
         public List<RagDocumentSummaryDto> ragDocuments = new List<RagDocumentSummaryDto>();
         public List<PhotoDiaryEntrySummaryDto> photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>();
+        public List<ModPackSummaryDto> creatorPacks = new List<ModPackSummaryDto>();
     }
 
     /// <summary>

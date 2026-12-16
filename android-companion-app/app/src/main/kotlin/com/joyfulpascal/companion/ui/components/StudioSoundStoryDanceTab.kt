@@ -31,6 +31,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +49,7 @@ import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
 import com.joyfulpascal.companion.ui.theme.TextMuted
 import com.joyfulpascal.companion.ui.theme.TextPrimary
+import com.joyfulpascal.companion.voice.SingingPcmSynthesizer
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -66,7 +71,9 @@ fun StudioSoundStoryDanceTab(
   onStartDancePractice: () -> Unit = {},
   onStopDancePractice: () -> Unit = {},
   onToggleDanceMirror: (Boolean) -> Unit = {},
-  onSelectPracticeTempo: (Float) -> Unit = {}
+  onSelectPracticeTempo: (Float) -> Unit = {},
+  onStartSinging: (String) -> Unit = {},
+  onStopSinging: () -> Unit = {}
 ) {
   val soundSettings = state.soundscapeState.settings
   Surface(
@@ -182,6 +189,101 @@ fun StudioSoundStoryDanceTab(
           onSoundscapeAmbient(soundSettings.rainVolume, soundSettings.snowWindVolume, soundSettings.windChimesVolume, it)
         }
       )
+    }
+  }
+
+  var selectedSongId by remember(state.singingState.activeSongId) {
+    mutableStateOf(state.singingState.activeSongId)
+  }
+  Surface(
+    color = GlassCardBg,
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.30f))
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Karaoke / Singing Mode",
+            color = TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+          )
+          Text(
+            text = if (state.singingState.isSinging) {
+              "Now Singing: ${state.singingState.activeSongTitle}"
+            } else {
+              "Offline formant vocal synthesis with lip-sync"
+            },
+            color = if (state.singingState.isSinging) MintAccent else TextMuted,
+            fontSize = 11.sp
+          )
+        }
+        Button(
+          onClick = {
+            if (state.singingState.isSinging) onStopSinging() else onStartSinging(selectedSongId)
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (state.singingState.isSinging) Color(0xFFEF4444) else RoyalBlue
+          ),
+          modifier = Modifier.defaultMinSize(minWidth = 96.dp, minHeight = 48.dp)
+        ) {
+          Icon(
+            imageVector = if (state.singingState.isSinging) Icons.Default.Stop else Icons.Default.MusicNote,
+            contentDescription = if (state.singingState.isSinging) "Stop Singing" else "Start Singing",
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(if (state.singingState.isSinging) "Stop" else "Sing", fontSize = 12.sp)
+        }
+      }
+
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        SingingPcmSynthesizer.SONGS.forEach { song ->
+          FilterChip(
+            selected = selectedSongId == song.songId,
+            onClick = {
+              selectedSongId = song.songId
+              if (state.singingState.isSinging) {
+                onStartSinging(song.songId)
+              }
+            },
+            label = { Text(song.title, fontSize = 11.5.sp) },
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = RoyalBlue,
+              selectedLabelColor = Color.White
+            )
+          )
+        }
+      }
+
+      if (state.singingState.currentLyricLine.isNotBlank()) {
+        Surface(
+          color = Color(0xFF101A30),
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.25f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Text(
+            text = "♪ ${state.singingState.currentLyricLine}",
+            color = MintAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+          )
+        }
+      }
     }
   }
 

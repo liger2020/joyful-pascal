@@ -13,6 +13,7 @@ object ViewerTestBundle {
     "expressions.js",
     "scene.js",
     "pbrStyle.js",
+    "gaussianSplat.js",
     "rooms.js",
     "vrmaPlayer.js",
     "loader.js",

@@ -64,6 +64,9 @@ EXPECTED_BRIDGE_METHODS = [
     "setSoloPracticeDance",
     "setPoseFrozen",
     "captureSnapshot",
+    "setArLightEstimate",
+    "loadGaussianSplat",
+    "clearGaussianSplat",
 ]
 
 IMPORT_RE = re.compile(
@@ -90,6 +93,8 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
         ".html": "text/html; charset=utf-8",
         ".vrm": "application/octet-stream",
         ".glb": "application/octet-stream",
+        ".splat": "application/octet-stream",
+        ".ply": "application/octet-stream",
     }
 
     def __init__(self, *args, directory: str, virtual_routes: dict[str, bytes], **kwargs):
@@ -109,7 +114,11 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
             return
         if route_path in self.virtual_routes:
             payload = self.virtual_routes[route_path]
-            content_type = "application/octet-stream" if route_path.endswith(".vrma") else "text/html; charset=utf-8"
+            content_type = (
+                "application/octet-stream"
+                if route_path.endswith((".vrma", ".splat", ".ply"))
+                else "text/html; charset=utf-8"
+            )
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
@@ -322,6 +331,19 @@ def _build_minimal_test_vrma_glb() -> bytes:
     )
 
 
+def _build_minimal_test_splat(count: int = 16) -> bytes:
+    records = bytearray()
+    for i in range(count):
+        px = -1.5 + (i % 4) * 1.0
+        py = 0.2 + (i // 4) * 0.45
+        pz = -2.0 - (i % 3) * 0.5
+        sx, sy, sz = 0.12, 0.10, 0.12
+        r, g, b, a = 240, 145, 72, 230
+        rw, rx, ry, rz = 255, 128, 128, 128
+        records.extend(struct.pack("<6f8B", px, py, pz, sx, sy, sz, r, g, b, a, rw, rx, ry, rz))
+    return bytes(records)
+
+
 def test_v8_es_module_unit_contracts() -> None:
     runner_html = """<!DOCTYPE html>
 <html lang="en">
@@ -372,6 +394,7 @@ def test_v8_es_module_unit_contracts() -> None:
     } from './src/groupDance.js';
     import { createCompanionBridge } from './src/bridge.js';
     import { updateProceduralAnimation } from './src/animationLoop.js';
+    import { updateGaussianSplatSort, parsePlyBuffer, parseSplatBuffer, MAX_MOBILE_SPLATS } from './src/gaussianSplat.js';
 
     const results = { passed: 0, total: 0, failures: [] };
     function check(name, cond, detail = '') {
@@ -427,10 +450,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (36 methods + sanitization/clamping)
+      // 5. bridge.js (39 methods + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 36);
+      check('bridge_method_count', expectedMethods.length === 39);
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -809,6 +832,155 @@ def test_v8_es_module_unit_contracts() -> None:
       sceneContext.scene = prevScene;
       sceneContext.camera = prevCam;
       sceneContext.renderer = prevRenderer;
+
+      // 12. Gaussian Splat Room stage, synthetic .splat load, bucket sort, and AR Light Estimation
+      check('stage_splat_norm', normalizeRoomStage('gaussian-splat-room') === 'Gaussian Splat Room');
+      const splatMockGrid = { visible: true };
+      const splatMockScene = new THREE.Scene();
+      const splatMockCam = new THREE.PerspectiveCamera(28, 16 / 9, 0.05, 50);
+      splatMockCam.position.set(0, 1.24, 1.58);
+      splatMockCam.lookAt(0, 1.16, 0);
+      const prevGrid = sceneContext.grid;
+      const prevHemi = sceneContext.hemiLight;
+      const prevKey = sceneContext.keyLight;
+      const prevFill = sceneContext.fillLight;
+      const prevRim = sceneContext.rimLight;
+      sceneContext.scene = splatMockScene;
+      sceneContext.camera = splatMockCam;
+      sceneContext.grid = splatMockGrid;
+      sceneContext.hemiLight = new THREE.HemisphereLight(0xffffff, 0x334155, 1.25);
+      sceneContext.keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+      sceneContext.fillLight = new THREE.DirectionalLight(0xdbeafe, 0.75);
+      sceneContext.rimLight = new THREE.DirectionalLight(0x6ee7b7, 0.85);
+
+      bridge.setRoomStage('Gaussian Splat Room');
+      check(
+        'splat_stage_visible_and_hides_grid',
+        Boolean(viewerState.gaussianSplatGroup) &&
+          viewerState.gaussianSplatGroup.visible === true &&
+          splatMockGrid.visible === false &&
+          viewerState.gaussianSplatCount >= 100 &&
+          Boolean(viewerState.gaussianSplatRoomColor),
+        `count=${viewerState.gaussianSplatCount}, grid=${splatMockGrid.visible}`
+      );
+      bridge.setArPassthrough(true);
+      check('splat_hidden_in_ar', viewerState.gaussianSplatGroup.visible === false);
+      bridge.setArPassthrough(false);
+      check('splat_restored_after_ar', viewerState.gaussianSplatGroup.visible === true && splatMockGrid.visible === false);
+
+      const loadedOk = await bridge.loadGaussianSplat('/__test_room.splat');
+      check(
+        'splat_synthetic_loaded_and_tinted',
+        loadedOk === true &&
+          viewerState.gaussianSplatCount === 16 &&
+          viewerState.gaussianSplatRoomColor &&
+          viewerState.gaussianSplatRoomColor.r > viewerState.gaussianSplatRoomColor.b,
+        `ok=${loadedOk}, count=${viewerState.gaussianSplatCount}`
+      );
+      splatMockCam.position.set(0.8, 1.3, 1.9);
+      const sortRan = updateGaussianSplatSort(splatMockCam);
+      check('splat_sort_runs_on_camera_move', sortRan === true);
+
+      // Verify minimal binary little-endian .ply parser as well (including comment containing 'end_header')
+      const plyHeader =
+        'ply\\nformat binary_little_endian 1.0\\ncomment generator=end_header_tool\\nelement vertex 1\\n' +
+        'property float x\\nproperty float y\\nproperty float z\\n' +
+        'property float f_dc_0\\nproperty float f_dc_1\\nproperty float f_dc_2\\n' +
+        'property float opacity\\nend_header\\n';
+      const plyBuf = new ArrayBuffer(plyHeader.length + 28);
+      const plyBytes = new Uint8Array(plyBuf);
+      for (let i = 0; i < plyHeader.length; i++) plyBytes[i] = plyHeader.charCodeAt(i);
+      const plyView = new DataView(plyBuf, plyHeader.length);
+      plyView.setFloat32(0, 0.0, true);
+      plyView.setFloat32(4, 1.0, true);
+      plyView.setFloat32(8, -2.0, true);
+      plyView.setFloat32(12, 1.0, true);
+      plyView.setFloat32(16, 0.0, true);
+      plyView.setFloat32(20, -1.0, true);
+      plyView.setFloat32(24, 2.0, true);
+      const parsedPly = parsePlyBuffer(plyBuf);
+      check('ply_parser_reads_binary_le', parsedPly.count === 1 && parsedPly.roomColor.r > parsedPly.roomColor.b);
+
+      // Verify property list inside element vertex is rejected cleanly
+      const badListHeader =
+        'ply\\nformat binary_little_endian 1.0\\nelement vertex 1\\n' +
+        'property float x\\nproperty float y\\nproperty float z\\nproperty list uchar int idx\\nend_header\\n';
+      const badListBuf = new ArrayBuffer(badListHeader.length + 16);
+      const badListBytes = new Uint8Array(badListBuf);
+      for (let i = 0; i < badListHeader.length; i++) badListBytes[i] = badListHeader.charCodeAt(i);
+      let listRejected = false;
+      try {
+        parsePlyBuffer(badListBuf);
+      } catch (_e) {
+        listRejected = true;
+      }
+      check('ply_rejects_list_inside_vertex', listRejected);
+
+      // Verify >65536 .splat buffer stride-decimates cleanly under MAX_MOBILE_SPLATS
+      const bigRawCount = MAX_MOBILE_SPLATS + 100;
+      const bigBuf = new ArrayBuffer(bigRawCount * 32);
+      const bigView = new DataView(bigBuf);
+      const bigU8 = new Uint8Array(bigBuf);
+      for (let i = 0; i < bigRawCount; i++) {
+        const off = i * 32;
+        bigView.setFloat32(off, 0.0, true);
+        bigView.setFloat32(off + 4, 1.0, true);
+        bigView.setFloat32(off + 8, -2.0, true);
+        bigView.setFloat32(off + 12, 0.1, true);
+        bigView.setFloat32(off + 16, 0.1, true);
+        bigView.setFloat32(off + 20, 0.1, true);
+        bigU8[off + 24] = 200;
+        bigU8[off + 25] = 160;
+        bigU8[off + 26] = 120;
+        bigU8[off + 27] = 220;
+        bigU8[off + 28] = 255;
+        bigU8[off + 29] = 128;
+        bigU8[off + 30] = 128;
+        bigU8[off + 31] = 128;
+      }
+      const parsedBig = parseSplatBuffer(bigBuf);
+      check('splat_stride_decimation_cap', parsedBig.count > 0 && parsedBig.count <= MAX_MOBILE_SPLATS, String(parsedBig.count));
+
+      bridge.clearGaussianSplat();
+      check('splat_clear_restores_procedural', viewerState.gaussianSplatCount === 600);
+
+      // Restore grid on non-splat stage
+      bridge.setRoomStage('Modern Loft');
+      check('grid_restored_on_non_splat_stage', splatMockGrid.visible === true && viewerState.gaussianSplatGroup.visible === false);
+
+      // AR Light Estimation sanitization + smooth update while isPoseFrozen is true
+      bridge.setEnvironmentPreset('AR Desk Mode');
+      viewerState.lightGoalState = null;
+      viewerState.lightStartState = null;
+      bridge.setArLightEstimate(Number.NaN, 5.0, -2.0, 1.0);
+      check(
+        'ar_light_sanitized_clamp',
+        viewerState.arLightEstimate.active === true &&
+          viewerState.arLightEstimate.luxNormalized === 0.5 &&
+          viewerState.arLightEstimate.r === 1.25 &&
+          viewerState.arLightEstimate.g === 0.75 &&
+          viewerState.arLightEstimate.b === 1.0
+      );
+      const prevKeyInt = sceneContext.keyLight.intensity;
+      bridge.setArLightEstimate(1.0, 1.20, 1.0, 0.80);
+      bridge.setPoseFrozen(true);
+      updateProceduralAnimation(0.08);
+      check(
+        'ar_light_smooths_while_pose_frozen',
+        sceneContext.keyLight.intensity > prevKeyInt && sceneContext.keyLight.color.r > sceneContext.keyLight.color.b,
+        `before=${prevKeyInt}, after=${sceneContext.keyLight.intensity}`
+      );
+      bridge.setPoseFrozen(false);
+      bridge.setArPassthrough(false);
+
+      sceneContext.scene = prevScene;
+      sceneContext.camera = prevCam;
+      sceneContext.renderer = prevRenderer;
+      sceneContext.grid = prevGrid;
+      sceneContext.hemiLight = prevHemi;
+      sceneContext.keyLight = prevKey;
+      sceneContext.fillLight = prevFill;
+      sceneContext.rimLight = prevRim;
     } catch (err) {
       results.total++;
       results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
@@ -825,6 +997,7 @@ def test_v8_es_module_unit_contracts() -> None:
         {
             "/__test_runner.html": runner_html.encode("utf-8"),
             "/__test_dance.vrma": _build_minimal_test_vrma_glb(),
+            "/__test_room.splat": _build_minimal_test_splat(16),
         },
     )
     payload = _extract_pre_json(dom, "test-results")
@@ -854,18 +1027,30 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
 """
     probe_tail = """  <pre id="boot-results"></pre>
   <script type="module">
+    import { sceneContext } from './src/scene.js';
+    import { viewerState } from './src/state.js';
     window.addEventListener('load', () => {
       const bridge = window.CompanionBridge;
       const methodsOk = typeof bridge === 'object' && bridge !== null &&
         __EXPECTED_METHODS__.every((m) => typeof bridge[m] === 'function');
       const canvas = document.querySelector('#canvas-container canvas');
       const gl = canvas ? (canvas.getContext('webgl2') || canvas.getContext('webgl')) : null;
+      let splatGlError = -1;
+      let splatRenderedCount = 0;
+      if (bridge && sceneContext.renderer && sceneContext.scene && sceneContext.camera && gl) {
+        bridge.setRoomStage('Gaussian Splat Room');
+        sceneContext.renderer.render(sceneContext.scene, sceneContext.camera);
+        splatGlError = gl.getError();
+        splatRenderedCount = viewerState.gaussianSplatCount || 0;
+      }
       document.getElementById('boot-results').textContent = JSON.stringify({
         bridgeType: typeof bridge,
         methodsOk,
         bridgeReadyCount: window.__bridgeReadyCount,
         hasCanvas: Boolean(canvas),
         hasWebGL: Boolean(gl),
+        splatGlError,
+        splatRenderedCount,
         pageErrors: window.__pageErrors,
       });
     });
@@ -883,6 +1068,8 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
     assert boot["bridgeReadyCount"] >= 1
     assert boot["hasCanvas"] is True
     assert boot["hasWebGL"] is True
+    assert boot["splatGlError"] == 0, f"Gaussian Splat ShaderMaterial WebGL error: {boot['splatGlError']}"
+    assert boot["splatRenderedCount"] >= 100
     assert boot["pageErrors"] == [], f"Uncaught page errors during SwiftShader boot: {boot['pageErrors']}"
 
     # Also verify real index.html directly boots and mounts <canvas> cleanly

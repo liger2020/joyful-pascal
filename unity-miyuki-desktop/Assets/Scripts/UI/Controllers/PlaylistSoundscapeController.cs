@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Voice;
 using UnityEngine;
@@ -7,12 +9,13 @@ using UnityEngine.UI;
 namespace JoyfulPascal.Desktop.UI
 {
     /// <summary>
-    /// Controls the Studio Mini Music Bar, Expandable Playlist Modal, shuffle/loop/favorite state,
-    /// and music volume slider.
+    /// Controls the Studio Mini Music Bar, Expandable Playlist Modal, Singing / Karaoke Mode card,
+    /// shuffle/loop/favorite state, and music volume slider.
     /// </summary>
     internal sealed class PlaylistSoundscapeController : IDrawerController
     {
         private DesktopUiControllerContext _ctx;
+        private Action<SingingStateChangedEvent> _singingHandler;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Playlist;
         public GameObject RootObject => _ctx?.View?.PlaylistModalRoot;
@@ -68,11 +71,34 @@ namespace JoyfulPascal.Desktop.UI
                     _ctx.OnImportExternalDanceAsync().SafeFireAndForget("ImportExternalDance");
                 }
             });
+
+            // Singing / Karaoke Mode Card
+            Release30DUiView r30d = view.Release30DView;
+            if (r30d != null)
+            {
+                DesktopUiControllerContext.BindButtonDictionary(r30d.SingingSongButtons, songId =>
+                {
+                    _ctx.ResetPointerIdle();
+                    _ctx.SingingService?.SelectSong(songId);
+                    UpdateSingingControls();
+                });
+                r30d.SingingToggleButton?.onClick.AddListener(OnToggleSingingClicked);
+            }
+
+            if (_ctx.EventBus != null)
+            {
+                _singingHandler = _ =>
+                {
+                    if (_ctx != null && !_ctx.IsShutdown) UpdateSingingControls();
+                };
+                _ctx.EventBus.Subscribe(_singingHandler);
+            }
         }
 
         public void OnActivated()
         {
             UpdateMusicControls();
+            UpdateSingingControls();
             RebuildPlaylistTracks();
             _ctx?.View?.PlaylistModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         }
@@ -100,11 +126,27 @@ namespace JoyfulPascal.Desktop.UI
         public void SyncFromState()
         {
             SyncVolumeAndMusicControls();
+            UpdateSingingControls();
             RebuildPlaylistTracks();
         }
 
-        public void Tick(float dt) { }
-        public void Dispose() { }
+        public void Tick(float dt)
+        {
+            if (_ctx?.SingingService != null && _ctx.SingingService.IsSinging &&
+                _ctx.ActiveDrawer == ActiveDrawer.Playlist)
+            {
+                UpdateSingingControls();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_singingHandler != null && _ctx?.EventBus != null)
+            {
+                _ctx.EventBus.Unsubscribe(_singingHandler);
+            }
+            _singingHandler = null;
+        }
 
         public void HandleSoundscapeStateChanged(SoundscapeStateChangedEvent evt)
         {
@@ -226,6 +268,54 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx?.DesktopSettings == null || _ctx.SoundscapeMixer == null) return;
             _ctx.SoundscapeMixer.WriteToSettings(_ctx.DesktopSettings);
             _ctx.SaveDesktopSettings();
+        }
+
+        private void OnToggleSingingClicked()
+        {
+            MiyukiSingingService singing = _ctx?.SingingService;
+            if (singing == null) return;
+            _ctx.ResetPointerIdle();
+            if (singing.IsSinging) singing.StopSinging();
+            else singing.StartSinging(singing.State.ActiveSongId, syncBackingTrack: true);
+            UpdateSingingControls();
+        }
+
+        public void UpdateSingingControls()
+        {
+            Release30DUiView r30d = _ctx?.View?.Release30DView;
+            MiyukiSingingService singing = _ctx?.SingingService;
+            if (r30d == null) return;
+
+            SingingState st = singing?.State;
+            bool active = st != null && st.IsSinging;
+            string songId = st != null ? st.ActiveSongId : MiyukiSingingService.CrystalIdolChorusId;
+            DesktopUiControllerContext.HighlightButtonDictionary(r30d.SingingSongButtons, songId);
+
+            if (r30d.SingingToggleLabel != null)
+            {
+                r30d.SingingToggleLabel.text = active ? "Stop" : "Sing";
+            }
+            CreativeStudioController.SetButtonHighlight(
+                r30d.SingingToggleButton,
+                active,
+                DesktopUiTheme.AccentDanger,
+                DesktopUiTheme.AccentEmerald);
+
+            if (r30d.SingingLyricLineText != null && st != null)
+            {
+                r30d.SingingLyricLineText.text = string.IsNullOrEmpty(st.CurrentLyricLine)
+                    ? "♪ Ready for vocal showcase ♪"
+                    : st.CurrentLyricLine;
+                r30d.SingingLyricLineText.color = active ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary;
+            }
+            if (r30d.SingingStatusText != null && st != null)
+            {
+                string visemeInfo = active && !string.IsNullOrEmpty(st.ActiveViseme)
+                    ? $" • Viseme: {st.ActiveViseme} ({st.ActiveVisemeWeight.ToString("0.00", CultureInfo.InvariantCulture)})"
+                    : string.Empty;
+                r30d.SingingStatusText.text = st.StatusMessage + visemeInfo;
+                r30d.SingingStatusText.color = active ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.TextMuted;
+            }
         }
     }
 }

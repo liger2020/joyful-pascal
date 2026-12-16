@@ -273,6 +273,49 @@ data class PhotoDiaryStore(
 )
 
 @Serializable
+data class ModPackSummary(
+  val packId: String = "",
+  val name: String = "",
+  val author: String = "",
+  val version: String = "1.0.0",
+  val kind: String = "Bundle",
+  val voicePresetId: String = "",
+  val entryCount: Int = 0,
+  val contentHash: String = "",
+  val installedAtMs: Long = 0L
+)
+
+@Serializable
+data class ModPackManifest(
+  val packId: String = "",
+  val name: String = "",
+  val author: String = "",
+  val version: String = "1.0.0",
+  val kind: String = "Bundle",
+  val description: String = "",
+  val voicePresetId: String = "",
+  val voicePresetDisplayName: String = "",
+  val voiceLanguage: String = "en",
+  val voiceReferenceAudio: String = "",
+  val splatRoomFile: String = "",
+  val avatarVrmFile: String = "",
+  val danceFiles: List<String> = emptyList(),
+  val lyricFiles: List<String> = emptyList(),
+  val rateScale: Float = 1.0f,
+  val pitchScale: Float = 1.0f,
+  val preferredVoiceName: String = ""
+)
+
+@Serializable
+data class ModPackStore(
+  val version: Int = 1,
+  val activeVoicePackId: String = "miyuki_graceful",
+  val activeSplatFileName: String = "",
+  val packs: List<ModPackSummary> = emptyList(),
+  val syncedRemotePacks: List<ModPackSummary> = emptyList()
+)
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -285,7 +328,8 @@ data class CompanionSyncBundle(
   val storyArcs: List<StoryArcProgress> = emptyList(),
   val characterRoster: CharacterRosterStore? = null,
   val ragDocuments: List<RagDocumentSummary> = emptyList(),
-  val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList()
+  val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList(),
+  val creatorPacks: List<ModPackSummary> = emptyList()
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

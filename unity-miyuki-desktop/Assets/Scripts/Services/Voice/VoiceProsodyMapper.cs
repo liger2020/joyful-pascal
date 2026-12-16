@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
@@ -13,6 +14,12 @@ namespace JoyfulPascal.Desktop.Voice
     {
         public const string DefaultEnglishPreset = "miyuki_graceful";
         public const string DefaultJapanesePreset = "whitecul";
+
+        private static readonly Regex ValidCustomPresetIdRegex =
+            new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+        private static readonly object CustomPresetGate = new object();
+        private static readonly Dictionary<string, VoicePresetDescriptor> CustomVoicePresets =
+            new Dictionary<string, VoicePresetDescriptor>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly VoicePresetOption[] EnglishPresetList =
         {
@@ -139,7 +146,89 @@ namespace JoyfulPascal.Desktop.Voice
         }
 
         /// <summary>
+        /// Registers a dynamic Creator Mod Pack voice preset without modifying the built-in static preset catalogs.
+        /// </summary>
+        public static bool RegisterCustomVoicePreset(VoicePresetDescriptor descriptor)
+        {
+            if (descriptor == null || string.IsNullOrWhiteSpace(descriptor.PresetId)) return false;
+            string id = descriptor.PresetId.Trim();
+            if (!ValidCustomPresetIdRegex.IsMatch(id)) return false;
+
+            // Never allow custom packs to shadow built-in preset identifiers
+            for (int i = 0; i < AllEnglishPresetList.Length; i++)
+            {
+                if (string.Equals(AllEnglishPresetList[i].Id, id, StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            for (int i = 0; i < JapanesePresetList.Length; i++)
+            {
+                if (string.Equals(JapanesePresetList[i].Id, id, StringComparison.OrdinalIgnoreCase)) return false;
+            }
+
+            lock (CustomPresetGate)
+            {
+                CustomVoicePresets[id] = descriptor;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Unregisters a previously registered custom voice preset by identifier.
+        /// </summary>
+        public static bool UnregisterCustomVoicePreset(string presetId)
+        {
+            if (string.IsNullOrWhiteSpace(presetId)) return false;
+            lock (CustomPresetGate)
+            {
+                return CustomVoicePresets.Remove(presetId.Trim());
+            }
+        }
+
+        /// <summary>
+        /// Clears all dynamically registered Creator Mod Pack voice presets.
+        /// </summary>
+        public static void ClearCustomVoicePresets()
+        {
+            lock (CustomPresetGate)
+            {
+                CustomVoicePresets.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Looks up a dynamically registered Creator Mod Pack voice preset by identifier.
+        /// </summary>
+        public static bool TryGetCustomVoicePreset(string presetId, out VoicePresetDescriptor descriptor)
+        {
+            descriptor = null;
+            if (string.IsNullOrWhiteSpace(presetId)) return false;
+            lock (CustomPresetGate)
+            {
+                return CustomVoicePresets.TryGetValue(presetId.Trim(), out descriptor);
+            }
+        }
+
+        /// <summary>
+        /// Returns a thread-safe snapshot of currently registered Creator Mod Pack voice presets.
+        /// </summary>
+        public static IReadOnlyList<VoicePresetDescriptor> GetCustomVoicePresets(VoiceLanguage? languageFilter = null)
+        {
+            lock (CustomPresetGate)
+            {
+                var list = new List<VoicePresetDescriptor>(CustomVoicePresets.Count);
+                foreach (var kvp in CustomVoicePresets)
+                {
+                    if (!languageFilter.HasValue || kvp.Value.Language == languageFilter.Value)
+                    {
+                        list.Add(kvp.Value);
+                    }
+                }
+                return list;
+            }
+        }
+
+        /// <summary>
         /// Whitelists a preset identifier for <paramref name="language"/>, returning the default if invalid.
+        /// Consults the dynamic custom registry ONLY for explicitly registered pack IDs.
         /// </summary>
         public static string NormalizePresetId(VoiceLanguage language, string presetId)
         {
@@ -154,6 +243,16 @@ namespace JoyfulPascal.Desktop.Voice
                     if (string.Equals(options[i].Id, trimmed, StringComparison.OrdinalIgnoreCase))
                     {
                         return options[i].Id;
+                    }
+                }
+
+                lock (CustomPresetGate)
+                {
+                    if (CustomVoicePresets.TryGetValue(trimmed, out VoicePresetDescriptor custom) &&
+                        custom != null &&
+                        custom.Language == language)
+                    {
+                        return custom.PresetId;
                     }
                 }
             }

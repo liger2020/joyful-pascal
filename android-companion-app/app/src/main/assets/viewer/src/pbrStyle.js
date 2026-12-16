@@ -80,7 +80,17 @@ export function bakePbrEnvironmentTexture(forceRebuild = false) {
   const { renderer } = sceneContext;
   if (!renderer) return null;
 
-  const key = `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}`;
+  const splatTintActive =
+    viewerState.currentRoomStage === 'Gaussian Splat Room' &&
+    !viewerState.isArPassthrough &&
+    viewerState.currentEnvironmentPreset !== 'AR Desk Mode' &&
+    viewerState.gaussianSplatRoomColor;
+  const splatHex = splatTintActive && typeof viewerState.gaussianSplatRoomColor.getHexString === 'function'
+    ? viewerState.gaussianSplatRoomColor.getHexString()
+    : '';
+  const key = splatHex
+    ? `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}|splat:${splatHex}`
+    : `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}`;
   if (!forceRebuild && viewerState.pmremEnvTarget && viewerState.pmremBakedKey === key) {
     return viewerState.pmremEnvTarget.texture;
   }
@@ -96,6 +106,10 @@ export function bakePbrEnvironmentTexture(forceRebuild = false) {
   const topCol = new THREE.Color(pal.top);
   const horCol = new THREE.Color(pal.horizon);
   const gndCol = new THREE.Color(pal.ground);
+  if (splatTintActive && viewerState.gaussianSplatRoomColor) {
+    horCol.lerp(viewerState.gaussianSplatRoomColor, 0.35);
+    gndCol.lerp(viewerState.gaussianSplatRoomColor, 0.25);
+  }
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {

@@ -34,6 +34,21 @@ namespace JoyfulPascal.Miyuki.Core
             "tongueOut"
         };
 
+        public static readonly string[] RemappableMicroExpressionNames =
+        {
+            "softCatSmile", "sleepyHalfLid", "curiousPout", "yawnOpen"
+        };
+
+        public static readonly string[] MicroExpressionArkit52ShapeNames =
+        {
+            "mouthSmileLeft", "mouthSmileRight",
+            "cheekSquintLeft", "cheekSquintRight",
+            "eyeBlinkLeft", "eyeBlinkRight",
+            "eyeSquintLeft", "eyeSquintRight",
+            "mouthPucker", "mouthFunnel",
+            "browInnerUp", "jawOpen"
+        };
+
         private static readonly Dictionary<string, string> NormalizedToCanonicalMap = BuildNormalizedLookup();
 
         private static Dictionary<string, string> BuildNormalizedLookup()
@@ -201,6 +216,38 @@ namespace JoyfulPascal.Miyuki.Core
             float lookRightWeight,
             Dictionary<string, float> outWeights)
         {
+            EvaluateCompositeArkit52Weights(
+                emotionWeights,
+                visemeWeights,
+                blinkWeight,
+                blinkLeftExtra,
+                blinkRightExtra,
+                lookUpWeight,
+                lookDownWeight,
+                lookLeftWeight,
+                lookRightWeight,
+                microExpressionWeights: null,
+                outWeights);
+        }
+
+        /// <summary>
+        /// Evaluates composite Apple ARKit 52 blendshape weights [0..1] from VRM1 emotion, viseme,
+        /// blink, eye-look, and Character 2.0 micro-expression inputs (softCatSmile, sleepyHalfLid,
+        /// curiousPout, yawnOpen), zeroing previously active shapes that are no longer driven.
+        /// </summary>
+        public static void EvaluateCompositeArkit52Weights(
+            IReadOnlyDictionary<string, float> emotionWeights,
+            IReadOnlyDictionary<string, float> visemeWeights,
+            float blinkWeight,
+            float blinkLeftExtra,
+            float blinkRightExtra,
+            float lookUpWeight,
+            float lookDownWeight,
+            float lookLeftWeight,
+            float lookRightWeight,
+            IReadOnlyDictionary<string, float> microExpressionWeights,
+            Dictionary<string, float> outWeights)
+        {
             if (outWeights == null) return;
 
             for (int i = 0; i < CanonicalArkit52ShapeNames.Length; i++)
@@ -358,6 +405,100 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Add("eyeLookInLeft", safeRight);
                 Add("eyeLookOutRight", safeRight);
+            }
+
+            // 5. Micro-expressions (softCatSmile, sleepyHalfLid, curiousPout, yawnOpen)
+            AccumulateMicroExpressionWeights(microExpressionWeights, outWeights);
+        }
+
+        /// <summary>
+        /// Evaluates ONLY the ARKit 52 shapes driven by micro-expressions (for hybrid VRM1+ARKit52
+        /// avatars where VRM1 Runtime drives standard emotions/visemes while ARKit 52 handles missing
+        /// custom micro-expression shapes).
+        /// </summary>
+        public static void EvaluateMicroExpressionArkit52Weights(
+            IReadOnlyDictionary<string, float> microExpressionWeights,
+            Dictionary<string, float> outWeights)
+        {
+            if (outWeights == null) return;
+            for (int i = 0; i < MicroExpressionArkit52ShapeNames.Length; i++)
+            {
+                outWeights[MicroExpressionArkit52ShapeNames[i]] = 0f;
+            }
+            AccumulateMicroExpressionWeights(microExpressionWeights, outWeights);
+        }
+
+        private static void AccumulateMicroExpressionWeights(
+            IReadOnlyDictionary<string, float> microExpressionWeights,
+            Dictionary<string, float> outWeights)
+        {
+            if (microExpressionWeights == null || outWeights == null) return;
+
+            void Add(string shape, float delta)
+            {
+                if (delta <= 0f) return;
+                outWeights.TryGetValue(shape, out float cur);
+                outWeights[shape] = Mathf.Clamp01(cur + delta);
+            }
+
+            float softCatSmile = 0f;
+            float sleepyHalfLid = 0f;
+            float curiousPout = 0f;
+            float yawnOpen = 0f;
+
+            foreach (var kvp in microExpressionWeights)
+            {
+                if (string.IsNullOrEmpty(kvp.Key)) continue;
+                float val = (!float.IsNaN(kvp.Value) && !float.IsInfinity(kvp.Value)) ? Mathf.Clamp01(kvp.Value) : 0f;
+                if (val <= 0f) continue;
+
+                if (string.Equals(kvp.Key, "softCatSmile", StringComparison.OrdinalIgnoreCase))
+                {
+                    softCatSmile = Mathf.Max(softCatSmile, val);
+                }
+                else if (string.Equals(kvp.Key, "sleepyHalfLid", StringComparison.OrdinalIgnoreCase))
+                {
+                    sleepyHalfLid = Mathf.Max(sleepyHalfLid, val);
+                }
+                else if (string.Equals(kvp.Key, "curiousPout", StringComparison.OrdinalIgnoreCase))
+                {
+                    curiousPout = Mathf.Max(curiousPout, val);
+                }
+                else if (string.Equals(kvp.Key, "yawnOpen", StringComparison.OrdinalIgnoreCase))
+                {
+                    yawnOpen = Mathf.Max(yawnOpen, val);
+                }
+            }
+
+            if (softCatSmile > 0f)
+            {
+                Add("mouthSmileLeft", softCatSmile * 0.42f);
+                Add("mouthSmileRight", softCatSmile * 0.42f);
+                Add("cheekSquintLeft", softCatSmile * 0.28f);
+                Add("cheekSquintRight", softCatSmile * 0.28f);
+            }
+
+            if (sleepyHalfLid > 0f)
+            {
+                Add("eyeBlinkLeft", sleepyHalfLid * 0.48f);
+                Add("eyeBlinkRight", sleepyHalfLid * 0.48f);
+                Add("eyeSquintLeft", sleepyHalfLid * 0.36f);
+                Add("eyeSquintRight", sleepyHalfLid * 0.36f);
+            }
+
+            if (curiousPout > 0f)
+            {
+                Add("mouthPucker", curiousPout * 0.68f);
+                Add("mouthFunnel", curiousPout * 0.26f);
+                Add("browInnerUp", curiousPout * 0.38f);
+            }
+
+            if (yawnOpen > 0f)
+            {
+                Add("jawOpen", yawnOpen * 0.85f);
+                Add("mouthFunnel", yawnOpen * 0.42f);
+                Add("eyeBlinkLeft", yawnOpen * 0.45f);
+                Add("eyeBlinkRight", yawnOpen * 0.45f);
             }
         }
     }

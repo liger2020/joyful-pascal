@@ -115,7 +115,8 @@ namespace JoyfulPascal.Desktop.UI
                 ("Studio Stage", "Studio Stage"),
                 ("Modern Loft", "Modern Loft"),
                 ("Cafe Window", "Cafe Window"),
-                ("Night Balcony", "Night Balcony")
+                ("Night Balcony", "Night Balcony"),
+                ("Gaussian Splat Room", "Gaussian Splat Room")
             }, 3, DesktopUiTheme.TextPrimary, view.BackdropPresetButtons);
 
             DesktopUiTheme.CreateText("WorkPeriodHeader", col, theme, "Work Period (Time-of-Day)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
@@ -238,6 +239,8 @@ namespace JoyfulPascal.Desktop.UI
             view.SpeechRateSlider = DesktopUiTheme.CreateLabeledSlider("RateSlider", col, theme, "Speech Rate", 0.5f, 2.0f, 1.04f, out view.SpeechRateValueText);
             view.SpeechVolumeSlider = DesktopUiTheme.CreateLabeledSlider("VolSlider", col, theme, "Speech Volume", 0f, 1.0f, 0.90f, out view.SpeechVolumeValueText);
             view.TestVoiceButton = DesktopUiTheme.CreateButton("TestVoiceBtn", col, theme, "Test Voice", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out _);
+
+            StudioRelease30DBuilder.BuildFullDuplexVoiceSection(col, theme, view);
 
             view.NeuralTtsEnabledToggle = DesktopUiTheme.CreateToggle("NeuralTtsToggle", col, theme, "Loopback Neural WAV TTS", 12f, false);
             DesktopUiTheme.CreateText("KokoroUrlHeader", col, theme, "Kokoro Loopback URL", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);

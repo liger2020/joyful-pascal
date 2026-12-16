@@ -27,10 +27,20 @@ namespace JoyfulPascal.Miyuki.Core
         private MaterialPropertyBlock _leftBlock;
         private MaterialPropertyBlock _rightBlock;
         private bool _isVisible;
+        private bool _captureHidden;
 
-        public bool AreShadowsVisible => _isVisible &&
+        public bool AreShadowsVisible => !_captureHidden && _isVisible &&
             ((_leftQuad != null && _leftQuad.gameObject.activeSelf) ||
              (_rightQuad != null && _rightQuad.gameObject.activeSelf));
+
+        public bool IsCaptureHidden => _captureHidden;
+
+        public void SetCaptureHidden(bool hidden)
+        {
+            _captureHidden = hidden;
+            if (_leftRenderer != null) _leftRenderer.enabled = !hidden;
+            if (_rightRenderer != null) _rightRenderer.enabled = !hidden;
+        }
 
         public MeshRenderer LeftShadowRenderer => _leftRenderer;
         public MeshRenderer RightShadowRenderer => _rightRenderer;
@@ -142,6 +152,7 @@ namespace JoyfulPascal.Miyuki.Core
             c.a = shadowColor.a * opacity01 * opacity01;
             mpb.SetColor(ShaderIdColor, c);
             mr.SetPropertyBlock(mpb);
+            mr.enabled = !_captureHidden;
             return true;
         }
 

@@ -55,6 +55,10 @@ namespace JoyfulPascal.Desktop.UI
         public MusicVideoDirectorService MusicVideoDirectorService;
         public WebcamPoseMirrorService WebcamPoseMirrorService;
         public PhotoModeDiaryService PhotoModeDiaryService;
+        public FullDuplexVoiceService FullDuplexVoiceService;
+        public MiyukiSingingService SingingService;
+        public VirtualCameraOutputService VirtualCameraService;
+        public CreatorModPackService CreatorModPackService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -147,6 +151,10 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.MusicVideoDirectorService);
             context.TryGetService(out ctx.WebcamPoseMirrorService);
             context.TryGetService(out ctx.PhotoModeDiaryService);
+            context.TryGetService(out ctx.FullDuplexVoiceService);
+            context.TryGetService(out ctx.SingingService);
+            context.TryGetService(out ctx.VirtualCameraService);
+            context.TryGetService(out ctx.CreatorModPackService);
 
             if (ctx.VoiceSidecarManager != null)
             {
@@ -231,6 +239,11 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     return options[i].DisplayName;
                 }
+            }
+
+            if (VoiceProsodyMapper.TryGetCustomVoicePreset(normalizedId, out VoicePresetDescriptor custom) && custom != null)
+            {
+                return custom.DisplayName;
             }
 
             return normalizedId;

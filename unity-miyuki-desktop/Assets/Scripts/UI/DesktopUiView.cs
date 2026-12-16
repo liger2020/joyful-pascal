@@ -524,6 +524,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button WatchAlongLiveStopButton;
         public TextMeshProUGUI WatchAlongLiveLabelText;
         public CreativeStudioModalView CreativeStudioView;
+        public Release30DUiView Release30DView;
 
         /// <summary>
         /// Shows the shared hover tooltip anchored cleanly above <paramref name="anchor"/>.

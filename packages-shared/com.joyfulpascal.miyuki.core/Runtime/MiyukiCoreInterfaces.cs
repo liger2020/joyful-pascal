@@ -23,6 +23,14 @@ namespace JoyfulPascal.Miyuki.Core
         WardrobeShimmer = 3
     }
 
+    public enum CleanCaptureBackgroundMode
+    {
+        Studio = 0,
+        ChromaGreen = 1,
+        ChromaBlue = 2,
+        TransparentAlpha = 3
+    }
+
     public interface IMiyukiAvatarPoseHost
     {
         GameObject AvatarRootGameObject { get; }

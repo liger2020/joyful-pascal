@@ -44,7 +44,8 @@ namespace JoyfulPascal.Miyuki.Core
         StudioStage = 2,
         ModernLoft = 3,
         CafeWindow = 4,
-        NightBalcony = 5
+        NightBalcony = 5,
+        GaussianSplatRoom = 6
     }
 
     [Serializable]

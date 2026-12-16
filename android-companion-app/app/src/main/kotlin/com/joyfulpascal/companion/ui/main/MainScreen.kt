@@ -65,10 +65,13 @@ import com.joyfulpascal.companion.ui.theme.GlassBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
 import com.joyfulpascal.companion.ui.theme.TextPrimary
+import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
 
 @Composable
 fun MainScreen(
-  viewModel: MainScreenViewModel = viewModel()
+  viewModel: MainScreenViewModel = viewModel(),
+  widgetActionToken: String? = null,
+  onWidgetActionConsumed: () -> Unit = {}
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -113,6 +116,14 @@ fun MainScreen(
     contract = ActivityResultContracts.PickVisualMedia()
   ) { uri -> if (uri != null) viewModel.attachStudyImage(uri) }
 
+  val splatFilePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri -> if (uri != null) viewModel.importGaussianSplatFromUri(uri) }
+
+  val creatorPackPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri -> if (uri != null) viewModel.importCreatorPackFromUri(uri) }
+
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission()
   ) { granted ->
@@ -142,13 +153,29 @@ fun MainScreen(
 
   val isArDeskMode = state.settings.environmentPreset == "AR Desk Mode"
 
+  LaunchedEffect(widgetActionToken) {
+    val token = MiyukiQuickWidgetProvider.sanitizeWidgetAction(widgetActionToken)
+    if (token != null) {
+      if (token == MiyukiQuickWidgetProvider.ACTION_VOICE) {
+        viewModel.setStudioSheetOpen(false)
+        if (!state.isListeningVoice) {
+          requestMicVoice()
+        }
+      } else {
+        viewModel.handleWidgetAction(token)
+      }
+      onWidgetActionConsumed()
+    }
+  }
+
   Box(modifier = Modifier.fillMaxSize()) {
     if (isArDeskMode) {
       ArCameraPreview(
         isArActive = true,
         onCameraActiveChanged = viewModel::setCameraActive,
         onCameraError = { viewModel.onCameraPermissionDenied() },
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize(),
+        onLightEstimateChanged = viewModel::onArLightEstimateChanged
       )
     }
 
@@ -263,7 +290,9 @@ fun MainScreen(
         onPickStudyImage = {
           studyImagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
-        onRequestArDeskMode = requestArDeskMode
+        onRequestArDeskMode = requestArDeskMode,
+        onPickGaussianSplat = { splatFilePickerLauncher.launch(arrayOf("*/*")) },
+        onPickCreatorPack = { creatorPackPickerLauncher.launch(arrayOf("*/*")) }
       )
     }
   }

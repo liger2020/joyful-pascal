@@ -54,3 +54,6 @@
 -keepclassmembers class com.joyfulpascal.companion.ui.main.MainScreenViewModel {
     public <init>(android.app.Application);
 }
+
+# 7. Home-Screen Quick Companion AppWidget Receiver
+-keep class com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider { *; }

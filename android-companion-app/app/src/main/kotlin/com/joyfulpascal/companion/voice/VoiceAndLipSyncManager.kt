@@ -23,6 +23,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class VoicePackProfile(
+  val packId: String,
+  val displayName: String,
+  val locale: Locale = Locale.US,
+  val rateScale: Float = 1.0f,
+  val pitchScale: Float = 1.0f,
+  val preferredVoiceName: String = ""
+)
+
 class VoiceAndLipSyncManager(
   private val context: Context,
   private val scope: CoroutineScope,
@@ -35,12 +44,37 @@ class VoiceAndLipSyncManager(
   private val onListeningRmsChanged: (Float) -> Unit = {}
 ) {
 
+  companion object {
+    val BUILTIN_VOICE_PACKS: List<VoicePackProfile> = listOf(
+      VoicePackProfile("miyuki_graceful", "Miyuki Graceful (EN)", Locale.US, 1.00f, 1.00f),
+      VoicePackProfile("miyuki_warm", "Miyuki Warm (EN)", Locale.US, 0.95f, 0.96f),
+      VoicePackProfile("miyuki_cool", "Miyuki Cool (EN)", Locale.US, 1.03f, 1.04f),
+      VoicePackProfile("aria_natural", "Aria Natural (EN)", Locale.US, 1.00f, 0.98f),
+      VoicePackProfile("claire_studio", "Claire Studio (EN)", Locale.US, 0.98f, 1.02f),
+      VoicePackProfile("elena_warm", "Elena Warm (EN)", Locale.US, 0.94f, 0.95f),
+      VoicePackProfile("whitecul", "WhiteCUL (JA)", Locale.JAPAN, 1.00f, 1.04f),
+      VoicePackProfile("kyushu_sora", "Kyushu Sora (JA)", Locale.JAPAN, 0.96f, 1.00f),
+      VoicePackProfile("shikoku_metan", "Shikoku Metan (JA)", Locale.JAPAN, 1.03f, 1.08f)
+    )
+
+    fun resolveBuiltInVoicePack(packId: String?): VoicePackProfile? {
+      val clean = packId?.trim().orEmpty()
+      return BUILTIN_VOICE_PACKS.firstOrNull { it.packId.equals(clean, ignoreCase = true) }
+    }
+  }
+
   private data class QueuedSpeech(
     val text: String,
     val rate: Float,
     val pitch: Float,
     val flushFirst: Boolean
   )
+
+  @Volatile private var activeVoicePackId: String = "miyuki_graceful"
+  @Volatile private var activeVoiceLocale: Locale = Locale.US
+  @Volatile private var activeRateScale: Float = 1.0f
+  @Volatile private var activePitchScale: Float = 1.0f
+  @Volatile private var activePreferredVoiceName: String = ""
 
   private var tts: TextToSpeech? = null
   @Volatile private var isTtsInitialized = false
@@ -113,10 +147,7 @@ class VoiceAndLipSyncManager(
         return@TextToSpeech
       }
       if (status == TextToSpeech.SUCCESS) {
-        val langResult = tts?.setLanguage(Locale.US) ?: TextToSpeech.LANG_NOT_SUPPORTED
-        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-          runCatching { tts?.language = Locale.getDefault() }
-        }
+        applyActiveVoiceToTtsEngine()
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
           override fun onStart(utteranceId: String?) {
             val gen = speechGeneration.get()
@@ -210,6 +241,43 @@ class VoiceAndLipSyncManager(
     }
   }
 
+  fun applyVoicePack(
+    packId: String,
+    locale: Locale = resolveBuiltInVoicePack(packId)?.locale ?: Locale.US,
+    rateScale: Float = resolveBuiltInVoicePack(packId)?.rateScale ?: 1.0f,
+    pitchScale: Float = resolveBuiltInVoicePack(packId)?.pitchScale ?: 1.0f,
+    preferredVoiceName: String = resolveBuiltInVoicePack(packId)?.preferredVoiceName.orEmpty()
+  ) {
+    activeVoicePackId = packId.trim().ifEmpty { "miyuki_graceful" }
+    activeVoiceLocale = locale
+    activeRateScale = if (rateScale.isFinite()) rateScale.coerceIn(0.6f, 1.5f) else 1.0f
+    activePitchScale = if (pitchScale.isFinite()) pitchScale.coerceIn(0.6f, 1.5f) else 1.0f
+    activePreferredVoiceName = preferredVoiceName.trim()
+    if (isTtsInitialized) {
+      applyActiveVoiceToTtsEngine()
+    }
+  }
+
+  private fun applyActiveVoiceToTtsEngine() {
+    val engine = tts ?: return
+    runCatching {
+      val langResult = engine.setLanguage(activeVoiceLocale)
+      if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+        engine.language = Locale.getDefault()
+      }
+      val preferred = activePreferredVoiceName
+      if (preferred.isNotEmpty()) {
+        val match = engine.voices?.firstOrNull { v ->
+          v.name.equals(preferred, ignoreCase = true) ||
+            v.name.contains(preferred, ignoreCase = true)
+        }
+        if (match != null) {
+          engine.voice = match
+        }
+      }
+    }
+  }
+
   fun speak(text: String, rate: Float = 1.04f, pitch: Float = 1.10f) {
     enqueueSentence(text = text, rate = rate, pitch = pitch, flushFirst = true)
   }
@@ -255,8 +323,8 @@ class VoiceAndLipSyncManager(
       requestAudioFocus(AudioAttributes.USAGE_ASSISTANT, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
     }
 
-    tts?.setSpeechRate(rate.coerceIn(0.6f, 1.8f))
-    tts?.setPitch(pitch.coerceIn(0.6f, 1.6f))
+    tts?.setSpeechRate((rate * activeRateScale).coerceIn(0.6f, 1.8f))
+    tts?.setPitch((pitch * activePitchScale).coerceIn(0.6f, 1.6f))
     val utteranceId = "utt_${UUID.randomUUID()}"
     activeUtterances[utteranceId] = clean
     val queueMode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD

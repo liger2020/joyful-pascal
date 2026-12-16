@@ -5,27 +5,36 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.util.Size
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.ln
 
 /**
  * High-performance rear camera preview pass-through layer for AR Desk Mode.
@@ -37,23 +46,87 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  * 3. Lifecycle Bounded: Camera sessions are strictly opened only while active in the foreground
  *    and are immediately closed and released on ON_PAUSE, ON_STOP, or mode exit.
  */
+object ArLightEstimateMath {
+  private val LN_2001 = ln(2001.0)
+  const val MIN_EMIT_INTERVAL_MS = 250L
+
+  /**
+   * Maps ambient illuminance in lux into [0..1] via logarithmic curve `ln(1 + lux) / ln(2001)`.
+   */
+  fun normalizeLux(lux: Float): Float {
+    if (!lux.isFinite() || lux < 0f) return 0.5f
+    return (ln(1.0 + lux.toDouble()) / LN_2001).toFloat().coerceIn(0f, 1f)
+  }
+
+  /**
+   * Inverts Camera2 AWB COLOR_CORRECTION_GAINS `(1/R, 1/G, 1/B)` to recover physical ambient light color,
+   * mean-normalized and clamped to `[0.75f, 1.25f]` with `(1f, 1f, 1f)` fallback on invalid inputs.
+   */
+  fun computeInvertedColorTint(
+    rGain: Float?,
+    gEvenGain: Float?,
+    gOddGain: Float?,
+    bGain: Float?
+  ): Triple<Float, Float, Float> {
+    if (rGain == null || gEvenGain == null || gOddGain == null || bGain == null) {
+      return Triple(1f, 1f, 1f)
+    }
+    val gGain = 0.5f * (gEvenGain + gOddGain)
+    if (!rGain.isFinite() || !gGain.isFinite() || !bGain.isFinite() ||
+      rGain <= 1e-4f || gGain <= 1e-4f || bGain <= 1e-4f
+    ) {
+      return Triple(1f, 1f, 1f)
+    }
+    val invR = 1f / rGain
+    val invG = 1f / gGain
+    val invB = 1f / bGain
+    val mean = (invR + invG + invB) / 3f
+    if (!mean.isFinite() || mean <= 1e-4f) {
+      return Triple(1f, 1f, 1f)
+    }
+    return Triple(
+      (invR / mean).coerceIn(0.75f, 1.25f),
+      (invG / mean).coerceIn(0.75f, 1.25f),
+      (invB / mean).coerceIn(0.75f, 1.25f)
+    )
+  }
+
+  /**
+   * Estimates approximate scene lux from Camera2 AE metadata (`exposureSec * (iso / 100f)`) when
+   * `Sensor.TYPE_LIGHT` is absent or has not reported yet. Zero pixels are inspected or stored.
+   */
+  fun estimateLuxFromExposure(exposureTimeNs: Long?, iso: Int?): Float? {
+    if (exposureTimeNs == null || exposureTimeNs <= 0L || iso == null || iso <= 0) return null
+    val exposureSec = exposureTimeNs.toDouble() / 1_000_000_000.0
+    val exposureProduct = exposureSec * (iso.toDouble() / 100.0)
+    if (!exposureProduct.isFinite() || exposureProduct <= 1e-9) return null
+    val estimatedLux = (4.0 / exposureProduct).toFloat()
+    return if (estimatedLux.isFinite()) estimatedLux.coerceIn(0f, 50_000f) else null
+  }
+}
+
 @Composable
 fun ArCameraPreview(
   isArActive: Boolean,
   onCameraActiveChanged: (Boolean) -> Unit,
   onCameraError: (String) -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  onLightEstimateChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> }
 ) {
   if (!isArActive) return
 
   val lifecycleOwner = LocalLifecycleOwner.current
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
+  val currentOnActiveChanged by rememberUpdatedState(onCameraActiveChanged)
+  val currentOnError by rememberUpdatedState(onCameraError)
+  val currentOnLightEstimateChanged by rememberUpdatedState(onLightEstimateChanged)
 
   val cameraController = remember {
     ArCameraController(
       mainHandler = mainHandler,
-      onActiveChanged = onCameraActiveChanged,
-      onError = onCameraError
+      onActiveChanged = { currentOnActiveChanged(it) },
+      onError = { currentOnError(it) },
+      onLightEstimateChanged = { lux, r, g, b -> currentOnLightEstimateChanged(lux, r, g, b) }
     )
   }
 
@@ -115,7 +188,8 @@ fun ArCameraPreview(
 internal class ArCameraController(
   private val mainHandler: Handler,
   private val onActiveChanged: (Boolean) -> Unit,
-  private val onError: (String) -> Unit
+  private val onError: (String) -> Unit,
+  private val onLightEstimateChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> }
 ) {
   private val lock = Any()
   private var context: Context? = null
@@ -128,6 +202,15 @@ internal class ArCameraController(
   private var backgroundThread: HandlerThread? = null
   private var backgroundHandler: Handler? = null
   private var isSessionActive = false
+
+  private var sensorManager: SensorManager? = null
+  private var lightSensorListener: SensorEventListener? = null
+  @Volatile private var latestSensorLux: Float = -1f
+  @Volatile private var latestTintR: Float = 1f
+  @Volatile private var latestTintG: Float = 1f
+  @Volatile private var latestTintB: Float = 1f
+  @Volatile private var lastLightEmitElapsedMs: Long = -ArLightEstimateMath.MIN_EMIT_INTERVAL_MS
+  @Volatile private var lightSessionGeneration: Long = 0L
 
   fun onSurfaceReady(ctx: Context, st: SurfaceTexture, width: Int, height: Int) {
     synchronized(lock) {
@@ -180,6 +263,7 @@ internal class ArCameraController(
       }
 
       startBackgroundThread()
+      registerLightSensorLocked(ctx)
 
       try {
         cameraManager.openCamera(
@@ -233,7 +317,41 @@ internal class ArCameraController(
                 captureSession = session
                 isSessionActive = true
                 try {
-                  session.setRepeatingRequest(previewRequestBuilder.build(), null, handler)
+                  val lightCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                      session: CameraCaptureSession,
+                      request: CaptureRequest,
+                      result: TotalCaptureResult
+                    ) {
+                      val gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
+                      val (r, g, b) = if (gains != null) {
+                        ArLightEstimateMath.computeInvertedColorTint(
+                          gains.red,
+                          gains.greenEven,
+                          gains.greenOdd,
+                          gains.blue
+                        )
+                      } else {
+                        Triple(1f, 1f, 1f)
+                      }
+                      latestTintR = r
+                      latestTintG = g
+                      latestTintB = b
+
+                      val sensorLux = latestSensorLux
+                      val effectiveLux = if (sensorLux >= 0f) {
+                        sensorLux
+                      } else {
+                        ArLightEstimateMath.estimateLuxFromExposure(
+                          result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+                          result.get(CaptureResult.SENSOR_SENSITIVITY)
+                        )
+                      }
+                      val luxNorm = if (effectiveLux != null) ArLightEstimateMath.normalizeLux(effectiveLux) else 0.5f
+                      emitLightEstimateThrottled(luxNorm, r, g, b)
+                    }
+                  }
+                  session.setRepeatingRequest(previewRequestBuilder.build(), lightCaptureCallback, handler)
                   postActive(true)
                 } catch (e: Exception) {
                   postError("Failed to start camera preview request: ${e.message}")
@@ -273,8 +391,66 @@ internal class ArCameraController(
       }
       cameraDevice = null
 
+      // Unregister SensorEventListener strictly BEFORE stopping the background HandlerThread
+      unregisterLightSensorLocked()
+      lightSessionGeneration++
+      latestSensorLux = -1f
+      latestTintR = 1f
+      latestTintG = 1f
+      latestTintB = 1f
+      lastLightEmitElapsedMs = -ArLightEstimateMath.MIN_EMIT_INTERVAL_MS
+
       stopBackgroundThread()
       postActive(false)
+    }
+  }
+
+  private fun registerLightSensorLocked(ctx: Context) {
+    val handler = backgroundHandler ?: return
+    val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+    val lightSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return
+    unregisterLightSensorLocked()
+    val listener = object : SensorEventListener {
+      override fun onSensorChanged(event: SensorEvent?) {
+        val rawLux = event?.values?.firstOrNull() ?: return
+        if (!rawLux.isFinite() || rawLux < 0f) return
+        latestSensorLux = rawLux
+        emitLightEstimateThrottled(
+          ArLightEstimateMath.normalizeLux(rawLux),
+          latestTintR,
+          latestTintG,
+          latestTintB
+        )
+      }
+
+      override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+    sensorManager = sm
+    lightSensorListener = listener
+    runCatching {
+      sm.registerListener(listener, lightSensor, SensorManager.SENSOR_DELAY_UI, handler)
+    }
+  }
+
+  private fun unregisterLightSensorLocked() {
+    val listener = lightSensorListener
+    val sm = sensorManager
+    lightSensorListener = null
+    sensorManager = null
+    if (listener != null && sm != null) {
+      runCatching { sm.unregisterListener(listener) }
+    }
+  }
+
+  private fun emitLightEstimateThrottled(luxNorm: Float, r: Float, g: Float, b: Float) {
+    val gen = lightSessionGeneration
+    val nowMs = runCatching { SystemClock.elapsedRealtime() }.getOrElse { System.currentTimeMillis() }
+    if (nowMs - lastLightEmitElapsedMs < ArLightEstimateMath.MIN_EMIT_INTERVAL_MS) return
+    lastLightEmitElapsedMs = nowMs
+    mainHandler.post {
+      if (lightSessionGeneration == gen) {
+        onLightEstimateChanged(luxNorm, r, g, b)
+      }
     }
   }
 

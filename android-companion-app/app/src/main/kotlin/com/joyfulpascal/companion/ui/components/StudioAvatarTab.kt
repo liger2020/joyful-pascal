@@ -65,7 +65,8 @@ fun StudioAvatarTab(
   onSelectActivity: (String) -> Unit,
   onSelectRenderStyle: (String) -> Unit,
   onSelectRoomStage: (String) -> Unit,
-  onRoomRealismBlendChanged: (Float) -> Unit
+  onRoomRealismBlendChanged: (Float) -> Unit,
+  onPickGaussianSplat: () -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -248,6 +249,7 @@ fun StudioAvatarTab(
           "Modern Loft" to "Modern Loft",
           "Cafe Window" to "Cafe Window",
           "Night Balcony" to "Night Balcony",
+          "Gaussian Splat Room" to "Gaussian Splat Room",
           "Studio Stage" to "Studio Stage"
         ).forEach { (stageId, label) ->
           StudioChip(
@@ -257,6 +259,23 @@ fun StudioAvatarTab(
             onClick = { onSelectRoomStage(stageId) }
           )
         }
+      }
+
+      OutlinedButton(
+        onClick = onPickGaussianSplat,
+        modifier = Modifier
+          .fillMaxWidth()
+          .defaultMinSize(minHeight = 48.dp)
+      ) {
+        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MintAccent, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = state.activeSplatName?.let { "Import .splat/.ply (Active: $it)" } ?: "Import .splat/.ply",
+          color = MintAccent,
+          fontSize = 12.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
       }
 
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

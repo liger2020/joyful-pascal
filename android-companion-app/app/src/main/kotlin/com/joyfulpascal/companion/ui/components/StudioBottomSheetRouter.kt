@@ -47,7 +47,9 @@ fun StudioBottomSheetModal(
   onPickVrmaDance: () -> Unit,
   onPickStudyDoc: () -> Unit,
   onPickStudyImage: () -> Unit,
-  onRequestArDeskMode: (Boolean) -> Unit
+  onRequestArDeskMode: (Boolean) -> Unit,
+  onPickGaussianSplat: () -> Unit = {},
+  onPickCreatorPack: () -> Unit = {}
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
   ModalBottomSheet(
@@ -83,7 +85,8 @@ fun StudioBottomSheetModal(
           onSelectActivity = viewModel::setActivity,
           onSelectRenderStyle = viewModel::setAvatarRenderStyle,
           onSelectRoomStage = viewModel::setRoomStage,
-          onRoomRealismBlendChanged = viewModel::setRoomRealismBlend
+          onRoomRealismBlendChanged = viewModel::setRoomRealismBlend,
+          onPickGaussianSplat = onPickGaussianSplat
         )
         1 -> StudioRigTab(
           state = state,
@@ -121,7 +124,9 @@ fun StudioBottomSheetModal(
           },
           onStopDancePractice = viewModel::stopDancePractice,
           onToggleDanceMirror = viewModel::setDanceMirror,
-          onSelectPracticeTempo = viewModel::setPracticeTempo
+          onSelectPracticeTempo = viewModel::setPracticeTempo,
+          onStartSinging = viewModel::startSinging,
+          onStopSinging = viewModel::stopSinging
         )
         4 -> StudioLanSyncTab(
           state = state,
@@ -167,6 +172,13 @@ fun StudioBottomSheetModal(
           onDeletePhoto = viewModel::deletePhotoDiaryEntry,
           loadDecryptedImageBytes = viewModel::loadPhotoDiaryBitmapBytes
         )
+        8 -> StudioCreatorPacksTab(
+          state = state,
+          onImportCreatorPack = onPickCreatorPack,
+          onSelectVoicePack = viewModel::selectVoicePack,
+          onApplyCreatorPack = viewModel::applyCreatorPack,
+          onRemoveCreatorPack = viewModel::removeCreatorPack
+        )
       }
     }
   }
@@ -188,7 +200,8 @@ fun StudioBottomSheetShell(
     "5. LAN Sync",
     "6. Squad & Group",
     "7. Study & Vision",
-    "8. Photo Diary"
+    "8. Photo Diary",
+    "9. Creator & Packs"
   )
   Column(
     modifier = Modifier

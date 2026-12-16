@@ -24,6 +24,7 @@ import com.joyfulpascal.companion.data.EmotionGestureParser
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.MessageRole
+import com.joyfulpascal.companion.data.ModPackSummary
 import com.joyfulpascal.companion.data.ModelStats
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
@@ -37,9 +38,16 @@ import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import com.joyfulpascal.companion.ui.components.SnapshotCapturedPayload
 import com.joyfulpascal.companion.ui.components.VrmViewportController
+import com.joyfulpascal.companion.voice.MiyukiSingingController
 import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
+import com.joyfulpascal.companion.voice.SingingPcmSynthesizer
+import com.joyfulpascal.companion.voice.SingingUiState
 import com.joyfulpascal.companion.voice.SoundscapeUiState
 import com.joyfulpascal.companion.voice.VoiceAndLipSyncManager
+import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import com.joyfulpascal.companion.widget.WidgetCompanionSummary
+import com.joyfulpascal.companion.widget.WidgetSummaryCache
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -112,7 +120,12 @@ data class CompanionUiState(
   val danceCountInLabel: String? = null,
   val isDanceMirrored: Boolean = false,
   val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList(),
-  val photoDiaryRemoteSummaries: List<PhotoDiaryEntrySummary> = emptyList()
+  val photoDiaryRemoteSummaries: List<PhotoDiaryEntrySummary> = emptyList(),
+  val activeSplatName: String? = null,
+  val singingState: SingingUiState = SingingUiState(),
+  val activeVoicePackId: String = "miyuki_graceful",
+  val installedModPacks: List<ModPackSummary> = emptyList(),
+  val syncedRemoteModPacks: List<ModPackSummary> = emptyList()
 )
 
 class MainScreenViewModel(
@@ -147,6 +160,7 @@ class MainScreenViewModel(
   private var pendingPhotoCaption: String = ""
   private var lastTouchReactionMs: Long = 0L
   private var hasExplicitActivity: Boolean = false
+  @Volatile private var hasUserToggledSoundscape: Boolean = false
 
   private val soundscapeEngine = MiyukiSoundscapeEngine(
     scope = viewModelScope,
@@ -172,8 +186,8 @@ class MainScreenViewModel(
     scope = viewModelScope,
     onSpeakingStateChanged = { speaking ->
       _uiState.update { it.copy(isSpeaking = speaking, activeViseme = if (speaking) it.activeViseme else "silent") }
-      viewportController.setSpeaking(speaking || _uiState.value.isAutoTalkEnabled)
-      soundscapeEngine.setTtsDucking(speaking)
+      viewportController.setSpeaking(speaking || _uiState.value.isAutoTalkEnabled || _uiState.value.singingState.isSinging)
+      soundscapeEngine.setTtsDucking(speaking || _uiState.value.singingState.isSinging)
     },
     onVisemeChanged = { vowel, weight ->
       _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
@@ -195,6 +209,26 @@ class MainScreenViewModel(
     },
     onListeningRmsChanged = { rms ->
       viewportController.setListening(_uiState.value.isListeningVoice, rms)
+    }
+  )
+
+  private val singingController = MiyukiSingingController(
+    scope = viewModelScope,
+    onSingingStateChanged = { sState ->
+      _uiState.update {
+        it.copy(
+          singingState = sState,
+          activeViseme = if (sState.isSinging) (sState.activeViseme ?: it.activeViseme) else "silent"
+        )
+      }
+      viewportController.setSpeaking(sState.isSinging || _uiState.value.isSpeaking || _uiState.value.isAutoTalkEnabled)
+    },
+    onVisemeChanged = { vowel, weight ->
+      _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
+      viewportController.setViseme(vowel, weight)
+    },
+    onDuckSoundscape = { duck ->
+      soundscapeEngine.setTtsDucking(duck || _uiState.value.isSpeaking)
     }
   )
 
@@ -266,9 +300,23 @@ class MainScreenViewModel(
       val savedRoster = repository.loadRosterStore()
       val savedRag = repository.loadRagKnowledgeStore()
       val savedPhotoDiary = repository.loadPhotoDiaryStore()
+      val savedModPacks = repository.loadModPackStore()
+      val activeSplatUrl = repository.resolveActiveSplatUrl()
 
-      soundscapeEngine.updateSettings(savedSoundscape, persist = false)
+      if (!hasUserToggledSoundscape) {
+        soundscapeEngine.updateSettings(savedSoundscape, persist = false)
+      }
       storyEngine.replaceStoredArcs(savedArcs)
+      val initialVoiceManifest = resolveVoiceManifestLockedIo(savedModPacks.activeVoicePackId, savedModPacks.packs)
+      withContext(Dispatchers.Main) {
+        applyVoicePackToManager(savedModPacks.activeVoicePackId, initialVoiceManifest)
+      }
+
+      if (activeSplatUrl != null) {
+        withContext(Dispatchers.Main) {
+          viewportController.loadGaussianSplat(activeSplatUrl)
+        }
+      }
 
       _uiState.update {
         it.copy(
@@ -287,9 +335,14 @@ class MainScreenViewModel(
           ragQuizCorrectCount = savedRag.quizCorrectCount,
           ragQuizTotalCount = savedRag.quizTotalCount,
           photoDiaryEntries = savedPhotoDiary.entries,
-          photoDiaryRemoteSummaries = savedPhotoDiary.syncedRemoteSummaries
+          photoDiaryRemoteSummaries = savedPhotoDiary.syncedRemoteSummaries,
+          activeSplatName = savedModPacks.activeSplatFileName.ifBlank { null },
+          activeVoicePackId = savedModPacks.activeVoicePackId,
+          installedModPacks = savedModPacks.packs,
+          syncedRemoteModPacks = savedModPacks.syncedRemotePacks
         )
       }
+      syncWidgetSummaryCache()
     }
 
     viewModelScope.launch {
@@ -352,7 +405,15 @@ class MainScreenViewModel(
     } else {
       viewportController.setGesture(state.activeGesture)
     }
-    viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled)
+    viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled || state.singingState.isSinging)
+    viewModelScope.launch(Dispatchers.IO) {
+      val splatUrl = repository.resolveActiveSplatUrl()
+      if (splatUrl != null) {
+        withContext(Dispatchers.Main) {
+          viewportController.loadGaussianSplat(splatUrl)
+        }
+      }
+    }
   }
 
   fun onModelError(errorMsg: String) {
@@ -395,6 +456,7 @@ class MainScreenViewModel(
     val trimmed = rawInput.trim()
     if (trimmed.isEmpty()) return
 
+    singingController.stopSinging()
     voiceManager.stopSpeaking()
     generationJob?.cancel()
 
@@ -689,6 +751,7 @@ class MainScreenViewModel(
   fun setEmotion(emotion: String) {
     _uiState.update { it.copy(activeEmotion = emotion) }
     viewportController.setExpression(emotion)
+    syncWidgetSummaryCache()
   }
 
   fun setGesture(gesture: String, durationSec: Float = 0f) {
@@ -714,7 +777,7 @@ class MainScreenViewModel(
     if (!next) {
       voiceManager.stopSpeaking()
     }
-    viewportController.setSpeaking(next || _uiState.value.isSpeaking)
+    viewportController.setSpeaking(next || _uiState.value.isSpeaking || _uiState.value.singingState.isSinging)
   }
 
   fun updateBodyProportion(
@@ -794,6 +857,7 @@ class MainScreenViewModel(
     _uiState.update { it.copy(settings = updated) }
     viewportController.setRoomStage(clean)
     scheduleSaveSettings(updated)
+    syncWidgetSummaryCache()
   }
 
   fun setRoomRealismBlend(blend01: Float) {
@@ -852,6 +916,9 @@ class MainScreenViewModel(
     if (newSettings.avatarRenderStyle != prev.avatarRenderStyle) {
       viewportController.setRenderStyle(newSettings.avatarRenderStyle)
     }
+    if (newSettings.characterName != prev.characterName || newSettings.backdropPreset != prev.backdropPreset) {
+      syncWidgetSummaryCache()
+    }
   }
 
   fun onMicPermissionDenied() {
@@ -863,6 +930,7 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
+    stopSinging()
     stopDancePractice()
     snapshotTimeoutJob?.cancel()
     snapshotTimeoutJob = null
@@ -885,6 +953,7 @@ class MainScreenViewModel(
   }
 
   fun stopGeneration() {
+    singingController.stopSinging()
     voiceManager.stopSpeaking()
     generationJob?.cancel()
   }
@@ -959,11 +1028,17 @@ class MainScreenViewModel(
   // ---------------------------------------------------------------------------
 
   fun toggleSoundscapePlayPause() {
+    hasUserToggledSoundscape = true
     soundscapeEngine.togglePlayPause()
+    _uiState.update { it.copy(soundscapeState = soundscapeEngine.uiState.value) }
+    syncWidgetSummaryCache()
   }
 
   fun selectSoundscapeTrack(trackId: String) {
+    hasUserToggledSoundscape = true
     soundscapeEngine.selectTrack(trackId, autoPlay = true)
+    _uiState.update { it.copy(soundscapeState = soundscapeEngine.uiState.value) }
+    syncWidgetSummaryCache()
   }
 
   fun setSoundscapeMasterVolume(volume: Float) {
@@ -1036,6 +1111,7 @@ class MainScreenViewModel(
 
     val settings = _uiState.value.settings
     if (settings.ttsEnabled && presentation.englishLine.isNotBlank()) {
+      singingController.stopSinging()
       val rate = if (presentation.isAsmrWhisper) (settings.speechRate * 0.90f).coerceIn(0.6f, 1.4f) else settings.speechRate
       val pitch = if (presentation.isAsmrWhisper) (settings.speechPitch * 0.96f).coerceIn(0.6f, 1.4f) else settings.speechPitch
       voiceManager.speak(presentation.englishLine, rate = rate, pitch = pitch)
@@ -1079,7 +1155,8 @@ class MainScreenViewModel(
             chatMessagesCount = finalBundle.chatHistory.size,
             focusDaysCount = finalBundle.resolveDailyFocusHistory().size,
             ragDocumentsCount = finalBundle.ragDocuments.size,
-            photoDiaryCount = finalBundle.photoDiaryEntries.size
+            photoDiaryCount = finalBundle.photoDiaryEntries.size,
+            creatorPacksCount = finalBundle.creatorPacks.size
           )
           LanSyncResult(mergedBundle = finalBundle, report = finalReport)
         }
@@ -1092,6 +1169,7 @@ class MainScreenViewModel(
         val syncedRoster = merged.characterRoster ?: repository.loadRosterStore()
         val syncedRag = withContext(Dispatchers.IO) { repository.loadRagKnowledgeStore() }
         val syncedPhotoDiary = withContext(Dispatchers.IO) { repository.loadPhotoDiaryStore() }
+        val syncedModPacks = withContext(Dispatchers.IO) { repository.loadModPackStore() }
         _uiState.update {
           it.copy(
             isLanSyncing = false,
@@ -1110,11 +1188,14 @@ class MainScreenViewModel(
             ragQuizTotalCount = syncedRag.quizTotalCount,
             photoDiaryEntries = syncedPhotoDiary.entries,
             photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
+            installedModPacks = syncedModPacks.packs,
+            syncedRemoteModPacks = syncedModPacks.syncedRemotePacks,
             lanSyncStatusText = "Sync complete! $summary",
             lanSyncLastSummary = summary,
             statusBannerMessage = "LAN Sync complete: $summary"
           )
         }
+        syncWidgetSummaryCache()
         viewportController.applyBodyProportions(merged.settings.bodyProportions)
         viewportController.setOutline(merged.settings.outlineEnabled)
         viewportController.setWorkPeriod(merged.settings.workPeriod)
@@ -1690,12 +1771,223 @@ class MainScreenViewModel(
 
   fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = repository.loadPhotoDiaryImageBytes(entryId)
 
+  // ---------------------------------------------------------------------------
+  // Release 3.0-D: Gaussian Splat Rooms, AR Light, Singing, Creator Mod Packs & AppWidget
+  // ---------------------------------------------------------------------------
+
+  fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) {
+    if (_uiState.value.settings.environmentPreset != "AR Desk Mode") return
+    viewportController.setArLightEstimate(luxNormalized, r, g, b)
+  }
+
+  fun importGaussianSplatFromUri(uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(statusBannerMessage = "Importing 3D Gaussian Splat room...") }
+      val result = withContext(Dispatchers.IO) { repository.importCustomSplatUri(uri) }
+      result.onSuccess { (url, displayName) ->
+        setRoomStage("Gaussian Splat Room")
+        viewportController.loadGaussianSplat(url)
+        _uiState.update {
+          it.copy(
+            activeSplatName = displayName,
+            statusBannerMessage = "Loaded Gaussian Splat Room: $displayName"
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(statusBannerMessage = "Splat import failed: ${err.message ?: "Unsupported file"}")
+        }
+      }
+    }
+  }
+
+  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) {
+    voiceManager.stopSpeaking()
+    val song = SingingPcmSynthesizer.findSong(songId)
+    setEmotion("happy")
+    singingController.startSinging(song.songId)
+    _uiState.update {
+      it.copy(statusBannerMessage = "Singing: ${song.title}")
+    }
+  }
+
+  fun stopSinging() {
+    singingController.stopSinging()
+  }
+
+  fun importCreatorPackFromUri(uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(statusBannerMessage = "Validating & installing Creator Mod Pack...") }
+      val res = withContext(Dispatchers.IO) { repository.importCreatorPackUri(uri) }
+      val store = withContext(Dispatchers.IO) { repository.loadModPackStore() }
+      res.onSuccess { pack ->
+        _uiState.update {
+          it.copy(
+            installedModPacks = store.packs,
+            syncedRemoteModPacks = store.syncedRemotePacks,
+            activeSplatName = store.activeSplatFileName.ifBlank { it.activeSplatName },
+            statusBannerMessage = "Installed Mod Pack '${pack.name}' (${pack.kind})"
+          )
+        }
+        applyCreatorPack(pack)
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(statusBannerMessage = "Mod Pack rejected: ${err.message ?: "Invalid archive"}")
+        }
+      }
+    }
+  }
+
+  fun selectVoicePack(voicePresetId: String) {
+    viewModelScope.launch {
+      val (updated, manifest) = withContext(Dispatchers.IO) {
+        val store = repository.setActiveVoicePack(voicePresetId)
+        store to resolveVoiceManifestLockedIo(store.activeVoicePackId, store.packs)
+      }
+      applyVoicePackToManager(updated.activeVoicePackId, manifest)
+      _uiState.update {
+        it.copy(
+          activeVoicePackId = updated.activeVoicePackId,
+          statusBannerMessage = "Active voice pack: ${updated.activeVoicePackId}"
+        )
+      }
+    }
+  }
+
+  fun applyCreatorPack(pack: ModPackSummary) {
+    viewModelScope.launch {
+      val (splatFileName, splatUrl) = withContext(Dispatchers.IO) {
+        val fileName = repository.resolveCreatorPackSplatFileName(pack.packId)
+        val url = repository.resolveCreatorPackSplatUrl(pack.packId)
+        fileName to url
+      }
+      if (pack.voicePresetId.isNotBlank()) {
+        val (updated, manifest) = withContext(Dispatchers.IO) {
+          val store = repository.setActiveVoicePack(pack.voicePresetId)
+          store to resolveVoiceManifestLockedIo(store.activeVoicePackId, store.packs)
+        }
+        applyVoicePackToManager(updated.activeVoicePackId, manifest)
+        _uiState.update { it.copy(activeVoicePackId = updated.activeVoicePackId) }
+      }
+      if (splatUrl != null && splatFileName != null) {
+        withContext(Dispatchers.IO) { repository.setActiveSplatFileName(splatFileName) }
+        setRoomStage("Gaussian Splat Room")
+        viewportController.loadGaussianSplat(splatUrl)
+        _uiState.update { it.copy(activeSplatName = pack.name) }
+      }
+      _uiState.update {
+        it.copy(statusBannerMessage = "Applied Creator Pack '${pack.name}'")
+      }
+    }
+  }
+
+  fun removeCreatorPack(packId: String) {
+    viewModelScope.launch {
+      val (prevActiveSplat, updated, manifest) = withContext(Dispatchers.IO) {
+        val beforeSplat = repository.loadModPackStore().activeSplatFileName
+        val store = repository.removeCreatorPack(packId)
+        val voiceManifest = resolveVoiceManifestLockedIo(store.activeVoicePackId, store.packs)
+        Triple(beforeSplat, store, voiceManifest)
+      }
+      applyVoicePackToManager(updated.activeVoicePackId, manifest)
+      if (prevActiveSplat.isNotBlank() && updated.activeSplatFileName.isBlank()) {
+        viewportController.clearGaussianSplat()
+      }
+      _uiState.update {
+        it.copy(
+          installedModPacks = updated.packs,
+          syncedRemoteModPacks = updated.syncedRemotePacks,
+          activeVoicePackId = updated.activeVoicePackId,
+          activeSplatName = updated.activeSplatFileName.ifBlank { null },
+          statusBannerMessage = "Removed Creator Pack '$packId'"
+        )
+      }
+    }
+  }
+
+  private fun resolveVoiceManifestLockedIo(
+    voicePresetId: String,
+    installedPacks: List<ModPackSummary>
+  ): com.joyfulpascal.companion.data.ModPackManifest? {
+    if (VoiceAndLipSyncManager.resolveBuiltInVoicePack(voicePresetId) != null) return null
+    val ownerPack = installedPacks.firstOrNull { it.voicePresetId.equals(voicePresetId, ignoreCase = true) }
+    return ownerPack?.let { repository.resolveCreatorPackManifest(it.packId) }
+  }
+
+  private fun applyVoicePackToManager(
+    voicePresetId: String,
+    manifest: com.joyfulpascal.companion.data.ModPackManifest?
+  ) {
+    val builtIn = VoiceAndLipSyncManager.resolveBuiltInVoicePack(voicePresetId)
+    if (builtIn != null) {
+      voiceManager.applyVoicePack(
+        packId = builtIn.packId,
+        locale = builtIn.locale,
+        rateScale = builtIn.rateScale,
+        pitchScale = builtIn.pitchScale,
+        preferredVoiceName = builtIn.preferredVoiceName
+      )
+      return
+    }
+    val locale = if (manifest?.voiceLanguage.equals("ja", ignoreCase = true)) Locale.JAPAN else Locale.US
+    voiceManager.applyVoicePack(
+      packId = voicePresetId,
+      locale = locale,
+      rateScale = manifest?.rateScale ?: 1.0f,
+      pitchScale = manifest?.pitchScale ?: 1.0f,
+      preferredVoiceName = manifest?.preferredVoiceName.orEmpty()
+    )
+  }
+
+  fun handleWidgetAction(rawToken: String?) {
+    val action = MiyukiQuickWidgetProvider.sanitizeWidgetAction(rawToken) ?: return
+    when (action) {
+      MiyukiQuickWidgetProvider.ACTION_CHAT -> {
+        _uiState.update {
+          it.copy(
+            isStudioSheetOpen = false,
+            isPureAvatarMode = false,
+            isChatExpanded = true
+          )
+        }
+      }
+      MiyukiQuickWidgetProvider.ACTION_VOICE -> {
+        _uiState.update { it.copy(isStudioSheetOpen = false) }
+        if (!_uiState.value.isListeningVoice) {
+          toggleVoiceListening()
+        }
+      }
+      MiyukiQuickWidgetProvider.ACTION_SOUNDSCAPE -> {
+        toggleSoundscapePlayPause()
+      }
+      MiyukiQuickWidgetProvider.ACTION_PHOTO_DIARY -> {
+        setStudioSheetOpen(true, tabIndex = 7)
+      }
+    }
+  }
+
+  private fun syncWidgetSummaryCache() {
+    val state = _uiState.value
+    val latestFocus = state.dailyFocusHistory.lastOrNull()?.focusMinutes ?: 0
+    val summary = WidgetCompanionSummary(
+      companionName = state.settings.characterName,
+      mood = state.activeEmotion,
+      stage = state.settings.backdropPreset,
+      focusMinutes = latestFocus,
+      soundscapePlaying = state.soundscapeState.settings.isPlaying
+    )
+    val appCtx = getApplication<Application>().applicationContext
+    WidgetSummaryCache.saveSummary(appCtx, summary)
+    WidgetSummaryCache.requestWidgetRefresh(appCtx)
+  }
+
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel()
     lanSyncJob?.cancel()
     dancePracticeJob?.cancel()
     snapshotTimeoutJob?.cancel()
+    singingController.shutdown()
     soundscapeEngine.shutdown()
     voiceManager.shutdown()
     geminiNanoEngine.close()

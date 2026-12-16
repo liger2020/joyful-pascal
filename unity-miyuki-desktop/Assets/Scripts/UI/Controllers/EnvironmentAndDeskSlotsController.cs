@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
@@ -63,6 +64,24 @@ namespace JoyfulPascal.Desktop.UI
             view.EnvWallArtButton?.onClick.AddListener(OnCycleDeskWallArtClicked);
             view.EnvWallArtApplyButton?.onClick.AddListener(OnApplyCustomWallArtClicked);
             view.EnvWallArtCustomInput?.onSubmit.AddListener(_ => OnApplyCustomWallArtClicked());
+
+            Release30DUiView r30d = view.Release30DView;
+            if (r30d != null)
+            {
+                r30d.SplatLoadFileButton?.onClick.AddListener(OnLoadSplatRoomClicked);
+                r30d.SplatExposureSlider?.onValueChanged.AddListener(v =>
+                {
+                    if (r30d.SplatExposureValueText != null) r30d.SplatExposureValueText.text = v.ToString("0.00", CultureInfo.InvariantCulture);
+                    if (_ctx.SuppressUiEvents) return;
+                    _ctx.Bridge?.SetSplatRoomExposure(v);
+                });
+                r30d.SplatScaleSlider?.onValueChanged.AddListener(v =>
+                {
+                    if (r30d.SplatScaleValueText != null) r30d.SplatScaleValueText.text = v.ToString("0.00", CultureInfo.InvariantCulture);
+                    if (_ctx.SuppressUiEvents) return;
+                    _ctx.Bridge?.SetSplatRoomScale(v);
+                });
+            }
         }
 
         public void OnActivated()
@@ -95,6 +114,8 @@ namespace JoyfulPascal.Desktop.UI
                 float realism = _ctx.CompanionSettings != null ? Mathf.Clamp01(_ctx.CompanionSettings.roomRealismBlend) : 0f;
                 if (view.EnvRoomRealismSlider != null) view.EnvRoomRealismSlider.value = realism;
                 if (view.EnvRoomRealismValueText != null) view.EnvRoomRealismValueText.text = realism.ToString("0.00");
+
+                SyncSplatRoomControls();
             }
             finally
             {
@@ -280,6 +301,63 @@ namespace JoyfulPascal.Desktop.UI
                 !string.Equals(view.EnvWallArtCustomInput.text, ds.deskWallArtCustomPath ?? string.Empty, StringComparison.Ordinal))
             {
                 view.EnvWallArtCustomInput.SetTextWithoutNotify(ds.deskWallArtCustomPath ?? string.Empty);
+            }
+        }
+
+        private void OnLoadSplatRoomClicked()
+        {
+            if (_ctx?.WindowAdapter == null || _ctx.Bridge == null) return;
+            string path = _ctx.WindowAdapter.OpenFileDialog(
+                "Load 3D Gaussian Splat Room",
+                "Gaussian Splat Files (*.splat;*.ply)|*.splat;*.ply|All Files (*.*)|*.*",
+                "splat");
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            Release30DUiView r30d = _ctx.View?.Release30DView;
+            if (_ctx.Bridge.LoadGaussianSplatRoom(path, out string err))
+            {
+                if (_ctx.CompanionSettings != null)
+                {
+                    _ctx.CompanionSettings.backdropPreset = "Gaussian Splat Room";
+                    _ctx.SaveCompanionSettings();
+                }
+                _ctx.UpdateBackdropPresetButtons();
+                UpdateStudioEnvButtons();
+                SyncSplatRoomControls();
+                if (r30d?.SplatStatusText != null)
+                {
+                    int cnt = _ctx.Bridge.BackdropController?.ActiveGaussianSplatRenderer?.SplatCount ?? 0;
+                    r30d.SplatStatusText.text = $"Loaded {System.IO.Path.GetFileName(path)} ({cnt} splats)";
+                    r30d.SplatStatusText.color = DesktopUiTheme.AccentEmerald;
+                }
+            }
+            else if (r30d?.SplatStatusText != null)
+            {
+                r30d.SplatStatusText.text = $"Splat load failed: {err}";
+                r30d.SplatStatusText.color = DesktopUiTheme.AccentDanger;
+            }
+        }
+
+        private void SyncSplatRoomControls()
+        {
+            Release30DUiView r30d = _ctx?.View?.Release30DView;
+            if (r30d == null) return;
+            MiyukiBackdropController bc = _ctx.Bridge?.BackdropController;
+            float exposure = bc != null ? bc.SplatExposure : 1.0f;
+            float scale = bc != null ? bc.SplatScale : 1.0f;
+
+            if (r30d.SplatExposureSlider != null) r30d.SplatExposureSlider.SetValueWithoutNotify(exposure);
+            if (r30d.SplatExposureValueText != null) r30d.SplatExposureValueText.text = exposure.ToString("0.00", CultureInfo.InvariantCulture);
+            if (r30d.SplatScaleSlider != null) r30d.SplatScaleSlider.SetValueWithoutNotify(scale);
+            if (r30d.SplatScaleValueText != null) r30d.SplatScaleValueText.text = scale.ToString("0.00", CultureInfo.InvariantCulture);
+
+            if (r30d.SplatStatusText != null && bc?.ActiveGaussianSplatRenderer != null)
+            {
+                int cnt = bc.ActiveGaussianSplatRenderer.SplatCount;
+                bool fallback = bc.ActiveGaussianSplatAsset != null && bc.ActiveGaussianSplatAsset.IsProceduralFallback;
+                r30d.SplatStatusText.text = fallback
+                    ? $"Cozy Alcove Fallback ({cnt} splats) • Ready for .splat/.ply"
+                    : $"Custom 3DGS Room ({cnt} splats)";
             }
         }
     }

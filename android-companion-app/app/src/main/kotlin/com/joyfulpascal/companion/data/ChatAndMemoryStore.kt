@@ -27,7 +27,8 @@ internal class ChatAndMemoryStore(
   private val settingsStore: SettingsStore,
   private val rosterStore: RosterStore,
   private val ragStoreManager: RagKnowledgeStoreManager,
-  private val photoDiaryStoreManager: PhotoDiaryStoreManager
+  private val photoDiaryStoreManager: PhotoDiaryStoreManager,
+  private val creatorPackStoreManager: CreatorPackStoreManager
 ) {
 
   companion object {
@@ -432,6 +433,11 @@ internal class ChatAndMemoryStore(
       photoStore.entries,
       photoStore.syncedRemoteSummaries
     )
+    val modPackStore = creatorPackStoreManager.loadStoreLocked()
+    val exportedPacks = LanSyncMergeEngine.mergeModPacks(
+      modPackStore.packs,
+      modPackStore.syncedRemotePacks
+    )
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -444,7 +450,8 @@ internal class ChatAndMemoryStore(
       storyArcs = arcs,
       characterRoster = roster,
       ragDocuments = exportedRagDocs,
-      photoDiaryEntries = exportedPhotos
+      photoDiaryEntries = exportedPhotos,
+      creatorPacks = exportedPacks
     )
   }
 
@@ -499,6 +506,17 @@ internal class ChatAndMemoryStore(
       entry.entryId.trim().lowercase() !in exportedPhotoKeys
     }
 
+    val exportedPackIds = exportedLocalBundle.creatorPacks.mapTo(HashSet()) { it.packId.trim().lowercase() }
+    val exportedPackHashes = exportedLocalBundle.creatorPacks.mapNotNullTo(HashSet()) {
+      it.contentHash.trim().lowercase().takeIf(String::isNotEmpty)
+    }
+    val newCreatorPacks = currentLocal.creatorPacks.filter { pack ->
+      val id = pack.packId.trim().lowercase()
+      val hash = pack.contentHash.trim().lowercase()
+      pack.installedAtMs > exportTs ||
+        (id !in exportedPackIds && (hash.isEmpty() || hash !in exportedPackHashes))
+    }
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
@@ -506,7 +524,8 @@ internal class ChatAndMemoryStore(
       newArcs.isNotEmpty() ||
       rosterChanged ||
       newRagDocs.isNotEmpty() ||
-      newPhotos.isNotEmpty()
+      newPhotos.isNotEmpty() ||
+      newCreatorPacks.isNotEmpty()
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -520,7 +539,8 @@ internal class ChatAndMemoryStore(
         storyArcs = newArcs,
         characterRoster = if (rosterChanged) currentLocal.characterRoster else null,
         ragDocuments = newRagDocs,
-        photoDiaryEntries = newPhotos
+        photoDiaryEntries = newPhotos,
+        creatorPacks = newCreatorPacks
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -567,6 +587,18 @@ internal class ChatAndMemoryStore(
       id !in localPhotoIds && (hash.isEmpty() || hash !in localPhotoHashes)
     }
     photoDiaryStoreManager.saveStoreLocked(currentPhotos.copy(syncedRemoteSummaries = remoteOnlyPhotos))
+
+    val currentPacks = creatorPackStoreManager.loadStoreLocked()
+    val localPackIds = currentPacks.packs.mapTo(HashSet()) { it.packId.trim().lowercase() }
+    val localPackHashes = currentPacks.packs.mapNotNullTo(HashSet()) {
+      it.contentHash.trim().lowercase().takeIf(String::isNotEmpty)
+    }
+    val remoteOnlyPacks = merged.creatorPacks.filter { summary ->
+      val id = summary.packId.trim().lowercase()
+      val hash = summary.contentHash.trim().lowercase()
+      id !in localPackIds && (hash.isEmpty() || hash !in localPackHashes)
+    }
+    creatorPackStoreManager.saveStoreLocked(currentPacks.copy(syncedRemotePacks = remoteOnlyPacks))
 
     val db = runCatching { dbHelper.writableDatabase }.getOrNull()
     if (db != null) {

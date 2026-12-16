@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (36 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (39 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -12,7 +12,7 @@ import {
   animationActions,
 } from './state.js';
 import { sceneContext } from './scene.js';
-import { applyRenderStyleProfile, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
+import { applyRenderStyleProfile, ensurePbrEnvironment, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
 import {
   EMOTIONS,
   VISEMES,
@@ -32,11 +32,18 @@ import {
   applyActivityState,
   applyWorkPeriodMood,
   applyWeatherMood,
+  computeEffectiveLightingState,
   normalizeRoomStage,
+  recomputeLightingGoal,
   syncRoomStageVisibility,
   applyRoomRealismBlend,
   applyEnvironmentPreset,
 } from './rooms.js';
+import {
+  loadGaussianSplatFromUrl,
+  clearGaussianSplat,
+  updateGaussianSplatSort,
+} from './gaussianSplat.js';
 import {
   setGroupDanceSquad,
   setGroupFormation,
@@ -125,7 +132,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 36-method `CompanionBridge` API object.
+ * Creates the 39-method `CompanionBridge` API object.
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -339,6 +346,10 @@ export function createCompanionBridge() {
     setRoomStage(stage) {
       viewerState.currentRoomStage = normalizeRoomStage(stage);
       syncRoomStageVisibility();
+      recomputeLightingGoal();
+      if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+        ensurePbrEnvironment(false);
+      }
     },
 
     setRoomRealismBlend(blend01) {
@@ -418,6 +429,7 @@ export function createCompanionBridge() {
         return;
       }
 
+      updateGaussianSplatSort(camera);
       renderer.render(scene, camera);
       const srcCanvas = renderer.domElement;
       const srcW = srcCanvas.width || 720;
@@ -466,6 +478,47 @@ export function createCompanionBridge() {
         height: outH,
         ...metaBase,
       }));
+    },
+
+    setArLightEstimate(luxNormalized, r, g, b) {
+      const numLux = Number(luxNormalized);
+      const numR = Number(r);
+      const numG = Number(g);
+      const numB = Number(b);
+      viewerState.arLightEstimate = {
+        active: true,
+        luxNormalized: Number.isFinite(numLux) ? THREE.MathUtils.clamp(numLux, 0.0, 1.0) : 0.5,
+        r: Number.isFinite(numR) ? THREE.MathUtils.clamp(numR, 0.75, 1.25) : 1.0,
+        g: Number.isFinite(numG) ? THREE.MathUtils.clamp(numG, 0.75, 1.25) : 1.0,
+        b: Number.isFinite(numB) ? THREE.MathUtils.clamp(numB, 0.75, 1.25) : 1.0,
+      };
+      if (
+        viewerState.lightGoalState &&
+        viewerState.baseEnvironmentLighting &&
+        (viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode')
+      ) {
+        viewerState.lightGoalState = computeEffectiveLightingState(viewerState.baseEnvironmentLighting);
+      }
+    },
+
+    loadGaussianSplat(url) {
+      return loadGaussianSplatFromUrl(url).then((ok) => {
+        if (ok) {
+          recomputeLightingGoal();
+          if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+            ensurePbrEnvironment(false);
+          }
+        }
+        return ok;
+      });
+    },
+
+    clearGaussianSplat() {
+      clearGaussianSplat();
+      recomputeLightingGoal();
+      if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
+        ensurePbrEnvironment(false);
+      }
     },
   };
 }

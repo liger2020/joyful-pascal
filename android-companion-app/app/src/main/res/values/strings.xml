@@ -1,3 +1,19 @@
 <resources>
     <string name="app_name">Miyuki Companion</string>
+    <string name="widget_description">Quick Chat, Voice, Lo-Fi Soundscape, and Photo Diary shortcuts for Miyuki.</string>
+    <string name="widget_default_title">Miyuki</string>
+    <string name="widget_default_subtitle">Happy • Cozy Study Desk</string>
+    <string name="widget_default_stats">Focus 0m • Lo-Fi Off</string>
+    <string name="widget_subtitle_format">%1$s • %2$s</string>
+    <string name="widget_stats_format">Focus %1$dm • %2$s</string>
+    <string name="widget_lofi_on">Lo-Fi On</string>
+    <string name="widget_lofi_off">Lo-Fi Off</string>
+    <string name="widget_action_chat">Chat</string>
+    <string name="widget_action_voice">Voice</string>
+    <string name="widget_action_soundscape">Lo-Fi</string>
+    <string name="widget_action_photo_diary">Diary</string>
+    <string name="widget_cd_chat">Open Miyuki Quick Chat</string>
+    <string name="widget_cd_voice">Start Miyuki Voice Listening</string>
+    <string name="widget_cd_soundscape">Toggle Miyuki Lo-Fi Soundscape</string>
+    <string name="widget_cd_photo_diary">Open Miyuki Encrypted Photo Diary</string>
 </resources>

@@ -12,6 +12,7 @@ namespace JoyfulPascal.Desktop.Sync
         public int TodosMerged { get; set; }
         public int RemindersMerged { get; set; }
         public int PhotoDiaryEntriesMerged { get; set; }
+        public int CreatorPacksMerged { get; set; }
         public bool AdoptedRemoteSettings { get; set; }
 
         public string ToSummaryString()
@@ -64,6 +65,8 @@ namespace JoyfulPascal.Desktop.Sync
             List<RagDocumentSummaryDto> mergedRagDocs = MergeRagDocuments(local.ragDocuments, remote.ragDocuments);
             List<PhotoDiaryEntrySummaryDto> mergedPhotos = MergePhotoDiaryEntries(local.photoDiaryEntries, remote.photoDiaryEntries);
             report.PhotoDiaryEntriesMerged = mergedPhotos.Count;
+            List<ModPackSummaryDto> mergedPacks = MergeModPacks(local.creatorPacks, remote.creatorPacks);
+            report.CreatorPacksMerged = mergedPacks.Count;
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -78,8 +81,86 @@ namespace JoyfulPascal.Desktop.Sync
                 reminders = mergedReminders,
                 characterRoster = mergedRoster,
                 ragDocuments = mergedRagDocs,
-                photoDiaryEntries = mergedPhotos
+                photoDiaryEntries = mergedPhotos,
+                creatorPacks = mergedPacks
             });
+        }
+
+        public static List<ModPackSummaryDto> MergeModPacks(
+            List<ModPackSummaryDto> localPacks,
+            List<ModPackSummaryDto> remotePacks)
+        {
+            List<ModPackSummaryDto> safeLocal = CompanionBackupSerializer.SanitizeModPacks(localPacks);
+            List<ModPackSummaryDto> safeRemote = CompanionBackupSerializer.SanitizeModPacks(remotePacks);
+
+            var byId = new Dictionary<string, ModPackSummaryDto>(StringComparer.OrdinalIgnoreCase);
+            var idByHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            void Fold(List<ModPackSummaryDto> list)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    ModPackSummaryDto pack = list[i];
+                    if (pack == null || string.IsNullOrWhiteSpace(pack.packId)) continue;
+
+                    string matchedId = null;
+                    if (byId.ContainsKey(pack.packId))
+                    {
+                        matchedId = pack.packId;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(pack.contentHash) &&
+                             idByHash.TryGetValue(pack.contentHash.Trim(), out string hashMatchedId) &&
+                             byId.ContainsKey(hashMatchedId))
+                    {
+                        matchedId = hashMatchedId;
+                    }
+
+                    if (matchedId == null)
+                    {
+                        ModPackSummaryDto copy = pack.Clone();
+                        byId[copy.packId] = copy;
+                        if (!string.IsNullOrWhiteSpace(copy.contentHash))
+                        {
+                            idByHash[copy.contentHash.Trim()] = copy.packId;
+                        }
+                    }
+                    else
+                    {
+                        ModPackSummaryDto existing = byId[matchedId];
+                        if (pack.installedAtMs > existing.installedAtMs)
+                        {
+                            if (!string.IsNullOrWhiteSpace(existing.contentHash))
+                            {
+                                idByHash.Remove(existing.contentHash.Trim());
+                            }
+                            byId.Remove(matchedId);
+                            ModPackSummaryDto copy = pack.Clone();
+                            byId[copy.packId] = copy;
+                            if (!string.IsNullOrWhiteSpace(copy.contentHash))
+                            {
+                                idByHash[copy.contentHash.Trim()] = copy.packId;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Fold(safeLocal);
+            Fold(safeRemote);
+
+            var merged = new List<ModPackSummaryDto>(byId.Values);
+            merged.Sort((a, b) =>
+            {
+                int tsCmp = b.installedAtMs.CompareTo(a.installedAtMs);
+                return tsCmp != 0 ? tsCmp : string.Compare(a.packId, b.packId, StringComparison.OrdinalIgnoreCase);
+            });
+            if (merged.Count > CompanionBackupSerializer.MaxCreatorModPacks)
+            {
+                merged.RemoveRange(
+                    CompanionBackupSerializer.MaxCreatorModPacks,
+                    merged.Count - CompanionBackupSerializer.MaxCreatorModPacks);
+            }
+            return merged;
         }
 
         public static List<PhotoDiaryEntrySummaryDto> MergePhotoDiaryEntries(
