@@ -50,6 +50,7 @@ import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -134,7 +135,8 @@ class MainScreenViewModel(
   private val geminiNanoEngine: GeminiNanoEngine = GeminiNanoEngine(),
   private val lanSyncClient: LanSyncClient = LanSyncClient(),
   val viewportController: VrmViewportController = VrmViewportController(),
-  private val ragStudyEngine: LocalRagStudyEngine = LocalRagStudyEngine(repository)
+  private val ragStudyEngine: LocalRagStudyEngine = LocalRagStudyEngine(repository),
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AndroidViewModel(application) {
 
   constructor(application: Application) : this(
@@ -161,6 +163,8 @@ class MainScreenViewModel(
   private var lastTouchReactionMs: Long = 0L
   private var hasExplicitActivity: Boolean = false
   @Volatile private var hasUserToggledSoundscape: Boolean = false
+  @Volatile private var hasUserMutatedSettings: Boolean = false
+  @Volatile private var hasUserMutatedRoster: Boolean = false
 
   private val soundscapeEngine = MiyukiSoundscapeEngine(
     scope = viewModelScope,
@@ -270,23 +274,35 @@ class MainScreenViewModel(
       stopDancePractice()
     }
 
-    viewModelScope.launch(Dispatchers.IO) {
+    viewModelScope.launch(ioDispatcher) {
       val savedSettings = repository.loadSettings()
       val modelTarget = repository.resolveModelLoadTarget(savedSettings.activeModelSource)
-      _uiState.update { it.copy(settings = savedSettings) }
-      withContext(Dispatchers.Main) {
-        viewportController.applyBodyProportions(savedSettings.bodyProportions)
-        viewportController.setOutline(savedSettings.outlineEnabled)
-        viewportController.setTheme(savedSettings.backgroundTheme)
-        viewportController.setEnvironmentPreset(savedSettings.environmentPreset)
-        viewportController.setWorkPeriod(savedSettings.workPeriod)
-        viewportController.setWeatherPreset(savedSettings.weatherPreset)
-        viewportController.setLiveliness(savedSettings.interactionLiveliness)
-        viewportController.setRenderStyle(savedSettings.avatarRenderStyle)
-        viewportController.setRoomStage(savedSettings.backdropPreset)
-        viewportController.setRoomRealismBlend(savedSettings.roomRealismBlend)
-        modelTarget?.let { (url, name) ->
-          viewportController.loadModelUrl(url, name)
+      var hydratedSettings = false
+      _uiState.update { state ->
+        if (hasUserMutatedSettings) {
+          state
+        } else {
+          hydratedSettings = true
+          state.copy(settings = savedSettings)
+        }
+      }
+      if (hydratedSettings && !hasUserMutatedSettings) {
+        withContext(Dispatchers.Main) {
+          if (!hasUserMutatedSettings) {
+            viewportController.applyBodyProportions(savedSettings.bodyProportions)
+            viewportController.setOutline(savedSettings.outlineEnabled)
+            viewportController.setTheme(savedSettings.backgroundTheme)
+            viewportController.setEnvironmentPreset(savedSettings.environmentPreset)
+            viewportController.setWorkPeriod(savedSettings.workPeriod)
+            viewportController.setWeatherPreset(savedSettings.weatherPreset)
+            viewportController.setLiveliness(savedSettings.interactionLiveliness)
+            viewportController.setRenderStyle(savedSettings.avatarRenderStyle)
+            viewportController.setRoomStage(savedSettings.backdropPreset)
+            viewportController.setRoomRealismBlend(savedSettings.roomRealismBlend)
+            modelTarget?.let { (url, name) ->
+              viewportController.loadModelUrl(url, name)
+            }
+          }
         }
       }
 
@@ -327,7 +343,7 @@ class MainScreenViewModel(
           soundscapeState = soundscapeEngine.uiState.value,
           storyState = storyEngine.uiState.value,
           importedVrmaDances = savedDances,
-          characterRoster = savedRoster,
+          characterRoster = if (hasUserMutatedRoster) it.characterRoster else savedRoster,
           ragDocuments = savedRag.documents,
           ragRemoteSummaries = savedRag.syncedRemoteSummaries,
           ragTotalChunkCount = savedRag.documents.sumOf { doc -> doc.chunks.size },
@@ -884,8 +900,9 @@ class MainScreenViewModel(
   }
 
   private fun scheduleSaveSettings(newSettings: CompanionSettings) {
+    hasUserMutatedSettings = true
     saveSettingsJob?.cancel()
-    saveSettingsJob = viewModelScope.launch(Dispatchers.IO) {
+    saveSettingsJob = viewModelScope.launch(ioDispatcher) {
       delay(200L)
       repository.saveSettings(newSettings)
     }
@@ -1282,12 +1299,14 @@ class MainScreenViewModel(
   }
 
   fun selectRosterCharacter(characterId: String) {
+    hasUserMutatedRoster = true
     val updated = repository.selectActiveRosterCharacter(characterId)
     _uiState.update { it.copy(characterRoster = updated) }
     syncActiveCharacterToViewport(updated)
   }
 
   fun cloneMixedRosterCharacter(sourceId: String? = null) {
+    hasUserMutatedRoster = true
     val beforeSize = _uiState.value.characterRoster.characters.size
     val updated = repository.cloneMixedRosterCharacter(sourceId)
     _uiState.update {
@@ -1303,6 +1322,7 @@ class MainScreenViewModel(
   }
 
   fun cycleRosterCharacterStyle(characterId: String) {
+    hasUserMutatedRoster = true
     val updated = repository.cycleRosterCharacterStyle(characterId)
     _uiState.update { it.copy(characterRoster = updated) }
     val entry = updated.characters.firstOrNull { it.characterId == characterId } ?: return
@@ -1312,6 +1332,7 @@ class MainScreenViewModel(
   }
 
   fun deleteRosterCharacter(characterId: String) {
+    hasUserMutatedRoster = true
     val prevActive = _uiState.value.characterRoster.activeCharacterId
     val updated = repository.deleteRosterCharacter(characterId)
     _uiState.update { it.copy(characterRoster = updated) }
@@ -1338,11 +1359,13 @@ class MainScreenViewModel(
   }
 
   fun toggleRosterSquadMember(characterId: String) {
+    hasUserMutatedRoster = true
     val updated = repository.toggleRosterSquadMember(characterId)
     _uiState.update { it.copy(characterRoster = updated) }
   }
 
   fun setGroupSquadCount(count: Int) {
+    hasUserMutatedRoster = true
     val safeCount = count.coerceIn(2, RosterStore.MAX_MOBILE_LAUNCH_SQUAD)
     val updated = repository.updateGroupDanceConfig { it.copy(squadCount = safeCount) }
     _uiState.update { it.copy(characterRoster = updated) }
@@ -1352,6 +1375,7 @@ class MainScreenViewModel(
   }
 
   fun setGroupFormation(formation: String) {
+    hasUserMutatedRoster = true
     val clean = MiyukiBridgeScriptBuilder.normalizeGroupFormation(formation)
     val updated = repository.updateGroupDanceConfig { it.copy(formation = clean) }
     _uiState.update { it.copy(characterRoster = updated) }
@@ -1362,6 +1386,7 @@ class MainScreenViewModel(
     pattern: String,
     canonBeatLag: Float = _uiState.value.characterRoster.groupConfig.canonBeatLag
   ) {
+    hasUserMutatedRoster = true
     val cleanPattern = MiyukiBridgeScriptBuilder.normalizeGroupSyncPattern(pattern)
     val safeLag = if (canonBeatLag.isFinite()) canonBeatLag.coerceIn(0f, 2.0f) else 0.5f
     val updated = repository.updateGroupDanceConfig {

@@ -2,11 +2,13 @@ package com.joyfulpascal.companion.data
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
@@ -38,6 +40,17 @@ class CryptoManager(
     private const val LEGACY_JVM_KEY_FILE = ".jvm_crypto_key"
 
     private val fallbackKeys = ConcurrentHashMap<String, SecretKey>()
+
+    internal fun isPermanentKeyCorruption(error: Throwable): Boolean {
+      var cur: Throwable? = error
+      while (cur != null) {
+        if (cur is UnrecoverableKeyException || cur is KeyPermanentlyInvalidatedException) {
+          return true
+        }
+        cur = cur.cause
+      }
+      return false
+    }
   }
 
   private val secureRandom = SecureRandom()
@@ -90,26 +103,14 @@ class CryptoManager(
 
   private fun getOrCreateAndroidKeyStoreKey(): SecretKey {
     val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existingKey = runCatching {
-      if (keyStore.containsAlias(keyAlias)) {
-        keyStore.getKey(keyAlias, null) as? SecretKey
-      } else {
-        null
-      }
-    }.getOrElse { e ->
-      safeLogW(TAG, "Failed to retrieve key from AndroidKeyStore; deleting corrupted entry", e)
-      runCatching { keyStore.deleteEntry(keyAlias) }
-      null
-    }
+    val existingKey = retrieveExistingKeyOrThrowTransient(
+      containsAlias = { keyStore.containsAlias(keyAlias) },
+      loadKey = { keyStore.getKey(keyAlias, null) as? SecretKey },
+      deleteEntry = { keyStore.deleteEntry(keyAlias) }
+    )
 
     if (existingKey != null) {
       return existingKey
-    }
-
-    runCatching {
-      if (keyStore.containsAlias(keyAlias)) {
-        keyStore.deleteEntry(keyAlias)
-      }
     }
 
     val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -124,6 +125,37 @@ class CryptoManager(
 
     keyGenerator.init(keyGenSpec)
     return keyGenerator.generateKey()
+  }
+
+  /**
+   * Retrieves an existing key entry safely. Only deletes and rotates the alias when the error is
+   * permanent corruption ([UnrecoverableKeyException] / [KeyPermanentlyInvalidatedException]);
+   * transient Keymaster/KeyStore failures are rethrown so existing user data is never wiped.
+   */
+  internal fun retrieveExistingKeyOrThrowTransient(
+    containsAlias: () -> Boolean,
+    loadKey: () -> SecretKey?,
+    deleteEntry: () -> Unit
+  ): SecretKey? {
+    if (!containsAlias()) {
+      return null
+    }
+    return try {
+      val key = loadKey()
+      if (key == null) {
+        runCatching { deleteEntry() }
+      }
+      key
+    } catch (e: Exception) {
+      if (isPermanentKeyCorruption(e)) {
+        safeLogW(TAG, "AndroidKeyStore key permanently invalidated/unrecoverable; rotating alias", e)
+        runCatching { deleteEntry() }
+        null
+      } else {
+        safeLogW(TAG, "Transient AndroidKeyStore error; preserving existing key alias", e)
+        throw e
+      }
+    }
   }
 
   /**
@@ -146,12 +178,10 @@ class CryptoManager(
   }
 
   /**
-   * Encrypts plaintext using AES-256-GCM.
-   *
-   * @param plaintext Plaintext UTF-8 string.
-   * @return Formatted string containing "enc:v1:" prefix followed by Base64(IV + Ciphertext + AuthTag).
+   * Fail-closed AES-256-GCM encryption for UTF-8 strings.
+   * Returns null if encryption cannot be performed and NEVER returns raw plaintext.
    */
-  fun encrypt(plaintext: String): String {
+  fun encryptOrNull(plaintext: String): String? {
     return try {
       val key = getOrCreateKey()
       val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -166,9 +196,18 @@ class CryptoManager(
       val encoded = Base64.getEncoder().encodeToString(combined)
       ENCRYPTION_PREFIX + encoded
     } catch (e: Exception) {
-      safeLogW(TAG, "Encryption failed; returning plaintext fallback", e)
-      plaintext
+      safeLogW(TAG, "Fail-closed string encryption failed", e)
+      null
     }
+  }
+
+  /**
+   * Fail-closed AES-256-GCM encryption for UTF-8 strings.
+   * Throws [IllegalStateException] if encryption fails — never falls back to plaintext.
+   */
+  fun encrypt(plaintext: String): String {
+    return encryptOrNull(plaintext)
+      ?: throw IllegalStateException("Fail-closed encryption failed: encryption key unavailable")
   }
 
   /**

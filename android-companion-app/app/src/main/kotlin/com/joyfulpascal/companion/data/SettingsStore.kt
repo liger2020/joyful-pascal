@@ -80,7 +80,11 @@ internal class SettingsStore(
   fun saveSettingsLocked(settings: CompanionSettings) {
     val normalized = normalizeSettings(settings)
     val jsonString = json.encodeToString(normalized)
-    val encrypted = cryptoManager.encrypt(jsonString)
+    val encrypted = cryptoManager.encryptOrNull(jsonString)
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext companion settings: encryption unavailable")
+      return
+    }
     prefs.edit {
       putString(KEY_SETTINGS_ENCRYPTED, encrypted)
       remove(KEY_SETTINGS_LEGACY_JSON)
@@ -101,7 +105,11 @@ internal class SettingsStore(
 
   fun saveDailyFocusHistoryLocked(history: List<DailyFocusBucket>) {
     val safe = normalizeDailyFocusHistory(history)
-    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext daily focus history: encryption unavailable")
+      return
+    }
     prefs.edit { putString(KEY_DAILY_FOCUS_HISTORY_ENCRYPTED, encrypted) }
   }
 
@@ -138,7 +146,11 @@ internal class SettingsStore(
   }
 
   fun saveStoryArcProgressLocked(arcs: List<StoryArcProgress>) {
-    val encrypted = cryptoManager.encrypt(json.encodeToString(arcs))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(arcs))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext story arc progress: encryption unavailable")
+      return
+    }
     prefs.edit { putString(KEY_STORY_ARC_PROGRESS_ENCRYPTED, encrypted) }
   }
 
@@ -158,7 +170,11 @@ internal class SettingsStore(
       windChimesVolume = settings.windChimesVolume.coerceIn(0f, 1f),
       nightAmbienceVolume = settings.nightAmbienceVolume.coerceIn(0f, 1f)
     )
-    val encrypted = cryptoManager.encrypt(json.encodeToString(clamped))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(clamped))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext soundscape settings: encryption unavailable")
+      return@synchronized
+    }
     prefs.edit { putString(KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED, encrypted) }
   }
 

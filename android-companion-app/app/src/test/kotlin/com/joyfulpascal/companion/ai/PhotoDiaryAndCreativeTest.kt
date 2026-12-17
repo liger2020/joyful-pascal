@@ -238,7 +238,7 @@ class PhotoDiaryAndCreativeTest {
     val (app, _) = createTestContext()
     val repo = DataRepository(app, CryptoManager(context = null))
     val controller = VrmViewportController()
-    val vm = MainScreenViewModel(app, repo, viewportController = controller)
+    val vm = MainScreenViewModel(app, repo, viewportController = controller, ioDispatcher = testDispatcher)
 
     // Pose freeze & mirror & tempo
     vm.setPoseFrozen(true)

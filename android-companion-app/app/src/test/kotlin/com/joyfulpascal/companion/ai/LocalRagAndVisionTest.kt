@@ -301,7 +301,7 @@ class LocalRagAndVisionTest {
       "md"
     ).getOrThrow()
 
-    val vm = MainScreenViewModel(app, repo, ragStudyEngine = engine)
+    val vm = MainScreenViewModel(app, repo, ragStudyEngine = engine, ioDispatcher = testDispatcher)
     awaitUntil { vm.uiState.value.ragDocuments.size == 1 }
     assertTrue(vm.uiState.value.ragChatContextEnabled)
 

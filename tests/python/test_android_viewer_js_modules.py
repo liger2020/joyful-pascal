@@ -114,11 +114,12 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
             return
         if route_path in self.virtual_routes:
             payload = self.virtual_routes[route_path]
-            content_type = (
-                "application/octet-stream"
-                if route_path.endswith((".vrma", ".splat", ".ply"))
-                else "text/html; charset=utf-8"
-            )
+            if route_path.endswith((".vrma", ".splat", ".ply")):
+                content_type = "application/octet-stream"
+            elif route_path.endswith(".js"):
+                content_type = "application/javascript; charset=utf-8"
+            else:
+                content_type = "text/html; charset=utf-8"
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
@@ -153,7 +154,9 @@ def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes]) -> str:
     thread.start()
 
     user_data_dir = tempfile.mkdtemp(prefix="miyuki_chrome_v8_")
-    proc: subprocess.Popen[str] | None = None
+    out_path = Path(user_data_dir) / "chrome_stdout.html"
+    err_path = Path(user_data_dir) / "chrome_stderr.txt"
+    proc: subprocess.Popen[bytes] | None = None
     try:
         cmd = [
             str(browser),
@@ -162,6 +165,8 @@ def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes]) -> str:
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",
+            "--disable-crash-reporter",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
             "--use-gl=angle",
             "--use-angle=swiftshader",
             "--enable-webgl",
@@ -170,17 +175,15 @@ def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes]) -> str:
             "--dump-dom",
             f"http://127.0.0.1:{port}{url_path}",
         ]
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        stdout, stderr = proc.communicate(timeout=30)
-        if proc.returncode != 0:
-            raise AssertionError(f"Headless browser exited {proc.returncode}: {stderr[:1000]}")
+        # Redirect to temp files instead of pipes so Windows Chrome helper processes
+        # inheriting pipe handles cannot deadlock communicate() after main exit.
+        with out_path.open("wb") as out_f, err_path.open("wb") as err_f:
+            proc = subprocess.Popen(cmd, stdout=out_f, stderr=err_f)
+            rc = proc.wait(timeout=30)
+        stdout = out_path.read_text(encoding="utf-8", errors="replace") if out_path.exists() else ""
+        stderr = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
+        if rc != 0:
+            raise AssertionError(f"Headless browser exited {rc}: {stderr[:1000]}")
         return stdout
     finally:
         if proc is not None and proc.poll() is None:
@@ -1008,12 +1011,31 @@ def test_v8_es_module_unit_contracts() -> None:
 def test_live_index_html_swiftshader_webgl2_boot() -> None:
     index_html = (VIEWER_DIR / "index.html").read_text(encoding="utf-8")
 
-    # Inject an AndroidBridge stub + uncaught error recorder before evaluating real ./src/main.js
-    stub_head = """  <script>
+    # SEC-04: Verify strict CSP meta tag is declared in index.html without script-src 'unsafe-inline'
+    csp_match = re.search(
+        r'<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"',
+        index_html,
+        re.IGNORECASE,
+    )
+    assert csp_match is not None, "index.html must declare a Content-Security-Policy meta tag"
+    csp_val = csp_match.group(1)
+    assert "default-src 'self'" in csp_val
+    assert "object-src 'none'" in csp_val
+    script_src = re.search(r"script-src\s+([^;]+)", csp_val)
+    assert script_src is not None and "'unsafe-inline'" not in script_src.group(1), (
+        f"script-src must not allow unsafe-inline: {csp_val}"
+    )
+
+    # Serve test harness scripts as same-origin files so the REAL strict CSP is enforced end-to-end
+    stub_js = """
     window.__pageErrors = [];
+    window.__cspViolations = [];
     window.__bridgeReadyCount = 0;
     window.addEventListener('error', (e) => window.__pageErrors.push(String(e.message || e.error || e)));
     window.addEventListener('unhandledrejection', (e) => window.__pageErrors.push(String(e.reason || e)));
+    window.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push(`${e.violatedDirective}:${e.blockedURI}`);
+    });
     window.AndroidBridge = {
       onBridgeReady() { window.__bridgeReadyCount++; },
       onModelLoaded() {},
@@ -1023,10 +1045,8 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
       onVrmaDanceError() {},
       onSnapshotCaptured() {}
     };
-  </script>
 """
-    probe_tail = """  <pre id="boot-results"></pre>
-  <script type="module">
+    probe_js = """
     import { sceneContext } from './src/scene.js';
     import { viewerState } from './src/state.js';
     window.addEventListener('load', () => {
@@ -1052,16 +1072,25 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
         splatGlError,
         splatRenderedCount,
         pageErrors: window.__pageErrors,
+        cspViolations: window.__cspViolations,
       });
     });
-  </script>
-"""
-    boot_html = index_html.replace("</head>", stub_head + "</head>").replace(
-        "</body>",
-        probe_tail.replace("__EXPECTED_METHODS__", json.dumps(EXPECTED_BRIDGE_METHODS)) + "</body>",
+""".replace("__EXPECTED_METHODS__", json.dumps(EXPECTED_BRIDGE_METHODS))
+
+    boot_html = index_html.replace(
+        "</head>", '  <script src="/__boot_stub.js"></script>\n</head>'
+    ).replace(
+        "</body>", '  <pre id="boot-results"></pre>\n  <script type="module" src="/__boot_probe.js"></script>\n</body>'
     )
 
-    dom = _run_headless_dom("/__boot_test.html", {"/__boot_test.html": boot_html.encode("utf-8")})
+    dom = _run_headless_dom(
+        "/__boot_test.html",
+        {
+            "/__boot_test.html": boot_html.encode("utf-8"),
+            "/__boot_stub.js": stub_js.encode("utf-8"),
+            "/__boot_probe.js": probe_js.encode("utf-8"),
+        },
+    )
     boot = _extract_pre_json(dom, "boot-results")
     assert boot["bridgeType"] == "object"
     assert boot["methodsOk"] is True
@@ -1070,6 +1099,13 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
     assert boot["hasWebGL"] is True
     assert boot["splatGlError"] == 0, f"Gaussian Splat ShaderMaterial WebGL error: {boot['splatGlError']}"
     assert boot["splatRenderedCount"] >= 100
+    # On localhost 127.0.0.1, main.js's Android WebViewAssetLoader URL (appassets.androidplatform.net)
+    # is cross-origin relative to 127.0.0.1 (on Android WebView it is 'self'); ensure ZERO other CSP violations.
+    unexpected_csp = [
+        v for v in boot["cspViolations"]
+        if not v.startswith("connect-src:https://appassets.androidplatform.net")
+    ]
+    assert unexpected_csp == [], f"Unexpected CSP violations during SwiftShader boot: {unexpected_csp}"
     assert boot["pageErrors"] == [], f"Uncaught page errors during SwiftShader boot: {boot['pageErrors']}"
 
     # Also verify real index.html directly boots and mounts <canvas> cleanly

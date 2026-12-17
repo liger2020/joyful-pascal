@@ -12,6 +12,9 @@ import java.util.zip.Inflater
 object ManagedPdfTextExtractor {
   const val MAX_PDF_BYTES = 16 * 1024 * 1024
   const val MAX_DECOMPRESSED_STREAM_BYTES = 8 * 1024 * 1024
+  const val MAX_TOTAL_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+  const val MAX_STREAM_COUNT = 256
+  const val MAX_EXTRACTED_CHARS = 2_000_000
 
   private val STREAM_TOKEN = "stream".toByteArray(StandardCharsets.US_ASCII)
   private val END_STREAM_TOKEN = "endstream".toByteArray(StandardCharsets.US_ASCII)
@@ -31,6 +34,8 @@ object ManagedPdfTextExtractor {
 
     val output = StringBuilder(4096)
     var pos = 0
+    var streamCount = 0
+    var totalDecompressedBytes = 0
     while (pos < pdfBytes.size) {
       val streamIdx = indexOfToken(pdfBytes, STREAM_TOKEN, pos)
       if (streamIdx < 0) break
@@ -38,6 +43,11 @@ object ManagedPdfTextExtractor {
       if (payloadStart < 0) { pos = streamIdx + STREAM_TOKEN.size; continue }
       val endIdx = indexOfToken(pdfBytes, END_STREAM_TOKEN, payloadStart)
       if (endIdx < 0) break
+
+      streamCount++
+      if (streamCount > MAX_STREAM_COUNT) {
+        return Result.failure(IllegalArgumentException("PDF exceeded maximum stream count limit ($MAX_STREAM_COUNT)."))
+      }
 
       var payloadEnd = endIdx
       if (payloadEnd > payloadStart && pdfBytes[payloadEnd - 1] == '\n'.code.toByte()) payloadEnd--
@@ -50,18 +60,34 @@ object ManagedPdfTextExtractor {
       val skipStream = SKIP_DICT_TOKENS.any { dictHeader.contains(it, ignoreCase = true) }
 
       if (!skipStream && payloadEnd > payloadStart) {
+        val remainingBudget = MAX_TOTAL_DECOMPRESSED_BYTES - totalDecompressedBytes
+        if (remainingBudget <= 0) {
+          return Result.failure(IllegalArgumentException("PDF exceeded 16 MB cumulative decompression-bomb limit."))
+        }
+        val streamCap = minOf(MAX_DECOMPRESSED_STREAM_BYTES, remainingBudget)
         val len = payloadEnd - payloadStart
         val contentBytes = if (dictHeader.contains("/FlateDecode", ignoreCase = true)) {
-          val decomp = tryDecompressFlate(pdfBytes, payloadStart, len)
+          val decomp = tryDecompressFlate(pdfBytes, payloadStart, len, streamCap)
           if (decomp.isFailure) return Result.failure(decomp.exceptionOrNull()!!)
           decomp.getOrThrow()
         } else {
-          if (len > MAX_DECOMPRESSED_STREAM_BYTES) {
-            return Result.failure(IllegalArgumentException("PDF stream exceeds 8 MB safety cap."))
+          if (len > streamCap) {
+            val msg = if (len > MAX_DECOMPRESSED_STREAM_BYTES) {
+              "PDF stream exceeds 8 MB safety cap."
+            } else {
+              "PDF exceeded 16 MB cumulative decompression-bomb limit."
+            }
+            return Result.failure(IllegalArgumentException(msg))
           }
           pdfBytes.copyOfRange(payloadStart, payloadEnd)
         }
-        if (contentBytes.isNotEmpty()) extractTextOperators(contentBytes, output)
+        if (contentBytes.isNotEmpty()) {
+          totalDecompressedBytes += contentBytes.size
+          extractTextOperators(contentBytes, output, MAX_EXTRACTED_CHARS)
+          if (output.length >= MAX_EXTRACTED_CHARS) {
+            return Result.failure(IllegalArgumentException("PDF exceeded maximum extracted character budget."))
+          }
+        }
       }
       pos = endIdx + END_STREAM_TOKEN.size
     }
@@ -99,19 +125,19 @@ object ManagedPdfTextExtractor {
     return (b0 and 0x0F) == 8 && (((b0 shl 8) or b1) % 31) == 0
   }
 
-  private fun tryDecompressFlate(src: ByteArray, offset: Int, length: Int): Result<ByteArray> {
+  private fun tryDecompressFlate(src: ByteArray, offset: Int, length: Int, maxOutputBytes: Int): Result<ByteArray> {
     if (length <= 0) return Result.success(ByteArray(0))
     val hasZlibHeader = hasRfc1950ZlibHeader(src, offset, length)
-    val primary = inflateWithNowrap(src, offset, length, nowrap = !hasZlibHeader)
+    val primary = inflateWithNowrap(src, offset, length, nowrap = !hasZlibHeader, maxOutputBytes = maxOutputBytes)
     if (primary.isSuccess) return primary
     if (primary.exceptionOrNull() is DataFormatException) {
-      val fallback = inflateWithNowrap(src, offset, length, nowrap = hasZlibHeader)
+      val fallback = inflateWithNowrap(src, offset, length, nowrap = hasZlibHeader, maxOutputBytes = maxOutputBytes)
       if (fallback.isSuccess) return fallback
     }
     return primary
   }
 
-  private fun inflateWithNowrap(src: ByteArray, offset: Int, length: Int, nowrap: Boolean): Result<ByteArray> {
+  private fun inflateWithNowrap(src: ByteArray, offset: Int, length: Int, nowrap: Boolean, maxOutputBytes: Int): Result<ByteArray> {
     val inflater = Inflater(nowrap)
     return try {
       inflater.setInput(src, offset, length)
@@ -122,8 +148,13 @@ object ManagedPdfTextExtractor {
         val count = inflater.inflate(buffer)
         if (count > 0) {
           total += count
-          if (total > MAX_DECOMPRESSED_STREAM_BYTES) {
-            return Result.failure(IllegalArgumentException("PDF FlateDecode stream exceeded 8 MB decompression-bomb limit."))
+          if (total > maxOutputBytes) {
+            val msg = if (maxOutputBytes < MAX_DECOMPRESSED_STREAM_BYTES) {
+              "PDF exceeded 16 MB cumulative decompression-bomb limit."
+            } else {
+              "PDF FlateDecode stream exceeded 8 MB decompression-bomb limit."
+            }
+            return Result.failure(IllegalArgumentException(msg))
           }
           output.write(buffer, 0, count)
         } else if (inflater.needsDictionary()) {
@@ -141,11 +172,11 @@ object ManagedPdfTextExtractor {
     }
   }
 
-  private fun extractTextOperators(streamBytes: ByteArray, sb: StringBuilder) {
+  private fun extractTextOperators(streamBytes: ByteArray, sb: StringBuilder, maxChars: Int) {
     val pending = StringBuilder(128)
     var inArray = false
     var i = 0
-    while (i < streamBytes.size) {
+    while (i < streamBytes.size && sb.length < maxChars) {
       val b = streamBytes[i].toInt() and 0xFF
       if (b == '('.code) { val (s, next) = readLiteralString(streamBytes, i); pending.append(s); i = next; continue }
       if (b == '<'.code && i + 1 < streamBytes.size && (streamBytes[i + 1].toInt() and 0xFF) != '<'.code) {
@@ -161,21 +192,27 @@ object ManagedPdfTextExtractor {
         continue
       }
       if (b == '\''.code || b == '"'.code) {
-        if (pending.isNotEmpty()) { sb.append(pending).append('\n'); pending.setLength(0) }
+        if (pending.isNotEmpty()) { appendCapped(sb, pending, maxChars); if (sb.length < maxChars) sb.append('\n'); pending.setLength(0) }
         i++; continue
       }
       if (b in 'A'.code..'Z'.code || b in 'a'.code..'z'.code || b == '*'.code) {
         val ts = i
         while (i < streamBytes.size && ((streamBytes[i].toInt() and 0xFF).let { it in 'A'.code..'Z'.code || it in 'a'.code..'z'.code || it == '*'.code })) i++
         when (String(streamBytes, ts, i - ts, StandardCharsets.US_ASCII)) {
-          "Tj", "TJ" -> if (pending.isNotEmpty()) { sb.append(pending); pending.setLength(0) }
-          "Td", "TD", "T*", "ET" -> { pending.setLength(0); if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') sb.append('\n') }
-          "Tm" -> { pending.setLength(0); if (sb.isNotEmpty() && sb[sb.length - 1] != ' ' && sb[sb.length - 1] != '\n') sb.append(' ') }
+          "Tj", "TJ" -> if (pending.isNotEmpty()) { appendCapped(sb, pending, maxChars); pending.setLength(0) }
+          "Td", "TD", "T*", "ET" -> { pending.setLength(0); if (sb.isNotEmpty() && sb.length < maxChars && sb[sb.length - 1] != '\n') sb.append('\n') }
+          "Tm" -> { pending.setLength(0); if (sb.isNotEmpty() && sb.length < maxChars && sb[sb.length - 1] != ' ' && sb[sb.length - 1] != '\n') sb.append(' ') }
         }
         continue
       }
       i++
     }
+  }
+
+  private fun appendCapped(dest: StringBuilder, src: StringBuilder, maxChars: Int) {
+    val remaining = maxChars - dest.length
+    if (remaining <= 0 || src.isEmpty()) return
+    if (src.length <= remaining) dest.append(src) else dest.append(src.substring(0, remaining))
   }
 
   private fun readLiteralString(data: ByteArray, startIdx: Int): Pair<String, Int> {

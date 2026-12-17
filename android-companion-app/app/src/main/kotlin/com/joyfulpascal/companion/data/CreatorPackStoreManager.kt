@@ -238,7 +238,11 @@ internal class CreatorPackStoreManager(
 
   internal fun saveStoreLocked(store: ModPackStore): ModPackStore {
     val safe = sanitizeStore(store)
-    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext Creator Mod Pack store: encryption unavailable")
+      return safe
+    }
     prefs.edit { putString(KEY_CREATOR_PACKS_STORE_ENCRYPTED, encrypted) }
     return safe
   }

@@ -1,6 +1,7 @@
 package com.joyfulpascal.companion.ui.components
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import androidx.core.graphics.toColorInt
 import android.os.Handler
 import android.os.Looper
@@ -28,13 +29,44 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
 import com.joyfulpascal.companion.data.BodyProportions
 import com.joyfulpascal.companion.data.ModelStats
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.net.URI
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
+
+object MiyukiWebViewOriginGuard {
+  const val ALLOWED_HOST = "appassets.androidplatform.net"
+  const val VIEWER_PATH_PREFIX = "/assets/viewer/"
+
+  fun isAllowedRequestUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    return runCatching {
+      val parsed = URI(url.trim())
+      parsed.scheme.equals("https", ignoreCase = true) &&
+        parsed.host.equals(ALLOWED_HOST, ignoreCase = true) &&
+        parsed.userInfo == null &&
+        parsed.port == -1
+    }.getOrDefault(false)
+  }
+
+  fun isAllowedRequestUri(uri: Uri?): Boolean {
+    return isAllowedRequestUrl(uri?.toString())
+  }
+
+  fun isAllowedNavigationUrl(url: String?): Boolean {
+    if (!isAllowedRequestUrl(url)) return false
+    return runCatching {
+      val parsed = URI(url!!.trim())
+      val path = parsed.rawPath.orEmpty()
+      path.startsWith(VIEWER_PATH_PREFIX) && !path.contains("..")
+    }.getOrDefault(false)
+  }
+}
 
 object MiyukiBridgeScriptBuilder {
   val VALID_EMOTIONS = setOf("neutral", "happy", "angry", "sad", "relaxed", "surprised")
@@ -822,7 +854,7 @@ fun VrmWebViewViewport(
 
           settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = true
+            domStorageEnabled = false
             allowFileAccess = false
             allowContentAccess = false
             mediaPlaybackRequiresUserGesture = false
@@ -845,11 +877,36 @@ fun VrmWebViewViewport(
           )
 
           webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+              view: WebView,
+              request: WebResourceRequest
+            ): Boolean {
+              return !MiyukiWebViewOriginGuard.isAllowedNavigationUrl(request.url?.toString())
+            }
+
             override fun shouldInterceptRequest(
               view: WebView,
               request: WebResourceRequest
-            ): WebResourceResponse? {
+            ): WebResourceResponse {
+              if (!MiyukiWebViewOriginGuard.isAllowedRequestUri(request.url)) {
+                return WebResourceResponse(
+                  "text/plain",
+                  "utf-8",
+                  403,
+                  "Forbidden",
+                  mapOf("Cache-Control" to "no-store"),
+                  ByteArrayInputStream(ByteArray(0))
+                )
+              }
               return assetLoader.shouldInterceptRequest(request.url)
+                ?: WebResourceResponse(
+                  "text/plain",
+                  "utf-8",
+                  404,
+                  "Not Found",
+                  mapOf("Cache-Control" to "no-store"),
+                  ByteArrayInputStream(ByteArray(0))
+                )
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {

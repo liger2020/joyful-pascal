@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
+import com.joyfulpascal.companion.data.CryptoManager
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.EmotionGestureParser
 import com.joyfulpascal.companion.ui.components.VrmViewportController
@@ -11,8 +12,11 @@ import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -96,7 +100,8 @@ class MainScreenViewModelTest {
 
   @Test
   fun viewModel_studioControlsUpdateStateAndValidateEnums() {
-    val vm = MainScreenViewModel(createTestApplication())
+    val app = createTestApplication()
+    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null)), ioDispatcher = testDispatcher)
 
     assertEquals("shiba_miyuki.vrm", vm.uiState.value.settings.activeModelSource)
     assertEquals("Auto", vm.uiState.value.settings.workPeriod)
@@ -135,7 +140,7 @@ class MainScreenViewModelTest {
       override fun getFilesDir(): File = tempDir
       override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = sharedPrefs
     }
-    val vm = MainScreenViewModel(app)
+    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null)), ioDispatcher = testDispatcher)
     vm.switchBundledModel("shiba_miyuki_v2_mobile.vrm")
     vm.setWorkPeriod("Sunset")
     vm.setWeatherPreset("CherryBlossoms")
@@ -170,11 +175,12 @@ class MainScreenViewModelTest {
   fun viewModelFactory_injectsDependenciesAndRejectsUnknownViewModel() {
     val app = createTestApplication()
     val customController = VrmViewportController()
-    val customRepo = DataRepository(app)
+    val customRepo = DataRepository(app, CryptoManager(context = null))
     val factory = MainScreenViewModelFactory(
       application = app,
       repositoryFactory = { customRepo },
-      viewportControllerFactory = { customController }
+      viewportControllerFactory = { customController },
+      ioDispatcher = testDispatcher
     )
 
     val vm = factory.create(MainScreenViewModel::class.java)
@@ -188,7 +194,8 @@ class MainScreenViewModelTest {
 
   @Test
   fun viewModel_vrmaDanceBridgeCallbacksUpdatePlaybackStateAndErrors() {
-    val vm = MainScreenViewModel(createTestApplication())
+    val app = createTestApplication()
+    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null)), ioDispatcher = testDispatcher)
 
     assertFalse(vm.uiState.value.isVrmaDancePlaying)
 
@@ -215,7 +222,9 @@ class MainScreenViewModelTest {
 
   @Test
   fun viewModel_rosterSelectionDeletionAndGroupDanceSyncViewport() {
-    val vm = MainScreenViewModel(createTestApplication())
+    val app = createTestApplication()
+    val repo = DataRepository(app, CryptoManager(context = null))
+    val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = testDispatcher)
 
     vm.selectRosterCharacter("aria_co")
     assertEquals("aria_co", vm.uiState.value.characterRoster.activeCharacterId)
@@ -239,6 +248,29 @@ class MainScreenViewModelTest {
 
     vm.stopGroupDance()
     assertFalse(vm.uiState.value.isGroupDanceActive)
+  }
+
+  @Test
+  fun viewModel_coldStartHydrateDoesNotClobberEarlyRosterOrSettingsMutations() = runTest {
+    val pausedIo = StandardTestDispatcher(testScheduler)
+    val app = createTestApplication()
+    val repo = DataRepository(app, CryptoManager(context = null))
+    val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = pausedIo)
+
+    // Mutate roster & settings BEFORE cold-start IO hydration runs
+    vm.selectRosterCharacter("aria_co")
+    vm.setWorkPeriod("Sunset")
+    assertEquals("aria_co", vm.uiState.value.characterRoster.activeCharacterId)
+    assertEquals("shiba_miyuki_v2_mobile.vrm", vm.uiState.value.settings.activeModelSource)
+
+    // Now let cold-start IO hydration run to completion
+    advanceUntilIdle()
+
+    // Early user mutations must NOT be overwritten by stale defaults loaded from disk
+    assertEquals("aria_co", vm.uiState.value.characterRoster.activeCharacterId)
+    assertEquals("shiba_miyuki_v2_mobile.vrm", vm.uiState.value.settings.activeModelSource)
+    assertEquals("SemiRealisticPBR", vm.uiState.value.settings.avatarRenderStyle)
+    assertEquals("Sunset", vm.uiState.value.settings.workPeriod)
   }
 
   private class InMemorySharedPreferences : SharedPreferences {

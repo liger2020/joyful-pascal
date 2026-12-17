@@ -360,6 +360,98 @@ namespace JoyfulPascal.Desktop.AI
             return true;
         }
 
+        private static readonly string[] SafeGitBaseFlags =
+        {
+            "-c", "core.fsmonitor=false",
+            "-c", "core.hooksPath=NUL",
+            "-c", "diff.external=",
+            "-c", "core.pager=cat",
+            "--no-optional-locks"
+        };
+
+        public static string[] BuildSafeGitArgs(params string[] subcommandArgs)
+        {
+            int subLen = subcommandArgs != null ? subcommandArgs.Length : 0;
+            var result = new string[SafeGitBaseFlags.Length + subLen];
+            Array.Copy(SafeGitBaseFlags, 0, result, 0, SafeGitBaseFlags.Length);
+            if (subLen > 0)
+            {
+                Array.Copy(subcommandArgs, 0, result, SafeGitBaseFlags.Length, subLen);
+            }
+            return result;
+        }
+
+        public static string ResolveTrustedGitExecutablePath(string workingDir)
+        {
+            string normalizedWorkDir = string.Empty;
+            if (!string.IsNullOrWhiteSpace(workingDir))
+            {
+                try
+                {
+                    normalizedWorkDir = Path.GetFullPath(workingDir)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
+                }
+                catch (Exception)
+                {
+                    normalizedWorkDir = string.Empty;
+                }
+            }
+
+            var candidates = new List<string>(8);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(pf))
+            {
+                candidates.Add(Path.Combine(pf, "Git", "cmd", "git.exe"));
+                candidates.Add(Path.Combine(pf, "Git", "bin", "git.exe"));
+            }
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            if (!string.IsNullOrEmpty(pf86))
+            {
+                candidates.Add(Path.Combine(pf86, "Git", "cmd", "git.exe"));
+            }
+
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            string[] pathDirs = pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < pathDirs.Length; i++)
+            {
+                string rawEntry = pathDirs[i].Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(rawEntry) || rawEntry == "." || !Path.IsPathRooted(rawEntry))
+                {
+                    continue;
+                }
+                if (rawEntry.StartsWith(@"\\", StringComparison.Ordinal) || rawEntry.StartsWith("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                candidates.Add(Path.Combine(rawEntry, "git.exe"));
+            }
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                string cand = candidates[i];
+                try
+                {
+                    string full = Path.GetFullPath(cand);
+                    if (!string.IsNullOrEmpty(normalizedWorkDir) &&
+                        full.StartsWith(normalizedWorkDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (File.Exists(full) && !ManagedPdfTextExtractor.HasReparsePointInPath(full))
+                    {
+                        return full;
+                    }
+                }
+                catch (Exception)
+                {
+                    // Skip malformed PATH candidate
+                }
+            }
+
+            return string.Empty;
+        }
+
         public static bool TrySummarizeWorkspace(
             string rawDir,
             out string summary,
@@ -372,9 +464,26 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            string gitExe = ResolveTrustedGitExecutablePath(canonicalDir);
             ProcessRunner runner = runnerOverride ?? RunProcessSafe;
-            (bool stOk, string statusOut, string statusErr) = runner(canonicalDir, "git", new[] { "status", "--short" }, ProcessTimeoutMs);
-            (bool dfOk, string diffOut, string _) = runner(canonicalDir, "git", new[] { "diff", "--stat" }, ProcessTimeoutMs);
+            bool stOk = false;
+            string statusOut = string.Empty;
+            string statusErr = string.Empty;
+            bool dfOk = false;
+            string diffOut = string.Empty;
+
+            if (!string.IsNullOrEmpty(gitExe) || runnerOverride != null)
+            {
+                string execPath = !string.IsNullOrEmpty(gitExe) ? gitExe : "git";
+                string[] statusArgs = BuildSafeGitArgs("status", "--short");
+                string[] diffArgs = BuildSafeGitArgs("diff", "--no-ext-diff", "--stat");
+                (stOk, statusOut, statusErr) = runner(canonicalDir, execPath, statusArgs, ProcessTimeoutMs);
+                (dfOk, diffOut, _) = runner(canonicalDir, execPath, diffArgs, ProcessTimeoutMs);
+            }
+            else
+            {
+                statusErr = "trusted git executable not found";
+            }
 
             var sb = new StringBuilder();
             if (stOk)

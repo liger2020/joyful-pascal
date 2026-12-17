@@ -23,7 +23,18 @@ namespace JoyfulPascal.Desktop.Voice
     {
         public const int DefaultSampleRate = 24000;
 
-        private readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+        private readonly HttpClient _httpClient = new HttpClient(
+            new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false,
+                UseCookies = false
+            },
+            disposeHandler: true)
+        {
+            Timeout = TimeSpan.FromSeconds(4),
+            MaxResponseContentBufferSize = WavPcmParser.MaxWavBytes
+        };
         private bool _disposed;
 
         private readonly struct VowelFormants
@@ -196,11 +207,23 @@ namespace JoyfulPascal.Desktop.Voice
                     { "lyrics", lyricLines }
                 }, prettyPrint: false);
 
-                using var content = new StringContent(json, Encoding.UTF8, "application/json");
-                using HttpResponseMessage resp = await _httpClient.PostAsync(endpointUrl, content, ct).ConfigureAwait(false);
+                using var request = new HttpRequestMessage(HttpMethod.Post, endpointUrl)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                };
+                using HttpResponseMessage resp = await _httpClient
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) return null;
 
-                byte[] wavBytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                long? declaredLen = resp.Content.Headers.ContentLength;
+                if (declaredLen.HasValue && declaredLen.Value > WavPcmParser.MaxWavBytes)
+                {
+                    return null;
+                }
+
+                byte[] wavBytes = await ReadBoundedBytesAsync(resp.Content, WavPcmParser.MaxWavBytes, ct).ConfigureAwait(false);
+                if (wavBytes == null || wavBytes.Length == 0) return null;
                 if (!WavPcmParser.TryParseWavPcm16(wavBytes, out float[] samples, out int channels, out int rate, out _))
                 {
                     return null;
@@ -225,6 +248,27 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 return null;
             }
+        }
+
+        private static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, int maxBytes, CancellationToken ct)
+        {
+            using Stream stream = await content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buffer = new byte[16384];
+            int total = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                int read = await stream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes)
+                {
+                    return null;
+                }
+                ms.Write(buffer, 0, read);
+            }
+            return ms.ToArray();
         }
 
         public static PhonemeVisemeTimeline BuildVisemeTimeline(SingingSongPreset song)

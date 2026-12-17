@@ -32,6 +32,10 @@ namespace JoyfulPascal.Desktop.AI
         private static readonly Regex HeadingLineRegex = new Regex(
             @"^(?:#{1,6}\s+(.+)|(?:Chapter|Section)\s+[\w\.\-]+[:\.\s]*(.*)|(?:\d+(?:\.\d+)*)[.)]\s+([A-Z].{2,64}))$",
             RegexOptions.Compiled);
+        private static readonly Regex HtmlScriptStyleRegex = new Regex(
+            @"<(script|style)\b[^>]*>[\s\S]*?</\1\s*>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex HtmlTagRegex = new Regex("<[^>]+>", RegexOptions.Compiled);
 
         private readonly ICompanionStorage _storage;
         private readonly ILlmProvider _llmProvider;
@@ -93,7 +97,7 @@ namespace JoyfulPascal.Desktop.AI
             else
             {
                 extracted = File.ReadAllText(filePath, Encoding.UTF8);
-                if (string.Equals(ext, ".html", StringComparison.OrdinalIgnoreCase)) extracted = Regex.Replace(extracted, "<[^>]+>", " ");
+                if (string.Equals(ext, ".html", StringComparison.OrdinalIgnoreCase)) extracted = StripHtmlSafely(extracted);
             }
             return IngestText(fileName, extracted, sourceKind, out error);
         }
@@ -505,6 +509,13 @@ namespace JoyfulPascal.Desktop.AI
             var sb = new StringBuilder(unified.Length);
             for (int i = 0; i < unified.Length; i++) if (unified[i] == '\n' || unified[i] == '\t' || !char.IsControl(unified[i])) sb.Append(unified[i]);
             return sb.ToString().Trim();
+        }
+
+        public static string StripHtmlSafely(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return string.Empty;
+            string noBlocks = HtmlScriptStyleRegex.Replace(html, " ");
+            return HtmlTagRegex.Replace(noBlocks, " ");
         }
 
         private static string ComputeSha256Hex(string text)

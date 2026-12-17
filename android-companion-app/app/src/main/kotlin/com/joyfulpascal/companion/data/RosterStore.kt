@@ -145,7 +145,12 @@ internal class RosterStore(
 
   fun saveRosterStoreLocked(store: CharacterRosterStore): CharacterRosterStore {
     val safe = sanitizeRosterStore(store)
-    prefs.edit { putString(KEY_CHARACTER_ROSTER_ENCRYPTED, cryptoManager.encrypt(json.encodeToString(safe))) }
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+    if (encrypted == null) {
+      safeRepoLogW("RosterStore", "Refusing to persist plaintext roster store: encryption unavailable")
+      return safe
+    }
+    prefs.edit { putString(KEY_CHARACTER_ROSTER_ENCRYPTED, encrypted) }
     return safe
   }
 

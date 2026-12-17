@@ -252,7 +252,18 @@ namespace JoyfulPascal.Desktop.Voice
             _capture = audioCaptureOverride ?? new UnityFullDuplexMicCapture();
             _ownsCapture = audioCaptureOverride == null;
             _isTtsSpeakingProbe = isTtsSpeakingProbe ?? (() => _voiceManager != null && _voiceManager.IsSpeaking);
-            _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            _httpClient = new HttpClient(
+                new HttpClientHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseProxy = false,
+                    UseCookies = false
+                },
+                disposeHandler: true)
+            {
+                Timeout = TimeSpan.FromSeconds(2),
+                MaxResponseContentBufferSize = 256 * 1024
+            };
             _cts = new CancellationTokenSource();
             _eventBus?.Subscribe<SettingsUpdatedEvent>(HandleSettingsUpdated);
         }
@@ -646,8 +657,12 @@ namespace JoyfulPascal.Desktop.Voice
             }
         }
 
-        private async Task SendBackChannelLoopbackAsync(string url, float rms, CancellationToken ct)
+        public async Task<bool> SendBackChannelLoopbackAsync(string url, float rms, CancellationToken ct)
         {
+            if (_disposed || !LoopbackUrlValidator.IsValidLoopbackUrl(url))
+            {
+                return false;
+            }
             try
             {
                 string payload = MiniJson.Serialize(new Dictionary<string, object>
@@ -656,17 +671,23 @@ namespace JoyfulPascal.Desktop.Voice
                     { "cue", "mmhm" },
                     { "rms", Math.Round(rms, 4) }
                 }, prettyPrint: false);
-                using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-                using HttpResponseMessage response = await _httpClient.PostAsync(url, content, ct).ConfigureAwait(false);
-                _ = response.IsSuccessStatusCode;
+                using var request = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(payload, Encoding.UTF8, "application/json")
+                };
+                using HttpResponseMessage response = await _httpClient
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
+                return response.IsSuccessStatusCode;
             }
             catch (OperationCanceledException)
             {
-                // Expected on shutdown
+                return false;
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is InvalidOperationException)
             {
                 // Optional local CSM-1B/Moshi sidecar offline; silently continue
+                return false;
             }
         }
 

@@ -7,6 +7,8 @@ import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.sync.LanSyncClient
 import com.joyfulpascal.companion.ui.components.VrmViewportController
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 /**
  * Dependency-injectable [ViewModelProvider.Factory] for [MainScreenViewModel].
@@ -16,7 +18,8 @@ class MainScreenViewModelFactory(
   private val repositoryFactory: () -> DataRepository = { DataRepository(application.applicationContext) },
   private val engineFactory: () -> GeminiNanoEngine = { GeminiNanoEngine() },
   private val syncClientFactory: () -> LanSyncClient = { LanSyncClient() },
-  private val viewportControllerFactory: () -> VrmViewportController = { VrmViewportController() }
+  private val viewportControllerFactory: () -> VrmViewportController = { VrmViewportController() },
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModelProvider.Factory {
 
   @Suppress("UNCHECKED_CAST")
@@ -27,7 +30,8 @@ class MainScreenViewModelFactory(
         repository = repositoryFactory(),
         geminiNanoEngine = engineFactory(),
         lanSyncClient = syncClientFactory(),
-        viewportController = viewportControllerFactory()
+        viewportController = viewportControllerFactory(),
+        ioDispatcher = ioDispatcher
       ) as T
     }
     throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

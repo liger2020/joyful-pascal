@@ -164,10 +164,8 @@ internal class PhotoDiaryStoreManager(
 
   internal fun saveStoreLocked(store: PhotoDiaryStore): PhotoDiaryStore {
     val safe = sanitizeStore(store)
-    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
-    if (!cryptoManager.isEncrypted(encrypted)) {
-      throw IllegalStateException("Fail-closed metadata encryption failed for Photo Diary")
-    }
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed metadata encryption failed for Photo Diary")
     prefs.edit { putString(KEY_PHOTO_DIARY_STORE_ENCRYPTED, encrypted) }
     return safe
   }

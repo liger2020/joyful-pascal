@@ -46,9 +46,13 @@ internal class ChatAndMemoryStore(
 
   private val dbHelper = CompanionDatabaseHelper(context)
 
-  private fun buildMessageContentValues(msg: ChatMessage): ContentValues {
+  private fun buildMessageContentValues(msg: ChatMessage): ContentValues? {
     val safeMsg = DataRepository.sanitizeImportedChatMessage(msg)
-    val encryptedText = cryptoManager.encrypt(safeMsg.text)
+    val encryptedText = cryptoManager.encryptOrNull(safeMsg.text)
+    if (encryptedText == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext chat message: encryption unavailable")
+      return null
+    }
     return ContentValues().apply {
       put("id", safeMsg.id)
       put("role", safeMsg.role.name)
@@ -89,8 +93,8 @@ internal class ChatAndMemoryStore(
         val roleStr = cursor.getString(1)
         val rawText = cursor.getString(2)
         val text = if (!cryptoManager.isEncrypted(rawText)) {
-          val encrypted = cryptoManager.encrypt(rawText)
-          if (cryptoManager.isEncrypted(encrypted)) {
+          val encrypted = cryptoManager.encryptOrNull(rawText)
+          if (encrypted != null && cryptoManager.isEncrypted(encrypted)) {
             legacyMigrations.add(id to encrypted)
           }
           rawText
@@ -141,7 +145,9 @@ internal class ChatAndMemoryStore(
         gesture = "Wave",
         timestampMs = System.currentTimeMillis()
       )
-      db.insertWithOnConflict("chat_messages", null, buildMessageContentValues(welcome), SQLiteDatabase.CONFLICT_IGNORE)
+      buildMessageContentValues(welcome)?.let { cv ->
+        db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+      }
       listOf(welcome)
     } else {
       list.reversed()
@@ -151,7 +157,8 @@ internal class ChatAndMemoryStore(
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
       val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return@synchronized
-      db.insertWithOnConflict("chat_messages", null, buildMessageContentValues(msg), SQLiteDatabase.CONFLICT_REPLACE)
+      val cv = buildMessageContentValues(msg) ?: return@synchronized
+      db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
   }
 
@@ -170,7 +177,9 @@ internal class ChatAndMemoryStore(
         val cv = buildMessageContentValues(fresh)
         db.transaction {
           delete("chat_messages", null, null)
-          insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+          if (cv != null) {
+            insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+          }
         }
       }
       listOf(fresh)
@@ -185,8 +194,8 @@ internal class ChatAndMemoryStore(
         val id = cursor.getLong(0)
         val raw = cursor.getString(1)
         if (!cryptoManager.isEncrypted(raw)) {
-          val encrypted = cryptoManager.encrypt(raw)
-          if (cryptoManager.isEncrypted(encrypted)) {
+          val encrypted = cryptoManager.encryptOrNull(raw)
+          if (encrypted != null && cryptoManager.isEncrypted(encrypted)) {
             legacyMigrations.add(id to encrypted)
           }
           facts.add(raw)
@@ -216,16 +225,19 @@ internal class ChatAndMemoryStore(
         "Miyuki's 3D avatar is Shiba Miyuki V9.1 (shiba_miyuki.vrm & shiba_miyuki.glb: 126,086 triangles, 54 humanoid bones, 19 expressions, 15 SpringBone physics chains)."
       )
       val now = System.currentTimeMillis()
-      db.transaction {
-        for (defaultFact in defaults) {
-          val cv = ContentValues().apply {
-            put("fact", cryptoManager.encrypt(defaultFact))
-            put("created_at", now)
+      val encryptedDefaults = defaults.mapNotNull { defaultFact -> cryptoManager.encryptOrNull(defaultFact) }
+      if (encryptedDefaults.size == defaults.size) {
+        db.transaction {
+          for (encFact in encryptedDefaults) {
+            val cv = ContentValues().apply {
+              put("fact", encFact)
+              put("created_at", now)
+            }
+            insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
           }
-          insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
         }
+        prefs.edit { putBoolean(KEY_DEFAULT_MEMORIES_SEEDED, true) }
       }
-      prefs.edit { putBoolean(KEY_DEFAULT_MEMORIES_SEEDED, true) }
       facts.addAll(defaults)
     }
 
@@ -250,11 +262,16 @@ internal class ChatAndMemoryStore(
       val updatedPinned = if (db != null) {
         val existing = readAndMigratePinnedMemoriesLocked(db)
         if (trimmed.isNotEmpty() && !existing.contains(trimmed)) {
-          val cv = ContentValues().apply {
-            put("fact", cryptoManager.encrypt(trimmed))
-            put("created_at", System.currentTimeMillis())
+          val encrypted = cryptoManager.encryptOrNull(trimmed)
+          if (encrypted != null) {
+            val cv = ContentValues().apply {
+              put("fact", encrypted)
+              put("created_at", System.currentTimeMillis())
+            }
+            db.insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+          } else {
+            safeRepoLogW(TAG, "Refusing to persist plaintext pinned memory: encryption unavailable")
           }
-          db.insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
           existing + trimmed
         } else {
           existing
@@ -356,7 +373,11 @@ internal class ChatAndMemoryStore(
 
   private fun saveMemoryBlocksPrefsLocked(blocks: List<MemoryBlock>) {
     val jsonString = json.encodeToString(blocks.take(MAX_MEMORY_BLOCKS))
-    val encrypted = cryptoManager.encrypt(jsonString)
+    val encrypted = cryptoManager.encryptOrNull(jsonString)
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext memory blocks: encryption unavailable")
+      return
+    }
     prefs.edit { putString(KEY_MEMORY_BLOCKS_ENCRYPTED, encrypted) }
   }
 
@@ -393,11 +414,16 @@ internal class ChatAndMemoryStore(
     val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return
     val pinned = blocks.filter { it.isPinned }.map { it.content.trim() }.distinct().take(MAX_PINNED_MEMORIES)
     val now = System.currentTimeMillis()
+    val encryptedFacts = pinned.mapNotNull { fact -> cryptoManager.encryptOrNull(fact) }
+    if (encryptedFacts.size != pinned.size) {
+      safeRepoLogW(TAG, "Refusing to overwrite pinned_memories table: encryption unavailable")
+      return
+    }
     db.transaction {
       delete("pinned_memories", null, null)
-      for (fact in pinned) {
+      for (encFact in encryptedFacts) {
         val cv = ContentValues().apply {
-          put("fact", cryptoManager.encrypt(fact))
+          put("fact", encFact)
           put("created_at", now)
         }
         insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
@@ -607,11 +633,16 @@ internal class ChatAndMemoryStore(
         .sortedBy { it.timestampMs }
         .takeLast(MAX_CHAT_HISTORY)
         .map { DataRepository.sanitizeImportedChatMessage(it) }
-      db.transaction {
-        delete("chat_messages", null, null)
-        for (msg in safeChat) {
-          insertWithOnConflict("chat_messages", null, buildMessageContentValues(msg), SQLiteDatabase.CONFLICT_REPLACE)
+      val encodedRows = safeChat.mapNotNull { msg -> buildMessageContentValues(msg) }
+      if (encodedRows.size == safeChat.size) {
+        db.transaction {
+          delete("chat_messages", null, null)
+          for (cv in encodedRows) {
+            insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+          }
         }
+      } else {
+        safeRepoLogW(TAG, "Refusing to persist merged chat history: encryption unavailable")
       }
     }
   }

@@ -40,8 +40,15 @@ class LocalRagStudyEngine(
     val ALLOWED_EXTENSIONS = setOf("pdf", "md", "txt", "cs", "kt", "py", "js", "ts", "json", "csv", "xml", "html")
     private val FALLBACK_DISTRACTORS = listOf("Encapsulation", "Polymorphism", "Concurrency", "Normalization", "Backpropagation", "Memoization")
     private val HEADING_LINE_REGEX = Regex("""^(?:#{1,6}\s+(.+)|(?:Chapter|Section)\s+[\w.\-]+[:.\s]*(.*)|(?:\d+(?:\.\d+)*)[.)]\s+([A-Z].{2,64}))$""")
+    private val HTML_SCRIPT_STYLE_REGEX = Regex("""<(script|style)\b[^>]*>[\s\S]*?</\1\s*>""", RegexOption.IGNORE_CASE)
     private val HTML_TAG_REGEX = Regex("<[^>]+>")
     private val MULTI_WS_REGEX = Regex("\\s+")
+
+    internal fun stripHtmlSafely(raw: String): String {
+      if (raw.isEmpty()) return ""
+      val noBlocks = HTML_SCRIPT_STYLE_REGEX.replace(raw, " ")
+      return HTML_TAG_REGEX.replace(noBlocks, " ")
+    }
   }
 
   private val quizCursor = AtomicInteger(0)
@@ -97,7 +104,7 @@ class LocalRagStudyEngine(
       pdfRes.getOrThrow()
     } else {
       val raw = String(bytes, Charsets.UTF_8)
-      if (ext == "html") HTML_TAG_REGEX.replace(raw, " ") else raw
+      if (ext == "html") stripHtmlSafely(raw) else raw
     }
     return ingestText(safeName, extracted, ext)
   }

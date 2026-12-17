@@ -170,7 +170,11 @@ internal class RagKnowledgeStoreManager(
 
   internal fun saveStoreLocked(store: RagKnowledgeStore): RagKnowledgeStore {
     val safe = sanitizeStore(store)
-    val encrypted = cryptoManager.encrypt(json.encodeToString(safe))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext RAG knowledge store: encryption unavailable")
+      return safe
+    }
     prefs.edit { putString(KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED, encrypted) }
     return safe
   }

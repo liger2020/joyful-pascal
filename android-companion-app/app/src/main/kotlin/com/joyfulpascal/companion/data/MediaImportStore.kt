@@ -131,7 +131,11 @@ internal class MediaImportStore(
         }
       }
     }
-    val encrypted = cryptoManager.encrypt(json.encodeToString(kept))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(kept))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext imported VRMA dance index: encryption unavailable")
+      return@synchronized
+    }
     prefs.edit { putString(KEY_IMPORTED_VRMA_DANCES_ENCRYPTED, encrypted) }
   }
 
