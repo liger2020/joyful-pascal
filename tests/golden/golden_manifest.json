@@ -1,0 +1,22 @@
+{
+  "splat": {
+    "file": "golden_room.splat",
+    "expectedCount": 4
+  },
+  "ply": {
+    "file": "golden_room.ply",
+    "expectedCount": 4
+  },
+  "pdf": {
+    "file": "golden_study.pdf",
+    "expectedSubstrings": [
+      "Miyuki Golden Uncompressed Theorem 42",
+      "Quantum",
+      "FlateDecode",
+      "Verification"
+    ]
+  },
+  "lanMerge": {
+    "file": "golden_lan_merge.json"
+  }
+}

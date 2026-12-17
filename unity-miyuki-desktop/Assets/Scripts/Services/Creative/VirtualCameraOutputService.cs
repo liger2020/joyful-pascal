@@ -14,6 +14,7 @@ using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Debug = UnityEngine.Debug;
 
 namespace JoyfulPascal.Desktop.Creative
@@ -909,6 +910,27 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly VirtualCameraConfig _config = new VirtualCameraConfig();
         private readonly VirtualCameraStatus _status = new VirtualCameraStatus();
 
+        private const int AsyncRingSlotCount = 2;
+
+        private sealed class AsyncReadbackSlot
+        {
+            public RenderTexture RenderTarget;
+            public AsyncGPUReadbackRequest Request;
+            public bool InFlight;
+            public int Width;
+            public int Height;
+            public CleanCaptureBackgroundMode BgMode;
+            public int Generation;
+        }
+
+        private readonly AsyncReadbackSlot[] _readbackRing = new AsyncReadbackSlot[AsyncRingSlotCount];
+        private int _nextRingSlot;
+        private int _ringWidth;
+        private int _ringHeight;
+        private int _readbackGeneration;
+        private byte[] _readbackScratch = Array.Empty<byte>();
+        private byte[] _readbackTopDownScratch = Array.Empty<byte>();
+
         private Texture2D _encodeTexture;
         private byte[] _flipScratch = Array.Empty<byte>();
         private int _encodeTexW;
@@ -916,6 +938,21 @@ namespace JoyfulPascal.Desktop.Creative
         private TextureFormat _encodeTexFormat;
         private float _frameTimer;
         private bool _disposed;
+
+        public int PersistentRenderTextureAllocations { get; private set; }
+        public int AsyncReadbackFramesPublished { get; private set; }
+        public int ActiveRingSlotCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _readbackRing.Length; i++)
+                {
+                    if (_readbackRing[i] != null && _readbackRing[i].RenderTarget != null) count++;
+                }
+                return count;
+            }
+        }
 
         public VirtualCameraOutputService(
             MiyukiUnityBridge bridge,
@@ -1028,6 +1065,7 @@ namespace JoyfulPascal.Desktop.Creative
                     : $"OBS Browser Source Active (:{_status.Port})";
             }
             _frameTimer = 0f;
+            AsyncReadbackFramesPublished = 0;
 
             // Publish an immediate initial frame so OBS or tests connecting immediately get a valid JPEG
             CaptureAndPublishSingleFrame();
@@ -1037,8 +1075,10 @@ namespace JoyfulPascal.Desktop.Creative
 
         public void Stop()
         {
+            _readbackGeneration++;
             _loopbackSink.Stop();
             _secondarySink?.Stop();
+            ReleaseReadbackRing();
             ReleaseEncodeTexture();
 
             lock (_telemetryGate)
@@ -1059,12 +1099,176 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed || !_status.IsRunning) return;
 
+            PollCompletedReadbacks();
+
             float interval = 1f / Math.Clamp(_config.TargetFps, 5, 60);
             _frameTimer += Mathf.Clamp(deltaTime, 0f, 0.25f);
             if (_frameTimer < interval) return;
             _frameTimer %= interval;
 
-            CaptureAndPublishSingleFrame();
+            if (ShouldUseAsyncReadbackPath())
+            {
+                EnqueueAsyncReadbackFrame();
+            }
+            else
+            {
+                CaptureAndPublishSingleFrame();
+            }
+        }
+
+        private bool ShouldUseAsyncReadbackPath()
+        {
+            return _frameCaptureOverride == null &&
+                   _bridge != null &&
+                   Application.isPlaying &&
+                   SystemInfo.supportsAsyncGPUReadback;
+        }
+
+        private void EnsureReadbackRing(int w, int h)
+        {
+            if (_ringWidth == w && _ringHeight == h && _readbackRing[0] != null && _readbackRing[0].RenderTarget != null)
+            {
+                return;
+            }
+            ReleaseReadbackRing();
+            _ringWidth = w;
+            _ringHeight = h;
+            _nextRingSlot = 0;
+            for (int i = 0; i < AsyncRingSlotCount; i++)
+            {
+                var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32)
+                {
+                    antiAliasing = 1,
+                    name = $"MiyukiVirtualCamSlot_{i}"
+                };
+                rt.Create();
+                PersistentRenderTextureAllocations++;
+                _readbackRing[i] = new AsyncReadbackSlot
+                {
+                    RenderTarget = rt,
+                    Width = w,
+                    Height = h,
+                    InFlight = false,
+                    Generation = _readbackGeneration
+                };
+            }
+        }
+
+        private void ReleaseReadbackRing()
+        {
+            for (int i = 0; i < _readbackRing.Length; i++)
+            {
+                AsyncReadbackSlot slot = _readbackRing[i];
+                if (slot == null) continue;
+                slot.InFlight = false;
+                if (slot.RenderTarget != null)
+                {
+                    slot.RenderTarget.Release();
+                    if (Application.isPlaying) UnityEngine.Object.Destroy(slot.RenderTarget);
+                    else UnityEngine.Object.DestroyImmediate(slot.RenderTarget);
+                    slot.RenderTarget = null;
+                }
+                _readbackRing[i] = null;
+            }
+            _ringWidth = 0;
+            _ringHeight = 0;
+        }
+
+        public bool EnqueueAsyncReadbackFrame()
+        {
+            if (_disposed || !_status.IsRunning || !ShouldUseAsyncReadbackPath()) return false;
+
+            int w = Math.Clamp(_config.Width, 16, 3840);
+            int h = Math.Clamp(_config.Height, 16, 2160);
+            CleanCaptureBackgroundMode bg = _config.BackgroundMode;
+            EnsureReadbackRing(w, h);
+
+            AsyncReadbackSlot chosen = null;
+            for (int attempt = 0; attempt < AsyncRingSlotCount; attempt++)
+            {
+                int idx = (_nextRingSlot + attempt) % AsyncRingSlotCount;
+                AsyncReadbackSlot candidate = _readbackRing[idx];
+                if (candidate != null && candidate.RenderTarget != null && !candidate.InFlight)
+                {
+                    chosen = candidate;
+                    _nextRingSlot = (idx + 1) % AsyncRingSlotCount;
+                    break;
+                }
+            }
+            if (chosen == null)
+            {
+                // All ring slots are still reading back on GPU; apply backpressure without stalling
+                return false;
+            }
+
+            if (!_bridge.RenderCleanFrameToTarget(chosen.RenderTarget, bg))
+            {
+                return false;
+            }
+
+            chosen.Width = w;
+            chosen.Height = h;
+            chosen.BgMode = bg;
+            chosen.Generation = _readbackGeneration;
+            chosen.Request = AsyncGPUReadback.Request(chosen.RenderTarget, 0, TextureFormat.RGBA32);
+            chosen.InFlight = true;
+            return true;
+        }
+
+        public int PollCompletedReadbacks()
+        {
+            int published = 0;
+            for (int i = 0; i < _readbackRing.Length; i++)
+            {
+                AsyncReadbackSlot slot = _readbackRing[i];
+                if (slot == null || !slot.InFlight) continue;
+                if (!slot.Request.done) continue;
+
+                slot.InFlight = false;
+                if (_disposed || !_status.IsRunning || slot.Generation != _readbackGeneration || slot.Request.hasError)
+                {
+                    continue;
+                }
+
+                var nativeData = slot.Request.GetData<byte>();
+                int expectedLen = slot.Width * slot.Height * 4;
+                if (!nativeData.IsCreated || nativeData.Length != expectedLen)
+                {
+                    continue;
+                }
+
+                if (_readbackScratch.Length != expectedLen)
+                {
+                    _readbackScratch = new byte[expectedLen];
+                }
+                nativeData.CopyTo(_readbackScratch);
+
+                byte[] topDownRgba;
+                if (SystemInfo.graphicsUVStartsAtTop)
+                {
+                    topDownRgba = _readbackScratch;
+                }
+                else
+                {
+                    if (_readbackTopDownScratch.Length != expectedLen)
+                    {
+                        _readbackTopDownScratch = new byte[expectedLen];
+                    }
+                    int stride = slot.Width * 4;
+                    for (int y = 0; y < slot.Height; y++)
+                    {
+                        Buffer.BlockCopy(_readbackScratch, y * stride, _readbackTopDownScratch, (slot.Height - 1 - y) * stride, stride);
+                    }
+                    topDownRgba = _readbackTopDownScratch;
+                }
+
+                if (PublishRawTopDownFrame(topDownRgba, slot.Width, slot.Height, slot.BgMode))
+                {
+                    AsyncReadbackFramesPublished++;
+                    published++;
+                }
+            }
+            return published;
         }
 
         public bool CaptureAndPublishSingleFrame()
@@ -1094,6 +1298,11 @@ namespace JoyfulPascal.Desktop.Creative
                 return false;
             }
 
+            return PublishRawTopDownFrame(rawPixels, w, h, bg);
+        }
+
+        private bool PublishRawTopDownFrame(byte[] rawPixels, int w, int h, CleanCaptureBackgroundMode bg)
+        {
             EncodeFrameBuffers(rawPixels, w, h, bg, _config.JpegQuality, out byte[] jpegBytes, out byte[] pngBytes);
             if (jpegBytes == null || jpegBytes.Length == 0)
             {

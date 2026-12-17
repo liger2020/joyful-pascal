@@ -6,21 +6,24 @@ on:
   pull_request:
     branches: [master, main]
 
+permissions:
+  contents: read
+
 jobs:
   parity-python-and-guardrails:
-    name: Parity, Python Tests & Guardrails
+    name: Parity, Python Tests, Secret Scan & Guardrails
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
-      - name: Install Python test dependencies
-        run: python -m pip install --upgrade pip pytest numpy scipy pillow av jsonschema
+      - name: Install pinned Python test dependencies
+        run: python -m pip install -r requirements-ci.txt
 
       - name: Check Desktop / Studio parity
         run: python tools/parity/check_parity.py
@@ -28,12 +31,12 @@ jobs:
       - name: Run Python test suite
         run: pytest tests/python -q
 
-      - name: Run static guardrail audit
+      - name: Run static guardrail and secret-scan audit
         shell: python
         run: |
           import hashlib
-          import os
           import re
+          import subprocess
           import sys
           from pathlib import Path
 
@@ -93,32 +96,53 @@ jobs:
           for log_file in repo_root.glob("unity_*.log"):
               errors.append(f"Root log file found: {log_file.name}")
 
+          # 6. Lightweight secret scan across tracked text source files
+          secret_patterns = [
+              ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----")),
+              ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,})\b")),
+              ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+              ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+              ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b")),
+          ]
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          text_exts = {".cs", ".kt", ".kts", ".py", ".ps1", ".js", ".html", ".json", ".xml", ".yml", ".yaml", ".md", ".txt", ".shader", ".hlsl"}
+          for rel in tracked:
+              p = repo_root / rel
+              if not p.is_file() or p.suffix.lower() not in text_exts or p.stat().st_size > 2_000_000:
+                  continue
+              if rel == ".github/workflows/ci.yml":
+                  continue
+              content = p.read_text(encoding="utf-8", errors="ignore")
+              for label, pat in secret_patterns:
+                  if pat.search(content):
+                      errors.append(f"Potential secret ({label}) detected in {rel}")
+
           if errors:
               for e in errors:
                   print(f"ERROR: {e}", file=sys.stderr)
               sys.exit(1)
-          print("All static guardrails passed.")
+          print("All static guardrails and secret checks passed.")
 
   android-build-test-lint:
-    name: Android Unit Test, Lint & R8 Release
+    name: Android Unit Test, Instrumentation Compile, Lint & R8 Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
 
       - name: Grant execute permission for gradlew
         working-directory: android-companion-app
         run: chmod +x gradlew
 
-      - name: Run unit tests, lint, and R8 release build
+      - name: Run unit tests, instrumentation test compile, lint, and R8 release build
         working-directory: android-companion-app
-        run: ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
+        run: ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin lintDebug assembleRelease --no-daemon -Dorg.gradle.java.home="$JAVA_HOME" -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"

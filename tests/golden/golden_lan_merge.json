@@ -1,0 +1,169 @@
+{
+  "local": {
+    "schemaVersion": 2,
+    "exportedAtMs": 1765700001000,
+    "settings": {
+      "characterName": "Shiba Miyuki",
+      "backdropPreset": "Cozy Study Desk",
+      "weatherPreset": "Clear",
+      "livelinessPreset": "natural",
+      "activeModelSource": "shiba_miyuki.vrm"
+    },
+    "desktopSettings": {
+      "dailyFocusHistory": [
+        {
+          "dateIso": "2026-12-15",
+          "focusMinutes": 35,
+          "sessions": 1
+        },
+        {
+          "dateIso": "2026-12-16",
+          "focusMinutes": 50,
+          "sessions": 2
+        }
+      ]
+    },
+    "dailyFocusHistory": [
+      {
+        "dateIso": "2026-12-15",
+        "focusMinutes": 35,
+        "sessions": 1
+      },
+      {
+        "dateIso": "2026-12-16",
+        "focusMinutes": 50,
+        "sessions": 2
+      }
+    ],
+    "pinnedMemories": [
+      "Loves matcha tea"
+    ],
+    "memoryBlocks": [
+      {
+        "id": "mem_1",
+        "category": "Preferences",
+        "content": "Loves matcha tea",
+        "confidence": 0.9,
+        "createdAtMs": 1765700000100,
+        "updatedAtMs": 1765700000100,
+        "sourceSessionId": "s1",
+        "isPinned": true
+      }
+    ],
+    "chatHistory": [
+      {
+        "id": "msg_1",
+        "role": "USER",
+        "text": "Good morning Miyuki!",
+        "emotion": "neutral",
+        "gesture": "Idle",
+        "timestampMs": 1765700000100
+      },
+      {
+        "id": "msg_2",
+        "role": "ASSISTANT",
+        "text": "Good morning! Ready to study?",
+        "emotion": "happy",
+        "gesture": "Wave",
+        "timestampMs": 1765700000200
+      }
+    ]
+  },
+  "remote": {
+    "schemaVersion": 2,
+    "exportedAtMs": 1765700005000,
+    "settings": {
+      "characterName": "Shiba Miyuki",
+      "backdropPreset": "Anime Room",
+      "weatherPreset": "Snowflakes",
+      "livelinessPreset": "expressive",
+      "activeModelSource": "shiba_miyuki_v2_mobile.vrm"
+    },
+    "desktopSettings": {
+      "dailyFocusHistory": [
+        {
+          "dateIso": "2026-12-16",
+          "focusMinutes": 75,
+          "sessions": 3
+        },
+        {
+          "dateIso": "2026-12-17",
+          "focusMinutes": 25,
+          "sessions": 1
+        }
+      ]
+    },
+    "dailyFocusHistory": [
+      {
+        "dateIso": "2026-12-16",
+        "focusMinutes": 75,
+        "sessions": 3
+      },
+      {
+        "dateIso": "2026-12-17",
+        "focusMinutes": 25,
+        "sessions": 1
+      }
+    ],
+    "pinnedMemories": [
+      "Prefers quiet rain ambience"
+    ],
+    "memoryBlocks": [
+      {
+        "id": "mem_1",
+        "category": "Preferences",
+        "content": "Loves matcha tea",
+        "confidence": 0.95,
+        "createdAtMs": 1765700000100,
+        "updatedAtMs": 1765700003000,
+        "sourceSessionId": "s2",
+        "isPinned": true
+      },
+      {
+        "id": "mem_2",
+        "category": "Projects",
+        "content": "Prefers quiet rain ambience",
+        "confidence": 0.88,
+        "createdAtMs": 1765700004000,
+        "updatedAtMs": 1765700004000,
+        "sourceSessionId": "s2",
+        "isPinned": true
+      }
+    ],
+    "chatHistory": [
+      {
+        "id": "msg_2",
+        "role": "ASSISTANT",
+        "text": "Good morning! Ready to study?",
+        "emotion": "happy",
+        "gesture": "Wave",
+        "timestampMs": 1765700000200
+      },
+      {
+        "id": "msg_3",
+        "role": "USER",
+        "text": "Let us review chapter 4.",
+        "emotion": "neutral",
+        "gesture": "Idle",
+        "timestampMs": 1765700004500
+      }
+    ]
+  },
+  "expected": {
+    "adoptedRemoteSettings": true,
+    "exportedAtMs": 1765700005000,
+    "weatherPreset": "Snowflakes",
+    "chatIdsOrdered": [
+      "msg_1",
+      "msg_2",
+      "msg_3"
+    ],
+    "memoryBlockCount": 2,
+    "pinnedCount": 2,
+    "focusByDate": {
+      "2026-12-15": 35,
+      "2026-12-16": 75,
+      "2026-12-17": 25
+    }
+  }
+}

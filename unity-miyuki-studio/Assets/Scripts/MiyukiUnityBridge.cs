@@ -2081,17 +2081,15 @@ namespace JoyfulPascal.Companion
             return CaptureCleanRenderTextureInternal(width, height, bgMode, encodePng);
         }
 
-        private byte[] CaptureCleanRenderTextureInternal(
-            int width,
-            int height,
-            CleanCaptureBackgroundMode bgMode,
-            bool encodePng)
+        /// <summary>
+        /// Renders a clean world frame (no UI overlay, with optional Studio / Chroma / Transparent alpha backdrop)
+        /// directly into a caller-managed persistent RenderTexture without allocating or calling ReadPixels.
+        /// </summary>
+        public bool RenderCleanFrameToTarget(RenderTexture targetRt, CleanCaptureBackgroundMode bgMode)
         {
             Camera baseWorldCam = mainCamera != null ? mainCamera : Camera.main;
-            if (baseWorldCam == null) return Array.Empty<byte>();
-
-            int w = Mathf.Clamp(width, 16, 4096);
-            int h = Mathf.Clamp(height, 16, 4096);
+            if (baseWorldCam == null || targetRt == null) return false;
+            if (!targetRt.IsCreated() && !targetRt.Create()) return false;
 
             UniversalAdditionalCameraData urpCam = baseWorldCam.GetComponent<UniversalAdditionalCameraData>();
             Camera uiOverlayCam = null;
@@ -2132,8 +2130,6 @@ namespace JoyfulPascal.Companion
             bool prevContactShadowCaptureHidden = contactShadow != null && contactShadow.IsCaptureHidden;
             bool prevWeatherCaptureHidden = environmentDirector != null && environmentDirector.IsWeatherCaptureHidden;
 
-            RenderTexture tempRt = null;
-            Texture2D tempTex = null;
             try
             {
                 if (uiOverlayCam != null)
@@ -2201,35 +2197,10 @@ namespace JoyfulPascal.Companion
                     Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
                 }
 
-                tempRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
-                tempRt.Create();
-
-                baseWorldCam.targetTexture = tempRt;
-                RenderTexture.active = tempRt;
+                baseWorldCam.targetTexture = targetRt;
+                RenderTexture.active = targetRt;
                 baseWorldCam.Render();
-
-                bool wantRgba = bgMode == CleanCaptureBackgroundMode.TransparentAlpha;
-                tempTex = new Texture2D(w, h, wantRgba ? TextureFormat.RGBA32 : TextureFormat.RGB24, false);
-                tempTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tempTex.Apply();
-
-                if (encodePng)
-                {
-                    return tempTex.EncodeToPNG();
-                }
-
-                byte[] rawPixels = tempTex.GetRawTextureData();
-                int stride = w * (wantRgba ? 4 : 3);
-                byte[] rowBuf = new byte[stride];
-                for (int y = 0; y < h / 2; y++)
-                {
-                    int topOff = y * stride;
-                    int botOff = (h - 1 - y) * stride;
-                    Buffer.BlockCopy(rawPixels, topOff, rowBuf, 0, stride);
-                    Buffer.BlockCopy(rawPixels, botOff, rawPixels, topOff, stride);
-                    Buffer.BlockCopy(rowBuf, 0, rawPixels, botOff, stride);
-                }
-                return rawPixels;
+                return true;
             }
             finally
             {
@@ -2277,7 +2248,61 @@ namespace JoyfulPascal.Companion
                 {
                     Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, prevOverlaySsaaActive);
                 }
+            }
+        }
 
+        private byte[] CaptureCleanRenderTextureInternal(
+            int width,
+            int height,
+            CleanCaptureBackgroundMode bgMode,
+            bool encodePng)
+        {
+            Camera baseWorldCam = mainCamera != null ? mainCamera : Camera.main;
+            if (baseWorldCam == null) return Array.Empty<byte>();
+
+            int w = Mathf.Clamp(width, 16, 4096);
+            int h = Mathf.Clamp(height, 16, 4096);
+
+            RenderTexture prevActiveRt = RenderTexture.active;
+            RenderTexture tempRt = null;
+            Texture2D tempTex = null;
+            try
+            {
+                tempRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+                tempRt.Create();
+
+                if (!RenderCleanFrameToTarget(tempRt, bgMode))
+                {
+                    return Array.Empty<byte>();
+                }
+
+                RenderTexture.active = tempRt;
+                bool wantRgba = bgMode == CleanCaptureBackgroundMode.TransparentAlpha;
+                tempTex = new Texture2D(w, h, wantRgba ? TextureFormat.RGBA32 : TextureFormat.RGB24, false);
+                tempTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                tempTex.Apply();
+
+                if (encodePng)
+                {
+                    return tempTex.EncodeToPNG();
+                }
+
+                byte[] rawPixels = tempTex.GetRawTextureData();
+                int stride = w * (wantRgba ? 4 : 3);
+                byte[] rowBuf = new byte[stride];
+                for (int y = 0; y < h / 2; y++)
+                {
+                    int topOff = y * stride;
+                    int botOff = (h - 1 - y) * stride;
+                    Buffer.BlockCopy(rawPixels, topOff, rowBuf, 0, stride);
+                    Buffer.BlockCopy(rawPixels, botOff, rawPixels, topOff, stride);
+                    Buffer.BlockCopy(rowBuf, 0, rawPixels, botOff, stride);
+                }
+                return rawPixels;
+            }
+            finally
+            {
+                RenderTexture.active = prevActiveRt;
                 if (tempTex != null)
                 {
                     if (Application.isPlaying) Destroy(tempTex);

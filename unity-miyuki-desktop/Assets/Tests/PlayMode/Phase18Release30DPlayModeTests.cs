@@ -435,5 +435,51 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 UnityEngine.Object.Destroy(rt);
             }
         }
+
+        [UnityTest]
+        public IEnumerator VirtualCameraOutputService_ReusesPersistentRtAndPublishesAsyncReadbackFrames()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(SystemInfo.supportsAsyncGPUReadback, Is.True, "Live GPU PlayMode must support AsyncGPUReadback");
+
+            using var vcam = new VirtualCameraOutputService(bridge);
+            bool started = vcam.Start(new VirtualCameraConfig
+            {
+                Width = 320,
+                Height = 180,
+                TargetFps = 30,
+                JpegQuality = 75,
+                BackgroundMode = CleanCaptureBackgroundMode.Studio,
+                EnableDeviceBridge = false,
+                Port = 0
+            }, probeDeviceBridge: false);
+            Assert.That(started, Is.True);
+
+            // Pump frames across GPU ticks; verify 2-slot ring is allocated ONCE and publishes >= 3 async readbacks
+            int guardFrames = 0;
+            while (vcam.AsyncReadbackFramesPublished < 3 && guardFrames < 180)
+            {
+                vcam.Tick(0.04f);
+                yield return null;
+                vcam.PollCompletedReadbacks();
+                guardFrames++;
+            }
+
+            Assert.That(vcam.AsyncReadbackFramesPublished, Is.GreaterThanOrEqualTo(3),
+                $"Expected >= 3 AsyncGPUReadback frames published within {guardFrames} frames");
+            Assert.That(vcam.PersistentRenderTextureAllocations, Is.EqualTo(2),
+                "Streaming must allocate strictly the 2-slot persistent RenderTexture ring (zero per-frame RT allocations)");
+            Assert.That(vcam.ActiveRingSlotCount, Is.EqualTo(2));
+            Assert.That(vcam.Status.FramesPublished, Is.GreaterThanOrEqualTo(4));
+
+            // Verify Stop() cleanly releases persistent ring RenderTextures
+            vcam.Stop();
+            Assert.That(vcam.ActiveRingSlotCount, Is.EqualTo(0));
+        }
     }
 }
