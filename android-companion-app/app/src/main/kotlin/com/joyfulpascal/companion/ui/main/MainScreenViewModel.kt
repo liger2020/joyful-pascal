@@ -156,10 +156,6 @@ class MainScreenViewModel(
   private var gestureResetJob: Job? = null
   private var memoryExtractionJob: Job? = null
   private var lanSyncJob: Job? = null
-  private var dancePracticeJob: Job? = null
-  private var snapshotTimeoutJob: Job? = null
-  private var pendingPhotoTitle: String = ""
-  private var pendingPhotoCaption: String = ""
   private var lastTouchReactionMs: Long = 0L
   private var hasExplicitActivity: Boolean = false
   @Volatile private var hasUserToggledSoundscape: Boolean = false
@@ -234,6 +230,40 @@ class MainScreenViewModel(
     onDuckSoundscape = { duck ->
       soundscapeEngine.setTtsDucking(duck || _uiState.value.isSpeaking)
     }
+  )
+
+  private val studyCoachDelegate = StudyCoachDelegate(
+    application = application,
+    scope = viewModelScope,
+    ioDispatcher = ioDispatcher,
+    uiState = _uiState,
+    ragStudyEngine = ragStudyEngine,
+    geminiNanoEngine = geminiNanoEngine
+  )
+
+  private val rosterAndDanceDelegate = RosterAndDanceDelegate(
+    scope = viewModelScope,
+    repository = repository,
+    viewportController = viewportController,
+    uiState = _uiState,
+    markRosterMutated = { hasUserMutatedRoster = true },
+    onSwitchBundledModel = ::switchBundledModel,
+    onSetAvatarRenderStyle = ::setAvatarRenderStyle,
+    onSetVrmaDanceSpeed = ::setVrmaDanceSpeed,
+    onPlayVrmaDance = ::playVrmaDance,
+    onStopVrmaDance = ::stopVrmaDance
+  )
+
+  private val creativeAndPackDelegate = CreativeAndPackDelegate(
+    scope = viewModelScope,
+    ioDispatcher = ioDispatcher,
+    repository = repository,
+    viewportController = viewportController,
+    voiceManager = voiceManager,
+    singingController = singingController,
+    uiState = _uiState,
+    onSetRoomStage = ::setRoomStage,
+    onSetEmotion = ::setEmotion
   )
 
   init {
@@ -323,9 +353,9 @@ class MainScreenViewModel(
         soundscapeEngine.updateSettings(savedSoundscape, persist = false)
       }
       storyEngine.replaceStoredArcs(savedArcs)
-      val initialVoiceManifest = resolveVoiceManifestLockedIo(savedModPacks.activeVoicePackId, savedModPacks.packs)
+      val initialVoiceManifest = creativeAndPackDelegate.resolveVoiceManifestLockedIo(savedModPacks.activeVoicePackId, savedModPacks.packs)
       withContext(Dispatchers.Main) {
-        applyVoicePackToManager(savedModPacks.activeVoicePackId, initialVoiceManifest)
+        creativeAndPackDelegate.applyVoicePackToManager(savedModPacks.activeVoicePackId, initialVoiceManifest)
       }
 
       if (activeSplatUrl != null) {
@@ -433,14 +463,7 @@ class MainScreenViewModel(
   }
 
   fun onModelError(errorMsg: String) {
-    snapshotTimeoutJob?.cancel()
-    snapshotTimeoutJob = null
-    _uiState.update {
-      it.copy(
-        isCapturingSnapshot = false,
-        statusBannerMessage = "Model load error: $errorMsg"
-      )
-    }
+    creativeAndPackDelegate.cancelPendingSnapshot("Model load error: $errorMsg")
   }
 
   fun onAvatarTouched(zone: String) {
@@ -949,13 +972,7 @@ class MainScreenViewModel(
   fun onAppBackgrounded() {
     stopSinging()
     stopDancePractice()
-    snapshotTimeoutJob?.cancel()
-    snapshotTimeoutJob = null
-    if (_uiState.value.isCapturingSnapshot) {
-      pendingPhotoTitle = ""
-      pendingPhotoCaption = ""
-      _uiState.update { it.copy(isCapturingSnapshot = false) }
-    }
+    creativeAndPackDelegate.cancelPendingSnapshot()
     if (_uiState.value.isGroupDanceActive) {
       stopGroupDance()
     }
@@ -1298,690 +1315,55 @@ class MainScreenViewModel(
     }
   }
 
-  fun selectRosterCharacter(characterId: String) {
-    hasUserMutatedRoster = true
-    val updated = repository.selectActiveRosterCharacter(characterId)
-    _uiState.update { it.copy(characterRoster = updated) }
-    syncActiveCharacterToViewport(updated)
-  }
-
-  fun cloneMixedRosterCharacter(sourceId: String? = null) {
-    hasUserMutatedRoster = true
-    val beforeSize = _uiState.value.characterRoster.characters.size
-    val updated = repository.cloneMixedRosterCharacter(sourceId)
-    _uiState.update {
-      it.copy(
-        characterRoster = updated,
-        statusBannerMessage = if (updated.characters.size > beforeSize) {
-          "Added mixed-style companion (${updated.characters.size}/${RosterStore.MAX_ROSTER_ANDROID_UI})"
-        } else {
-          "Mobile Roster Vault cap (${RosterStore.MAX_ROSTER_ANDROID_UI}) reached."
-        }
-      )
-    }
-  }
-
-  fun cycleRosterCharacterStyle(characterId: String) {
-    hasUserMutatedRoster = true
-    val updated = repository.cycleRosterCharacterStyle(characterId)
-    _uiState.update { it.copy(characterRoster = updated) }
-    val entry = updated.characters.firstOrNull { it.characterId == characterId } ?: return
-    if (characterId == updated.activeCharacterId) {
-      setAvatarRenderStyle(entry.renderStyleMode)
-    }
-  }
-
-  fun deleteRosterCharacter(characterId: String) {
-    hasUserMutatedRoster = true
-    val prevActive = _uiState.value.characterRoster.activeCharacterId
-    val updated = repository.deleteRosterCharacter(characterId)
-    _uiState.update { it.copy(characterRoster = updated) }
-    if (!updated.activeCharacterId.equals(prevActive, ignoreCase = true)) {
-      syncActiveCharacterToViewport(updated)
-    }
-  }
-
-  private fun syncActiveCharacterToViewport(roster: CharacterRosterStore) {
-    val selected = roster.characters.firstOrNull { it.characterId == roster.activeCharacterId } ?: return
-    val leaf = selected.vrmPath.trim().substringAfterLast('/').substringAfterLast('\\')
-    val bundledSource = when {
-      leaf.equals(DataRepository.DEFAULT_BUNDLED_MODEL, ignoreCase = true) -> DataRepository.DEFAULT_BUNDLED_MODEL
-      leaf.equals(DataRepository.MOBILE_V2_BUNDLED_MODEL, ignoreCase = true) -> DataRepository.MOBILE_V2_BUNDLED_MODEL
-      else -> null
-    }
-    if (bundledSource != null && bundledSource != _uiState.value.settings.activeModelSource) {
-      switchBundledModel(bundledSource)
-    }
-    val targetStyle = MiyukiBridgeScriptBuilder.normalizeRenderStyle(selected.renderStyleMode)
-    if (targetStyle != _uiState.value.settings.avatarRenderStyle) {
-      setAvatarRenderStyle(targetStyle)
-    }
-  }
-
-  fun toggleRosterSquadMember(characterId: String) {
-    hasUserMutatedRoster = true
-    val updated = repository.toggleRosterSquadMember(characterId)
-    _uiState.update { it.copy(characterRoster = updated) }
-  }
-
-  fun setGroupSquadCount(count: Int) {
-    hasUserMutatedRoster = true
-    val safeCount = count.coerceIn(2, RosterStore.MAX_MOBILE_LAUNCH_SQUAD)
-    val updated = repository.updateGroupDanceConfig { it.copy(squadCount = safeCount) }
-    _uiState.update { it.copy(characterRoster = updated) }
-    if (_uiState.value.isGroupDanceActive) {
-      startGroupDance()
-    }
-  }
-
-  fun setGroupFormation(formation: String) {
-    hasUserMutatedRoster = true
-    val clean = MiyukiBridgeScriptBuilder.normalizeGroupFormation(formation)
-    val updated = repository.updateGroupDanceConfig { it.copy(formation = clean) }
-    _uiState.update { it.copy(characterRoster = updated) }
-    viewportController.setGroupFormation(clean)
-  }
-
+  fun selectRosterCharacter(characterId: String) = rosterAndDanceDelegate.selectRosterCharacter(characterId)
+  fun cloneMixedRosterCharacter(sourceId: String? = null) = rosterAndDanceDelegate.cloneMixedRosterCharacter(sourceId)
+  fun cycleRosterCharacterStyle(characterId: String) = rosterAndDanceDelegate.cycleRosterCharacterStyle(characterId)
+  fun deleteRosterCharacter(characterId: String) = rosterAndDanceDelegate.deleteRosterCharacter(characterId)
+  fun toggleRosterSquadMember(characterId: String) = rosterAndDanceDelegate.toggleRosterSquadMember(characterId)
+  fun setGroupSquadCount(count: Int) = rosterAndDanceDelegate.setGroupSquadCount(count)
+  fun setGroupFormation(formation: String) = rosterAndDanceDelegate.setGroupFormation(formation)
   fun setGroupSyncPattern(
     pattern: String,
     canonBeatLag: Float = _uiState.value.characterRoster.groupConfig.canonBeatLag
-  ) {
-    hasUserMutatedRoster = true
-    val cleanPattern = MiyukiBridgeScriptBuilder.normalizeGroupSyncPattern(pattern)
-    val safeLag = if (canonBeatLag.isFinite()) canonBeatLag.coerceIn(0f, 2.0f) else 0.5f
-    val updated = repository.updateGroupDanceConfig {
-      it.copy(syncPattern = cleanPattern, canonBeatLag = safeLag)
-    }
-    _uiState.update { it.copy(characterRoster = updated) }
-    viewportController.setGroupSyncPattern(cleanPattern, safeLag)
-  }
+  ) = rosterAndDanceDelegate.setGroupSyncPattern(pattern, canonBeatLag)
+  fun setGroupCanonBeatLag(lag: Float) = rosterAndDanceDelegate.setGroupCanonBeatLag(lag)
+  fun startGroupDance() = rosterAndDanceDelegate.startGroupDance()
+  fun stopGroupDance() = rosterAndDanceDelegate.stopGroupDance()
 
-  fun setGroupCanonBeatLag(lag: Float) {
-    setGroupSyncPattern(_uiState.value.characterRoster.groupConfig.syncPattern, lag)
-  }
+  // Release 3.0-B Offline RAG Study & Zero-Disk Vision Q&A (delegated to StudyCoachDelegate)
+  fun importStudyDocument(uri: Uri) = studyCoachDelegate.importStudyDocument(uri)
+  fun removeStudyDocument(docId: String) = studyCoachDelegate.removeStudyDocument(docId)
+  fun toggleRagChatContext(enabled: Boolean) = studyCoachDelegate.toggleRagChatContext(enabled)
+  fun askRagQuestion(question: String) = studyCoachDelegate.askRagQuestion(question)
+  fun summarizeRagDocument(docId: String) = studyCoachDelegate.summarizeRagDocument(docId)
+  fun generateRagQuiz(docId: String? = null) = studyCoachDelegate.generateRagQuiz(docId)
+  fun revealRagQuizAnswer() = studyCoachDelegate.revealRagQuizAnswer()
+  fun recordRagQuizAttempt(correct: Boolean) = studyCoachDelegate.recordRagQuizAttempt(correct)
+  fun attachStudyImage(uri: Uri) = studyCoachDelegate.attachStudyImage(uri)
+  fun clearAttachedStudyImage() = studyCoachDelegate.clearAttachedStudyImage()
 
-  fun startGroupDance() {
-    val roster = _uiState.value.characterRoster
-    val cfg = roster.groupConfig
-    val targetCount = cfg.squadCount.coerceIn(2, RosterStore.MAX_MOBILE_LAUNCH_SQUAD)
-    val byId = roster.characters.associateBy { it.characterId }
-    val ordered = ArrayList<CharacterRosterEntry>(targetCount)
-    for (id in cfg.rosterMemberIds) {
-      val m = byId[id]
-      if (m != null && ordered.none { it.characterId == m.characterId }) {
-        ordered.add(m)
-      }
-      if (ordered.size >= targetCount) break
-    }
-    for (m in roster.characters) {
-      if (ordered.size >= targetCount) break
-      if (ordered.none { it.characterId == m.characterId }) ordered.add(m)
-    }
-    while (ordered.size < targetCount) {
-      val idx = ordered.size + 1
-      ordered.add(
-        CharacterRosterEntry(
-          characterId = "backup_$idx",
-          displayName = "Dancer #$idx",
-          vrmPath = DataRepository.MOBILE_V2_BUNDLED_MODEL,
-          renderStyleMode = "SemiRealisticPBR",
-          heightScale = 1.0f
-        )
-      )
-    }
-    val payloadArray = JsonArray(
-      ordered.map { m ->
-        buildJsonObject {
-          put("characterId", m.characterId)
-          put("displayName", m.displayName)
-          put("vrmUrl", RosterStore.resolveWebViewVrmUrl(m.vrmPath))
-          put("renderStyleMode", m.renderStyleMode)
-          put("heightScale", m.heightScale)
-        }
-      }
-    )
-    val formation = MiyukiBridgeScriptBuilder.normalizeGroupFormation(cfg.formation)
-    val syncPattern = MiyukiBridgeScriptBuilder.normalizeGroupSyncPattern(cfg.syncPattern)
-    val safeLag = if (cfg.canonBeatLag.isFinite()) cfg.canonBeatLag.coerceIn(0f, 2.0f) else 0.5f
-    viewportController.setGroupFormation(formation)
-    viewportController.setGroupSyncPattern(syncPattern, safeLag)
-    viewportController.setGroupDanceSquad(payloadArray.toString())
-    _uiState.update {
-      it.copy(
-        isGroupDanceActive = true,
-        statusBannerMessage = "Group Dance started (${ordered.size} dancers • $formation • $syncPattern)"
-      )
-    }
-  }
-
-  fun stopGroupDance() {
-    viewportController.stopGroupDance()
-    _uiState.update { it.copy(isGroupDanceActive = false) }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Release 3.0-B Offline RAG Study & Zero-Disk Vision Q&A
-  // ---------------------------------------------------------------------------
-
-  private fun applyRagStore(store: RagKnowledgeStore, statusBanner: String? = null) {
-    _uiState.update {
-      it.copy(
-        ragDocuments = store.documents,
-        ragRemoteSummaries = store.syncedRemoteSummaries,
-        ragTotalChunkCount = store.documents.sumOf { doc -> doc.chunks.size },
-        ragChatContextEnabled = store.ragChatContextEnabled,
-        ragQuizCorrectCount = store.quizCorrectCount,
-        ragQuizTotalCount = store.quizTotalCount,
-        statusBannerMessage = statusBanner ?: it.statusBannerMessage
-      )
-    }
-  }
-
-  fun importStudyDocument(uri: Uri) {
-    viewModelScope.launch {
-      _uiState.update { it.copy(isRagBusy = true) }
-      val res = ragStudyEngine.ingestDocumentUri(getApplication(), uri)
-      val store = withContext(Dispatchers.IO) { ragStudyEngine.loadStore() }
-      _uiState.update { it.copy(isRagBusy = false) }
-      res.onSuccess { doc ->
-        applyRagStore(store, "Indexed '${doc.fileName}' (${doc.chunkCount} chunks)")
-      }.onFailure { err ->
-        _uiState.update { it.copy(statusBannerMessage = "Study import failed: ${err.message ?: "Unsupported file"}") }
-      }
-    }
-  }
-
-  fun removeStudyDocument(docId: String) {
-    viewModelScope.launch {
-      val removed = withContext(Dispatchers.IO) { ragStudyEngine.removeDocument(docId) }
-      val store = withContext(Dispatchers.IO) { ragStudyEngine.loadStore() }
-      applyRagStore(store, if (removed) "Removed study document from vault." else null)
-      if (removed && _uiState.value.activeQuizCard?.docId == docId) {
-        _uiState.update { it.copy(activeQuizCard = null, isQuizAnswerRevealed = false) }
-      }
-    }
-  }
-
-  fun toggleRagChatContext(enabled: Boolean) {
-    viewModelScope.launch {
-      val store = withContext(Dispatchers.IO) { ragStudyEngine.setRagChatContextEnabled(enabled) }
-      applyRagStore(store, if (enabled) "Study Vault context enabled in Chat." else "Study Vault chat context paused.")
-    }
-  }
-
-  fun askRagQuestion(question: String) {
-    val trimmed = question.trim()
-    if (trimmed.isEmpty()) return
-    viewModelScope.launch {
-      _uiState.update { it.copy(isRagBusy = true) }
-      val (contextLines, hits) = withContext(Dispatchers.IO) { ragStudyEngine.buildQuestionContext(trimmed) }
-      val answer = if (hits.isEmpty()) {
-        "I could not find a matching passage in your indexed study documents yet."
-      } else {
-        val nanoReply = geminiNanoEngine.generateStudyReplyOrNull(
-          systemInstruction = "You are Shiba Miyuki acting as a study coach. Answer using ONLY the provided Study Material Context and cite [File §Section] inline.",
-          userPrompt = trimmed,
-          ragContextChunks = contextLines
-        )
-        val groundedReply = nanoReply?.let { reply ->
-          if ('[' in reply) reply
-          else "$reply (${hits.map { it.formatCitation() }.distinct().joinToString(", ")})"
-        }
-        groundedReply ?: withContext(Dispatchers.IO) { ragStudyEngine.formatOfflineExtractiveAnswer(trimmed) }
-      }
-      _uiState.update { it.copy(isRagBusy = false, ragAnswerPreview = answer) }
-    }
-  }
-
-  fun summarizeRagDocument(docId: String) {
-    viewModelScope.launch {
-      _uiState.update { it.copy(isRagBusy = true) }
-      val ctx = withContext(Dispatchers.IO) { ragStudyEngine.buildDocumentSummaryContext(docId) }
-      val summary = if (ctx == null) {
-        "Selected study document was not found."
-      } else {
-        val (doc, sampled) = ctx
-        val nanoReply = geminiNanoEngine.generateStudyReplyOrNull(
-          systemInstruction = "Summarize the key study points from the provided document excerpts in 3 concise bullets with [File §Section] citations.",
-          userPrompt = "Summarize ${doc.fileName}",
-          ragContextChunks = sampled,
-          temperature = 0.3f
-        )
-        nanoReply ?: withContext(Dispatchers.IO) { ragStudyEngine.formatOfflineDocumentSummary(docId) }
-      }
-      _uiState.update { it.copy(isRagBusy = false, ragAnswerPreview = summary) }
-    }
-  }
-
-  fun generateRagQuiz(docId: String? = null) {
-    viewModelScope.launch {
-      val card = withContext(Dispatchers.IO) { ragStudyEngine.generateQuizCard(docId) }
-      if (card == null) {
-        _uiState.update { it.copy(statusBannerMessage = "Import a study document first to generate a quiz card.") }
-      } else {
-        _uiState.update { it.copy(activeQuizCard = card, isQuizAnswerRevealed = false) }
-      }
-    }
-  }
-
-  fun revealRagQuizAnswer() {
-    _uiState.update { it.copy(isQuizAnswerRevealed = true) }
-  }
-
-  fun recordRagQuizAttempt(correct: Boolean) {
-    viewModelScope.launch {
-      val store = withContext(Dispatchers.IO) { ragStudyEngine.markQuizResult(correct) }
-      val nextCard = withContext(Dispatchers.IO) { ragStudyEngine.generateQuizCard(_uiState.value.activeQuizCard?.docId) }
-      applyRagStore(store)
-      _uiState.update { it.copy(activeQuizCard = nextCard, isQuizAnswerRevealed = false) }
-    }
-  }
-
-  fun attachStudyImage(uri: Uri) {
-    viewModelScope.launch {
-      val ctx = getApplication<Application>()
-      val label = withContext(Dispatchers.IO) {
-        var name = "Selected image"
-        runCatching {
-          ctx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) {
-              val n = cursor.getString(idx)
-              if (!n.isNullOrBlank()) name = n
-            }
-          }
-        }
-        name
-      }
-      val decoded = withContext(Dispatchers.IO) {
-        StudyImageDecoder.decodeSampledBitmapFromUri(ctx.contentResolver, uri)
-      }
-      decoded.onSuccess { bitmap ->
-        _uiState.update {
-          it.copy(
-            attachedStudyImageBitmap = bitmap,
-            attachedStudyImageLabel = "$label (${bitmap.width}×${bitmap.height}, RAM-only)",
-            statusBannerMessage = "Attached '$label' in RAM (zero disk writes)."
-          )
-        }
-      }.onFailure { err ->
-        _uiState.update {
-          it.copy(statusBannerMessage = "Could not decode image: ${err.message ?: "Unsupported format"}")
-        }
-      }
-    }
-  }
-
-  fun clearAttachedStudyImage() {
-    _uiState.update {
-      it.copy(attachedStudyImageBitmap = null, attachedStudyImageLabel = null)
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Release 3.0-C Dance-With-Me Practice, Pose-Freeze & Encrypted Photo Diary
-  // ---------------------------------------------------------------------------
-
-  fun setDanceMirror(mirrored: Boolean) {
-    _uiState.update { it.copy(isDanceMirrored = mirrored) }
-    viewportController.setDanceMirror(mirrored)
-  }
-
-  fun setPracticeTempo(tempo: Float) {
-    val clamped = if (tempo.isFinite()) tempo.coerceIn(0.25f, 2.0f) else 1.0f
-    setVrmaDanceSpeed(clamped)
-  }
-
-  fun startDancePractice(countInStepMs: Long = 500L) {
-    dancePracticeJob?.cancel()
-    val state = _uiState.value
-    if (state.isGroupDanceActive) {
-      stopGroupDance()
-    }
-    if (state.isPoseFrozen) {
-      setPoseFrozen(false)
-    }
-    viewportController.setDanceMirror(state.isDanceMirrored)
-    viewportController.setVrmaDanceSpeed(state.vrmaDanceSpeed)
-    dancePracticeJob = viewModelScope.launch {
-      val beats = listOf("4", "3", "2", "1")
-      for (beat in beats) {
-        _uiState.update { it.copy(danceCountInLabel = beat, isDancePracticeActive = false) }
-        delay(countInStepMs.coerceAtLeast(1L))
-      }
-      _uiState.update { it.copy(danceCountInLabel = "GO!", isDancePracticeActive = true) }
-      val current = _uiState.value
-      val selectedDance = current.importedVrmaDances.firstOrNull { it.id == current.activeVrmaDanceId }
-      if (selectedDance != null) {
-        playVrmaDance(selectedDance)
-      } else {
-        viewportController.setSoloPracticeDance(true)
-      }
-      delay((countInStepMs * 0.8f).toLong().coerceAtLeast(1L))
-      _uiState.update { it.copy(danceCountInLabel = null) }
-    }
-  }
-
-  fun stopDancePractice() {
-    dancePracticeJob?.cancel()
-    dancePracticeJob = null
-    viewportController.setSoloPracticeDance(false)
-    if (_uiState.value.isVrmaDancePlaying) {
-      stopVrmaDance()
-    }
-    _uiState.update {
-      it.copy(
-        isDancePracticeActive = false,
-        danceCountInLabel = null
-      )
-    }
-  }
-
-  fun setPoseFrozen(frozen: Boolean) {
-    _uiState.update { it.copy(isPoseFrozen = frozen) }
-    viewportController.setPoseFrozen(frozen)
-  }
-
+  // Release 3.0-C/D Dance Practice, Photo Diary, 3DGS, Singing & Creator Packs (delegated)
+  fun setDanceMirror(mirrored: Boolean) = rosterAndDanceDelegate.setDanceMirror(mirrored)
+  fun setPracticeTempo(tempo: Float) = rosterAndDanceDelegate.setPracticeTempo(tempo)
+  fun startDancePractice(countInStepMs: Long = 500L) = rosterAndDanceDelegate.startDancePractice(countInStepMs)
+  fun stopDancePractice() = rosterAndDanceDelegate.stopDancePractice()
+  fun setPoseFrozen(frozen: Boolean) = rosterAndDanceDelegate.setPoseFrozen(frozen)
   fun snapPhotoDiaryEntry(
     customTitle: String = "",
     customCaption: String = "",
     timeoutMs: Long = 6000L
-  ) {
-    if (_uiState.value.isCapturingSnapshot) return
-    pendingPhotoTitle = customTitle.trim()
-    pendingPhotoCaption = customCaption.trim()
-    _uiState.update { it.copy(isCapturingSnapshot = true) }
-    snapshotTimeoutJob?.cancel()
-    snapshotTimeoutJob = viewModelScope.launch {
-      delay(timeoutMs.coerceAtLeast(100L))
-      if (_uiState.value.isCapturingSnapshot) {
-        pendingPhotoTitle = ""
-        pendingPhotoCaption = ""
-        _uiState.update {
-          it.copy(
-            isCapturingSnapshot = false,
-            statusBannerMessage = "3D Snapshot timed out (WebView busy)."
-          )
-        }
-      }
-    }
-    viewportController.captureSnapshot(720, 0.86f)
-  }
-
-  internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) {
-    // Reject unsolicited snapshots from JS when no user-initiated capture is pending.
-    if (!_uiState.value.isCapturingSnapshot) {
-      return
-    }
-    snapshotTimeoutJob?.cancel()
-    snapshotTimeoutJob = null
-    if (payload.dataUrl.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_SNAPSHOT_CHARS) {
-      pendingPhotoTitle = ""
-      pendingPhotoCaption = ""
-      _uiState.update {
-        it.copy(
-          isCapturingSnapshot = false,
-          statusBannerMessage = "3D Snapshot exceeded safety size limit."
-        )
-      }
-      return
-    }
-    val rawDataUrl = payload.dataUrl.trim()
-    val base64Part = rawDataUrl.substringAfter("base64,", "")
-    if (base64Part.isBlank()) {
-      pendingPhotoTitle = ""
-      pendingPhotoCaption = ""
-      _uiState.update {
-        it.copy(
-          isCapturingSnapshot = false,
-          statusBannerMessage = "3D Snapshot could not be captured yet (renderer busy)."
-        )
-      }
-      return
-    }
-
-    val stateSnapshot = _uiState.value
-    val title = pendingPhotoTitle.ifBlank { "${payload.stage} Moment" }
-    val caption = pendingPhotoCaption
-    pendingPhotoTitle = ""
-    pendingPhotoCaption = ""
-    val nowMs = System.currentTimeMillis()
-    val entry = PhotoDiaryEntrySummary(
-      entryId = "",
-      title = title,
-      caption = caption,
-      mood = payload.emotion.ifBlank { stateSnapshot.activeEmotion },
-      stagePreset = payload.stage.ifBlank { stateSnapshot.settings.backdropPreset },
-      weather = stateSnapshot.settings.weatherPreset,
-      characterNames = stateSnapshot.characterRoster.characters
-        .firstOrNull { it.characterId == stateSnapshot.characterRoster.activeCharacterId }
-        ?.displayName ?: stateSnapshot.settings.characterName,
-      contentHash = "",
-      capturedAtMs = nowMs,
-      sourceDevice = "Android"
-    )
-
-    viewModelScope.launch {
-      val jpegBytes = withContext(ioDispatcher) {
-        runCatching {
-          java.util.Base64.getDecoder().decode(base64Part.replace("\n", "").replace("\r", ""))
-        }.getOrNull()
-      }
-      if (jpegBytes == null || jpegBytes.isEmpty()) {
-        _uiState.update {
-          it.copy(
-            isCapturingSnapshot = false,
-            statusBannerMessage = "3D Snapshot image payload was invalid."
-          )
-        }
-        return@launch
-      }
-      val saveRes = withContext(ioDispatcher) {
-        repository.savePhotoDiaryEntry(entry, jpegBytes)
-      }
-      val store = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
-      saveRes.onSuccess { saved ->
-        _uiState.update {
-          it.copy(
-            isCapturingSnapshot = false,
-            photoDiaryEntries = store.entries,
-            photoDiaryRemoteSummaries = store.syncedRemoteSummaries,
-            statusBannerMessage = "Saved encrypted Photo Card '${saved.title}'"
-          )
-        }
-      }.onFailure { err ->
-        _uiState.update {
-          it.copy(
-            isCapturingSnapshot = false,
-            statusBannerMessage = "Photo Diary encryption failed: ${err.message ?: "unknown error"}"
-          )
-        }
-      }
-    }
-  }
-
-  fun deletePhotoDiaryEntry(entryId: String) {
-    viewModelScope.launch {
-      val store = withContext(Dispatchers.IO) { repository.deletePhotoDiaryEntry(entryId) }
-      _uiState.update {
-        it.copy(
-          photoDiaryEntries = store.entries,
-          photoDiaryRemoteSummaries = store.syncedRemoteSummaries,
-          statusBannerMessage = "Removed Photo Card from Diary."
-        )
-      }
-    }
-  }
-
-  fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = repository.loadPhotoDiaryImageBytes(entryId)
-
-  // ---------------------------------------------------------------------------
-  // Release 3.0-D: Gaussian Splat Rooms, AR Light, Singing, Creator Mod Packs & AppWidget
-  // ---------------------------------------------------------------------------
-
-  fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) {
-    if (_uiState.value.settings.environmentPreset != "AR Desk Mode") return
-    viewportController.setArLightEstimate(luxNormalized, r, g, b)
-  }
-
-  fun importGaussianSplatFromUri(uri: Uri) {
-    viewModelScope.launch {
-      _uiState.update { it.copy(statusBannerMessage = "Importing 3D Gaussian Splat room...") }
-      val result = withContext(Dispatchers.IO) { repository.importCustomSplatUri(uri) }
-      result.onSuccess { (url, displayName) ->
-        setRoomStage("Gaussian Splat Room")
-        viewportController.loadGaussianSplat(url)
-        _uiState.update {
-          it.copy(
-            activeSplatName = displayName,
-            statusBannerMessage = "Loaded Gaussian Splat Room: $displayName"
-          )
-        }
-      }.onFailure { err ->
-        _uiState.update {
-          it.copy(statusBannerMessage = "Splat import failed: ${err.message ?: "Unsupported file"}")
-        }
-      }
-    }
-  }
-
-  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) {
-    voiceManager.stopSpeaking()
-    val song = SingingPcmSynthesizer.findSong(songId)
-    setEmotion("happy")
-    singingController.startSinging(song.songId)
-    _uiState.update {
-      it.copy(statusBannerMessage = "Singing: ${song.title}")
-    }
-  }
-
-  fun stopSinging() {
-    singingController.stopSinging()
-  }
-
-  fun importCreatorPackFromUri(uri: Uri) {
-    viewModelScope.launch {
-      _uiState.update { it.copy(statusBannerMessage = "Validating & installing Creator Mod Pack...") }
-      val res = withContext(Dispatchers.IO) { repository.importCreatorPackUri(uri) }
-      val store = withContext(Dispatchers.IO) { repository.loadModPackStore() }
-      res.onSuccess { pack ->
-        _uiState.update {
-          it.copy(
-            installedModPacks = store.packs,
-            syncedRemoteModPacks = store.syncedRemotePacks,
-            activeSplatName = store.activeSplatFileName.ifBlank { it.activeSplatName },
-            statusBannerMessage = "Installed Mod Pack '${pack.name}' (${pack.kind})"
-          )
-        }
-        applyCreatorPack(pack)
-      }.onFailure { err ->
-        _uiState.update {
-          it.copy(statusBannerMessage = "Mod Pack rejected: ${err.message ?: "Invalid archive"}")
-        }
-      }
-    }
-  }
-
-  fun selectVoicePack(voicePresetId: String) {
-    viewModelScope.launch {
-      val (updated, manifest) = withContext(Dispatchers.IO) {
-        val store = repository.setActiveVoicePack(voicePresetId)
-        store to resolveVoiceManifestLockedIo(store.activeVoicePackId, store.packs)
-      }
-      applyVoicePackToManager(updated.activeVoicePackId, manifest)
-      _uiState.update {
-        it.copy(
-          activeVoicePackId = updated.activeVoicePackId,
-          statusBannerMessage = "Active voice pack: ${updated.activeVoicePackId}"
-        )
-      }
-    }
-  }
-
-  fun applyCreatorPack(pack: ModPackSummary) {
-    viewModelScope.launch {
-      val (splatFileName, splatUrl) = withContext(Dispatchers.IO) {
-        val fileName = repository.resolveCreatorPackSplatFileName(pack.packId)
-        val url = repository.resolveCreatorPackSplatUrl(pack.packId)
-        fileName to url
-      }
-      if (pack.voicePresetId.isNotBlank()) {
-        val (updated, manifest) = withContext(Dispatchers.IO) {
-          val store = repository.setActiveVoicePack(pack.voicePresetId)
-          store to resolveVoiceManifestLockedIo(store.activeVoicePackId, store.packs)
-        }
-        applyVoicePackToManager(updated.activeVoicePackId, manifest)
-        _uiState.update { it.copy(activeVoicePackId = updated.activeVoicePackId) }
-      }
-      if (splatUrl != null && splatFileName != null) {
-        withContext(Dispatchers.IO) { repository.setActiveSplatFileName(splatFileName) }
-        setRoomStage("Gaussian Splat Room")
-        viewportController.loadGaussianSplat(splatUrl)
-        _uiState.update { it.copy(activeSplatName = pack.name) }
-      }
-      _uiState.update {
-        it.copy(statusBannerMessage = "Applied Creator Pack '${pack.name}'")
-      }
-    }
-  }
-
-  fun removeCreatorPack(packId: String) {
-    viewModelScope.launch {
-      val (prevActiveSplat, updated, manifest) = withContext(Dispatchers.IO) {
-        val beforeSplat = repository.loadModPackStore().activeSplatFileName
-        val store = repository.removeCreatorPack(packId)
-        val voiceManifest = resolveVoiceManifestLockedIo(store.activeVoicePackId, store.packs)
-        Triple(beforeSplat, store, voiceManifest)
-      }
-      applyVoicePackToManager(updated.activeVoicePackId, manifest)
-      if (prevActiveSplat.isNotBlank() && updated.activeSplatFileName.isBlank()) {
-        viewportController.clearGaussianSplat()
-      }
-      _uiState.update {
-        it.copy(
-          installedModPacks = updated.packs,
-          syncedRemoteModPacks = updated.syncedRemotePacks,
-          activeVoicePackId = updated.activeVoicePackId,
-          activeSplatName = updated.activeSplatFileName.ifBlank { null },
-          statusBannerMessage = "Removed Creator Pack '$packId'"
-        )
-      }
-    }
-  }
-
-  private fun resolveVoiceManifestLockedIo(
-    voicePresetId: String,
-    installedPacks: List<ModPackSummary>
-  ): com.joyfulpascal.companion.data.ModPackManifest? {
-    if (VoiceAndLipSyncManager.resolveBuiltInVoicePack(voicePresetId) != null) return null
-    val ownerPack = installedPacks.firstOrNull { it.voicePresetId.equals(voicePresetId, ignoreCase = true) }
-    return ownerPack?.let { repository.resolveCreatorPackManifest(it.packId) }
-  }
-
-  private fun applyVoicePackToManager(
-    voicePresetId: String,
-    manifest: com.joyfulpascal.companion.data.ModPackManifest?
-  ) {
-    val builtIn = VoiceAndLipSyncManager.resolveBuiltInVoicePack(voicePresetId)
-    if (builtIn != null) {
-      voiceManager.applyVoicePack(
-        packId = builtIn.packId,
-        locale = builtIn.locale,
-        rateScale = builtIn.rateScale,
-        pitchScale = builtIn.pitchScale,
-        preferredVoiceName = builtIn.preferredVoiceName
-      )
-      return
-    }
-    val locale = if (manifest?.voiceLanguage.equals("ja", ignoreCase = true)) Locale.JAPAN else Locale.US
-    voiceManager.applyVoicePack(
-      packId = voicePresetId,
-      locale = locale,
-      rateScale = manifest?.rateScale ?: 1.0f,
-      pitchScale = manifest?.pitchScale ?: 1.0f,
-      preferredVoiceName = manifest?.preferredVoiceName.orEmpty()
-    )
-  }
+  ) = creativeAndPackDelegate.snapPhotoDiaryEntry(customTitle, customCaption, timeoutMs)
+  internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) = creativeAndPackDelegate.onSnapshotPayloadReceived(payload)
+  fun deletePhotoDiaryEntry(entryId: String) = creativeAndPackDelegate.deletePhotoDiaryEntry(entryId)
+  fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = creativeAndPackDelegate.loadPhotoDiaryBitmapBytes(entryId)
+  fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) = creativeAndPackDelegate.onArLightEstimateChanged(luxNormalized, r, g, b)
+  fun importGaussianSplatFromUri(uri: Uri) = creativeAndPackDelegate.importGaussianSplatFromUri(uri)
+  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) = creativeAndPackDelegate.startSinging(songId)
+  fun stopSinging() = creativeAndPackDelegate.stopSinging()
+  fun importCreatorPackFromUri(uri: Uri) = creativeAndPackDelegate.importCreatorPackFromUri(uri)
+  fun selectVoicePack(voicePresetId: String) = creativeAndPackDelegate.selectVoicePack(voicePresetId)
+  fun applyCreatorPack(pack: ModPackSummary) = creativeAndPackDelegate.applyCreatorPack(pack)
+  fun removeCreatorPack(packId: String) = creativeAndPackDelegate.removeCreatorPack(packId)
 
   fun handleWidgetAction(rawToken: String?) {
     val action = MiyukiQuickWidgetProvider.sanitizeWidgetAction(rawToken) ?: return
@@ -2029,8 +1411,8 @@ class MainScreenViewModel(
     super.onCleared()
     generationJob?.cancel()
     lanSyncJob?.cancel()
-    dancePracticeJob?.cancel()
-    snapshotTimeoutJob?.cancel()
+    rosterAndDanceDelegate.cancelJobs()
+    creativeAndPackDelegate.cancelJobs()
     singingController.shutdown()
     soundscapeEngine.shutdown()
     voiceManager.shutdown()

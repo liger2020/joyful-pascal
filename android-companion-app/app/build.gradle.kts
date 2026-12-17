@@ -11,8 +11,8 @@ android {
     applicationId = "com.joyfulpascal.companion"
     minSdk = 31
     targetSdk = 36
-    versionCode = (project.findProperty("miyukiVersionCode")?.toString()?.toIntOrNull() ?: 20400)
-    versionName = (project.findProperty("miyukiVersionName")?.toString() ?: "2.4.0")
+    versionCode = (project.findProperty("miyukiVersionCode")?.toString()?.toIntOrNull() ?: 30000)
+    versionName = (project.findProperty("miyukiVersionName")?.toString() ?: "3.0.0")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

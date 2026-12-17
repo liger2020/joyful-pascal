@@ -1844,13 +1844,7 @@ namespace JoyfulPascal.Companion
                     PoseCompositor.CaptureCurrentDancePoseSnapshot(_frozenBoneLocalRotations, out _frozenHipsLocalPosition, characterAnimator, vrmInstance);
                 }
                 _isPoseFrozen = true;
-                if (IsVrmRuntimeReady() && vrmInstance.Runtime?.SpringBone != null)
-                {
-                    vrmInstance.UpdateType = Vrm10Instance.UpdateTypes.LateUpdate;
-                    vrmInstance.Runtime.SpringBone.SetModelLevel(
-                        vrmInstance.transform,
-                        new BlittableModelLevel(stopSpringBoneWriteback: true));
-                }
+                BridgePoseFreezeHelper.SetSpringBoneWritebackFrozen(vrmInstance, IsVrmRuntimeReady(), frozen: true);
                 _cachedGroupDanceDirector ??= GetComponent<GroupDanceDirector>()
                     ?? GetComponentInParent<GroupDanceDirector>()
                     ?? FindAnyObjectByType<GroupDanceDirector>();
@@ -1860,55 +1854,20 @@ namespace JoyfulPascal.Companion
             {
                 _isPoseFrozen = false;
                 _frozenBoneLocalRotations.Clear();
-                if (IsVrmRuntimeReady() && vrmInstance.Runtime?.SpringBone != null)
-                {
-                    vrmInstance.Runtime.SpringBone.SetModelLevel(
-                        vrmInstance.transform,
-                        new BlittableModelLevel(stopSpringBoneWriteback: false));
-                }
+                BridgePoseFreezeHelper.SetSpringBoneWritebackFrozen(vrmInstance, IsVrmRuntimeReady(), frozen: false);
                 _cachedGroupDanceDirector?.SetPoseFrozen(false);
             }
         }
 
         private void RestoreFrozenBoneSnapshot()
         {
-            foreach (var kvp in _frozenBoneLocalRotations)
-            {
-                if (kvp.Key != null) kvp.Key.localRotation = kvp.Value;
-            }
             Transform hips = _hipsBone != null ? _hipsBone : PoseCompositor.HipsBone;
-            if (hips != null)
-            {
-                hips.localPosition = _frozenHipsLocalPosition;
-            }
+            BridgePoseFreezeHelper.RestoreFrozenBoneSnapshot(_frozenBoneLocalRotations, hips, _frozenHipsLocalPosition);
         }
 
         private void ApplyFrozenEyeGazeOverlay(Transform rootTf)
         {
-            if (ikController == null || !ikController.ikActive || rootTf == null) return;
-            Vector3 desiredPos = ikController.targetTransform != null
-                ? ikController.targetTransform.position
-                : ikController.targetPosition;
-            Vector3 headOrigin = PoseCompositor.HeadBone != null
-                ? PoseCompositor.HeadBone.position
-                : rootTf.position + Vector3.up * 1.45f;
-            Vector3 worldDir = desiredPos - headOrigin;
-            if (worldDir.sqrMagnitude <= 1e-4f) return;
-            Vector3 localDir = Quaternion.Inverse(rootTf.rotation) * worldDir.normalized;
-            if (localDir.z <= 0.01f) return;
-
-            float yawDeg = Mathf.Clamp(Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg, -18f, 18f);
-            float pitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(localDir.y, -1f, 1f)) * Mathf.Rad2Deg, -14f, 14f);
-            if (IsVrmRuntimeReady() && vrmInstance.Runtime?.LookAt != null)
-            {
-                vrmInstance.LookAtTargetType = VRM10ObjectLookAt.LookAtTargetTypes.YawPitchValue;
-                vrmInstance.Runtime.LookAt.SetYawPitchManually(yawDeg, pitchDeg);
-            }
-            else
-            {
-                if (PoseCompositor.LeftEyeBone != null) PoseCompositor.ApplyWorldAlignedDeltaRotation(PoseCompositor.LeftEyeBone, -pitchDeg, yawDeg);
-                if (PoseCompositor.RightEyeBone != null) PoseCompositor.ApplyWorldAlignedDeltaRotation(PoseCompositor.RightEyeBone, -pitchDeg, yawDeg);
-            }
+            BridgePoseFreezeHelper.ApplyFrozenEyeGazeOverlay(rootTf, ikController, PoseCompositor, vrmInstance, IsVrmRuntimeReady());
         }
 
         public void SetPhotoLightingOverride(
@@ -2081,174 +2040,33 @@ namespace JoyfulPascal.Companion
             return CaptureCleanRenderTextureInternal(width, height, bgMode, encodePng);
         }
 
+        private BridgeCleanCaptureHelper.CleanCaptureContext BuildCleanCaptureContext()
+        {
+            return new BridgeCleanCaptureHelper.CleanCaptureContext
+            {
+                BaseWorldCam = mainCamera != null ? mainCamera : Camera.main,
+                BackdropController = backdropController,
+                StudioBackdrop = studioBackdrop,
+                ShadowCatcherPlane = shadowCatcherPlane,
+                ContactShadow = contactShadow,
+                EnvironmentDirector = environmentDirector,
+                IsOverlayMode = _isOverlayMode,
+                HasSavedMainCamCullingMask = _hasSavedMainCamCullingMask,
+                SavedMainCamCullingMask = _savedMainCamCullingMask,
+                CanWriteGlobalState = CanWriteGlobalState,
+                GetIsRenderingOverlaySsaa = () => _isRenderingOverlaySsaa,
+                SetIsRenderingOverlaySsaa = value => _isRenderingOverlaySsaa = value
+            };
+        }
+
         /// <summary>
         /// Renders a clean world frame (no UI overlay, with optional Studio / Chroma / Transparent alpha backdrop)
         /// directly into a caller-managed persistent RenderTexture without allocating or calling ReadPixels.
         /// </summary>
         public bool RenderCleanFrameToTarget(RenderTexture targetRt, CleanCaptureBackgroundMode bgMode)
         {
-            Camera baseWorldCam = mainCamera != null ? mainCamera : Camera.main;
-            if (baseWorldCam == null || targetRt == null) return false;
-            if (!targetRt.IsCreated() && !targetRt.Create()) return false;
-
-            UniversalAdditionalCameraData urpCam = baseWorldCam.GetComponent<UniversalAdditionalCameraData>();
-            Camera uiOverlayCam = null;
-            if (urpCam != null && urpCam.cameraStack != null)
-            {
-                for (int i = 0; i < urpCam.cameraStack.Count; i++)
-                {
-                    Camera c = urpCam.cameraStack[i];
-                    if (c != null && string.Equals(c.name, "MiyukiUiOverlayCamera", StringComparison.Ordinal))
-                    {
-                        uiOverlayCam = c;
-                        break;
-                    }
-                }
-            }
-            if (uiOverlayCam == null)
-            {
-                Transform found = baseWorldCam.transform.Find("MiyukiUiOverlayCamera");
-                if (found != null) uiOverlayCam = found.GetComponent<Camera>();
-            }
-
-            int prevCullingMask = baseWorldCam.cullingMask;
-            RenderTexture prevTargetTex = baseWorldCam.targetTexture;
-            RenderTexture prevActiveRt = RenderTexture.active;
-            CameraClearFlags prevClearFlags = baseWorldCam.clearFlags;
-            Color prevBackgroundColor = baseWorldCam.backgroundColor;
-            bool prevRenderPost = urpCam != null && urpCam.renderPostProcessing;
-            bool prevAllowHdr = baseWorldCam.allowHDR;
-            bool prevOverlayCamEnabled = uiOverlayCam != null && uiOverlayCam.enabled;
-            bool hadUiCamInStack = urpCam != null && urpCam.cameraStack != null && uiOverlayCam != null && urpCam.cameraStack.Contains(uiOverlayCam);
-            int uiCamStackIdx = hadUiCamInStack ? urpCam.cameraStack.IndexOf(uiOverlayCam) : -1;
-            bool prevRenderingOverlaySsaa = _isRenderingOverlaySsaa;
-            float prevOverlaySsaaActive = Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive);
-            bool prevBackdropArHidden = backdropController != null && backdropController.IsArHidden;
-            bool separateStudioBackdrop = studioBackdrop != null && (backdropController == null || !ReferenceEquals(studioBackdrop, backdropController.gameObject));
-            bool prevStudioBackdropActive = separateStudioBackdrop && studioBackdrop.activeSelf;
-            bool prevShadowCatcherActive = shadowCatcherPlane != null && shadowCatcherPlane.activeSelf;
-            bool prevContactShadowCaptureHidden = contactShadow != null && contactShadow.IsCaptureHidden;
-            bool prevWeatherCaptureHidden = environmentDirector != null && environmentDirector.IsWeatherCaptureHidden;
-
-            try
-            {
-                if (uiOverlayCam != null)
-                {
-                    uiOverlayCam.enabled = false;
-                }
-                if (hadUiCamInStack)
-                {
-                    urpCam.cameraStack.Remove(uiOverlayCam);
-                }
-
-                int worldMask = (_isOverlayMode && _hasSavedMainCamCullingMask) ? _savedMainCamCullingMask : prevCullingMask;
-                baseWorldCam.cullingMask = worldMask & ~(1 << 5);
-
-                bool isCustomBackground = bgMode != CleanCaptureBackgroundMode.Studio;
-                if (isCustomBackground)
-                {
-                    if (backdropController != null)
-                    {
-                        backdropController.SetArHidden(true);
-                    }
-                    if (separateStudioBackdrop)
-                    {
-                        studioBackdrop.SetActive(false);
-                    }
-                    if (shadowCatcherPlane != null)
-                    {
-                        shadowCatcherPlane.SetActive(false);
-                    }
-                    if (contactShadow != null)
-                    {
-                        contactShadow.SetCaptureHidden(true);
-                    }
-                    if (environmentDirector != null)
-                    {
-                        environmentDirector.SetWeatherCaptureHidden(true);
-                    }
-
-                    baseWorldCam.clearFlags = CameraClearFlags.SolidColor;
-                    baseWorldCam.backgroundColor = bgMode switch
-                    {
-                        CleanCaptureBackgroundMode.ChromaGreen => new Color(0f, 1f, 0f, 1f),
-                        CleanCaptureBackgroundMode.ChromaBlue => new Color(0f, 0f, 1f, 1f),
-                        CleanCaptureBackgroundMode.TransparentAlpha => new Color(0f, 0f, 0f, 0f),
-                        _ => prevBackgroundColor
-                    };
-                    baseWorldCam.allowHDR = false;
-                    if (urpCam != null)
-                    {
-                        urpCam.renderPostProcessing = false;
-                    }
-                }
-                else
-                {
-                    baseWorldCam.allowHDR = true;
-                    if (urpCam != null)
-                    {
-                        urpCam.renderPostProcessing = true;
-                    }
-                }
-
-                _isRenderingOverlaySsaa = true;
-                if (CanWriteGlobalState)
-                {
-                    Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
-                }
-
-                baseWorldCam.targetTexture = targetRt;
-                RenderTexture.active = targetRt;
-                baseWorldCam.Render();
-                return true;
-            }
-            finally
-            {
-                baseWorldCam.targetTexture = prevTargetTex;
-                RenderTexture.active = prevActiveRt;
-                baseWorldCam.cullingMask = prevCullingMask;
-                baseWorldCam.clearFlags = prevClearFlags;
-                baseWorldCam.backgroundColor = prevBackgroundColor;
-                baseWorldCam.allowHDR = prevAllowHdr;
-                if (urpCam != null)
-                {
-                    urpCam.renderPostProcessing = prevRenderPost;
-                }
-                if (backdropController != null)
-                {
-                    backdropController.SetArHidden(prevBackdropArHidden);
-                }
-                if (separateStudioBackdrop)
-                {
-                    studioBackdrop.SetActive(prevStudioBackdropActive);
-                }
-                if (shadowCatcherPlane != null)
-                {
-                    shadowCatcherPlane.SetActive(prevShadowCatcherActive);
-                }
-                if (contactShadow != null)
-                {
-                    contactShadow.SetCaptureHidden(prevContactShadowCaptureHidden);
-                }
-                if (environmentDirector != null)
-                {
-                    environmentDirector.SetWeatherCaptureHidden(prevWeatherCaptureHidden);
-                }
-                if (hadUiCamInStack && uiOverlayCam != null && !urpCam.cameraStack.Contains(uiOverlayCam))
-                {
-                    int insertIdx = Mathf.Clamp(uiCamStackIdx, 0, urpCam.cameraStack.Count);
-                    urpCam.cameraStack.Insert(insertIdx, uiOverlayCam);
-                }
-                if (uiOverlayCam != null)
-                {
-                    uiOverlayCam.enabled = prevOverlayCamEnabled;
-                }
-                _isRenderingOverlaySsaa = prevRenderingOverlaySsaa;
-                if (CanWriteGlobalState)
-                {
-                    Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, prevOverlaySsaaActive);
-                }
-            }
+            var ctx = BuildCleanCaptureContext();
+            return BridgeCleanCaptureHelper.RenderCleanFrameToTarget(in ctx, targetRt, bgMode);
         }
 
         private byte[] CaptureCleanRenderTextureInternal(
@@ -2257,64 +2075,8 @@ namespace JoyfulPascal.Companion
             CleanCaptureBackgroundMode bgMode,
             bool encodePng)
         {
-            Camera baseWorldCam = mainCamera != null ? mainCamera : Camera.main;
-            if (baseWorldCam == null) return Array.Empty<byte>();
-
-            int w = Mathf.Clamp(width, 16, 4096);
-            int h = Mathf.Clamp(height, 16, 4096);
-
-            RenderTexture prevActiveRt = RenderTexture.active;
-            RenderTexture tempRt = null;
-            Texture2D tempTex = null;
-            try
-            {
-                tempRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
-                tempRt.Create();
-
-                if (!RenderCleanFrameToTarget(tempRt, bgMode))
-                {
-                    return Array.Empty<byte>();
-                }
-
-                RenderTexture.active = tempRt;
-                bool wantRgba = bgMode == CleanCaptureBackgroundMode.TransparentAlpha;
-                tempTex = new Texture2D(w, h, wantRgba ? TextureFormat.RGBA32 : TextureFormat.RGB24, false);
-                tempTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tempTex.Apply();
-
-                if (encodePng)
-                {
-                    return tempTex.EncodeToPNG();
-                }
-
-                byte[] rawPixels = tempTex.GetRawTextureData();
-                int stride = w * (wantRgba ? 4 : 3);
-                byte[] rowBuf = new byte[stride];
-                for (int y = 0; y < h / 2; y++)
-                {
-                    int topOff = y * stride;
-                    int botOff = (h - 1 - y) * stride;
-                    Buffer.BlockCopy(rawPixels, topOff, rowBuf, 0, stride);
-                    Buffer.BlockCopy(rawPixels, botOff, rawPixels, topOff, stride);
-                    Buffer.BlockCopy(rowBuf, 0, rawPixels, botOff, stride);
-                }
-                return rawPixels;
-            }
-            finally
-            {
-                RenderTexture.active = prevActiveRt;
-                if (tempTex != null)
-                {
-                    if (Application.isPlaying) Destroy(tempTex);
-                    else DestroyImmediate(tempTex);
-                }
-                if (tempRt != null)
-                {
-                    tempRt.Release();
-                    if (Application.isPlaying) Destroy(tempRt);
-                    else DestroyImmediate(tempRt);
-                }
-            }
+            var ctx = BuildCleanCaptureContext();
+            return BridgeCleanCaptureHelper.CaptureCleanRenderTextureBytes(in ctx, width, height, bgMode, encodePng);
         }
 
         // ---------------------------------------------------------------------

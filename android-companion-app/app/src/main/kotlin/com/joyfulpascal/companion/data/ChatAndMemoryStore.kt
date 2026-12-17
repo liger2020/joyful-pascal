@@ -46,6 +46,18 @@ internal class ChatAndMemoryStore(
 
   private val dbHelper = CompanionDatabaseHelper(context)
 
+  private fun openWritableDbOrNull(operation: String): SQLiteDatabase? {
+    return try {
+      dbHelper.writableDatabase
+    } catch (e: RuntimeException) {
+      val msg = e.message.orEmpty()
+      if (!msg.contains("not mocked", ignoreCase = true)) {
+        safeRepoLogW(TAG, "SQLite writableDatabase failed during $operation", e)
+      }
+      null
+    }
+  }
+
   private fun buildMessageContentValues(msg: ChatMessage): ContentValues? {
     val safeMsg = DataRepository.sanitizeImportedChatMessage(msg)
     val encryptedText = cryptoManager.encryptOrNull(safeMsg.text)
@@ -75,7 +87,7 @@ internal class ChatAndMemoryStore(
   }
 
   private fun loadChatHistoryLocked(limit: Int = 60): List<ChatMessage> {
-    val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return emptyList()
+    val db = openWritableDbOrNull("sqliteAccess") ?: return emptyList()
     val list = mutableListOf<ChatMessage>()
     val legacyMigrations = mutableListOf<Pair<String, String>>()
     db.query(
@@ -111,7 +123,9 @@ internal class ChatAndMemoryStore(
         val ts = cursor.getLong(5)
         val rawTps = if (cursor.isNull(6)) null else cursor.getFloat(6)
         val tps = rawTps?.takeIf { it.isFinite() && it > 0f }
-        val role = runCatching { MessageRole.valueOf(roleStr) }.getOrDefault(MessageRole.ASSISTANT)
+        val role = runCatching { MessageRole.valueOf(roleStr) }.onFailure { err ->
+          safeRepoLogW(TAG, "Unknown chat message role '$roleStr'; defaulting to ASSISTANT", err)
+        }.getOrDefault(MessageRole.ASSISTANT)
         list.add(
           ChatMessage(
             id = id,
@@ -156,7 +170,7 @@ internal class ChatAndMemoryStore(
 
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
-      val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return@synchronized
+      val db = openWritableDbOrNull("sqliteAccess") ?: return@synchronized
       val cv = buildMessageContentValues(msg) ?: return@synchronized
       db.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -172,7 +186,7 @@ internal class ChatAndMemoryStore(
         gesture = "Bow",
         timestampMs = System.currentTimeMillis()
       )
-      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      val db = openWritableDbOrNull("sqliteAccess")
       if (db != null) {
         val cv = buildMessageContentValues(fresh)
         db.transaction {
@@ -246,7 +260,7 @@ internal class ChatAndMemoryStore(
 
   suspend fun loadPinnedMemories(): List<String> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
-      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      val db = openWritableDbOrNull("sqliteAccess")
       if (db != null) {
         readAndMigratePinnedMemoriesLocked(db)
       } else {
@@ -258,7 +272,7 @@ internal class ChatAndMemoryStore(
   suspend fun addPinnedMemory(fact: String): List<String> = withContext(Dispatchers.IO) {
     synchronized(repoLock) {
       val trimmed = fact.trim()
-      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      val db = openWritableDbOrNull("sqliteAccess")
       val updatedPinned = if (db != null) {
         val existing = readAndMigratePinnedMemoriesLocked(db)
         if (trimmed.isNotEmpty() && !existing.contains(trimmed)) {
@@ -292,14 +306,14 @@ internal class ChatAndMemoryStore(
     synchronized(repoLock) {
       val target = fact.trim()
       if (target.isEmpty()) {
-        val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+        val db = openWritableDbOrNull("sqliteAccess")
         return@synchronized if (db != null) {
           readAndMigratePinnedMemoriesLocked(db)
         } else {
           loadMemoryBlocksLocked().filter { it.isPinned }.map { it.content }
         }
       }
-      val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+      val db = openWritableDbOrNull("sqliteAccess")
       val remaining = if (db != null) {
         val idsToDelete = mutableListOf<Long>()
         db.query("pinned_memories", arrayOf("id", "fact"), null, null, null, null, null).use { cursor ->
@@ -338,13 +352,15 @@ internal class ChatAndMemoryStore(
       val decoded = runCatching {
         val rawJson = cryptoManager.decrypt(encrypted)
         json.decodeFromString<List<MemoryBlock>>(rawJson)
+      }.onFailure { err ->
+        safeRepoLogW(TAG, "Failed decoding encrypted memory blocks; falling back to migration", err)
       }.getOrNull()
       if (decoded != null) {
         return decoded.take(MAX_MEMORY_BLOCKS)
       }
     }
 
-    val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+    val db = openWritableDbOrNull("sqliteAccess")
     val legacyPinned = if (db != null) readAndMigratePinnedMemoriesLocked(db) else emptyList()
     val now = System.currentTimeMillis()
     val migrated = legacyPinned.take(MAX_MEMORY_BLOCKS).map { text ->
@@ -411,7 +427,7 @@ internal class ChatAndMemoryStore(
   }
 
   private fun syncPinnedMemoriesTableFromBlocksLocked(blocks: List<MemoryBlock>) {
-    val db = runCatching { dbHelper.writableDatabase }.getOrNull() ?: return
+    val db = openWritableDbOrNull("sqliteAccess") ?: return
     val pinned = blocks.filter { it.isPinned }.map { it.content.trim() }.distinct().take(MAX_PINNED_MEMORIES)
     val now = System.currentTimeMillis()
     val encryptedFacts = pinned.mapNotNull { fact -> cryptoManager.encryptOrNull(fact) }
@@ -439,7 +455,7 @@ internal class ChatAndMemoryStore(
   private fun exportSyncBundleLocked(nowMs: Long): CompanionSyncBundle {
     val settings = settingsStore.loadSettings()
     val blocks = loadMemoryBlocksLocked()
-    val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+    val db = openWritableDbOrNull("sqliteAccess")
     val pinned = if (db != null) {
       readAndMigratePinnedMemoriesLocked(db)
     } else {
@@ -626,7 +642,7 @@ internal class ChatAndMemoryStore(
     }
     creatorPackStoreManager.saveStoreLocked(currentPacks.copy(syncedRemotePacks = remoteOnlyPacks))
 
-    val db = runCatching { dbHelper.writableDatabase }.getOrNull()
+    val db = openWritableDbOrNull("sqliteAccess")
     if (db != null) {
       val safeChat = merged.chatHistory
         .filter { it.text.isNotBlank() }

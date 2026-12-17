@@ -171,6 +171,10 @@ namespace JoyfulPascal.Desktop.UI
                 "VcamStatusText", vcamCard.transform, theme,
                 "Stopped • Loopback 127.0.0.1 MJPEG / Alpha PNG stream",
                 9.2f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+            DesktopUiTheme.CreateText(
+                "VcamVoiceVoxCreditNote", vcamCard.transform, theme,
+                "VOICEVOX Credit Notice: Credit the Japanese voice character when streaming or publishing audio.",
+                8.4f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Italic, wrap: true);
 
             // Section 2: Creator Mod Packs
             RectTransform packHdr = DesktopUiTheme.CreateRow("ModPackHdrRow", col, 6f, 24f);
