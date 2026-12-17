@@ -75,6 +75,12 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmed))
+            {
+                error = "UNC and Windows device paths are blocked for calendar .ics files.";
+                return false;
+            }
+
             try
             {
                 canonicalPath = Path.GetFullPath(trimmed);
@@ -94,6 +100,12 @@ namespace JoyfulPascal.Desktop.AI
             if (!File.Exists(canonicalPath))
             {
                 error = "Calendar .ics file does not exist.";
+                return false;
+            }
+
+            if (ManagedPdfTextExtractor.HasReparsePointInPath(canonicalPath))
+            {
+                error = "Symbolic links and junctions are blocked for calendar .ics files.";
                 return false;
             }
 
@@ -654,7 +666,8 @@ namespace JoyfulPascal.Desktop.AI
         public const string ListSearchToolName = "notes.list_and_search";
         public const string AppendNoteToolName = "notes.append_note";
         public const int MaxNotesScanned = 50;
-        public const int MaxNoteFileBytes = 1024 * 1024;
+        public const int MaxNoteFileBytes = 2 * 1024 * 1024;
+        public const int MaxNoteAppendChars = 4000;
 
         public static bool TryValidateRootDir(string rawDir, out string canonicalRoot, out string error)
         {
@@ -886,6 +899,13 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            string trimmedNote = noteLine.Trim();
+            if (trimmedNote.Length > MaxNoteAppendChars)
+            {
+                error = $"Note content exceeds {MaxNoteAppendChars} character safety limit.";
+                return false;
+            }
+
             string parentDir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
             {
@@ -893,7 +913,24 @@ namespace JoyfulPascal.Desktop.AI
             }
 
             string stamp = localNow.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            string formatted = $"- [{stamp}] {noteLine.Trim()}{Environment.NewLine}";
+            string formatted = $"- [{stamp}] {trimmedNote}{Environment.NewLine}";
+            long appendBytes = Encoding.UTF8.GetByteCount(formatted);
+
+            if (File.Exists(fullPath))
+            {
+                var existingInfo = new FileInfo(fullPath);
+                if ((existingInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    error = "Symbolic links and junctions are blocked for study notes.";
+                    return false;
+                }
+                if (existingInfo.Length + appendBytes > MaxNoteFileBytes)
+                {
+                    error = $"Target study note exceeds {MaxNoteFileBytes} bytes safety limit.";
+                    return false;
+                }
+            }
+
             File.AppendAllText(fullPath, formatted, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             summary = $"Appended note to {Path.GetFileName(fullPath)}.";
             return true;

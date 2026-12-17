@@ -20,6 +20,120 @@ namespace JoyfulPascal.Desktop.Voice
     {
         public const string PreferredVoiceName = "Microsoft Zira Desktop";
 
+        /// <summary>
+        /// Thread-safe command queue + AutoResetEvent gate preventing Speak/Stop/Dispose TOCTOU
+        /// ObjectDisposedException races across both standalone STA workers and Editor stress tests.
+        /// </summary>
+        public sealed class VoiceSignalGate<TCommand> : IDisposable
+        {
+            private readonly object _gate = new object();
+            private readonly Queue<TCommand> _queue = new Queue<TCommand>();
+            private readonly AutoResetEvent _signal = new AutoResetEvent(false);
+            private bool _disposed;
+            private bool _signalDisposed;
+
+            public bool IsDisposed
+            {
+                get { lock (_gate) { return _disposed; } }
+            }
+
+            public bool TryReplaceAndSignal(TCommand cmd, Action onEnqueued = null)
+            {
+                lock (_gate)
+                {
+                    if (_disposed || _signalDisposed) return false;
+                    _queue.Clear();
+                    _queue.Enqueue(cmd);
+                    onEnqueued?.Invoke();
+                    _signal.Set();
+                    return true;
+                }
+            }
+
+            public bool TryDequeue(out TCommand cmd)
+            {
+                lock (_gate)
+                {
+                    if (_queue.Count > 0)
+                    {
+                        cmd = _queue.Dequeue();
+                        return true;
+                    }
+                    cmd = default;
+                    return false;
+                }
+            }
+
+            public bool HasPending()
+            {
+                lock (_gate)
+                {
+                    return _queue.Count > 0;
+                }
+            }
+
+            public void RunIfEmpty(Action action)
+            {
+                lock (_gate)
+                {
+                    if (_queue.Count == 0) action?.Invoke();
+                }
+            }
+
+            public void WaitOneSafe(int timeoutMs)
+            {
+                try
+                {
+                    _signal.WaitOne(timeoutMs);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Clean shutdown race guard
+                }
+            }
+
+            public bool BeginShutdown(TCommand quitCmd, Action onShutdown = null)
+            {
+                lock (_gate)
+                {
+                    if (_disposed) return false;
+                    _disposed = true;
+                    _queue.Clear();
+                    _queue.Enqueue(quitCmd);
+                    onShutdown?.Invoke();
+                    if (!_signalDisposed)
+                    {
+                        _signal.Set();
+                    }
+                    return true;
+                }
+            }
+
+            public void DisposeSignalAfterWorkerExit(bool workerExited)
+            {
+                if (!workerExited) return;
+                lock (_gate)
+                {
+                    if (_signalDisposed) return;
+                    _signalDisposed = true;
+                    _signal.Dispose();
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (_gate)
+                {
+                    _disposed = true;
+                    if (!_signalDisposed)
+                    {
+                        _signalDisposed = true;
+                        _signal.Dispose();
+                    }
+                }
+            }
+        }
+
         private volatile bool _isSpeaking;
         private volatile string _activeVoiceName;
         private bool _disposed;
@@ -65,17 +179,18 @@ namespace JoyfulPascal.Desktop.Voice
         private static readonly Guid ClsidSpVoice = new Guid("96749377-3391-11D2-9EE3-00C04F797396");
         private static readonly Guid IidISpVoice = new Guid("6C44DF74-72B9-4992-A1EC-EF996E0422D4");
 
-        private readonly object _gate = new object();
-        private readonly Queue<VoiceCommand> _queue = new Queue<VoiceCommand>();
-        private readonly AutoResetEvent _signal = new AutoResetEvent(false);
+        private readonly VoiceSignalGate<VoiceCommand> _commandGate = new VoiceSignalGate<VoiceCommand>();
         private readonly Thread _workerThread;
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("ole32.dll")]
         private static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("ole32.dll")]
         private static extern void CoUninitialize();
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("ole32.dll")]
         private static extern int CoCreateInstance(
             ref Guid rclsid,
@@ -158,47 +273,37 @@ namespace JoyfulPascal.Desktop.Voice
                 return;
             }
 
-            lock (_gate)
-            {
-                if (_disposed) return;
-                _queue.Clear();
-                _queue.Enqueue(new VoiceCommand(CommandKind.Speak, text.Trim(), rate, volume, pitch));
-                _isSpeaking = true;
-            }
-            _signal.Set();
+            _commandGate.TryReplaceAndSignal(
+                new VoiceCommand(CommandKind.Speak, text.Trim(), rate, volume, pitch),
+                () => _isSpeaking = true);
         }
 
         public void Stop()
         {
             if (_disposed) return;
 
-            lock (_gate)
-            {
-                if (_disposed) return;
-                _queue.Clear();
-                _queue.Enqueue(new VoiceCommand(CommandKind.Stop));
-                _isSpeaking = false;
-            }
-            _signal.Set();
+            _commandGate.TryReplaceAndSignal(
+                new VoiceCommand(CommandKind.Stop),
+                () => _isSpeaking = false);
         }
 
         public void Dispose()
         {
-            lock (_gate)
-            {
-                if (_disposed) return;
-                _disposed = true;
-                _isSpeaking = false;
-                _queue.Clear();
-                _queue.Enqueue(new VoiceCommand(CommandKind.Quit));
-            }
+            bool initiated = _commandGate.BeginShutdown(
+                new VoiceCommand(CommandKind.Quit),
+                () =>
+                {
+                    _disposed = true;
+                    _isSpeaking = false;
+                });
+            if (!initiated) return;
 
-            _signal.Set();
+            bool workerExited = true;
             if (_workerThread.IsAlive)
             {
-                _workerThread.Join(WorkerJoinTimeoutMs);
+                workerExited = _workerThread.Join(WorkerJoinTimeoutMs);
             }
-            _signal.Dispose();
+            _commandGate.DisposeSignalAfterWorkerExit(workerExited);
         }
 
         private void WorkerLoop()
@@ -260,18 +365,13 @@ namespace JoyfulPascal.Desktop.Voice
         {
             while (true)
             {
-                VoiceCommand cmd;
-                bool hasCmd;
-                lock (_gate)
-                {
-                    hasCmd = _queue.Count > 0;
-                    cmd = hasCmd ? _queue.Dequeue() : default;
-                }
+                bool hasCmd = _commandGate.TryDequeue(out VoiceCommand cmd);
 
                 if (!hasCmd)
                 {
+                    if (_commandGate.IsDisposed) return;
                     int waitMs = _isSpeaking ? 40 : Timeout.Infinite;
-                    _signal.WaitOne(waitMs);
+                    _commandGate.WaitOneSafe(waitMs);
 
                     if (_isSpeaking && voice != null && !HasPendingCommands() && IsComVoiceDone(voice))
                     {
@@ -282,10 +382,7 @@ namespace JoyfulPascal.Desktop.Voice
 
                 if (cmd.Kind == CommandKind.Quit)
                 {
-                    lock (_gate)
-                    {
-                        _isSpeaking = false;
-                    }
+                    _isSpeaking = false;
                     return;
                 }
 
@@ -308,21 +405,12 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void SetSpeakingIfQueueEmpty(bool speaking)
         {
-            lock (_gate)
-            {
-                if (_queue.Count == 0)
-                {
-                    _isSpeaking = speaking;
-                }
-            }
+            _commandGate.RunIfEmpty(() => _isSpeaking = speaking);
         }
 
         private bool HasPendingCommands()
         {
-            lock (_gate)
-            {
-                return _queue.Count > 0;
-            }
+            return _commandGate.HasPending();
         }
 
         private void ExecuteSpeakCommand(ISpVoice voice, VoiceCommand cmd)

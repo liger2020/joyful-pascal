@@ -21,6 +21,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private const int ErrorSuccess = 0;
         private const int ErrorFileNotFound = 2;
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegOpenKeyExW(
             IntPtr hKey,
@@ -29,6 +30,7 @@ namespace JoyfulPascal.Desktop.Behavior
             uint samDesired,
             out IntPtr phkResult);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegCreateKeyExW(
             IntPtr hKey,
@@ -41,6 +43,7 @@ namespace JoyfulPascal.Desktop.Behavior
             out IntPtr phkResult,
             out uint lpdwDisposition);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegQueryValueExW(
             IntPtr hKey,
@@ -50,6 +53,7 @@ namespace JoyfulPascal.Desktop.Behavior
             byte[] lpData,
             ref uint lpcbData);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegSetValueExW(
             IntPtr hKey,
@@ -59,9 +63,11 @@ namespace JoyfulPascal.Desktop.Behavior
             byte[] lpData,
             uint cbData);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         private static extern int RegDeleteValueW(IntPtr hKey, string lpValueName);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("advapi32.dll")]
         private static extern int RegCloseKey(IntPtr hKey);
 

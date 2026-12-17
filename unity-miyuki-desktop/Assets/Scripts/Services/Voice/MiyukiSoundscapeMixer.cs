@@ -958,9 +958,10 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             string ext = Path.GetExtension(info.FilePath);
-            if (string.Equals(ext, ".wav", StringComparison.OrdinalIgnoreCase) && File.Exists(info.FilePath))
+            if (string.Equals(ext, ".wav", StringComparison.OrdinalIgnoreCase) &&
+                TryValidateLocalAudioFilePath(info.FilePath, out string safeWavPath, out _))
             {
-                byte[] wavBytes = File.ReadAllBytes(info.FilePath);
+                byte[] wavBytes = File.ReadAllBytes(safeWavPath);
                 if (WavPcmParser.TryParseWavPcm16(wavBytes, out float[] samples, out int channels, out int sampleRate, out _))
                 {
                     int frames = samples.Length / Math.Max(1, channels);
@@ -973,6 +974,78 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             return null;
+        }
+
+        public static bool TryValidateLocalAudioFilePath(string filePath, out string canonicalPath, out string error)
+        {
+            canonicalPath = string.Empty;
+            error = string.Empty;
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                error = "Audio file path is empty.";
+                return false;
+            }
+            if (PathSecurityHelper.IsUncOrDevicePath(filePath))
+            {
+                error = "UNC and Windows device audio paths are blocked.";
+                return false;
+            }
+
+            try
+            {
+                canonicalPath = Path.GetFullPath(filePath.Trim());
+            }
+            catch (Exception ex)
+            {
+                error = $"Invalid audio file path: {ex.Message}";
+                return false;
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(canonicalPath) || !Path.IsPathRooted(canonicalPath))
+            {
+                error = "Audio file must reside on a local drive.";
+                return false;
+            }
+
+            if (!File.Exists(canonicalPath))
+            {
+                error = "Audio file does not exist.";
+                return false;
+            }
+
+            if (PathSecurityHelper.HasReparsePointInPath(canonicalPath))
+            {
+                error = "Symbolic links and junctions are blocked for local audio tracks.";
+                return false;
+            }
+
+            var fileInfo = new FileInfo(canonicalPath);
+            if (fileInfo.Length <= 0 || fileInfo.Length > WavPcmParser.MaxWavBytes)
+            {
+                error = $"Audio file size ({fileInfo.Length} bytes) exceeds {WavPcmParser.MaxWavBytes} bytes safety limit.";
+                return false;
+            }
+
+            return true;
+        }
+
+        public static bool TryBuildSafeLocalFileUri(string canonicalPath, out Uri fileUri)
+        {
+            fileUri = null;
+            if (string.IsNullOrWhiteSpace(canonicalPath) || PathSecurityHelper.IsUncOrDevicePath(canonicalPath))
+            {
+                return false;
+            }
+            if (!Uri.TryCreate(canonicalPath, UriKind.Absolute, out Uri parsed))
+            {
+                return false;
+            }
+            if (!parsed.IsFile || parsed.IsUnc || !string.IsNullOrEmpty(parsed.Host))
+            {
+                return false;
+            }
+            fileUri = parsed;
+            return true;
         }
 
         public AudioClip EnsureAmbientClipLoaded(AmbientLayerKind layer)
@@ -1152,15 +1225,17 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             string ext = Path.GetExtension(track.FilePath);
-            if (!track.IsProcedural && File.Exists(track.FilePath) &&
+            if (!track.IsProcedural &&
                 (string.Equals(ext, ".ogg", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(ext, ".mp3", StringComparison.OrdinalIgnoreCase)))
+                 string.Equals(ext, ".mp3", StringComparison.OrdinalIgnoreCase)) &&
+                TryValidateLocalAudioFilePath(track.FilePath, out string safeAudioPath, out _) &&
+                TryBuildSafeLocalFileUri(safeAudioPath, out Uri safeFileUri))
             {
                 AudioType audioType = string.Equals(ext, ".ogg", StringComparison.OrdinalIgnoreCase)
                     ? AudioType.OGGVORBIS
                     : AudioType.MPEG;
-                string uri = new Uri(track.FilePath).AbsoluteUri;
-                _pendingAudioLoadReq = UnityWebRequestMultimedia.GetAudioClip(uri, audioType);
+                _pendingAudioLoadReq = UnityWebRequestMultimedia.GetAudioClip(safeFileUri.AbsoluteUri, audioType);
+                _pendingAudioLoadReq.redirectLimit = 0;
                 _pendingAudioLoadTrackId = track.Id;
                 _pendingAudioLoadOp = _pendingAudioLoadReq.SendWebRequest();
             }

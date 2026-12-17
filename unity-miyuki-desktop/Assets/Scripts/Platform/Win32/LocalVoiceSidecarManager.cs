@@ -99,9 +99,11 @@ namespace JoyfulPascal.Desktop.Voice
         private Process _childProcess;
         private IntPtr _jobHandle = IntPtr.Zero;
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SetInformationJobObject(
@@ -110,10 +112,12 @@ namespace JoyfulPascal.Desktop.Voice
             ref JobObjectExtendedLimitInformation lpJobObjectInfo,
             uint cbJobObjectInfoLength);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CloseHandle(IntPtr hObject);
@@ -465,18 +469,18 @@ namespace JoyfulPascal.Desktop.Voice
             return false;
         }
 
-        public static bool TryResolveSidecarPaths(
+        public static bool TryResolveSidecarLaunchSpec(
             string rootDir,
             VoiceLanguage language,
             string loopbackHost,
             int port,
             out string exePath,
-            out string arguments,
+            out IReadOnlyList<string> argumentList,
             out string workingDir,
             out string error)
         {
             exePath = string.Empty;
-            arguments = string.Empty;
+            argumentList = Array.Empty<string>();
             workingDir = rootDir;
             error = string.Empty;
 
@@ -511,6 +515,7 @@ namespace JoyfulPascal.Desktop.Voice
                 return false;
             }
 
+            string portStr = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Dictionary<string, object> manifest = TryReadEngineManifest(canonicalRoot);
 
             if (language == VoiceLanguage.Japanese)
@@ -538,7 +543,7 @@ namespace JoyfulPascal.Desktop.Voice
 
                 exePath = vvExe;
                 workingDir = Path.GetDirectoryName(vvExe) ?? canonicalRoot;
-                arguments = $"--host {loopbackHost} --port {port}";
+                argumentList = new[] { "--host", loopbackHost, "--port", portStr };
                 return true;
             }
 
@@ -605,7 +610,33 @@ namespace JoyfulPascal.Desktop.Voice
 
             exePath = pyExe;
             workingDir = modelsDir;
-            arguments = $"\"{serverScript}\" --host {loopbackHost} --port {port} --models-dir \"{modelsDir}\"";
+            argumentList = new[] { serverScript, "--host", loopbackHost, "--port", portStr, "--models-dir", modelsDir };
+            return true;
+        }
+
+        public static bool TryResolveSidecarPaths(
+            string rootDir,
+            VoiceLanguage language,
+            string loopbackHost,
+            int port,
+            out string exePath,
+            out string arguments,
+            out string workingDir,
+            out string error)
+        {
+            arguments = string.Empty;
+            if (!TryResolveSidecarLaunchSpec(rootDir, language, loopbackHost, port, out exePath, out IReadOnlyList<string> argList, out workingDir, out error))
+            {
+                return false;
+            }
+
+            var formatted = new string[argList.Count];
+            for (int i = 0; i < argList.Count; i++)
+            {
+                string a = argList[i];
+                formatted[i] = a.IndexOf(' ') >= 0 ? $"\"{a}\"" : a;
+            }
+            arguments = string.Join(" ", formatted);
             return true;
         }
 
@@ -802,7 +833,7 @@ namespace JoyfulPascal.Desktop.Voice
                 ? GetDefaultVoiceEnginesRoot()
                 : _voiceEnginesRoot;
 
-            if (!TryResolveSidecarPaths(rootDir, _activeLanguage, out string exePath, out string arguments, out string workingDir, out error))
+            if (!TryResolveSidecarLaunchSpec(rootDir, _activeLanguage, _activeLoopbackHost, _activePort, out string exePath, out IReadOnlyList<string> argumentList, out string workingDir, out error))
             {
                 return false;
             }
@@ -819,12 +850,15 @@ namespace JoyfulPascal.Desktop.Voice
                 var psi = new ProcessStartInfo
                 {
                     FileName = exePath,
-                    Arguments = arguments,
                     WorkingDirectory = workingDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
+                for (int i = 0; i < argumentList.Count; i++)
+                {
+                    psi.ArgumentList.Add(argumentList[i]);
+                }
 
                 Process started = Process.Start(psi);
                 if (started == null)

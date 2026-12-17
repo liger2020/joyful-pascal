@@ -90,11 +90,49 @@ object MiyukiBridgeScriptBuilder {
   )
   val VALID_GROUP_FORMATIONS = setOf("Duo", "Triangle", "VShape")
   val VALID_GROUP_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
+  const val BUNDLED_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/assets/models/"
+  const val CUSTOM_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/custom-models/"
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
   const val CUSTOM_SPLAT_URL_PREFIX = "https://appassets.androidplatform.net/custom-splats/"
+  const val MAX_BRIDGE_CALLBACK_CHARS = 65_536
+  const val MAX_BRIDGE_SNAPSHOT_CHARS = 12 * 1024 * 1024
   private val payloadJson = Json { ignoreUnknownKeys = true }
 
+  private val SAFE_MODEL_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(vrm|glb)$", RegexOption.IGNORE_CASE)
+  private val SAFE_MODEL_CACHE_QUERY_REGEX = Regex("^\\?t=\\d{1,20}$")
+  private val SAFE_CUSTOM_DANCE_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.vrma$", RegexOption.IGNORE_CASE)
   private val SAFE_CUSTOM_SPLAT_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(splat|ply)$", RegexOption.IGNORE_CASE)
+
+  fun isValidCustomModelUrl(url: String?): Boolean {
+    return isValidModelUrlWithPrefix(url, CUSTOM_MODEL_URL_PREFIX, allowCacheQuery = true)
+  }
+
+  fun isValidModelUrl(url: String?): Boolean {
+    return isValidModelUrlWithPrefix(url, BUNDLED_MODEL_URL_PREFIX, allowCacheQuery = false) ||
+      isValidModelUrlWithPrefix(url, CUSTOM_MODEL_URL_PREFIX, allowCacheQuery = true)
+  }
+
+  private fun isValidModelUrlWithPrefix(
+    url: String?,
+    prefix: String,
+    allowCacheQuery: Boolean
+  ): Boolean {
+    if (url.isNullOrBlank()) return false
+    if (!url.startsWith(prefix)) return false
+    if (url.contains("..") || url.contains('#') || url.contains('\\') || url.contains('%')) return false
+    if (url.any { it.isWhitespace() || it.code < 32 }) return false
+    val remainder = url.removePrefix(prefix)
+    val qIdx = remainder.indexOf('?')
+    val filePart = if (qIdx >= 0) {
+      if (!allowCacheQuery) return false
+      val query = remainder.substring(qIdx)
+      if (!SAFE_MODEL_CACHE_QUERY_REGEX.matches(query)) return false
+      remainder.substring(0, qIdx)
+    } else {
+      remainder
+    }
+    return filePart.isNotEmpty() && !filePart.contains('/') && SAFE_MODEL_FILE_REGEX.matches(filePart)
+  }
 
   fun isValidCustomSplatUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
@@ -128,10 +166,10 @@ object MiyukiBridgeScriptBuilder {
     if (url.isNullOrBlank()) return false
     if (!url.startsWith(CUSTOM_DANCE_URL_PREFIX)) return false
     if (!url.endsWith(".vrma", ignoreCase = true)) return false
-    if (url.contains("..") || url.contains('?') || url.contains('#') || url.contains('\\')) return false
+    if (url.contains("..") || url.contains('?') || url.contains('#') || url.contains('\\') || url.contains('%')) return false
     if (url.any { it.isWhitespace() || it.code < 32 }) return false
     val filePart = url.removePrefix(CUSTOM_DANCE_URL_PREFIX)
-    return filePart.isNotEmpty() && !filePart.contains('/')
+    return filePart.isNotEmpty() && !filePart.contains('/') && SAFE_CUSTOM_DANCE_FILE_REGEX.matches(filePart)
   }
 
   fun buildLoadVrmaDance(url: String, name: String, loop: Boolean = true): String {
@@ -429,6 +467,10 @@ class VrmViewportController {
   }
 
   fun notifySnapshotCaptured(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_SNAPSHOT_CHARS) {
+      onSnapshotCapturedListener?.invoke(SnapshotCapturedPayload())
+      return
+    }
     val payload = if (payloadJson.isBlank()) {
       SnapshotCapturedPayload()
     } else {
@@ -439,18 +481,21 @@ class VrmViewportController {
   }
 
   fun notifyVrmaDanceStateChanged(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     val payload = if (payloadJson.isBlank()) {
       null
     } else {
       runCatching { bridgeJson.decodeFromString<VrmaDanceStatePayload>(payloadJson) }.getOrNull()
     }
     val playing = payload?.playing ?: false
-    val name = payload?.name.orEmpty()
+    val name = payload?.name.orEmpty().take(256)
     onVrmaDanceStateChangedListener?.invoke(playing, name)
   }
 
   fun notifyVrmaDanceError(errorMsg: String) {
-    val clean = errorMsg.trim().ifEmpty { "Unknown .vrma playback error" }
+    val clean = errorMsg.take(MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS)
+      .trim()
+      .ifEmpty { "Unknown .vrma playback error" }
     onVrmaDanceErrorListener?.invoke(clean)
   }
 
@@ -630,6 +675,7 @@ class VrmViewportController {
   }
 
   fun loadModelUrl(url: String, displayName: String) {
+    if (!MiyukiBridgeScriptBuilder.isValidModelUrl(url)) return
     val jsonUrl = MiyukiBridgeScriptBuilder.quote(url)
     val jsonName = MiyukiBridgeScriptBuilder.quote(displayName)
     evalJs("window.CompanionBridge && window.CompanionBridge.loadModelUrl($jsonUrl, $jsonName);")
@@ -714,7 +760,7 @@ class VrmViewportController {
   }
 }
 
-private class MiyukiAndroidBridge(
+internal class MiyukiAndroidBridge(
   private val mainHandler: Handler,
   private val json: Json,
   private val controller: VrmViewportController,
@@ -728,11 +774,13 @@ private class MiyukiAndroidBridge(
   @JavascriptInterface
   @JvmOverloads
   fun onBridgeReady(@Suppress("UNUSED_PARAMETER") payload: String = "") {
+    if (payload.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     mainHandler.post { controller.onPageReady() }
   }
 
   @JavascriptInterface
   fun onModelLoaded(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     runCatching {
       val stats = json.decodeFromString<ModelStats>(payloadJson)
       mainHandler.post { onModelLoaded(stats) }
@@ -741,17 +789,20 @@ private class MiyukiAndroidBridge(
 
   @JavascriptInterface
   fun onModelError(errorMsg: String) {
-    mainHandler.post { onModelError(errorMsg) }
+    val bounded = errorMsg.take(MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS)
+    mainHandler.post { onModelError(bounded) }
   }
 
   @JavascriptInterface
   fun onAvatarTouched(zone: String) {
+    if (zone.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     mainHandler.post { onAvatarTouched(zone) }
   }
 
   @JavascriptInterface
   @JvmOverloads
   fun onVrmaDanceStateChanged(payloadJson: String = "") {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     mainHandler.post {
       controller.notifyVrmaDanceStateChanged(payloadJson)
       onVrmaDanceStateChanged(payloadJson)
@@ -761,15 +812,22 @@ private class MiyukiAndroidBridge(
   @JavascriptInterface
   @JvmOverloads
   fun onVrmaDanceError(errorMsg: String = "") {
+    val bounded = errorMsg.take(MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS)
     mainHandler.post {
-      controller.notifyVrmaDanceError(errorMsg)
-      onVrmaDanceError(errorMsg)
+      controller.notifyVrmaDanceError(bounded)
+      onVrmaDanceError(bounded)
     }
   }
 
   @JavascriptInterface
   @JvmOverloads
   fun onSnapshotCaptured(payloadJson: String = "") {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_SNAPSHOT_CHARS) {
+      mainHandler.post {
+        controller.notifySnapshotCaptured("")
+      }
+      return
+    }
     mainHandler.post {
       controller.notifySnapshotCaptured(payloadJson)
       onSnapshotCaptured(payloadJson)

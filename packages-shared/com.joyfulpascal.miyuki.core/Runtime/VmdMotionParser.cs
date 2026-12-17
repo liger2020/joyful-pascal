@@ -243,14 +243,38 @@ namespace JoyfulPascal.Miyuki.Core
             { "びっくり", "surprised" }
         };
 
+        public const long MaxVmdFileBytes = 64L * 1024L * 1024L;
+
         private static Encoding _cachedShiftJis;
         private static bool _checkedShiftJis;
 
+        private static float SafeFinite(float value, float fallback = 0f)
+        {
+            return float.IsFinite(value) ? value : fallback;
+        }
+
         public static VmdMotionData ParseFile(string path)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            if (string.IsNullOrWhiteSpace(path))
             {
                 throw new FileNotFoundException("VMD file not found.", path);
+            }
+            if (PathSecurityHelper.IsUncOrDevicePath(path))
+            {
+                throw new InvalidDataException("Refused UNC or device VMD path.");
+            }
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException("VMD file not found.", path);
+            }
+            if (PathSecurityHelper.HasReparsePointInPath(path))
+            {
+                throw new InvalidDataException("Refused symbolic link or junction VMD path.");
+            }
+            var info = new FileInfo(path);
+            if (info.Length <= 0 || info.Length > MaxVmdFileBytes)
+            {
+                throw new InvalidDataException($"VMD file size {info.Length} bytes exceeds allowed range (1..{MaxVmdFileBytes}).");
             }
             return ParseBytes(File.ReadAllBytes(path));
         }
@@ -303,13 +327,13 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     string boneName = DecodeShiftJisTrimNull(br.ReadBytes(15));
                     uint frame = br.ReadUInt32();
-                    float px = br.ReadSingle();
-                    float py = br.ReadSingle();
-                    float pz = br.ReadSingle();
-                    float qx = br.ReadSingle();
-                    float qy = br.ReadSingle();
-                    float qz = br.ReadSingle();
-                    float qw = br.ReadSingle();
+                    float px = SafeFinite(br.ReadSingle());
+                    float py = SafeFinite(br.ReadSingle());
+                    float pz = SafeFinite(br.ReadSingle());
+                    float qx = SafeFinite(br.ReadSingle());
+                    float qy = SafeFinite(br.ReadSingle());
+                    float qz = SafeFinite(br.ReadSingle());
+                    float qw = SafeFinite(br.ReadSingle(), 1f);
                     byte[] interp = br.ReadBytes(64);
 
                     float time = frame / VmdFps;
@@ -317,7 +341,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                     Quaternion qUnity = new Quaternion(-qx, qy, -qz, qw);
                     float sq = qUnity.x * qUnity.x + qUnity.y * qUnity.y + qUnity.z * qUnity.z + qUnity.w * qUnity.w;
-                    qUnity = sq > 1e-8f ? Quaternion.Normalize(qUnity) : Quaternion.identity;
+                    qUnity = (float.IsFinite(sq) && sq > 1e-8f) ? Quaternion.Normalize(qUnity) : Quaternion.identity;
 
                     var kf = new VmdBoneKeyframe
                     {
@@ -359,7 +383,8 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     string morphName = DecodeShiftJisTrimNull(br.ReadBytes(15));
                     uint frame = br.ReadUInt32();
-                    float weight = Mathf.Clamp01(br.ReadSingle());
+                    float rawWeight = br.ReadSingle();
+                    float weight = float.IsFinite(rawWeight) ? Mathf.Clamp01(rawWeight) : 0f;
                     float time = frame / VmdFps;
                     if (time > maxTime) maxTime = time;
 
@@ -392,13 +417,13 @@ namespace JoyfulPascal.Miyuki.Core
                     for (uint i = 0; i < cameraCount; i++)
                     {
                         uint frame = br.ReadUInt32();
-                        float distance = br.ReadSingle();
-                        float tx = br.ReadSingle();
-                        float ty = br.ReadSingle();
-                        float tz = br.ReadSingle();
-                        float rx = br.ReadSingle();
-                        float ry = br.ReadSingle();
-                        float rz = br.ReadSingle();
+                        float distance = SafeFinite(br.ReadSingle());
+                        float tx = SafeFinite(br.ReadSingle());
+                        float ty = SafeFinite(br.ReadSingle());
+                        float tz = SafeFinite(br.ReadSingle());
+                        float rx = SafeFinite(br.ReadSingle());
+                        float ry = SafeFinite(br.ReadSingle());
+                        float rz = SafeFinite(br.ReadSingle());
                         byte[] interp = br.ReadBytes(24);
                         uint fov = br.ReadUInt32();
                         byte persp = br.ReadByte();

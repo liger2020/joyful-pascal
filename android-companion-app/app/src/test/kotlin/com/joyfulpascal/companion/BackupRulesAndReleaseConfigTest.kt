@@ -32,6 +32,7 @@ class BackupRulesAndReleaseConfigTest {
     "file" to "photo_diary",
     "database" to ".",
     "sharedpref" to "miyuki_companion_prefs.xml",
+    "sharedpref" to "miyuki_widget_summary_prefs.xml",
     "file" to ".jvm_crypto_key",
     "root" to "app_webview"
   )

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,6 +25,9 @@ namespace JoyfulPascal.Desktop.Creative
     /// </summary>
     public sealed class UdpWebcamPoseProvider : IWebcamPoseProvider
     {
+        public const int MaxUdpPacketBytes = 16 * 1024;
+        public const string SessionTokenEnvVar = "MIYUKI_WEBCAM_TOKEN";
+
         private readonly object _frameGate = new object();
         private UdpClient _udp;
         private Process _process;
@@ -33,11 +37,45 @@ namespace JoyfulPascal.Desktop.Creative
         private bool _hasNewFrame;
         private bool _isRunning;
         private bool _disposed;
+        private string _sessionToken = string.Empty;
+        private int _boundPort;
 
         public bool IsRunning => _isRunning;
         public bool MirrorFlip { get; set; }
         public string LastError { get; private set; } = string.Empty;
+        public string SessionToken => _sessionToken;
+        public int BoundPort => _boundPort;
         public event Action<LivePoseFrame> OnPoseFrameReceived;
+
+        /// <summary>
+        /// Starts only the loopback UDP listener with an authenticated per-session token (without spawning Python),
+        /// enabling deterministic integration and security tests over real loopback sockets.
+        /// </summary>
+        public bool StartLoopbackListenerOnly(string explicitSessionToken = null)
+        {
+            Stop();
+            if (_disposed) return false;
+            try
+            {
+                _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                _boundPort = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
+                _sessionToken = !string.IsNullOrWhiteSpace(explicitSessionToken)
+                    ? explicitSessionToken.Trim()
+                    : GenerateSessionTokenHex();
+                _cts = new CancellationTokenSource();
+                _isRunning = true;
+                LastError = string.Empty;
+                string tokenSnapshot = _sessionToken;
+                _recvTask = Task.Run(() => ReceiveLoopAsync(_udp, tokenSnapshot, _cts.Token), _cts.Token);
+                return true;
+            }
+            catch (Exception ex) when (ex is SocketException || ex is IOException || ex is InvalidOperationException)
+            {
+                LastError = ex.Message;
+                Stop();
+                return false;
+            }
+        }
 
         public bool Start(string source = "0", int fps = 30, string recordNpzPath = null)
         {
@@ -61,6 +99,8 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
                 int port = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
+                _boundPort = port;
+                _sessionToken = GenerateSessionTokenHex();
 
                 var psi = new ProcessStartInfo
                 {
@@ -70,6 +110,8 @@ namespace JoyfulPascal.Desktop.Creative
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 };
+                // Pass per-session secret strictly via child environment variable (never CLI argv).
+                psi.Environment[SessionTokenEnvVar] = _sessionToken;
                 psi.ArgumentList.Add(scriptPath);
                 psi.ArgumentList.Add("--source");
                 psi.ArgumentList.Add(string.IsNullOrWhiteSpace(source) ? "0" : source.Trim());
@@ -105,7 +147,8 @@ namespace JoyfulPascal.Desktop.Creative
                 _cts = new CancellationTokenSource();
                 _isRunning = true;
                 LastError = string.Empty;
-                _recvTask = Task.Run(() => ReceiveLoopAsync(_udp, _cts.Token), _cts.Token);
+                string tokenSnapshot = _sessionToken;
+                _recvTask = Task.Run(() => ReceiveLoopAsync(_udp, tokenSnapshot, _cts.Token), _cts.Token);
                 return true;
             }
             catch (Exception ex) when (ex is SocketException || ex is IOException || ex is System.ComponentModel.Win32Exception || ex is InvalidOperationException)
@@ -119,6 +162,8 @@ namespace JoyfulPascal.Desktop.Creative
         public void Stop()
         {
             _isRunning = false;
+            _boundPort = 0;
+            _sessionToken = string.Empty;
             if (_cts != null)
             {
                 try { _cts.Cancel(); }
@@ -167,15 +212,23 @@ namespace JoyfulPascal.Desktop.Creative
             Stop();
         }
 
-        private async Task ReceiveLoopAsync(UdpClient udp, CancellationToken ct)
+        private async Task ReceiveLoopAsync(UdpClient udp, string expectedSessionToken, CancellationToken ct)
         {
             while (!ct.IsCancellationRequested && udp != null)
             {
                 try
                 {
                     UdpReceiveResult res = await udp.ReceiveAsync();
+                    if (res.RemoteEndPoint == null || !IPAddress.IsLoopback(res.RemoteEndPoint.Address))
+                    {
+                        continue;
+                    }
+                    if (res.Buffer == null || res.Buffer.Length == 0 || res.Buffer.Length > MaxUdpPacketBytes)
+                    {
+                        continue;
+                    }
                     string json = Encoding.UTF8.GetString(res.Buffer);
-                    if (TryParseLivePoseJson(json, out LivePoseFrame parsed))
+                    if (TryParseLivePoseJson(json, out LivePoseFrame parsed, expectedSessionToken))
                     {
                         lock (_frameGate)
                         {
@@ -198,12 +251,27 @@ namespace JoyfulPascal.Desktop.Creative
 
         public static bool TryParseLivePoseJson(string json, out LivePoseFrame frame)
         {
+            return TryParseLivePoseJson(json, out frame, expectedSessionToken: null);
+        }
+
+        public static bool TryParseLivePoseJson(string json, out LivePoseFrame frame, string expectedSessionToken)
+        {
             frame = null;
-            if (string.IsNullOrWhiteSpace(json)) return false;
+            if (string.IsNullOrWhiteSpace(json) || json.Length > MaxUdpPacketBytes) return false;
             if (!MiniJson.TryDeserialize(json, out object rootObj, out _, allowNonFiniteLiterals: false) ||
                 rootObj is not Dictionary<string, object> root)
             {
                 return false;
+            }
+
+            if (!string.IsNullOrEmpty(expectedSessionToken))
+            {
+                if (!root.TryGetValue("sessionToken", out object tokenObj) ||
+                    tokenObj is not string providedToken ||
+                    !ConstantTimeEquals(providedToken, expectedSessionToken))
+                {
+                    return false;
+                }
             }
 
             var f = new LivePoseFrame();
@@ -254,6 +322,35 @@ namespace JoyfulPascal.Desktop.Creative
         private static float ReadExpr(Dictionary<string, object> map, string key) =>
             map.TryGetValue(key, out object v) ? Mathf.Clamp01(ToFloat(v)) : 0f;
 
+        private static string GenerateSessionTokenHex()
+        {
+            byte[] tokenBytes = new byte[16];
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(tokenBytes);
+            }
+            var sb = new StringBuilder(32);
+            for (int i = 0; i < tokenBytes.Length; i++)
+            {
+                sb.Append(tokenBytes[i].ToString("x2", CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
+        private static bool ConstantTimeEquals(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            byte[] ba = Encoding.UTF8.GetBytes(a);
+            byte[] bb = Encoding.UTF8.GetBytes(b);
+            if (ba.Length != bb.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < ba.Length; i++)
+            {
+                diff |= ba[i] ^ bb[i];
+            }
+            return diff == 0;
+        }
+
         private static float ToFloat(object v)
         {
             if (v is double d && !double.IsNaN(d) && !double.IsInfinity(d)) return (float)d;
@@ -299,6 +396,7 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly WebcamMirrorState _mirrorState = new WebcamMirrorState();
         private readonly DancePracticeState _practiceState = new DancePracticeState();
         private readonly LivePoseFrame _mirroredScratch = new LivePoseFrame();
+        private readonly object _mirrorGate = new object();
 
         private LivePoseFrame _latestRawFrame;
         private float _countInBeatElapsed;
@@ -337,62 +435,98 @@ namespace JoyfulPascal.Desktop.Creative
                 _provider.MirrorFlip = value;
             }
         }
-        public bool IsLivePoseOverrideActive => !_disposed && _mirrorState.IsStreaming && _latestRawFrame != null;
+        public bool IsLivePoseOverrideActive
+        {
+            get
+            {
+                lock (_mirrorGate)
+                {
+                    return !_disposed && _mirrorState.IsStreaming && _latestRawFrame != null;
+                }
+            }
+        }
 
         public bool StartMirror(string source = "0", int fps = 30, string recordNpzPath = null)
         {
             if (_disposed) return false;
-            _mirrorState.LastError = string.Empty;
-            _mirrorState.FramesReceived = 0;
-            _mirrorState.Fps = Math.Clamp(fps, 10, 60);
-            _provider.MirrorFlip = _mirrorState.MirrorFlip;
-            _activeRecordNpzPath = recordNpzPath;
-
-            bool started = _provider.Start(source, _mirrorState.Fps, recordNpzPath);
-            _mirrorState.IsStreaming = started;
-            _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
-            if (!started)
+            int clampedFps = Math.Clamp(fps, 10, 60);
+            bool mirrorFlip;
+            lock (_mirrorGate)
             {
-                _mirrorState.LastError = _provider.LastError;
+                _mirrorState.LastError = string.Empty;
+                _mirrorState.FramesReceived = 0;
+                _mirrorState.Fps = clampedFps;
+                mirrorFlip = _mirrorState.MirrorFlip;
+                _activeRecordNpzPath = recordNpzPath;
             }
-            _eventBus?.Publish(new CreativeStudioStateChangedEvent(started ? "Webcam mirror live." : _mirrorState.LastError));
+            _provider.MirrorFlip = mirrorFlip;
+
+            bool started = _provider.Start(source, clampedFps, recordNpzPath);
+            string statusMsg;
+            lock (_mirrorGate)
+            {
+                _mirrorState.IsStreaming = started;
+                _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
+                if (!started)
+                {
+                    _mirrorState.LastError = _provider.LastError;
+                }
+                statusMsg = started ? "Webcam mirror live." : _mirrorState.LastError;
+            }
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent(statusMsg));
             return started;
         }
 
         public void StopMirror()
         {
-            _mirrorState.IsStreaming = false;
-            _mirrorState.IsRecording = false;
-            _latestRawFrame = null;
+            lock (_mirrorGate)
+            {
+                _mirrorState.IsStreaming = false;
+                _mirrorState.IsRecording = false;
+                _latestRawFrame = null;
+            }
             _provider.Stop();
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Webcam mirror stopped."));
         }
 
         public bool TrySampleLivePose(out LivePoseFrame frame)
         {
-            if (_disposed || !_mirrorState.IsStreaming)
+            if (_disposed)
             {
                 frame = null;
                 return false;
             }
 
-            if (_provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+            LivePoseFrame rawSnapshot;
+            bool mirrorFlip;
+            lock (_mirrorGate)
             {
-                _latestRawFrame = dequeued;
+                if (!_mirrorState.IsStreaming)
+                {
+                    frame = null;
+                    return false;
+                }
+                if (_provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+                {
+                    _latestRawFrame = dequeued;
+                }
+                rawSnapshot = _latestRawFrame;
+                mirrorFlip = _mirrorState.MirrorFlip;
             }
-            if (_latestRawFrame == null)
+
+            if (rawSnapshot == null)
             {
                 frame = null;
                 return false;
             }
 
-            if (!_mirrorState.MirrorFlip)
+            if (!mirrorFlip)
             {
-                frame = _latestRawFrame;
+                frame = rawSnapshot;
                 return true;
             }
 
-            ApplySagittalMirror(_latestRawFrame, _mirroredScratch);
+            ApplySagittalMirror(rawSnapshot, _mirroredScratch);
             frame = _mirroredScratch;
             return true;
         }
@@ -549,9 +683,12 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed) return;
 
-            if (_mirrorState.IsStreaming && _provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+            lock (_mirrorGate)
             {
-                _latestRawFrame = dequeued;
+                if (_mirrorState.IsStreaming && _provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+                {
+                    _latestRawFrame = dequeued;
+                }
             }
 
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
@@ -711,9 +848,12 @@ namespace JoyfulPascal.Desktop.Creative
         private void HandleIncomingFrame(LivePoseFrame frame)
         {
             if (frame == null || _disposed) return;
-            _latestRawFrame = frame;
-            _mirrorState.FramesReceived++;
-            _mirrorState.LastFrameTimestampMs = frame.TimestampMs > 0 ? frame.TimestampMs : _clock.UtcNowMs;
+            lock (_mirrorGate)
+            {
+                _latestRawFrame = frame;
+                _mirrorState.FramesReceived++;
+                _mirrorState.LastFrameTimestampMs = frame.TimestampMs > 0 ? frame.TimestampMs : _clock.UtcNowMs;
+            }
         }
 
         private async Task<bool> RunExternalToolAsync(string exePath, IReadOnlyList<string> args, CancellationToken ct)

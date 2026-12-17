@@ -16,7 +16,7 @@ const SORT_BUCKETS = 65536;
 const MIN_SCALE = 0.002;
 const MAX_SCALE = 5.0;
 
-const PLY_TYPE_SIZES = {
+const PLY_TYPE_SIZES = Object.freeze(Object.assign(Object.create(null), {
   float: 4,
   float32: 4,
   double: 8,
@@ -33,7 +33,7 @@ const PLY_TYPE_SIZES = {
   uint32: 4,
   int: 4,
   int32: 4,
-};
+}));
 
 // Module-owned persistent buffers for zero per-frame GC during camera sorting
 const sortState = {
@@ -326,7 +326,7 @@ export function parsePlyBuffer(arrayBuffer) {
   let precedingBytes = 0;
   let vertexCount = 0;
   let vertexStride = 0;
-  const propMap = {};
+  const propMap = Object.create(null);
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
@@ -339,13 +339,22 @@ export function parsePlyBuffer(arrayBuffer) {
     } else if (parts[0] === 'element' && parts.length >= 3) {
       if (!seenVertexElement && currentElementCount > 0 && currentElementStride > 0) {
         precedingBytes += currentElementCount * currentElementStride;
+        if (!Number.isSafeInteger(precedingBytes) || precedingBytes < 0) {
+          throw new Error('Invalid .ply element byte offset');
+        }
       }
       const elName = parts[1];
-      const elCount = parseInt(parts[2], 10);
-      if (!Number.isFinite(elCount) || elCount < 0) {
+      if (!/^\d+$/.test(parts[2])) {
+        throw new Error('Invalid element count in .ply header');
+      }
+      const elCount = Number(parts[2]);
+      if (!Number.isSafeInteger(elCount) || elCount < 0) {
         throw new Error('Invalid element count in .ply header');
       }
       if (elName === 'vertex') {
+        if (seenVertexElement) {
+          throw new Error('Duplicate vertex element in .ply header');
+        }
         inVertexElement = true;
         seenVertexElement = true;
         vertexCount = elCount;
@@ -364,10 +373,13 @@ export function parsePlyBuffer(arrayBuffer) {
       }
       const typeName = parts[1].toLowerCase();
       const propName = parts[2];
-      const byteSize = PLY_TYPE_SIZES[typeName];
-      if (!byteSize) {
+      if (propName === '__proto__' || propName === 'constructor' || propName === 'prototype') {
+        throw new Error(`Disallowed .ply property name: ${propName}`);
+      }
+      if (!Object.prototype.hasOwnProperty.call(PLY_TYPE_SIZES, typeName)) {
         throw new Error(`Unsupported .ply property type: ${typeName}`);
       }
+      const byteSize = PLY_TYPE_SIZES[typeName];
       if (inVertexElement) {
         propMap[propName] = { type: typeName, offset: vertexStride, size: byteSize };
         vertexStride += byteSize;
@@ -389,7 +401,7 @@ export function parsePlyBuffer(arrayBuffer) {
 
   const vertexStart = dataOffset + precedingBytes;
   const requiredBytes = vertexStart + vertexCount * vertexStride;
-  if (requiredBytes > arrayBuffer.byteLength) {
+  if (!Number.isSafeInteger(vertexStart) || !Number.isSafeInteger(requiredBytes) || requiredBytes > arrayBuffer.byteLength) {
     throw new Error('Truncated .ply binary vertex section');
   }
 

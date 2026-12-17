@@ -276,3 +276,36 @@ def test_encode_mv_mp4_empty_frames_cleans_up_temp_file(tmp_path: Path):
         )
     assert not out_mp4.exists()
     assert not out_mp4.with_suffix(".tmp.mp4").exists()
+
+
+def test_webcam_streamer_embeds_env_session_token_without_cli_arg(monkeypatch: pytest.MonkeyPatch):
+    """SEC-08: MIYUKI_WEBCAM_TOKEN env var is embedded in UDP JSON packets (never exposed via CLI argv)."""
+    expected_token = "0123456789abcdef0123456789abcdef"
+    monkeypatch.setenv("MIYUKI_WEBCAM_TOKEN", expected_token)
+
+    recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    recv_sock.bind(("127.0.0.1", 0))
+    recv_sock.settimeout(2.0)
+    port = recv_sock.getsockname()[1]
+
+    try:
+        summary = streamer.run_streamer(
+            source="synthetic",
+            udp_host="127.0.0.1",
+            udp_port=port,
+            mirror=False,
+            fps=30.0,
+            max_frames=3,
+            sleep_realtime=False,
+        )
+        assert summary["frames_sent"] == 3
+        for _ in range(3):
+            data, _ = recv_sock.recvfrom(16384)
+            pkt = json.loads(data.decode("utf-8"))
+            assert pkt.get("sessionToken") == expected_token
+    finally:
+        recv_sock.close()
+
+    # Confirm CLI parser intentionally does NOT accept a --token flag (env-only secret passing)
+    src_text = (MOCAP_DIR / "webcam_pose_streamer.py").read_text(encoding="utf-8")
+    assert '"--token"' not in src_text and "'--token'" not in src_text

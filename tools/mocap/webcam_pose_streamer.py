@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import socket
 import sys
 import time
@@ -726,9 +727,16 @@ def run_streamer(
     device: str = "cuda",
     cache_dir: Optional[Path] = None,
     sleep_realtime: bool = False,
+    session_token: Optional[str] = None,
 ) -> dict:
     assert_not_protected_venv()
     register_cuda_dll_paths()
+
+    active_token = (
+        session_token.strip()
+        if session_token is not None
+        else os.environ.get("MIYUKI_WEBCAM_TOKEN", "").strip()
+    )
 
     retargeter = LivePoseRetargeter(mirror=mirror)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -767,6 +775,8 @@ def run_streamer(
                     "bones": {b: [round(float(v), 6) for v in q_norm[b]] for b in STREAMER_BONES},
                     "expressions": {k: round(float(v), 5) for k, v in expr.items()},
                 }
+                if active_token:
+                    packet["sessionToken"] = active_token
                 sock.sendto(json.dumps(packet, separators=(",", ":")).encode("utf-8"), (udp_host, int(udp_port)))
                 if len(packets_preview) < 4:
                     packets_preview.append(packet)
@@ -863,6 +873,8 @@ def run_streamer(
                         "bones": {b: [round(float(v), 6) for v in q_norm[b]] for b in STREAMER_BONES},
                         "expressions": {k: round(float(v), 5) for k, v in expr.items()},
                     }
+                    if active_token:
+                        packet["sessionToken"] = active_token
                     sock.sendto(json.dumps(packet, separators=(",", ":")).encode("utf-8"), (udp_host, int(udp_port)))
                     if len(packets_preview) < 4:
                         packets_preview.append(packet)

@@ -18,15 +18,24 @@ namespace JoyfulPascal.Desktop.AI
     /// </summary>
     public sealed class SseStreamAccumulator
     {
+        public const int MaxLineBufferChars = 256 * 1024;
+        public const int MaxRawTextChars = 128 * 1024;
+        private const int ImmediatePartialParseLimitChars = 512;
+        private const int PartialParseThrottleChars = 256;
+
         private readonly Decoder _utf8Decoder = Encoding.UTF8.GetDecoder();
         private readonly char[] _charScratch = new char[4096];
         private readonly StringBuilder _lineBuffer = new StringBuilder(512);
         private readonly StringBuilder _rawText = new StringBuilder(512);
+        private bool _discardingOversizedLine;
+        private int _charsSinceLastPartialParse;
 
         public string RawText => _rawText.ToString();
         public string LatestCleanText { get; private set; } = string.Empty;
         public int ChunkEventCount { get; private set; }
         public bool IsDone { get; private set; }
+        public bool WasTruncated { get; private set; }
+        public int LineBufferLength => _lineBuffer.Length;
 
         public ParsedCompanionReply GetFinalParsed()
         {
@@ -44,10 +53,10 @@ namespace JoyfulPascal.Desktop.AI
             Action<string> onPartialCleanText,
             Action<ParsedCompanionReply> onPartialParsed)
         {
-            if (bytes == null || count <= 0) return;
+            if (IsDone || bytes == null || count <= 0) return;
 
             int offset = 0;
-            while (offset < count)
+            while (offset < count && !IsDone)
             {
                 int slice = Math.Min(count - offset, 2048);
                 int maxChars = Encoding.UTF8.GetMaxCharCount(slice);
@@ -55,8 +64,7 @@ namespace JoyfulPascal.Desktop.AI
                 int charsDecoded = _utf8Decoder.GetChars(bytes, offset, slice, target, 0, flush: false);
                 if (charsDecoded > 0)
                 {
-                    _lineBuffer.Append(target, 0, charsDecoded);
-                    DrainCompleteLines(onPartialCleanText, onPartialParsed);
+                    AppendBoundedChars(target, charsDecoded, onPartialCleanText, onPartialParsed);
                 }
 
                 offset += slice;
@@ -73,10 +81,78 @@ namespace JoyfulPascal.Desktop.AI
             Action<string> onPartialCleanText,
             Action<ParsedCompanionReply> onPartialParsed)
         {
-            if (string.IsNullOrEmpty(chunk)) return;
+            if (IsDone || string.IsNullOrEmpty(chunk)) return;
 
-            _lineBuffer.Append(chunk);
-            DrainCompleteLines(onPartialCleanText, onPartialParsed);
+            int pos = 0;
+            while (pos < chunk.Length && !IsDone)
+            {
+                if (_discardingOversizedLine)
+                {
+                    int nl = chunk.IndexOf('\n', pos);
+                    if (nl < 0) return;
+                    _discardingOversizedLine = false;
+                    pos = nl + 1;
+                    continue;
+                }
+
+                int remaining = MaxLineBufferChars - _lineBuffer.Length;
+                if (remaining <= 0)
+                {
+                    _lineBuffer.Clear();
+                    _discardingOversizedLine = true;
+                    continue;
+                }
+
+                int take = Math.Min(chunk.Length - pos, remaining);
+                _lineBuffer.Append(chunk, pos, take);
+                pos += take;
+                DrainCompleteLines(onPartialCleanText, onPartialParsed);
+
+                if (_lineBuffer.Length >= MaxLineBufferChars)
+                {
+                    _lineBuffer.Clear();
+                    _discardingOversizedLine = true;
+                }
+            }
+        }
+
+        private void AppendBoundedChars(
+            char[] buffer,
+            int count,
+            Action<string> onPartialCleanText,
+            Action<ParsedCompanionReply> onPartialParsed)
+        {
+            int pos = 0;
+            while (pos < count && !IsDone)
+            {
+                if (_discardingOversizedLine)
+                {
+                    int nl = Array.IndexOf(buffer, '\n', pos, count - pos);
+                    if (nl < 0) return;
+                    _discardingOversizedLine = false;
+                    pos = nl + 1;
+                    continue;
+                }
+
+                int remaining = MaxLineBufferChars - _lineBuffer.Length;
+                if (remaining <= 0)
+                {
+                    _lineBuffer.Clear();
+                    _discardingOversizedLine = true;
+                    continue;
+                }
+
+                int take = Math.Min(count - pos, remaining);
+                _lineBuffer.Append(buffer, pos, take);
+                pos += take;
+                DrainCompleteLines(onPartialCleanText, onPartialParsed);
+
+                if (_lineBuffer.Length >= MaxLineBufferChars)
+                {
+                    _lineBuffer.Clear();
+                    _discardingOversizedLine = true;
+                }
+            }
         }
 
         public void Complete(Action<string> onPartialCleanText)
@@ -88,11 +164,22 @@ namespace JoyfulPascal.Desktop.AI
             Action<string> onPartialCleanText,
             Action<ParsedCompanionReply> onPartialParsed)
         {
-            if (_lineBuffer.Length == 0) return;
+            if (!_discardingOversizedLine && _lineBuffer.Length > 0 && !IsDone)
+            {
+                string trailing = _lineBuffer.ToString().TrimEnd('\r');
+                _lineBuffer.Clear();
+                ProcessLine(trailing, onPartialCleanText, onPartialParsed);
+            }
+            else
+            {
+                _lineBuffer.Clear();
+                _discardingOversizedLine = false;
+            }
 
-            string trailing = _lineBuffer.ToString().TrimEnd('\r');
-            _lineBuffer.Clear();
-            ProcessLine(trailing, onPartialCleanText, onPartialParsed);
+            if (_charsSinceLastPartialParse > 0 && _rawText.Length > 0)
+            {
+                EmitPartialSnapshot(onPartialCleanText, onPartialParsed);
+            }
         }
 
         private void DrainCompleteLines(
@@ -108,6 +195,7 @@ namespace JoyfulPascal.Desktop.AI
                 string line = length > 0 ? _lineBuffer.ToString(scanFrom, length).TrimEnd('\r') : string.Empty;
                 ProcessLine(line, onPartialCleanText, onPartialParsed);
                 scanFrom = i + 1;
+                if (IsDone) break;
             }
 
             if (scanFrom > 0)
@@ -131,21 +219,62 @@ namespace JoyfulPascal.Desktop.AI
 
             if (!string.IsNullOrEmpty(deltaContent))
             {
-                ChunkEventCount++;
-                _rawText.Append(deltaContent);
-                ParsedCompanionReply parsed = EmotionGestureParser.Parse(_rawText.ToString());
-                onPartialParsed?.Invoke(parsed);
-                if (parsed.CleanText.Length > 0 &&
-                    !string.Equals(parsed.CleanText, LatestCleanText, StringComparison.Ordinal))
+                int remainingRaw = MaxRawTextChars - _rawText.Length;
+                if (remainingRaw <= 0)
                 {
-                    LatestCleanText = parsed.CleanText;
-                    onPartialCleanText?.Invoke(LatestCleanText);
+                    WasTruncated = true;
+                    IsDone = true;
+                    EmitPartialSnapshot(onPartialCleanText, onPartialParsed);
+                    return;
+                }
+
+                string boundedDelta = deltaContent.Length <= remainingRaw
+                    ? deltaContent
+                    : deltaContent.Substring(0, remainingRaw);
+                if (boundedDelta.Length < deltaContent.Length)
+                {
+                    WasTruncated = true;
+                    isDone = true;
+                }
+
+                ChunkEventCount++;
+                _rawText.Append(boundedDelta);
+                _charsSinceLastPartialParse += boundedDelta.Length;
+
+                bool shouldParseNow =
+                    isDone ||
+                    _rawText.Length <= ImmediatePartialParseLimitChars ||
+                    boundedDelta.IndexOf(']') >= 0 ||
+                    _charsSinceLastPartialParse >= PartialParseThrottleChars;
+
+                if (shouldParseNow)
+                {
+                    EmitPartialSnapshot(onPartialCleanText, onPartialParsed);
                 }
             }
 
             if (isDone)
             {
+                if (_charsSinceLastPartialParse > 0 && _rawText.Length > 0)
+                {
+                    EmitPartialSnapshot(onPartialCleanText, onPartialParsed);
+                }
                 IsDone = true;
+            }
+        }
+
+        private void EmitPartialSnapshot(
+            Action<string> onPartialCleanText,
+            Action<ParsedCompanionReply> onPartialParsed)
+        {
+            _charsSinceLastPartialParse = 0;
+            ParsedCompanionReply parsed = EmotionGestureParser.Parse(_rawText.ToString());
+            onPartialParsed?.Invoke(parsed);
+            if (parsed.CleanText.Length > 0 &&
+                !string.Equals(parsed.CleanText, LatestCleanText, StringComparison.Ordinal))
+            {
+                LatestCleanText = parsed.CleanText;
+                onPartialCleanText?.Invoke(LatestCleanText);
             }
         }
     }

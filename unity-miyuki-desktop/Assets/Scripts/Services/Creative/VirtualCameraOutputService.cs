@@ -38,6 +38,7 @@ namespace JoyfulPascal.Desktop.Creative
         private const string MjpegBoundary = "miyukiframe";
         private const int MaxConcurrentClients = 16;
         private const int HeaderReadTimeoutMs = 3000;
+        private const int MaxHeaderBytes = 4096;
         private static readonly byte[] CrlfBytes = Encoding.ASCII.GetBytes("\r\n");
 
         private readonly object _stateGate = new object();
@@ -226,12 +227,21 @@ namespace JoyfulPascal.Desktop.Creative
                 using NetworkStream stream = client.GetStream();
 
                 string requestLine;
+                string hostHeader;
                 using (var headerTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     headerTimeoutCts.CancelAfter(HeaderReadTimeoutMs);
-                    requestLine = await ReadRequestLineAsync(stream, headerTimeoutCts.Token).ConfigureAwait(false);
+                    (requestLine, hostHeader) = await ReadHttpRequestAsync(stream, headerTimeoutCts.Token).ConfigureAwait(false);
                 }
                 if (string.IsNullOrWhiteSpace(requestLine)) return;
+
+                int expectedPort;
+                lock (_stateGate) { expectedPort = _boundPort; }
+                if (!IsAllowedLoopbackHostHeader(hostHeader, expectedPort))
+                {
+                    await WriteSimpleResponseAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden: disallowed Host header.", ct).ConfigureAwait(false);
+                    return;
+                }
 
                 string[] parts = requestLine.Split(' ');
                 if (parts.Length < 2)
@@ -279,8 +289,10 @@ namespace JoyfulPascal.Desktop.Creative
 
                 if (string.Equals(path, "/obs.html", StringComparison.OrdinalIgnoreCase))
                 {
-                    string html = BuildObsBrowserHtml(expectedToken, _config.BackgroundMode, _config.TargetFps);
-                    await WriteSimpleResponseAsync(stream, "200 OK", "text/html; charset=utf-8", html, ct).ConfigureAwait(false);
+                    string scriptNonce = GenerateRandomHexToken(16);
+                    string html = BuildObsBrowserHtml(expectedToken, _config.BackgroundMode, _config.TargetFps, scriptNonce);
+                    string csp = $"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'nonce-{scriptNonce}'; frame-ancestors 'none'";
+                    await WriteSimpleResponseAsync(stream, "200 OK", "text/html; charset=utf-8", html, ct, cspHeader: csp).ConfigureAwait(false);
                     return;
                 }
 
@@ -337,6 +349,8 @@ namespace JoyfulPascal.Desktop.Creative
                 "HTTP/1.1 200 OK\r\n" +
                 "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
                 "Pragma: no-cache\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Referrer-Policy: no-referrer\r\n" +
                 "Connection: close\r\n" +
                 $"Content-Type: multipart/x-mixed-replace; boundary={MjpegBoundary}\r\n\r\n";
             byte[] headerBytes = Encoding.ASCII.GetBytes(headers);
@@ -375,7 +389,7 @@ namespace JoyfulPascal.Desktop.Creative
             }
         }
 
-        private static string BuildObsBrowserHtml(string token, CleanCaptureBackgroundMode bgMode, int targetFps)
+        private static string BuildObsBrowserHtml(string token, CleanCaptureBackgroundMode bgMode, int targetFps, string scriptNonce)
         {
             string bgCss = bgMode switch
             {
@@ -387,7 +401,7 @@ namespace JoyfulPascal.Desktop.Creative
             bool useAlphaPng = bgMode == CleanCaptureBackgroundMode.TransparentAlpha;
             string bodyTag = useAlphaPng
                 ? $"<img id=\"vcam\" alt=\"Miyuki Virtual Camera\" src=\"/frame.png?token={token}\" />" +
-                  $"<script>const img=document.getElementById('vcam');function next(){{setTimeout(()=>{{img.src='/frame.png?token={token}&t='+Date.now();}},{intervalMs});}}img.onload=next;img.onerror=next;next();</script>"
+                  $"<script nonce=\"{scriptNonce}\">const img=document.getElementById('vcam');function next(){{setTimeout(()=>{{img.src='/frame.png?token={token}&t='+Date.now();}},{intervalMs});}}img.onload=next;img.onerror=next;next();</script>"
                 : $"<img id=\"vcam\" alt=\"Miyuki Virtual Camera\" src=\"/stream.mjpg?token={token}\" />";
 
             return
@@ -397,9 +411,28 @@ namespace JoyfulPascal.Desktop.Creative
                 $"<body>{bodyTag}</body></html>";
         }
 
-        private static async Task<string> ReadRequestLineAsync(NetworkStream stream, CancellationToken ct)
+        public static bool IsAllowedLoopbackHostHeader(string hostHeader, int boundPort)
         {
-            var buf = new byte[2048];
+            if (string.IsNullOrWhiteSpace(hostHeader) || boundPort <= 0) return false;
+            string trimmed = hostHeader.Trim();
+            string portStr = boundPort.ToString(CultureInfo.InvariantCulture);
+            return string.Equals(trimmed, $"127.0.0.1:{portStr}", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(trimmed, $"localhost:{portStr}", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string GenerateRandomHexToken(int byteCount)
+        {
+            byte[] bytes = new byte[byteCount];
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(bytes);
+            }
+            return BytesToLowerHex(bytes);
+        }
+
+        private static async Task<(string RequestLine, string HostHeader)> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
+        {
+            var buf = new byte[MaxHeaderBytes];
             int total = 0;
             while (total < buf.Length)
             {
@@ -410,14 +443,39 @@ namespace JoyfulPascal.Desktop.Creative
                 int eol = soFar.IndexOf("\r\n\r\n", StringComparison.Ordinal);
                 if (eol >= 0 || soFar.Contains("\n\n", StringComparison.Ordinal))
                 {
-                    int firstLineEnd = soFar.IndexOf('\n');
-                    return firstLineEnd > 0 ? soFar.Substring(0, firstLineEnd).Trim('\r', '\n', ' ') : soFar.Trim();
+                    return ParseRequestHeaders(soFar);
                 }
             }
-            if (total == 0) return string.Empty;
-            string all = Encoding.ASCII.GetString(buf, 0, total);
-            int idx = all.IndexOf('\n');
-            return idx > 0 ? all.Substring(0, idx).Trim('\r', '\n', ' ') : all.Trim();
+            if (total == 0) return (string.Empty, string.Empty);
+            return ParseRequestHeaders(Encoding.ASCII.GetString(buf, 0, total));
+        }
+
+        private static (string RequestLine, string HostHeader) ParseRequestHeaders(string rawHeaders)
+        {
+            if (string.IsNullOrEmpty(rawHeaders)) return (string.Empty, string.Empty);
+            string[] lines = rawHeaders.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+            string requestLine = lines.Length > 0 ? lines[0].Trim() : string.Empty;
+            string hostHeader = string.Empty;
+            bool seenHost = false;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line.Length == 0) break;
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                string name = line.Substring(0, colon).Trim();
+                if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (seenHost)
+                    {
+                        // Reject duplicate Host headers (request smuggling / ambiguity defense)
+                        return (requestLine, string.Empty);
+                    }
+                    seenHost = true;
+                    hostHeader = line.Substring(colon + 1).Trim();
+                }
+            }
+            return (requestLine, hostHeader);
         }
 
         private static async Task WriteSimpleResponseAsync(
@@ -425,10 +483,11 @@ namespace JoyfulPascal.Desktop.Creative
             string status,
             string contentType,
             string body,
-            CancellationToken ct)
+            CancellationToken ct,
+            string cspHeader = null)
         {
             byte[] payload = Encoding.UTF8.GetBytes(body ?? string.Empty);
-            await WriteBinaryResponseAsync(stream, status, contentType, payload, ct).ConfigureAwait(false);
+            await WriteBinaryResponseAsync(stream, status, contentType, payload, ct, cspHeader).ConfigureAwait(false);
         }
 
         private static async Task WriteBinaryResponseAsync(
@@ -436,15 +495,22 @@ namespace JoyfulPascal.Desktop.Creative
             string status,
             string contentType,
             byte[] payload,
-            CancellationToken ct)
+            CancellationToken ct,
+            string cspHeader = null)
         {
-            string header =
-                $"HTTP/1.1 {status}\r\n" +
-                $"Content-Type: {contentType}\r\n" +
-                $"Content-Length: {payload.Length}\r\n" +
-                "Cache-Control: no-cache, no-store\r\n" +
-                "Connection: close\r\n\r\n";
-            byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+            var sb = new StringBuilder(256);
+            sb.Append("HTTP/1.1 ").Append(status).Append("\r\n");
+            sb.Append("Content-Type: ").Append(contentType).Append("\r\n");
+            sb.Append("Content-Length: ").Append(payload.Length).Append("\r\n");
+            sb.Append("Cache-Control: no-store\r\n");
+            sb.Append("X-Content-Type-Options: nosniff\r\n");
+            sb.Append("Referrer-Policy: no-referrer\r\n");
+            if (!string.IsNullOrEmpty(cspHeader))
+            {
+                sb.Append("Content-Security-Policy: ").Append(cspHeader).Append("\r\n");
+            }
+            sb.Append("Connection: close\r\n\r\n");
+            byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
             await stream.WriteAsync(headerBytes, 0, headerBytes.Length, ct).ConfigureAwait(false);
             if (payload.Length > 0)
             {

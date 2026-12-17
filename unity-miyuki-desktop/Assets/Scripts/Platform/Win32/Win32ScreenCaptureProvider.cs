@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using JoyfulPascal.Desktop.AI;
 using UnityEngine;
 
@@ -41,6 +42,10 @@ namespace JoyfulPascal.Desktop.Desktop
         private const uint BiRgb = 0u;
         private const uint DibRgbColors = 0u;
         private const uint ProcessQueryLimitedInformation = 0x1000u;
+        private const int ErrorAccessDenied = 5;
+        private const int ErrorInsufficientBuffer = 122;
+        public const int InitialProcessPathBufferChars = 4096;
+        private const int MaxProcessPathBufferChars = 32768;
 
         public bool IsSupported => !_disposed;
 
@@ -102,20 +107,10 @@ namespace JoyfulPascal.Desktop.Desktop
                 }
             }
 
-            // Skip pixel reads BEFORE touching GDI when foreground title or process matches sensitive tokens
-            if (WatchAlongPrivacyFilter.TryMatchSensitiveToken(fgTitle, out string titleToken))
-            {
-                return new ScreenCaptureFrame
-                {
-                    Success = false,
-                    BlockedByPrivacy = true,
-                    WindowTitle = fgTitle,
-                    Reason = $"Blocked sensitive window title ({titleToken})."
-                };
-            }
-
-            string processName = ReadProcessName(fgPid);
-            if (WatchAlongPrivacyFilter.TryMatchSensitiveToken(processName, out string procToken))
+            // Skip pixel reads BEFORE touching GDI when foreground title, process, or elevated/protected status triggers privacy filter
+            string processName = ReadProcessName(fgPid, out bool fgAccessDenied);
+            bool fgProtected = fgPid != 0 && fgPid != selfPid && fgAccessDenied;
+            if (WatchAlongPrivacyFilter.TryEvaluateWindowPrivacy(fgTitle, processName, fgProtected, out string fgPrivacyReason))
             {
                 return new ScreenCaptureFrame
                 {
@@ -123,7 +118,7 @@ namespace JoyfulPascal.Desktop.Desktop
                     BlockedByPrivacy = true,
                     WindowTitle = fgTitle,
                     ProcessName = processName,
-                    Reason = $"Blocked sensitive process ({procToken})."
+                    Reason = fgPrivacyReason
                 };
             }
 
@@ -136,6 +131,23 @@ namespace JoyfulPascal.Desktop.Desktop
                     ProcessName = processName,
                     Reason = rectErr
                 };
+            }
+
+            // In monitor capture modes, enumerate every visible top-level window intersecting the monitor
+            // and block BEFORE touching GDI if ANY visible window matches the privacy filter.
+            if (mode == ScreenCaptureMode.PrimaryMonitor || mode == ScreenCaptureMode.ActiveMonitor)
+            {
+                if (TryFindSensitiveVisibleWindowInRect(srcRect, selfPid, out string monitorPrivacyReason))
+                {
+                    return new ScreenCaptureFrame
+                    {
+                        Success = false,
+                        BlockedByPrivacy = true,
+                        WindowTitle = fgTitle,
+                        ProcessName = processName,
+                        Reason = monitorPrivacyReason
+                    };
+                }
             }
 
             int srcW = srcRect.Right - srcRect.Left;
@@ -346,25 +358,46 @@ namespace JoyfulPascal.Desktop.Desktop
             return copied > 0 ? sb.ToString() : string.Empty;
         }
 
-        private static string ReadProcessName(uint pid)
+        private static string ReadProcessName(uint pid, out bool accessDenied)
         {
+            accessDenied = false;
             if (pid == 0) return string.Empty;
             IntPtr hProc = IntPtr.Zero;
             try
             {
                 hProc = NativeMethods.OpenProcess(ProcessQueryLimitedInformation, false, pid);
-                if (hProc == IntPtr.Zero) return string.Empty;
-                var sb = new StringBuilder(260);
-                uint size = (uint)sb.Capacity;
-                if (!NativeMethods.QueryFullProcessImageNameW(hProc, 0u, sb, ref size) || size == 0)
+                if (hProc == IntPtr.Zero)
                 {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == ErrorAccessDenied)
+                    {
+                        accessDenied = true;
+                    }
                     return string.Empty;
                 }
-                string fullPath = sb.ToString();
-                int lastSlash = fullPath.LastIndexOf('\\');
-                return lastSlash >= 0 && lastSlash + 1 < fullPath.Length
-                    ? fullPath.Substring(lastSlash + 1)
-                    : fullPath;
+
+                int capacity = InitialProcessPathBufferChars;
+                while (capacity <= MaxProcessPathBufferChars)
+                {
+                    var sb = new StringBuilder(capacity);
+                    uint size = (uint)sb.Capacity;
+                    if (NativeMethods.QueryFullProcessImageNameW(hProc, 0u, sb, ref size) && size > 0)
+                    {
+                        string fullPath = sb.ToString();
+                        int lastSlash = fullPath.LastIndexOf('\\');
+                        return lastSlash >= 0 && lastSlash + 1 < fullPath.Length
+                            ? fullPath.Substring(lastSlash + 1)
+                            : fullPath;
+                    }
+                    int winErr = Marshal.GetLastWin32Error();
+                    if (winErr == ErrorInsufficientBuffer && capacity < MaxProcessPathBufferChars)
+                    {
+                        capacity = Math.Min(MaxProcessPathBufferChars, capacity * 2);
+                        continue;
+                    }
+                    return string.Empty;
+                }
+                return string.Empty;
             }
             finally
             {
@@ -373,6 +406,55 @@ namespace JoyfulPascal.Desktop.Desktop
                     NativeMethods.CloseHandle(hProc);
                 }
             }
+        }
+
+        private static bool TryFindSensitiveVisibleWindowInRect(RECT targetRect, uint selfPid, out string blockReason)
+        {
+            blockReason = string.Empty;
+            string foundReason = string.Empty;
+            NativeMethods.EnumWindowsProc callback = (hWnd, _) =>
+            {
+                if (hWnd == IntPtr.Zero ||
+                    !NativeMethods.IsWindowVisible(hWnd) ||
+                    NativeMethods.IsIconic(hWnd))
+                {
+                    return true;
+                }
+
+                NativeMethods.GetWindowThreadProcessId(hWnd, out uint winPid);
+                if (winPid == selfPid) return true;
+
+                if (!NativeMethods.GetWindowRect(hWnd, out RECT winRect)) return true;
+                int w = winRect.Right - winRect.Left;
+                int h = winRect.Bottom - winRect.Top;
+                if (w < 8 || h < 8) return true;
+
+                bool intersects =
+                    winRect.Left < targetRect.Right &&
+                    winRect.Right > targetRect.Left &&
+                    winRect.Top < targetRect.Bottom &&
+                    winRect.Bottom > targetRect.Top;
+                if (!intersects) return true;
+
+                string title = ReadWindowTitle(hWnd);
+                string proc = ReadProcessName(winPid, out bool denied);
+                bool isProtected = winPid != 0 && denied;
+                if (WatchAlongPrivacyFilter.TryEvaluateWindowPrivacy(title, proc, isProtected, out string reason))
+                {
+                    foundReason = reason;
+                    return false;
+                }
+                return true;
+            };
+
+            NativeMethods.EnumWindows(callback, IntPtr.Zero);
+            GC.KeepAlive(callback);
+            if (!string.IsNullOrEmpty(foundReason))
+            {
+                blockReason = foundReason;
+                return true;
+            }
+            return false;
         }
 
         private static ScreenCaptureFrame FailFrame(string title, string processName, string reason)
@@ -434,90 +516,122 @@ namespace JoyfulPascal.Desktop.Desktop
 
         private static class NativeMethods
         {
+            public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("kernel32.dll")]
             public static extern uint GetCurrentProcessId();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("kernel32.dll", SetLastError = true)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool CloseHandle(IntPtr hObject);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr GetForegroundWindow();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsWindow(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsWindowVisible(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsIconic(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern int GetWindowTextLengthW(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern int GetSystemMetrics(int nIndex);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr GetDC(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool DeleteDC(IntPtr hdc);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int cx, int cy);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             public static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool DeleteObject(IntPtr ho);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             public static extern int SetStretchBltMode(IntPtr hdc, int mode);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool StretchBlt(
                 IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest,
                 IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, uint rop);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("gdi32.dll")]
             public static extern int GetDIBits(
                 IntPtr hdc, IntPtr hbm, uint start, uint cLines,
@@ -526,6 +640,7 @@ namespace JoyfulPascal.Desktop.Desktop
 #else
         private readonly ScreenCaptureOverrideDelegate _captureOverride;
         private readonly Func<string> _foregroundTitleOverride;
+        private readonly Func<ScreenCaptureMode, IReadOnlyList<(string Title, string ProcessName, bool IsProtectedProcess)>> _visibleWindowsOverride;
 
         public Win32ScreenCaptureProvider()
         {
@@ -533,10 +648,12 @@ namespace JoyfulPascal.Desktop.Desktop
 
         public Win32ScreenCaptureProvider(
             ScreenCaptureOverrideDelegate captureOverride,
-            Func<string> foregroundTitleOverride = null)
+            Func<string> foregroundTitleOverride = null,
+            Func<ScreenCaptureMode, IReadOnlyList<(string Title, string ProcessName, bool IsProtectedProcess)>> visibleWindowsOverride = null)
         {
             _captureOverride = captureOverride;
             _foregroundTitleOverride = foregroundTitleOverride;
+            _visibleWindowsOverride = visibleWindowsOverride;
         }
 
         public bool IsSupported => !_disposed && _captureOverride != null;
@@ -569,6 +686,22 @@ namespace JoyfulPascal.Desktop.Desktop
                 };
             }
 
+            if ((mode == ScreenCaptureMode.PrimaryMonitor || mode == ScreenCaptureMode.ActiveMonitor) &&
+                _visibleWindowsOverride != null)
+            {
+                var visible = _visibleWindowsOverride(mode);
+                if (WatchAlongPrivacyFilter.TryEvaluateMonitorPrivacy(visible, out string monitorReason))
+                {
+                    return new ScreenCaptureFrame
+                    {
+                        Success = false,
+                        BlockedByPrivacy = true,
+                        WindowTitle = fgTitle,
+                        Reason = monitorReason
+                    };
+                }
+            }
+
             if (_captureOverride == null)
             {
                 return new ScreenCaptureFrame
@@ -586,14 +719,15 @@ namespace JoyfulPascal.Desktop.Desktop
             }
 
             string effectiveTitle = !string.IsNullOrWhiteSpace(frame.WindowTitle) ? frame.WindowTitle : fgTitle;
-            if (WatchAlongPrivacyFilter.TryMatchSensitiveToken(effectiveTitle, out string frameToken))
+            if (WatchAlongPrivacyFilter.TryEvaluateWindowPrivacy(effectiveTitle, frame.ProcessName, isProtectedOrElevatedProcess: false, out string frameReason))
             {
                 return new ScreenCaptureFrame
                 {
                     Success = false,
                     BlockedByPrivacy = true,
                     WindowTitle = effectiveTitle,
-                    Reason = $"Blocked sensitive window title ({frameToken})."
+                    ProcessName = frame.ProcessName,
+                    Reason = frameReason
                 };
             }
 

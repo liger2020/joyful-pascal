@@ -360,9 +360,24 @@ namespace JoyfulPascal.Miyuki.Core
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            if (string.IsNullOrWhiteSpace(filePath))
             {
                 throw new FileNotFoundException("VRMA file not found.", filePath);
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(filePath))
+            {
+                throw new InvalidDataException("Refused UNC or device VRMA path.");
+            }
+
+            if (!File.Exists(filePath))
+            {
+                throw new FileNotFoundException("VRMA file not found.", filePath);
+            }
+
+            if (PathSecurityHelper.HasReparsePointInPath(filePath))
+            {
+                throw new InvalidDataException("Refused symbolic link or junction VRMA path.");
             }
 
             string ext = Path.GetExtension(filePath);
@@ -505,6 +520,13 @@ namespace JoyfulPascal.Miyuki.Core
                     if (ch.sampler < 0 || ch.sampler >= gltfAnimation.samplers.Count) continue;
 
                     var sampler = gltfAnimation.samplers[ch.sampler];
+                    int accessorCount = data.GLTF.accessors != null ? data.GLTF.accessors.Count : 0;
+                    if (sampler == null ||
+                        sampler.input < 0 || sampler.input >= accessorCount ||
+                        sampler.output < 0 || sampler.output >= accessorCount)
+                    {
+                        continue;
+                    }
                     var input = data.GetArrayFromAccessor<float>(sampler.input);
                     var output = data.FlatternFloatArrayFromAccessor(sampler.output);
                     if (input.Length == 0 || output.Length < input.Length * 3) break;
@@ -512,7 +534,10 @@ namespace JoyfulPascal.Miyuki.Core
                     var curve = new AnimationCurve();
                     for (int k = 0; k < input.Length; k++)
                     {
-                        curve.AddKey(new Keyframe(input[k], output[k * 3], 0f, 0f));
+                        float t = input[k];
+                        float v = output[k * 3];
+                        if (!float.IsFinite(t) || !float.IsFinite(v)) continue;
+                        curve.AddKey(new Keyframe(t, v, 0f, 0f));
                     }
                     result.Add(new VrmaMotionClip.LookCurveEntry
                     {

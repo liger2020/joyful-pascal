@@ -24,6 +24,7 @@ namespace JoyfulPascal.Desktop.Storage
         }
 
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CryptProtectData(
@@ -35,6 +36,7 @@ namespace JoyfulPascal.Desktop.Storage
             uint dwFlags,
             out DataBlob pDataOut);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CryptUnprotectData(
@@ -46,6 +48,7 @@ namespace JoyfulPascal.Desktop.Storage
             uint dwFlags,
             out DataBlob pDataOut);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr LocalFree(IntPtr hMem);
 #endif

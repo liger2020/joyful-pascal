@@ -288,7 +288,7 @@ class LocalRagAndVisionTest {
   fun studyImageDecoder_andViewModelRagActions_updateStateCleanly() = runTest {
     // StudyImageDecoder sampling & guardrails
     assertEquals(1, StudyImageDecoder.calculateInSampleSize(800, 600, 1024))
-    assertEquals(2, StudyImageDecoder.calculateInSampleSize(4096, 2048, 1024))
+    assertEquals(4, StudyImageDecoder.calculateInSampleSize(4096, 2048, 1024))
     assertTrue(StudyImageDecoder.decodeSampledBitmapFromBytes(ByteArray(0)).isFailure)
     assertTrue(StudyImageDecoder.decodeSampledBitmapFromBytes(ByteArray(StudyImageDecoder.MAX_IMAGE_BYTES + 1)).isFailure)
 

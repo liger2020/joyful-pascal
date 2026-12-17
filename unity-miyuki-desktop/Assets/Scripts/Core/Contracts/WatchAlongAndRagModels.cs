@@ -52,15 +52,59 @@ namespace JoyfulPascal.Desktop.AI
             "1Password",
             "Bitwarden",
             "KeePass",
+            "Dashlane",
+            "Proton Pass",
+            "LastPass",
+            "NordPass",
+            "Credential",
+            "Keychain",
             "Incognito",
             "InPrivate",
             "Private Browsing",
+            "Private Window",
+            "Tor Browser",
             "Password",
             "Sign in",
+            "Login",
+            "2FA",
+            "OTP",
             "Bank",
+            "Checkout",
+            "MetaMask",
+            "Ledger",
+            "Signal",
             "Authenticator",
             "Windows Security"
         };
+
+        private static readonly object CustomTokensGate = new object();
+        private static readonly List<string> CustomBlockedTokens = new List<string>();
+
+        public static void SetCustomBlockedTokens(IEnumerable<string> tokens)
+        {
+            lock (CustomTokensGate)
+            {
+                CustomBlockedTokens.Clear();
+                if (tokens == null) return;
+                foreach (string raw in tokens)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string trimmed = raw.Trim();
+                    if (trimmed.Length >= 2 && CustomBlockedTokens.Count < 64)
+                    {
+                        CustomBlockedTokens.Add(trimmed);
+                    }
+                }
+            }
+        }
+
+        public static string[] GetCustomBlockedTokens()
+        {
+            lock (CustomTokensGate)
+            {
+                return CustomBlockedTokens.ToArray();
+            }
+        }
 
         public static bool IsSensitiveWindowTitle(string windowTitle)
         {
@@ -68,6 +112,14 @@ namespace JoyfulPascal.Desktop.AI
         }
 
         public static bool TryMatchSensitiveToken(string windowTitle, out string matchedToken)
+        {
+            return TryMatchSensitiveToken(windowTitle, extraCustomTokens: null, out matchedToken);
+        }
+
+        public static bool TryMatchSensitiveToken(
+            string windowTitle,
+            IEnumerable<string> extraCustomTokens,
+            out string matchedToken)
         {
             matchedToken = string.Empty;
             if (string.IsNullOrWhiteSpace(windowTitle))
@@ -85,6 +137,76 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
 
+            lock (CustomTokensGate)
+            {
+                for (int i = 0; i < CustomBlockedTokens.Count; i++)
+                {
+                    string token = CustomBlockedTokens[i];
+                    if (windowTitle.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        matchedToken = token;
+                        return true;
+                    }
+                }
+            }
+
+            if (extraCustomTokens != null)
+            {
+                foreach (string raw in extraCustomTokens)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string token = raw.Trim();
+                    if (token.Length >= 2 && windowTitle.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        matchedToken = token;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        public static bool TryEvaluateWindowPrivacy(
+            string windowTitle,
+            string processName,
+            bool isProtectedOrElevatedProcess,
+            out string blockReason,
+            IEnumerable<string> extraCustomTokens = null)
+        {
+            blockReason = string.Empty;
+            if (TryMatchSensitiveToken(windowTitle, extraCustomTokens, out string titleToken))
+            {
+                blockReason = $"Blocked sensitive window title ({titleToken}).";
+                return true;
+            }
+            if (TryMatchSensitiveToken(processName, extraCustomTokens, out string procToken))
+            {
+                blockReason = $"Blocked sensitive process ({procToken}).";
+                return true;
+            }
+            if (isProtectedOrElevatedProcess)
+            {
+                blockReason = "Blocked unqueryable elevated/protected process.";
+                return true;
+            }
+            return false;
+        }
+
+        public static bool TryEvaluateMonitorPrivacy(
+            IEnumerable<(string Title, string ProcessName, bool IsProtectedProcess)> visibleWindows,
+            out string blockReason,
+            IEnumerable<string> extraCustomTokens = null)
+        {
+            blockReason = string.Empty;
+            if (visibleWindows == null) return false;
+            foreach (var win in visibleWindows)
+            {
+                if (TryEvaluateWindowPrivacy(win.Title, win.ProcessName, win.IsProtectedProcess, out blockReason, extraCustomTokens))
+                {
+                    return true;
+                }
+            }
             return false;
         }
     }

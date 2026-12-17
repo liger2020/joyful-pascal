@@ -1111,3 +1111,118 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
     # Also verify real index.html directly boots and mounts <canvas> cleanly
     real_dom = _run_headless_dom("/index.html", {})
     assert "<canvas" in real_dom.lower(), "Real index.html failed to mount WebGL canvas in SwiftShader Chrome"
+
+
+def test_gaussian_splat_js_rejects_prototype_property_and_duplicate_vertex() -> None:
+    """SEC-18: Reject Object.prototype type/property lookups, duplicate vertex elements, and non-integer counts in .ply."""
+    runner_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <pre id="ply-sec-results"></pre>
+  <script type="module">
+    import { parsePlyBuffer } from './src/gaussianSplat.js';
+
+    function makePly(headerText, trailingBytes = 16) {
+      const enc = new TextEncoder().encode(headerText);
+      const buf = new ArrayBuffer(enc.length + trailingBytes);
+      const out = new Uint8Array(buf);
+      out.set(enc, 0);
+      return buf;
+    }
+
+    function expectThrows(label, fn) {
+      try {
+        fn();
+        return { label, threw: false, message: '' };
+      } catch (e) {
+        return { label, threw: true, message: String(e && e.message ? e.message : e) };
+      }
+    }
+
+    const checks = [];
+
+    // 1. Prototype chain lookup bypass: property constructor x
+    checks.push(expectThrows('proto_type_constructor', () => {
+      const ply = makePly(
+        'ply\\nformat binary_little_endian 1.0\\nelement vertex 100000\\n' +
+        'property constructor x\\nproperty float y\\nproperty float z\\nend_header\\n',
+        12
+      );
+      parsePlyBuffer(ply);
+    }));
+
+    // 2. Prototype property name injection: property float __proto__
+    checks.push(expectThrows('proto_prop_name', () => {
+      const ply = makePly(
+        'ply\\nformat binary_little_endian 1.0\\nelement vertex 1\\n' +
+        'property float x\\nproperty float y\\nproperty float z\\nproperty float __proto__\\nend_header\\n',
+        16
+      );
+      parsePlyBuffer(ply);
+    }));
+
+    // 3. Duplicate element vertex
+    checks.push(expectThrows('duplicate_vertex', () => {
+      const ply = makePly(
+        'ply\\nformat binary_little_endian 1.0\\nelement vertex 1\\n' +
+        'property float x\\nproperty float y\\nproperty float z\\n' +
+        'element vertex 1\\nproperty float x\\nproperty float y\\nproperty float z\\nend_header\\n',
+        32
+      );
+      parsePlyBuffer(ply);
+    }));
+
+    // 4. Non-integer element count (1e5 / trailing junk)
+    checks.push(expectThrows('non_integer_count', () => {
+      const ply = makePly(
+        'ply\\nformat binary_little_endian 1.0\\nelement vertex 1xyz\\n' +
+        'property float x\\nproperty float y\\nproperty float z\\nend_header\\n',
+        12
+      );
+      parsePlyBuffer(ply);
+    }));
+
+    // 5. Valid minimal binary LE .ply still parses cleanly
+    let validCount = 0;
+    try {
+      const hdr = new TextEncoder().encode(
+        'ply\\nformat binary_little_endian 1.0\\nelement vertex 1\\n' +
+        'property float x\\nproperty float y\\nproperty float z\\nend_header\\n'
+      );
+      const buf = new ArrayBuffer(hdr.length + 12);
+      new Uint8Array(buf).set(hdr, 0);
+      const dv = new DataView(buf, hdr.length);
+      dv.setFloat32(0, 0.25, true);
+      dv.setFloat32(4, 0.50, true);
+      dv.setFloat32(8, -1.25, true);
+      validCount = parsePlyBuffer(buf).count;
+    } catch (e) {
+      validCount = -1;
+    }
+
+    document.getElementById('ply-sec-results').textContent = JSON.stringify({
+      checks,
+      validCount,
+    });
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom("/__ply_sec_test.html", {"/__ply_sec_test.html": runner_html.encode("utf-8")})
+    res = _extract_pre_json(dom, "ply-sec-results")
+    for c in res["checks"]:
+        assert c["threw"] is True, f"Expected parsePlyBuffer to reject {c['label']}, but it succeeded"
+    assert res["validCount"] == 1, f"Valid minimal .ply failed to parse: {res['validCount']}"

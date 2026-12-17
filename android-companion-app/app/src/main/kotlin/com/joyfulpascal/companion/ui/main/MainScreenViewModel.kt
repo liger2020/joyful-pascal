@@ -1709,27 +1709,32 @@ class MainScreenViewModel(
   }
 
   internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) {
+    // Reject unsolicited snapshots from JS when no user-initiated capture is pending.
+    if (!_uiState.value.isCapturingSnapshot) {
+      return
+    }
     snapshotTimeoutJob?.cancel()
     snapshotTimeoutJob = null
-    val rawDataUrl = payload.dataUrl.trim()
-    val base64Part = rawDataUrl.substringAfter("base64,", "")
-    if (base64Part.isBlank()) {
+    if (payload.dataUrl.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_SNAPSHOT_CHARS) {
+      pendingPhotoTitle = ""
+      pendingPhotoCaption = ""
       _uiState.update {
         it.copy(
           isCapturingSnapshot = false,
-          statusBannerMessage = "3D Snapshot could not be captured yet (renderer busy)."
+          statusBannerMessage = "3D Snapshot exceeded safety size limit."
         )
       }
       return
     }
-    val jpegBytes = runCatching {
-      java.util.Base64.getDecoder().decode(base64Part.replace("\n", "").replace("\r", ""))
-    }.getOrNull()
-    if (jpegBytes == null || jpegBytes.isEmpty()) {
+    val rawDataUrl = payload.dataUrl.trim()
+    val base64Part = rawDataUrl.substringAfter("base64,", "")
+    if (base64Part.isBlank()) {
+      pendingPhotoTitle = ""
+      pendingPhotoCaption = ""
       _uiState.update {
         it.copy(
           isCapturingSnapshot = false,
-          statusBannerMessage = "3D Snapshot image payload was invalid."
+          statusBannerMessage = "3D Snapshot could not be captured yet (renderer busy)."
         )
       }
       return
@@ -1757,10 +1762,24 @@ class MainScreenViewModel(
     )
 
     viewModelScope.launch {
-      val saveRes = withContext(Dispatchers.IO) {
+      val jpegBytes = withContext(ioDispatcher) {
+        runCatching {
+          java.util.Base64.getDecoder().decode(base64Part.replace("\n", "").replace("\r", ""))
+        }.getOrNull()
+      }
+      if (jpegBytes == null || jpegBytes.isEmpty()) {
+        _uiState.update {
+          it.copy(
+            isCapturingSnapshot = false,
+            statusBannerMessage = "3D Snapshot image payload was invalid."
+          )
+        }
+        return@launch
+      }
+      val saveRes = withContext(ioDispatcher) {
         repository.savePhotoDiaryEntry(entry, jpegBytes)
       }
-      val store = withContext(Dispatchers.IO) { repository.loadPhotoDiaryStore() }
+      val store = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
       saveRes.onSuccess { saved ->
         _uiState.update {
           it.copy(

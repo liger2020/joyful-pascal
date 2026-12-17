@@ -563,11 +563,18 @@ namespace JoyfulPascal.Desktop.Desktop
             EnsureWindowAndHook();
 
             const int MaxFileChars = 1024;
-            IntPtr filterPtr = AllocFilterBuffer(filter);
-            IntPtr filePtr = Marshal.AllocHGlobal(MaxFileChars * 2);
+            string savedCwd = null;
+            try { savedCwd = Environment.CurrentDirectory; }
+            catch (Exception) { /* Best-effort snapshot */ }
+
+            IntPtr filterPtr = IntPtr.Zero;
+            IntPtr filePtr = IntPtr.Zero;
 
             try
             {
+                filterPtr = AllocFilterBuffer(filter);
+                filePtr = Marshal.AllocHGlobal(MaxFileChars * 2);
+
                 byte[] zero = new byte[MaxFileChars * 2];
                 Marshal.Copy(zero, 0, filePtr, zero.Length);
 
@@ -600,6 +607,21 @@ namespace JoyfulPascal.Desktop.Desktop
             }
             finally
             {
+                if (!string.IsNullOrEmpty(savedCwd))
+                {
+                    try
+                    {
+                        if (!string.Equals(Environment.CurrentDirectory, savedCwd, StringComparison.OrdinalIgnoreCase) &&
+                            System.IO.Directory.Exists(savedCwd))
+                        {
+                            Environment.CurrentDirectory = savedCwd;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // Best-effort CWD restore
+                    }
+                }
                 if (filterPtr != IntPtr.Zero) Marshal.FreeHGlobal(filterPtr);
                 if (filePtr != IntPtr.Zero) Marshal.FreeHGlobal(filePtr);
             }
@@ -985,30 +1007,38 @@ namespace JoyfulPascal.Desktop.Desktop
 
         private static class NativeMethods
         {
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("kernel32.dll")]
             public static extern uint GetCurrentThreadId();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("kernel32.dll")]
             public static extern uint GetCurrentProcessId();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr GetActiveWindow();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr GetForegroundWindow();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsWindow(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsWindowVisible(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsIconic(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
             public static extern IntPtr CreateWindowExW(
                 uint dwExStyle,
@@ -1024,129 +1054,165 @@ namespace JoyfulPascal.Desktop.Desktop
                 IntPtr hInstance,
                 IntPtr lpParam);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool DestroyWindow(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool EnumThreadWindows(uint dwThreadId, EnumWindowsProc lpfn, IntPtr lParam);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern int GetWindowLongW(IntPtr hWnd, int nIndex);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern int SetWindowLongW(IntPtr hWnd, int nIndex, int dwNewLong);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr GetWindowLongPtrW(IntPtr hWnd, int nIndex);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern uint GetClassLongW(IntPtr hWnd, int nIndex);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr GetClassLongPtrW(IntPtr hWnd, int nIndex);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", SetLastError = true)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetCursorPos(out POINT lpPoint);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern IntPtr CallWindowProcW(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, EnumMonitorsProc lpfnEnum, IntPtr dwData);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEXW lpmi);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr CreatePopupMenu();
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, UIntPtr uIdNewItem, string lpNewItem);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern uint TrackPopupMenuEx(IntPtr hmenu, uint fuFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool DestroyMenu(IntPtr hMenu);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("dwmapi.dll")]
             public static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("shell32.dll")]
             public static extern int SHQueryUserNotificationState(out QueryUserNotificationState pquns);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);
 
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetSaveFileNameW(ref OPENFILENAMEW lpofn);

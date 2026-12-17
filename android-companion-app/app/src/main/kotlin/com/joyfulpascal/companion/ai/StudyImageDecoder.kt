@@ -15,6 +15,8 @@ import kotlin.math.roundToInt
 object StudyImageDecoder {
   const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
   const val DEFAULT_MAX_DIM_PX = 1024
+  const val MAX_IMAGE_DIMENSION_PX = 16384
+  const val MAX_IMAGE_PIXELS = 64_000_000L
 
   fun decodeSampledBitmapFromUri(
     contentResolver: ContentResolver,
@@ -51,9 +53,7 @@ object StudyImageDecoder {
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-      throw IllegalArgumentException("Unable to decode image dimensions.")
-    }
+    validateImageBounds(bounds.outWidth, bounds.outHeight).getOrThrow()
 
     val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, safeMaxDim)
     val decodeOpts = BitmapFactory.Options().apply {
@@ -86,12 +86,25 @@ object StudyImageDecoder {
     sized
   }
 
+  internal fun validateImageBounds(width: Int, height: Int): Result<Unit> = runCatching {
+    if (width <= 0 || height <= 0) {
+      throw IllegalArgumentException("Unable to decode image dimensions.")
+    }
+    val totalPixels = width.toLong() * height.toLong()
+    if (width > MAX_IMAGE_DIMENSION_PX || height > MAX_IMAGE_DIMENSION_PX || totalPixels > MAX_IMAGE_PIXELS) {
+      throw IllegalArgumentException("Image dimensions (${width}x${height}) exceed safety limit.")
+    }
+  }
+
   internal fun calculateInSampleSize(width: Int, height: Int, maxDimPx: Int): Int {
+    val safeMaxDim = maxDimPx.coerceAtLeast(1)
     var inSampleSize = 1
-    if (width > maxDimPx || height > maxDimPx) {
+    if (width > safeMaxDim || height > safeMaxDim) {
       val halfW = width / 2
       val halfH = height / 2
-      while ((halfW / inSampleSize) >= maxDimPx && (halfH / inSampleSize) >= maxDimPx) {
+      while (inSampleSize < Int.MAX_VALUE / 2 &&
+        ((halfW / inSampleSize) >= safeMaxDim || (halfH / inSampleSize) >= safeMaxDim)
+      ) {
         inSampleSize *= 2
       }
     }

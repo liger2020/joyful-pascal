@@ -338,18 +338,37 @@ namespace JoyfulPascal.Desktop.Storage
             string safeEnPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.English, src.englishVoicePreset);
             string safeJaPreset = VoiceProsodyMapper.NormalizePresetId(VoiceLanguage.Japanese, src.japaneseVoicePreset);
 
+            string safeSelectedModel = CleanString(src.selectedModel, string.Empty, 256, allowNewlines: false);
+            if (safeSelectedModel.Length > 0 && !LmStudioProcessManager.IsSafeModelIdentifier(safeSelectedModel))
+            {
+                safeSelectedModel = string.Empty;
+            }
+
+            string safePreferredLmModel = CleanString(
+                src.preferredLmStudioModel,
+                DesktopSettingsDto.DefaultPreferredLmStudioModel,
+                256,
+                allowNewlines: false);
+            if (safePreferredLmModel.Length > 0 && !LmStudioProcessManager.IsSafeModelIdentifier(safePreferredLmModel))
+            {
+                safePreferredLmModel = DesktopSettingsDto.DefaultPreferredLmStudioModel;
+            }
+
             string safeKeepsake = DeskSlotHelper.ToKeepsakeId(DeskSlotHelper.ParseKeepsake(src.deskKeepsakeSlot));
             string safeTeacup = DeskSlotHelper.ToTeacupStyleId(DeskSlotHelper.ParseTeacupStyle(src.deskTeacupStyle));
             string safeWallPreset = DeskSlotHelper.ToWallArtPresetId(DeskSlotHelper.ParseWallArtPreset(src.deskWallArtPreset));
             string safeWallCustom = CleanPathString(src.deskWallArtCustomPath);
-            if (safeWallPreset == "CustomImage" && !DeskSlotHelper.IsSafeWallArtPath(safeWallCustom, out string canonicalWallArt, out _))
-            {
-                safeWallPreset = "AcademyCrestArt";
-                safeWallCustom = string.Empty;
-            }
-            else if (safeWallCustom.Length > 0 && DeskSlotHelper.IsSafeWallArtPath(safeWallCustom, out string validCanonical, out _))
+            if (safeWallCustom.Length > 0 && DeskSlotHelper.IsSafeWallArtPath(safeWallCustom, out string validCanonical, out _))
             {
                 safeWallCustom = validCanonical;
+            }
+            else
+            {
+                safeWallCustom = string.Empty;
+                if (safeWallPreset == "CustomImage")
+                {
+                    safeWallPreset = "AcademyCrestArt";
+                }
             }
 
             return new DesktopSettingsDto
@@ -362,13 +381,9 @@ namespace JoyfulPascal.Desktop.Storage
                 fullscreenDndEnabled = src.fullscreenDndEnabled,
                 clickThroughLocked = src.clickThroughLocked,
                 lmStudioUrl = safeLmUrl,
-                selectedModel = CleanString(src.selectedModel, string.Empty, 256, allowNewlines: false),
+                selectedModel = safeSelectedModel,
                 autoStartLmStudio = src.autoStartLmStudio,
-                preferredLmStudioModel = CleanString(
-                    src.preferredLmStudioModel,
-                    DesktopSettingsDto.DefaultPreferredLmStudioModel,
-                    256,
-                    allowNewlines: false),
+                preferredLmStudioModel = safePreferredLmModel,
                 neuralTtsEnabled = src.neuralTtsEnabled,
                 neuralTtsUrl = safeTtsUrl,
                 voiceLanguage = safeVoiceLanguage,
@@ -658,7 +673,11 @@ namespace JoyfulPascal.Desktop.Storage
         private static string CleanPathString(string raw)
         {
             string cleaned = CleanString(raw, string.Empty, MaxPathLength, allowNewlines: false);
-            if (cleaned.Contains("..")) return string.Empty;
+            if (cleaned.Length == 0) return string.Empty;
+            if (cleaned.Contains("..") || PathSecurityHelper.IsUncOrDevicePath(cleaned))
+            {
+                return string.Empty;
+            }
             return cleaned;
         }
 

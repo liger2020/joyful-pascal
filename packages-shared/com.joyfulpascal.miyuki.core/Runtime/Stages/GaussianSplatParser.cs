@@ -102,9 +102,21 @@ namespace JoyfulPascal.Miyuki.Core
                 return false;
             }
 
+            if (PathSecurityHelper.IsUncOrDevicePath(path))
+            {
+                error = "Refused UNC or device path for Gaussian splat file.";
+                return false;
+            }
+
             if (!File.Exists(path))
             {
                 error = $"Gaussian splat file not found: {path}";
+                return false;
+            }
+
+            if (PathSecurityHelper.HasReparsePointInPath(path))
+            {
+                error = "Refused symbolic link or junction for Gaussian splat file.";
                 return false;
             }
 
