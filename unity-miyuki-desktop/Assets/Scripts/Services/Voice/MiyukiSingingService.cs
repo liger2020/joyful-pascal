@@ -107,10 +107,18 @@ namespace JoyfulPascal.Desktop.Voice
             int totalSamples = (int)Math.Ceiling(totalDuration * sr);
             var pcm = new float[totalSamples];
 
+            float prevNoteF0 = 0f;
+            float prevNoteEnd = -1f;
+            uint rngState = 0x5A17C3E9u;
+            float lpState = 0f;
+            const float portamentoSec = 0.035f;
+
             for (int i = 0; i < notes.Count; i++)
             {
                 SingingNoteEvent n = notes[i];
-                float f0 = 440f * MathF.Pow(2f, (n.MidiNote - 69) / 12f);
+                float targetF0 = 440f * MathF.Pow(2f, (n.MidiNote - 69) / 12f);
+                bool usePortamento = prevNoteF0 > 40f && (n.StartSeconds - prevNoteEnd) <= 0.14f;
+                float startF0 = usePortamento ? prevNoteF0 : targetF0;
                 string vowel = NormalizeVowel(n.Vowel);
                 VowelFormants fmt = FormantTable.TryGetValue(vowel, out VowelFormants found) ? found : FormantTable["aa"];
 
@@ -118,7 +126,7 @@ namespace JoyfulPascal.Desktop.Voice
                 int noteSamples = Math.Max(1, (int)(n.DurationSeconds * sr));
                 int endSample = Math.Min(totalSamples, startSample + noteSamples);
 
-                // Precompute harmonic gains shaped by the 3 vowel formants
+                // Precompute warmer harmonic gains (steeper natural glottal tilt, no metallic harmonic floor)
                 const int maxHarmonics = 12;
                 float nyquist = sr * 0.45f;
                 int harmCount = 0;
@@ -126,37 +134,51 @@ namespace JoyfulPascal.Desktop.Voice
                 float gainSum = 0f;
                 for (int k = 1; k <= maxHarmonics; k++)
                 {
-                    float freq = f0 * k;
+                    float freq = targetF0 * k;
                     if (freq >= nyquist) break;
-                    float g1 = GaussianFormant(freq, fmt.F1, fmt.B1) * 1.00f;
-                    float g2 = GaussianFormant(freq, fmt.F2, fmt.B2) * 0.72f;
-                    float g3 = GaussianFormant(freq, fmt.F3, fmt.B3) * 0.38f;
-                    float glottalTilt = 1f / MathF.Pow(k, 0.65f);
-                    float g = (g1 + g2 + g3 + 0.08f) * glottalTilt;
+                    float g1 = GaussianFormant(freq, fmt.F1, fmt.B1) * 1.05f;
+                    float g2 = GaussianFormant(freq, fmt.F2, fmt.B2) * 0.68f;
+                    float g3 = GaussianFormant(freq, fmt.F3, fmt.B3) * 0.30f;
+                    float glottalTilt = 1f / MathF.Pow(k, 1.02f);
+                    float g = (g1 + g2 + g3 + 0.015f) * glottalTilt;
                     harmGains[harmCount++] = g;
                     gainSum += g;
                 }
                 if (harmCount == 0 || gainSum <= 1e-6f) continue;
-                float norm = 0.55f / gainSum;
+                float norm = 0.56f / gainSum;
 
                 double phase = 0.0;
                 float invSr = 1f / sr;
-                float attackSec = Math.Min(0.055f, n.DurationSeconds * 0.25f);
-                float releaseSec = Math.Min(0.085f, n.DurationSeconds * 0.30f);
+                float attackSec = Math.Min(0.060f, n.DurationSeconds * 0.28f);
+                float releaseSec = Math.Min(0.095f, n.DurationSeconds * 0.32f);
+                float breathPrev = 0f;
 
                 for (int s = startSample; s < endSample; s++)
                 {
                     float localT = (s - startSample) * invSr;
                     float remT = n.DurationSeconds - localT;
 
+                    // Raised-cosine onset & release envelopes eliminate synthetic note-edge clicks
                     float env = 1f;
-                    if (localT < attackSec) env = localT / Math.Max(0.001f, attackSec);
-                    else if (remT < releaseSec) env = Math.Max(0f, remT / Math.Max(0.001f, releaseSec));
+                    if (localT < attackSec)
+                    {
+                        float u = Math.Clamp(localT / Math.Max(0.001f, attackSec), 0f, 1f);
+                        env = 0.5f * (1f - MathF.Cos(MathF.PI * u));
+                    }
+                    else if (remT < releaseSec)
+                    {
+                        float u = Math.Clamp(remT / Math.Max(0.001f, releaseSec), 0f, 1f);
+                        env = 0.5f * (1f - MathF.Cos(MathF.PI * u));
+                    }
 
-                    // Expressive anime soprano vibrato ramping in gently after onset
-                    float vibRamp = Math.Clamp((localT - 0.10f) / 0.20f, 0f, 1f);
-                    float vibFactor = 1f + 0.0045f * vibRamp * MathF.Sin(2f * MathF.PI * 5.4f * localT);
-                    phase += 2.0 * Math.PI * (f0 * vibFactor) * invSr;
+                    // 35 ms pitch portamento glide between adjacent legato notes + gentle soprano vibrato
+                    float glideT = Math.Clamp(localT / portamentoSec, 0f, 1f);
+                    float smoothGlide = glideT * glideT * (3f - 2f * glideT);
+                    float f0Now = startF0 + (targetF0 - startF0) * smoothGlide;
+
+                    float vibRamp = Math.Clamp((localT - 0.11f) / 0.22f, 0f, 1f);
+                    float vibFactor = 1f + 0.0042f * vibRamp * MathF.Sin(2f * MathF.PI * 5.3f * localT);
+                    phase += 2.0 * Math.PI * (f0Now * vibFactor) * invSr;
 
                     float sample = 0f;
                     for (int h = 0; h < harmCount; h++)
@@ -164,16 +186,27 @@ namespace JoyfulPascal.Desktop.Voice
                         sample += harmGains[h] * (float)Math.Sin(phase * (h + 1));
                     }
 
-                    pcm[s] += sample * norm * env;
+                    // Subtle soft breath aspiration concentrated gently near note onset
+                    rngState = rngState * 1664525u + 1013904223u;
+                    float white = ((rngState >> 9) / 4194304f) - 1f;
+                    float breathHp = white - breathPrev * 0.85f;
+                    breathPrev = white;
+                    float breathEnv = 0.011f * (0.45f + 0.55f * MathF.Exp(-localT * 10f));
+
+                    pcm[s] += (sample * norm + breathHp * breathEnv) * env;
                 }
+
+                prevNoteF0 = targetF0;
+                prevNoteEnd = n.StartSeconds + n.DurationSeconds;
             }
 
-            // Soft-clip safely to [-0.85, 0.85]
+            // Gentle 1-pole warmth smoothing + soft-clip safely to [-0.85, 0.85]
             for (int i = 0; i < pcm.Length; i++)
             {
                 float v = pcm[i];
                 if (!float.IsFinite(v)) v = 0f;
-                pcm[i] = 0.85f * MathF.Tanh(v);
+                lpState += 0.48f * (v - lpState);
+                pcm[i] = 0.85f * MathF.Tanh(lpState * 1.15f);
             }
 
             return new SingingSynthesisResult
@@ -547,7 +580,19 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             float dt = Mathf.Clamp(deltaTime, 0f, 0.25f);
-            _state.ElapsedSeconds += dt;
+            bool audioClockLocked = _vocalAudioSource != null &&
+                _activeVocalClip != null &&
+                _activeVocalClip.frequency > 0 &&
+                _vocalAudioSource.isPlaying &&
+                _vocalAudioSource.timeSamples > 0;
+            if (audioClockLocked)
+            {
+                _state.ElapsedSeconds = _vocalAudioSource.timeSamples / (float)_activeVocalClip.frequency;
+            }
+            else
+            {
+                _state.ElapsedSeconds += dt;
+            }
             if (_state.ElapsedSeconds >= _state.DurationSeconds && _state.DurationSeconds > 0f)
             {
                 // Seamless karaoke loop for continuous studio showcase playback
@@ -633,6 +678,8 @@ namespace JoyfulPascal.Desktop.Voice
             return CuratedVoiceCatalog.ParseTimelineJson(json);
         }
 
+        public string LastImportedSongId { get; private set; } = string.Empty;
+
         /// <summary>
         /// Loads a custom .lrc or .json singing lyric/timeline preset from disk and registers it.
         /// </summary>
@@ -680,6 +727,10 @@ namespace JoyfulPascal.Desktop.Voice
                     Lyrics = lines,
                     Notes = notes
                 });
+                LastImportedSongId = id;
+                SelectSong(id);
+                _state.StatusMessage = $"Loaded .lrc: {label}";
+                PublishStateChanged();
                 return true;
             }
 
@@ -703,6 +754,10 @@ namespace JoyfulPascal.Desktop.Voice
                     Lyrics = new List<SingingLyricLine> { new SingingLyricLine { StartSeconds = 0f, EndSeconds = tl.TotalDurationSeconds, Text = label } },
                     Notes = notes
                 });
+                LastImportedSongId = id;
+                SelectSong(id);
+                _state.StatusMessage = $"Loaded timeline: {label}";
+                PublishStateChanged();
                 return true;
             }
 

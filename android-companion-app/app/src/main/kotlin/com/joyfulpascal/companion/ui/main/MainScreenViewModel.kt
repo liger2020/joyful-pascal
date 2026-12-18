@@ -187,7 +187,7 @@ class MainScreenViewModel(
     onSpeakingStateChanged = { speaking ->
       _uiState.update { it.copy(isSpeaking = speaking, activeViseme = if (speaking) it.activeViseme else "silent") }
       viewportController.setSpeaking(speaking || _uiState.value.isAutoTalkEnabled || _uiState.value.singingState.isSinging)
-      soundscapeEngine.setTtsDucking(speaking || _uiState.value.singingState.isSinging)
+      soundscapeEngine.setTtsDucking(speaking)
     },
     onVisemeChanged = { vowel, weight ->
       _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
@@ -227,8 +227,8 @@ class MainScreenViewModel(
       _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
       viewportController.setViseme(vowel, weight)
     },
-    onDuckSoundscape = { duck ->
-      soundscapeEngine.setTtsDucking(duck || _uiState.value.isSpeaking)
+    onDuckSoundscape = { _ ->
+      // Singing layers directly over the ambient soundscape without triggering TTS ducking.
     }
   )
 
@@ -243,6 +243,7 @@ class MainScreenViewModel(
 
   private val rosterAndDanceDelegate = RosterAndDanceDelegate(
     scope = viewModelScope,
+    ioDispatcher = ioDispatcher,
     repository = repository,
     viewportController = viewportController,
     uiState = _uiState,
@@ -463,7 +464,20 @@ class MainScreenViewModel(
   }
 
   fun onModelError(errorMsg: String) {
-    creativeAndPackDelegate.cancelPendingSnapshot("Model load error: $errorMsg")
+    val isRendererRecovery = errorMsg.contains("recovered after memory pressure", ignoreCase = true)
+    if (isRendererRecovery) {
+      creativeAndPackDelegate.cancelPendingSnapshot(errorMsg)
+      return
+    }
+    val currentSource = _uiState.value.settings.activeModelSource
+    if (currentSource != DataRepository.DEFAULT_BUNDLED_MODEL) {
+      switchBundledModel(DataRepository.DEFAULT_BUNDLED_MODEL)
+      creativeAndPackDelegate.cancelPendingSnapshot(
+        "Model load failed ($errorMsg). Reverted to default Miyuki."
+      )
+    } else {
+      creativeAndPackDelegate.cancelPendingSnapshot("Model load error: $errorMsg")
+    }
   }
 
   fun onAvatarTouched(zone: String) {
@@ -491,8 +505,22 @@ class MainScreenViewModel(
     _uiState.update { it.copy(draftInput = text) }
   }
 
+  internal fun resolveSendPrompt(
+    rawInput: String,
+    hasAttachedPhoto: Boolean,
+    isTouchAction: Boolean
+  ): String {
+    val rawTrimmed = rawInput.trim()
+    return if (rawTrimmed.isEmpty() && hasAttachedPhoto && !isTouchAction) {
+      "Explain this image."
+    } else {
+      rawTrimmed
+    }
+  }
+
   fun sendMessage(rawInput: String = _uiState.value.draftInput, isTouchAction: Boolean = false) {
-    val trimmed = rawInput.trim()
+    val hasAttachedPhoto = !isTouchAction && _uiState.value.attachedStudyImageBitmap != null
+    val trimmed = resolveSendPrompt(rawInput, hasAttachedPhoto, isTouchAction)
     if (trimmed.isEmpty()) return
 
     singingController.stopSinging()
@@ -1252,7 +1280,7 @@ class MainScreenViewModel(
 
   fun importVrmaDanceFromUri(uri: Uri) {
     viewModelScope.launch {
-      val imported = repository.importVrmaDance(uri)
+      val imported = withContext(ioDispatcher) { repository.importVrmaDance(uri) }
       if (imported == null) {
         _uiState.update {
           it.copy(statusBannerMessage = "Invalid .vrma file (missing VRMC_vrm_animation or >32MB).")
@@ -1260,7 +1288,7 @@ class MainScreenViewModel(
         return@launch
       }
       val (dance, _) = imported
-      val list = repository.loadImportedVrmaDances()
+      val list = withContext(ioDispatcher) { repository.loadImportedVrmaDances() }
       _uiState.update {
         it.copy(
           importedVrmaDances = list,
@@ -1304,14 +1332,15 @@ class MainScreenViewModel(
     if (_uiState.value.activeVrmaDanceId == dance.id && _uiState.value.isVrmaDancePlaying) {
       stopVrmaDance()
     }
-    repository.deleteImportedVrmaDance(dance.id)
-    val updated = repository.loadImportedVrmaDances()
     _uiState.update {
       it.copy(
-        importedVrmaDances = updated,
+        importedVrmaDances = it.importedVrmaDances.filterNot { item -> item.id == dance.id },
         activeVrmaDanceId = if (it.activeVrmaDanceId == dance.id) null else it.activeVrmaDanceId,
         activeVrmaDanceName = if (it.activeVrmaDanceId == dance.id) null else it.activeVrmaDanceName
       )
+    }
+    viewModelScope.launch(ioDispatcher) {
+      repository.deleteImportedVrmaDance(dance.id)
     }
   }
 

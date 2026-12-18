@@ -63,6 +63,68 @@ fun TopHudBar(
   onTogglePureAvatar: () -> Unit,
   onOpenStudio: () -> Unit
 ) {
+  if (state.isPureAvatarMode) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Surface(
+        color = GlassBg.copy(alpha = 0.82f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, GlassBorder)
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+          if (state.isCameraActive) {
+            Box(
+              modifier = Modifier
+                .padding(start = 6.dp, end = 4.dp)
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF34D399))
+                .semantics { contentDescription = "AR Camera Active Privacy Indicator" }
+            )
+          }
+          IconButton(
+            onClick = onTogglePureAvatar,
+            modifier = Modifier.size(48.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.VisibilityOff,
+              contentDescription = "Exit Pure Avatar View",
+              tint = MintAccent,
+              modifier = Modifier.size(22.dp)
+            )
+          }
+          IconButton(
+            onClick = onOpenStudio,
+            modifier = Modifier.size(48.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(RoyalBlue, Color(0xFF2563EB)))),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                imageVector = Icons.Default.Tune,
+                contentDescription = "Open 3D Studio & Gemini Nano Settings",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+          }
+        }
+      }
+    }
+    return
+  }
+
   Surface(
     color = GlassBg,
     shape = RoundedCornerShape(18.dp),
@@ -265,12 +327,15 @@ fun TopHudBar(
 @Composable
 fun AvatarStateStrip(
   state: CompanionUiState,
-  onDismissBanner: () -> Unit
+  onDismissBanner: () -> Unit,
+  showStatusBanner: Boolean = true
 ) {
-  LaunchedEffect(state.statusBannerMessage) {
-    if (state.statusBannerMessage != null) {
-      delay(5000L)
-      onDismissBanner()
+  if (showStatusBanner) {
+    LaunchedEffect(state.statusBannerMessage) {
+      if (state.statusBannerMessage != null) {
+        delay(5000L)
+        onDismissBanner()
+      }
     }
   }
 
@@ -290,11 +355,13 @@ fun AvatarStateStrip(
       }
     }
 
-    StatusBannerBar(
-      message = state.statusBannerMessage,
-      onDismiss = onDismissBanner,
-      modifier = Modifier.fillMaxWidth()
-    )
+    if (showStatusBanner) {
+      StatusBannerBar(
+        message = state.statusBannerMessage,
+        onDismiss = onDismissBanner,
+        modifier = Modifier.fillMaxWidth()
+      )
+    }
   }
 }
 

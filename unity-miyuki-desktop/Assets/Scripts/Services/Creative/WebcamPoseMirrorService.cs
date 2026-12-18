@@ -386,6 +386,18 @@ namespace JoyfulPascal.Desktop.Creative
             (HumanBodyBones.LeftToes, HumanBodyBones.RightToes)
         };
 
+        private static readonly HashSet<HumanBodyBones> SagittalSwappedSet = new HashSet<HumanBodyBones>
+        {
+            HumanBodyBones.LeftShoulder, HumanBodyBones.RightShoulder,
+            HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm,
+            HumanBodyBones.LeftLowerArm, HumanBodyBones.RightLowerArm,
+            HumanBodyBones.LeftHand, HumanBodyBones.RightHand,
+            HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg,
+            HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg,
+            HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot,
+            HumanBodyBones.LeftToes, HumanBodyBones.RightToes
+        };
+
         private readonly MiyukiUnityBridge _bridge;
         private readonly MiyukiDanceController _danceController;
         private readonly IWebcamPoseProvider _provider;
@@ -396,9 +408,12 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly WebcamMirrorState _mirrorState = new WebcamMirrorState();
         private readonly DancePracticeState _practiceState = new DancePracticeState();
         private readonly LivePoseFrame _mirroredScratch = new LivePoseFrame();
+        private readonly LivePoseFrame _smoothedScratch = new LivePoseFrame();
         private readonly object _mirrorGate = new object();
 
         private LivePoseFrame _latestRawFrame;
+        private bool _hasSmoothedFrame;
+        private long _lastSmoothedSourceTimestamp = -1L;
         private float _countInBeatElapsed;
         private float _goBannerRemaining;
         private string _activeRecordNpzPath;
@@ -433,6 +448,7 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 _mirrorState.MirrorFlip = value;
                 _provider.MirrorFlip = value;
+                _hasSmoothedFrame = false;
             }
         }
         public bool IsLivePoseOverrideActive
@@ -484,6 +500,8 @@ namespace JoyfulPascal.Desktop.Creative
                 _mirrorState.IsStreaming = false;
                 _mirrorState.IsRecording = false;
                 _latestRawFrame = null;
+                _hasSmoothedFrame = false;
+                _lastSmoothedSourceTimestamp = -1L;
             }
             _provider.Stop();
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Webcam mirror stopped."));
@@ -520,15 +538,107 @@ namespace JoyfulPascal.Desktop.Creative
                 return false;
             }
 
-            if (!mirrorFlip)
+            LivePoseFrame target;
+            if (mirrorFlip)
             {
-                frame = rawSnapshot;
-                return true;
+                ApplySagittalMirror(rawSnapshot, _mirroredScratch);
+                target = _mirroredScratch;
+            }
+            else
+            {
+                target = rawSnapshot;
             }
 
-            ApplySagittalMirror(rawSnapshot, _mirroredScratch);
-            frame = _mirroredScratch;
+            // Velocity-adaptive One-Euro / SLERP smoothing for silky 60 FPS motion from 30 Hz UDP frames;
+            // Frame 1 snaps immediately so initial alignment & deterministic single-frame captures stay exact.
+            if (!_hasSmoothedFrame)
+            {
+                CopyPoseFrame(target, _smoothedScratch);
+                _hasSmoothedFrame = true;
+                _lastSmoothedSourceTimestamp = target.TimestampMs;
+            }
+            else
+            {
+                bool sameRawFrame = target.TimestampMs == _lastSmoothedSourceTimestamp && target.TimestampMs != 0L;
+                SmoothPoseFrameTowards(_smoothedScratch, target, sameRawFrame ? 0.28f : 0.45f);
+                _lastSmoothedSourceTimestamp = target.TimestampMs;
+            }
+
+            frame = _smoothedScratch;
             return true;
+        }
+
+        private static void CopyPoseFrame(LivePoseFrame src, LivePoseFrame dst)
+        {
+            dst.HipsOffset = src.HipsOffset;
+            dst.BlinkLeft = src.BlinkLeft;
+            dst.BlinkRight = src.BlinkRight;
+            dst.Aa = src.Aa;
+            dst.Ih = src.Ih;
+            dst.Ou = src.Ou;
+            dst.Ee = src.Ee;
+            dst.Oh = src.Oh;
+            dst.Happy = src.Happy;
+            dst.Surprised = src.Surprised;
+            dst.Relaxed = src.Relaxed;
+            dst.TimestampMs = src.TimestampMs;
+            dst.BoneLocalRotations.Clear();
+            foreach (var kvp in src.BoneLocalRotations) dst.BoneLocalRotations[kvp.Key] = kvp.Value;
+            if (src.ExpressionWeights != null && src.ExpressionWeights.Count > 0)
+            {
+                dst.ExpressionWeights ??= new Dictionary<string, float>(src.ExpressionWeights.Count, StringComparer.OrdinalIgnoreCase);
+                dst.ExpressionWeights.Clear();
+                foreach (var kvp in src.ExpressionWeights) dst.ExpressionWeights[kvp.Key] = kvp.Value;
+            }
+            else if (dst.ExpressionWeights != null)
+            {
+                dst.ExpressionWeights.Clear();
+            }
+        }
+
+        private static void SmoothPoseFrameTowards(LivePoseFrame cur, LivePoseFrame target, float baseAlpha)
+        {
+            float hipsSpeed = Vector3.Distance(cur.HipsOffset, target.HipsOffset);
+            float posAlpha = Mathf.Clamp(baseAlpha + hipsSpeed * 3.5f, 0.25f, 0.90f);
+            cur.HipsOffset = Vector3.Lerp(cur.HipsOffset, target.HipsOffset, posAlpha);
+
+            float exprAlpha = Mathf.Clamp(baseAlpha + 0.15f, 0.35f, 0.85f);
+            cur.BlinkLeft = Mathf.Lerp(cur.BlinkLeft, target.BlinkLeft, exprAlpha);
+            cur.BlinkRight = Mathf.Lerp(cur.BlinkRight, target.BlinkRight, exprAlpha);
+            cur.Aa = Mathf.Lerp(cur.Aa, target.Aa, exprAlpha);
+            cur.Ih = Mathf.Lerp(cur.Ih, target.Ih, exprAlpha);
+            cur.Ou = Mathf.Lerp(cur.Ou, target.Ou, exprAlpha);
+            cur.Ee = Mathf.Lerp(cur.Ee, target.Ee, exprAlpha);
+            cur.Oh = Mathf.Lerp(cur.Oh, target.Oh, exprAlpha);
+            cur.Happy = Mathf.Lerp(cur.Happy, target.Happy, exprAlpha);
+            cur.Surprised = Mathf.Lerp(cur.Surprised, target.Surprised, exprAlpha);
+            cur.Relaxed = Mathf.Lerp(cur.Relaxed, target.Relaxed, exprAlpha);
+            cur.TimestampMs = target.TimestampMs;
+
+            foreach (var kvp in target.BoneLocalRotations)
+            {
+                if (cur.BoneLocalRotations.TryGetValue(kvp.Key, out Quaternion prevQ))
+                {
+                    float angleDeg = Quaternion.Angle(prevQ, kvp.Value);
+                    // One-Euro velocity adaptation: smooth micro-jitter when still, snap quickly on fast swings
+                    float rotAlpha = Mathf.Clamp(baseAlpha + (angleDeg / 45f) * 0.45f, 0.25f, 0.92f);
+                    cur.BoneLocalRotations[kvp.Key] = Quaternion.Slerp(prevQ, kvp.Value, rotAlpha);
+                }
+                else
+                {
+                    cur.BoneLocalRotations[kvp.Key] = kvp.Value;
+                }
+            }
+
+            if (target.ExpressionWeights != null && target.ExpressionWeights.Count > 0)
+            {
+                cur.ExpressionWeights ??= new Dictionary<string, float>(target.ExpressionWeights.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var kvp in target.ExpressionWeights)
+                {
+                    float prev = cur.ExpressionWeights.TryGetValue(kvp.Key, out float oldVal) ? oldVal : kvp.Value;
+                    cur.ExpressionWeights[kvp.Key] = Mathf.Lerp(prev, kvp.Value, exprAlpha);
+                }
+            }
         }
 
         public static void ApplySagittalMirror(LivePoseFrame src, LivePoseFrame dst)
@@ -549,12 +659,9 @@ namespace JoyfulPascal.Desktop.Creative
             dst.TimestampMs = src.TimestampMs;
 
             dst.BoneLocalRotations.Clear();
-            var swapped = new HashSet<HumanBodyBones>();
             for (int i = 0; i < SagittalSwapPairs.Length; i++)
             {
                 var (left, right) = SagittalSwapPairs[i];
-                swapped.Add(left);
-                swapped.Add(right);
                 if (src.BoneLocalRotations.TryGetValue(right, out Quaternion rq))
                 {
                     dst.BoneLocalRotations[left] = MirrorSagittalQuaternion(rq);
@@ -567,7 +674,7 @@ namespace JoyfulPascal.Desktop.Creative
 
             foreach (var kvp in src.BoneLocalRotations)
             {
-                if (!swapped.Contains(kvp.Key))
+                if (!SagittalSwappedSet.Contains(kvp.Key))
                 {
                     dst.BoneLocalRotations[kvp.Key] = MirrorSagittalQuaternion(kvp.Value);
                 }
@@ -630,16 +737,22 @@ namespace JoyfulPascal.Desktop.Creative
 
             if (_danceController != null)
             {
-                if (!string.IsNullOrWhiteSpace(routineId))
+                // Preserve active external .vrma/.vmd/.choreo.json routines unless a specific built-in routineId is requested
+                bool isExplicitBuiltIn = !string.IsNullOrWhiteSpace(routineId) && MiyukiDanceController.IsBuiltInRoutineId(routineId);
+                if (isExplicitBuiltIn)
                 {
                     _danceController.SelectBuiltInRoutine(routineId, autoPlayMusic: false);
                 }
                 if (!_danceController.IsDanceActive)
                 {
-                    _danceController.EnterDanceMode(routineId, autoPlayMusic: false);
+                    _danceController.EnterDanceMode(isExplicitBuiltIn ? routineId : null, autoPlayMusic: false);
                 }
+                _practiceState.RoutineId = _danceController.ActiveRoutineId;
                 _danceController.SetExternalTimeDrive(true, _practiceState.CurrentTimeSec);
-                _danceController.EvaluateDanceFrameAtTime(_practiceState.CurrentTimeSec);
+                if (!Application.isPlaying)
+                {
+                    _danceController.EvaluateDanceFrameAtTime(_practiceState.CurrentTimeSec);
+                }
             }
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Practice count-in: 4"));
         }
@@ -715,7 +828,11 @@ namespace JoyfulPascal.Desktop.Creative
                         _goBannerRemaining = 0.85f;
                         _practiceState.CurrentTimeSec = _practiceState.HasAbLoop ? _practiceState.LoopStartSec : 0f;
                         _danceController?.SetExternalTimeDrive(true, _practiceState.CurrentTimeSec);
-                        _danceController?.EvaluateDanceFrameAtTime(_practiceState.CurrentTimeSec);
+                        _danceController?.SeekBoundAudioSeconds(_practiceState.CurrentTimeSec);
+                        if (!Application.isPlaying)
+                        {
+                            _danceController?.EvaluateDanceFrameAtTime(_practiceState.CurrentTimeSec);
+                        }
                         break;
                     }
                 }
@@ -735,10 +852,17 @@ namespace JoyfulPascal.Desktop.Creative
             _practiceState.CurrentTimeSec += safeDt * _practiceState.TempoScale;
             if (_practiceState.HasAbLoop && _practiceState.CurrentTimeSec >= _practiceState.LoopEndSec)
             {
-                _practiceState.CurrentTimeSec = _practiceState.LoopStartSec;
+                float loopLen = Mathf.Max(0.1f, _practiceState.LoopEndSec - _practiceState.LoopStartSec);
+                _practiceState.CurrentTimeSec = _practiceState.LoopStartSec + ((_practiceState.CurrentTimeSec - _practiceState.LoopStartSec) % loopLen);
+                _danceController?.NotifyExternalLoopWrap(_practiceState.CurrentTimeSec);
             }
             _danceController?.SetExternalTimeDrive(true, _practiceState.CurrentTimeSec);
-            _danceController?.EvaluateDanceFrameAtTime(_practiceState.CurrentTimeSec);
+            // In PlayMode, MiyukiUnityBridge.LateUpdate evaluates StepDancePose once per frame (avoid duplicate pass);
+            // keep direct evaluation in EditMode for deterministic headless tests.
+            if (!Application.isPlaying)
+            {
+                _danceController?.EvaluateDanceFrameAtTime(_practiceState.CurrentTimeSec);
+            }
         }
 
         public bool StartRecording(string source = "0", int fps = 30)

@@ -255,10 +255,20 @@ class DataRepository(
   fun saveStoryArcProgress(arcs: List<StoryArcProgress>) = settingsStore.saveStoryArcProgress(arcs)
   fun loadSoundscapeSettings(): SoundscapeSettings = settingsStore.loadSoundscapeSettings()
   fun saveSoundscapeSettings(settings: SoundscapeSettings) = settingsStore.saveSoundscapeSettings(settings)
+  @Volatile private var ragStoreRevisionCounter: Long = 0L
+
+  fun ragStoreRevision(): Long = ragStoreRevisionCounter
+
   fun exportSyncBundle(nowMs: Long = System.currentTimeMillis()): CompanionSyncBundle = chatAndMemoryStore.exportSyncBundle(nowMs)
-  fun applyMergedSyncBundle(merged: CompanionSyncBundle) = chatAndMemoryStore.applyMergedSyncBundle(merged)
-  fun applyMergedSyncBundleWithLocalCatchup(merged: CompanionSyncBundle, exportedLocalBundle: CompanionSyncBundle): CompanionSyncBundle =
-    chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)
+  fun applyMergedSyncBundle(merged: CompanionSyncBundle) {
+    chatAndMemoryStore.applyMergedSyncBundle(merged)
+    ragStoreRevisionCounter++
+  }
+  fun applyMergedSyncBundleWithLocalCatchup(merged: CompanionSyncBundle, exportedLocalBundle: CompanionSyncBundle): CompanionSyncBundle {
+    val result = chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)
+    ragStoreRevisionCounter++
+    return result
+  }
   fun resolveModelLoadTarget(activeModelSource: String): Pair<String, String>? = mediaImportStore.resolveModelLoadTarget(activeModelSource)
   suspend fun importCustomModelUri(uri: Uri): Pair<String, String>? = mediaImportStore.importCustomModel(uri)
   suspend fun importCustomModel(uri: Uri): Pair<String, String>? = mediaImportStore.importCustomModel(uri)
@@ -276,8 +286,10 @@ class DataRepository(
   fun toggleRosterSquadMember(characterId: String): CharacterRosterStore = rosterStore.toggleSquadMember(characterId)
   fun updateGroupDanceConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore = rosterStore.updateGroupConfig(transform)
   fun loadRagKnowledgeStore(): RagKnowledgeStore = ragStoreManager.loadStore()
-  fun saveRagKnowledgeStore(store: RagKnowledgeStore): RagKnowledgeStore = ragStoreManager.saveStore(store)
-  fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore = ragStoreManager.updateStore(transform)
+  fun saveRagKnowledgeStore(store: RagKnowledgeStore): RagKnowledgeStore =
+    ragStoreManager.saveStore(store).also { ragStoreRevisionCounter++ }
+  fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore =
+    ragStoreManager.updateStore(transform).also { ragStoreRevisionCounter++ }
   fun loadPhotoDiaryStore(): PhotoDiaryStore = photoDiaryStoreManager.loadStore()
   fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> = photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
   fun loadPhotoDiaryImageBytes(entryId: String): ByteArray? = photoDiaryStoreManager.loadPhotoBytes(entryId)

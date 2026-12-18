@@ -57,7 +57,13 @@ namespace JoyfulPascal.Desktop.UI
 
             v.QuizMeButton?.onClick.AddListener(() => GenerateQuizCard(null));
             v.QuizRevealButton?.onClick.AddListener(OnQuizRevealClicked);
+            v.QuizReviewAgainButton?.onClick.AddListener(OnQuizReviewAgainClicked);
             v.QuizGotItButton?.onClick.AddListener(OnQuizGotItClicked);
+            for (int i = 0; i < v.QuizOptionButtons.Count; i++)
+            {
+                int optionIndex = i;
+                v.QuizOptionButtons[i]?.onClick.AddListener(() => OnQuizOptionClicked(optionIndex));
+            }
 
             if (_ctx.EventBus != null)
             {
@@ -453,6 +459,7 @@ namespace JoyfulPascal.Desktop.UI
             {
                 if (v.QuizQuestionText != null) v.QuizQuestionText.text = "Add a study document first to generate quiz cards.";
                 if (v.QuizAnswerText != null) v.QuizAnswerText.text = string.Empty;
+                if (v.QuizOptionsGridRoot != null) v.QuizOptionsGridRoot.SetActive(false);
                 return;
             }
 
@@ -462,6 +469,80 @@ namespace JoyfulPascal.Desktop.UI
                 v.QuizAnswerText.text = _currentQuizCard.hint;
                 v.QuizAnswerText.color = DesktopUiTheme.TextMuted;
             }
+            SyncQuizOptionButtons(v, _currentQuizCard);
+        }
+
+        private static void SyncQuizOptionButtons(WatchAlongRagModalView v, RagQuizCardDto card)
+        {
+            if (v?.QuizOptionsGridRoot == null) return;
+            bool hasOptions = card?.options != null && card.options.Count > 0;
+            v.QuizOptionsGridRoot.SetActive(hasOptions);
+            if (!hasOptions) return;
+            string[] letters = { "A", "B", "C", "D" };
+            for (int i = 0; i < v.QuizOptionButtons.Count; i++)
+            {
+                bool active = i < card.options.Count;
+                v.QuizOptionButtons[i].gameObject.SetActive(active);
+                if (!active) continue;
+                SetButtonHighlight(v.QuizOptionButtons[i], false, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
+                if (i < v.QuizOptionLabels.Count && v.QuizOptionLabels[i] != null)
+                {
+                    string opt = card.options[i] ?? string.Empty;
+                    if (opt.Length > 18) opt = opt.Substring(0, 15) + "...";
+                    v.QuizOptionLabels[i].text = $"{letters[i]}: {opt}";
+                }
+            }
+        }
+
+        private void OnQuizOptionClicked(int optionIndex)
+        {
+            WatchAlongRagModalView v = _ctx?.View?.WatchAlongRagView;
+            LocalRagStudyService rag = _ctx?.RagStudyService;
+            if (v == null || rag == null || _quizAnswered || _currentQuizCard?.options == null) return;
+            if (optionIndex < 0 || optionIndex >= _currentQuizCard.options.Count) return;
+
+            _quizAnswered = true;
+            string chosen = _currentQuizCard.options[optionIndex];
+            bool correct = rag.EvaluateQuizAnswer(_currentQuizCard, chosen);
+            if (optionIndex < v.QuizOptionButtons.Count)
+            {
+                SetButtonHighlight(v.QuizOptionButtons[optionIndex], true,
+                    correct ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentDanger, DesktopUiTheme.TextPrimary);
+            }
+            if (v.QuizAnswerText != null)
+            {
+                v.QuizAnswerText.text = correct
+                    ? $"Correct! Answer: {_currentQuizCard.answer}"
+                    : $"Review again — Answer: {_currentQuizCard.answer}";
+                v.QuizAnswerText.color = correct ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentAmber;
+            }
+            UpdateQuizScoreReadout(v, rag);
+        }
+
+        private void OnQuizReviewAgainClicked()
+        {
+            WatchAlongRagModalView v = _ctx?.View?.WatchAlongRagView;
+            LocalRagStudyService rag = _ctx?.RagStudyService;
+            if (v == null || rag == null || _quizAnswered) return;
+            if (_currentQuizCard == null)
+            {
+                if (v.QuizAnswerText != null) { v.QuizAnswerText.text = "Click Quiz Me first to generate a flashcard."; v.QuizAnswerText.color = DesktopUiTheme.TextMuted; }
+                return;
+            }
+            _quizAnswered = true;
+            rag.EvaluateQuizAnswer(_currentQuizCard, string.Empty);
+            if (v.QuizAnswerText != null)
+            {
+                v.QuizAnswerText.text = $"Flagged for review — Answer: {_currentQuizCard.answer}";
+                v.QuizAnswerText.color = DesktopUiTheme.AccentAmber;
+            }
+            UpdateQuizScoreReadout(v, rag);
+        }
+
+        private static void UpdateQuizScoreReadout(WatchAlongRagModalView v, LocalRagStudyService rag)
+        {
+            (int correct, int total) = rag.GetQuizStats();
+            if (v.QuizScoreText != null) v.QuizScoreText.text = $"Score: {correct} / {total}";
         }
 
         private void OnQuizRevealClicked()

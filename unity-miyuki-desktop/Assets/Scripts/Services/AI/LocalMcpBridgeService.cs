@@ -291,10 +291,18 @@ namespace JoyfulPascal.Desktop.AI
         {
             if (string.IsNullOrWhiteSpace(toolName) || _storage == null) return;
             string cleanName = toolName.Trim();
-            if (_toolByName.TryGetValue(cleanName, out McpToolDescriptor desc) &&
-                desc.Scope == McpAccessScope.ReadOnly)
+            if (_toolByName.TryGetValue(cleanName, out McpToolDescriptor desc))
             {
-                allowedScope = McpAccessScope.ReadOnly;
+                if (desc.Scope == McpAccessScope.ReadOnly)
+                {
+                    allowedScope = McpAccessScope.ReadOnly;
+                }
+                else if (desc.Scope == McpAccessScope.ReadWrite && decision == McpPermissionDecision.AllowReadOnly)
+                {
+                    // Write tools (such as notes.append_note) must NEVER persist auto-allow; enforce AskBeforeRun.
+                    decision = McpPermissionDecision.AskBeforeRun;
+                    allowedScope = McpAccessScope.ReadOnly;
+                }
             }
 
             McpBridgeStoreDto store = _storage.LoadMcpStore();
@@ -336,6 +344,49 @@ namespace JoyfulPascal.Desktop.AI
 
             _storage.SaveMcpStore(store);
             PublishStateChanged();
+        }
+
+        public void ResetToolPermission(string toolName)
+        {
+            SetToolPermission(toolName, McpPermissionDecision.AskBeforeRun, McpAccessScope.ReadOnly);
+        }
+
+        public void ResetAllToolPermissions()
+        {
+            if (_storage == null) return;
+            McpBridgeStoreDto store = _storage.LoadMcpStore();
+            long nowMs = _clock != null ? _clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            store.permissions.Clear();
+            foreach (McpToolDescriptor desc in _toolByName.Values)
+            {
+                store.permissions.Add(new McpToolPermissionDto
+                {
+                    toolName = desc.ToolName,
+                    decision = "AskBeforeRun",
+                    allowedScope = "ReadOnly",
+                    updatedAtMs = nowMs
+                });
+            }
+            _storage.SaveMcpStore(store);
+            PublishStateChanged();
+        }
+
+        public McpPermissionDecision CycleToolPermission(string toolName)
+        {
+            if (string.IsNullOrWhiteSpace(toolName)) return McpPermissionDecision.AskBeforeRun;
+            string clean = toolName.Trim();
+            bool isReadWrite = _toolByName.TryGetValue(clean, out McpToolDescriptor desc) && desc.Scope == McpAccessScope.ReadWrite;
+            McpPermissionDecision cur = GetToolPermission(clean);
+            McpPermissionDecision next = isReadWrite
+                ? (cur == McpPermissionDecision.AskBeforeRun ? McpPermissionDecision.Deny : McpPermissionDecision.AskBeforeRun)
+                : cur switch
+                {
+                    McpPermissionDecision.AskBeforeRun => McpPermissionDecision.AllowReadOnly,
+                    McpPermissionDecision.AllowReadOnly => McpPermissionDecision.Deny,
+                    _ => McpPermissionDecision.AskBeforeRun
+                };
+            SetToolPermission(clean, next, McpAccessScope.ReadOnly);
+            return next;
         }
 
         public IReadOnlyList<McpAuditEntryDto> GetRecentAuditEntries(int maxCount = 20)

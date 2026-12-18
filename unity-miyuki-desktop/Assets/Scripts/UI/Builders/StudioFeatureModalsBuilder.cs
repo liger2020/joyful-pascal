@@ -215,7 +215,8 @@ namespace JoyfulPascal.Desktop.UI
 
             RectTransform icsRow = DesktopUiTheme.CreateRow("IcsRow", content, 4f, 26f);
             view.McpIcsPathInput = DesktopUiTheme.CreateInputField("IcsPathInput", icsRow, theme, "Calendar .ics file path...", 10f, false, 26f);
-            view.McpIcsTestButton = DesktopUiTheme.CreateButton("IcsTestBtn", icsRow, theme, "Check .ics", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 70f, 26f, true, out _);
+            view.McpIcsBrowseButton = DesktopUiTheme.CreateButton("IcsBrowseBtn", icsRow, theme, "Browse", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.2f, 52f, 26f, true, out _);
+            view.McpIcsTestButton = DesktopUiTheme.CreateButton("IcsTestBtn", icsRow, theme, "Check .ics", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.2f, 66f, 26f, true, out _);
 
             RectTransform gitRow = DesktopUiTheme.CreateRow("GitRow", content, 4f, 26f);
             view.McpGitPathInput = DesktopUiTheme.CreateInputField("GitPathInput", gitRow, theme, "Local git workspace dir...", 10f, false, 26f);
@@ -234,6 +235,13 @@ namespace JoyfulPascal.Desktop.UI
             view.McpEveningBriefingButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             view.McpStatusText = DesktopUiTheme.CreateText("McpStatusText", content, theme, "All local MCP tools default to AskBeforeRun.", 10f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+
+            RectTransform permHdr = DesktopUiTheme.CreateRow("McpPermHdrRow", content, 4f, 22f);
+            TextMeshProUGUI permTitle = DesktopUiTheme.CreateText("PermHdr", permHdr, theme, "Tool Permissions", 10.5f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            permTitle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.McpResetAllPermissionsButton = DesktopUiTheme.CreateButton("McpResetAllPermsBtn", permHdr, theme, "Reset All", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.0f, 64f, 20f, true, out _);
+            view.McpPermissionsListContent = DesktopUiTheme.CreateColumn("McpPermissionsList", content, 3f);
+
             DesktopUiTheme.CreateText("AuditHdr", content, theme, "Recent Tool Audit Log", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.McpAuditListContent = DesktopUiTheme.CreateColumn("McpAuditList", content, 3f);
 

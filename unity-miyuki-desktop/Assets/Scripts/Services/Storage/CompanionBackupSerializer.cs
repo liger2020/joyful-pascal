@@ -474,7 +474,10 @@ namespace JoyfulPascal.Desktop.Storage
                 deskTeacupStyle = safeTeacup,
                 deskWallArtPreset = safeWallPreset,
                 deskWallArtCustomPath = safeWallCustom,
-                dailyFocusHistory = SanitizeDailyFocusHistory(src.dailyFocusHistory)
+                dailyFocusHistory = SanitizeDailyFocusHistory(src.dailyFocusHistory),
+                fullDuplexMicDevice = CleanString(src.fullDuplexMicDevice, string.Empty, 160, allowNewlines: false),
+                fullDuplexBargeInMultiplier = SanitizeFloat(src.fullDuplexBargeInMultiplier, 3.0f, 3.0f, 5.0f),
+                fullDuplexBackChannelEnabled = src.fullDuplexBackChannelEnabled
             };
         }
 
@@ -1020,6 +1023,9 @@ namespace JoyfulPascal.Desktop.Storage
             dto.deskWallArtPreset = ReadString(obj, "deskWallArtPreset", dto.deskWallArtPreset);
             dto.deskWallArtCustomPath = ReadString(obj, "deskWallArtCustomPath", dto.deskWallArtCustomPath);
             dto.dailyFocusHistory = ParseDailyFocusHistory(GetArray(obj, "dailyFocusHistory"));
+            dto.fullDuplexMicDevice = ReadString(obj, "fullDuplexMicDevice", dto.fullDuplexMicDevice);
+            dto.fullDuplexBargeInMultiplier = ReadFloat(obj, "fullDuplexBargeInMultiplier", dto.fullDuplexBargeInMultiplier);
+            dto.fullDuplexBackChannelEnabled = ReadBool(obj, "fullDuplexBackChannelEnabled", dto.fullDuplexBackChannelEnabled);
             return dto;
         }
 
@@ -1367,7 +1373,10 @@ namespace JoyfulPascal.Desktop.Storage
                 { "deskTeacupStyle", d.deskTeacupStyle ?? "PorcelainSnowflake" },
                 { "deskWallArtPreset", d.deskWallArtPreset ?? "AcademyCrestArt" },
                 { "deskWallArtCustomPath", d.deskWallArtCustomPath ?? string.Empty },
-                { "dailyFocusHistory", SerializeDailyFocusHistory(d.dailyFocusHistory) }
+                { "dailyFocusHistory", SerializeDailyFocusHistory(d.dailyFocusHistory) },
+                { "fullDuplexMicDevice", d.fullDuplexMicDevice ?? string.Empty },
+                { "fullDuplexBargeInMultiplier", d.fullDuplexBargeInMultiplier },
+                { "fullDuplexBackChannelEnabled", d.fullDuplexBackChannelEnabled }
             };
         }
 

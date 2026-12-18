@@ -43,6 +43,10 @@ namespace JoyfulPascal.Desktop.UI
         public Button QuizMeButton;
         public Button QuizRevealButton;
         public Button QuizGotItButton;
+        public Button QuizReviewAgainButton;
+        public readonly List<Button> QuizOptionButtons = new List<Button>(4);
+        public readonly List<TextMeshProUGUI> QuizOptionLabels = new List<TextMeshProUGUI>(4);
+        public GameObject QuizOptionsGridRoot;
         public TextMeshProUGUI QuizScoreText;
         public TextMeshProUGUI QuizQuestionText;
         public TextMeshProUGUI QuizAnswerText;
@@ -330,48 +334,72 @@ namespace JoyfulPascal.Desktop.UI
             Image quizCard = DesktopUiTheme.CreatePanel(
                 "RagQuizCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
                 theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: true);
-            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 118f;
+            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 160f;
             var qVlg = quizCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            qVlg.padding = new RectOffset(8, 8, 6, 6);
+            qVlg.padding = new RectOffset(8, 8, 5, 5);
             qVlg.spacing = 3f;
             qVlg.childForceExpandWidth = true;
             qVlg.childForceExpandHeight = false;
             qVlg.childControlWidth = true;
             qVlg.childControlHeight = true;
 
-            RectTransform quizHdr = DesktopUiTheme.CreateRow("QuizHeader", quizCard.transform, 4f, 22f);
+            RectTransform quizHdr = DesktopUiTheme.CreateRow("QuizHeader", quizCard.transform, 3f, 21f);
             v.QuizScoreText = DesktopUiTheme.CreateText(
-                "QuizScore", quizHdr, theme, "Score: 0 / 0", 9.5f,
+                "QuizScore", quizHdr, theme, "Score: 0 / 0", 9.2f,
                 DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, tabularNumerals: true);
             v.QuizScoreText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             v.QuizMeButton = DesktopUiTheme.CreateButton(
                 "QuizMeBtn", quizHdr, theme, "Quiz Me", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 9.5f, 58f, 21f, pill: true, out _);
+                DesktopUiTheme.AccentCyan, 9.0f, 52f, 20f, pill: true, out _);
             v.QuizRevealButton = DesktopUiTheme.CreateButton(
                 "QuizRevealBtn", quizHdr, theme, "Reveal", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentRose, 9.5f, 50f, 21f, pill: true, out _);
+                DesktopUiTheme.AccentRose, 9.0f, 44f, 20f, pill: true, out _);
+            v.QuizReviewAgainButton = DesktopUiTheme.CreateButton(
+                "QuizReviewAgainBtn", quizHdr, theme, "Review", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentAmber, 9.0f, 46f, 20f, pill: true, out _);
             v.QuizGotItButton = DesktopUiTheme.CreateButton(
                 "QuizGotItBtn", quizHdr, theme, "Got It!", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentEmerald, 9.5f, 52f, 21f, pill: true, out _);
+                DesktopUiTheme.AccentEmerald, 9.0f, 46f, 20f, pill: true, out _);
 
             v.QuizQuestionText = DesktopUiTheme.CreateText(
                 "QuizQuestionText", quizCard.transform, theme,
                 "Click Quiz Me to generate a study flashcard from your indexed docs.",
-                10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
+                9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
             v.QuizQuestionText.enableAutoSizing = true;
-            v.QuizQuestionText.fontSizeMin = 8.5f;
-            v.QuizQuestionText.fontSizeMax = 10f;
+            v.QuizQuestionText.fontSizeMin = 8.2f;
+            v.QuizQuestionText.fontSizeMax = 9.5f;
             v.QuizQuestionText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 46f;
+            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
+
+            // Optional A/B/C/D multiple-choice grading grid (populated when a quiz card is active)
+            var optCol = DesktopUiTheme.CreateColumn("QuizOptionsGrid", quizCard.transform, 2f);
+            optCol.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+            string[] prefixes = { "A", "B", "C", "D" };
+            for (int row = 0; row < 2; row++)
+            {
+                RectTransform optRow = DesktopUiTheme.CreateRow($"QuizOptRow_{row}", optCol, 4f, 20f);
+                for (int c = 0; c < 2; c++)
+                {
+                    int idx = row * 2 + c;
+                    Button optBtn = DesktopUiTheme.CreateButton(
+                        $"QuizOptBtn_{prefixes[idx]}", optRow, theme, $"{prefixes[idx]}: ...",
+                        DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 8.6f, null, 20f, pill: true, out TextMeshProUGUI optLbl);
+                    optBtn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                    v.QuizOptionButtons.Add(optBtn);
+                    v.QuizOptionLabels.Add(optLbl);
+                }
+            }
+            v.QuizOptionsGridRoot = optCol.gameObject;
+            v.QuizOptionsGridRoot.SetActive(false);
 
             v.QuizAnswerText = DesktopUiTheme.CreateText(
                 "QuizAnswerText", quizCard.transform, theme, string.Empty,
-                10f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
+                9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
             v.QuizAnswerText.enableAutoSizing = true;
-            v.QuizAnswerText.fontSizeMin = 8.5f;
-            v.QuizAnswerText.fontSizeMax = 10f;
+            v.QuizAnswerText.fontSizeMin = 8.2f;
+            v.QuizAnswerText.fontSizeMax = 9.5f;
             v.QuizAnswerText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
 
             v.TabRagBody = col.gameObject;
         }

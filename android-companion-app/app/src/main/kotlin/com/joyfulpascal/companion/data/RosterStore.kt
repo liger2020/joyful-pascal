@@ -126,6 +126,99 @@ internal class RosterStore(
         recentGroupTurns = input.recentGroupTurns.filter { it.text.isNotBlank() }.takeLast(MAX_RECENT_GROUP_TURNS)
       )
     }
+
+    fun selectActive(current: CharacterRosterStore, characterId: String): CharacterRosterStore {
+      val cur = sanitizeRosterStore(current)
+      val match = cur.characters.firstOrNull { it.characterId.equals(characterId.trim(), ignoreCase = true) } ?: return cur
+      return sanitizeRosterStore(cur.copy(activeCharacterId = match.characterId))
+    }
+
+    fun cloneMixed(
+      current: CharacterRosterStore,
+      sourceCharacterId: String? = null,
+      nowMs: Long = System.currentTimeMillis()
+    ): CharacterRosterStore {
+      val cur = sanitizeRosterStore(current)
+      if (cur.characters.size >= MAX_ROSTER_ANDROID_UI) return cur
+      val src = cur.characters.firstOrNull { it.characterId == sourceCharacterId }
+        ?: cur.characters.firstOrNull { it.characterId == cur.activeCharacterId }
+        ?: cur.characters.first()
+      val nextStyle = if (src.renderStyleMode == "SemiRealisticPBR") "AnimeToon" else "SemiRealisticPBR"
+      val idx = cur.characters.size
+      val clone = src.copy(
+        characterId = "clone_${UUID.randomUUID().toString().take(8)}",
+        displayName = "${src.displayName.take(24)} #${idx + 1}",
+        vrmPath = DataRepository.MOBILE_V2_BUNDLED_MODEL,
+        renderStyleMode = nextStyle,
+        accentColorHex = CLONE_ACCENTS[(idx - 2).coerceAtLeast(0) % CLONE_ACCENTS.size],
+        isDefault = false,
+        updatedAtMs = nowMs
+      )
+      val nextMembers = if (cur.groupConfig.rosterMemberIds.size < MAX_SQUAD_MEMBERS) {
+        cur.groupConfig.rosterMemberIds + clone.characterId
+      } else {
+        cur.groupConfig.rosterMemberIds
+      }
+      return sanitizeRosterStore(
+        cur.copy(
+          characters = cur.characters + clone,
+          groupConfig = cur.groupConfig.copy(rosterMemberIds = nextMembers)
+        )
+      )
+    }
+
+    fun cycleRenderStyle(
+      current: CharacterRosterStore,
+      characterId: String,
+      nowMs: Long = System.currentTimeMillis()
+    ): CharacterRosterStore {
+      val cur = sanitizeRosterStore(current)
+      val updated = cur.characters.map { entry ->
+        if (!entry.characterId.equals(characterId.trim(), ignoreCase = true)) entry
+        else {
+          val next = when (entry.renderStyleMode) {
+            "AnimeToon" -> "SemiRealisticPBR"
+            "SemiRealisticPBR" -> "Auto"
+            else -> "AnimeToon"
+          }
+          entry.copy(renderStyleMode = next, updatedAtMs = nowMs)
+        }
+      }
+      return sanitizeRosterStore(cur.copy(characters = updated))
+    }
+
+    fun deleteCharacter(current: CharacterRosterStore, characterId: String): CharacterRosterStore {
+      val cur = sanitizeRosterStore(current)
+      val target = cur.characters.firstOrNull { it.characterId.equals(characterId.trim(), ignoreCase = true) } ?: return cur
+      if (target.isDefault || target.characterId.equals(PRIMARY_CHARACTER_ID, ignoreCase = true)) return cur
+      return sanitizeRosterStore(
+        cur.copy(
+          activeCharacterId = if (cur.activeCharacterId == target.characterId) PRIMARY_CHARACTER_ID else cur.activeCharacterId,
+          characters = cur.characters.filterNot { it.characterId == target.characterId },
+          groupConfig = cur.groupConfig.copy(rosterMemberIds = cur.groupConfig.rosterMemberIds.filterNot { it == target.characterId })
+        )
+      )
+    }
+
+    fun toggleSquadMember(current: CharacterRosterStore, characterId: String): CharacterRosterStore {
+      val cur = sanitizeRosterStore(current)
+      if (cur.characters.none { it.characterId == characterId }) return cur
+      val ids = cur.groupConfig.rosterMemberIds.toMutableList()
+      if (characterId in ids) {
+        if (ids.size > 1) ids.remove(characterId)
+      } else if (ids.size < MAX_SQUAD_MEMBERS) {
+        ids.add(characterId)
+      }
+      return sanitizeRosterStore(cur.copy(groupConfig = cur.groupConfig.copy(rosterMemberIds = ids)))
+    }
+
+    fun updateGroupConfig(
+      current: CharacterRosterStore,
+      transform: (GroupDanceConfig) -> GroupDanceConfig
+    ): CharacterRosterStore {
+      val cur = sanitizeRosterStore(current)
+      return sanitizeRosterStore(cur.copy(groupConfig = transform(cur.groupConfig)))
+    }
   }
 
   fun loadRosterStore(): CharacterRosterStore = synchronized(repoLock) { loadRosterStoreLocked() }
@@ -155,78 +248,26 @@ internal class RosterStore(
   }
 
   fun selectActiveCharacter(characterId: String): CharacterRosterStore = synchronized(repoLock) {
-    val cur = loadRosterStoreLocked()
-    val match = cur.characters.firstOrNull { it.characterId.equals(characterId.trim(), ignoreCase = true) } ?: return@synchronized cur
-    saveRosterStoreLocked(cur.copy(activeCharacterId = match.characterId))
+    saveRosterStoreLocked(selectActive(loadRosterStoreLocked(), characterId))
   }
 
   fun cloneMixedCharacter(sourceCharacterId: String? = null): CharacterRosterStore = synchronized(repoLock) {
-    val cur = loadRosterStoreLocked()
-    if (cur.characters.size >= MAX_ROSTER_ANDROID_UI) return@synchronized cur
-    val src = cur.characters.firstOrNull { it.characterId == sourceCharacterId }
-      ?: cur.characters.firstOrNull { it.characterId == cur.activeCharacterId }
-      ?: cur.characters.first()
-    val nextStyle = if (src.renderStyleMode == "SemiRealisticPBR") "AnimeToon" else "SemiRealisticPBR"
-    val idx = cur.characters.size
-    val clone = src.copy(
-      characterId = "clone_${UUID.randomUUID().toString().take(8)}",
-      displayName = "${src.displayName.take(24)} #${idx + 1}",
-      vrmPath = DataRepository.MOBILE_V2_BUNDLED_MODEL,
-      renderStyleMode = nextStyle,
-      accentColorHex = CLONE_ACCENTS[(idx - 2).coerceAtLeast(0) % CLONE_ACCENTS.size],
-      isDefault = false,
-      updatedAtMs = System.currentTimeMillis()
-    )
-    val nextMembers = if (cur.groupConfig.rosterMemberIds.size < MAX_SQUAD_MEMBERS) {
-      cur.groupConfig.rosterMemberIds + clone.characterId
-    } else cur.groupConfig.rosterMemberIds
-    saveRosterStoreLocked(cur.copy(characters = cur.characters + clone, groupConfig = cur.groupConfig.copy(rosterMemberIds = nextMembers)))
+    saveRosterStoreLocked(cloneMixed(loadRosterStoreLocked(), sourceCharacterId))
   }
 
   fun cycleCharacterRenderStyle(characterId: String): CharacterRosterStore = synchronized(repoLock) {
-    val cur = loadRosterStoreLocked()
-    val now = System.currentTimeMillis()
-    val updated = cur.characters.map { entry ->
-      if (!entry.characterId.equals(characterId.trim(), ignoreCase = true)) entry
-      else {
-        val next = when (entry.renderStyleMode) {
-          "AnimeToon" -> "SemiRealisticPBR"
-          "SemiRealisticPBR" -> "Auto"
-          else -> "AnimeToon"
-        }
-        entry.copy(renderStyleMode = next, updatedAtMs = now)
-      }
-    }
-    saveRosterStoreLocked(cur.copy(characters = updated))
+    saveRosterStoreLocked(cycleRenderStyle(loadRosterStoreLocked(), characterId))
   }
 
   fun deleteCharacter(characterId: String): CharacterRosterStore = synchronized(repoLock) {
-    val cur = loadRosterStoreLocked()
-    val target = cur.characters.firstOrNull { it.characterId.equals(characterId.trim(), ignoreCase = true) } ?: return@synchronized cur
-    if (target.isDefault || target.characterId.equals(PRIMARY_CHARACTER_ID, ignoreCase = true)) return@synchronized cur
-    saveRosterStoreLocked(
-      cur.copy(
-        activeCharacterId = if (cur.activeCharacterId == target.characterId) PRIMARY_CHARACTER_ID else cur.activeCharacterId,
-        characters = cur.characters.filterNot { it.characterId == target.characterId },
-        groupConfig = cur.groupConfig.copy(rosterMemberIds = cur.groupConfig.rosterMemberIds.filterNot { it == target.characterId })
-      )
-    )
+    saveRosterStoreLocked(deleteCharacter(loadRosterStoreLocked(), characterId))
   }
 
   fun toggleSquadMember(characterId: String): CharacterRosterStore = synchronized(repoLock) {
-    val cur = loadRosterStoreLocked()
-    if (cur.characters.none { it.characterId == characterId }) return@synchronized cur
-    val ids = cur.groupConfig.rosterMemberIds.toMutableList()
-    if (characterId in ids) {
-      if (ids.size > 1) ids.remove(characterId)
-    } else if (ids.size < MAX_SQUAD_MEMBERS) {
-      ids.add(characterId)
-    }
-    saveRosterStoreLocked(cur.copy(groupConfig = cur.groupConfig.copy(rosterMemberIds = ids)))
+    saveRosterStoreLocked(toggleSquadMember(loadRosterStoreLocked(), characterId))
   }
 
   fun updateGroupConfig(transform: (GroupDanceConfig) -> GroupDanceConfig): CharacterRosterStore = synchronized(repoLock) {
-    val cur = loadRosterStoreLocked()
-    saveRosterStoreLocked(cur.copy(groupConfig = transform(cur.groupConfig)))
+    saveRosterStoreLocked(updateGroupConfig(loadRosterStoreLocked(), transform))
   }
 }

@@ -37,7 +37,28 @@ class LocalRagStudyEngine(
     const val MAX_TOTAL_CHUNKS = RagKnowledgeStoreManager.MAX_RAG_CHUNKS
     const val CHUNK_TARGET_CHARS = 450
     const val CHUNK_OVERLAP_CHARS = 80
+    const val MIN_CHAT_INJECTION_BM25 = 0.35
+    const val MIN_CHAT_INJECTION_TRIGRAM = 0.22
     val ALLOWED_EXTENSIONS = setOf("pdf", "md", "txt", "cs", "kt", "py", "js", "ts", "json", "csv", "xml", "html")
+    private val QUERY_STOPWORDS = setOf(
+      "the", "and", "for", "are", "you", "how", "hey", "hello", "good", "morning", "evening", "night",
+      "today", "this", "that", "with", "from", "have", "has", "had", "what", "when", "where", "which",
+      "about", "your", "please", "thanks", "thank", "can", "could", "would", "should", "will", "just",
+      "like", "into", "over", "does", "did", "was", "were", "been", "being", "there", "their", "they"
+    )
+    private val QUIZ_STOPWORDS = setOf(
+      "about", "above", "actually", "after", "again", "against", "almost", "already", "also", "although",
+      "always", "among", "another", "around", "basically", "because", "before", "being", "below", "between",
+      "beyond", "commonly", "completely", "could", "currently", "different", "during", "easily", "especially",
+      "essentially", "every", "everything", "example", "examples", "finally", "first", "following", "further",
+      "generally", "greatly", "having", "hence", "however", "important", "including", "instead", "largely",
+      "mainly", "maybe", "might", "mostly", "nearly", "never", "normally", "often", "other", "otherwise",
+      "overall", "particularly", "perhaps", "possibly", "probably", "quickly", "quite", "rather", "really",
+      "recently", "simply", "since", "slightly", "slowly", "something", "sometimes", "still", "strongly",
+      "their", "there", "therefore", "these", "thing", "things", "those", "though", "through", "together",
+      "toward", "towards", "truly", "typically", "under", "unless", "until", "usually", "using", "various",
+      "where", "whereas", "whether", "which", "while", "within", "without", "would"
+    )
     private val FALLBACK_DISTRACTORS = listOf("Encapsulation", "Polymorphism", "Concurrency", "Normalization", "Backpropagation", "Memoization")
     private val HEADING_LINE_REGEX = Regex("""^(?:#{1,6}\s+(.+)|(?:Chapter|Section)\s+[\w.\-]+[:.\s]*(.*)|(?:\d+(?:\.\d+)*)[.)]\s+([A-Z].{2,64}))$""")
     private val HTML_SCRIPT_STYLE_REGEX = Regex("""<(script|style)\b[^>]*>[\s\S]*?</\1\s*>""", RegexOption.IGNORE_CASE)
@@ -147,40 +168,92 @@ class LocalRagStudyEngine(
       ?: Result.failure(IllegalStateException("Failed to ingest document."))
   }
 
-  fun search(query: String, topK: Int = 4, docIdFilter: String? = null): List<RagSearchHit> {
-    if (query.isBlank() || topK <= 0) return emptyList()
-    val store = repository.loadRagKnowledgeStore()
-    val filter = docIdFilter?.trim().orEmpty()
-    val allChunks = store.documents.asSequence().filter { filter.isEmpty() || it.docId == filter }.flatMap { it.chunks.asSequence() }.toList()
-    if (allChunks.isEmpty()) return emptyList()
+  private data class CachedChunkEntry(
+    val chunk: RagChunk,
+    val tokenFreqs: Map<String, Int>,
+    val trigrams: Map<String, Int>,
+    val docLength: Int
+  )
 
-    val queryTerms = tokenizeWords(query); val queryTrigrams = buildCharTrigrams(query)
-    val n = allChunks.size; val docTokenFreqs = ArrayList<Map<String, Int>>(n); val docLengths = IntArray(n)
-    val df = HashMap<String, Int>(); var totalLen = 0.0
-    for (i in 0 until n) {
-      val ch = allChunks[i]; val tokens = tokenizeWords("${ch.fileName} ${ch.sectionHeading} ${ch.text}")
-      docLengths[i] = maxOf(1, tokens.size); totalLen += docLengths[i]
-      val tf = HashMap<String, Int>(); for (t in tokens) tf[t] = (tf[t] ?: 0) + 1
-      docTokenFreqs.add(tf); for (uniqueTerm in tf.keys) df[uniqueTerm] = (df[uniqueTerm] ?: 0) + 1
+  private data class CachedRagIndex(
+    val revision: Long,
+    val store: RagKnowledgeStore,
+    val entries: List<CachedChunkEntry>,
+    val df: Map<String, Int>,
+    val avgDocLen: Double
+  )
+
+  @Volatile private var cachedIndex: CachedRagIndex? = null
+
+  private fun getOrBuildIndexCache(): CachedRagIndex {
+    val rev = repository.ragStoreRevision()
+    val existing = cachedIndex
+    if (existing != null && existing.revision == rev) return existing
+
+    val store = repository.loadRagKnowledgeStore()
+    val entries = ArrayList<CachedChunkEntry>()
+    val df = HashMap<String, Int>()
+    var totalLen = 0.0
+    for (doc in store.documents) {
+      for (ch in doc.chunks) {
+        val tokens = tokenizeWords("${ch.fileName} ${ch.sectionHeading} ${ch.text}")
+        val docLen = maxOf(1, tokens.size)
+        totalLen += docLen
+        val tf = HashMap<String, Int>()
+        for (t in tokens) tf[t] = (tf[t] ?: 0) + 1
+        for (uniqueTerm in tf.keys) df[uniqueTerm] = (df[uniqueTerm] ?: 0) + 1
+        entries.add(CachedChunkEntry(ch, tf, buildCharTrigrams("${ch.sectionHeading} ${ch.text}"), docLen))
+      }
     }
-    val avgDocLen = maxOf(1.0, totalLen / n); val k1 = 1.5; val b = 0.75; val hits = ArrayList<RagSearchHit>(n)
-    for (i in 0 until n) {
-      val chunk = allChunks[i]; val tf = docTokenFreqs[i]; var bm25 = 0.0
+    val avgDocLen = if (entries.isNotEmpty()) maxOf(1.0, totalLen / entries.size) else 1.0
+    return CachedRagIndex(rev, store, entries, df, avgDocLen).also { cachedIndex = it }
+  }
+
+  fun search(query: String, topK: Int = 4, docIdFilter: String? = null): List<RagSearchHit> =
+    searchInternal(query, topK, docIdFilter, strictChatGate = false)
+
+  private fun searchInternal(query: String, topK: Int, docIdFilter: String?, strictChatGate: Boolean): List<RagSearchHit> {
+    if (query.isBlank() || topK <= 0) return emptyList()
+    val cache = getOrBuildIndexCache()
+    if (cache.entries.isEmpty()) return emptyList()
+
+    val filter = docIdFilter?.trim().orEmpty()
+    val rawTerms = tokenizeWords(query)
+    val filteredTerms = rawTerms.filterNot { it in QUERY_STOPWORDS }
+    val queryTerms = if (filteredTerms.isNotEmpty()) filteredTerms else rawTerms
+    val queryTrigrams = buildCharTrigrams(query)
+
+    val n = cache.entries.size
+    val avgDocLen = cache.avgDocLen
+    val k1 = 1.5; val b = 0.75
+    val minBm25 = if (strictChatGate) MIN_CHAT_INJECTION_BM25 else 0.20
+    val minTrigram = if (strictChatGate) MIN_CHAT_INJECTION_TRIGRAM else 0.14
+    val hits = ArrayList<RagSearchHit>()
+    for (entry in cache.entries) {
+      val chunk = entry.chunk
+      if (filter.isNotEmpty() && chunk.docId != filter) continue
+      val tf = entry.tokenFreqs
+      var bm25 = 0.0
       for (qTerm in queryTerms) {
         val freq = tf[qTerm] ?: 0; if (freq <= 0) continue
-        val termDf = df[qTerm] ?: 0; val idf = ln((n - termDf + 0.5) / (termDf + 0.5) + 1.0)
-        bm25 += idf * ((freq * (k1 + 1.0)) / maxOf(0.0001, freq + k1 * (1.0 - b + b * (docLengths[i] / avgDocLen))))
+        val termDf = cache.df[qTerm] ?: 0
+        val rawIdf = ln((n - termDf + 0.5) / (termDf + 0.5) + 1.0)
+        val idf = if (n <= 2) maxOf(0.55, rawIdf) else rawIdf
+        bm25 += idf * ((freq * (k1 + 1.0)) / maxOf(0.0001, freq + k1 * (1.0 - b + b * (entry.docLength / avgDocLen))))
       }
-      val hybridScore = bm25 + cosineSimilarity(queryTrigrams, buildCharTrigrams("${chunk.sectionHeading} ${chunk.text}")) * 2.5
-      if (hybridScore > 0.01) hits.add(RagSearchHit(chunk.docId, chunk.fileName, chunk.sectionHeading, chunk.chunkIndex, chunk.text, hybridScore.toFloat()))
+      val trigramSim = cosineSimilarity(queryTrigrams, entry.trigrams)
+      if (bm25 < minBm25 && trigramSim < minTrigram) continue
+      val hybridScore = bm25 + trigramSim * 2.5
+      hits.add(RagSearchHit(chunk.docId, chunk.fileName, chunk.sectionHeading, chunk.chunkIndex, chunk.text, hybridScore.toFloat()))
     }
     return hits.sortedWith(compareByDescending<RagSearchHit> { it.score }.thenBy { it.chunkIndex }).take(topK)
   }
 
   fun buildAugmentedPromptContext(query: String, maxChunks: Int = 3): List<String> {
-    val store = repository.loadRagKnowledgeStore()
-    if (!store.ragChatContextEnabled || query.isBlank() || maxChunks <= 0) return emptyList()
-    return search(query, maxChunks).map { "${it.formatCitation()} ${it.text}" }
+    if (query.isBlank() || maxChunks <= 0) return emptyList()
+    val cache = getOrBuildIndexCache()
+    if (!cache.store.ragChatContextEnabled) return emptyList()
+    return searchInternal(query, maxChunks, docIdFilter = null, strictChatGate = true).map { "${it.formatCitation()} ${it.text}" }
   }
 
   fun buildQuestionContext(question: String, docId: String? = null, maxChunks: Int = 3): Pair<List<String>, List<RagSearchHit>> {
@@ -288,15 +361,27 @@ class LocalRagStudyEngine(
     return maxIdx
   }
 
+  private fun isGenericQuizStopwordOrAdverb(word: String): Boolean {
+    if (word.isBlank()) return true
+    val lower = word.lowercase()
+    if (lower in QUIZ_STOPWORDS) return true
+    return lower.length >= 6 && lower.endsWith("ly") && lower !in setOf("family", "supply", "assembly")
+  }
+
   private fun extractQuestionAndAnswer(chunk: RagChunk): Pair<String, String> {
     val text = chunk.text.trim()
     val chosen = text.split('.', '!', '?', '\n').map { it.trim() }.firstOrNull { it.length >= 24 } ?: text
     var bestWord = ""
+    var fallbackWord = ""
     val words = chosen.split(' ', '\t', ',', ';', ':', '(', ')', '[', ']').filter { it.isNotEmpty() }
     for (raw in words) {
-      val w = raw.trim('\'', '"', '`')
-      if (w.length >= 5 && w[0].isLetter() && w.length > bestWord.length) bestWord = w
+      val w = raw.trim('\'', '"', '`', '.', '!', '?')
+      if (w.length < 5 || !w[0].isLetter()) continue
+      if (w.length > fallbackWord.length) fallbackWord = w
+      if (isGenericQuizStopwordOrAdverb(w)) continue
+      if (w.length > bestWord.length) bestWord = w
     }
+    if (bestWord.isEmpty()) bestWord = fallbackWord
     if (bestWord.isEmpty()) {
       return "According to ${chunk.formatCitation()}, which concept completes: \"$chosen (_____)\"?" to (words.firstOrNull() ?: "Concept")
     }
@@ -309,7 +394,7 @@ class LocalRagStudyEngine(
     for (raw in text.split(' ', '\t', ',', '.', ';', ':', '(', ')', '[', ']', '\n')) {
       if (vocab.size >= 120) break
       val w = raw.trim('\'', '"', '`')
-      if (w.length >= 5 && w[0].isLetter() && w !in vocab) vocab.add(w)
+      if (w.length >= 5 && w[0].isLetter() && !isGenericQuizStopwordOrAdverb(w) && w !in vocab) vocab.add(w)
     }
   }
 

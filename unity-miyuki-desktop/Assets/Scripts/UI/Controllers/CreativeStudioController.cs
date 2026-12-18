@@ -336,7 +336,12 @@ namespace JoyfulPascal.Desktop.UI
             if (wm == null) return;
             _ctx.ResetPointerIdle();
             if (wm.PracticeState.IsActive) wm.StopPractice();
-            else wm.StartPractice(tempoScale: wm.PracticeState.TempoScale);
+            else
+            {
+                float? loopStart = wm.PracticeState.HasAbLoop ? wm.PracticeState.LoopStartSec : (float?)null;
+                float? loopEnd = wm.PracticeState.HasAbLoop ? wm.PracticeState.LoopEndSec : (float?)null;
+                wm.StartPractice(tempoScale: wm.PracticeState.TempoScale, loopStartSec: loopStart, loopEndSec: loopEnd);
+            }
             SyncFromState();
         }
 

@@ -82,6 +82,7 @@ namespace JoyfulPascal.Desktop.UI
                     _ctx.SingingService?.SelectSong(songId);
                     UpdateSingingControls();
                 });
+                r30d.SingingImportLrcButton?.onClick.AddListener(OnImportLrcClicked);
                 r30d.SingingToggleButton?.onClick.AddListener(OnToggleSingingClicked);
             }
 
@@ -270,6 +271,31 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.SaveDesktopSettings();
         }
 
+        private void OnImportLrcClicked()
+        {
+            MiyukiSingingService singing = _ctx?.SingingService;
+            if (singing == null) return;
+            _ctx.ResetPointerIdle();
+            string path = _ctx.WindowAdapter?.OpenFileDialog(
+                "Import Karaoke Lyrics (.lrc / .json)",
+                "Lyric & Timeline Files (*.lrc;*.json)|*.lrc;*.json|All Files (*.*)|*.*",
+                "lrc");
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            bool ok = singing.LoadCustomLyricOrTimelineFile(path);
+            if (!ok)
+            {
+                Release30DUiView r30d = _ctx?.View?.Release30DView;
+                if (r30d?.SingingStatusText != null)
+                {
+                    r30d.SingingStatusText.text = "Could not import .lrc/.json lyric file.";
+                    r30d.SingingStatusText.color = DesktopUiTheme.AccentDanger;
+                }
+                return;
+            }
+            UpdateSingingControls();
+        }
+
         private void OnToggleSingingClicked()
         {
             MiyukiSingingService singing = _ctx?.SingingService;
@@ -307,6 +333,15 @@ namespace JoyfulPascal.Desktop.UI
                     ? "♪ Ready for vocal showcase ♪"
                     : st.CurrentLyricLine;
                 r30d.SingingLyricLineText.color = active ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary;
+            }
+            if (r30d.SingingNextLyricLineText != null && st != null)
+            {
+                bool hasNext = !string.IsNullOrWhiteSpace(st.NextLyricLine);
+                r30d.SingingNextLyricLineText.gameObject.SetActive(hasNext);
+                if (hasNext)
+                {
+                    r30d.SingingNextLyricLineText.text = $"Next: {st.NextLyricLine}";
+                }
             }
             if (r30d.SingingStatusText != null && st != null)
             {

@@ -147,6 +147,11 @@ namespace JoyfulPascal.Desktop.UI
                 }
             }
             svc.SelectMicrophoneDevice(devices[nextIdx]);
+            if (_ctx.DesktopSettings != null)
+            {
+                _ctx.DesktopSettings.fullDuplexMicDevice = devices[nextIdx];
+                _ctx.SaveDesktopSettings();
+            }
             _ctx.SetSettingsFeedback($"Selected microphone: {ShortenMicName(devices[nextIdx])}", isError: false);
             SyncControls();
         }
@@ -162,6 +167,11 @@ namespace JoyfulPascal.Desktop.UI
 
             FullDuplexState st = _ctx.FullDuplexVoiceService.State;
             _ctx.FullDuplexVoiceService.ConfigureVad(st.VadThreshold, value, st.HangoverMs);
+            if (_ctx.DesktopSettings != null)
+            {
+                _ctx.DesktopSettings.fullDuplexBargeInMultiplier = _ctx.FullDuplexVoiceService.State.BargeInMultiplier;
+                _ctx.SaveDesktopSettings();
+            }
             SyncControls();
         }
 
@@ -169,6 +179,11 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (_ctx == null || _ctx.SuppressUiEvents || _ctx.FullDuplexVoiceService == null) return;
             _ctx.FullDuplexVoiceService.SetBackChannelEnabled(enabled);
+            if (_ctx.DesktopSettings != null)
+            {
+                _ctx.DesktopSettings.fullDuplexBackChannelEnabled = enabled;
+                _ctx.SaveDesktopSettings();
+            }
             SyncControls();
         }
 

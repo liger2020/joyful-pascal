@@ -885,6 +885,89 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             }
         }
 
+        [Test]
+        public void LocalRagStudyService_Round3RelevanceGateIndexCacheQuizStopwordsAndOptionButtons()
+        {
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            var llm = new StubLlmProvider();
+            using var rag = new LocalRagStudyService(repo, llm, bus, clock);
+
+            string mdA = Path.Combine(_tempDir, "EigenNotes.md");
+            File.WriteAllText(mdA,
+                "# Eigenvalues\n" +
+                "Actually, typically an eigenvector is really transformed by a scalar eigenvalue lambda during matrix multiplication.");
+            Assert.That(rag.IngestFile(mdA, out string errA), Is.Not.Null, errA);
+            long revAfterFirst = repo.RagStoreRevision;
+            Assert.That(revAfterFirst, Is.GreaterThan(0));
+
+            // 1. Relevance gate rejects casual greeting (no noisy chunk injection) while retaining relevant hits
+            IReadOnlyList<string> casualCtx = rag.BuildAugmentedPromptContext("Hey Miyuki, how are you doing today?", maxChunks: 3);
+            Assert.That(casualCtx, Is.Empty, "Casual greetings must not trigger noisy RAG chunk injection.");
+
+            IReadOnlyList<string> relevantCtx = rag.BuildAugmentedPromptContext("How does an eigenvalue transform an eigenvector?", maxChunks: 3);
+            Assert.That(relevantCtx.Count, Is.GreaterThanOrEqualTo(1));
+            Assert.That(relevantCtx[0], Does.Contain("[EigenNotes.md §Eigenvalues]"));
+
+            // 2. Cached index invalidates immediately when a second doc is ingested
+            string mdB = Path.Combine(_tempDir, "Thermo.md");
+            File.WriteAllText(mdB, "# Second Law\nEntropy in an isolated thermodynamic chamber increases monotonically.");
+            Assert.That(rag.IngestFile(mdB, out string errB), Is.Not.Null, errB);
+            Assert.That(repo.RagStoreRevision, Is.GreaterThan(revAfterFirst));
+            IReadOnlyList<RagSearchHitDto> thermoHits = rag.Search("entropy isolated thermodynamic", topK: 2);
+            Assert.That(thermoHits.Count, Is.GreaterThanOrEqualTo(1));
+            Assert.That(thermoHits[0].fileName, Is.EqualTo("Thermo.md"));
+
+            // 3. Quiz blank skips stopwords & common adverbs
+            RagQuizCardDto card = rag.GenerateQuizCard();
+            Assert.That(card, Is.Not.Null);
+            string ansLower = (card.answer ?? string.Empty).Trim().ToLowerInvariant();
+            Assert.That(ansLower, Is.Not.EqualTo("actually"));
+            Assert.That(ansLower, Is.Not.EqualTo("typically"));
+            Assert.That(ansLower, Is.Not.EqualTo("really"));
+            Assert.That(ansLower, Is.Not.EqualTo("during"));
+
+            // 4. Desktop Quiz card exposes Review button + 4 A/B/C/D option buttons that grade cleanly
+            var camGo = new GameObject("Round3RagCam");
+            _created.Add(camGo);
+            camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+
+            var ctx = new CompanionContext(clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+            ctx.RegisterService(rag);
+
+            var ui = new DesktopCompanionUi();
+            ui.Initialize(ctx);
+            try
+            {
+                ui.OpenWatchAlongAndRagModal(1);
+                var v = ui.View.WatchAlongRagView;
+                Assert.That(v.QuizReviewAgainButton, Is.Not.Null);
+                Assert.That(v.QuizOptionButtons.Count, Is.EqualTo(4));
+
+                v.QuizMeButton.onClick.Invoke();
+                Assert.That(v.QuizQuestionText.text, Is.Not.Empty);
+                Assert.That(v.QuizOptionsGridRoot.activeSelf, Is.True);
+
+                // Click option 0 -> grades attempt and increments total count
+                v.QuizOptionButtons[0].onClick.Invoke();
+                (int _, int totalAfterOpt) = rag.GetQuizStats();
+                Assert.That(totalAfterOpt, Is.EqualTo(1));
+
+                // Generate a fresh card and click Review -> records an incorrect attempt
+                v.QuizMeButton.onClick.Invoke();
+                v.QuizReviewAgainButton.onClick.Invoke();
+                (int _, int totalAfterReview) = rag.GetQuizStats();
+                Assert.That(totalAfterReview, Is.EqualTo(2));
+            }
+            finally
+            {
+                ui.Shutdown();
+            }
+        }
+
         private sealed class ConcurrentStubLlmProvider : ILlmProvider
         {
             private readonly TaskCompletionSource<LlmChatResponse> _first;

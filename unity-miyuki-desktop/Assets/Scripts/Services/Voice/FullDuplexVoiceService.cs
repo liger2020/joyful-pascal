@@ -272,7 +272,11 @@ namespace JoyfulPascal.Desktop.Voice
         public bool IsEnabled => _state.IsEnabled;
         public bool IsUserSpeaking => _state.IsUserSpeaking;
         public bool IsSuppressedByAsmr => IsAsmrHeadRestActive();
+        private float _ambientNoiseFloorRms;
+
         public string BackChannelLoopbackUrl => _backChannelLoopbackUrl;
+        public float AmbientNoiseFloorRms => _ambientNoiseFloorRms;
+        public float EffectiveVadThreshold => Math.Min(0.18f, Math.Max(_state.VadThreshold, _ambientNoiseFloorRms * 2.4f));
 
         public IReadOnlyList<string> GetAvailableMicrophoneDevices()
         {
@@ -288,6 +292,23 @@ namespace JoyfulPascal.Desktop.Voice
             _languageHint = string.IsNullOrWhiteSpace(settings.voiceLanguage)
                 ? "en"
                 : settings.voiceLanguage.Trim();
+            float mult = float.IsFinite(settings.fullDuplexBargeInMultiplier)
+                ? Math.Clamp(settings.fullDuplexBargeInMultiplier, MinBargeInMultiplier, MaxBargeInMultiplier)
+                : MinBargeInMultiplier;
+            _state.BargeInMultiplier = mult;
+            _state.BackChannelEnabled = settings.fullDuplexBackChannelEnabled;
+            string desiredMic = settings.fullDuplexMicDevice != null ? settings.fullDuplexMicDevice.Trim() : string.Empty;
+            if (!string.Equals(_state.SelectedDeviceName, desiredMic, StringComparison.Ordinal))
+            {
+                _state.SelectedDeviceName = desiredMic;
+                if (_state.IsEnabled)
+                {
+                    Stop();
+                    Start(_state.SelectedDeviceName);
+                    return;
+                }
+            }
+            PublishStateChanged();
         }
 
         public void ConfigureVad(float vadThreshold, float bargeInMultiplier = 3.0f, int hangoverMs = 650)
@@ -297,6 +318,7 @@ namespace JoyfulPascal.Desktop.Voice
                 ? Math.Clamp(bargeInMultiplier, MinBargeInMultiplier, MaxBargeInMultiplier)
                 : MinBargeInMultiplier;
             _state.HangoverMs = Math.Clamp(hangoverMs, 200, 2000);
+            _ambientNoiseFloorRms = 0f;
         }
 
         public void SetBackChannelEnabled(bool enabled)
@@ -551,10 +573,19 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _consecutiveElevatedBargeInWindows = 0;
-            bool isVoiceActive = rms >= _state.VadThreshold && zcrInSpeechBand;
+            float effectiveThreshold = EffectiveVadThreshold;
+            bool isVoiceActive = rms >= effectiveThreshold && zcrInSpeechBand;
 
             if (!_state.IsUserSpeaking)
             {
+                if (!isVoiceActive && zcr <= MaxSpeechZcr && rms < Math.Max(effectiveThreshold, _state.VadThreshold * 2.0f))
+                {
+                    // Slow ambient noise-floor EMA (~0.5s time constant) so steady fan/AC hum raises
+                    // EffectiveVadThreshold without letting Nyquist hiss or DC spikes corrupt the floor.
+                    _ambientNoiseFloorRms = _ambientNoiseFloorRms <= 1e-5f
+                        ? rms * 0.25f
+                        : (_ambientNoiseFloorRms * 0.96f + rms * 0.04f);
+                }
                 PushPreRoll(window, len);
                 if (isVoiceActive)
                 {
@@ -644,7 +675,7 @@ namespace JoyfulPascal.Desktop.Voice
             _backChannelSmileRemainingSec = 1.2f;
 
             _bridge?.SetMicroExpression("softCatSmile", 0.52f);
-            if (_bridge != null && string.Equals(_bridge.CurrentGesture, "Idle", StringComparison.OrdinalIgnoreCase))
+            if (_bridge != null && CanTriggerBackChannelNod(_bridge.CurrentGesture))
             {
                 _bridge.SetGesture("Nod", 1.0f);
             }
@@ -775,8 +806,21 @@ namespace JoyfulPascal.Desktop.Voice
 
         private bool IsAsmrHeadRestActive()
         {
-            return _bridge?.ActivityController != null &&
-                   _bridge.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest;
+            if (_bridge?.ActivityController != null &&
+                _bridge.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest)
+            {
+                return true;
+            }
+            return _bridge != null &&
+                   string.Equals(_bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool CanTriggerBackChannelNod(string currentGesture)
+        {
+            if (string.IsNullOrWhiteSpace(currentGesture)) return true;
+            return string.Equals(currentGesture, "Idle", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(currentGesture, "Seated_Idle_Breathe", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(currentGesture, "Seated_Chat_Listen", StringComparison.OrdinalIgnoreCase);
         }
 
         private void PushPreRoll(float[] window, int len)
@@ -806,6 +850,7 @@ namespace JoyfulPascal.Desktop.Voice
             _consecutiveElevatedBargeInWindows = 0;
             _silentHangoverMs = 0;
             _activeSpeechDurationSec = 0f;
+            _ambientNoiseFloorRms = 0f;
         }
 
         private void PublishStateChanged()

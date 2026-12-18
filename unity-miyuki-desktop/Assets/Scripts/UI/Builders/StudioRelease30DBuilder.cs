@@ -50,9 +50,11 @@ namespace JoyfulPascal.Desktop.UI
         // Playlist Modal — Singing / Karaoke Mode Card
         public readonly Dictionary<string, Button> SingingSongButtons =
             new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        public Button SingingImportLrcButton;
         public Button SingingToggleButton;
         public TextMeshProUGUI SingingToggleLabel;
         public TextMeshProUGUI SingingLyricLineText;
+        public TextMeshProUGUI SingingNextLyricLineText;
         public TextMeshProUGUI SingingStatusText;
     }
 
@@ -264,15 +266,19 @@ namespace JoyfulPascal.Desktop.UI
             vlg.childControlWidth = true;
             vlg.childControlHeight = true;
 
-            RectTransform hdrRow = DesktopUiTheme.CreateRow("SingingHdrRow", card.transform, 6f, 24f);
+            RectTransform hdrRow = DesktopUiTheme.CreateRow("SingingHdrRow", card.transform, 5f, 24f);
             TextMeshProUGUI hdr = DesktopUiTheme.CreateText(
                 "SingingHdr", hdrRow, theme, "Singing / Karaoke Mode", 10.5f,
                 DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             hdr.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.SingingImportLrcButton = DesktopUiTheme.CreateButton(
+                "SingingImportLrcBtn", hdrRow, theme, "+ .lrc",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan,
+                9.5f, 54f, 23f, pill: true, out _);
             v.SingingToggleButton = DesktopUiTheme.CreateButton(
                 "SingingToggleBtn", hdrRow, theme, "Sing",
                 DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald,
-                10f, 76f, 23f, pill: true, out v.SingingToggleLabel);
+                10f, 68f, 23f, pill: true, out v.SingingToggleLabel);
 
             UiBuilderPrimitives.AddButtonRows(card.transform, theme, new[]
             {
@@ -284,6 +290,10 @@ namespace JoyfulPascal.Desktop.UI
                 "SingingLyricText", card.transform, theme,
                 "♪ Starlight shines across the frosted glass ♪",
                 10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.Center, FontStyles.Italic, wrap: true);
+            v.SingingNextLyricLineText = DesktopUiTheme.CreateText(
+                "SingingNextLyricText", card.transform, theme,
+                "Next: ♪ Softly floating in the silver light ♪",
+                8.8f, DesktopUiTheme.TextMuted, TextAlignmentOptions.Center, FontStyles.Italic, wrap: true);
             v.SingingStatusText = DesktopUiTheme.CreateText(
                 "SingingStatusText", card.transform, theme,
                 "Karaoke Ready • Formant vocal synth (no music ducking)",

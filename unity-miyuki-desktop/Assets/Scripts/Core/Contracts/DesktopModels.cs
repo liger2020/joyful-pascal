@@ -368,6 +368,11 @@ namespace JoyfulPascal.Desktop.Storage
         public string deskWallArtCustomPath = string.Empty;
         public List<DailyFocusBucketDto> dailyFocusHistory = new List<DailyFocusBucketDto>();
 
+        // Round 3 P3 (#8) Full-Duplex Voice Persistence
+        public string fullDuplexMicDevice = string.Empty;
+        public float fullDuplexBargeInMultiplier = 3.0f;
+        public bool fullDuplexBackChannelEnabled = true;
+
         public LlmBackendKind ResolveLlmBackendKind()
         {
             return LlmBackendHelper.ParseBackendKind(llmBackend);
@@ -474,7 +479,10 @@ namespace JoyfulPascal.Desktop.Storage
                 deskTeacupStyle = deskTeacupStyle,
                 deskWallArtPreset = deskWallArtPreset,
                 deskWallArtCustomPath = deskWallArtCustomPath,
-                dailyFocusHistory = CloneFocusHistory(dailyFocusHistory)
+                dailyFocusHistory = CloneFocusHistory(dailyFocusHistory),
+                fullDuplexMicDevice = fullDuplexMicDevice,
+                fullDuplexBargeInMultiplier = fullDuplexBargeInMultiplier,
+                fullDuplexBackChannelEnabled = fullDuplexBackChannelEnabled
             };
         }
 

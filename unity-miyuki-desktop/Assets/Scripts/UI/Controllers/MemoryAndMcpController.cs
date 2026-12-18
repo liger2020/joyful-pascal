@@ -198,6 +198,50 @@ namespace JoyfulPascal.Desktop.UI
                     view.McpConsentSummaryText.text = $"Consent Required: {pending.ToolName} ({pending.Scope}) — {pending.ArgumentsSummary}";
                 }
 
+                if (view.McpPermissionsListContent != null && _ctx.Theme != null && _ctx.McpBridgeService != null)
+                {
+                    DesktopUiControllerContext.ClearChildren(view.McpPermissionsListContent);
+                    IReadOnlyList<McpToolDescriptor> tools = _ctx.McpBridgeService.Tools;
+                    for (int i = 0; i < tools.Count; i++)
+                    {
+                        McpToolDescriptor tool = tools[i];
+                        McpPermissionDecision dec = _ctx.McpBridgeService.GetToolPermission(tool.ToolName);
+                        RectTransform row = DesktopUiTheme.CreateRow($"McpPermRow_{i}", view.McpPermissionsListContent, 4f, 22f);
+                        string shortName = tool.Scope == McpAccessScope.ReadWrite ? $"{tool.ToolName} [W]" : tool.ToolName;
+                        TextMeshProUGUI nameLbl = DesktopUiTheme.CreateText($"PermName_{i}", row, _ctx.Theme, shortName, 9.0f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft);
+                        nameLbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+                        string decLabel = dec switch
+                        {
+                            McpPermissionDecision.AllowReadOnly => "Read-Only",
+                            McpPermissionDecision.Deny => "Deny",
+                            _ => "Ask"
+                        };
+                        Color decColor = dec switch
+                        {
+                            McpPermissionDecision.AllowReadOnly => DesktopUiTheme.AccentEmerald,
+                            McpPermissionDecision.Deny => DesktopUiTheme.AccentDanger,
+                            _ => DesktopUiTheme.AccentCyan
+                        };
+                        string capturedName = tool.ToolName;
+                        Button cycleBtn = DesktopUiTheme.CreateButton($"PermCycle_{i}", row, _ctx.Theme, decLabel, DesktopUiTheme.ButtonBg, decColor, 8.8f, 64f, 21f, true, out _);
+                        cycleBtn.onClick.AddListener(() =>
+                        {
+                            _ctx.McpBridgeService?.CycleToolPermission(capturedName);
+                            SyncMcpBridgeControls();
+                        });
+                        if (dec != McpPermissionDecision.AskBeforeRun)
+                        {
+                            Button resetBtn = DesktopUiTheme.CreateButton($"PermReset_{i}", row, _ctx.Theme, "Reset", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 8.5f, 44f, 21f, true, out _);
+                            resetBtn.onClick.AddListener(() =>
+                            {
+                                _ctx.McpBridgeService?.ResetToolPermission(capturedName);
+                                SyncMcpBridgeControls();
+                            });
+                        }
+                    }
+                }
+
                 if (view.McpAuditListContent != null && _ctx.Theme != null)
                 {
                     DesktopUiControllerContext.ClearChildren(view.McpAuditListContent);
@@ -262,12 +306,23 @@ namespace JoyfulPascal.Desktop.UI
             view.McpDenyButton?.onClick.AddListener(() => ResolvePendingUiConsent(McpConsentResolution.Deny));
 
             view.McpIcsPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
+            view.McpIcsBrowseButton?.onClick.AddListener(OnBrowseMcpIcsClicked);
             view.McpGitPathInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
             view.McpNotesDirInput?.onEndEdit.AddListener(_ => SaveMcpPathsFromInputs());
 
             view.McpIcsTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalIcsCalendarAdapter.ToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
             view.McpGitTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalGitAndBuildLogAdapter.ToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
             view.McpNotesTestButton?.onClick.AddListener(() => RunMcpToolFromUiAsync(LocalStudyNotesAdapter.ListSearchToolName).SafeFireAndForget(nameof(RunMcpToolFromUiAsync)));
+            view.McpResetAllPermissionsButton?.onClick.AddListener(() =>
+            {
+                _ctx.McpBridgeService?.ResetAllToolPermissions();
+                if (view.McpStatusText != null)
+                {
+                    view.McpStatusText.text = "All MCP tool permissions reset to AskBeforeRun.";
+                    view.McpStatusText.color = DesktopUiTheme.AccentEmerald;
+                }
+                SyncMcpBridgeControls();
+            });
 
             view.McpDailyBriefingToggle?.onValueChanged.AddListener(val =>
             {
@@ -278,6 +333,26 @@ namespace JoyfulPascal.Desktop.UI
             });
             view.McpMorningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Morning).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
             view.McpEveningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Evening).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
+        }
+
+        private void OnBrowseMcpIcsClicked()
+        {
+            DesktopUiView view = _ctx?.View;
+            if (view == null) return;
+            _ctx.ResetPointerIdle();
+            string selected = _ctx.WindowAdapter?.OpenFileDialog(
+                "Select Calendar (.ics)",
+                "Calendar Files (*.ics)|*.ics|All Files (*.*)|*.*",
+                "ics");
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            if (view.McpIcsPathInput != null) view.McpIcsPathInput.text = selected;
+            SaveMcpPathsFromInputs();
+            if (view.McpStatusText != null)
+            {
+                view.McpStatusText.text = $"Selected calendar: {System.IO.Path.GetFileName(selected)}";
+                view.McpStatusText.color = DesktopUiTheme.AccentCyan;
+            }
+            SyncMcpBridgeControls();
         }
 
         private void OnAddMemoryBlockClicked()

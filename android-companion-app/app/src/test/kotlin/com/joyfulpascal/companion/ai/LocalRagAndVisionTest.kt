@@ -335,6 +335,46 @@ class LocalRagAndVisionTest {
     awaitUntil { vm.uiState.value.ragDocuments.isEmpty() && vm.uiState.value.activeQuizCard == null }
   }
 
+  @Test
+  fun localRagEngine_round3RelevanceGateCacheInvalidationAndQuizStopwords() {
+    val (app, _) = createTestContext()
+    val repo = DataRepository(app, CryptoManager(context = null))
+    val engine = LocalRagStudyEngine(repo) { 1765600000000L }
+
+    val doc = engine.ingestText(
+      "cad_notes.md",
+      "# CAD Activation\nActually, typically Casting Assistant Devices really convert psion waves into structured magic sequences.",
+      "md"
+    ).getOrThrow()
+    val rev1 = repo.ragStoreRevision()
+    assertTrue(rev1 > 0L)
+
+    // 1. Relevance gate suppresses casual greetings while passing topical queries
+    val casual = engine.buildAugmentedPromptContext("Hey Miyuki, how are you doing today?", maxChunks = 3)
+    assertTrue("Casual chat greeting must not inject noisy RAG chunks", casual.isEmpty())
+
+    val topical = engine.buildAugmentedPromptContext("How do Casting Assistant Devices convert psion waves?", maxChunks = 3)
+    assertTrue(topical.isNotEmpty())
+    assertTrue(topical.first().contains("[cad_notes.md"))
+
+    // 2. Pre-tokenized index cache invalidates immediately on next document ingestion
+    engine.ingestText(
+      "orbital.md",
+      "# Keplerian Orbits\nEvery planetary trajectory traces a Keplerian ellipse with the focus at the central star.",
+      "md"
+    ).getOrThrow()
+    assertTrue(repo.ragStoreRevision() > rev1)
+    val orbitalHits = engine.search("Keplerian ellipse planetary", topK = 2)
+    assertTrue(orbitalHits.isNotEmpty())
+    assertEquals("orbital.md", orbitalHits.first().fileName)
+
+    // 3. Quiz blank skips stopwords & common adverbs
+    val card = engine.generateQuizCard(doc.docId)
+    assertNotNull(card)
+    val lowerAns = card!!.answer.trim().lowercase()
+    assertFalse(lowerAns in setOf("actually", "typically", "really", "into", "their", "however"))
+  }
+
   private class InMemorySharedPreferences : SharedPreferences {
     private val data = mutableMapOf<String, Any?>()
     override fun getAll(): MutableMap<String, *> = data.toMutableMap()

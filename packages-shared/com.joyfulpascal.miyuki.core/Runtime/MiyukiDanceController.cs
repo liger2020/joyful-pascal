@@ -801,6 +801,15 @@ namespace JoyfulPascal.Miyuki.Core
             _isLoadingExternal = false;
         }
 
+        public static bool IsBuiltInRoutineId(string routineId)
+        {
+            if (string.IsNullOrWhiteSpace(routineId)) return false;
+            string t = routineId.Trim();
+            return string.Equals(t, CozyPopGrooveId, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(t, CrystalIdolStepId, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(t, MellowSwayId, StringComparison.OrdinalIgnoreCase);
+        }
+
         public void SetExternalTimeDrive(bool enabled, float timeSeconds = 0f)
         {
             _externalTimeDriveActive = enabled;
@@ -809,7 +818,26 @@ namespace JoyfulPascal.Miyuki.Core
                 _externalDriveTimeSec = (!float.IsNaN(timeSeconds) && !float.IsInfinity(timeSeconds))
                     ? Mathf.Max(0f, timeSeconds)
                     : 0f;
+                _danceTimeSec = _externalDriveTimeSec;
             }
+        }
+
+        public void SeekBoundAudioSeconds(float seconds)
+        {
+            if (_audioSource == null) return;
+            float safeSec = (!float.IsNaN(seconds) && !float.IsInfinity(seconds)) ? Mathf.Max(0f, seconds) : 0f;
+            _audioSource.SeekMusicSeconds(safeSec);
+        }
+
+        public void NotifyExternalLoopWrap(float loopStartSeconds)
+        {
+            float safeStart = (!float.IsNaN(loopStartSeconds) && !float.IsInfinity(loopStartSeconds))
+                ? Mathf.Max(0f, loopStartSeconds)
+                : 0f;
+            BeginLiveDanceCrossFade(allowInEditMode: false);
+            _externalDriveTimeSec = safeStart;
+            _danceTimeSec = safeStart;
+            _audioSource?.SeekMusicSeconds(safeStart);
         }
 
         public void SetForceOverlayRootClampForTesting(bool forceClamp)

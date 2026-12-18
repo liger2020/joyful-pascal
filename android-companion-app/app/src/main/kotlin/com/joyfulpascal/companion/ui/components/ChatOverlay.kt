@@ -379,8 +379,11 @@ fun GlassmorphicChatOverlay(
           onValueChange = onDraftChanged,
           placeholder = {
             Text(
-              text = if (state.isListeningVoice) "Listening to your voice..."
-              else "Ask ${state.settings.characterName} (Gemini Nano)...",
+              text = when {
+                state.isListeningVoice -> "Listening to your voice..."
+                state.attachedStudyImageBitmap != null -> "Add a question or tap Send to explain photo..."
+                else -> "Ask ${state.settings.characterName} (Gemini Nano)..."
+              },
               color = TextMuted,
               fontSize = 13.sp
             )
@@ -425,7 +428,8 @@ fun GlassmorphicChatOverlay(
           }
         }
 
-        val canStop = (state.isGenerating || state.isSpeaking) && state.draftInput.isBlank()
+        val hasSendableContent = state.draftInput.isNotBlank() || state.attachedStudyImageBitmap != null
+        val canStop = (state.isGenerating || state.isSpeaking) && !hasSendableContent
         if (canStop) {
           IconButton(
             onClick = onStopGeneration,
@@ -449,7 +453,7 @@ fun GlassmorphicChatOverlay(
         } else {
           IconButton(
             onClick = onSend,
-            enabled = state.draftInput.isNotBlank(),
+            enabled = hasSendableContent,
             modifier = Modifier.size(48.dp)
           ) {
             Box(
@@ -457,7 +461,7 @@ fun GlassmorphicChatOverlay(
                 .size(40.dp)
                 .clip(CircleShape)
                 .background(
-                  if (state.draftInput.isNotBlank()) {
+                  if (hasSendableContent) {
                     Brush.linearGradient(listOf(RoyalBlue, MintAccent))
                   } else {
                     Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF1E293B)))

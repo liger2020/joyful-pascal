@@ -521,5 +521,88 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             danceCtrl.ExitDanceMode();
             Assert.That(backdrop.NightBalconyRoot.activeSelf, Is.False);
         }
+
+        [Test]
+        public void WebcamPoseMirrorService_Round3PreservesExternalRoutineSmoothsPoseAndLoopWraps()
+        {
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out _, out MiyukiDanceController danceCtrl, out _);
+            var provider = new MockWebcamPoseProvider();
+            var bus = new CompanionEventBus();
+            var clock = new FakeClock();
+            var service = new WebcamPoseMirrorService(bridge, provider, bus, clock);
+
+            try
+            {
+                // 1. IsBuiltInRoutineId distinguishes built-in vs external custom choreography
+                Assert.That(MiyukiDanceController.IsBuiltInRoutineId(MiyukiDanceController.CrystalIdolStepId), Is.True);
+                Assert.That(MiyukiDanceController.IsBuiltInRoutineId("custom_external_vrma"), Is.False);
+
+                // Discover and select a custom .choreo.json external routine
+                string dancesDir = Path.Combine(_tempDir, "dances");
+                Directory.CreateDirectory(dancesDir);
+                string choreoPath = Path.Combine(dancesDir, "idol_custom.choreo.json");
+                File.WriteAllText(choreoPath,
+                    "{\"id\":\"idol_custom_r3\",\"name\":\"Idol Custom\",\"bpm\":120,\"beats\":[{\"beat\":0,\"move\":\"WaveRight\"},{\"beat\":4,\"move\":\"IdolPose\"}]}");
+                danceCtrl.SetDancesFolderOverride(dancesDir);
+                var discovered = danceCtrl.DiscoveredExternalDances;
+                Assert.That(discovered.Count, Is.EqualTo(1));
+
+                danceCtrl.EnterDanceMode(discovered[0].Id, autoPlayMusic: false);
+                string activeExternalId = danceCtrl.ActiveRoutineId;
+                Assert.That(MiyukiDanceController.IsBuiltInRoutineId(activeExternalId), Is.False,
+                    $"Expected external routine id, got '{activeExternalId}'.");
+
+                // StartPractice with null routineId MUST preserve the active external routine instead of reverting to Crystal Idol
+                service.StartPractice(routineId: null, tempoScale: 0.75f, loopStartSec: 1.0f, loopEndSec: 2.0f);
+                Assert.That(danceCtrl.ActiveRoutineId, Is.EqualTo(activeExternalId));
+
+                // Advance through count-in and verify A-B loop wraps smoothly inside [1.0, 2.0)
+                int guard = 0;
+                while (service.PracticeState.IsCountIn && guard++ < 80) service.Tick(0.09f);
+                Assert.That(service.PracticeState.IsCountIn, Is.False);
+                for (int i = 0; i < 20; i++) service.Tick(0.09f);
+                Assert.That(service.PracticeState.CurrentTimeSec, Is.GreaterThanOrEqualTo(1.0f));
+                Assert.That(service.PracticeState.CurrentTimeSec, Is.LessThan(2.0f));
+                Assert.That(danceCtrl.TrackElapsedSeconds, Is.GreaterThanOrEqualTo(1.0f).And.LessThan(2.0f));
+
+                // 2. Velocity-adaptive One-Euro/SLERP temporal smoothing snaps frame 1, smooths frame 2, and resets on MirrorFlip
+                Assert.That(service.StartMirror("synthetic", 30), Is.True);
+                service.MirrorFlip = false;
+
+                var frame1 = new LivePoseFrame
+                {
+                    TimestampMs = 1000,
+                    HipsOffset = new Vector3(0.02f, 0f, 0f)
+                };
+                Quaternion q20 = Quaternion.Euler(20f, 0f, 0f);
+                frame1.BoneLocalRotations[HumanBodyBones.LeftUpperArm] = q20;
+                provider.PushFrame(frame1);
+                Assert.That(service.TrySampleLivePose(out LivePoseFrame sampled1), Is.True);
+                Assert.That(Quaternion.Angle(sampled1.BoneLocalRotations[HumanBodyBones.LeftUpperArm], q20), Is.LessThan(0.5f));
+
+                var frame2 = new LivePoseFrame
+                {
+                    TimestampMs = 1033,
+                    HipsOffset = new Vector3(0.10f, 0f, 0f)
+                };
+                Quaternion q80 = Quaternion.Euler(80f, 0f, 0f);
+                frame2.BoneLocalRotations[HumanBodyBones.LeftUpperArm] = q80;
+                provider.PushFrame(frame2);
+                Assert.That(service.TrySampleLivePose(out LivePoseFrame sampled2), Is.True);
+                float angleFromQ20 = Quaternion.Angle(sampled2.BoneLocalRotations[HumanBodyBones.LeftUpperArm], q20);
+                float angleFromQ80 = Quaternion.Angle(sampled2.BoneLocalRotations[HumanBodyBones.LeftUpperArm], q80);
+                Assert.That(angleFromQ20, Is.GreaterThan(2f), "Smoothed pose must move toward new target.");
+                Assert.That(angleFromQ80, Is.GreaterThan(2f), "Smoothed pose must damp single-frame jitter instead of snapping.");
+
+                // Toggling MirrorFlip resets smoothing state cleanly so limbs swap without smear
+                service.MirrorFlip = true;
+                Assert.That(service.TrySampleLivePose(out LivePoseFrame mirrored), Is.True);
+                Assert.That(mirrored.BoneLocalRotations.ContainsKey(HumanBodyBones.RightUpperArm), Is.True);
+            }
+            finally
+            {
+                service.Dispose();
+            }
+        }
     }
 }

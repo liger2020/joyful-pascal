@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -271,6 +272,59 @@ class MainScreenViewModelTest {
     assertEquals("shiba_miyuki_v2_mobile.vrm", vm.uiState.value.settings.activeModelSource)
     assertEquals("SemiRealisticPBR", vm.uiState.value.settings.avatarRenderStyle)
     assertEquals("Sunset", vm.uiState.value.settings.workPeriod)
+  }
+
+  @Test
+  fun viewModel_singingDoesNotDuckSoundscape_andBrokenCustomModelRevertsOnError() {
+    val app = createTestApplication()
+    val repo = DataRepository(app, CryptoManager(context = null))
+    val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = testDispatcher)
+
+    // 1. Singing must NOT trigger soundscape TTS ducking
+    vm.startSinging()
+    assertFalse(vm.uiState.value.soundscapeState.isDucking)
+    vm.stopSinging()
+
+    // 2. Photo-only send helper defaults empty text to "Explain this image." when photo attached
+    assertEquals("Explain this image.", vm.resolveSendPrompt("   ", hasAttachedPhoto = true, isTouchAction = false))
+    assertEquals("", vm.resolveSendPrompt("   ", hasAttachedPhoto = false, isTouchAction = false))
+    assertEquals("", vm.resolveSendPrompt("   ", hasAttachedPhoto = true, isTouchAction = true))
+    assertEquals("Solve this integral", vm.resolveSendPrompt("  Solve this integral ", hasAttachedPhoto = true, isTouchAction = false))
+
+    // 3. Renderer memory-pressure recovery preserves selected v2 model
+    vm.switchBundledModel(DataRepository.MOBILE_V2_BUNDLED_MODEL)
+    assertEquals(DataRepository.MOBILE_V2_BUNDLED_MODEL, vm.uiState.value.settings.activeModelSource)
+    vm.onModelError("3D renderer recovered after memory pressure")
+    assertEquals(DataRepository.MOBILE_V2_BUNDLED_MODEL, vm.uiState.value.settings.activeModelSource)
+
+    // 4. Actual model load error reverts broken custom activeModelSource back to default Miyuki
+    vm.updateSettings(vm.uiState.value.settings.copy(activeModelSource = "broken_custom.vrm"))
+    assertEquals("broken_custom.vrm", vm.uiState.value.settings.activeModelSource)
+    vm.onModelError("Failed to parse VRM buffer")
+    assertEquals(DataRepository.DEFAULT_BUNDLED_MODEL, vm.uiState.value.settings.activeModelSource)
+    assertTrue(vm.uiState.value.statusBannerMessage?.contains("Reverted") == true)
+  }
+
+  @Test
+  fun viewModel_rosterOffMainThreadPersistenceAndCanonLagDebounce() = runTest {
+    val pausedIo = StandardTestDispatcher(testScheduler)
+    val app = createTestApplication()
+    val repo = DataRepository(app, CryptoManager(context = null))
+    val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = pausedIo)
+
+    // Rapid canon beat lag slider updates update UI state synchronously on Main
+    vm.setGroupCanonBeatLag(0.25f)
+    vm.setGroupCanonBeatLag(0.75f)
+    vm.setGroupCanonBeatLag(1.25f)
+    assertEquals(1.25f, vm.uiState.value.characterRoster.groupConfig.canonBeatLag, 1e-4f)
+
+    // Before the 200ms debounce window elapses, encrypted disk store still has default 0.5f
+    advanceTimeBy(100L)
+    assertEquals(0.5f, repo.loadRosterStore().groupConfig.canonBeatLag, 1e-4f)
+
+    // After debounce completes on ioDispatcher, the latest lag value is persisted
+    advanceUntilIdle()
+    assertEquals(1.25f, repo.loadRosterStore().groupConfig.canonBeatLag, 1e-4f)
   }
 
   private class InMemorySharedPreferences : SharedPreferences {

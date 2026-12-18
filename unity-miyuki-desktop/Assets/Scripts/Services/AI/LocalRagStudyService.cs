@@ -156,57 +156,142 @@ namespace JoyfulPascal.Desktop.AI
             return false;
         }
 
-        public IReadOnlyList<RagSearchHitDto> Search(string query, int topK = 4, string docIdFilter = null)
+        public const double MinChatInjectionBm25 = 0.35;
+        public const double MinChatInjectionTrigram = 0.22;
+
+        private sealed class CachedChunkEntry
         {
-            if (string.IsNullOrWhiteSpace(query) || topK <= 0) return Array.Empty<RagSearchHitDto>();
+            public RagChunkDto Chunk;
+            public Dictionary<string, int> TokenFreqs;
+            public Dictionary<string, int> Trigrams;
+            public int DocLength;
+        }
+
+        private sealed class CachedRagIndex
+        {
+            public long Revision;
+            public RagKnowledgeStoreDto Store;
+            public List<CachedChunkEntry> Entries = new List<CachedChunkEntry>();
+            public Dictionary<string, int> Df = new Dictionary<string, int>(StringComparer.Ordinal);
+            public double AvgDocLen = 1.0;
+        }
+
+        private static readonly HashSet<string> QueryStopwords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "the", "and", "for", "are", "you", "how", "hey", "hello", "good", "morning", "evening", "night",
+            "today", "this", "that", "with", "from", "have", "has", "had", "what", "when", "where", "which",
+            "about", "your", "please", "thanks", "thank", "can", "could", "would", "should", "will", "just",
+            "like", "into", "over", "does", "did", "was", "were", "been", "being", "there", "their", "they"
+        };
+
+        private static readonly HashSet<string> QuizStopwords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "about", "above", "actually", "after", "again", "against", "almost", "already", "also", "although",
+            "always", "among", "another", "around", "basically", "because", "before", "being", "below", "between",
+            "beyond", "commonly", "completely", "could", "currently", "different", "during", "easily", "especially",
+            "essentially", "every", "everything", "example", "examples", "finally", "first", "following", "further",
+            "generally", "greatly", "having", "hence", "however", "important", "including", "instead", "largely",
+            "mainly", "maybe", "might", "mostly", "nearly", "never", "normally", "often", "other", "otherwise",
+            "overall", "particularly", "perhaps", "possibly", "probably", "quickly", "quite", "rather", "really",
+            "recently", "simply", "since", "slightly", "slowly", "something", "sometimes", "still", "strongly",
+            "their", "there", "therefore", "these", "thing", "things", "those", "though", "through", "together",
+            "toward", "towards", "truly", "typically", "under", "unless", "until", "usually", "using", "various",
+            "where", "whereas", "whether", "which", "while", "within", "without", "would"
+        };
+
+        private CachedRagIndex _cachedIndex;
+
+        public void InvalidateIndexCache()
+        {
+            _cachedIndex = null;
+        }
+
+        private CachedRagIndex GetOrBuildIndexCache()
+        {
+            long rev = _storage.RagStoreRevision;
+            if (_cachedIndex != null && _cachedIndex.Revision == rev)
+            {
+                return _cachedIndex;
+            }
+
             RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
-            var allChunks = new List<RagChunkDto>();
+            var idx = new CachedRagIndex { Revision = rev, Store = store };
+            double totalLen = 0.0;
             for (int d = 0; d < store.documents.Count; d++)
             {
                 RagDocumentRecordDto doc = store.documents[d];
                 if (doc?.chunks == null) continue;
-                if (!string.IsNullOrWhiteSpace(docIdFilter) && !string.Equals(doc.docId, docIdFilter.Trim(), StringComparison.Ordinal)) continue;
-                allChunks.AddRange(doc.chunks);
+                for (int c = 0; c < doc.chunks.Count; c++)
+                {
+                    RagChunkDto ch = doc.chunks[c];
+                    if (ch == null) continue;
+                    List<string> tokens = TokenizeWords($"{ch.fileName} {ch.sectionHeading} {ch.text}");
+                    int docLen = Math.Max(1, tokens.Count);
+                    totalLen += docLen;
+                    var tf = new Dictionary<string, int>(StringComparer.Ordinal);
+                    for (int t = 0; t < tokens.Count; t++) tf[tokens[t]] = tf.TryGetValue(tokens[t], out int p) ? p + 1 : 1;
+                    foreach (string uniqueTerm in tf.Keys) idx.Df[uniqueTerm] = idx.Df.TryGetValue(uniqueTerm, out int dc) ? dc + 1 : 1;
+                    idx.Entries.Add(new CachedChunkEntry
+                    {
+                        Chunk = ch,
+                        TokenFreqs = tf,
+                        Trigrams = BuildCharTrigrams($"{ch.sectionHeading} {ch.text}"),
+                        DocLength = docLen
+                    });
+                }
             }
-            if (allChunks.Count == 0) return Array.Empty<RagSearchHitDto>();
+            idx.AvgDocLen = idx.Entries.Count > 0 ? Math.Max(1.0, totalLen / idx.Entries.Count) : 1.0;
+            _cachedIndex = idx;
+            return idx;
+        }
 
-            List<string> queryTerms = TokenizeWords(query);
+        public IReadOnlyList<RagSearchHitDto> Search(string query, int topK = 4, string docIdFilter = null)
+            => SearchInternal(query, topK, docIdFilter, strictChatGate: false);
+
+        private IReadOnlyList<RagSearchHitDto> SearchInternal(string query, int topK, string docIdFilter, bool strictChatGate)
+        {
+            if (string.IsNullOrWhiteSpace(query) || topK <= 0) return Array.Empty<RagSearchHitDto>();
+            CachedRagIndex cache = GetOrBuildIndexCache();
+            if (cache.Entries.Count == 0) return Array.Empty<RagSearchHitDto>();
+
+            string filter = string.IsNullOrWhiteSpace(docIdFilter) ? string.Empty : docIdFilter.Trim();
+            List<string> rawTerms = TokenizeWords(query);
+            var queryTerms = new List<string>(rawTerms.Count);
+            for (int i = 0; i < rawTerms.Count; i++)
+            {
+                if (!QueryStopwords.Contains(rawTerms[i])) queryTerms.Add(rawTerms[i]);
+            }
+            if (queryTerms.Count == 0) queryTerms = rawTerms;
             Dictionary<string, int> queryTrigrams = BuildCharTrigrams(query);
-            int n = allChunks.Count;
-            var docTokenFreqs = new List<Dictionary<string, int>>(n);
-            var docLengths = new int[n];
-            var df = new Dictionary<string, int>(StringComparer.Ordinal);
-            double totalLen = 0.0;
 
-            for (int i = 0; i < n; i++)
-            {
-                List<string> tokens = TokenizeWords($"{allChunks[i].fileName} {allChunks[i].sectionHeading} {allChunks[i].text}");
-                docLengths[i] = Math.Max(1, tokens.Count);
-                totalLen += docLengths[i];
-                var tf = new Dictionary<string, int>(StringComparer.Ordinal);
-                for (int t = 0; t < tokens.Count; t++) tf[tokens[t]] = tf.TryGetValue(tokens[t], out int p) ? p + 1 : 1;
-                docTokenFreqs.Add(tf);
-                foreach (string uniqueTerm in tf.Keys) df[uniqueTerm] = df.TryGetValue(uniqueTerm, out int c) ? c + 1 : 1;
-            }
-
-            double avgDocLen = Math.Max(1.0, totalLen / n);
+            int n = cache.Entries.Count;
+            double avgDocLen = cache.AvgDocLen;
             const double k1 = 1.5, b = 0.75;
-            var hits = new List<RagSearchHitDto>(n);
+            double minBm25 = strictChatGate ? MinChatInjectionBm25 : 0.20;
+            double minTrigram = strictChatGate ? MinChatInjectionTrigram : 0.14;
+            var hits = new List<RagSearchHitDto>(Math.Min(n, 32));
+
             for (int i = 0; i < n; i++)
             {
-                RagChunkDto chunk = allChunks[i];
-                Dictionary<string, int> tf = docTokenFreqs[i];
+                CachedChunkEntry entry = cache.Entries[i];
+                RagChunkDto chunk = entry.Chunk;
+                if (filter.Length > 0 && !string.Equals(chunk.docId, filter, StringComparison.Ordinal)) continue;
+
+                Dictionary<string, int> tf = entry.TokenFreqs;
                 double bm25 = 0.0;
                 for (int q = 0; q < queryTerms.Count; q++)
                 {
                     if (!tf.TryGetValue(queryTerms[q], out int freq) || freq <= 0) continue;
-                    int termDf = df.TryGetValue(queryTerms[q], out int dCount) ? dCount : 0;
-                    double idf = Math.Log((n - termDf + 0.5) / (termDf + 0.5) + 1.0);
-                    bm25 += idf * ((freq * (k1 + 1.0)) / Math.Max(0.0001, freq + k1 * (1.0 - b + b * (docLengths[i] / avgDocLen))));
+                    int termDf = cache.Df.TryGetValue(queryTerms[q], out int dCount) ? dCount : 0;
+                    double rawIdf = Math.Log((n - termDf + 0.5) / (termDf + 0.5) + 1.0);
+                    double idf = n <= 2 ? Math.Max(0.55, rawIdf) : rawIdf;
+                    bm25 += idf * ((freq * (k1 + 1.0)) / Math.Max(0.0001, freq + k1 * (1.0 - b + b * (entry.DocLength / avgDocLen))));
                 }
-                double hybridScore = bm25 + CosineSimilarity(queryTrigrams, BuildCharTrigrams($"{chunk.sectionHeading} {chunk.text}")) * 2.5;
-                if (hybridScore > 0.01)
-                    hits.Add(new RagSearchHitDto { docId = chunk.docId, fileName = chunk.fileName, sectionHeading = chunk.sectionHeading, chunkIndex = chunk.chunkIndex, text = chunk.text, score = (float)hybridScore });
+                double trigramSim = CosineSimilarity(queryTrigrams, entry.Trigrams);
+                if (bm25 < minBm25 && trigramSim < minTrigram) continue;
+
+                double hybridScore = bm25 + trigramSim * 2.5;
+                hits.Add(new RagSearchHitDto { docId = chunk.docId, fileName = chunk.fileName, sectionHeading = chunk.sectionHeading, chunkIndex = chunk.chunkIndex, text = chunk.text, score = (float)hybridScore });
             }
 
             hits.Sort((x, y) => { int c = y.score.CompareTo(x.score); return c != 0 ? c : x.chunkIndex.CompareTo(y.chunkIndex); });
@@ -216,8 +301,10 @@ namespace JoyfulPascal.Desktop.AI
 
         public IReadOnlyList<string> BuildAugmentedPromptContext(string query, int maxChunks = 3)
         {
-            if (!IsRagChatContextEnabled || string.IsNullOrWhiteSpace(query) || maxChunks <= 0) return Array.Empty<string>();
-            IReadOnlyList<RagSearchHitDto> hits = Search(query, maxChunks);
+            if (string.IsNullOrWhiteSpace(query) || maxChunks <= 0) return Array.Empty<string>();
+            CachedRagIndex cache = GetOrBuildIndexCache();
+            if (cache.Store == null || !cache.Store.ragChatContextEnabled) return Array.Empty<string>();
+            IReadOnlyList<RagSearchHitDto> hits = SearchInternal(query, maxChunks, docIdFilter: null, strictChatGate: true);
             if (hits.Count == 0) return Array.Empty<string>();
             var chunks = new List<string>(hits.Count);
             for (int i = 0; i < hits.Count; i++) chunks.Add($"{hits[i].FormatCitation()} {hits[i].text}");
@@ -438,12 +525,17 @@ namespace JoyfulPascal.Desktop.AI
             for (int i = 0; i < sentences.Length; i++) if (sentences[i].Trim().Length >= 24) { chosen = sentences[i].Trim(); break; }
 
             string bestWord = string.Empty;
+            string fallbackWord = string.Empty;
             string[] words = chosen.Split(new[] { ' ', '\t', ',', ';', ':', '(', ')', '[', ']' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < words.Length; i++)
             {
-                string w = words[i].Trim('\'', '"', '`');
-                if (w.Length >= 5 && char.IsLetter(w[0]) && w.Length > bestWord.Length) bestWord = w;
+                string w = words[i].Trim('\'', '"', '`', '.', '!', '?');
+                if (w.Length < 5 || !char.IsLetter(w[0])) continue;
+                if (w.Length > fallbackWord.Length) fallbackWord = w;
+                if (IsGenericQuizStopwordOrAdverb(w)) continue;
+                if (w.Length > bestWord.Length) bestWord = w;
             }
+            if (string.IsNullOrEmpty(bestWord)) bestWord = fallbackWord;
             if (string.IsNullOrEmpty(bestWord))
             {
                 bestWord = words.Length > 0 ? words[0] : "Concept";
@@ -458,13 +550,27 @@ namespace JoyfulPascal.Desktop.AI
             answer = bestWord;
         }
 
+        private static bool IsGenericQuizStopwordOrAdverb(string word)
+        {
+            if (string.IsNullOrWhiteSpace(word)) return true;
+            if (QuizStopwords.Contains(word)) return true;
+            if (word.Length >= 6 && word.EndsWith("ly", StringComparison.OrdinalIgnoreCase) &&
+                !word.Equals("family", StringComparison.OrdinalIgnoreCase) &&
+                !word.Equals("supply", StringComparison.OrdinalIgnoreCase) &&
+                !word.Equals("assembly", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return false;
+        }
+
         private static void CollectVocabTerms(string text, List<string> vocab)
         {
             string[] words = text.Split(new[] { ' ', '\t', ',', '.', ';', ':', '(', ')', '[', ']', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < words.Length && vocab.Count < 120; i++)
             {
                 string w = words[i].Trim('\'', '"', '`');
-                if (w.Length >= 5 && char.IsLetter(w[0]) && !vocab.Contains(w)) vocab.Add(w);
+                if (w.Length >= 5 && char.IsLetter(w[0]) && !IsGenericQuizStopwordOrAdverb(w) && !vocab.Contains(w)) vocab.Add(w);
             }
         }
 

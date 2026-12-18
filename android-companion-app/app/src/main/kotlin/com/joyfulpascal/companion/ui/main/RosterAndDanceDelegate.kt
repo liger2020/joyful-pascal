@@ -7,7 +7,9 @@ import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import com.joyfulpascal.companion.ui.components.VrmViewportController
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +25,7 @@ import kotlinx.serialization.json.put
  */
 internal class RosterAndDanceDelegate(
   private val scope: CoroutineScope,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val repository: DataRepository,
   private val viewportController: VrmViewportController,
   private val uiState: MutableStateFlow<CompanionUiState>,
@@ -33,24 +36,43 @@ internal class RosterAndDanceDelegate(
   private val onPlayVrmaDance: (ImportedVrmaDance) -> Unit,
   private val onStopVrmaDance: () -> Unit
 ) {
+  companion object {
+    const val CANON_LAG_DEBOUNCE_MS = 200L
+  }
+
   private var dancePracticeJob: Job? = null
+  private var saveRosterJob: Job? = null
 
   fun cancelJobs() {
     dancePracticeJob?.cancel()
     dancePracticeJob = null
+    saveRosterJob?.cancel()
+    saveRosterJob = null
+  }
+
+  private fun persistRosterAsync(updated: CharacterRosterStore, debounceMs: Long = 0L) {
+    saveRosterJob?.cancel()
+    saveRosterJob = scope.launch(ioDispatcher) {
+      if (debounceMs > 0L) {
+        delay(debounceMs)
+      }
+      repository.saveRosterStore(updated)
+    }
   }
 
   fun selectRosterCharacter(characterId: String) {
     markRosterMutated()
-    val updated = repository.selectActiveRosterCharacter(characterId)
+    val updated = RosterStore.selectActive(uiState.value.characterRoster, characterId)
     uiState.update { it.copy(characterRoster = updated) }
     syncActiveCharacterToViewport(updated)
+    persistRosterAsync(updated)
   }
 
   fun cloneMixedRosterCharacter(sourceId: String? = null) {
     markRosterMutated()
-    val beforeSize = uiState.value.characterRoster.characters.size
-    val updated = repository.cloneMixedRosterCharacter(sourceId)
+    val normalizedBefore = RosterStore.sanitizeRosterStore(uiState.value.characterRoster)
+    val beforeSize = normalizedBefore.characters.size
+    val updated = RosterStore.cloneMixed(normalizedBefore, sourceId)
     uiState.update {
       it.copy(
         characterRoster = updated,
@@ -61,12 +83,14 @@ internal class RosterAndDanceDelegate(
         }
       )
     }
+    persistRosterAsync(updated)
   }
 
   fun cycleRosterCharacterStyle(characterId: String) {
     markRosterMutated()
-    val updated = repository.cycleRosterCharacterStyle(characterId)
+    val updated = RosterStore.cycleRenderStyle(uiState.value.characterRoster, characterId)
     uiState.update { it.copy(characterRoster = updated) }
+    persistRosterAsync(updated)
     val entry = updated.characters.firstOrNull { it.characterId == characterId } ?: return
     if (characterId == updated.activeCharacterId) {
       onSetAvatarRenderStyle(entry.renderStyleMode)
@@ -75,12 +99,13 @@ internal class RosterAndDanceDelegate(
 
   fun deleteRosterCharacter(characterId: String) {
     markRosterMutated()
-    val prevActive = uiState.value.characterRoster.activeCharacterId
-    val updated = repository.deleteRosterCharacter(characterId)
+    val prevActive = RosterStore.sanitizeRosterStore(uiState.value.characterRoster).activeCharacterId
+    val updated = RosterStore.deleteCharacter(uiState.value.characterRoster, characterId)
     uiState.update { it.copy(characterRoster = updated) }
     if (!updated.activeCharacterId.equals(prevActive, ignoreCase = true)) {
       syncActiveCharacterToViewport(updated)
     }
+    persistRosterAsync(updated)
   }
 
   private fun syncActiveCharacterToViewport(roster: CharacterRosterStore) {
@@ -102,15 +127,17 @@ internal class RosterAndDanceDelegate(
 
   fun toggleRosterSquadMember(characterId: String) {
     markRosterMutated()
-    val updated = repository.toggleRosterSquadMember(characterId)
+    val updated = RosterStore.toggleSquadMember(uiState.value.characterRoster, characterId)
     uiState.update { it.copy(characterRoster = updated) }
+    persistRosterAsync(updated)
   }
 
   fun setGroupSquadCount(count: Int) {
     markRosterMutated()
     val safeCount = count.coerceIn(2, RosterStore.MAX_MOBILE_LAUNCH_SQUAD)
-    val updated = repository.updateGroupDanceConfig { it.copy(squadCount = safeCount) }
+    val updated = RosterStore.updateGroupConfig(uiState.value.characterRoster) { it.copy(squadCount = safeCount) }
     uiState.update { it.copy(characterRoster = updated) }
+    persistRosterAsync(updated)
     if (uiState.value.isGroupDanceActive) {
       startGroupDance()
     }
@@ -119,27 +146,37 @@ internal class RosterAndDanceDelegate(
   fun setGroupFormation(formation: String) {
     markRosterMutated()
     val clean = MiyukiBridgeScriptBuilder.normalizeGroupFormation(formation)
-    val updated = repository.updateGroupDanceConfig { it.copy(formation = clean) }
+    val updated = RosterStore.updateGroupConfig(uiState.value.characterRoster) { it.copy(formation = clean) }
     uiState.update { it.copy(characterRoster = updated) }
     viewportController.setGroupFormation(clean)
+    persistRosterAsync(updated)
   }
 
   fun setGroupSyncPattern(
     pattern: String,
     canonBeatLag: Float = uiState.value.characterRoster.groupConfig.canonBeatLag
   ) {
+    applyGroupSyncPattern(pattern, canonBeatLag, debounceMs = 0L)
+  }
+
+  fun setGroupCanonBeatLag(lag: Float) {
+    applyGroupSyncPattern(
+      pattern = uiState.value.characterRoster.groupConfig.syncPattern,
+      canonBeatLag = lag,
+      debounceMs = CANON_LAG_DEBOUNCE_MS
+    )
+  }
+
+  private fun applyGroupSyncPattern(pattern: String, canonBeatLag: Float, debounceMs: Long) {
     markRosterMutated()
     val cleanPattern = MiyukiBridgeScriptBuilder.normalizeGroupSyncPattern(pattern)
     val safeLag = if (canonBeatLag.isFinite()) canonBeatLag.coerceIn(0f, 2.0f) else 0.5f
-    val updated = repository.updateGroupDanceConfig {
+    val updated = RosterStore.updateGroupConfig(uiState.value.characterRoster) {
       it.copy(syncPattern = cleanPattern, canonBeatLag = safeLag)
     }
     uiState.update { it.copy(characterRoster = updated) }
     viewportController.setGroupSyncPattern(cleanPattern, safeLag)
-  }
-
-  fun setGroupCanonBeatLag(lag: Float) {
-    setGroupSyncPattern(uiState.value.characterRoster.groupConfig.syncPattern, lag)
+    persistRosterAsync(updated, debounceMs = debounceMs)
   }
 
   fun startGroupDance() {

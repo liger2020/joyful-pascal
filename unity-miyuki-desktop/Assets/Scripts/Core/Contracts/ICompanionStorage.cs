@@ -41,6 +41,7 @@ namespace JoyfulPascal.Desktop.Storage
         CharacterRosterStoreDto LoadCharacterRosterStore();
         void SaveCharacterRosterStore(CharacterRosterStoreDto store);
 
+        long RagStoreRevision { get; }
         RagKnowledgeStoreDto LoadRagKnowledgeStore();
         void SaveRagKnowledgeStore(RagKnowledgeStoreDto store);
 

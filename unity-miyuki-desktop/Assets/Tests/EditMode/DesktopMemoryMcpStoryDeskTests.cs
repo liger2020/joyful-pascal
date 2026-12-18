@@ -31,8 +31,10 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
         private sealed class StubLlmProvider : ILlmProvider
         {
             public string CannedResponse { get; set; } = "[Identity] User name is Sora\n[Preferences] Prefers dark mode IDE";
+            public bool SimulateOfflineFallback { get; set; }
+            public int CallCount { get; private set; }
             public string ActiveBackendLabel => "Stub LLM";
-            public LlmConnectionState LastConnectionState => LlmConnectionState.Connected;
+            public LlmConnectionState LastConnectionState => SimulateOfflineFallback ? LlmConnectionState.FallbackOffline : LlmConnectionState.Connected;
 
             public Task<IReadOnlyList<string>> DiscoverModelsAsync(string baseUrl, CancellationToken ct = default) =>
                 Task.FromResult<IReadOnlyList<string>>(new[] { "stub-model" });
@@ -41,13 +43,14 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 Task.FromResult<IReadOnlyList<string>>(new[] { "stub-model" });
 
             public Task<bool> WarmupAsync(string baseUrl, LlmBackendKind backend = LlmBackendKind.LmStudio, string model = null, CancellationToken ct = default) =>
-                Task.FromResult(true);
+                Task.FromResult(!SimulateOfflineFallback);
 
             public Task<LlmChatResponse> StreamChatAsync(
                 LlmChatRequest request,
                 Action<string> onPartialCleanText,
                 CancellationToken ct = default)
             {
+                CallCount++;
                 ParsedCompanionReply parsed = EmotionGestureParser.Parse(CannedResponse);
                 onPartialCleanText?.Invoke(parsed.CleanText);
                 return Task.FromResult(new LlmChatResponse(
@@ -55,10 +58,10 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                     parsed.CleanText,
                     parsed.Emotion,
                     parsed.Gesture,
-                    usedFallback: false,
-                    statusNote: "Stub",
-                    tokensPerSec: 25f,
-                    modelUsed: "stub-model",
+                    usedFallback: SimulateOfflineFallback,
+                    statusNote: SimulateOfflineFallback ? "Offline" : "Stub",
+                    tokensPerSec: SimulateOfflineFallback ? 0f : 25f,
+                    modelUsed: SimulateOfflineFallback ? "offline" : "stub-model",
                     spokenJapaneseText: parsed.SpokenJapaneseText));
             }
         }
@@ -832,6 +835,129 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 {
                     Directory.Delete(outsideDir, true);
                 }
+            }
+        }
+
+        [Test]
+        public async Task MemoryDistillationService_Round3IdleSkipLiveNoFactGuardAndPinnedCap()
+        {
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            var llm = new StubLlmProvider { CannedResponse = "NONE", SimulateOfflineFallback = false };
+            var ctx = new CompanionContext(clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+            ctx.RegisterService<ILlmProvider>(llm);
+
+            var memSvc = new MemoryDistillationService { IdleDistillationDelaySeconds = 2f };
+            memSvc.Initialize(ctx);
+
+            // 1. Live LLM returning NONE (llmFoundNoFacts) must NOT fall back to offline regex extraction
+            int initialCount = repo.LoadMemoryBlocks().Count;
+            repo.AppendChatMessage(new ChatMessageDto { id = "u1", role = "USER", text = "I love drinking jasmine tea every afternoon.", timestampMs = 1000 });
+            IReadOnlyList<MemoryBlockDto> afterNoFact = await memSvc.DistillNowAsync();
+            Assert.That(afterNoFact.Count, Is.EqualTo(initialCount));
+            Assert.That(llm.CallCount, Is.EqualTo(1));
+            Assert.That(repo.LoadMemoryBlocks().Count, Is.EqualTo(initialCount));
+
+            // 2. Idle tick with no new messages since last distillation skips redundant LLM call
+            memSvc.Tick(5f);
+            await Task.Delay(30);
+            Assert.That(llm.CallCount, Is.EqualTo(1), "Idle distillation must skip when history count has not advanced.");
+
+            // 3. Offline heuristic skips questions and requires explicit first-person phrasing
+            llm.SimulateOfflineFallback = true;
+            var questionOnly = new[]
+            {
+                new ChatMessageDto { id = "u2", role = "USER", text = "Do I like jazz music?", timestampMs = 2000 },
+                new ChatMessageDto { id = "u3", role = "USER", text = "Miyuki likes warm jasmine tea.", timestampMs = 2100 }
+            };
+            IReadOnlyList<MemoryBlockDto> afterQuestion = await memSvc.DistillMessagesAsync(questionOnly, sessionId: "offline-q");
+            Assert.That(afterQuestion.Count, Is.EqualTo(initialCount), "Questions and non-first-person lines must not be distilled as user preferences.");
+
+            // 4. Strict MaxMemoryBlocks (80) cap enforced even when all 80 existing blocks are pinned
+            var fullPinned = new List<MemoryBlockDto>(CompanionBackupSerializer.MaxMemoryBlocks);
+            for (int i = 0; i < CompanionBackupSerializer.MaxMemoryBlocks; i++)
+            {
+                fullPinned.Add(new MemoryBlockDto
+                {
+                    id = $"pin_{i:00}",
+                    category = "Preferences",
+                    content = $"Pinned memory preference item number {i}",
+                    confidence = 1.0f,
+                    createdAtMs = 1000 + i,
+                    updatedAtMs = 1000 + i,
+                    sourceSessionId = "manual",
+                    isPinned = true
+                });
+            }
+            repo.SaveMemoryBlocks(fullPinned);
+            Assert.That(repo.LoadMemoryBlocks().Count, Is.EqualTo(CompanionBackupSerializer.MaxMemoryBlocks));
+
+            MemoryBlockDto overflow = memSvc.AddBlock(MemoryCategory.Projects, "Brand new unmergeable block beyond cap", isPinned: true);
+            Assert.That(overflow, Is.Null, "Adding beyond 80 all-pinned blocks must respect strict MaxMemoryBlocks cap.");
+            Assert.That(repo.LoadMemoryBlocks().Count, Is.EqualTo(CompanionBackupSerializer.MaxMemoryBlocks));
+
+            memSvc.Shutdown();
+        }
+
+        [Test]
+        public void LocalMcpBridgeService_Round3PermissionCycleResetWriteApprovalInvariantAndUiBrowse()
+        {
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            var ctx = new CompanionContext(clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+            ctx.RegisterService<IWindowNativeAdapter>(new FakeWindowAdapter());
+            var windowCtrl = new DesktopWindowController();
+            windowCtrl.Initialize(ctx);
+            ctx.RegisterService(windowCtrl);
+
+            var mcpSvc = new LocalMcpBridgeService();
+            mcpSvc.Initialize(ctx);
+            ctx.RegisterService(mcpSvc);
+
+            // 1. Read-only tool cycles AskBeforeRun -> AllowReadOnly -> Deny -> AskBeforeRun
+            Assert.That(mcpSvc.GetToolPermission(LocalIcsCalendarAdapter.ToolName), Is.EqualTo(McpPermissionDecision.AskBeforeRun));
+            Assert.That(mcpSvc.CycleToolPermission(LocalIcsCalendarAdapter.ToolName), Is.EqualTo(McpPermissionDecision.AllowReadOnly));
+            Assert.That(mcpSvc.CycleToolPermission(LocalIcsCalendarAdapter.ToolName), Is.EqualTo(McpPermissionDecision.Deny));
+            Assert.That(mcpSvc.CycleToolPermission(LocalIcsCalendarAdapter.ToolName), Is.EqualTo(McpPermissionDecision.AskBeforeRun));
+
+            // 2. Write tool (notes.append_note) strictly rejects AllowReadOnly and cycles AskBeforeRun <-> Deny only
+            mcpSvc.SetToolPermission(LocalStudyNotesAdapter.AppendNoteToolName, McpPermissionDecision.AllowReadOnly);
+            Assert.That(mcpSvc.GetToolPermission(LocalStudyNotesAdapter.AppendNoteToolName), Is.EqualTo(McpPermissionDecision.AskBeforeRun),
+                "Write tools must never persist AllowReadOnly.");
+            Assert.That(mcpSvc.CycleToolPermission(LocalStudyNotesAdapter.AppendNoteToolName), Is.EqualTo(McpPermissionDecision.Deny));
+            Assert.That(mcpSvc.CycleToolPermission(LocalStudyNotesAdapter.AppendNoteToolName), Is.EqualTo(McpPermissionDecision.AskBeforeRun));
+
+            // 3. Per-tool Reset & ResetAllToolPermissions
+            mcpSvc.SetToolPermission(LocalIcsCalendarAdapter.ToolName, McpPermissionDecision.Deny);
+            mcpSvc.SetToolPermission(LocalStudyNotesAdapter.ListSearchToolName, McpPermissionDecision.AllowReadOnly);
+            mcpSvc.ResetToolPermission(LocalIcsCalendarAdapter.ToolName);
+            Assert.That(mcpSvc.GetToolPermission(LocalIcsCalendarAdapter.ToolName), Is.EqualTo(McpPermissionDecision.AskBeforeRun));
+            Assert.That(mcpSvc.GetToolPermission(LocalStudyNotesAdapter.ListSearchToolName), Is.EqualTo(McpPermissionDecision.AllowReadOnly));
+            mcpSvc.ResetAllToolPermissions();
+            Assert.That(mcpSvc.GetToolPermission(LocalStudyNotesAdapter.ListSearchToolName), Is.EqualTo(McpPermissionDecision.AskBeforeRun));
+
+            // 4. UI modal wires .ics Browse button + Tool Permissions list + Reset All button
+            var ui = new DesktopCompanionUi();
+            ui.Initialize(ctx);
+            try
+            {
+                windowCtrl.SetMode(DesktopWindowMode.Studio);
+                ui.OpenMcpBridgeModal();
+                DesktopUiView view = ui.View;
+                Assert.That(view.McpIcsBrowseButton, Is.Not.Null);
+                Assert.That(view.McpResetAllPermissionsButton, Is.Not.Null);
+                Assert.That(view.McpPermissionsListContent, Is.Not.Null);
+                Assert.That(view.McpPermissionsListContent.childCount, Is.GreaterThanOrEqualTo(3));
+            }
+            finally
+            {
+                ui.Shutdown();
+                mcpSvc.Shutdown();
+                windowCtrl.Shutdown();
             }
         }
     }

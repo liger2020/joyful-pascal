@@ -314,6 +314,7 @@ namespace JoyfulPascal.Desktop.UI
 
             _ctx.VoiceManager?.UpdateSettings(cs, ds);
             _ctx.PushToTalkController?.ApplySettings(ds);
+            _ctx.FullDuplexVoiceService?.ApplySettings(ds);
             if (_ctx.Bridge?.EnvironmentDirector != null)
             {
                 _ctx.Bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = ds.quietCompanionReactionsEnabled;

@@ -53,6 +53,12 @@ namespace JoyfulPascal.Desktop.Storage
         }
 
         private readonly object _gate = new object();
+        private long _ragStoreRevision;
+
+        public long RagStoreRevision
+        {
+            get { lock (_gate) return _ragStoreRevision; }
+        }
         private readonly object _photoBlobGate = new object();
         private readonly ICryptoProvider _crypto;
         private readonly ISystemClock _clock;
@@ -433,6 +439,7 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(RagKnowledgeFileName, safe);
+                _ragStoreRevision++;
             }
         }
 

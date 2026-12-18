@@ -146,8 +146,11 @@ namespace JoyfulPascal.Desktop.AI
                 isPinned = isPinned
             };
 
-            MemoryBlockDto merged = MergeCandidateIntoList(list, candidate, nowMs, out _);
-            _storage.SaveMemoryBlocks(list);
+            MemoryBlockDto merged = MergeCandidateIntoList(list, candidate, nowMs, out bool mutated);
+            if (mutated)
+            {
+                _storage.SaveMemoryBlocks(list);
+            }
             return merged;
         }
 
@@ -258,7 +261,9 @@ namespace JoyfulPascal.Desktop.AI
                     extracted = await TryExtractWithLlmAsync(messages, desktop, ct);
                 }
 
-                if (extracted == null || extracted.Count == 0)
+                // Distinguish llmUnavailable (null) from llmFoundNoFacts (empty list) so casual chatter
+                // does not fall through to offline regex heuristics when a live LLM found zero facts.
+                if (extracted == null)
                 {
                     extracted = ExtractFactsOffline(messages);
                 }
@@ -360,8 +365,7 @@ namespace JoyfulPascal.Desktop.AI
                 }
 
                 string raw = !string.IsNullOrWhiteSpace(resp.CleanText) ? resp.CleanText : resp.RawText;
-                List<(MemoryCategory, string, float)> parsed = ParseTaggedFacts(raw);
-                return parsed.Count > 0 ? parsed : null;
+                return ParseTaggedFacts(raw);
             }
             catch (OperationCanceledException)
             {
@@ -408,12 +412,16 @@ namespace JoyfulPascal.Desktop.AI
                 if (m == null || string.IsNullOrWhiteSpace(m.text)) continue;
                 if (!string.Equals(m.role, "USER", StringComparison.OrdinalIgnoreCase)) continue;
 
-                string[] clauses = m.text.Split(new[] { '.', '!', '?', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                for (int c = 0; c < clauses.Length && results.Count < MaxDistilledFactsPerPass; c++)
+                // Split clauses while preserving question marks so questions ("Do you prefer...?") are skipped
+                MatchCollection clauseMatches = Regex.Matches(m.text, @"[^.!;?\r\n]+[?!.;]?");
+                for (int c = 0; c < clauseMatches.Count && results.Count < MaxDistilledFactsPerPass; c++)
                 {
-                    string clause = clauses[c].Trim();
+                    string rawClause = clauseMatches[c].Value.Trim();
+                    if (rawClause.EndsWith("?", StringComparison.Ordinal)) continue;
+                    string clause = rawClause.TrimEnd('.', '!', ';').Trim();
                     if (clause.Length < 6) continue;
                     string lower = clause.ToLowerInvariant();
+                    bool hasFirstPerson = ContainsAny(lower, "i ", "i'm ", "my ", "me ", "we ", "we're ", "our ");
 
                     MemoryCategory? matchedCat = null;
                     float conf = 0.78f;
@@ -423,17 +431,19 @@ namespace JoyfulPascal.Desktop.AI
                         matchedCat = MemoryCategory.Identity;
                         conf = 0.86f;
                     }
-                    else if (ContainsAny(lower, "i prefer ", "i like ", "i love ", "my favorite ", "please keep ", "i dislike ", "prefer "))
+                    else if (ContainsAny(lower, "i prefer ", "i like ", "i love ", "my favorite ", "please keep ", "i dislike ") ||
+                             (hasFirstPerson && ContainsAny(lower, " prefer ")))
                     {
                         matchedCat = MemoryCategory.Preferences;
                         conf = 0.82f;
                     }
-                    else if (ContainsAny(lower, "working on ", "i am building ", "i'm building ", "developing ", "my project ", "researching ", "preparing for "))
+                    else if (ContainsAny(lower, "i am working on ", "i'm working on ", "i am building ", "i'm building ", "my project ") ||
+                             (hasFirstPerson && ContainsAny(lower, "working on ", "developing ", "researching ", "preparing for ")))
                     {
                         matchedCat = MemoryCategory.Projects;
                         conf = 0.84f;
                     }
-                    else if (ContainsAny(lower, "finished ", "shipped ", "completed ", "graduated", "passed ", "achieved ", "milestone"))
+                    else if (hasFirstPerson && ContainsAny(lower, "finished ", "shipped ", "completed ", "graduated", "passed ", "achieved ", "milestone"))
                     {
                         matchedCat = MemoryCategory.Milestones;
                         conf = 0.85f;
@@ -501,23 +511,26 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
 
-            if (list.Count >= CompanionBackupSerializer.MaxMemoryBlocks)
+            while (list.Count >= CompanionBackupSerializer.MaxMemoryBlocks)
             {
                 int evictIdx = -1;
                 long oldestMs = long.MaxValue;
                 for (int i = 0; i < list.Count; i++)
                 {
-                    if (list[i].isPinned) continue;
+                    if (list[i] == null || list[i].isPinned) continue;
                     if (list[i].updatedAtMs < oldestMs)
                     {
                         oldestMs = list[i].updatedAtMs;
                         evictIdx = i;
                     }
                 }
-                if (evictIdx >= 0)
+                if (evictIdx < 0)
                 {
-                    list.RemoveAt(evictIdx);
+                    // Strict MaxMemoryBlocks cap: when every slot is pinned, refuse silent overflow.
+                    listMutated = false;
+                    return null;
                 }
+                list.RemoveAt(evictIdx);
             }
 
             list.Add(candidate);
@@ -591,7 +604,22 @@ namespace JoyfulPascal.Desktop.AI
         {
             try
             {
-                await DistillNowAsync(ct);
+                if (_storage == null) return;
+                IReadOnlyList<ChatMessageDto> history = _storage.LoadChatHistory();
+                if (history == null || history.Count <= _lastDistilledHistoryCount)
+                {
+                    return;
+                }
+
+                int startIdx = Math.Max(Math.Max(0, _lastDistilledHistoryCount), history.Count - 14);
+                var deltaSlice = new List<ChatMessageDto>(history.Count - startIdx);
+                for (int i = startIdx; i < history.Count; i++)
+                {
+                    deltaSlice.Add(history[i]);
+                }
+
+                await DistillMessagesAsync(deltaSlice, sessionId: $"idle-distill-{history.Count}", ct);
+                _lastDistilledHistoryCount = history.Count;
             }
             catch (OperationCanceledException)
             {

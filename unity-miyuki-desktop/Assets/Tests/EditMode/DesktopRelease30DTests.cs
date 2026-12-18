@@ -870,6 +870,150 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             }
         }
 
+        [Test]
+        public void FullDuplexVoiceService_Round3PersistenceSeatedNodsAndAdaptiveNoiseFloor()
+        {
+            var clock = new SystemClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, cryptoProvider: null, clock: clock, eventBus: bus);
+
+            // 1. DesktopSettingsDto persists full-duplex mic, barge-in multiplier, and back-channel toggle
+            DesktopSettingsDto settings = repo.LoadDesktopSettings();
+            settings.fullDuplexMicDevice = "BackupUsbMic";
+            settings.fullDuplexBargeInMultiplier = 4.25f;
+            settings.fullDuplexBackChannelEnabled = false;
+            repo.SaveDesktopSettings(settings);
+
+            DesktopSettingsDto reloaded = repo.LoadDesktopSettings();
+            Assert.That(reloaded.fullDuplexMicDevice, Is.EqualTo("BackupUsbMic"));
+            Assert.That(reloaded.fullDuplexBargeInMultiplier, Is.EqualTo(4.25f).Within(1e-3f));
+            Assert.That(reloaded.fullDuplexBackChannelEnabled, Is.False);
+
+            CompanionBackupBundleDto exported = repo.ExportBackupBundle();
+            string json = CompanionBackupSerializer.ExportJson(exported, prettyPrint: false);
+            Assert.That(CompanionBackupSerializer.TryImportJson(json, out CompanionBackupBundleDto imported, out string err), Is.True, err);
+            Assert.That(imported.desktopSettings.fullDuplexMicDevice, Is.EqualTo("BackupUsbMic"));
+            Assert.That(imported.desktopSettings.fullDuplexBargeInMultiplier, Is.EqualTo(4.25f).Within(1e-3f));
+            Assert.That(imported.desktopSettings.fullDuplexBackChannelEnabled, Is.False);
+
+            // 2. ApplySettings + seated nods allowed on Seated_Idle_Breathe / Seated_Chat_Listen, blocked in AsmrHeadRest
+            var bridgeGo = Track(new GameObject("FullDuplexRound3Bridge"));
+            var bridge = bridgeGo.AddComponent<MiyukiUnityBridge>();
+            var activity = bridgeGo.AddComponent<MiyukiActivityController>();
+            bridge.ResolveReferences();
+
+            var capture = new FakeFullDuplexCapture();
+            var stt = new FakeSttProvider();
+            var chat = new FakeChatDispatcher();
+            using var svc = new FullDuplexVoiceService(
+                bridge,
+                voiceManager: null,
+                pttController: null,
+                sttProvider: stt,
+                chatDispatcherResolver: () => chat,
+                eventBus: bus,
+                audioCaptureOverride: capture);
+
+            svc.ApplySettings(reloaded);
+            Assert.That(svc.State.BargeInMultiplier, Is.EqualTo(4.25f).Within(1e-3f));
+            Assert.That(svc.State.BackChannelEnabled, Is.False);
+
+            reloaded.fullDuplexBackChannelEnabled = true;
+            svc.ApplySettings(reloaded);
+            svc.ConfigureVad(vadThreshold: 0.025f, bargeInMultiplier: 3.0f, hangoverMs: 400);
+            Assert.That(svc.Start("BackupUsbMic"), Is.True);
+            Assert.That(capture.ActiveDeviceName, Is.EqualTo("BackupUsbMic"));
+
+            // Seated gesture allows subtle listening nod
+            bridge.SetGesture("Seated_Idle_Breathe", 0f);
+            capture.EnqueueToneWindows(95, amplitude: 0.14f, freqHz: 380f);
+            svc.Tick(0.05f);
+            Assert.That(svc.State.BackChannelCount, Is.GreaterThanOrEqualTo(1));
+            Assert.That(bridge.CurrentGesture, Is.EqualTo("Nod"));
+
+            capture.EnqueueSilenceWindows(22);
+            svc.Tick(0.05f);
+
+            // Option 1 ASMR Head-Rest blocks back-channel nod and preserves Desk_HeadRest_ASMR_Loop
+            int countBeforeAsmr = svc.State.BackChannelCount;
+            activity.SetActivity(MiyukiActivityState.AsmrHeadRest);
+            bridge.SetGesture("Desk_HeadRest_ASMR_Loop", 0f);
+            capture.EnqueueToneWindows(95, amplitude: 0.14f, freqHz: 380f);
+            svc.Tick(0.05f);
+            Assert.That(svc.State.BackChannelCount, Is.EqualTo(countBeforeAsmr));
+            Assert.That(bridge.CurrentGesture, Is.EqualTo("Desk_HeadRest_ASMR_Loop"));
+
+            capture.EnqueueSilenceWindows(22);
+            svc.Tick(0.05f);
+
+            // 3. Adaptive ambient noise floor tracks steady room hum, raising EffectiveVadThreshold above base VadThreshold
+            activity.SetActivity(MiyukiActivityState.SeatedIdle);
+            capture.EnqueueToneWindows(50, amplitude: 0.024f, freqHz: 120f); // RMS ~0.017 < base 0.025
+            svc.Tick(0.05f);
+            Assert.That(svc.AmbientNoiseFloorRms, Is.GreaterThan(0.011f));
+            Assert.That(svc.EffectiveVadThreshold, Is.GreaterThan(svc.State.VadThreshold));
+
+            // High-frequency Nyquist hiss must NOT trigger speech onset
+            float[] nyquist = new float[FullDuplexVoiceService.WindowSamples * 6];
+            for (int i = 0; i < nyquist.Length; i++) nyquist[i] = (i % 2 == 0) ? 0.08f : -0.08f;
+            capture.EnqueueRawSamples(nyquist);
+            svc.Tick(0.05f);
+            Assert.That(svc.IsUserSpeaking, Is.False);
+        }
+
+        [Test]
+        public void MiyukiSingingService_Round3LrcImportAutoSelectNextLyricAndUiWiring()
+        {
+            var camGo = Track(new GameObject("SingingRound3Cam"));
+            camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+
+            var bridgeGo = Track(new GameObject("SingingRound3Bridge"));
+            var bridge = bridgeGo.AddComponent<MiyukiUnityBridge>();
+            bridge.ResolveReferences();
+
+            var clock = new SystemClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, cryptoProvider: null, clock: clock, eventBus: bus);
+            using var singing = new MiyukiSingingService(bridge, soundscapeMixer: null, voiceManager: null, eventBus: bus);
+
+            // 1. Warmer formant synthesis produces clean bounded finite PCM
+            SingingSynthesisResult synth = FormantSingingSynthesisBackend.SynthesizeOfflineFormantVocal(singing.Songs[0]);
+            Assert.That(synth.Success, Is.True);
+            float rms = WavPcmParser.ComputeRms(synth.Samples);
+            Assert.That(rms, Is.GreaterThan(0.04f).And.LessThan(0.85f));
+
+            // 2. LoadCustomLyricOrTimelineFile sets LastImportedSongId, auto-selects it, and populates Current + Next lyric lines
+            string lrcPath = Path.Combine(_tempDir, "starlight_duet.lrc");
+            File.WriteAllText(lrcPath, "[00:00.00] First shimmering verse\n[00:03.00] Second moonlit line\n");
+            Assert.That(singing.LoadCustomLyricOrTimelineFile(lrcPath), Is.True);
+            Assert.That(string.IsNullOrEmpty(singing.LastImportedSongId), Is.False);
+            Assert.That(singing.State.ActiveSongId, Is.EqualTo(singing.LastImportedSongId));
+
+            Assert.That(singing.StartSinging(singing.LastImportedSongId, syncBackingTrack: false), Is.True);
+            singing.Tick(0.15f);
+            Assert.That(singing.State.CurrentLyricLine, Is.EqualTo("First shimmering verse"));
+            Assert.That(singing.State.NextLyricLine, Is.EqualTo("Second moonlit line"));
+
+            // 3. Playlist modal exposes + .lrc button and dimmed NextLyricLine text
+            var ctx = new CompanionContext(clock, bus, bridge);
+            ctx.RegisterService<ICompanionStorage>(repo);
+            ctx.RegisterService(singing);
+            var ui = new DesktopCompanionUi();
+            ui.Initialize(ctx);
+            try
+            {
+                ui.OpenPlaylistModal();
+                Assert.That(ui.View.Release30DView.SingingImportLrcButton, Is.Not.Null);
+                Assert.That(ui.View.Release30DView.SingingNextLyricLineText, Is.Not.Null);
+                Assert.That(ui.View.Release30DView.SingingNextLyricLineText.text, Does.Contain("Second moonlit line"));
+            }
+            finally
+            {
+                ui.Shutdown();
+            }
+        }
+
         private static void CreateZip(string path, IEnumerable<(string name, byte[] data)> entries)
         {
             if (File.Exists(path)) File.Delete(path);

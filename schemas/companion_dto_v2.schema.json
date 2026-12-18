@@ -424,7 +424,10 @@
         "deskTeacupStyle",
         "deskWallArtPreset",
         "deskWallArtCustomPath",
-        "dailyFocusHistory"
+        "dailyFocusHistory",
+        "fullDuplexMicDevice",
+        "fullDuplexBargeInMultiplier",
+        "fullDuplexBackChannelEnabled"
       ],
       "properties": {
         "windowMode": {
@@ -702,6 +705,17 @@
           "items": {
             "$ref": "#/$defs/DailyFocusBucket"
           }
+        },
+        "fullDuplexMicDevice": {
+          "type": "string"
+        },
+        "fullDuplexBargeInMultiplier": {
+          "type": "number",
+          "minimum": 3.0,
+          "maximum": 5.0
+        },
+        "fullDuplexBackChannelEnabled": {
+          "type": "boolean"
         }
       }
     },

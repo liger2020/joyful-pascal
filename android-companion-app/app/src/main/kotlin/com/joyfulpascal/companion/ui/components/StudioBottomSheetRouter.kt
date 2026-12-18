@@ -1,5 +1,7 @@
 package com.joyfulpascal.companion.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,8 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,9 +114,18 @@ fun StudioBottomSheetModal(
           onSelectSoundscapeTrack = viewModel::selectSoundscapeTrack,
           onSoundscapeMasterVolume = viewModel::setSoundscapeMasterVolume,
           onSoundscapeAmbient = viewModel::setSoundscapeAmbientVolumes,
-          onStartStoryEpisode = viewModel::startStoryEpisode,
-          onStartTimeOfDayStory = viewModel::startTimeOfDayStory,
-          onStartResearchArc = viewModel::startOrResumeResearchArc,
+          onStartStoryEpisode = { ep ->
+            viewModel.setStudioSheetOpen(false)
+            viewModel.startStoryEpisode(ep)
+          },
+          onStartTimeOfDayStory = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.startTimeOfDayStory()
+          },
+          onStartResearchArc = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.startOrResumeResearchArc()
+          },
           onImportVrmaDance = onPickVrmaDance,
           onPlayVrmaDance = viewModel::playVrmaDance,
           onStopVrmaDance = viewModel::stopVrmaDance,
@@ -144,7 +157,10 @@ fun StudioBottomSheetModal(
           onSelectFormation = viewModel::setGroupFormation,
           onSelectSyncPattern = { viewModel.setGroupSyncPattern(it) },
           onCanonBeatLagChanged = viewModel::setGroupCanonBeatLag,
-          onStartGroupDance = viewModel::startGroupDance,
+          onStartGroupDance = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.startGroupDance()
+          },
           onStopGroupDance = viewModel::stopGroupDance
         )
         6 -> StudioStudyCoachTab(
@@ -203,10 +219,15 @@ fun StudioBottomSheetShell(
     "8. Photo Diary",
     "9. Creator & Packs"
   )
+  val targetHeightFraction by animateFloatAsState(
+    targetValue = if (state.selectedStudioTab >= 2) 0.78f else 0.50f,
+    animationSpec = tween(durationMillis = 220),
+    label = "studioSheetHeight"
+  )
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .fillMaxHeight(if (state.selectedStudioTab >= 2) 0.78f else 0.50f)
+      .fillMaxHeight(targetHeightFraction)
       .padding(horizontal = 16.dp)
       .padding(bottom = 24.dp)
   ) {
@@ -261,12 +282,13 @@ fun StudioBottomSheetShell(
 
     Spacer(modifier = Modifier.height(14.dp))
 
+    val tabScrollState = key(state.selectedStudioTab) { rememberScrollState() }
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .weight(1f)
         .imePadding()
-        .verticalScroll(rememberScrollState()),
+        .verticalScroll(tabScrollState),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
       content()

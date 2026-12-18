@@ -441,6 +441,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button McpAllowReadOnlyButton;
         public Button McpDenyButton;
         public TMP_InputField McpIcsPathInput;
+        public Button McpIcsBrowseButton;
         public Button McpIcsTestButton;
         public TMP_InputField McpGitPathInput;
         public Button McpGitTestButton;
@@ -450,6 +451,8 @@ namespace JoyfulPascal.Desktop.UI
         public Button McpMorningBriefingButton;
         public Button McpEveningBriefingButton;
         public TextMeshProUGUI McpStatusText;
+        public Button McpResetAllPermissionsButton;
+        public RectTransform McpPermissionsListContent;
         public RectTransform McpAuditListContent;
 
         // Round 2.4-B Encrypted LAN QR Sync Drawer (ActiveDrawer.LanSync = 12)

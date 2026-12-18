@@ -57,6 +57,7 @@ import com.joyfulpascal.companion.ui.components.AvatarStateStrip
 import com.joyfulpascal.companion.ui.components.DancePracticeOverlay
 import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
+import com.joyfulpascal.companion.ui.components.StatusBannerBar
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioBottomSheetModal
 import com.joyfulpascal.companion.ui.components.TopHudBar
@@ -66,6 +67,7 @@ import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
 import com.joyfulpascal.companion.ui.theme.TextPrimary
 import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
+import kotlinx.coroutines.delay
 
 @Composable
 fun MainScreen(
@@ -168,6 +170,13 @@ fun MainScreen(
     }
   }
 
+  LaunchedEffect(state.statusBannerMessage) {
+    if (state.statusBannerMessage != null) {
+      delay(5000L)
+      viewModel.dismissStatusBanner()
+    }
+  }
+
   Box(modifier = Modifier.fillMaxSize()) {
     if (isArDeskMode) {
       ArCameraPreview(
@@ -208,10 +217,21 @@ fun MainScreen(
           onOpenStudio = { viewModel.setStudioSheetOpen(true) }
         )
 
-        AvatarStateStrip(
-          state = state,
-          onDismissBanner = viewModel::dismissStatusBanner
-        )
+        if (!state.isPureAvatarMode) {
+          AvatarStateStrip(
+            state = state,
+            onDismissBanner = viewModel::dismissStatusBanner,
+            showStatusBanner = false
+          )
+        }
+
+        if (!state.isStudioSheetOpen) {
+          StatusBannerBar(
+            message = state.statusBannerMessage,
+            onDismiss = viewModel::dismissStatusBanner,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
 
         if (state.isPoseFrozen) {
           FloatingPoseFrozenSnapBar(
