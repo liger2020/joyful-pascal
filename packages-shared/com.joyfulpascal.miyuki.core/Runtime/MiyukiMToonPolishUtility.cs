@@ -58,7 +58,11 @@ namespace JoyfulPascal.Miyuki.Core
                         sName.IndexOf("MToon10", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         sName.StartsWith("JoyfulPascal/AAAAnime", StringComparison.OrdinalIgnoreCase) ||
                         sName.Equals("JoyfulPascal/MiyukiGlassLens", StringComparison.OrdinalIgnoreCase);
-                    if (!isMToonOrAaa) continue;
+                    if (!isMToonOrAaa)
+                    {
+                        SanitizeTransparentUrpPbrMaterial(mat);
+                        continue;
+                    }
 
                     bool matChanged = false;
                     string mName = (mat.name ?? string.Empty).ToLowerInvariant();
@@ -507,6 +511,90 @@ namespace JoyfulPascal.Miyuki.Core
                 changed = true;
             }
             return changed;
+        }
+
+        /// <summary>
+        /// Ensures transparent glTF/VRM materials imported onto Unity 6 URP 17.6 Lit / Simple Lit
+        /// shaders configure separate alpha-channel blending (<c>_SrcBlendAlpha</c> / <c>_DstBlendAlpha</c>)
+        /// and disable premultiplied specular preservation on Alpha-blended transparent quads.
+        /// Fixes UniGLTF's UrpBaseShaderContext omitting <c>_DstBlendAlpha</c>, which otherwise lets
+        /// low-alpha cornea or holographic fin cards punch transparent holes in Overlay / OBS Alpha renders.
+        /// </summary>
+        public static bool SanitizeTransparentUrpPbrMaterial(Material mat)
+        {
+            if (mat == null || mat.shader == null) return false;
+            string sName = mat.shader.name ?? string.Empty;
+            bool isUrpPbr =
+                sName.Equals("Universal Render Pipeline/Lit", StringComparison.OrdinalIgnoreCase) ||
+                sName.Equals("Universal Render Pipeline/Simple Lit", StringComparison.OrdinalIgnoreCase);
+            if (!isUrpPbr) return false;
+
+            if (!mat.HasProperty("_Surface") || mat.GetFloat("_Surface") < 0.5f)
+            {
+                return false;
+            }
+
+            int blendMode = mat.HasProperty("_Blend") ? Mathf.RoundToInt(mat.GetFloat("_Blend")) : 0;
+            float targetSrcAlpha;
+            float targetDstAlpha;
+            switch (blendMode)
+            {
+                case 2: // Additive
+                    targetSrcAlpha = (float)BlendMode.One;
+                    targetDstAlpha = (float)BlendMode.One;
+                    break;
+                case 3: // Multiply
+                    targetSrcAlpha = (float)BlendMode.Zero;
+                    targetDstAlpha = (float)BlendMode.One;
+                    break;
+                default: // Alpha (0) & Premultiply (1)
+                    targetSrcAlpha = (float)BlendMode.One;
+                    targetDstAlpha = (float)BlendMode.OneMinusSrcAlpha;
+                    break;
+            }
+
+            bool changed = false;
+            if (mat.HasProperty("_SrcBlendAlpha") && !Mathf.Approximately(mat.GetFloat("_SrcBlendAlpha"), targetSrcAlpha))
+            {
+                mat.SetFloat("_SrcBlendAlpha", targetSrcAlpha);
+                changed = true;
+            }
+            if (mat.HasProperty("_DstBlendAlpha") && !Mathf.Approximately(mat.GetFloat("_DstBlendAlpha"), targetDstAlpha))
+            {
+                mat.SetFloat("_DstBlendAlpha", targetDstAlpha);
+                changed = true;
+            }
+            if (blendMode == 0 && mat.HasProperty("_BlendModePreserveSpecular") && !Mathf.Approximately(mat.GetFloat("_BlendModePreserveSpecular"), 0f))
+            {
+                mat.SetFloat("_BlendModePreserveSpecular", 0f);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// Applies <see cref="SanitizeTransparentUrpPbrMaterial"/> across all renderers under <paramref name="targetRoot"/>.
+        /// </summary>
+        public static int SanitizeTransparentUrpPbrMaterials(GameObject targetRoot)
+        {
+            if (targetRoot == null) return 0;
+            int fixedCount = 0;
+            Renderer[] renderers = targetRoot.GetComponentsInChildren<Renderer>(true);
+            for (int r = 0; r < renderers.Length; r++)
+            {
+                Renderer rend = renderers[r];
+                if (rend == null) continue;
+                Material[] mats = Application.isPlaying ? rend.materials : rend.sharedMaterials;
+                if (mats == null) continue;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (SanitizeTransparentUrpPbrMaterial(mats[i]))
+                    {
+                        fixedCount++;
+                    }
+                }
+            }
+            return fixedCount;
         }
     }
 

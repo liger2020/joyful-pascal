@@ -451,6 +451,68 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             }
         }
 
+        [Test]
+        public void HybridVrm_TransparentUrpLitMaterials_PreserveRenderTargetAlphaAndDisableEmptyQuadSpecular()
+        {
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+            Shader aaaFace = Shader.Find("JoyfulPascal/AAAAnimeFace");
+            Assert.That(urpLit, Is.Not.Null, "Universal Render Pipeline/Lit shader required.");
+            Assert.That(aaaFace, Is.Not.Null, "JoyfulPascal/AAAAnimeFace shader required.");
+
+            var root = Track(new GameObject("HybridPilotRoot"));
+            var dummyTex = Track(new Texture2D(4, 4, TextureFormat.RGBA32, false));
+
+            CreateSubRenderer(root, "Face", aaaFace, "studio.face_skin", dummyTex, out _);
+            CreateSubRenderer(root, "Armor", urpLit, "mat.armor_obsidian_carbon", dummyTex, out Material armorMat);
+            CreateSubRenderer(root, "Cornea", urpLit, "Eyes_Cornea", null, out Material corneaMat);
+            CreateSubRenderer(root, "HoloFin", urpLit, "mat.holo_fin_cyan", dummyTex, out Material holoFinMat);
+            CreateSubRenderer(root, "AdditiveGlow", urpLit, "mat.wing_additive_glow", dummyTex, out Material additiveMat);
+
+            // Simulate UniGLTF's UrpBaseShaderContext defaults (omits _DstBlendAlpha -> 0, leaves _BlendModePreserveSpecular -> 1)
+            armorMat.SetFloat("_Surface", 0f);
+            armorMat.SetFloat("_SrcBlend", (float)BlendMode.One);
+            armorMat.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            armorMat.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            armorMat.SetFloat("_DstBlendAlpha", (float)BlendMode.Zero);
+
+            foreach (Material m in new[] { corneaMat, holoFinMat })
+            {
+                m.SetFloat("_Surface", 1f);
+                m.SetFloat("_Blend", 0f); // Alpha
+                m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+                m.SetFloat("_DstBlendAlpha", (float)BlendMode.Zero);
+                if (m.HasProperty("_BlendModePreserveSpecular")) m.SetFloat("_BlendModePreserveSpecular", 1f);
+            }
+
+            additiveMat.SetFloat("_Surface", 1f);
+            additiveMat.SetFloat("_Blend", 2f); // Additive
+            additiveMat.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            additiveMat.SetFloat("_DstBlendAlpha", (float)BlendMode.Zero);
+
+            MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(root);
+
+            // Opaque PBR material must stay untouched
+            Assert.That(armorMat.GetFloat("_Surface"), Is.EqualTo(0f));
+            Assert.That(armorMat.GetFloat("_DstBlendAlpha"), Is.EqualTo((float)BlendMode.Zero));
+
+            // Transparent Alpha PBR materials must preserve RT alpha and disable empty-quad specular sheen
+            foreach (Material m in new[] { corneaMat, holoFinMat })
+            {
+                Assert.That(m.GetFloat("_SrcBlendAlpha"), Is.EqualTo((float)BlendMode.One), m.name);
+                Assert.That(m.GetFloat("_DstBlendAlpha"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha), m.name);
+                if (m.HasProperty("_BlendModePreserveSpecular"))
+                {
+                    Assert.That(m.GetFloat("_BlendModePreserveSpecular"), Is.EqualTo(0f), m.name);
+                }
+            }
+
+            // Additive transparent PBR must keep additive alpha blend
+            Assert.That(additiveMat.GetFloat("_SrcBlendAlpha"), Is.EqualTo((float)BlendMode.One));
+            Assert.That(additiveMat.GetFloat("_DstBlendAlpha"), Is.EqualTo((float)BlendMode.One));
+        }
+
         private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)
         {
             var go = Track(new GameObject(goName));

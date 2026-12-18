@@ -289,6 +289,7 @@ namespace JoyfulPascal.Miyuki.Core
             else
             {
                 MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(avatarRoot);
+                MiyukiMToonPolishUtility.SanitizeTransparentUrpPbrMaterials(avatarRoot);
             }
 
             if (allowGlobalWrites)
