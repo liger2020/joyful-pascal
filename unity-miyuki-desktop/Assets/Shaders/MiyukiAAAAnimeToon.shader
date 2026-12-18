@@ -54,11 +54,13 @@ Shader "JoyfulPascal/AAAAnimeToon"
             #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
             #include "./MiyukiCharacterCommon.hlsl"
 
             TEXTURE2D(_MainTex);
@@ -193,6 +195,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
+                uint meshRenderingLayers = GetMeshRenderingLayer();
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;
                 inputData.normalWS = N;
@@ -200,8 +203,13 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.pos);
                 LIGHT_LOOP_BEGIN(lightCount)
                     Light addLight = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
-                    half addWeight = saturate(dot(N, addLight.direction) * 0.40h + 0.60h) * addLight.distanceAttenuation;
-                    roomBounce += addLight.color * (addWeight * 0.24h);
+                    #ifdef _LIGHT_LAYERS
+                    if (IsMatchingLightLayer(addLight.layerMask, meshRenderingLayers))
+                    #endif
+                    {
+                        half addWeight = saturate(dot(N, addLight.direction) * 0.40h + 0.60h) * addLight.distanceAttenuation;
+                        roomBounce += addLight.color * (addWeight * 0.24h);
+                    }
                 LIGHT_LOOP_END
                 #endif
 

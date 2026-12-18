@@ -621,6 +621,218 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(t1.y - t0.y, Is.EqualTo(0.14f).Within(0.0001f));
         }
 
+        [Test]
+        public void Round2V1_ShadersUseClusterLightLoopAndLightLayers_AndNewShadersCompileCleanly()
+        {
+            string shadersDir = Path.Combine(Application.dataPath, "Shaders");
+            string[] migratedShaders =
+            {
+                "MiyukiAAAAnimeFace.shader",
+                "MiyukiAAAAnimeHair.shader",
+                "MiyukiAAAAnimeToon.shader",
+                "MiyukiAnimeCelToon.shader",
+                "MiyukiMToonBangs.shader",
+                "MiyukiMToonBrowThroughBangs.shader"
+            };
+
+            foreach (string fname in migratedShaders)
+            {
+                string src = File.ReadAllText(Path.Combine(shadersDir, fname));
+                Assert.That(src, Does.Not.Contain(" _FORWARD_PLUS"), $"{fname} must migrate from deprecated _FORWARD_PLUS pragma.");
+                Assert.That(src, Does.Contain("_CLUSTER_LIGHT_LOOP"), $"{fname} must declare _CLUSTER_LIGHT_LOOP.");
+                Assert.That(src, Does.Contain("_LIGHT_LAYERS"), $"{fname} must declare _LIGHT_LAYERS.");
+            }
+
+            string contactShaderPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Shaders", "MiyukiContactShadow.shader"));
+            string contactSrc = File.ReadAllText(contactShaderPath);
+            Assert.That(contactSrc, Does.Contain("Blend DstColor Zero, Zero One"), "Contact shadow must use alpha-safe multiplicative blending.");
+
+            string[] round2Shaders =
+            {
+                "JoyfulPascal/PanoramicSkybox",
+                "JoyfulPascal/MiyukiArchitecturalStage",
+                "JoyfulPascal/ContactShadow"
+            };
+            foreach (string sName in round2Shaders)
+            {
+                Shader sh = Shader.Find(sName);
+                Assert.That(sh, Is.Not.Null, $"Missing Round 2 shader: {sName}");
+                Assert.That(sh.isSupported, Is.True, $"Unsupported Round 2 shader: {sName}");
+                Assert.That(ShaderUtil.ShaderHasError(sh), Is.False, $"Shader compile error in {sName}");
+            }
+
+            UnityEngine.Object gsAsset = GraphicsSettings.GetGraphicsSettings();
+            var gsSo = new SerializedObject(gsAsset);
+            SerializedProperty alwaysProp = gsSo.FindProperty("m_AlwaysIncludedShaders");
+            var included = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < alwaysProp.arraySize; i++)
+            {
+                if (alwaysProp.GetArrayElementAtIndex(i).objectReferenceValue is Shader s) included.Add(s.name);
+            }
+            Assert.That(included.Contains("JoyfulPascal/PanoramicSkybox"), Is.True);
+            Assert.That(included.Contains("JoyfulPascal/MiyukiArchitecturalStage"), Is.True);
+        }
+
+        [Test]
+        public void Round2V1_PbrLightLayer2Isolation_Hdri256Probe_ContactShadowTorso_AndDesktopAcesClamp()
+        {
+            // 1. Light Layer 2 bit applied to PBR renderers & losslessly restored on AnimeToon
+            var avatar = Track(new GameObject("TestPbrLayerAvatar"));
+            Shader mtoon = Shader.Find("VRM10/Universal Render Pipeline/MToon10") ?? Shader.Find("Universal Render Pipeline/Lit");
+            var tex = Track(new Texture2D(4, 4));
+            Renderer skinR = CreateSubRenderer(avatar, "FaceMesh", mtoon, "miyuki_face_skin", tex, out _);
+            uint origMask = skinR.renderingLayerMask;
+
+            MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(avatar);
+            Assert.That((skinR.renderingLayerMask & MiyukiPbrMaterialUtility.PbrCharacterLightLayerBit) != 0u, Is.True,
+                "PBR renderers must include URP Rendering Layer 2.");
+
+            MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(avatar);
+            Assert.That(skinR.renderingLayerMask, Is.EqualTo(origMask), "Restoring AnimeToon must restore exact renderingLayerMask.");
+
+            // 2. 256x256 HDRI probe + 64x64 ActiveCubemap identity + FrontFillLight Layer 2 isolation
+            var iblHost = Track(new GameObject("TestRound2IblHost"));
+            var ibl = iblHost.AddComponent<MiyukiIblProbeController>();
+            ibl.SetPbrIblActive(true, WorkPeriod.Night, "Studio Dark", enableFrontFill: true, tonemapComp: 1.14f);
+            Assert.That(ibl.ActiveCubemap, Is.Not.Null);
+            Assert.That(ibl.ActiveCubemap.width, Is.EqualTo(64));
+            Assert.That(RenderSettings.customReflectionTexture, Is.SameAs(ibl.ActiveCubemap));
+            Assert.That(ibl.ActiveHdriCubemap, Is.Not.Null, "Bundled 256x256 HDRI cubemap must load from Resources/HDRI.");
+            Assert.That(ibl.ActiveHdriCubemap.width, Is.EqualTo(256));
+            Assert.That(ibl.Probe.customBakedTexture, Is.SameAs(ibl.ActiveHdriCubemap));
+            Assert.That(ibl.FrontFillLight, Is.Not.Null);
+            Assert.That(ibl.FrontFillLight.enabled, Is.True);
+            var urpLightData = ibl.FrontFillLight.GetComponent<UniversalAdditionalLightData>();
+            Assert.That(urpLightData, Is.Not.Null);
+            Assert.That((uint)urpLightData.renderingLayers, Is.EqualTo(MiyukiPbrMaterialUtility.PbrCharacterLightLayerBit),
+                "MiyukiPbrFrontFillLight must be strictly isolated to Light Layer 2.");
+            Assert.That(Shader.GetGlobalFloat("_MiyukiPbrTonemapComp"), Is.EqualTo(1.14f).Within(0.001f));
+            ibl.SetPbrIblActive(false, WorkPeriod.Night, "Studio Dark");
+
+            // 3. ContactShadow 3rd torso drop-shadow oval + SetCaptureHidden
+            var csHost = Track(new GameObject("TestContactShadowHost"));
+            var cs = csHost.AddComponent<MiyukiContactShadow>();
+            var lf = Track(new GameObject("LF")).transform; lf.position = new Vector3(-0.12f, 0.05f, 0f);
+            var rf = Track(new GameObject("RF")).transform; rf.position = new Vector3(0.12f, 0.05f, 0f);
+            cs.UpdateContactShadows(csHost.transform, lf, rf, null, null, isOverlayOrAr: false, isSeated: false, restFootMinLocalY: 0.05f);
+            Assert.That(cs.TorsoShadowRenderer, Is.Not.Null);
+            Assert.That(cs.TorsoShadowRenderer.enabled, Is.True);
+            cs.SetCaptureHidden(true);
+            Assert.That(cs.TorsoShadowRenderer.enabled, Is.False);
+            Assert.That(cs.AreShadowsVisible, Is.False);
+
+            // 4. Desktop ACES ColorAdjustments contrast clamp under SemiRealisticPBR
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var volume = UnityEngine.Object.FindAnyObjectByType<Volume>();
+            try
+            {
+                bridge.SetAvatarRenderStyle("SemiRealisticPBR");
+                Assert.That(volume.sharedProfile.TryGet<ColorAdjustments>(out var colorAdj), Is.True);
+                Assert.That(colorAdj.contrast.value, Is.LessThanOrEqualTo(8.0f),
+                    "Desktop +34 anime contrast must clamp under ACES PBR to prevent muddy crushed skin.");
+                bridge.SetAvatarRenderStyle("Auto");
+                Assert.That(colorAdj.contrast.value, Is.GreaterThan(20.0f),
+                    "Returning to AnimeToon must restore Desktop anime contrast.");
+            }
+            finally
+            {
+                bridge.SetAvatarRenderStyle("Auto");
+            }
+        }
+
+        [Test]
+        public void Round2V2_AuthoredStages_AreBakedWithArchitecturalShader_CyclesGi_AndPreserveCozyDeskLock()
+        {
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var backdrop = UnityEngine.Object.FindAnyObjectByType<MiyukiBackdropController>();
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            Assert.That(backdrop, Is.Not.Null);
+            Assert.That(envDir, Is.Not.Null);
+
+            // 1. Default preset remains CozyStudyDesk and stays 100% JoyfulPascal/AnimeCelToon
+            Transform cozyRoot = backdrop.transform.Find("CozyStudyDeskRoot");
+            Assert.That(cozyRoot, Is.Not.Null);
+            Assert.That(cozyRoot.gameObject.activeSelf, Is.True);
+            foreach (MeshRenderer mr in cozyRoot.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                foreach (Material m in mr.sharedMaterials)
+                {
+                    if (m == null || m.shader == null) continue;
+                    Assert.That(m.shader.name, Is.Not.EqualTo("JoyfulPascal/MiyukiArchitecturalStage"),
+                        "CozyStudyDesk lock violated: CozyStudyDeskRoot must never use MiyukiArchitecturalStage.");
+                }
+            }
+
+            // 2. All 3 Blender-authored stages exist (inactive by default), > 2500 tris, Cycles GI + practical lights
+            string[] stageRoots = { "ModernLoftRoot", "CafeWindowRoot", "NightBalconyRoot" };
+            foreach (string rootName in stageRoots)
+            {
+                Transform stageTf = backdrop.transform.Find(rootName);
+                Assert.That(stageTf, Is.Not.Null, $"Missing pre-baked authored stage: {rootName}");
+                Assert.That(stageTf.gameObject.activeSelf, Is.False, $"{rootName} must start inactive by default.");
+
+                int triCount = 0;
+                int archMatCount = 0;
+                int giBakedCount = 0;
+                foreach (MeshFilter mf in stageTf.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (mf != null && mf.sharedMesh != null) triCount += mf.sharedMesh.triangles.Length / 3;
+                }
+                foreach (MeshRenderer mr in stageTf.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    Assert.That(mr.gameObject.name, Is.Not.EqualTo("Window_Glass"), $"{rootName} must not collide with CozyStudyDesk Window_Glass.");
+                    Assert.That(mr.gameObject.name, Is.Not.EqualTo("Window_Skyline"), $"{rootName} must not collide with CozyStudyDesk Window_Skyline.");
+                    foreach (Material m in mr.sharedMaterials)
+                    {
+                        if (m == null || m.shader == null) continue;
+                        if (m.shader.name == "JoyfulPascal/MiyukiArchitecturalStage")
+                        {
+                            archMatCount++;
+                            if (m.HasProperty("_UseBakedGi") && m.GetFloat("_UseBakedGi") > 0.5f &&
+                                m.GetTexture("_GiDayMap") != null &&
+                                m.GetTexture("_GiSunsetMap") != null &&
+                                m.GetTexture("_GiNightMap") != null)
+                            {
+                                giBakedCount++;
+                            }
+                        }
+                    }
+                }
+                Light[] lights = stageTf.GetComponentsInChildren<Light>(true);
+                Assert.That(triCount, Is.GreaterThan(2500), $"{rootName} authored mesh triangle count too low ({triCount}).");
+                Assert.That(archMatCount, Is.GreaterThanOrEqualTo(5), $"{rootName} must use MiyukiArchitecturalStage materials.");
+                Assert.That(giBakedCount, Is.GreaterThanOrEqualTo(3), $"{rootName} must wire Cycles OIDN Day/Sunset/Night GI maps.");
+                Assert.That(lights.Length, Is.GreaterThanOrEqualTo(3), $"{rootName} must include >= 3 Forward+ practical lights.");
+            }
+
+            // 3. Multi-stage horizon fog & rain glass activate on NightBalcony/ModernLoft and zero cleanly on CozyStudyDesk
+            try
+            {
+                backdrop.SetPreset(StudioBackdropPreset.NightBalcony);
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                Assert.That(Shader.GetGlobalFloat("_MiyukiFogDensity"), Is.GreaterThan(0.01f),
+                    "NightBalcony should enable atmospheric horizon fog.");
+
+                backdrop.SetPreset(StudioBackdropPreset.ModernLoft);
+                envDir.SetWeatherPreset(WeatherPreset.LightRain, immediate: true);
+                Assert.That(Shader.GetGlobalFloat("_MiyukiRainGlassIntensity"), Is.GreaterThan(0.5f),
+                    "ModernLoft must drive _MiyukiRainGlassIntensity during LightRain.");
+
+                backdrop.SetPreset(StudioBackdropPreset.CozyStudyDesk);
+                envDir.SetWeatherPreset(WeatherPreset.Clear, immediate: true);
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                Assert.That(Shader.GetGlobalFloat("_MiyukiFogDensity"), Is.EqualTo(0f).Within(0.0001f),
+                    "Returning to CozyStudyDesk must zero _MiyukiFogDensity.");
+            }
+            finally
+            {
+                backdrop.SetPreset(StudioBackdropPreset.CozyStudyDesk);
+                envDir.SetWeatherPreset(WeatherPreset.Clear, immediate: true);
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+        }
+
         private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)
         {
             var go = Track(new GameObject(goName));

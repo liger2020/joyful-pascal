@@ -12,11 +12,11 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
         _OcclusionMap ("Occlusion Map", 2D) = "white" {}
 
         _Smoothness ("Smoothness", Range(0.02, 0.98)) = 0.34
-        _SssColor ("SSS Terminator Color", Color) = (0.95, 0.36, 0.28, 1)
+        _SssColor ("SSS Terminator Color", Color) = (1.00, 0.56, 0.48, 1)
         _SssStrength ("SSS Strength", Range(0, 1)) = 0.44
-        _WrapFactor ("Wrap Factor", Range(0, 0.8)) = 0.28
+        _WrapFactor ("Wrap Factor", Range(0, 0.8)) = 0.30
         _SpecLobe2Smoothness ("Secondary Specular Smoothness", Range(0.05, 0.98)) = 0.66
-        _IblIntensity ("IBL Intensity", Range(0, 2.0)) = 0.78
+        _IblIntensity ("IBL Intensity", Range(0, 2.0)) = 0.88
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
     }
 
@@ -45,9 +45,16 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
-            #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local _OCCLUSIONMAP
             #pragma shader_feature_local _METALLICGLOSSMAP
@@ -140,47 +147,70 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 #else
                     half occ = 1.0h;
                 #endif
+                float2 screenUV = GetNormalizedScreenSpaceUV(input.pos);
+                occ *= SampleMiyukiSsao(screenUV, 0.25h);
                 float roughness1 = clamp(1.0 - smoothness, 0.06, 0.96);
                 float roughness2 = clamp(1.0 - _SpecLobe2Smoothness, 0.05, 0.92);
 
                 Light mainLight = GetMiyukiMainLight(input.positionWS);
                 float3 L = normalize(mainLight.direction);
-                float rawNdotL = dot(N, L);
-                half shadowAtten = lerp(0.18h, 1.0h, mainLight.shadowAttenuation) * mainLight.distanceAttenuation;
+                // When main directional key is backlit (window stages), softly blend toward front character key
+                float backlitFactor = saturate((0.20 - dot(L, V)) * 1.4);
+                float3 frontKeyDir = _MiyukiCharKeyDir.w > 0.5
+                    ? normalize(_MiyukiCharKeyDir.xyz)
+                    : normalize(V + float3(0.18, 0.35, 0.25));
+                float3 effectiveL = normalize(lerp(L, frontKeyDir, backlitFactor * 0.58));
 
-                float wrapDiff = EvaluateWrapDiffuse(rawNdotL, _WrapFactor);
-                half3 sssGlow = EvaluateSkinSssTerminator(rawNdotL, _SssColor.rgb, _SssStrength, shadowAtten);
-                half3 diffuse = baseTex.rgb * (wrapDiff * shadowAtten + sssGlow) * mainLight.color;
+                float rawNdotL = dot(N, effectiveL);
+                half shadowAtten = lerp(0.54h, 1.0h, mainLight.shadowAttenuation) * mainLight.distanceAttenuation;
+
+                half3 skinDiffuseFactor = EvaluatePreIntegratedSkinDiffuse(rawNdotL, _SssColor.rgb, _SssStrength, shadowAtten);
+                half3 effectiveMainColor = max(mainLight.color, half3(0.42h, 0.41h, 0.44h));
+                half3 diffuse = baseTex.rgb * skinDiffuseFactor * effectiveMainColor;
 
                 float3 skinF0 = float3(0.028, 0.028, 0.028);
-                float3 spec1 = EvaluateGGXSpecular(N, V, L, skinF0, roughness1) * 0.72;
-                float3 spec2 = EvaluateGGXSpecular(N, V, L, skinF0, roughness2) * 0.34;
-                half3 specular = (half3)(spec1 + spec2) * mainLight.color * shadowAtten;
+                float3 spec1 = EvaluateGGXSpecular(N, V, effectiveL, skinF0, roughness1) * 0.65;
+                float3 spec2 = EvaluateGGXSpecular(N, V, effectiveL, skinF0, roughness2) * 0.32;
+                half3 specular = (half3)(spec1 + spec2) * effectiveMainColor * shadowAtten;
 
                 half3 direct = diffuse + specular;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                     uint lightCount = GetAdditionalLightsCount();
+                    uint meshRenderingLayers = GetMeshRenderingLayer();
                     InputData inputData = (InputData)0;
                     inputData.positionWS = input.positionWS;
                     inputData.normalWS = N;
                     inputData.viewDirectionWS = V;
-                    inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.pos);
+                    inputData.normalizedScreenSpaceUV = screenUV;
+                    half3 addAccum = half3(0.0h, 0.0h, 0.0h);
                     LIGHT_LOOP_BEGIN(lightCount)
                         Light addLight = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
-                        float3 addL = normalize(addLight.direction);
-                        float addRawNdotL = dot(N, addL);
-                        half addAtten = addLight.distanceAttenuation * addLight.shadowAttenuation;
-                        float addWrap = EvaluateWrapDiffuse(addRawNdotL, _WrapFactor);
-                        half3 addSss = EvaluateSkinSssTerminator(addRawNdotL, _SssColor.rgb, _SssStrength * 0.65h, addAtten);
-                        half3 addSpec = (half3)EvaluateGGXSpecular(N, V, addL, skinF0, roughness1) * 0.5h;
-                        direct += (baseTex.rgb * (addWrap * addAtten + addSss) + addSpec * addAtten) * addLight.color;
+                        #ifdef _LIGHT_LAYERS
+                        if (IsMatchingLightLayer(addLight.layerMask, meshRenderingLayers))
+                        #endif
+                        {
+                            float3 addL = normalize(addLight.direction);
+                            float addRawNdotL = dot(N, addL);
+                            half addAtten = addLight.distanceAttenuation * lerp(0.55h, 1.0h, addLight.shadowAttenuation);
+                            half3 addSkinDiff = EvaluatePreIntegratedSkinDiffuse(addRawNdotL, _SssColor.rgb, _SssStrength * 0.42h, addAtten);
+                            half3 addSpec = (half3)EvaluateGGXSpecular(N, V, addL, skinF0, roughness1) * 0.30h;
+                            addAccum += (baseTex.rgb * addSkinDiff + addSpec * addAtten) * addLight.color;
+                        }
                     LIGHT_LOOP_END
+                    // Soft-compress multi-light stage accumulation so 6+ concert spots accent skin without clipping white
+                    direct += addAccum / (1.0h + addAccum * 0.65h);
                 #endif
 
-                half3 ibl = EvaluatePbrIbl(N, V, baseTex.rgb, 0.0h, roughness1, occ, _IblIntensity);
-                ibl = max(ibl, baseTex.rgb * (_IblIntensity * 0.10h * occ));
-                half3 col = direct + ibl;
+                half3 ibl = EvaluatePbrIbl(N, V, input.positionWS, screenUV, baseTex.rgb, 0.0h, roughness1, occ, _IblIntensity);
+                ibl = max(ibl, baseTex.rgb * (_IblIntensity * 0.20h * occ));
+
+                // Subtle grazing velvet peach rim so PBR silhouettes read cleanly against dark stages
+                float rim = pow(1.0 - saturate(dot(N, V)), 3.2);
+                half3 velvetRim = baseTex.rgb * half3(1.04h, 0.96h, 0.94h) * (half)(rim * 0.09);
+
+                half tonemapComp = _MiyukiPbrTonemapComp > 0.01 ? (half)_MiyukiPbrTonemapComp : 1.0h;
+                half3 col = (direct + ibl + velvetRim) * tonemapComp;
                 col = MixFog(col, input.fogCoord);
                 return half4(col, 1.0h);
             }
@@ -200,6 +230,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
             #pragma multi_compile_instancing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma shader_feature_local _ALPHATEST_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
@@ -222,6 +253,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
             CBUFFER_END
 
             float3 _LightDirection;
+            float3 _LightPosition;
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -242,7 +274,12 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 posWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normWS = TransformObjectToWorldNormal(input.normalOS);
-                o.positionCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, _LightDirection));
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirWS = normalize(_LightPosition - posWS);
+                #else
+                    float3 lightDirWS = _LightDirection;
+                #endif
+                o.positionCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
                 o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return o;
             }

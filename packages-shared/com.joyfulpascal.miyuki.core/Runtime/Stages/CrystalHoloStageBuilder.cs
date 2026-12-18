@@ -207,8 +207,21 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 for (int i = 0; i < _crystalBeatLights.Length; i++)
                 {
-                    if (_crystalBeatLights[i] == null) continue;
-                    _crystalBeatLights[i].intensity = 1.4f + _danceBeatPulse * 2.6f;
+                    Light l = _crystalBeatLights[i];
+                    if (l == null) continue;
+                    string lName = l.name ?? string.Empty;
+                    if (lName.IndexOf("FloorUplight", System.StringComparison.OrdinalIgnoreCase) >= 0 || i >= 4)
+                    {
+                        l.intensity = 0.70f + _danceBeatPulse * 1.15f;
+                    }
+                    else if (lName.IndexOf("RimLight", System.StringComparison.OrdinalIgnoreCase) >= 0 || i >= 2)
+                    {
+                        l.intensity = 1.25f + _danceBeatPulse * 1.65f;
+                    }
+                    else
+                    {
+                        l.intensity = 1.55f + _danceBeatPulse * 2.25f;
+                    }
                 }
             }
         }
@@ -341,7 +354,7 @@ namespace JoyfulPascal.Miyuki.Core
             var lightsGroup = new GameObject("CrystalSpotlights");
             lightsGroup.transform.SetParent(root, false);
             _crystalSpotCones = new Material[2];
-            _crystalBeatLights = new Light[2];
+            _crystalBeatLights = new Light[6];
             Shader coneShader = Shader.Find("JoyfulPascal/SoftRadialQuad") ?? Shader.Find("Universal Render Pipeline/Particles/Unlit");
             float[] coneX = { -0.95f, 0.95f };
             float[] coneTilt = { -22f, 22f };
@@ -374,18 +387,47 @@ namespace JoyfulPascal.Miyuki.Core
                     _crystalSpotCones[i] = cMat;
                 }
 
+                // 2x main concert front-angled spots (Forward+ soft shadows onto floor & dancers)
                 var lightGo = new GameObject($"CrystalBeatLight_{i}");
                 lightGo.transform.SetParent(lightsGroup.transform, false);
-                lightGo.transform.localPosition = new Vector3(coneX[i] * 1.15f, 2.35f, 0.85f);
-                lightGo.transform.LookAt(root.position + new Vector3(0f, 0.90f, 0f));
+                lightGo.transform.localPosition = new Vector3(coneX[i] * 1.15f, 2.55f, 1.15f);
+                lightGo.transform.LookAt(root.position + new Vector3(0f, 0.85f, 0f));
                 var l = lightGo.AddComponent<Light>();
                 l.type = LightType.Spot;
-                l.spotAngle = 48f;
-                l.range = 8.0f;
-                l.color = i == 0 ? new Color(0.45f, 0.90f, 1.00f) : new Color(0.78f, 0.56f, 1.00f);
-                l.intensity = 1.6f;
-                l.shadows = LightShadows.None;
+                l.spotAngle = 52f;
+                l.innerSpotAngle = 24f;
+                l.range = 8.5f;
+                l.color = i == 0 ? new Color(0.45f, 0.90f, 1.00f) : new Color(0.80f, 0.56f, 1.00f);
+                l.intensity = 1.65f;
+                l.shadows = LightShadows.Soft;
+                l.shadowStrength = 0.42f;
                 _crystalBeatLights[i] = l;
+
+                // 2x back concert rim spots (Forward+ clustered)
+                var rimGo = new GameObject($"CrystalRimLight_{i}");
+                rimGo.transform.SetParent(lightsGroup.transform, false);
+                rimGo.transform.localPosition = new Vector3(coneX[i] * 1.65f, 2.30f, -1.75f);
+                rimGo.transform.LookAt(root.position + new Vector3(0f, 1.05f, 0f));
+                var rl = rimGo.AddComponent<Light>();
+                rl.type = LightType.Spot;
+                rl.spotAngle = 58f;
+                rl.range = 7.5f;
+                rl.color = i == 0 ? new Color(0.98f, 0.52f, 0.82f) : new Color(0.38f, 0.86f, 1.00f);
+                rl.intensity = 1.45f;
+                rl.shadows = LightShadows.None;
+                _crystalBeatLights[2 + i] = rl;
+
+                // 2x under-stage cyan/violet floor uplights (Forward+ clustered)
+                var upGo = new GameObject($"CrystalFloorUplight_{i}");
+                upGo.transform.SetParent(lightsGroup.transform, false);
+                upGo.transform.localPosition = new Vector3(coneX[i] * 1.25f, 0.16f, 0.65f);
+                var ul = upGo.AddComponent<Light>();
+                ul.type = LightType.Point;
+                ul.range = 4.5f;
+                ul.color = i == 0 ? new Color(0.32f, 0.88f, 1.00f) : new Color(0.72f, 0.44f, 1.00f);
+                ul.intensity = 0.85f;
+                ul.shadows = LightShadows.None;
+                _crystalBeatLights[4 + i] = ul;
             }
         }
 

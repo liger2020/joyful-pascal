@@ -33,6 +33,7 @@ STEPS_ORDER: Tuple[str, ...] = (
     "character",
     "mobile_vrm",
     "cozy_desk",
+    "authored_stages",
     "mellow_anims",
     "dance_anims",
 )
@@ -162,6 +163,14 @@ def _step_input_paths(repo_root: Path, step: str) -> List[Path]:
             if art_dir.is_dir():
                 paths.extend(sorted(p for p in art_dir.rglob("*") if p.is_file()))
         return paths
+    if step == "authored_stages":
+        return [
+            repo_root / "scripts" / "stage_art_utils.py",
+            repo_root / "scripts" / "author_modern_loft.py",
+            repo_root / "scripts" / "author_cafe_window.py",
+            repo_root / "scripts" / "author_night_balcony.py",
+            repo_root / "scripts" / "generate_hdri_skyboxes.py",
+        ]
     if step == "mellow_anims":
         return [
             repo_root / "scripts" / "author_mellow_animations.py",
@@ -199,6 +208,21 @@ def _step_output_paths(repo_root: Path, step: str, targets: Sequence[str]) -> Li
         return [repo_root / ANDROID_MOBILE_VRM_REL_PATH]
     if step == "cozy_desk":
         return [r / "Assets" / "Models" / "miyuki_cozy_study_desk.glb" for r in unity_roots]
+    if step == "authored_stages":
+        out = []
+        for r in unity_roots:
+            out.append(r / "Assets" / "Models" / "miyuki_modern_loft.glb")
+            out.append(r / "Assets" / "Models" / "miyuki_cafe_window.glb")
+            out.append(r / "Assets" / "Models" / "miyuki_night_balcony.glb")
+            for hdri in (
+                "HDRI_Morning_Clear.exr",
+                "HDRI_Noon_Daylight.exr",
+                "HDRI_Sunset_Golden.exr",
+                "HDRI_Night_CitySky.exr",
+                "HDRI_Midnight_Neon.exr",
+            ):
+                out.append(r / "Assets" / "Resources" / "HDRI" / hdri)
+        return out
     if step == "mellow_anims":
         out = [r / "Assets" / "Models" / "miyuki_mellow_animations.glb" for r in unity_roots]
         if "android" in targets:
@@ -236,7 +260,7 @@ def validate_step_preconditions(repo_root: Path, step: str, blender_exe: str, dr
         if not dry_run and not root_vrm.is_file():
             raise FileNotFoundError(f"Missing root shiba_miyuki.vrm required by {step}: {root_vrm}")
 
-    if not dry_run and step in ("character", "cozy_desk", "mellow_anims", "dance_anims"):
+    if not dry_run and step in ("character", "cozy_desk", "authored_stages", "mellow_anims", "dance_anims"):
         if not Path(blender_exe).exists():
             raise FileNotFoundError(f"Blender executable not found: {blender_exe}")
 
@@ -337,6 +361,13 @@ def build_step_commands(
         ]]
     if step == "cozy_desk":
         return [[blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_cozy_study_desk.py")]]
+    if step == "authored_stages":
+        return [
+            [blender_exe, "--background", "--python", str(repo_root / "scripts" / "generate_hdri_skyboxes.py")],
+            [blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_modern_loft.py")],
+            [blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_cafe_window.py")],
+            [blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_night_balcony.py")],
+        ]
     if step == "mellow_anims":
         return [[blender_exe, "--background", "--python", str(repo_root / "scripts" / "author_mellow_animations.py")]]
     if step == "dance_anims":

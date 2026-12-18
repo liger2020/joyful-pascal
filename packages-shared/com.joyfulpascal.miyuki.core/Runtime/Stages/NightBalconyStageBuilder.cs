@@ -12,9 +12,11 @@ namespace JoyfulPascal.Miyuki.Core
     {
         private readonly List<UnityEngine.Object> _ownedAssets;
         private Light _balconyLanternLight;
+        private Light[] _scenePracticalLights;
         private Material _skyMat;
         private Material _fairyGlowMat;
         private Material _lanternGlowMat;
+        private Material _skylineMat;
         private Material[] _cityWindowMats;
         private Material[] _starMats;
 
@@ -26,20 +28,56 @@ namespace JoyfulPascal.Miyuki.Core
         public void ClearRefs()
         {
             _balconyLanternLight = null;
+            _scenePracticalLights = null;
             _skyMat = null;
             _fairyGlowMat = null;
             _lanternGlowMat = null;
+            _skylineMat = null;
             _cityWindowMats = null;
             _starMats = null;
         }
 
+        public void BindExistingIfNeeded(GameObject nightBalconyRoot)
+        {
+            if (nightBalconyRoot == null) return;
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0) return;
+            _scenePracticalLights = nightBalconyRoot.GetComponentsInChildren<Light>(true);
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
+            {
+                _balconyLanternLight = _scenePracticalLights[0];
+            }
+            MeshRenderer[] mrs = nightBalconyRoot.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < mrs.Length; i++)
+            {
+                Material[] mats = mrs[i] != null ? mrs[i].sharedMaterials : null;
+                if (mats == null) continue;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    Material mat = mats[m];
+                    if (mat == null) continue;
+                    string mn = mat.name ?? string.Empty;
+                    if (_fairyGlowMat == null && mn.IndexOf("FairyGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _fairyGlowMat = mat;
+                    else if (_lanternGlowMat == null && mn.IndexOf("LanternGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _lanternGlowMat = mat;
+                    else if (_skylineMat == null && mn.IndexOf("Balcony_Skyline", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _skylineMat = mat;
+                }
+            }
+        }
+
         public GameObject EnsureBuilt(Transform parent, ref GameObject nightBalconyRoot, bool active)
         {
-            if (nightBalconyRoot != null) return nightBalconyRoot;
+            if (nightBalconyRoot != null)
+            {
+                BindExistingIfNeeded(nightBalconyRoot);
+                return nightBalconyRoot;
+            }
             Transform existing = parent.Find("NightBalconyRoot");
             if (existing != null)
             {
                 nightBalconyRoot = existing.gameObject;
+                BindExistingIfNeeded(nightBalconyRoot);
                 return nightBalconyRoot;
             }
 
@@ -206,7 +244,21 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void ApplyMood(string lowerMood, Color lampCol)
         {
-            if (_balconyLanternLight != null)
+            float scale = lowerMood.Contains("daylight") ? 0.55f : 1.25f;
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
+            {
+                for (int i = 0; i < _scenePracticalLights.Length; i++)
+                {
+                    Light l = _scenePracticalLights[i];
+                    if (l == null) continue;
+                    bool isMoon = (l.name ?? string.Empty).IndexOf("Moon", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                    l.color = isMoon
+                        ? (lowerMood.Contains("sunset") ? new Color(1.0f, 0.64f, 0.42f) : new Color(0.56f, 0.74f, 1.0f))
+                        : Color.Lerp(lampCol, new Color(1.0f, 0.78f, 0.42f), 0.45f);
+                    l.intensity = isMoon ? 1.35f : (l.name.Contains("Lantern") ? 1.40f : 1.05f) * scale;
+                }
+            }
+            else if (_balconyLanternLight != null)
             {
                 _balconyLanternLight.color = Color.Lerp(lampCol, new Color(1.0f, 0.76f, 0.38f), 0.45f);
                 _balconyLanternLight.intensity = lowerMood.Contains("daylight") ? 0.65f : 1.50f;
@@ -225,7 +277,8 @@ namespace JoyfulPascal.Miyuki.Core
             if (_fairyGlowMat != null)
             {
                 Color fairy = Color.Lerp(lampCol, new Color(1.0f, 0.84f, 0.46f), 0.5f);
-                StageBuilderUtilities.SetMatColor(_fairyGlowMat, fairy * 1.15f);
+                if (_fairyGlowMat.HasProperty("_EmissionColor")) _fairyGlowMat.SetColor("_EmissionColor", fairy * (2.4f * scale));
+                else StageBuilderUtilities.SetMatColor(_fairyGlowMat, fairy * 1.15f);
             }
         }
 
@@ -236,19 +289,48 @@ namespace JoyfulPascal.Miyuki.Core
                 Color nightTinted = Color.Lerp(skyCol, new Color(0.06f, 0.09f, 0.22f, 1f), period == WorkPeriod.Night ? 0.75f : 0.22f);
                 StageBuilderUtilities.SetMatColor(_skyMat, nightTinted);
             }
-            if (_balconyLanternLight != null)
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
+            {
+                for (int i = 0; i < _scenePracticalLights.Length; i++)
+                {
+                    Light l = _scenePracticalLights[i];
+                    if (l == null) continue;
+                    bool isMoon = (l.name ?? string.Empty).IndexOf("Moon", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (isMoon)
+                    {
+                        l.color = period == WorkPeriod.Sunset ? new Color(1.0f, 0.66f, 0.42f) : new Color(0.56f, 0.74f, 1.0f);
+                        l.intensity = period == WorkPeriod.Noon ? 0.85f : 1.35f;
+                    }
+                    else
+                    {
+                        l.intensity = (l.name.Contains("Lantern") ? 1.25f : 0.95f) * lampBoost;
+                    }
+                }
+            }
+            else if (_balconyLanternLight != null)
             {
                 _balconyLanternLight.intensity = 1.15f * lampBoost;
             }
             if (_fairyGlowMat != null)
             {
-                float glowScale = period == WorkPeriod.Noon ? 0.45f : (period == WorkPeriod.Morning ? 0.65f : 1.25f);
-                StageBuilderUtilities.SetMatColor(_fairyGlowMat, new Color(1.0f, 0.82f, 0.44f, 1f) * glowScale);
+                float glowScale = period == WorkPeriod.Noon ? 0.45f : (period == WorkPeriod.Morning ? 0.65f : 1.35f);
+                if (_fairyGlowMat.HasProperty("_EmissionColor"))
+                    _fairyGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (2.2f * glowScale));
+                else
+                    StageBuilderUtilities.SetMatColor(_fairyGlowMat, new Color(1.0f, 0.82f, 0.44f, 1f) * glowScale);
             }
             if (_lanternGlowMat != null)
             {
-                float lGlow = period == WorkPeriod.Noon ? 0.4f : 1.0f;
-                StageBuilderUtilities.SetMatColor(_lanternGlowMat, new Color(1.0f, 0.76f, 0.38f, 1f) * lGlow);
+                float lGlow = period == WorkPeriod.Noon ? 0.4f : 1.15f;
+                if (_lanternGlowMat.HasProperty("_EmissionColor"))
+                    _lanternGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.74f, 0.36f, 1f) * (2.0f * lGlow));
+                else
+                    StageBuilderUtilities.SetMatColor(_lanternGlowMat, new Color(1.0f, 0.76f, 0.38f, 1f) * lGlow);
+            }
+            if (_skylineMat != null && _skylineMat.HasProperty("_EmissionColor"))
+            {
+                float winScale = period == WorkPeriod.Noon ? 0.22f : (period == WorkPeriod.Morning ? 0.42f : 1.35f);
+                _skylineMat.SetColor("_EmissionColor", new Color(0.95f, 0.88f, 0.76f, 1f) * winScale);
             }
             if (_cityWindowMats != null)
             {

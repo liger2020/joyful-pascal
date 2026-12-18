@@ -17,6 +17,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             public Renderer renderer;
             public bool receiveShadows;
+            public uint renderingLayerMask;
         }
 
         [Serializable]
@@ -109,7 +110,8 @@ namespace JoyfulPascal.Miyuki.Core
                     _renderers[rend] = new RendererEntry
                     {
                         renderer = rend,
-                        receiveShadows = rend.receiveShadows
+                        receiveShadows = rend.receiveShadows,
+                        renderingLayerMask = rend.renderingLayerMask
                     };
                 }
 
@@ -178,6 +180,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (entry?.renderer != null)
                 {
                     entry.renderer.receiveShadows = entry.receiveShadows;
+                    entry.renderer.renderingLayerMask = entry.renderingLayerMask;
                 }
             }
 
@@ -232,6 +235,7 @@ namespace JoyfulPascal.Miyuki.Core
         public const string HairAnisoShaderName = "JoyfulPascal/SemiRealisticHairAniso";
         public const string EyeCorneaShaderName = "JoyfulPascal/SemiRealisticEyeCornea";
         public const string UrpLitShaderName = "Universal Render Pipeline/Lit";
+        public const uint PbrCharacterLightLayerBit = 1u << 1;
 
         private static readonly string[] StaleMToonKeywords =
         {
@@ -284,6 +288,7 @@ namespace JoyfulPascal.Miyuki.Core
                 }
 
                 rend.receiveShadows = rendererHasOpaqueShadowSurface;
+                rend.renderingLayerMask |= PbrCharacterLightLayerBit;
             }
         }
 
@@ -390,8 +395,8 @@ namespace JoyfulPascal.Miyuki.Core
                 mat.DisableKeyword("_EMISSION");
                 if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", isFace ? 0.34f : 0.36f);
                 if (mat.HasProperty("_SssStrength")) mat.SetFloat("_SssStrength", isFace ? 0.44f : 0.38f);
-                if (mat.HasProperty("_WrapFactor")) mat.SetFloat("_WrapFactor", 0.28f);
-                if (mat.HasProperty("_IblIntensity")) mat.SetFloat("_IblIntensity", 0.78f);
+                if (mat.HasProperty("_WrapFactor")) mat.SetFloat("_WrapFactor", 0.30f);
+                if (mat.HasProperty("_IblIntensity")) mat.SetFloat("_IblIntensity", 0.85f);
                 if (wasAlphaTest) mat.EnableKeyword("_ALPHATEST_ON");
                 else mat.DisableKeyword("_ALPHATEST_ON");
                 mat.renderQueue = wasAlphaTest ? (int)RenderQueue.AlphaTest : (int)RenderQueue.Geometry;

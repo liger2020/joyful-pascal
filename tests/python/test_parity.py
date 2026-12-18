@@ -33,7 +33,9 @@ def _make_synthetic_repo(root: Path) -> Path:
         models = p / "Assets" / "Models"
         models.mkdir(parents=True, exist_ok=True)
         for rel in parity.BINARY_PARITY_PATHS:
-            (p / rel).write_bytes(b"identical-binary-" + rel.encode("utf-8"))
+            target_bin = p / rel
+            target_bin.parent.mkdir(parents=True, exist_ok=True)
+            target_bin.write_bytes(b"identical-binary-" + rel.encode("utf-8"))
 
         specs = p / "Assets" / "Resources" / "Textures" / "SpecMasks"
         specs.mkdir(parents=True, exist_ok=True)

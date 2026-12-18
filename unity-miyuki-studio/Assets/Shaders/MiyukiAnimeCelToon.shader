@@ -84,14 +84,16 @@ Shader "JoyfulPascal/AnimeCelToon"
             #pragma fragment frag
             #pragma target 3.0
 
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -468,6 +470,7 @@ Shader "JoyfulPascal/AnimeCelToon"
                 // Additional lights (shadowed flower desk lamp spot light + holo glow)
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
+                uint meshRenderingLayers = GetMeshRenderingLayer();
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;
                 inputData.normalWS = N;
@@ -476,9 +479,14 @@ Shader "JoyfulPascal/AnimeCelToon"
 
                 LIGHT_LOOP_BEGIN(lightCount)
                     Light addLight = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
-                    half addNdotL = saturate(dot(N, addLight.direction));
-                    half addRamp = smoothstep(0.02h, 0.24h, addNdotL) * addLight.distanceAttenuation * addLight.shadowAttenuation;
-                    col += baseAlb * addLight.color * (addRamp * 0.88h);
+                    #ifdef _LIGHT_LAYERS
+                    if (IsMatchingLightLayer(addLight.layerMask, meshRenderingLayers))
+                    #endif
+                    {
+                        half addNdotL = saturate(dot(N, addLight.direction));
+                        half addRamp = smoothstep(0.02h, 0.24h, addNdotL) * addLight.distanceAttenuation * addLight.shadowAttenuation;
+                        col += baseAlb * addLight.color * (addRamp * 0.88h);
+                    }
                 LIGHT_LOOP_END
                 #endif
 
@@ -668,6 +676,7 @@ Shader "JoyfulPascal/AnimeCelToon"
             HLSLPROGRAM
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"

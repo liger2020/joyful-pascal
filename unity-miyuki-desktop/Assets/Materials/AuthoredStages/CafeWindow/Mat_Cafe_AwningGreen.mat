@@ -1,0 +1,77 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Mat_Cafe_AwningGreen
+  m_Shader: {fileID: 4800000, guid: f5e9e397c7adf654fa88f970bc2b73ad, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: 2000
+  stringTagMap:
+    RenderType: Opaque
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BumpMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _EmissionMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GiDayMap:
+        m_Texture: {fileID: 2800000, guid: 8bfcaf86539acd44591af0e5d8a06bd4, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GiNightMap:
+        m_Texture: {fileID: 2800000, guid: e0e6678f4c68ea84390c27afdc642b7d, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GiSunsetMap:
+        m_Texture: {fileID: 2800000, guid: 790adf956ae9abc4db11e43e265dcfde, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MetallicGlossMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _BumpScale: 0.85
+    - _CelBlend: -1
+    - _Cull: 2
+    - _DstBlend: 0
+    - _FogInfluence: 0.12
+    - _GiStrength: 0.95
+    - _GlassMode: 0
+    - _GlassOpacity: 0.24
+    - _IblIntensity: 0.78
+    - _Metallic: 0
+    - _OcclusionStrength: 0.6
+    - _RainGlassIntensity: 0
+    - _Smoothness: 0.16
+    - _SrcBlend: 1
+    - _UseBakedGi: 1
+    - _ZWrite: 1
+    m_Colors:
+    - _BaseColor: {r: 0.4613561, g: 0.64995635, b: 0.5657283, a: 1}
+    - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

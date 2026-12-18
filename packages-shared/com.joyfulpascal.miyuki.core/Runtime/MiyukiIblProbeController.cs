@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace JoyfulPascal.Miyuki.Core
 {
@@ -27,6 +29,8 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         private Cubemap _cubemap;
+        private Cubemap _activeHdriCubemap;
+        private readonly Dictionary<string, Cubemap> _hdriCache = new Dictionary<string, Cubemap>(8, StringComparer.Ordinal);
         private ReflectionProbe _probe;
         private Light _frontFillLight;
         private Color[] _faceBuffer;
@@ -36,6 +40,7 @@ namespace JoyfulPascal.Miyuki.Core
         private WorkPeriod _cachedWorkPeriod = WorkPeriod.Night;
         private string _cachedEnvPreset = "Studio Dark";
         private bool _cachedFrontFill = true;
+        private float _cachedTonemapComp = 1.0f;
         private bool _customCubemapActive;
         private Color _customAmbientTint = new Color(0.55f, 0.55f, 0.65f, 1f);
         private Color _customKeyTint = new Color(1.0f, 0.85f, 0.65f, 1f);
@@ -44,26 +49,69 @@ namespace JoyfulPascal.Miyuki.Core
         public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public Cubemap ActiveCubemap => _cubemap;
+        public Cubemap ActiveHdriCubemap => _activeHdriCubemap;
         public ReflectionProbe Probe => _probe;
+        public Light FrontFillLight => _frontFillLight;
         public bool IsIblActive => (_cachedIblActive || _customCubemapActive) && _probe != null && _probe.enabled;
         public bool IsCustomCubemapActive => _customCubemapActive;
         public WorkPeriod LastWorkPeriod => _cachedWorkPeriod;
         public string LastEnvironmentPreset => _cachedEnvPreset;
+        public float LastTonemapCompensation => _cachedTonemapComp;
+
+        public static string ResolveHdriResourcePath(WorkPeriod period, string envPreset)
+        {
+            string norm = NormalizeEnvPreset(envPreset);
+            if (string.Equals(norm, "Midnight Neon", StringComparison.Ordinal)) return "HDRI/HDRI_Midnight_Neon";
+            if (string.Equals(norm, "Daylight Sun", StringComparison.Ordinal)) return "HDRI/HDRI_Noon_Daylight";
+            if (string.Equals(norm, "Sunset Warmth", StringComparison.Ordinal)) return "HDRI/HDRI_Sunset_Golden";
+            WorkPeriod concrete = ResolveConcretePeriod(period);
+            return concrete switch
+            {
+                WorkPeriod.Morning => "HDRI/HDRI_Morning_Clear",
+                WorkPeriod.Noon => "HDRI/HDRI_Noon_Daylight",
+                WorkPeriod.Sunset => "HDRI/HDRI_Sunset_Golden",
+                _ => "HDRI/HDRI_Night_CitySky"
+            };
+        }
+
+        private Cubemap LoadBundledHdriCubemap(WorkPeriod period, string envPreset)
+        {
+            string path = ResolveHdriResourcePath(period, envPreset);
+            if (_hdriCache.TryGetValue(path, out Cubemap cached) && cached != null)
+            {
+                return cached;
+            }
+            Cubemap loaded = Resources.Load<Cubemap>(path);
+            if (loaded != null)
+            {
+                _hdriCache[path] = loaded;
+            }
+            return loaded;
+        }
 
         private void OnDestroy()
         {
             ReleaseResources();
         }
 
-        public void SetPbrIblActive(bool active, WorkPeriod period, string environmentPreset = "Studio Dark", bool enableFrontFill = true)
+        public void SetPbrIblActive(
+            bool active,
+            WorkPeriod period,
+            string environmentPreset = "Studio Dark",
+            bool enableFrontFill = true,
+            float tonemapComp = 1.0f)
         {
             WorkPeriod resolvedPeriod = ResolveConcretePeriod(period);
             string normEnv = NormalizeEnvPreset(environmentPreset);
+            float safeComp = (!float.IsNaN(tonemapComp) && !float.IsInfinity(tonemapComp))
+                ? Mathf.Clamp(tonemapComp, 0.85f, 1.35f)
+                : 1.0f;
 
             if (_hasCachedKey &&
                 _cachedIblActive == active &&
                 _cachedWorkPeriod == resolvedPeriod &&
                 _cachedFrontFill == (active && enableFrontFill) &&
+                Mathf.Approximately(_cachedTonemapComp, active ? safeComp : 1.0f) &&
                 string.Equals(_cachedEnvPreset, normEnv, StringComparison.Ordinal) &&
                 (!active || (_cubemap != null && _probe != null)))
             {
@@ -75,12 +123,17 @@ namespace JoyfulPascal.Miyuki.Core
             _cachedWorkPeriod = resolvedPeriod;
             _cachedEnvPreset = normEnv;
             _cachedFrontFill = active && enableFrontFill;
+            _cachedTonemapComp = active ? safeComp : 1.0f;
 
             if (!active)
             {
                 if (_customCubemapActive)
                 {
                     if (_frontFillLight != null) _frontFillLight.enabled = false;
+                    if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                    {
+                        Shader.SetGlobalFloat("_MiyukiPbrTonemapComp", 1.0f);
+                    }
                     return;
                 }
                 if (_probe != null)
@@ -91,24 +144,32 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     _frontFillLight.enabled = false;
                 }
+                _activeHdriCubemap = null;
                 if (MiyukiAvatarContext.CanWriteGlobals(_context))
                 {
                     RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
                     RenderSettings.customReflectionTexture = null;
+                    ClearCalibratedIrradianceGlobals();
                 }
                 return;
             }
 
             EnsureProbeAndCubemap();
+            IblPalette activePal;
             if (_customCubemapActive)
             {
-                RebuildCubemapFromPalette(BuildSplatPalette(_customAmbientTint, _customKeyTint));
+                activePal = BuildSplatPalette(_customAmbientTint, _customKeyTint);
+                RebuildCubemapFromPalette(activePal);
+                _activeHdriCubemap = null;
+                _probe.customBakedTexture = _cubemap;
             }
             else
             {
-                RebuildCubemap(resolvedPeriod, normEnv);
+                activePal = BuildPalette(resolvedPeriod, normEnv);
+                RebuildCubemapFromPalette(activePal);
+                _activeHdriCubemap = LoadBundledHdriCubemap(resolvedPeriod, normEnv);
+                _probe.customBakedTexture = _activeHdriCubemap != null ? _activeHdriCubemap : _cubemap;
             }
-            _probe.customBakedTexture = _cubemap;
             _probe.enabled = true;
             if (enableFrontFill) ConfigureFrontFillLight(resolvedPeriod, normEnv);
             else if (_frontFillLight != null) _frontFillLight.enabled = false;
@@ -116,6 +177,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
                 RenderSettings.customReflectionTexture = _cubemap;
+                UploadCalibratedIrradianceGlobals(activePal, _cachedTonemapComp);
             }
         }
 
@@ -124,7 +186,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (_customCubemapActive) return;
             if (!_cachedIblActive) return;
             string effectivePreset = string.IsNullOrWhiteSpace(environmentPreset) ? _cachedEnvPreset : environmentPreset;
-            SetPbrIblActive(true, period, effectivePreset);
+            SetPbrIblActive(true, period, effectivePreset, _cachedFrontFill, _cachedTonemapComp);
         }
 
         /// <summary>
@@ -156,15 +218,17 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (_cachedIblActive)
             {
-                SetPbrIblActive(true, _cachedWorkPeriod, _cachedEnvPreset, _cachedFrontFill);
+                SetPbrIblActive(true, _cachedWorkPeriod, _cachedEnvPreset, _cachedFrontFill, _cachedTonemapComp);
             }
             else
             {
                 if (_probe != null) _probe.enabled = false;
+                _activeHdriCubemap = null;
                 if (MiyukiAvatarContext.CanWriteGlobals(_context))
                 {
                     RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
                     RenderSettings.customReflectionTexture = null;
+                    ClearCalibratedIrradianceGlobals();
                 }
             }
         }
@@ -277,9 +341,10 @@ namespace JoyfulPascal.Miyuki.Core
                 }
                 _probe.mode = ReflectionProbeMode.Custom;
                 _probe.boxProjection = false;
-                _probe.importance = 2;
+                _probe.importance = 10;
                 _probe.intensity = 1.0f;
-                _probe.size = new Vector3(12f, 8f, 12f);
+                _probe.blendDistance = 2.0f;
+                _probe.size = new Vector3(16f, 10f, 16f);
                 _probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
             }
         }
@@ -292,10 +357,12 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
                     RenderSettings.customReflectionTexture = null;
+                    ClearCalibratedIrradianceGlobals();
                 }
                 _cachedIblActive = false;
                 _customCubemapActive = false;
             }
+            _activeHdriCubemap = null;
 
             if (_cubemap != null)
             {
@@ -327,6 +394,42 @@ namespace JoyfulPascal.Miyuki.Core
             _hasCachedKey = false;
         }
 
+        private static void UploadCalibratedIrradianceGlobals(in IblPalette pal, float tonemapComp)
+        {
+            // Maintain a calibrated linear irradiance floor so PBR skin stays warm without overexposing multi-light stages
+            Color sky = Color.Lerp(new Color(0.42f, 0.44f, 0.50f), pal.skyTop * 0.60f + pal.horizon * 0.40f, 0.55f);
+            Color eq = Color.Lerp(new Color(0.40f, 0.38f, 0.42f), pal.horizon * 0.62f + pal.keyLobeColor * 0.28f, 0.55f);
+            Color grd = Color.Lerp(new Color(0.28f, 0.27f, 0.30f), pal.groundBounce * 0.72f + pal.horizon * 0.22f, 0.55f);
+
+            sky = EnsureMinLuminance(sky, 0.38f);
+            eq = EnsureMinLuminance(eq, 0.34f);
+            grd = EnsureMinLuminance(grd, 0.26f);
+
+            Shader.SetGlobalVector("_MiyukiPbrSkyIrradiance", new Vector4(sky.r, sky.g, sky.b, 1.0f));
+            Shader.SetGlobalVector("_MiyukiPbrEquatorIrradiance", new Vector4(eq.r, eq.g, eq.b, 1.0f));
+            Shader.SetGlobalVector("_MiyukiPbrGroundIrradiance", new Vector4(grd.r, grd.g, grd.b, 1.0f));
+            Shader.SetGlobalFloat("_MiyukiPbrTonemapComp", tonemapComp);
+        }
+
+        private static void ClearCalibratedIrradianceGlobals()
+        {
+            Shader.SetGlobalVector("_MiyukiPbrSkyIrradiance", Vector4.zero);
+            Shader.SetGlobalVector("_MiyukiPbrEquatorIrradiance", Vector4.zero);
+            Shader.SetGlobalVector("_MiyukiPbrGroundIrradiance", Vector4.zero);
+            Shader.SetGlobalFloat("_MiyukiPbrTonemapComp", 1.0f);
+        }
+
+        private static Color EnsureMinLuminance(Color c, float minLuma)
+        {
+            float luma = c.r * 0.2126f + c.g * 0.7152f + c.b * 0.0722f;
+            if (luma < minLuma)
+            {
+                float lift = minLuma - luma;
+                return new Color(c.r + lift, c.g + lift, c.b + lift, 1f);
+            }
+            return c;
+        }
+
         private void ConfigureFrontFillLight(WorkPeriod period, string envPreset)
         {
             if (_frontFillLight == null)
@@ -338,8 +441,6 @@ namespace JoyfulPascal.Miyuki.Core
                     lightGo.transform.SetParent(transform, false);
                 }
                 lightGo.hideFlags = HideFlags.DontSave;
-                lightGo.transform.position = new Vector3(0.52f, 1.52f, 1.38f);
-                lightGo.transform.LookAt(new Vector3(0f, 1.12f, 0.02f));
 
                 _frontFillLight = lightGo.GetComponent<Light>();
                 if (_frontFillLight == null)
@@ -347,16 +448,27 @@ namespace JoyfulPascal.Miyuki.Core
                     _frontFillLight = lightGo.AddComponent<Light>();
                 }
                 _frontFillLight.type = LightType.Spot;
-                _frontFillLight.range = 2.85f;
-                _frontFillLight.spotAngle = 40f;
-                _frontFillLight.innerSpotAngle = 15f;
                 _frontFillLight.shadows = LightShadows.None;
                 _frontFillLight.renderMode = LightRenderMode.ForcePixel;
             }
 
+            // Wide formation coverage (x in [-2.4, 2.4]) isolated strictly to URP Rendering Layer 2 (PBR avatars only)
+            _frontFillLight.transform.position = new Vector3(0.45f, 1.85f, 2.35f);
+            _frontFillLight.transform.LookAt(new Vector3(0f, 1.05f, 0f));
+            _frontFillLight.range = 8.5f;
+            _frontFillLight.spotAngle = 92f;
+            _frontFillLight.innerSpotAngle = 45f;
+
+            var urpLightData = _frontFillLight.GetComponent<UniversalAdditionalLightData>();
+            if (urpLightData == null)
+            {
+                urpLightData = _frontFillLight.gameObject.AddComponent<UniversalAdditionalLightData>();
+            }
+            urpLightData.renderingLayers = (RenderingLayerMask)MiyukiPbrMaterialUtility.PbrCharacterLightLayerBit;
+
             IblPalette pal = BuildPalette(period, envPreset);
-            Color fillCol = Color.Lerp(Color.white, pal.keyLobeColor, 0.65f);
-            float fillInt = period == WorkPeriod.Night ? 1.45f : (period == WorkPeriod.Sunset ? 1.95f : (period == WorkPeriod.Morning ? 2.15f : 2.35f));
+            Color fillCol = Color.Lerp(Color.white, pal.keyLobeColor, 0.45f);
+            float fillInt = period == WorkPeriod.Night ? 0.65f : (period == WorkPeriod.Sunset ? 0.80f : (period == WorkPeriod.Morning ? 0.85f : 0.90f));
             _frontFillLight.color = fillCol;
             _frontFillLight.intensity = fillInt;
             _frontFillLight.enabled = true;

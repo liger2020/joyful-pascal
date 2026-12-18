@@ -40,9 +40,16 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
-            #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
 
             #include "./MiyukiPbrCommon.hlsl"
 
@@ -158,32 +165,40 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
                 float3 specDirect = EvaluateGGXSpecular(N, V, L, corneaF0, corneaRoughness) * _CatchlightBoost * corneaMask;
                 half3 direct = (albedo * (wrapDiff * shadowAtten + scleraSss) + (half3)specDirect * shadowAtten) * mainLight.color;
 
+                float2 screenUV = GetNormalizedScreenSpaceUV(input.pos);
                 #if defined(_ADDITIONAL_LIGHTS)
                     uint lightCount = GetAdditionalLightsCount();
+                    uint meshRenderingLayers = GetMeshRenderingLayer();
                     InputData inputData = (InputData)0;
                     inputData.positionWS = input.positionWS;
                     inputData.normalWS = N;
                     inputData.viewDirectionWS = V;
-                    inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.pos);
+                    inputData.normalizedScreenSpaceUV = screenUV;
                     LIGHT_LOOP_BEGIN(lightCount)
                         Light addLight = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
-                        float3 addL = normalize(addLight.direction);
-                        half addAtten = addLight.distanceAttenuation * addLight.shadowAttenuation;
-                        float addWrap = EvaluateWrapDiffuse(dot(N, addL), 0.32);
-                        half3 addSpec = (half3)EvaluateGGXSpecular(N, V, addL, corneaF0, corneaRoughness) * (_CatchlightBoost * 0.65h * (half)corneaMask);
-                        direct += (albedo * addWrap + addSpec) * addLight.color * addAtten;
+                        #ifdef _LIGHT_LAYERS
+                        if (IsMatchingLightLayer(addLight.layerMask, meshRenderingLayers))
+                        #endif
+                        {
+                            float3 addL = normalize(addLight.direction);
+                            half addAtten = addLight.distanceAttenuation * lerp(0.55h, 1.0h, addLight.shadowAttenuation);
+                            float addWrap = EvaluateWrapDiffuse(dot(N, addL), 0.32);
+                            half3 addSpec = (half3)EvaluateGGXSpecular(N, V, addL, corneaF0, corneaRoughness) * (_CatchlightBoost * 0.65h * (half)corneaMask);
+                            direct += (albedo * addWrap + addSpec) * addLight.color * addAtten;
+                        }
                     LIGHT_LOOP_END
                 #endif
 
-                // Sharp Fresnel IBL cornea catchlight reflection
+                // Sharp Fresnel IBL cornea catchlight reflection (URP 17 Forward+ clustered probe)
                 float3 R = reflect(-V, N);
                 float ndotv = saturate(dot(N, V));
                 float fresnel = MiyukiFresnelSchlick(corneaF0, ndotv).x;
-                half3 envCatchlight = GlossyEnvironmentReflection(R, corneaRoughness, 1.0h);
-                half3 shGI = max(SampleSH(N), half3(0.32h, 0.32h, 0.34h));
-                half3 ibl = (albedo * shGI * 0.78h + envCatchlight * (fresnel * _CatchlightBoost * (half)corneaMask)) * _IblIntensity;
+                half3 envCatchlight = GlossyEnvironmentReflection((half3)R, input.positionWS, (half)corneaRoughness, 1.0h, screenUV);
+                half3 shGI = EvaluateCalibratedPbrIrradiance(N);
+                half3 ibl = (albedo * shGI * 0.80h + envCatchlight * (fresnel * _CatchlightBoost * (half)corneaMask)) * _IblIntensity;
 
-                half3 col = direct + ibl;
+                half tonemapComp = _MiyukiPbrTonemapComp > 0.01 ? (half)_MiyukiPbrTonemapComp : 1.0h;
+                half3 col = (direct + ibl) * tonemapComp;
                 col = MixFog(col, input.fogCoord);
                 return half4(col, 1.0h);
             }
@@ -203,6 +218,7 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
             #pragma multi_compile_instancing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
@@ -219,6 +235,7 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
             CBUFFER_END
 
             float3 _LightDirection;
+            float3 _LightPosition;
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings ShadowPassVertex(Attributes input)
@@ -228,7 +245,12 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 posWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normWS = TransformObjectToWorldNormal(input.normalOS);
-                o.positionCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, _LightDirection));
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirWS = normalize(_LightPosition - posWS);
+                #else
+                    float3 lightDirWS = _LightDirection;
+                #endif
+                o.positionCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
                 return o;
             }
             half4 ShadowPassFragment(Varyings input) : SV_Target { return 0; }

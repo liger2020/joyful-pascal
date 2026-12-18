@@ -380,7 +380,9 @@ namespace JoyfulPascal.Miyuki.Core
             MiyukiOutlineRenderFeature.SuppressOutlines = !anyAnimeToon;
             urpRig?.SetRenderStyleTonemappingOverride(allPbr ? ResolvedAvatarRenderProfile.SemiRealisticPbr : ResolvedAvatarRenderProfile.AnimeToon);
             WorkPeriod period = primaryCtx?.EnvironmentDirector != null ? primaryCtx.EnvironmentDirector.ResolvedWorkPeriod : WorkPeriod.Night;
-            primaryCtx?.IblProbeController?.SetPbrIblActive(anyPbr, period, enableFrontFill: allPbr);
+            float mixedTonemapComp = (anyPbr && !allPbr) ? 0.96f : 1.0f;
+            // Light Layer 2 isolates MiyukiPbrFrontFillLight strictly to PBR dancers so mixed squads stay balanced
+            primaryCtx?.IblProbeController?.SetPbrIblActive(anyPbr, period, enableFrontFill: anyPbr, tonemapComp: mixedTonemapComp);
         }
 
         internal static void RestorePrimaryStyleArbitration(

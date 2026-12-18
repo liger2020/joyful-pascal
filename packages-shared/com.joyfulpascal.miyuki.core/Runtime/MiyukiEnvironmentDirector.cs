@@ -147,6 +147,8 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<Material, Color> _baseMToonRimColors = new Dictionary<Material, Color>();
         private Material _runtimeParticleMat;
         private Material _runtimeAlphaParticleMat;
+        private Material _panoramicSkyboxMat;
+        private bool _skyboxAppliedByDirector;
         private Texture2D _runtimeParticleTex;
         private Texture2D _deskLampSpotCookie;
         private MiyukiIblProbeController _iblProbeController;
@@ -249,6 +251,19 @@ namespace JoyfulPascal.Miyuki.Core
                 if (Application.isPlaying) Destroy(_deskLampSpotCookie);
                 else DestroyImmediate(_deskLampSpotCookie);
                 _deskLampSpotCookie = null;
+            }
+            if (_panoramicSkyboxMat != null)
+            {
+                if (MiyukiAvatarContext.CanWriteGlobals(_context))
+                {
+                    if (RenderSettings.skybox == _panoramicSkyboxMat) RenderSettings.skybox = null;
+                    Shader.SetGlobalFloat("_MiyukiFogDensity", 0f);
+                    Shader.SetGlobalFloat("_MiyukiRainGlassIntensity", 0f);
+                }
+                if (Application.isPlaying) Destroy(_panoramicSkyboxMat);
+                else DestroyImmediate(_panoramicSkyboxMat);
+                _panoramicSkyboxMat = null;
+                _skyboxAppliedByDirector = false;
             }
         }
 
@@ -913,11 +928,98 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             WorkPeriod resolvedPeriod = ResolvedWorkPeriod;
+            ApplyStageSkyboxAndFog(s, resolvedPeriod);
             if (_iblProbeController != null)
             {
                 _iblProbeController.EnsureForWorkPeriod(resolvedPeriod);
             }
             OnLookStateApplied?.Invoke(resolvedPeriod);
+        }
+
+        private void ApplyStageSkyboxAndFog(in EnvironmentLookState s, WorkPeriod resolvedPeriod)
+        {
+            if (!MiyukiAvatarContext.CanWriteGlobals(_context)) return;
+
+            bool isOpaqueStage = backdropController != null &&
+                !backdropController.IsArHidden &&
+                backdropController.gameObject.activeInHierarchy;
+            bool isModernLoft = isOpaqueStage && !backdropController.IsDanceMode && backdropController.ActivePreset == StudioBackdropPreset.ModernLoft;
+            bool isCafeWindow = isOpaqueStage && !backdropController.IsDanceMode && backdropController.ActivePreset == StudioBackdropPreset.CafeWindow;
+            bool isNightBalcony = isOpaqueStage &&
+                ((!backdropController.IsDanceMode && backdropController.ActivePreset == StudioBackdropPreset.NightBalcony) ||
+                 (backdropController.IsDanceMode && backdropController.ActiveDanceStageMode == DanceStageMode.NightBalcony));
+
+            bool wantPanoramicSkybox = isModernLoft || isCafeWindow || isNightBalcony;
+            Camera mainCam = _context != null && _context.MainCamera != null ? _context.MainCamera : Camera.main;
+            bool isTransparentOverlay = mainCam != null && mainCam.backgroundColor.a < 0.99f;
+
+            if (wantPanoramicSkybox && !isTransparentOverlay)
+            {
+                string hdriPath = MiyukiIblProbeController.ResolveHdriResourcePath(
+                    resolvedPeriod,
+                    backdropController != null ? backdropController.CurrentMoodPreset : "Studio Dark");
+                Cubemap hdriCube = Resources.Load<Cubemap>(hdriPath);
+                Shader skyShader = Shader.Find("JoyfulPascal/PanoramicSkybox");
+                if (hdriCube != null && skyShader != null)
+                {
+                    if (_panoramicSkyboxMat == null || _panoramicSkyboxMat.shader != skyShader)
+                    {
+                        if (_panoramicSkyboxMat != null)
+                        {
+                            if (Application.isPlaying) Destroy(_panoramicSkyboxMat);
+                            else DestroyImmediate(_panoramicSkyboxMat);
+                        }
+                        _panoramicSkyboxMat = new Material(skyShader)
+                        {
+                            name = "MiyukiPanoramicSkyboxRuntimeMat",
+                            hideFlags = HideFlags.HideAndDontSave
+                        };
+                    }
+                    _panoramicSkyboxMat.SetTexture("_MainTex", hdriCube);
+                    _panoramicSkyboxMat.SetTexture("_SecondTex", hdriCube);
+                    _panoramicSkyboxMat.SetFloat("_Blend", 0f);
+                    Color skyTint = (isNightBalcony && resolvedPeriod == WorkPeriod.Night)
+                        ? new Color(0.46f, 0.52f, 0.78f, 1f)
+                        : Color.white;
+                    _panoramicSkyboxMat.SetColor("_Tint", skyTint);
+                    _panoramicSkyboxMat.SetFloat("_Exposure", (isNightBalcony && resolvedPeriod == WorkPeriod.Night) ? 0.85f : 0.96f);
+                    _panoramicSkyboxMat.SetFloat("_Rotation", isNightBalcony ? 215f : 165f);
+                    _panoramicSkyboxMat.SetFloat("_StarTwinkle", (isNightBalcony && resolvedPeriod == WorkPeriod.Night) ? 1.0f : 0.0f);
+                    RenderSettings.skybox = _panoramicSkyboxMat;
+                    if (mainCam != null)
+                    {
+                        mainCam.clearFlags = CameraClearFlags.Skybox;
+                    }
+                    _skyboxAppliedByDirector = true;
+                }
+
+                // Subtle architectural horizon fog (deep twilight indigo on NightBalcony, light warm haze on Loft/Cafe)
+                Color fogCol = isNightBalcony
+                    ? (resolvedPeriod == WorkPeriod.Night
+                        ? new Color(0.07f, 0.10f, 0.22f, 1f)
+                        : Color.Lerp(s.skyHorizonColor, s.skyTopColor, 0.40f))
+                    : Color.Lerp(s.skyHorizonColor, new Color(0.85f, 0.80f, 0.76f, 1f), 0.15f);
+                Shader.SetGlobalColor("_MiyukiFogColor", fogCol);
+                Shader.SetGlobalFloat("_MiyukiFogDensity", isNightBalcony ? 0.052f : 0.028f);
+                Shader.SetGlobalFloat("_MiyukiFogHeightFalloff", isNightBalcony ? 0.38f : 0.28f);
+                Shader.SetGlobalFloat("_MiyukiFogStartDist", isNightBalcony ? 3.8f : 3.2f);
+            }
+            else
+            {
+                Shader.SetGlobalFloat("_MiyukiFogDensity", 0f);
+                if (_skyboxAppliedByDirector)
+                {
+                    if (RenderSettings.skybox == _panoramicSkyboxMat)
+                    {
+                        RenderSettings.skybox = null;
+                    }
+                    if (mainCam != null && !isTransparentOverlay && mainCam.clearFlags == CameraClearFlags.Skybox)
+                    {
+                        mainCam.clearFlags = CameraClearFlags.SolidColor;
+                    }
+                    _skyboxAppliedByDirector = false;
+                }
+            }
         }
 
         private void ApplyMToonGlobalRimTint(Color rimTint)
@@ -955,6 +1057,10 @@ namespace JoyfulPascal.Miyuki.Core
         private void ApplyWeatherShaderEffects(float dt)
         {
             float rainVal = Application.isPlaying ? _rainGlassWeight : (weatherPreset == WeatherPreset.LightRain ? 1f : 0f);
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Shader.SetGlobalFloat("_MiyukiRainGlassIntensity", ComputeWeatherBackdropVisible() ? rainVal : 0f);
+            }
             if (windowGlassMaterial != null)
             {
                 if (windowGlassMaterial.HasProperty("_RainGlassIntensity")) windowGlassMaterial.SetFloat("_RainGlassIntensity", rainVal);
@@ -1006,6 +1112,8 @@ namespace JoyfulPascal.Miyuki.Core
                 (!backdropController.IsArHidden &&
                  ((!backdropController.IsDanceMode &&
                    (backdropController.ActivePreset == StudioBackdropPreset.CozyStudyDesk ||
+                    backdropController.ActivePreset == StudioBackdropPreset.ModernLoft ||
+                    backdropController.ActivePreset == StudioBackdropPreset.CafeWindow ||
                     backdropController.ActivePreset == StudioBackdropPreset.NightBalcony)) ||
                   (backdropController.IsDanceMode &&
                    (backdropController.ActiveDanceStageMode == DanceStageMode.CozyRoomOpenFloor ||

@@ -11,7 +11,9 @@ namespace JoyfulPascal.Miyuki.Core
     {
         private readonly List<UnityEngine.Object> _ownedAssets;
         private Light _cafePendantLight;
+        private Light[] _scenePracticalLights;
         private Material _cafeWindowSkyMat;
+        private Material _cafePendantGlowMat;
         private Material[] _cafeBokehMats;
 
         public CafeWindowStageBuilder(List<UnityEngine.Object> ownedAssets)
@@ -22,17 +24,51 @@ namespace JoyfulPascal.Miyuki.Core
         public void ClearRefs()
         {
             _cafePendantLight = null;
+            _scenePracticalLights = null;
             _cafeWindowSkyMat = null;
+            _cafePendantGlowMat = null;
             _cafeBokehMats = null;
+        }
+
+        public void BindExistingIfNeeded(GameObject cafeWindowRoot)
+        {
+            if (cafeWindowRoot == null) return;
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0) return;
+            _scenePracticalLights = cafeWindowRoot.GetComponentsInChildren<Light>(true);
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
+            {
+                _cafePendantLight = _scenePracticalLights[0];
+            }
+            MeshRenderer[] mrs = cafeWindowRoot.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < mrs.Length; i++)
+            {
+                Material[] mats = mrs[i] != null ? mrs[i].sharedMaterials : null;
+                if (mats == null) continue;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    Material mat = mats[m];
+                    if (mat == null) continue;
+                    string mn = mat.name ?? string.Empty;
+                    if (_cafePendantGlowMat == null && mn.IndexOf("PendantGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _cafePendantGlowMat = mat;
+                    else if (_cafeWindowSkyMat == null && mn.IndexOf("WindowSky", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _cafeWindowSkyMat = mat;
+                }
+            }
         }
 
         public GameObject EnsureBuilt(Transform parent, ref GameObject cafeWindowRoot, bool active)
         {
-            if (cafeWindowRoot != null) return cafeWindowRoot;
+            if (cafeWindowRoot != null)
+            {
+                BindExistingIfNeeded(cafeWindowRoot);
+                return cafeWindowRoot;
+            }
             Transform existing = parent.Find("CafeWindowRoot");
             if (existing != null)
             {
                 cafeWindowRoot = existing.gameObject;
+                BindExistingIfNeeded(cafeWindowRoot);
                 return cafeWindowRoot;
             }
 
@@ -104,7 +140,21 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void ApplyMood(string lowerMood, Color lampCol)
         {
-            if (_cafePendantLight != null)
+            float scale = lowerMood.Contains("daylight") ? 0.65f : 1.25f;
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
+            {
+                for (int i = 0; i < _scenePracticalLights.Length; i++)
+                {
+                    Light l = _scenePracticalLights[i];
+                    if (l == null) continue;
+                    bool isWinBounce = (l.name ?? string.Empty).IndexOf("WindowBounce", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                    l.color = isWinBounce
+                        ? (lowerMood.Contains("sunset") ? new Color(1.0f, 0.72f, 0.44f) : new Color(0.88f, 0.90f, 0.96f))
+                        : Color.Lerp(lampCol, new Color(1.0f, 0.74f, 0.36f), 0.55f);
+                    l.intensity = isWinBounce ? 0.80f : (l.type == LightType.Spot ? 1.65f : 1.05f) * scale;
+                }
+            }
+            else if (_cafePendantLight != null)
             {
                 _cafePendantLight.color = Color.Lerp(lampCol, new Color(1.0f, 0.72f, 0.34f), 0.55f);
                 _cafePendantLight.intensity = lowerMood.Contains("daylight") ? 0.70f : 1.35f;
@@ -126,9 +176,31 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 StageBuilderUtilities.SetMatColor(_cafeWindowSkyMat, Color.Lerp(skyCol, new Color(0.96f, 0.68f, 0.38f, 1f), 0.28f));
             }
-            if (_cafePendantLight != null)
+            if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
+            {
+                for (int i = 0; i < _scenePracticalLights.Length; i++)
+                {
+                    Light l = _scenePracticalLights[i];
+                    if (l == null) continue;
+                    bool isWinBounce = (l.name ?? string.Empty).IndexOf("WindowBounce", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (isWinBounce)
+                    {
+                        l.color = Color.Lerp(skyCol, new Color(1.0f, 0.78f, 0.54f), 0.35f);
+                        l.intensity = period == WorkPeriod.Noon ? 1.05f : 0.75f;
+                    }
+                    else
+                    {
+                        l.intensity = (l.type == LightType.Spot ? 1.55f : 1.05f) * lampBoost;
+                    }
+                }
+            }
+            else if (_cafePendantLight != null)
             {
                 _cafePendantLight.intensity = 1.05f * lampBoost;
+            }
+            if (_cafePendantGlowMat != null && _cafePendantGlowMat.HasProperty("_EmissionColor"))
+            {
+                _cafePendantGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.78f, 0.44f, 1f) * (1.85f * lampBoost));
             }
             if (_cafeBokehMats != null)
             {

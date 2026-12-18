@@ -93,9 +93,11 @@ Shader "JoyfulPascal/MToon10Bangs"
             #pragma target 3.0
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma instancing_options renderinglayer
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _FORWARD_PLUS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma vertex vert
             #pragma fragment frag
 
@@ -262,6 +264,7 @@ Shader "JoyfulPascal/MToon10Bangs"
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
+                uint meshRenderingLayers = GetMeshRenderingLayer();
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;
                 inputData.normalWS = N;
@@ -269,8 +272,13 @@ Shader "JoyfulPascal/MToon10Bangs"
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.pos);
                 LIGHT_LOOP_BEGIN(lightCount)
                     Light addLight = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
-                    half addWeight = saturate(dot(N, addLight.direction) * 0.35h + 0.65h) * addLight.distanceAttenuation;
-                    roomBounce += addLight.color * (addWeight * 0.16h);
+                    #ifdef _LIGHT_LAYERS
+                    if (IsMatchingLightLayer(addLight.layerMask, meshRenderingLayers))
+                    #endif
+                    {
+                        half addWeight = saturate(dot(N, addLight.direction) * 0.35h + 0.65h) * addLight.distanceAttenuation;
+                        roomBounce += addLight.color * (addWeight * 0.16h);
+                    }
                 LIGHT_LOOP_END
                 #endif
 

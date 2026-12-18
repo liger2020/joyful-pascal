@@ -45,9 +45,16 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
-            #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
+            #pragma multi_compile_fragment _ _LIGHT_LAYERS
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
             #pragma shader_feature_local _ALPHATEST_ON
 
             #include "./MiyukiPbrCommon.hlsl"
@@ -174,31 +181,40 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
 
                 half3 direct = diffuse + hairSpec + transmission;
 
+                float2 screenUV = GetNormalizedScreenSpaceUV(input.pos);
                 #if defined(_ADDITIONAL_LIGHTS)
                     uint lightCount = GetAdditionalLightsCount();
+                    uint meshRenderingLayers = GetMeshRenderingLayer();
                     InputData inputData = (InputData)0;
                     inputData.positionWS = input.positionWS;
                     inputData.normalWS = N;
                     inputData.viewDirectionWS = V;
-                    inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.pos);
+                    inputData.normalizedScreenSpaceUV = screenUV;
                     LIGHT_LOOP_BEGIN(lightCount)
                         Light addLight = GetAdditionalLight(lightIndex, input.positionWS, half4(1, 1, 1, 1));
-                        float3 addL = normalize(addLight.direction);
-                        half addAtten = addLight.distanceAttenuation * addLight.shadowAttenuation;
-                        float addWrap = EvaluateWrapDiffuse(dot(N, addL), 0.34);
-                        float addNdotLMask = smoothstep(-0.12, 0.45, dot(N_geo, addL));
-                        half addSpec1 = isBackface ? 0.0h : (half)(KajiyaKayStrandSpecular(T1, V, addL, _PrimarySpecExp) * 0.28 * addNdotLMask);
-                        direct += (baseTex.rgb * addWrap + _PrimarySpecColor.rgb * addSpec1) * addLight.color * addAtten;
+                        #ifdef _LIGHT_LAYERS
+                        if (IsMatchingLightLayer(addLight.layerMask, meshRenderingLayers))
+                        #endif
+                        {
+                            float3 addL = normalize(addLight.direction);
+                            half addAtten = addLight.distanceAttenuation * lerp(0.50h, 1.0h, addLight.shadowAttenuation);
+                            float addWrap = EvaluateWrapDiffuse(dot(N, addL), 0.34);
+                            float addNdotLMask = smoothstep(-0.12, 0.45, dot(N_geo, addL));
+                            half addSpec1 = isBackface ? 0.0h : (half)(KajiyaKayStrandSpecular(T1, V, addL, _PrimarySpecExp) * 0.28 * addNdotLMask);
+                            direct += (baseTex.rgb * addWrap + _PrimarySpecColor.rgb * addSpec1) * addLight.color * addAtten;
+                        }
                     LIGHT_LOOP_END
                 #endif
 
-                // Hair-specific IBL: SH diffuse + soft tinted sheen (avoids dielectric Fresnel grey wash on dark strands)
-                half3 shIbl = SampleSH(N) * baseTex.rgb * (0.76h * _IblIntensity);
+                // Hair-specific IBL: calibrated irradiance + Forward+ clustered probe sheen
+                half ao = SampleMiyukiSsao(screenUV, 0.35h);
+                half3 shIbl = EvaluateCalibratedPbrIrradiance(N) * baseTex.rgb * (0.78h * _IblIntensity * ao);
                 float3 R = reflect(-V, N);
-                half3 envSpec = GlossyEnvironmentReflection(R, 0.62, 1.0h);
-                half3 hairSheenIbl = envSpec * lerp(baseTex.rgb, half3(0.70h, 0.80h, 1.0h), 0.22h) * (0.12h * _IblIntensity);
-                half3 ibl = max(shIbl + hairSheenIbl, baseTex.rgb * (_IblIntensity * 0.12h));
-                half3 col = direct + ibl;
+                half3 envSpec = GlossyEnvironmentReflection((half3)R, input.positionWS, 0.60h, ao, screenUV);
+                half3 hairSheenIbl = envSpec * lerp(baseTex.rgb, half3(0.76h, 0.84h, 1.0h), 0.24h) * (0.15h * _IblIntensity);
+                half3 ibl = max(shIbl + hairSheenIbl, baseTex.rgb * (_IblIntensity * 0.18h * ao));
+                half tonemapComp = _MiyukiPbrTonemapComp > 0.01 ? (half)_MiyukiPbrTonemapComp : 1.0h;
+                half3 col = (direct + ibl) * tonemapComp;
                 col = MixFog(col, input.fogCoord);
                 return half4(col, 1.0h);
             }
@@ -218,6 +234,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
             #pragma multi_compile_instancing
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma shader_feature_local _ALPHATEST_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
@@ -242,6 +259,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
             CBUFFER_END
 
             float3 _LightDirection;
+            float3 _LightPosition;
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings ShadowPassVertex(Attributes input)
@@ -251,7 +269,12 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 posWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normWS = TransformObjectToWorldNormal(input.normalOS);
-                o.positionCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, _LightDirection));
+                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                    float3 lightDirWS = normalize(_LightPosition - posWS);
+                #else
+                    float3 lightDirWS = _LightDirection;
+                #endif
+                o.positionCS = TransformWorldToHClip(ApplyShadowBias(posWS, normWS, lightDirWS));
                 o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return o;
             }

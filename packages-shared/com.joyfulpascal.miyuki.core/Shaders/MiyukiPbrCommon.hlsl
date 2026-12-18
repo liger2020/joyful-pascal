@@ -92,10 +92,37 @@ inline float3 EvaluateGGXSpecular(
     return (D * G * F) / max(1e-4, 4.0 * ndotv);
 }
 
+// Global calibrated PBR IBL hemisphere irradiance + tonemap compensation + shared char key dir
+float4 _MiyukiPbrSkyIrradiance;
+float4 _MiyukiPbrEquatorIrradiance;
+float4 _MiyukiPbrGroundIrradiance;
+float _MiyukiPbrTonemapComp;
+float4 _MiyukiCharKeyDir;
+
 inline float EvaluateWrapDiffuse(float ndotl, float wrapFactor)
 {
+    // Normalized energy-conserving Valve/Jimenez wrap diffuse (hits 1.0 at ndotl = 1.0)
     float w = clamp(wrapFactor, 0.0, 0.9);
-    return saturate((ndotl + w) / ((1.0 + w) * (1.0 + w)));
+    return saturate((ndotl + w) / (1.0 + w));
+}
+
+inline half3 EvaluatePreIntegratedSkinDiffuse(
+    float rawNdotL,
+    half3 sssColor,
+    half sssStrength,
+    half shadowAtten)
+{
+    // Separate R/G/B wrap factors let warm red scatter deeper across the terminator without muddying G/B
+    float wrapR = saturate((rawNdotL + 0.48) / 1.48);
+    float wrapG = saturate((rawNdotL + 0.30) / 1.30);
+    float wrapB = saturate((rawNdotL + 0.22) / 1.22);
+    half3 rgbWrap = half3((half)wrapR, (half)wrapG, (half)wrapB);
+
+    float terminatorCurve = exp(-pow((rawNdotL - 0.08) / 0.38, 2.0));
+    float backScatter = saturate((-rawNdotL + 0.25) * 0.55) * 0.30;
+    half3 cleanSssTint = lerp(half3(1.0h, 0.62h, 0.56h), sssColor, 0.55h);
+    half3 sssGlow = cleanSssTint * (half)((terminatorCurve * 0.42 + backScatter) * sssStrength * lerp(0.55, 1.0, (float)shadowAtten));
+    return rgbWrap * shadowAtten + sssGlow;
 }
 
 inline half3 EvaluateSkinSssTerminator(
@@ -104,16 +131,41 @@ inline half3 EvaluateSkinSssTerminator(
     half sssStrength,
     half shadowAtten)
 {
-    // Peaks warmly across the shadow terminator and soft back-wrap without washing full lit zones
     float terminatorCurve = exp(-pow((rawNdotL - 0.06) / 0.34, 2.0));
-    float backScatter = saturate((-rawNdotL + 0.25) * 0.65) * 0.45;
-    float sssWeight = (terminatorCurve * 0.85 + backScatter) * lerp(0.40, 1.0, shadowAtten);
-    return sssColor * (sssStrength * sssWeight);
+    float backScatter = saturate((-rawNdotL + 0.25) * 0.55) * 0.32;
+    float sssWeight = (terminatorCurve * 0.55 + backScatter) * lerp(0.50, 1.0, (float)shadowAtten);
+    return lerp(half3(1.0h, 0.62h, 0.56h), sssColor, 0.60h) * (sssStrength * (half)sssWeight);
+}
+
+inline half3 EvaluateCalibratedPbrIrradiance(float3 N)
+{
+    half3 sh = SampleSH(N);
+    half3 sky = _MiyukiPbrSkyIrradiance.w > 0.5 ? (half3)_MiyukiPbrSkyIrradiance.xyz : half3(0.58h, 0.60h, 0.68h);
+    half3 eq = _MiyukiPbrSkyIrradiance.w > 0.5 ? (half3)_MiyukiPbrEquatorIrradiance.xyz : half3(0.54h, 0.53h, 0.56h);
+    half3 grd = _MiyukiPbrSkyIrradiance.w > 0.5 ? (half3)_MiyukiPbrGroundIrradiance.xyz : half3(0.42h, 0.40h, 0.44h);
+
+    half upW = saturate((half)N.y);
+    half downW = saturate((half)(-N.y));
+    half3 hemi = lerp(eq, sky, upW);
+    hemi = lerp(hemi, grd, downW);
+    return max(sh, hemi);
+}
+
+inline half SampleMiyukiSsao(float2 normalizedScreenSpaceUV, half strength)
+{
+    #if defined(_SCREEN_SPACE_OCCLUSION)
+        AmbientOcclusionFactor aoFactor = GetScreenSpaceAmbientOcclusion(normalizedScreenSpaceUV);
+        return lerp(1.0h, aoFactor.indirectAmbientOcclusion, strength);
+    #else
+        return 1.0h;
+    #endif
 }
 
 inline half3 EvaluatePbrIbl(
     float3 N,
     float3 V,
+    float3 positionWS,
+    float2 normalizedScreenSpaceUV,
     half3 albedo,
     half metallic,
     float roughness,
@@ -125,11 +177,11 @@ inline half3 EvaluatePbrIbl(
     float3 F = MiyukiFresnelSchlickRoughness(F0, ndotv, roughness);
     float3 kD = (1.0 - F) * (1.0 - metallic);
 
-    half3 irradiance = SampleSH(N);
+    half3 irradiance = EvaluateCalibratedPbrIrradiance(N);
     half3 diffuseIbl = (half3)kD * albedo * irradiance * occlusion;
 
     float3 R = reflect(-V, N);
-    half3 envSpec = GlossyEnvironmentReflection(R, roughness, occlusion);
+    half3 envSpec = GlossyEnvironmentReflection((half3)R, positionWS, (half)roughness, occlusion, normalizedScreenSpaceUV);
     half3 specIbl = envSpec * (half3)F;
 
     return (diffuseIbl + specIbl) * iblIntensity;

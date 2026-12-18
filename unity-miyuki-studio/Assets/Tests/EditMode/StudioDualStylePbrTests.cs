@@ -129,5 +129,74 @@ namespace JoyfulPascal.Companion.Tests.EditMode
                 bridge.SetAvatarRenderStyle("Auto");
             }
         }
+
+        [Test]
+        public void Round2_StudioAuthoredStages_HdriCubemaps_AndShadersMatchDesktopParity()
+        {
+            MiyukiScenePopulator.EnsureCharacterShadersPreserved();
+
+            string[] requiredNewShaders =
+            {
+                "JoyfulPascal/PanoramicSkybox",
+                "JoyfulPascal/MiyukiArchitecturalStage",
+                "JoyfulPascal/ContactShadow"
+            };
+            foreach (string sName in requiredNewShaders)
+            {
+                Shader sh = Shader.Find(sName);
+                Assert.That(sh, Is.Not.Null, $"Studio missing shader: {sName}");
+                Assert.That(sh.isSupported, Is.True, $"Studio unsupported shader: {sName}");
+                Assert.That(ShaderUtil.ShaderHasError(sh), Is.False, $"Studio shader error in {sName}");
+            }
+
+            string[] hdriPaths =
+            {
+                "HDRI/HDRI_Morning_Clear",
+                "HDRI/HDRI_Noon_Daylight",
+                "HDRI/HDRI_Sunset_Golden",
+                "HDRI/HDRI_Night_CitySky",
+                "HDRI/HDRI_Midnight_Neon"
+            };
+            foreach (string path in hdriPaths)
+            {
+                Cubemap cm = Resources.Load<Cubemap>(path);
+                Assert.That(cm, Is.Not.Null, $"Studio failed to load Cubemap at Resources/{path}");
+                Assert.That(cm.width, Is.EqualTo(256), $"Expected 256x256 HDRI cubemap at {path}");
+            }
+
+            EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
+            var backdrop = UnityEngine.Object.FindAnyObjectByType<MiyukiBackdropController>();
+            Assert.That(backdrop, Is.Not.Null);
+
+            foreach (string rootName in new[] { "ModernLoftRoot", "CafeWindowRoot", "NightBalconyRoot" })
+            {
+                Transform stageTf = backdrop.transform.Find(rootName);
+                Assert.That(stageTf, Is.Not.Null, $"Studio SampleScene missing pre-baked {rootName}");
+                Assert.That(stageTf.gameObject.activeSelf, Is.False);
+
+                int triCount = 0;
+                int giCount = 0;
+                foreach (MeshFilter mf in stageTf.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (mf != null && mf.sharedMesh != null) triCount += mf.sharedMesh.triangles.Length / 3;
+                }
+                foreach (MeshRenderer mr in stageTf.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    foreach (Material m in mr.sharedMaterials)
+                    {
+                        if (m != null && m.shader != null &&
+                            m.shader.name == "JoyfulPascal/MiyukiArchitecturalStage" &&
+                            m.HasProperty("_UseBakedGi") && m.GetFloat("_UseBakedGi") > 0.5f &&
+                            m.GetTexture("_GiNightMap") != null)
+                        {
+                            giCount++;
+                        }
+                    }
+                }
+                Assert.That(triCount, Is.GreaterThan(2500), $"Studio {rootName} triangle count too low ({triCount}).");
+                Assert.That(giCount, Is.GreaterThanOrEqualTo(3), $"Studio {rootName} missing Cycles GI lightmaps.");
+                Assert.That(stageTf.GetComponentsInChildren<Light>(true).Length, Is.GreaterThanOrEqualTo(3));
+            }
+        }
     }
 }

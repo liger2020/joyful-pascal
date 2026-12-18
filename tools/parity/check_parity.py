@@ -36,8 +36,16 @@ BINARY_PARITY_PATHS = [
     "Assets/Models/miyuki_mellow_animations.glb",
     "Assets/Models/miyuki_dance_animations.glb",
     "Assets/Models/miyuki_cozy_study_desk.glb",
+    "Assets/Models/miyuki_modern_loft.glb",
+    "Assets/Models/miyuki_cafe_window.glb",
+    "Assets/Models/miyuki_night_balcony.glb",
     "Assets/Models/miyuki_studio_room.glb",
     "Assets/Models/shiba_miyuki.vrm",
+    "Assets/Resources/HDRI/HDRI_Morning_Clear.exr",
+    "Assets/Resources/HDRI/HDRI_Noon_Daylight.exr",
+    "Assets/Resources/HDRI/HDRI_Sunset_Golden.exr",
+    "Assets/Resources/HDRI/HDRI_Night_CitySky.exr",
+    "Assets/Resources/HDRI/HDRI_Midnight_Neon.exr",
 ]
 
 DUPLICATED_CS_PAIRS: List[Tuple[str, str]] = [

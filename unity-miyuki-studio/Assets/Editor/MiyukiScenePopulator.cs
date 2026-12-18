@@ -493,6 +493,8 @@ namespace JoyfulPascal.Companion.Editor
                 }
             }
             ConfigureMellowArtImporters();
+            AuthoredStageSceneBuilder.ConfigureHdriCubemapImporters();
+            AuthoredStageSceneBuilder.ConfigureStageArtImporters();
             AssetDatabase.ImportAsset(VrmPath, ImportAssetOptions.ForceSynchronousImport);
             AssetImporter vrmImporter = AssetImporter.GetAtPath(VrmPath);
             if (vrmImporter != null)
@@ -521,6 +523,9 @@ namespace JoyfulPascal.Companion.Editor
 
             ConfigureGlbImporter(RoomGlbPath);
             ConfigureGlbImporter(CozyDeskGlbPath);
+            ConfigureGlbImporter(AuthoredStageSceneBuilder.ModernLoftGlbPath);
+            ConfigureGlbImporter(AuthoredStageSceneBuilder.CafeWindowGlbPath);
+            ConfigureGlbImporter(AuthoredStageSceneBuilder.NightBalconyGlbPath);
             ConfigureGlbImporter(MellowAnimationsGlbPath);
             ConfigureGlbImporter(DanceAnimationsGlbPath);
         }
@@ -639,6 +644,8 @@ namespace JoyfulPascal.Companion.Editor
                 "JoyfulPascal/SemiRealisticSkinSSS",
                 "JoyfulPascal/SemiRealisticHairAniso",
                 "JoyfulPascal/SemiRealisticEyeCornea",
+                AuthoredStageSceneBuilder.PanoramicSkyboxShaderName,
+                AuthoredStageSceneBuilder.ArchitecturalStageShaderName,
                 "Universal Render Pipeline/Lit"
             };
 
@@ -1969,6 +1976,8 @@ namespace JoyfulPascal.Companion.Editor
                 out Material windowGlassMat,
                 out Material[] holoMats,
                 out ParticleSystem deskParticles);
+
+            AuthoredStageSceneBuilder.BuildAuthoredStagesUnderBackdrop(root.transform);
 
             var weatherVfxRoot = new GameObject("WeatherVfxRoot");
             weatherVfxRoot.transform.SetParent(root.transform, false);

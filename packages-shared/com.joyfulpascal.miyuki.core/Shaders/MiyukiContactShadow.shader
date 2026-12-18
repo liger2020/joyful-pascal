@@ -19,7 +19,8 @@ Shader "JoyfulPascal/ContactShadow"
         Cull Off
         ZWrite Off
         ZTest LEqual
-        Blend SrcAlpha OneMinusSrcAlpha
+        // Alpha-safe multiplicative darkening: RGB multiplies destination floor naturally while DstAlpha stays intact
+        Blend DstColor Zero, Zero One
 
         Pass
         {
@@ -68,12 +69,13 @@ Shader "JoyfulPascal/ContactShadow"
                 float r2 = dot(centered, centered);
                 if (r2 >= 1.0)
                 {
-                    return half4(0.0h, 0.0h, 0.0h, 0.0h);
+                    return half4(1.0h, 1.0h, 1.0h, 1.0h);
                 }
 
                 float falloff = exp(-r2 * (float)_Softness) * saturate(1.0 - r2);
                 half alpha = saturate((half)falloff * _Color.a);
-                return half4(_Color.rgb, alpha);
+                half3 mult = lerp(half3(1.0h, 1.0h, 1.0h), _Color.rgb, alpha);
+                return half4(mult, 1.0h);
             }
             ENDHLSL
         }

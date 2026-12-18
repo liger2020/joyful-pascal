@@ -140,12 +140,19 @@ namespace JoyfulPascal.Miyuki.Core
                 }
             }
 #endif
-            if (renderProfileOverride == ResolvedAvatarRenderProfile.SemiRealisticPbr &&
-                profile.TryGet<Tonemapping>(out var pbrTonemapping) &&
-                pbrTonemapping != null)
+            if (renderProfileOverride == ResolvedAvatarRenderProfile.SemiRealisticPbr)
             {
-                pbrTonemapping.active = true;
-                pbrTonemapping.mode.Override(TonemappingMode.ACES);
+                if (profile.TryGet<Tonemapping>(out var pbrTonemapping) && pbrTonemapping != null)
+                {
+                    pbrTonemapping.active = true;
+                    pbrTonemapping.mode.Override(TonemappingMode.ACES);
+                }
+                if (profile.TryGet<ColorAdjustments>(out var pbrColorAdj) && pbrColorAdj != null && pbrColorAdj.active)
+                {
+                    // Clamp aggressive AnimeToon contrast (+34 on Desktop) under ACES so PBR skin never crushes
+                    pbrColorAdj.contrast.Override(Mathf.Clamp(settings.ColorContrast, -10f, 7.5f));
+                    pbrColorAdj.saturation.Override(Mathf.Clamp(settings.ColorSaturation, -10f, 6.0f));
+                }
             }
         }
 

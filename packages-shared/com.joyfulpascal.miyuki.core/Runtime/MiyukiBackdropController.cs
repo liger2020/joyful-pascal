@@ -209,6 +209,11 @@ namespace JoyfulPascal.Miyuki.Core
         private void ReleaseRuntimeOwnedAssets()
         {
             _deskSlots?.RestoreOriginalTeacupMaterials();
+            bool ownedLoft = modernLoftRoot != null && modernLoftRoot.hideFlags == HideFlags.HideAndDontSave;
+            bool ownedCafe = cafeWindowRoot != null && cafeWindowRoot.hideFlags == HideFlags.HideAndDontSave;
+            bool ownedBalcony = nightBalconyRoot != null && nightBalconyRoot.hideFlags == HideFlags.HideAndDontSave;
+            bool ownedSplat = gaussianSplatRoomRoot != null && gaussianSplatRoomRoot.hideFlags == HideFlags.HideAndDontSave;
+
             StageBuilderUtilities.ReleaseAssets(_runtimeOwnedAssets);
             _deskSlots?.ClearRuntimeRefs();
             _crystalStage?.ClearRefs();
@@ -216,10 +221,10 @@ namespace JoyfulPascal.Miyuki.Core
             _cafeWindowStage?.ClearRefs();
             _nightBalconyStage?.ClearRefs();
             _gaussianSplatStage?.ClearRefs();
-            modernLoftRoot = null;
-            cafeWindowRoot = null;
-            nightBalconyRoot = null;
-            gaussianSplatRoomRoot = null;
+            if (ownedLoft) modernLoftRoot = null;
+            if (ownedCafe) cafeWindowRoot = null;
+            if (ownedBalcony) nightBalconyRoot = null;
+            if (ownedSplat) gaussianSplatRoomRoot = null;
         }
 
         private void LateUpdate()
@@ -594,9 +599,21 @@ namespace JoyfulPascal.Miyuki.Core
                 ((!_isDanceMode && activePreset == StudioBackdropPreset.GaussianSplatRoom) ||
                  (_isDanceMode && danceStageMode == DanceStageMode.GaussianSplatRoom));
 
-            if (showModernLoft && modernLoftRoot == null) EnsureModernLoftBuilt();
-            if (showCafeWindow && cafeWindowRoot == null) EnsureCafeWindowBuilt();
-            if (showNightBalcony && nightBalconyRoot == null) EnsureNightBalconyBuilt();
+            if (showModernLoft)
+            {
+                if (modernLoftRoot == null) EnsureModernLoftBuilt();
+                else ModernLoftStage.BindExistingIfNeeded(modernLoftRoot);
+            }
+            if (showCafeWindow)
+            {
+                if (cafeWindowRoot == null) EnsureCafeWindowBuilt();
+                else CafeWindowStage.BindExistingIfNeeded(cafeWindowRoot);
+            }
+            if (showNightBalcony)
+            {
+                if (nightBalconyRoot == null) EnsureNightBalconyBuilt();
+                else NightBalconyStage.BindExistingIfNeeded(nightBalconyRoot);
+            }
             if (showGaussianSplat && gaussianSplatRoomRoot == null) EnsureGaussianSplatBuilt();
 
             if (cozyStudyDeskRoot != null) cozyStudyDeskRoot.SetActive(showCozy);
@@ -607,6 +624,8 @@ namespace JoyfulPascal.Miyuki.Core
             if (nightBalconyRoot != null) nightBalconyRoot.SetActive(showNightBalcony);
             if (gaussianSplatRoomRoot != null) gaussianSplatRoomRoot.SetActive(showGaussianSplat);
             if (crystalHoloStageRoot != null) crystalHoloStageRoot.SetActive(showCrystalHoloDance);
+
+            _avatarContext?.ContactShadow?.SetStageFloorClearanceY(showModernLoft ? 0.002f : 0f);
 
             CozyDeskStage.ApplyCozyOpenFloorDeskVisibility(cozyStudyDeskRoot, showCozyOpenFloorDance);
 

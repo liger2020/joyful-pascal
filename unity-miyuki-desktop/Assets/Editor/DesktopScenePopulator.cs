@@ -236,6 +236,8 @@ namespace JoyfulPascal.Desktop.Editor
             }
 
             ConfigureMellowArtImporters();
+            AuthoredStageSceneBuilder.ConfigureHdriCubemapImporters();
+            AuthoredStageSceneBuilder.ConfigureStageArtImporters();
             AssetDatabase.ImportAsset(VrmPath, ImportAssetOptions.ForceSynchronousImport);
             AssetImporter vrmImporter = AssetImporter.GetAtPath(VrmPath);
             if (vrmImporter != null)
@@ -265,6 +267,9 @@ namespace JoyfulPascal.Desktop.Editor
 
             ConfigureGlbImporter(RoomGlbPath);
             ConfigureGlbImporter(CozyDeskGlbPath);
+            ConfigureGlbImporter(AuthoredStageSceneBuilder.ModernLoftGlbPath);
+            ConfigureGlbImporter(AuthoredStageSceneBuilder.CafeWindowGlbPath);
+            ConfigureGlbImporter(AuthoredStageSceneBuilder.NightBalconyGlbPath);
             ConfigureGlbImporter(MellowAnimationsGlbPath);
             ConfigureGlbImporter(DanceAnimationsGlbPath);
         }
@@ -592,6 +597,8 @@ namespace JoyfulPascal.Desktop.Editor
             Shader pbrSkinSssShader = Shader.Find("JoyfulPascal/SemiRealisticSkinSSS");
             Shader pbrHairAnisoShader = Shader.Find("JoyfulPascal/SemiRealisticHairAniso");
             Shader pbrEyeCorneaShader = Shader.Find("JoyfulPascal/SemiRealisticEyeCornea");
+            Shader panoramicSkyboxShader = Shader.Find(AuthoredStageSceneBuilder.PanoramicSkyboxShaderName);
+            Shader architecturalStageShader = Shader.Find(AuthoredStageSceneBuilder.ArchitecturalStageShaderName);
             Shader urpLitShader = Shader.Find("Universal Render Pipeline/Lit");
             Shader tmpSdfShader = Shader.Find("TextMeshPro/Distance Field");
             Shader tmpMobileSdfShader = Shader.Find("TextMeshPro/Mobile/Distance Field");
@@ -632,12 +639,16 @@ namespace JoyfulPascal.Desktop.Editor
             {
                 TryAddVariant(svc, contactShadowShader, PassType.ScriptableRenderPipeline);
             }
-            Shader[] pbrShaders = { pbrSkinSssShader, pbrHairAnisoShader, pbrEyeCorneaShader, urpLitShader };
+            Shader[] pbrShaders = { pbrSkinSssShader, pbrHairAnisoShader, pbrEyeCorneaShader, architecturalStageShader, urpLitShader };
             foreach (Shader s in pbrShaders)
             {
                 if (s == null) continue;
                 TryAddVariant(svc, s, PassType.ScriptableRenderPipeline);
                 TryAddVariant(svc, s, PassType.ShadowCaster);
+            }
+            if (panoramicSkyboxShader != null)
+            {
+                TryAddVariant(svc, panoramicSkyboxShader, PassType.Normal);
             }
             EditorUtility.SetDirty(svc);
 
@@ -653,7 +664,7 @@ namespace JoyfulPascal.Desktop.Editor
                     mtoonShader, bangsShader, browShader,
                     aaaFaceShader, aaaHairShader, aaaEyeShader, aaaEyeHighlightShader, aaaMouthShader, aaaSheerShader, aaaToonShader, glassLensShader,
                     celToonShader, frostedUiShader, kawaseBlurShader, overlaySsaaShader, crystalHoloFloorShader, studioStageBackdropShader, contactShadowShader,
-                    pbrSkinSssShader, pbrHairAnisoShader, pbrEyeCorneaShader, urpLitShader,
+                    pbrSkinSssShader, pbrHairAnisoShader, pbrEyeCorneaShader, panoramicSkyboxShader, architecturalStageShader, urpLitShader,
                     tmpSdfShader, tmpMobileSdfShader
                 };
                 foreach (Shader req in requiredShaders)
@@ -1864,6 +1875,8 @@ namespace JoyfulPascal.Desktop.Editor
                 out Material windowGlassMat,
                 out Material[] holoMats,
                 out ParticleSystem deskParticles);
+
+            AuthoredStageSceneBuilder.BuildAuthoredStagesUnderBackdrop(root.transform);
 
             var weatherVfxRoot = new GameObject("WeatherVfxRoot");
             weatherVfxRoot.transform.SetParent(root.transform, false);
