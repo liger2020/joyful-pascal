@@ -209,6 +209,10 @@ namespace JoyfulPascal.Desktop.UI
         // Phase 5-8 Studio 16:9 Frosted-Glass Cozy HUD
         public GameObject StudioHudRoot;
         public GameObject StudioContentRoot;
+        public RectTransform StudioTopLeftStackRect;
+        public RectTransform StudioTopLeftPomodoroSlotRect;
+        public RectTransform StudioTopLeftQuickPillsRect;
+        public RectTransform StudioTopCenterBadgeStackRect;
         public Button ZenRestoreButton;
 
         // Top-Left Frosted Pomodoro Ring
@@ -526,26 +530,9 @@ namespace JoyfulPascal.Desktop.UI
         public CreativeStudioModalView CreativeStudioView;
         public Release30DUiView Release30DView;
 
-        /// <summary>
-        /// Shows the shared hover tooltip anchored cleanly above <paramref name="anchor"/>.
-        /// </summary>
-        public void ShowTooltip(string text, RectTransform anchor)
-        {
-            if (TooltipRoot == null || TooltipRect == null || TooltipText == null || anchor == null || Canvas == null) return;
-            TooltipText.text = text ?? string.Empty;
-            float width = Mathf.Clamp(TooltipText.preferredWidth + 18f, 52f, 180f);
-            TooltipRect.sizeDelta = new Vector2(width, 24f);
-
-            RectTransform canvasRt = Canvas.transform as RectTransform;
-            if (canvasRt != null)
-            {
-                Vector3 worldTop = anchor.TransformPoint(new Vector3(0f, anchor.rect.height * 0.5f + 18f, 0f));
-                Vector2 localPos = canvasRt.InverseTransformPoint(worldTop);
-                TooltipRect.anchoredPosition = localPos;
-            }
-            TooltipRoot.transform.SetAsLastSibling();
-            TooltipRoot.SetActive(true);
-        }
+        public void RefreshStudioTopLeftLayout() => StudioHudLayoutHelper.RefreshStudioTopLeftLayout(this);
+        public void SyncStudioBottomOverlaysLayout() => StudioHudLayoutHelper.SyncStudioBottomOverlaysLayout(this);
+        public void ShowTooltip(string text, RectTransform anchor) => StudioHudLayoutHelper.ShowClampedTooltip(this, text, anchor);
 
         /// <summary>
         /// Hides the shared hover tooltip.

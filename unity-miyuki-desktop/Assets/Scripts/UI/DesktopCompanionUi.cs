@@ -551,6 +551,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             _settingsCtrl?.HandleAvatarChanged(evt);
             _wardrobeCtrl?.HandleStudioAvatarChanged(evt);
+            _importCalibCtrl?.HandleAvatarChanged(evt);
         }
 
         private void HandleAvatarInteraction(AvatarInteractionEvent evt)

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Miyuki.Core;
 using UniGLTF;
 using UniVRM10;
 using UnityEngine;
@@ -154,12 +155,14 @@ namespace JoyfulPascal.Desktop.Desktop
                     return new AvatarLoadResult(false, ActiveModelPath, "Loaded VRM is missing required Humanoid rig or Head/Hips bones.");
                 }
 
+                Vector3? sourceHipsRestLocalPos = ResolveSourceTemplateHipsRestPosition();
                 List<MiyukiUnityBridge.GestureClipData> retargetedClips = RetargetGestureClips(
                     _bridge.GestureClipTemplates,
                     pendingRoot.transform,
                     newAnimator,
                     loadedVrm,
-                    retargetFromCharacterSpace: true);
+                    retargetFromCharacterSpace: true,
+                    sourceRestHipsLocalPos: sourceHipsRestLocalPos);
 
                 AttachHitColliders(pendingRoot.transform, newAnimator, loadedVrm);
 
@@ -566,21 +569,39 @@ namespace JoyfulPascal.Desktop.Desktop
             return Quaternion.Normalize(targetInitLocal * qDeltaLocal);
         }
 
+        private Vector3? ResolveSourceTemplateHipsRestPosition()
+        {
+            if (_bridge != null)
+            {
+                return new Vector3(0f, _bridge.RestHipsHeightMeters, 0f);
+            }
+            return null;
+        }
+
         /// <summary>
-        /// Retargets template gesture clips onto a target rig, recomputing bone-local rotations from
-        /// character-space keyframes when <paramref name="retargetFromCharacterSpace"/> is true.
+        /// Retargets template gesture clips onto a target rig, recomputing bone-local rotations and
+        /// preserving lower-body flags and scaled hips translation tracks when
+        /// <paramref name="retargetFromCharacterSpace"/> is true.
         /// </summary>
         public static List<MiyukiUnityBridge.GestureClipData> RetargetGestureClips(
             IReadOnlyList<MiyukiUnityBridge.GestureClipData> templates,
             Transform rigRoot,
             Animator animator,
             Vrm10Instance vrm,
-            bool retargetFromCharacterSpace = true)
+            bool retargetFromCharacterSpace = true,
+            Vector3? sourceRestHipsLocalPos = null)
         {
             var result = new List<MiyukiUnityBridge.GestureClipData>();
             if (templates == null || rigRoot == null) return result;
 
             Quaternion invRootRot = Quaternion.Inverse(rigRoot.rotation);
+            Transform targetHips = ResolveRigBone(rigRoot, animator, vrm, "hips");
+            Vector3 targetHipsRestPos = targetHips != null ? targetHips.localPosition : new Vector3(0f, AvatarCalibrationProfile.ReferenceHipsHeightMeters, 0f);
+            Vector3 srcHipsRestPos = sourceRestHipsLocalPos ?? new Vector3(0f, 0.944f, 0f);
+            float hipsScale = Mathf.Clamp(
+                Mathf.Max(0.25f, targetHipsRestPos.y) / Mathf.Max(0.25f, srcHipsRestPos.y),
+                0.55f,
+                1.85f);
 
             for (int c = 0; c < templates.Count; c++)
             {
@@ -592,6 +613,7 @@ namespace JoyfulPascal.Desktop.Desktop
                     name = src.name,
                     duration = src.duration,
                     loop = src.loop,
+                    includesLowerBodyPose = src.includesLowerBodyPose,
                     tracks = new List<MiyukiUnityBridge.BonePoseTrack>()
                 };
 
@@ -605,7 +627,21 @@ namespace JoyfulPascal.Desktop.Desktop
                         Transform targetBone = ResolveRigBone(rigRoot, animator, vrm, track.humanoidBone);
                         if (targetBone == null) continue;
 
-                        Quaternion[] retargetedRots = RetargetTrackRotations(track, targetBone, invRootRot, retargetFromCharacterSpace);
+                        Quaternion[] retargetedRots = RetargetTrackRotations(
+                            track,
+                            targetBone,
+                            invRootRot,
+                            retargetFromCharacterSpace,
+                            src.includesLowerBodyPose);
+
+                        Vector3[] retargetedPositions = RetargetTrackPositions(
+                            track,
+                            targetBone,
+                            retargetFromCharacterSpace,
+                            srcHipsRestPos,
+                            targetHipsRestPos,
+                            hipsScale);
+
                         dst.tracks.Add(new MiyukiUnityBridge.BonePoseTrack
                         {
                             humanoidBone = track.humanoidBone,
@@ -614,7 +650,8 @@ namespace JoyfulPascal.Desktop.Desktop
                             rotations = retargetedRots,
                             characterRotations = track.characterRotations != null
                                 ? (Quaternion[])track.characterRotations.Clone()
-                                : Array.Empty<Quaternion>()
+                                : Array.Empty<Quaternion>(),
+                            localPositions = retargetedPositions
                         });
                     }
                 }
@@ -625,17 +662,61 @@ namespace JoyfulPascal.Desktop.Desktop
             return result;
         }
 
+        private static Vector3[] RetargetTrackPositions(
+            MiyukiUnityBridge.BonePoseTrack track,
+            Transform targetBone,
+            bool retargetFromCharacterSpace,
+            Vector3 srcHipsRestPos,
+            Vector3 targetHipsRestPos,
+            float hipsScale)
+        {
+            if (track.localPositions == null || track.localPositions.Length == 0)
+            {
+                return Array.Empty<Vector3>();
+            }
+
+            if (!retargetFromCharacterSpace)
+            {
+                return (Vector3[])track.localPositions.Clone();
+            }
+
+            bool isHips = string.Equals(track.humanoidBone, "hips", StringComparison.OrdinalIgnoreCase);
+            int count = track.localPositions.Length;
+            var positions = new Vector3[count];
+            Vector3 targetRest = isHips ? targetHipsRestPos : targetBone.localPosition;
+            Vector3 srcRest = isHips ? srcHipsRestPos : track.localPositions[0];
+
+            for (int k = 0; k < count; k++)
+            {
+                Vector3 delta = track.localPositions[k] - srcRest;
+                positions[k] = targetRest + delta * hipsScale;
+            }
+
+            return positions;
+        }
+
         private static Quaternion[] RetargetTrackRotations(
             MiyukiUnityBridge.BonePoseTrack track,
             Transform targetBone,
             Quaternion invRootRot,
-            bool retargetFromCharacterSpace)
+            bool retargetFromCharacterSpace,
+            bool isLowerBodyClip)
         {
-            bool hasCharRots = retargetFromCharacterSpace &&
-                               track.characterRotations != null &&
-                               track.characterRotations.Length > 0;
+            if (!retargetFromCharacterSpace)
+            {
+                return track.rotations != null ? (Quaternion[])track.rotations.Clone() : Array.Empty<Quaternion>();
+            }
 
-            if (!hasCharRots)
+            // GLB lower-body clips (Seated_*, Desk_HeadRest_ASMR_Loop, Dance_*) store VRM 1.0 normalized
+            // bone-local rotations in track.rotations and cumulative world orientations in characterRotations.
+            // Retarget using track.rotations so parent rotations are never double-applied on child limbs.
+            Quaternion[] sourceRots = isLowerBodyClip && track.rotations != null && track.rotations.Length > 0
+                ? track.rotations
+                : (track.characterRotations != null && track.characterRotations.Length > 0
+                    ? track.characterRotations
+                    : null);
+
+            if (sourceRots == null)
             {
                 return track.rotations != null ? (Quaternion[])track.rotations.Clone() : Array.Empty<Quaternion>();
             }
@@ -643,11 +724,11 @@ namespace JoyfulPascal.Desktop.Desktop
             Quaternion targetInitLocal = targetBone.localRotation;
             Quaternion targetInitWorld = invRootRot * targetBone.rotation;
 
-            int count = track.characterRotations.Length;
+            int count = sourceRots.Length;
             var rots = new Quaternion[count];
             for (int k = 0; k < count; k++)
             {
-                rots[k] = ComputeRetargetedLocalRotation(track.characterRotations[k], targetInitLocal, targetInitWorld);
+                rots[k] = ComputeRetargetedLocalRotation(sourceRots[k], targetInitLocal, targetInitWorld);
                 if (k > 0 && Quaternion.Dot(rots[k - 1], rots[k]) < 0f)
                 {
                     rots[k] = new Quaternion(-rots[k].x, -rots[k].y, -rots[k].z, -rots[k].w);

@@ -418,5 +418,98 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 app.ShutdownApp();
             }
         }
+
+        [Test]
+        public void CustomChoreography_MoveTransition_CrossFadesOnExactTransitionFrameWithoutPop()
+        {
+            var bridgeGo = new GameObject("Bridge_ChoreoSmooth");
+            _created.Add(bridgeGo);
+            var hips = new GameObject("J_Bip_C_Hips").transform;
+            hips.SetParent(bridgeGo.transform, false);
+            hips.localPosition = new Vector3(0f, 0.90f, 0f);
+            var spine = new GameObject("J_Bip_C_Spine").transform;
+            spine.SetParent(hips, false);
+            spine.localRotation = Quaternion.identity;
+
+            var bridge = bridgeGo.AddComponent<MiyukiUnityBridge>();
+            var dc = bridgeGo.AddComponent<MiyukiDanceController>();
+            dc.ConfigureReferences(bridge, null, null, null, null);
+            bridge.ResolveReferences();
+
+            var clips = new List<MiyukiUnityBridge.GestureClipData>
+            {
+                new MiyukiUnityBridge.GestureClipData
+                {
+                    name = "Dance_Cozy_Pop_Groove",
+                    duration = 2f,
+                    loop = true,
+                    includesLowerBodyPose = true,
+                    tracks = new List<MiyukiUnityBridge.BonePoseTrack>
+                    {
+                        new MiyukiUnityBridge.BonePoseTrack
+                        {
+                            humanoidBone = "spine",
+                            boneTransform = spine,
+                            times = new[] { 0f, 2f },
+                            rotations = new[] { Quaternion.Euler(0f, 0f, 0f), Quaternion.Euler(0f, 0f, 0f) }
+                        }
+                    }
+                },
+                new MiyukiUnityBridge.GestureClipData
+                {
+                    name = "Dance_Crystal_Idol_Step",
+                    duration = 2f,
+                    loop = true,
+                    includesLowerBodyPose = true,
+                    tracks = new List<MiyukiUnityBridge.BonePoseTrack>
+                    {
+                        new MiyukiUnityBridge.BonePoseTrack
+                        {
+                            humanoidBone = "spine",
+                            boneTransform = spine,
+                            times = new[] { 0f, 2f },
+                            rotations = new[] { Quaternion.Euler(0f, 80f, 0f), Quaternion.Euler(0f, 80f, 0f) }
+                        }
+                    }
+                }
+            };
+            bridge.RebindAvatarRoot(bridgeGo, null, clips);
+
+            var seq = new ChoreographySequenceDto
+            {
+                id = "smooth_transition_test",
+                title = "Smooth Transition",
+                bpm = 120f,
+                slots = new List<ChoreographyBeatSlot>
+                {
+                    new ChoreographyBeatSlot { beatIndex = 0, moveId = "PopBounce", expression = "happy" },
+                    new ChoreographyBeatSlot { beatIndex = 1, moveId = "StarSpin", expression = "happy" }
+                }
+            };
+
+            dc.PlayCustomChoreography(seq, autoPlayMusic: false);
+            dc.StepDancePose(0.016f); // beat 0 -> ~0 deg
+            float angleBeat0 = Quaternion.Angle(Quaternion.identity, spine.localRotation);
+            Assert.That(angleBeat0, Is.LessThan(5f));
+
+            // Advance just past beat 1 boundary (0.50s at 120 BPM) in small frames so move changes on an exact frame
+            float t = 0.016f;
+            float maxFrameJumpDeg = 0f;
+            Quaternion prevRot = spine.localRotation;
+            while (t < 0.70f)
+            {
+                dc.StepDancePose(0.016f);
+                t += 0.016f;
+                float frameDelta = Quaternion.Angle(prevRot, spine.localRotation);
+                if (frameDelta > maxFrameJumpDeg) maxFrameJumpDeg = frameDelta;
+                prevRot = spine.localRotation;
+            }
+
+            Assert.That(maxFrameJumpDeg, Is.LessThan(25f),
+                $"Custom choreography beat transition must crossfade on the exact transition frame without a 1-frame 80-deg pop (max delta={maxFrameJumpDeg:F1} deg).");
+            Assert.That(Quaternion.Angle(Quaternion.identity, spine.localRotation), Is.GreaterThan(45f),
+                "Spine must converge toward the target move pose across the crossfade window.");
+            dc.ExitDanceMode();
+        }
     }
 }

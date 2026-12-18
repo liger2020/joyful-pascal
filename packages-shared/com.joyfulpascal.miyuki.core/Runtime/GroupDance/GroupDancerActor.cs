@@ -347,7 +347,7 @@ namespace JoyfulPascal.Miyuki.Core
             _contactShadow?.UpdateContactShadows(
                 transform, _poseCompositor.LeftFootBone, _poseCompositor.RightFootBone,
                 _poseCompositor.LeftToesBone, _poseCompositor.RightToesBone,
-                isOverlayOrAr, isSeated: false, _poseCompositor.RestFootMinLocalY);
+                isOverlayOrAr, isSeated: false, _poseCompositor.RestFootMinLocalY * _poseCompositor.CurrentFootScaleRatio(transform));
 
             StepFacialAndMusicLipSync(routineKind, vmdData, vrmaClip, choreoExpr, clipLookAt, dancerTimeSec, dt, beatPulse01, beatCount, vocalEnergy01);
         }
@@ -386,7 +386,7 @@ namespace JoyfulPascal.Miyuki.Core
             GroupDanceLaunchOptions.ApplyHangoutLookAtToPose(_poseCompositor, _chatLookAtCurrent);
             _poseCompositor.EnsureDanceFeetAboveFloor(transform, 0.002f);
             _contactShadow?.UpdateContactShadows(transform, _poseCompositor.LeftFootBone, _poseCompositor.RightFootBone,
-                _poseCompositor.LeftToesBone, _poseCompositor.RightToesBone, isOverlayOrAr, isSeated: false, _poseCompositor.RestFootMinLocalY);
+                _poseCompositor.LeftToesBone, _poseCompositor.RightToesBone, isOverlayOrAr, isSeated: false, _poseCompositor.RestFootMinLocalY * _poseCompositor.CurrentFootScaleRatio(transform));
 
             float blinkW = StepAutoBlink(elapsedSec, dt);
             GroupDanceLaunchOptions.PopulateHangoutFacialWeights(_chatEmotion, _chatViseme, _chatSpeakingWeight01, elapsedSec, blinkW, _exprScratch);

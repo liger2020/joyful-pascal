@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Miyuki.Core;
 using NUnit.Framework;
 using UniVRM10;
 using UnityEngine;
@@ -185,6 +187,125 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             {
                 if (spawnedInvalidObj != null) UnityEngine.Object.DestroyImmediate(spawnedInvalidObj);
                 UnityEngine.Object.DestroyImmediate(defaultAvatar);
+                UnityEngine.Object.DestroyImmediate(hostObj);
+            }
+        }
+
+        [Test]
+        public void RetargetGestureClips_PreservesLowerBodyFlag_ScaledHipsPositions_AndNonCumulativeRotations()
+        {
+            var rigRoot = new GameObject("CustomSeatedRig");
+            var hips = new GameObject("hips");
+            hips.transform.SetParent(rigRoot.transform, false);
+            hips.transform.localPosition = new Vector3(0f, 1.00f, 0f); // taller than 0.80m template
+            var lowerArm = new GameObject("rightLowerArm");
+            lowerArm.transform.SetParent(hips.transform, false);
+            lowerArm.transform.localRotation = Quaternion.identity;
+
+            try
+            {
+                Quaternion expectedLocalRot = Quaternion.Euler(30f, 0f, 0f);
+                Quaternion cumulativeWorldRot = Quaternion.Euler(90f, 0f, 0f); // different from local!
+                var templates = new List<MiyukiUnityBridge.GestureClipData>
+                {
+                    new MiyukiUnityBridge.GestureClipData
+                    {
+                        name = "Seated_Idle_Breathe",
+                        duration = 1f,
+                        loop = true,
+                        includesLowerBodyPose = true,
+                        tracks = new List<MiyukiUnityBridge.BonePoseTrack>
+                        {
+                            new MiyukiUnityBridge.BonePoseTrack
+                            {
+                                humanoidBone = "hips",
+                                times = new[] { 0f, 1f },
+                                rotations = new[] { Quaternion.identity, Quaternion.identity },
+                                characterRotations = new[] { Quaternion.identity, Quaternion.identity },
+                                localPositions = new[] { new Vector3(0f, 0.40f, -0.10f), new Vector3(0f, 0.42f, -0.10f) }
+                            },
+                            new MiyukiUnityBridge.BonePoseTrack
+                            {
+                                humanoidBone = "rightLowerArm",
+                                times = new[] { 0f, 1f },
+                                rotations = new[] { expectedLocalRot, expectedLocalRot },
+                                characterRotations = new[] { cumulativeWorldRot, cumulativeWorldRot }
+                            }
+                        }
+                    }
+                };
+
+                var retargeted = VrmRuntimeAvatarLoader.RetargetGestureClips(
+                    templates,
+                    rigRoot.transform,
+                    animator: null,
+                    vrm: null,
+                    retargetFromCharacterSpace: true,
+                    sourceRestHipsLocalPos: new Vector3(0f, 0.80f, 0f));
+
+                Assert.That(retargeted.Count, Is.EqualTo(1));
+                Assert.That(retargeted[0].includesLowerBodyPose, Is.True, "Seated lower-body flag must be preserved.");
+                MiyukiUnityBridge.BonePoseTrack hipsTrack = retargeted[0].tracks[0];
+                Assert.That(hipsTrack.localPositions, Is.Not.Null);
+                Assert.That(hipsTrack.localPositions.Length, Is.EqualTo(2));
+                // Source delta = (0.40 - 0.80) = -0.40; scale = 1.00/0.80 = 1.25 -> target = 1.00 - 0.50 = 0.50
+                Assert.That(hipsTrack.localPositions[0].y, Is.EqualTo(0.50f).Within(0.002f));
+                Assert.That(hipsTrack.localPositions[0].z, Is.EqualTo(-0.125f).Within(0.002f));
+
+                // Lower-body GLB clip must use bone-local rotations, NOT cumulative characterRotations
+                MiyukiUnityBridge.BonePoseTrack armTrack = retargeted[0].tracks[1];
+                Assert.That(Quaternion.Angle(armTrack.rotations[0], expectedLocalRot), Is.LessThan(0.5f));
+                Assert.That(Quaternion.Angle(armTrack.rotations[0], cumulativeWorldRot), Is.GreaterThan(45f));
+
+                // Default reset path (retargetFromCharacterSpace: false) must clone localPositions & lower-body flag verbatim
+                var defaultClips = VrmRuntimeAvatarLoader.RetargetGestureClips(
+                    templates, rigRoot.transform, null, null, retargetFromCharacterSpace: false);
+                Assert.That(defaultClips[0].includesLowerBodyPose, Is.True);
+                Assert.That(defaultClips[0].tracks[0].localPositions[0].y, Is.EqualTo(0.40f).Within(0.001f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(rigRoot);
+            }
+        }
+
+        [Test]
+        public void RebindAvatarRoot_UpdatesActivityControllerHandBones_AndResetsSipGripOffset()
+        {
+            var hostObj = new GameObject("RebindActivityHost");
+            var oldAvatar = new GameObject("OldAvatar");
+            oldAvatar.transform.SetParent(hostObj.transform, false);
+            var oldHandR = new GameObject("J_Bip_R_Hand");
+            oldHandR.transform.SetParent(oldAvatar.transform, false);
+
+            var newAvatar = new GameObject("NewCustomAvatar");
+            newAvatar.transform.SetParent(hostObj.transform, false);
+            var newHips = new GameObject("J_Bip_C_Hips");
+            newHips.transform.SetParent(newAvatar.transform, false);
+            var newHandR = new GameObject("RightHand");
+            newHandR.transform.SetParent(newHips.transform, false);
+
+            try
+            {
+                var bridge = hostObj.AddComponent<MiyukiUnityBridge>();
+                var activity = hostObj.AddComponent<MiyukiActivityController>();
+                SetPrivateField(bridge, "avatarRoot", oldAvatar);
+                SetPrivateField(bridge, "activityController", activity);
+                bridge.RebindAvatarRoot(oldAvatar, null, new List<MiyukiUnityBridge.GestureClipData>());
+                Assert.That(activity.RightHandBone, Is.EqualTo(oldHandR.transform));
+
+                SetPrivateField(activity, "_hasSipGripOffset", true);
+                Assert.That(activity.HasSipGripOffset, Is.True);
+
+                bridge.RebindAvatarRoot(newAvatar, null, new List<MiyukiUnityBridge.GestureClipData>());
+                Assert.That(bridge.AvatarRoot, Is.EqualTo(newAvatar));
+                Assert.That(activity.RightHandBone, Is.EqualTo(newHandR.transform),
+                    "RebindAvatarRoot must rebind MiyukiActivityController hand bones to the active avatar.");
+                Assert.That(activity.HasSipGripOffset, Is.False,
+                    "RebindAvatarRoot must invalidate stale teacup grip offset from the previous avatar.");
+            }
+            finally
+            {
                 UnityEngine.Object.DestroyImmediate(hostObj);
             }
         }

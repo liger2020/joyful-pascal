@@ -35,7 +35,7 @@ namespace JoyfulPascal.Miyuki.Core
         private VrmaMotionClip _activeVrmaClip;
         private ChoreographySequenceDto _activeChoreography;
 
-        private bool _isGroupDanceActive, _isSharedRoomHangoutActive, _isDestroyed, _hasDspOrigin, _hasPendingExternalRoutineOverride;
+        private bool _isGroupDanceActive, _isSharedRoomHangoutActive, _isDestroyed, _hasDspOrigin, _wasUsingDspClock, _hasPendingExternalRoutineOverride;
         private double _dspOriginSec;
         private float _fallbackElapsedSec, _masterElapsedSec, _hangoutElapsedSec;
         private int _currentSoloistSlotIndex;
@@ -189,7 +189,7 @@ namespace JoyfulPascal.Miyuki.Core
                 else if (!_isPoseFrozen) _primaryContext?.PoseCompositor?.CaptureCurrentDancePoseSnapshot(_frozenPrimaryBoneLocalRots, out _frozenPrimaryHipsLocalPos, _primaryContext.Animator, _primaryContext.Vrm10Instance);
                 _isPoseFrozen = true;
             }
-            else { _isPoseFrozen = false; _frozenPrimaryBoneLocalRots.Clear(); }
+            else { _isPoseFrozen = false; _wasUsingDspClock = false; _frozenPrimaryBoneLocalRots.Clear(); }
             GroupDanceLaunchOptions.SetVrmSpringBoneWritebackStop(_primaryContext?.Vrm10Instance, frozen);
             for (int i = 0; i < _slots.Count; i++) _slots[i]?.Actor?.SetPoseFrozen(frozen);
         }
@@ -272,7 +272,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void StepGroupDanceAtTime(float elapsedSec, float dt = 0f)
         {
             if (!_isGroupDanceActive || _slots.Count == 0) return;
-            _masterElapsedSec = Mathf.Max(0f, elapsedSec);
+            _masterElapsedSec = Mathf.Max(0f, elapsedSec); _fallbackElapsedSec = _masterElapsedSec; _wasUsingDspClock = false;
             StepInternal(_masterElapsedSec, Mathf.Clamp(dt, 0f, 0.1f), driveCamera: true, immediateCamera: false);
         }
 
@@ -280,7 +280,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (!_isGroupDanceActive || _slots.Count == 0) return;
             if (cameraModeOverride.HasValue) _activeOptions.CameraMode = cameraModeOverride.Value;
-            _masterElapsedSec = Mathf.Max(0f, elapsedSec);
+            _masterElapsedSec = Mathf.Max(0f, elapsedSec); _fallbackElapsedSec = _masterElapsedSec; _wasUsingDspClock = false;
             StepInternal(_masterElapsedSec, 0.016f, driveCamera: true, immediateCamera: true);
             _primaryContext?.PoseHost?.SettleSpringBonesForPreviewPublic();
             for (int i = 1; i < _slots.Count; i++) _slots[i].Actor?.SettleSpringBonesForPreview();
@@ -312,7 +312,7 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         private void OnDestroy() { _isDestroyed = true; StopInternal(stopDance: true, stopHangout: true); }
-        private float ComputeMasterClockSeconds(float dt) => (Application.isPlaying && _hasDspOrigin && _audioSource != null && _audioSource.IsMusicPlaying) ? (float)Math.Max(0.0, AudioSettings.dspTime - _dspOriginSec) : (_fallbackElapsedSec += dt);
+        private float ComputeMasterClockSeconds(float dt) => GroupDanceLaunchOptions.AdvanceMasterClock(dt, Application.isPlaying, _hasDspOrigin, _audioSource != null && _audioSource.IsMusicPlaying, AudioSettings.dspTime, ref _dspOriginSec, ref _wasUsingDspClock, ref _fallbackElapsedSec);
 
         private float ResolveEffectiveBpm()
         {
@@ -455,7 +455,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (isDanceMode)
             {
-                _dspOriginSec = AudioSettings.dspTime; _hasDspOrigin = true; _fallbackElapsedSec = _masterElapsedSec = 0f;
+                _dspOriginSec = AudioSettings.dspTime; _hasDspOrigin = true; _wasUsingDspClock = false; _fallbackElapsedSec = _masterElapsedSec = 0f;
                 _currentSoloistSlotIndex = 0; _isGroupDanceActive = true;
                 StepInternal(0f, 0f, driveCamera: true, immediateCamera: !Application.isPlaying);
                 OnGroupDanceStateChanged?.Invoke(true);

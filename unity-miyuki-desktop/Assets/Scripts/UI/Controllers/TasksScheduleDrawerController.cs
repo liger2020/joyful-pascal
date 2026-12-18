@@ -67,7 +67,11 @@ namespace JoyfulPascal.Desktop.UI
             view.StudioPomoSettingsToggleButton?.onClick.AddListener(() =>
             {
                 _ctx.ResetPointerIdle();
-                if (view.StudioPomoSettingsPanel != null) view.StudioPomoSettingsPanel.SetActive(!view.StudioPomoSettingsPanel.activeSelf);
+                if (view.StudioPomoSettingsPanel != null)
+                {
+                    view.StudioPomoSettingsPanel.SetActive(!view.StudioPomoSettingsPanel.activeSelf);
+                    view.RefreshStudioTopLeftLayout();
+                }
             });
             view.StudioPomoWorkMinusButton?.onClick.AddListener(() => AdjustPomodoroMinutes(workDelta: -1));
             view.StudioPomoWorkPlusButton?.onClick.AddListener(() => AdjustPomodoroMinutes(workDelta: 1));

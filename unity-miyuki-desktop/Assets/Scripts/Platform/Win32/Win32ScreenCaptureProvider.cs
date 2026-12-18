@@ -25,6 +25,105 @@ namespace JoyfulPascal.Desktop.Desktop
             int maxHeight,
             int jpegQuality);
 
+        public readonly struct WindowCandidate
+        {
+            public readonly uint ProcessId;
+            public readonly string Title;
+            public readonly string ClassName;
+            public readonly string ProcessName;
+            public readonly bool IsVisible;
+            public readonly bool IsMinimized;
+            public readonly bool IsProtectedProcess;
+            public readonly int Width;
+            public readonly int Height;
+
+            public WindowCandidate(
+                uint processId,
+                string title,
+                string className,
+                string processName,
+                bool isVisible,
+                bool isMinimized,
+                bool isProtectedProcess,
+                int width,
+                int height)
+            {
+                ProcessId = processId;
+                Title = title ?? string.Empty;
+                ClassName = className ?? string.Empty;
+                ProcessName = processName ?? string.Empty;
+                IsVisible = isVisible;
+                IsMinimized = isMinimized;
+                IsProtectedProcess = isProtectedProcess;
+                Width = width;
+                Height = height;
+            }
+        }
+
+        public const string NoBackgroundWindowReason = "Open another window behind Miyuki to ask about it.";
+
+        internal static bool IsShellOrIgnoredWindowClass(string className)
+        {
+            if (string.IsNullOrWhiteSpace(className)) return false;
+            return string.Equals(className, "Progman", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(className, "WorkerW", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(className, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(className, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(className, "DV2ControlHost", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(className, "TopLevelWindowForOverflowXamlIsland", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Walks top-to-bottom Z-order candidates behind a self-process foreground window and selects
+        /// the topmost real, visible, non-minimized non-self window, applying Watch-Along privacy checks
+        /// before any pixel capture.
+        /// </summary>
+        public static bool TrySelectNonSelfForegroundCandidate(
+            IReadOnlyList<WindowCandidate> zOrderWindows,
+            uint selfPid,
+            out WindowCandidate selected,
+            out bool blockedByPrivacy,
+            out string reason)
+        {
+            selected = default;
+            blockedByPrivacy = false;
+            reason = NoBackgroundWindowReason;
+
+            if (zOrderWindows == null || zOrderWindows.Count == 0)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < zOrderWindows.Count; i++)
+            {
+                WindowCandidate w = zOrderWindows[i];
+                if (!w.IsVisible || w.IsMinimized) continue;
+                if (w.ProcessId == 0 || w.ProcessId == selfPid) continue;
+                if (w.Width < 48 || w.Height < 48) continue;
+                if (IsShellOrIgnoredWindowClass(w.ClassName)) continue;
+                if (string.IsNullOrWhiteSpace(w.Title) &&
+                    (string.Equals(w.ClassName, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(w.ClassName, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (WatchAlongPrivacyFilter.TryEvaluateWindowPrivacy(w.Title, w.ProcessName, w.IsProtectedProcess, out string privacyReason))
+                {
+                    selected = w;
+                    blockedByPrivacy = true;
+                    reason = privacyReason;
+                    return false;
+                }
+
+                selected = w;
+                reason = string.Empty;
+                return true;
+            }
+
+            return false;
+        }
+
         private bool _disposed;
 
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -46,6 +145,7 @@ namespace JoyfulPascal.Desktop.Desktop
         private const int ErrorInsufficientBuffer = 122;
         public const int InitialProcessPathBufferChars = 4096;
         private const int MaxProcessPathBufferChars = 32768;
+        private const uint GwHwndNext = 2u;
 
         public bool IsSupported => !_disposed;
 
@@ -53,6 +153,17 @@ namespace JoyfulPascal.Desktop.Desktop
         {
             if (_disposed) return string.Empty;
             IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+            if (fgHwnd == IntPtr.Zero) return string.Empty;
+
+            uint fgPid = 0;
+            NativeMethods.GetWindowThreadProcessId(fgHwnd, out fgPid);
+            uint selfPid = NativeMethods.GetCurrentProcessId();
+            if (fgPid == selfPid &&
+                TryFindTopmostNonSelfWindowBehind(fgHwnd, selfPid, out IntPtr behindHwnd, out _, out string behindTitle))
+            {
+                return behindHwnd != IntPtr.Zero ? behindTitle : string.Empty;
+            }
+
             return ReadWindowTitle(fgHwnd);
         }
 
@@ -97,13 +208,20 @@ namespace JoyfulPascal.Desktop.Desktop
 
                 if (fgPid == selfPid)
                 {
-                    return new ScreenCaptureFrame
+                    if (!TryFindTopmostNonSelfWindowBehind(fgHwnd, selfPid, out IntPtr behindHwnd, out uint behindPid, out string behindTitle))
                     {
-                        Success = false,
-                        BlockedByPrivacy = true,
-                        WindowTitle = fgTitle,
-                        Reason = "Self-process foreground window excluded."
-                    };
+                        return new ScreenCaptureFrame
+                        {
+                            Success = false,
+                            BlockedByPrivacy = false,
+                            WindowTitle = fgTitle,
+                            Reason = NoBackgroundWindowReason
+                        };
+                    }
+
+                    fgHwnd = behindHwnd;
+                    fgPid = behindPid;
+                    fgTitle = behindTitle;
                 }
             }
 
@@ -514,9 +632,75 @@ namespace JoyfulPascal.Desktop.Desktop
             public uint bmiColors;
         }
 
+        private static bool TryFindTopmostNonSelfWindowBehind(
+            IntPtr startHwnd,
+            uint selfPid,
+            out IntPtr candidateHwnd,
+            out uint candidatePid,
+            out string candidateTitle)
+        {
+            candidateHwnd = IntPtr.Zero;
+            candidatePid = 0;
+            candidateTitle = string.Empty;
+
+            if (startHwnd == IntPtr.Zero) return false;
+
+            IntPtr cur = NativeMethods.GetWindow(startHwnd, GwHwndNext);
+            for (int guard = 0; cur != IntPtr.Zero && guard < 512; guard++, cur = NativeMethods.GetWindow(cur, GwHwndNext))
+            {
+                if (!NativeMethods.IsWindow(cur) || !NativeMethods.IsWindowVisible(cur) || NativeMethods.IsIconic(cur))
+                {
+                    continue;
+                }
+
+                uint pid = 0;
+                NativeMethods.GetWindowThreadProcessId(cur, out pid);
+                if (pid == 0 || pid == selfPid) continue;
+
+                if (!NativeMethods.GetWindowRect(cur, out RECT rect)) continue;
+                int w = rect.Right - rect.Left;
+                int h = rect.Bottom - rect.Top;
+                if (w < 48 || h < 48) continue;
+
+                string cls = ReadWindowClassName(cur);
+                if (IsShellOrIgnoredWindowClass(cls)) continue;
+
+                string title = ReadWindowTitle(cur);
+                if (string.IsNullOrWhiteSpace(title) &&
+                    (string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cls, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                candidateHwnd = cur;
+                candidatePid = pid;
+                candidateTitle = title;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static string ReadWindowClassName(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return string.Empty;
+            var sb = new StringBuilder(256);
+            int len = NativeMethods.GetClassNameW(hWnd, sb, sb.Capacity);
+            return len > 0 ? sb.ToString() : string.Empty;
+        }
+
         private static class NativeMethods
         {
             public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("user32.dll")]
+            public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            public static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]

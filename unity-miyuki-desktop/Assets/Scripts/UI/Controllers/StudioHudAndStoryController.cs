@@ -274,6 +274,7 @@ namespace JoyfulPascal.Desktop.UI
                 img.material.SetColor("_FrostTint", on ? onTint : new Color(0.08f, 0.14f, 0.25f, 0.78f));
                 img.material.SetColor("_BorderColor", on ? DesktopUiTheme.AccentEmerald : offBorder);
             }
+            SetPillFrost(view.StudioSquadPillButton, active == ActiveDrawer.RosterAndGroup || (_ctx.RosterService?.IsGroupDanceActive == true) || (_ctx.RosterService?.IsSharedRoomActive == true), new Color(0.24f, 0.12f, 0.28f, 0.86f), DesktopUiTheme.AccentRose);
             SetPillFrost(view.StudioWatchRagPillButton, active == ActiveDrawer.WatchAlongAndRag || (_ctx.WatchAlongService?.IsWatching == true), new Color(0.10f, 0.25f, 0.42f, 0.86f), DesktopUiTheme.AccentCyan);
             SetPillFrost(view.CreativeStudioView?.PillButton, active == ActiveDrawer.CreativeStudio || (_ctx.MusicVideoDirectorService?.IsDirectorActive == true) || (_ctx.WebcamPoseMirrorService?.IsMirrorEnabled == true) || (_ctx.PhotoModeDiaryService?.IsPoseFrozen == true), new Color(0.24f, 0.10f, 0.30f, 0.86f), DesktopUiTheme.AccentRose);
         }

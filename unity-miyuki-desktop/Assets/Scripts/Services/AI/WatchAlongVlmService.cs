@@ -7,6 +7,7 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.AI
@@ -288,9 +289,17 @@ namespace JoyfulPascal.Desktop.AI
                 };
 
                 StoreReaction(reaction);
-                _bridge?.TransitionExpression(emotion, 0.20f);
-                _bridge?.SetGesture(gesture, 3.0f);
-                _eventBus?.Publish(new CompanionSpeechRequestedEvent(cleanText, emotion, gesture, speakVoice: true, isAmbient: !isQuestion, spokenJapaneseText: resp.SpokenJapaneseText));
+                bool preserveAsmrPose = IsAsmrHeadRestActive();
+                if (preserveAsmrPose)
+                {
+                    _eventBus?.Publish(new CompanionSpeechRequestedEvent(cleanText, "neutral", "Desk_HeadRest_ASMR_Loop", speakVoice: true, isAmbient: !isQuestion, spokenJapaneseText: resp.SpokenJapaneseText));
+                }
+                else
+                {
+                    _bridge?.TransitionExpression(emotion, 0.20f);
+                    _bridge?.SetGesture(gesture, 3.0f);
+                    _eventBus?.Publish(new CompanionSpeechRequestedEvent(cleanText, emotion, gesture, speakVoice: true, isAmbient: !isQuestion, spokenJapaneseText: resp.SpokenJapaneseText));
+                }
                 _eventBus?.Publish(new WatchAlongObservationEvent(reaction.Clone(), isQuestionResponse: isQuestion));
 
                 if (GroupBanterEnabled && _groupChatDirector != null && _groupChatDirector.IsGroupRoomActive)
@@ -325,6 +334,17 @@ namespace JoyfulPascal.Desktop.AI
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) { if (!_disposed) Debug.LogWarning($"[WatchAlongVlmService] Group banter warning: {ex.Message}"); }
+        }
+
+        private bool IsAsmrHeadRestActive()
+        {
+            if (_bridge == null) return false;
+            if (_bridge.ActivityController != null &&
+                _bridge.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest)
+            {
+                return true;
+            }
+            return string.Equals(_bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
         }
 
         private WatchAlongReactionDto RecordPrivacyBlock(bool isQuestion)

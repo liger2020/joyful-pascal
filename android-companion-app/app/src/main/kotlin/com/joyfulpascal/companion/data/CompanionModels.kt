@@ -30,6 +30,15 @@ data class BodyProportions(
 )
 
 @Serializable
+data class AvatarCalibrationEntry(
+  val avatarKey: String = "shiba_miyuki.vrm",
+  val seatHeightOffset: Float = 0.0f,
+  val eyeLevelOffset: Float = 0.0f,
+  val teacupGripOffset: Float = 0.0f,
+  val chairForwardOffset: Float = 0.0f
+)
+
+@Serializable
 data class CompanionSettings(
   val characterName: String = "Miyuki",
   val systemPrompt: String = DEFAULT_MIYUKI_SYSTEM_PROMPT,
@@ -52,7 +61,9 @@ data class CompanionSettings(
   val roomRealismBlend: Float = 0.0f,
   val avatarSeatHeightOffset: Float = 0.0f,
   val avatarEyeLevelOffset: Float = 0.0f,
-  val avatarTeacupGripOffset: Float = 0.0f
+  val avatarTeacupGripOffset: Float = 0.0f,
+  val avatarChairForwardOffset: Float = 0.0f,
+  val avatarCalibrations: List<AvatarCalibrationEntry> = emptyList()
 ) {
   companion object {
     const val DEFAULT_MIYUKI_SYSTEM_PROMPT =

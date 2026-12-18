@@ -61,9 +61,10 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (contentRoot == null || theme == null || view == null) return;
 
+            Transform pillParent = view.StudioTopLeftQuickPillsRect != null ? (Transform)view.StudioTopLeftQuickPillsRect : contentRoot;
             Image pill = DesktopUiTheme.CreateFrostedPanel(
                 "StudioWatchRagPill",
-                contentRoot,
+                pillParent,
                 theme,
                 new Color(0.08f, 0.14f, 0.25f, 0.78f),
                 DesktopUiTheme.AccentCyan,
@@ -76,7 +77,7 @@ namespace JoyfulPascal.Desktop.UI
             pillRt.anchorMin = new Vector2(0f, 1f);
             pillRt.anchorMax = new Vector2(0f, 1f);
             pillRt.pivot = new Vector2(0f, 1f);
-            pillRt.anchoredPosition = new Vector2(244f, -134f);
+            pillRt.anchoredPosition = new Vector2(244f, view.StudioTopLeftQuickPillsRect != null ? 0f : -134f);
             pillRt.sizeDelta = new Vector2(106f, 30f);
             view.StudioWatchRagPillGroup = pill.gameObject.AddComponent<CanvasGroup>();
 
@@ -99,9 +100,10 @@ namespace JoyfulPascal.Desktop.UI
             view.StudioWatchRagPillButton = pillBtn;
 
             // Top-center compact "LIVE • Watching" badge (hidden until IsWatching == true)
+            Transform badgeParent = view.StudioTopCenterBadgeStackRect != null ? (Transform)view.StudioTopCenterBadgeStackRect : contentRoot;
             Image badge = DesktopUiTheme.CreateFrostedPanel(
                 "WatchAlongLiveBadge",
-                contentRoot,
+                badgeParent,
                 theme,
                 new Color(0.24f, 0.09f, 0.14f, 0.88f),
                 DesktopUiTheme.AccentRose,

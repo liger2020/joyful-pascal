@@ -6,12 +6,14 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
+using JoyfulPascal.Miyuki.Core;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -801,6 +803,85 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             finally
             {
                 ui.Shutdown();
+            }
+        }
+
+        [Test]
+        public void Win32ScreenCaptureProvider_TrySelectNonSelfForegroundCandidate_WalksZOrderAndEnforcesPrivacy()
+        {
+            const uint selfPid = 1001u;
+            var candidates = new[]
+            {
+                new Win32ScreenCaptureProvider.WindowCandidate(selfPid, "Shiba Miyuki", "UnityWndClass", "MiyukiCompanion.exe", true, false, false, 1280, 720),
+                new Win32ScreenCaptureProvider.WindowCandidate(2002u, "Minimized Browser", "Chrome_WidgetWin_1", "chrome.exe", true, true, false, 1200, 800),
+                new Win32ScreenCaptureProvider.WindowCandidate(2003u, "Program Manager", "Progman", "explorer.exe", true, false, false, 1920, 1080),
+                new Win32ScreenCaptureProvider.WindowCandidate(2004u, "Joyful Pascal - Visual Studio Code", "Chrome_WidgetWin_1", "Code.exe", true, false, false, 1600, 900)
+            };
+
+            bool ok = Win32ScreenCaptureProvider.TrySelectNonSelfForegroundCandidate(
+                candidates, selfPid, out var selected, out bool blocked, out string reason);
+            Assert.That(ok, Is.True);
+            Assert.That(blocked, Is.False);
+            Assert.That(selected.Title, Is.EqualTo("Joyful Pascal - Visual Studio Code"));
+            Assert.That(reason, Is.Empty);
+
+            // Sensitive window immediately behind Miyuki must block before pixel reads
+            var sensitiveBehind = new[]
+            {
+                new Win32ScreenCaptureProvider.WindowCandidate(selfPid, "Shiba Miyuki", "UnityWndClass", "MiyukiCompanion.exe", true, false, false, 1280, 720),
+                new Win32ScreenCaptureProvider.WindowCandidate(3003u, "Bitwarden - Vault", "Chrome_WidgetWin_1", "Bitwarden.exe", true, false, false, 1000, 700),
+                new Win32ScreenCaptureProvider.WindowCandidate(2004u, "Safe Window", "Notepad", "notepad.exe", true, false, false, 800, 600)
+            };
+            bool okSensitive = Win32ScreenCaptureProvider.TrySelectNonSelfForegroundCandidate(
+                sensitiveBehind, selfPid, out _, out bool sensitiveBlocked, out _);
+            Assert.That(okSensitive, Is.False);
+            Assert.That(sensitiveBlocked, Is.True);
+
+            // Only self + shell windows returns a friendly non-privacy guidance reason
+            var onlySelf = new[]
+            {
+                new Win32ScreenCaptureProvider.WindowCandidate(selfPid, "Shiba Miyuki", "UnityWndClass", "MiyukiCompanion.exe", true, false, false, 1280, 720),
+                new Win32ScreenCaptureProvider.WindowCandidate(2003u, string.Empty, "Shell_TrayWnd", "explorer.exe", true, false, false, 1920, 48)
+            };
+            bool okNone = Win32ScreenCaptureProvider.TrySelectNonSelfForegroundCandidate(
+                onlySelf, selfPid, out _, out bool noneBlocked, out string noneReason);
+            Assert.That(okNone, Is.False);
+            Assert.That(noneBlocked, Is.False);
+            Assert.That(noneReason, Is.EqualTo(Win32ScreenCaptureProvider.NoBackgroundWindowReason));
+        }
+
+        [Test]
+        public async Task WatchAlongVlmService_PreservesAsmrHeadRestPoseDuringObservations()
+        {
+            var repo = new DesktopStateRepository(_tempDir);
+            var bus = new CompanionEventBus();
+            var clock = new FakeClock();
+            var capture = new FakeScreenCaptureProvider { ForegroundTitle = "Unity Docs - URP" };
+            var llm = new StubLlmProvider { ResponseRawText = "[emotion:happy][gesture:Wave] Looks great!" };
+
+            var hostGo = new GameObject("WatchAlongAsmrGuardHost");
+            var bridge = hostGo.AddComponent<MiyukiUnityBridge>();
+            var activity = hostGo.AddComponent<MiyukiActivityController>();
+            bridge.SetGesture("Desk_HeadRest_ASMR_Loop", 0f);
+            activity.SetActivity("AsmrHeadRest", syncCamera: false);
+
+            var speechEvents = new List<CompanionSpeechRequestedEvent>();
+            bus.Subscribe<CompanionSpeechRequestedEvent>(e => speechEvents.Add(e));
+
+            using var watch = new WatchAlongVlmService(capture, repo, llm, bridge: bridge, eventBus: bus, clock: clock);
+            try
+            {
+                WatchAlongReactionDto reaction = await watch.AskAboutCurrentScreenAsync("What do you think?");
+                Assert.That(reaction, Is.Not.Null);
+                Assert.That(reaction.blockedByPrivacy, Is.False);
+                Assert.That(bridge.CurrentGesture, Is.EqualTo("Desk_HeadRest_ASMR_Loop"),
+                    "Watch-Along reactions must not overwrite Option 1 ASMR desk-rest pose.");
+                Assert.That(speechEvents.Count, Is.EqualTo(1));
+                Assert.That(speechEvents[0].Gesture, Is.EqualTo("Desk_HeadRest_ASMR_Loop"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(hostGo);
             }
         }
 

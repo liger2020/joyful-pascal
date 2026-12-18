@@ -112,6 +112,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private float _headpatDynamicsWeight;
         private float _seatHeightOffsetMeters;
+        private float _chairForwardOffsetMeters;
         private bool _hasCapturedClipArmTargets;
         private Vector3 _clipLeftWristTargetWorld;
         private Vector3 _clipRightWristTargetWorld;
@@ -188,6 +189,7 @@ namespace JoyfulPascal.Miyuki.Core
             return Mathf.Max(0.1f, Mathf.Abs(rootTf.lossyScale.y)) / Mathf.Max(0.1f, _restRootScaleY);
         }
         public float SeatHeightOffsetMeters => _seatHeightOffsetMeters;
+        public float ChairForwardOffsetMeters => _chairForwardOffsetMeters;
 
         public void SetSeatHeightOffsetMeters(float offsetMeters)
         {
@@ -195,6 +197,32 @@ namespace JoyfulPascal.Miyuki.Core
                 ? Mathf.Clamp(offsetMeters, AvatarCalibrationProfile.MinSeatHeightOffsetMeters, AvatarCalibrationProfile.MaxSeatHeightOffsetMeters)
                 : 0f;
             _seatHeightOffsetMeters = clamped;
+        }
+
+        public void SetChairForwardOffsetMeters(float offsetMeters)
+        {
+            float clamped = (!float.IsNaN(offsetMeters) && !float.IsInfinity(offsetMeters))
+                ? Mathf.Clamp(offsetMeters, AvatarCalibrationProfile.MinChairForwardOffsetMeters, AvatarCalibrationProfile.MaxChairForwardOffsetMeters)
+                : 0f;
+            _chairForwardOffsetMeters = clamped;
+        }
+
+        private Vector3 ApplySeatedCalibrationToHipsPosition(Vector3 targetPos, bool isSeatedMode, string clipName)
+        {
+            if (!isSeatedMode) return targetPos;
+            if (Mathf.Abs(_seatHeightOffsetMeters) <= 1e-5f && Mathf.Abs(_chairForwardOffsetMeters) <= 1e-5f) return targetPos;
+            if (!string.IsNullOrEmpty(clipName) &&
+                string.Equals(clipName, "StandUp_Wave_And_Sit", StringComparison.OrdinalIgnoreCase))
+            {
+                return targetPos;
+            }
+
+            float targetY = targetPos.y + _seatHeightOffsetMeters;
+            if (targetPos.y > 0.25f)
+            {
+                targetY = Mathf.Max(0.20f, targetY);
+            }
+            return new Vector3(targetPos.x, targetY, targetPos.z + _chairForwardOffsetMeters);
         }
 
         public float RestHipsHeightMeters =>
@@ -784,6 +812,10 @@ namespace JoyfulPascal.Miyuki.Core
                             targetPos = Vector3.Lerp(prevPos, targetPos, easedBlend);
                         }
                     }
+                    if (activeTrack.boneTransform == _hipsBone)
+                    {
+                        targetPos = ApplySeatedCalibrationToHipsPosition(targetPos, isSeatedMode, _activeGestureClip?.name);
+                    }
                     activeTrack.boneTransform.localPosition = targetPos;
                 }
 
@@ -1072,7 +1104,12 @@ namespace JoyfulPascal.Miyuki.Core
                 tr.boneTransform.localRotation = SampleTrackRotation(tr, t);
                 if (tr.localPositions != null && tr.localPositions.Length > 0)
                 {
-                    tr.boneTransform.localPosition = SampleTrackPosition(tr, t);
+                    Vector3 sampledPos = SampleTrackPosition(tr, t);
+                    if (tr.boneTransform == _hipsBone)
+                    {
+                        sampledPos = ApplySeatedCalibrationToHipsPosition(sampledPos, isSeatedMode, clip.name);
+                    }
+                    tr.boneTransform.localPosition = sampledPos;
                 }
             }
 
@@ -1142,7 +1179,7 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     targetY = Mathf.Max(0.20f, targetY);
                 }
-                _hipsBone.localPosition = new Vector3(hipsBase.localPosition.x, targetY, hipsBase.localPosition.z - 0.10f);
+                _hipsBone.localPosition = new Vector3(hipsBase.localPosition.x, targetY, hipsBase.localPosition.z - 0.10f + _chairForwardOffsetMeters);
                 if (string.Equals(currentGesture, "Idle", StringComparison.OrdinalIgnoreCase))
                 {
                     _hipsBone.localRotation = hipsBase.localRotation;

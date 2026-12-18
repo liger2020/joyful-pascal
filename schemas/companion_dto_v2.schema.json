@@ -139,6 +139,44 @@
         }
       }
     },
+    "AvatarCalibrationEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "avatarKey",
+        "seatHeightOffset",
+        "eyeLevelOffset",
+        "teacupGripOffset",
+        "chairForwardOffset"
+      ],
+      "properties": {
+        "avatarKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "seatHeightOffset": {
+          "type": "number",
+          "minimum": -0.25,
+          "maximum": 0.25
+        },
+        "eyeLevelOffset": {
+          "type": "number",
+          "minimum": -0.25,
+          "maximum": 0.25
+        },
+        "teacupGripOffset": {
+          "type": "number",
+          "minimum": -0.12,
+          "maximum": 0.12
+        },
+        "chairForwardOffset": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.12
+        }
+      }
+    },
     "CompanionSettings": {
       "type": "object",
       "additionalProperties": false,
@@ -292,6 +330,11 @@
           "minimum": -0.12,
           "maximum": 0.12
         },
+        "avatarChairForwardOffset": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.12
+        },
         "roomRealismBlend": {
           "type": "number",
           "minimum": 0.0,
@@ -299,6 +342,13 @@
         },
         "bodyProportions": {
           "$ref": "#/$defs/BodyProportions"
+        },
+        "avatarCalibrations": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/AvatarCalibrationEntry"
+          }
         }
       }
     },

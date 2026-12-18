@@ -245,6 +245,7 @@ namespace JoyfulPascal.Desktop.Avatar
         public Camera OverlaySsaaCamera => _overlaySsaaCamera;
         public MiyukiIkController IkController => ikController;
         public Vrm10Instance ActiveVrmInstance => vrmInstance;
+        public Animator CharacterAnimator => characterAnimator;
         public Transform HeadBone => PoseCompositor.HeadBone;
         public Transform UpperChestBone => PoseCompositor.UpperChestBone;
         public Camera MainCamera => mainCamera;
@@ -598,6 +599,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void SyncAvatarContextAndBindings(GameObject targetRoot)
         {
+            if (_avatarContext == null) _avatarContext = new MiyukiAvatarContext();
             _avatarContext.AvatarRoot = targetRoot;
             _avatarContext.Animator = characterAnimator;
             _avatarContext.Vrm10Instance = vrmInstance;
@@ -662,7 +664,12 @@ namespace JoyfulPascal.Desktop.Avatar
 
             gestureClips = rebuiltClips ?? new List<GestureClipData>();
 
+            _hipsBone = null;
+            PoseCompositor.HipsBone = null;
+            PoseCompositor.InvalidateTPoseCache();
+
             RebindHumanoidBoneReferences();
+            SyncAvatarContextAndBindings(avatarRoot);
             ApplyAnimeMToonPolish(avatarRoot);
             ExpressionController.EnsureVrmExpressionCache(vrmInstance);
             wardrobeController?.RebindAvatarRoot(avatarRoot);
@@ -1545,6 +1552,11 @@ namespace JoyfulPascal.Desktop.Avatar
                 cameraDirector,
                 activityController,
                 out _activeCalibrationProfile);
+        }
+
+        public AvatarCalibrationProfile DetectActiveAvatarCalibrationMetrics()
+        {
+            return AvatarCalibrationProfile.AutoCalibrateFromAvatar(AvatarRoot, characterAnimator, PoseCompositor);
         }
 
         public void SetRoomRealismBlend(float blend01)

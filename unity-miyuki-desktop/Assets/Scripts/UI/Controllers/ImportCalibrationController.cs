@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
@@ -13,6 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     internal sealed class ImportCalibrationController : IDrawerController
     {
         private DesktopUiControllerContext _ctx;
+        private string _activeAvatarCalibrationKey = "shiba_miyuki.vrm";
 
         public ActiveDrawer DrawerKind => ActiveDrawer.ImportCalibration;
         public GameObject RootObject => _ctx?.View?.ImportCalibrationModalRoot;
@@ -75,7 +79,7 @@ namespace JoyfulPascal.Desktop.UI
                 if (view.ImportCalibSummaryText != null)
                 {
                     AvatarCalibrationProfile live = detectedOverride ?? (_ctx.Bridge != null
-                        ? AvatarCalibrationProfile.AutoCalibrateFromAvatar(_ctx.Bridge.AvatarRoot, null)
+                        ? _ctx.Bridge.DetectActiveAvatarCalibrationMetrics()
                         : new AvatarCalibrationProfile());
                     string styleLabel = string.IsNullOrWhiteSpace(live.recommendedRenderStyle)
                         ? "AnimeToon"
@@ -117,13 +121,74 @@ namespace JoyfulPascal.Desktop.UI
                 seatHeightOffsetMeters = seat,
                 eyeLevelOffsetMeters = eye,
                 teacupGripOffsetMeters = grip,
+                chairForwardOffsetMeters = _ctx.CompanionSettings?.avatarChairForwardOffset ?? 0f,
                 recommendedRenderStyle = _ctx.CompanionSettings?.avatarRenderStyle ?? "Auto"
             }.Clamp();
 
             _ctx.Bridge?.ApplyAvatarCalibration(profile);
             if (_ctx.SuppressUiEvents || _ctx.CompanionSettings == null) return;
             _ctx.CompanionSettings.ApplyCalibrationProfile(profile);
+            _ctx.CompanionSettings.UpsertAvatarCalibration(ResolveCurrentAvatarCalibrationKey(), profile);
             _ctx.SaveCompanionSettings();
+        }
+
+        public void HandleAvatarChanged(AvatarChangedEvent evt)
+        {
+            if (_ctx == null || _ctx.CompanionSettings == null) return;
+
+            string key = ResolveAvatarCalibrationKey(evt);
+            _activeAvatarCalibrationKey = key;
+
+            AvatarCalibrationProfile resolved;
+            if (_ctx.CompanionSettings.TryGetSavedAvatarCalibration(key, out AvatarCalibrationProfile saved))
+            {
+                resolved = saved;
+                _ctx.Bridge?.ApplyAvatarCalibration(resolved);
+            }
+            else if (evt.IsCustomAvatar && _ctx.Bridge != null)
+            {
+                resolved = _ctx.Bridge.AutoCalibrateActiveAvatar();
+                _ctx.CompanionSettings.UpsertAvatarCalibration(key, resolved);
+            }
+            else
+            {
+                resolved = new AvatarCalibrationProfile
+                {
+                    recommendedRenderStyle = _ctx.CompanionSettings.avatarRenderStyle
+                }.Clamp();
+                _ctx.Bridge?.ApplyAvatarCalibration(resolved);
+            }
+
+            _ctx.CompanionSettings.ApplyCalibrationProfile(resolved);
+            _ctx.SaveCompanionSettings();
+            SyncImportCalibrationControls(evt.IsCustomAvatar ? resolved : null);
+        }
+
+        private string ResolveCurrentAvatarCalibrationKey()
+        {
+            if (!string.IsNullOrWhiteSpace(_activeAvatarCalibrationKey))
+            {
+                return _activeAvatarCalibrationKey;
+            }
+            return CompanionSettingsDto.NormalizeAvatarCalibrationKey(_ctx?.CompanionSettings?.activeModelSource);
+        }
+
+        private string ResolveAvatarCalibrationKey(AvatarChangedEvent evt)
+        {
+            if (!evt.IsCustomAvatar)
+            {
+                return "shiba_miyuki.vrm";
+            }
+            if (!string.IsNullOrWhiteSpace(evt.DisplayName) &&
+                !string.Equals(evt.DisplayName.Trim(), "user_loaded_model", StringComparison.OrdinalIgnoreCase))
+            {
+                return CompanionSettingsDto.NormalizeAvatarCalibrationKey(evt.DisplayName);
+            }
+            if (!string.IsNullOrWhiteSpace(evt.ModelPath))
+            {
+                return CompanionSettingsDto.NormalizeAvatarCalibrationKey(evt.ModelPath);
+            }
+            return CompanionSettingsDto.NormalizeAvatarCalibrationKey(_ctx?.CompanionSettings?.activeModelSource);
         }
 
         private void OnCalibrationAutoDetectClicked()
@@ -135,6 +200,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx.CompanionSettings != null)
             {
                 _ctx.CompanionSettings.ApplyCalibrationProfile(detected);
+                _ctx.CompanionSettings.UpsertAvatarCalibration(ResolveCurrentAvatarCalibrationKey(), detected);
                 _ctx.SaveCompanionSettings();
             }
             SyncImportCalibrationControls(detected);
@@ -152,6 +218,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx.CompanionSettings != null)
             {
                 _ctx.CompanionSettings.ApplyCalibrationProfile(zeroProfile);
+                _ctx.CompanionSettings.UpsertAvatarCalibration(ResolveCurrentAvatarCalibrationKey(), zeroProfile);
                 _ctx.SaveCompanionSettings();
             }
             SyncImportCalibrationControls();

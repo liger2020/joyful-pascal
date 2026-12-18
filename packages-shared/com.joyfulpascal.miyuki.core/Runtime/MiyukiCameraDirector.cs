@@ -385,6 +385,73 @@ namespace JoyfulPascal.Miyuki.Core
             SetDynamicMvCamera(!dynamicMvCameraEnabled);
         }
 
+        public bool TryGetAvatarEyeWorldPosition(out Vector3 eyeWorld)
+        {
+            MiyukiAvatarPoseCompositor comp = _context?.PoseCompositor;
+            if (comp != null)
+            {
+                if (comp.LeftEyeBone != null && comp.RightEyeBone != null)
+                {
+                    eyeWorld = (comp.LeftEyeBone.position + comp.RightEyeBone.position) * 0.5f;
+                    return true;
+                }
+                if (comp.LeftEyeBone != null)
+                {
+                    eyeWorld = comp.LeftEyeBone.position;
+                    return true;
+                }
+                if (comp.RightEyeBone != null)
+                {
+                    eyeWorld = comp.RightEyeBone.position;
+                    return true;
+                }
+                if (comp.HeadBone != null)
+                {
+                    eyeWorld = comp.HeadBone.position + Vector3.up * 0.06f;
+                    return true;
+                }
+            }
+
+            Animator anim = _context?.Animator;
+            if (anim != null && anim.isHuman)
+            {
+                Transform lEye = anim.GetBoneTransform(HumanBodyBones.LeftEye);
+                Transform rEye = anim.GetBoneTransform(HumanBodyBones.RightEye);
+                if (lEye != null && rEye != null)
+                {
+                    eyeWorld = (lEye.position + rEye.position) * 0.5f;
+                    return true;
+                }
+                if (lEye != null)
+                {
+                    eyeWorld = lEye.position;
+                    return true;
+                }
+                Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+                if (head != null)
+                {
+                    eyeWorld = head.position + Vector3.up * 0.06f;
+                    return true;
+                }
+            }
+
+            if (_context?.AvatarRoot != null)
+            {
+                eyeWorld = _context.AvatarRoot.transform.position +
+                           Vector3.up * (AvatarCalibrationProfile.ReferenceEyeHeightMeters + _eyeLevelOffsetMeters);
+                return true;
+            }
+
+            eyeWorld = new Vector3(0f, AvatarCalibrationProfile.ReferenceEyeHeightMeters + _eyeLevelOffsetMeters, 0f);
+            return false;
+        }
+
+        public Vector3 GetAvatarEyeWorldPosition()
+        {
+            TryGetAvatarEyeWorldPosition(out Vector3 eyeWorld);
+            return eyeWorld;
+        }
+
         public void PreviewMvShot(int shotIndex, float phase01 = 0.5f, Vector3? focusPelvisWorld = null)
         {
             _mvShotIndex = Mathf.Abs(shotIndex) % 4;
@@ -395,7 +462,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             else
             {
-                ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, horiz, out _goalPos, out _goalTarget, out _goalFov);
+                ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, horiz, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters);
             }
             if (targetCamera != null)
             {
@@ -423,9 +490,10 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (_isOverlayFraming)
             {
+                float eyeShift = Mathf.Clamp(_eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters) * 0.5f;
                 float trackX = Mathf.Clamp(pelvis.x * 0.55f, -0.05f, 0.05f);
-                _goalPos = new Vector3(trackX, 0.90f, 4.18f);
-                _goalTarget = new Vector3(trackX, 0.86f, 0f);
+                _goalPos = new Vector3(trackX, 0.90f + eyeShift, 4.18f);
+                _goalTarget = new Vector3(trackX, 0.86f + eyeShift, 0f);
                 _goalFov = 29f;
                 Step(safeDt);
                 return;
@@ -483,7 +551,7 @@ namespace JoyfulPascal.Miyuki.Core
                 }
                 else
                 {
-                    ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                    ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters);
                 }
                 Step(safeDt);
                 return;
@@ -495,7 +563,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             else
             {
-                ComputeCameraPose(CameraViewAngle.Standing, "full", false, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _, isDanceMode: true);
+                ComputeCameraPose(CameraViewAngle.Standing, "full", false, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _, isDanceMode: true, eyeLevelOffsetMeters: _eyeLevelOffsetMeters);
             }
             Step(safeDt);
         }
@@ -613,31 +681,46 @@ namespace JoyfulPascal.Miyuki.Core
             out Vector3 target,
             out float fov)
         {
+            ComputeBuiltInMvShot(shotIndex, phase01, pelvisWorld, screenHorizontalOffset, out pos, out target, out fov, 0f);
+        }
+
+        public static void ComputeBuiltInMvShot(
+            int shotIndex,
+            float phase01,
+            Vector3 pelvisWorld,
+            float screenHorizontalOffset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov,
+            float eyeLevelOffsetMeters)
+        {
             float px = Mathf.Clamp(pelvisWorld.x * 0.45f, -0.35f, 0.35f);
-            switch (Mathf.Abs(shotIndex) % 4)
+            float clampedEye = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
+            int normalizedShot = Math.Abs(shotIndex) % 4;
+            switch (normalizedShot)
             {
                 case 1:
                     // Hero low angle
-                    pos = new Vector3(Mathf.Lerp(0.56f, 0.24f, phase01), 0.66f, 3.36f);
-                    target = new Vector3(px, 0.92f, 0f);
+                    pos = new Vector3(Mathf.Lerp(0.56f, 0.24f, phase01), 0.66f + clampedEye * 0.60f, 3.36f);
+                    target = new Vector3(px, 0.92f + clampedEye * 0.60f, 0f);
                     fov = 29f;
                     break;
                 case 2:
                     // Sweeping horizontal idol orbit
-                    pos = new Vector3(Mathf.Lerp(-1.18f, 1.18f, phase01), 1.08f, 3.44f);
-                    target = new Vector3(px, 0.88f, 0f);
+                    pos = new Vector3(Mathf.Lerp(-1.18f, 1.18f, phase01), 1.08f + clampedEye * 0.60f, 3.44f);
+                    target = new Vector3(px, 0.88f + clampedEye * 0.60f, 0f);
                     fov = 28f;
                     break;
                 case 3:
                     // Expressive upper idol shot
-                    pos = new Vector3(Mathf.Lerp(-0.34f, 0.28f, phase01), 1.32f, 1.98f);
-                    target = new Vector3(px, 1.24f, 0f);
+                    pos = new Vector3(Mathf.Lerp(-0.34f, 0.28f, phase01), 1.32f + clampedEye, 1.98f);
+                    target = new Vector3(px, 1.24f + clampedEye, 0f);
                     fov = 26f;
                     break;
                 default:
                     // Wide stage full-body center (frames boots + magic circle >= 24px above bottom dance HUD at 1280x720)
-                    pos = new Vector3(Mathf.Sin(phase01 * Mathf.PI * 2f) * 0.22f, 0.88f, 4.78f);
-                    target = new Vector3(px, 0.60f, 0f);
+                    pos = new Vector3(Mathf.Sin(phase01 * Mathf.PI * 2f) * 0.22f, 0.88f + clampedEye * 0.45f, 4.78f);
+                    target = new Vector3(px, 0.60f + clampedEye * 0.45f, 0f);
                     fov = 29f;
                     break;
             }
@@ -854,15 +937,13 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (Mathf.Abs(eyeLevelOffsetMeters) > 1e-5f)
             {
+                float clampedEye = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
                 bool isPortraitOrSeated = angle != CameraViewAngle.Standing ||
                     string.Equals(subPreset, "face", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(subPreset, "upper", StringComparison.OrdinalIgnoreCase);
-                if (isPortraitOrSeated)
-                {
-                    float clampedEye = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
-                    pos.y += clampedEye;
-                    target.y += clampedEye;
-                }
+                float weight = isPortraitOrSeated ? 1.0f : 0.50f;
+                pos.y += clampedEye * weight;
+                target.y += clampedEye * weight;
             }
 
             if (!isOverlayFraming && Mathf.Abs(screenHorizontalOffset) > 1e-5f)

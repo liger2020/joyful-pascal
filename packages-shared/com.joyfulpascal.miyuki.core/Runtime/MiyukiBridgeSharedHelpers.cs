@@ -319,6 +319,7 @@ namespace JoyfulPascal.Miyuki.Core
             AvatarCalibrationProfile safe = profile != null ? profile.Clone() : new AvatarCalibrationProfile();
             activeCalibration = safe;
             poseCompositor?.SetSeatHeightOffsetMeters(safe.seatHeightOffsetMeters);
+            poseCompositor?.SetChairForwardOffsetMeters(safe.chairForwardOffsetMeters);
             cameraDirector?.SetEyeLevelOffsetMeters(safe.eyeLevelOffsetMeters);
             activityController?.SetTeacupGripOffsetMeters(safe.teacupGripOffsetMeters);
         }
@@ -331,7 +332,7 @@ namespace JoyfulPascal.Miyuki.Core
             MiyukiActivityController activityController,
             out AvatarCalibrationProfile activeCalibration)
         {
-            AvatarCalibrationProfile detected = AvatarCalibrationProfile.AutoCalibrateFromAvatar(avatarRoot, characterAnimator);
+            AvatarCalibrationProfile detected = AvatarCalibrationProfile.AutoCalibrateFromAvatar(avatarRoot, characterAnimator, poseCompositor);
             ApplyAvatarCalibrationCore(detected, poseCompositor, cameraDirector, activityController, out activeCalibration);
             return detected.Clone();
         }

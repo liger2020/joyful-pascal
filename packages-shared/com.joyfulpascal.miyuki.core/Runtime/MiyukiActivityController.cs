@@ -42,6 +42,7 @@ namespace JoyfulPascal.Miyuki.Core
         private IMiyukiActivityBridgeHost _bridgeHost;
         private MiyukiWardrobeController _wardrobeController;
         private MiyukiAvatarContext _context;
+        private GameObject _boundAvatarRoot;
         private bool _teacupRestCaptured;
         private Transform _teacupOriginalParent;
         private Vector3 _teacupRestLocalPos;
@@ -76,6 +77,10 @@ namespace JoyfulPascal.Miyuki.Core
         public Vector3 TeacupRestWorldPosition => _teacupRestWorldPos;
         public Transform TeacupTransform => teacupTransform;
         public Transform RightHandBone => rightHandBone;
+        public Transform LeftHandBone => leftHandBone;
+        public Transform RightLowerArmBone => rightLowerArmBone;
+        public Transform LeftLowerArmBone => leftLowerArmBone;
+        public bool HasSipGripOffset => _hasSipGripOffset;
         public float TeacupGripOffsetMeters => _teacupGripOffsetMeters;
 
         public void SetTeacupGripOffsetMeters(float offsetMeters)
@@ -577,10 +582,20 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (context.AvatarRoot != null)
             {
-                rightHandBone = null;
-                leftHandBone = null;
-                rightLowerArmBone = null;
-                leftLowerArmBone = null;
+                bool avatarRootChanged = !ReferenceEquals(_boundAvatarRoot, context.AvatarRoot);
+                if (avatarRootChanged)
+                {
+                    if (_isHoldingTeacup)
+                    {
+                        ReleaseTeacupToSaucer();
+                    }
+                    _boundAvatarRoot = context.AvatarRoot;
+                    rightHandBone = null;
+                    leftHandBone = null;
+                    rightLowerArmBone = null;
+                    leftLowerArmBone = null;
+                    _hasSipGripOffset = false;
+                }
             }
             if (context.BackdropController != null)
             {
@@ -689,10 +704,10 @@ namespace JoyfulPascal.Miyuki.Core
                     if (rightLowerArmBone == null) rightLowerArmBone = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
                     if (leftLowerArmBone == null) leftLowerArmBone = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
                 }
-                if (rightHandBone == null) rightHandBone = FindDescendant(avatarGo.transform, "J_Bip_R_Hand");
-                if (leftHandBone == null) leftHandBone = FindDescendant(avatarGo.transform, "J_Bip_L_Hand");
-                if (rightLowerArmBone == null) rightLowerArmBone = FindDescendant(avatarGo.transform, "J_Bip_R_LowerArm");
-                if (leftLowerArmBone == null) leftLowerArmBone = FindDescendant(avatarGo.transform, "J_Bip_L_LowerArm");
+                if (rightHandBone == null) rightHandBone = FindDescendant(avatarGo.transform, "J_Bip_R_Hand") ?? FindDescendant(avatarGo.transform, "RightHand") ?? FindDescendant(avatarGo.transform, "mixamorig:RightHand");
+                if (leftHandBone == null) leftHandBone = FindDescendant(avatarGo.transform, "J_Bip_L_Hand") ?? FindDescendant(avatarGo.transform, "LeftHand") ?? FindDescendant(avatarGo.transform, "mixamorig:LeftHand");
+                if (rightLowerArmBone == null) rightLowerArmBone = FindDescendant(avatarGo.transform, "J_Bip_R_LowerArm") ?? FindDescendant(avatarGo.transform, "RightLowerArm") ?? FindDescendant(avatarGo.transform, "mixamorig:RightForeArm");
+                if (leftLowerArmBone == null) leftLowerArmBone = FindDescendant(avatarGo.transform, "J_Bip_L_LowerArm") ?? FindDescendant(avatarGo.transform, "LeftLowerArm") ?? FindDescendant(avatarGo.transform, "mixamorig:LeftForeArm");
             }
 
             if (teacupTransform == null || saucerTransform == null || deskChairTransform == null ||

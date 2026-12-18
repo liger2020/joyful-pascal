@@ -555,6 +555,32 @@ namespace JoyfulPascal.Companion.Tests.EditMode
             }
         }
 
+        [Test]
+        public void GroupDanceModels_AdvanceMasterClock_IsContinuousAcrossPauseAndResume()
+        {
+            double dspOrigin = 100.0;
+            bool wasDsp = false;
+            float fallback = 0f;
+
+            // Playing with DSP from t=100.0 to 105.0 -> master reaches 5.0s
+            float t1 = GroupDanceLaunchOptions.AdvanceMasterClock(0.016f, true, true, true, 100.0, ref dspOrigin, ref wasDsp, ref fallback);
+            float t2 = GroupDanceLaunchOptions.AdvanceMasterClock(0.016f, true, true, true, 105.0, ref dspOrigin, ref wasDsp, ref fallback);
+            Assert.That(t1, Is.EqualTo(0f).Within(0.001f));
+            Assert.That(t2, Is.EqualTo(5.0f).Within(0.001f));
+            Assert.That(wasDsp, Is.True);
+
+            // Pause music for 10 real DSP seconds (fallback advances only by small dt 0.05s, NEVER snaps back to 0!)
+            float tPaused = GroupDanceLaunchOptions.AdvanceMasterClock(0.05f, true, true, false, 115.0, ref dspOrigin, ref wasDsp, ref fallback);
+            Assert.That(tPaused, Is.EqualTo(5.05f).Within(0.001f));
+            Assert.That(wasDsp, Is.False);
+
+            // Resume music at DSP 120.0 -> must re-anchor smoothly at 5.05s with ZERO forward jump!
+            float tResume0 = GroupDanceLaunchOptions.AdvanceMasterClock(0.016f, true, true, true, 120.0, ref dspOrigin, ref wasDsp, ref fallback);
+            float tResume1 = GroupDanceLaunchOptions.AdvanceMasterClock(0.016f, true, true, true, 121.25, ref dspOrigin, ref wasDsp, ref fallback);
+            Assert.That(tResume0, Is.EqualTo(5.05f).Within(0.001f));
+            Assert.That(tResume1, Is.EqualTo(6.30f).Within(0.001f));
+        }
+
         private FakeRig CreateSyntheticHumanoidRig(string name, bool rotateArmatureParent90)
         {
             var root = new GameObject(name);

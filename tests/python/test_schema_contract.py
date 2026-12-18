@@ -692,19 +692,24 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert set(kt_bundle_types.keys()) <= schema_top_keys
     assert cs_export_keys | set(kt_bundle_types.keys()) == schema_top_keys
 
-    # 2. CompanionSettings (22 fields) & BodyProportions (4 fields)
+    # 2. CompanionSettings (24 fields), BodyProportions (4 fields), & AvatarCalibrationEntry (5 fields)
     cs_comp_block = _extract_brace_block(cs_ser, "private static Dictionary<string, object> SerializeCompanionSettings(")
     cs_body_keys = _extract_cs_dict_keys(_extract_brace_block(cs_comp_block, '"bodyProportions"'))
     cs_comp_keys = _extract_cs_dict_keys(cs_comp_block, exclude=cs_body_keys)
     cs_dto_comp_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class CompanionSettingsDto"))
     cs_dto_body_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class BodyProportionsDto"))
+    cs_dto_calib_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class AvatarCalibrationEntryDto"))
+    cs_calib_ser_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "private static List<object> SerializeAvatarCalibrations("))
     kt_comp_types = _extract_kt_data_class_field_types(kt_models, "CompanionSettings")
     kt_body_types = _extract_kt_data_class_field_types(kt_models, "BodyProportions")
+    kt_calib_types = _extract_kt_data_class_field_types(kt_models, "AvatarCalibrationEntry")
 
-    assert len(cs_comp_keys) == 22
+    assert len(cs_comp_keys) == 24
     assert cs_comp_keys == set(cs_dto_comp_types.keys()) == set(defs["CompanionSettings"]["properties"].keys()) == set(kt_comp_types.keys())
     assert cs_body_keys == set(cs_dto_body_types.keys()) == set(defs["BodyProportions"]["properties"].keys()) == set(kt_body_types.keys())
     assert len(cs_body_keys) == 4
+    assert cs_calib_ser_keys == set(cs_dto_calib_types.keys()) == set(defs["AvatarCalibrationEntry"]["properties"].keys()) == set(kt_calib_types.keys())
+    assert len(cs_calib_ser_keys) == 5
 
     # 3. DesktopSettings (69 fields)
     cs_desktop_keys = _extract_cs_dict_keys(
@@ -833,6 +838,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
         (defs["CompanionSettings"]["properties"], cs_dto_comp_types, kt_comp_types),
         (defs["BodyProportions"]["properties"], cs_dto_body_types, kt_body_types),
+        (defs["AvatarCalibrationEntry"]["properties"], cs_dto_calib_types, kt_calib_types),
         (defs["DesktopSettings"]["properties"], cs_dto_desktop_types, None),
         (defs["ChatMessage"]["properties"], cs_dto_chat_types, kt_chat_types),
         (defs["MemoryBlock"]["properties"], cs_dto_mem_types, kt_mem_types),

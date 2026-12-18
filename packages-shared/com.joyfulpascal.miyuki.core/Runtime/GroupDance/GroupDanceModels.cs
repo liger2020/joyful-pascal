@@ -345,6 +345,15 @@ namespace JoyfulPascal.Miyuki.Core
             else if (poseHost == null && comp != null) { comp.RestoreRestPoses(); comp.EvaluateBuiltInDanceClipAtTime("Idle", elapsedSec, false, 0f); }
             if (Application.isPlaying && poseHost != null && primaryCtx.IkController != null) primaryCtx.IkController.ikActive = false;
             ApplyHangoutLookAtToPose(comp, lookAtCurrent);
+            if (poseHost != null) poseHost.EnsureDanceFeetAboveFloor(0.002f);
+            else if (comp != null && slot0.RootTransform != null) comp.EnsureDanceFeetAboveFloor(slot0.RootTransform, 0.002f);
+            if (comp != null && slot0.RootTransform != null)
+            {
+                primaryCtx.ContactShadow?.UpdateContactShadows(
+                    slot0.RootTransform, comp.LeftFootBone, comp.RightFootBone, comp.LeftToesBone, comp.RightToesBone,
+                    poseHost != null && poseHost.IsDesktopOverlayMode, isSeated: false,
+                    comp.RestFootMinLocalY * comp.CurrentFootScaleRatio(slot0.RootTransform));
+            }
             PopulateHangoutFacialWeights(slot0.ChatEmotion, slot0.ChatViseme, slot0.SpeakingWeight01, elapsedSec, 0f, exprScratch);
             if (slot0.SpeakingWeight01 > 0.01f && poseHost != null && poseHost.SampleActiveSpeechVisemesForDance(safeDt, speechVisemeScratch))
                 foreach (var kvp in speechVisemeScratch) exprScratch[kvp.Key] = kvp.Value;
@@ -396,6 +405,33 @@ namespace JoyfulPascal.Miyuki.Core
             if (rots == null || rots.Count == 0) return;
             foreach (var kvp in rots) if (kvp.Key != null) kvp.Key.localRotation = kvp.Value;
             if (hipsBone != null) hipsBone.localPosition = hipsLocalPos;
+        }
+
+        public static float AdvanceMasterClock(
+            float dt,
+            bool isPlaying,
+            bool hasDspOrigin,
+            bool isMusicPlaying,
+            double currentDspTime,
+            ref double dspOriginSec,
+            ref bool wasUsingDspClock,
+            ref float fallbackElapsedSec)
+        {
+            if (isPlaying && hasDspOrigin && isMusicPlaying)
+            {
+                if (!wasUsingDspClock)
+                {
+                    dspOriginSec = currentDspTime - fallbackElapsedSec;
+                    wasUsingDspClock = true;
+                }
+                float dspElapsed = (float)Math.Max(0.0, currentDspTime - dspOriginSec);
+                fallbackElapsedSec = dspElapsed;
+                return dspElapsed;
+            }
+
+            wasUsingDspClock = false;
+            fallbackElapsedSec = Mathf.Max(0f, fallbackElapsedSec + Mathf.Max(0f, dt));
+            return fallbackElapsedSec;
         }
     }
 }

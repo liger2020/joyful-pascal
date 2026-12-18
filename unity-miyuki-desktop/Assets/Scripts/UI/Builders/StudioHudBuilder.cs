@@ -26,11 +26,13 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiTheme.StretchFill(contentRoot);
             view.StudioContentRoot = contentRoot.gameObject;
 
-            BuildPomodoroRingCard(contentRoot, theme, view);
+            StudioHudLayoutHelper.BuildHudLayoutStacks(contentRoot, view, out RectTransform pomoSlot, out RectTransform quickPillsRow, out RectTransform topCenterBadgeStack);
+
+            BuildPomodoroRingCard(pomoSlot, theme, view);
             BuildClockPill(contentRoot, theme, view);
-            BuildAsmrToast(contentRoot, theme, view);
-            BuildFloatingStoryIndicator(contentRoot, theme, view);
-            BuildSquadPill(contentRoot, theme, view);
+            BuildAsmrToast(topCenterBadgeStack, theme, view);
+            BuildFloatingStoryIndicator(quickPillsRow, theme, view);
+            BuildSquadPill(quickPillsRow, theme, view);
             StudioWatchAlongRagBuilder.BuildWatchRagPillAndLiveBadge(contentRoot, theme, view);
             StudioCreativeModeBuilder.BuildCreativePillAndOverlays(contentRoot, theme, view);
             BuildMiniMusicBar(contentRoot, theme, view);
@@ -50,6 +52,8 @@ namespace JoyfulPascal.Desktop.UI
             view.StoryBarRoot.SetActive(false);
             view.StudioDanceBarRoot.SetActive(false);
             view.ZenRestoreButton.gameObject.SetActive(false);
+            view.RefreshStudioTopLeftLayout();
+            view.SyncStudioBottomOverlaysLayout();
             view.StudioHudRoot.SetActive(false);
         }
 
@@ -173,14 +177,14 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiTheme.StretchFill(view.StudioPomoCycleBadgeText.rectTransform, 4f, 0f);
 
             RectTransform btnRow = DesktopUiTheme.CreateRow("ControlsRow", infoCol, spacing: 4f, preferredHeight: 28f);
-            view.StudioPomoPlayPauseButton = DesktopUiTheme.CreateButton("PlayPauseBtn", btnRow, theme, "Play", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 68f, 26f, true, out view.StudioPomoPlayPauseLabel);
-            view.StudioPomoPlayPauseIcon = UiVectorIconFactory.AttachIconToButton(view.StudioPomoPlayPauseButton, "Play", DesktopUiTheme.AccentCyan, 11f, false, 4f, 6f);
-            view.StudioPomoResetButton = DesktopUiTheme.CreateButton("ResetBtn", btnRow, theme, "Reset", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, 66f, 26f, true, out _);
-            UiVectorIconFactory.AttachIconToButton(view.StudioPomoResetButton, "Reset", DesktopUiTheme.TextPrimary, 11f, false, 4f, 6f);
-            view.StudioPomoHomeButton = DesktopUiTheme.CreateButton("HomeBtn", btnRow, theme, "Home", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, 64f, 26f, true, out _);
-            UiVectorIconFactory.AttachIconToButton(view.StudioPomoHomeButton, "Home", DesktopUiTheme.TextPrimary, 11f, false, 4f, 6f);
-            view.StudioPomoSettingsToggleButton = DesktopUiTheme.CreateButton("SetBtn", btnRow, theme, "Timer", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10.5f, 62f, 26f, true, out _);
-            UiVectorIconFactory.AttachIconToButton(view.StudioPomoSettingsToggleButton, "Timer", DesktopUiTheme.AccentRose, 11f, false, 4f, 6f);
+            view.StudioPomoPlayPauseButton = DesktopUiTheme.CreateButton("PlayPauseBtn", btnRow, theme, "Play", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10.5f, 64f, 26f, true, out view.StudioPomoPlayPauseLabel);
+            view.StudioPomoPlayPauseIcon = UiVectorIconFactory.AttachIconToButton(view.StudioPomoPlayPauseButton, "Play", DesktopUiTheme.AccentCyan, 11f, false, 4f, 5f);
+            view.StudioPomoResetButton = DesktopUiTheme.CreateButton("ResetBtn", btnRow, theme, "Reset", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, 64f, 26f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.StudioPomoResetButton, "Reset", DesktopUiTheme.TextPrimary, 11f, false, 4f, 5f);
+            view.StudioPomoHomeButton = DesktopUiTheme.CreateButton("HomeBtn", btnRow, theme, "Home", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10.5f, 62f, 26f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.StudioPomoHomeButton, "Home", DesktopUiTheme.TextPrimary, 11f, false, 4f, 5f);
+            view.StudioPomoSettingsToggleButton = DesktopUiTheme.CreateButton("SetBtn", btnRow, theme, "Timer", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10.5f, 60f, 26f, true, out _);
+            UiVectorIconFactory.AttachIconToButton(view.StudioPomoSettingsToggleButton, "Timer", DesktopUiTheme.AccentRose, 11f, false, 4f, 5f);
 
             Image settingsPanel = DesktopUiTheme.CreatePanel(
                 "InlineTimerSettings",
@@ -317,7 +321,7 @@ namespace JoyfulPascal.Desktop.UI
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(18f, -134f);
+            rt.anchoredPosition = new Vector2(18f, 0f);
             rt.sizeDelta = new Vector2(118f, 30f);
             view.FloatingStoryIndicatorGroup = pill.gameObject.AddComponent<CanvasGroup>();
 
@@ -358,7 +362,7 @@ namespace JoyfulPascal.Desktop.UI
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(142f, -134f);
+            rt.anchoredPosition = new Vector2(142f, 0f);
             rt.sizeDelta = new Vector2(96f, 30f);
             view.StudioSquadPillGroup = pill.gameObject.AddComponent<CanvasGroup>();
 
@@ -400,7 +404,7 @@ namespace JoyfulPascal.Desktop.UI
             rt.anchorMax = new Vector2(0f, 0f);
             rt.pivot = new Vector2(0f, 0f);
             rt.anchoredPosition = new Vector2(18f, 18f);
-            rt.sizeDelta = new Vector2(306f, 58f);
+            rt.sizeDelta = new Vector2(286f, 58f);
             view.StudioMiniMusicGroup = bar.gameObject.AddComponent<CanvasGroup>();
 
             var hlg = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -445,6 +449,7 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiTheme.AttachTooltip(view.MiniMusicFavButton, "Favorite", view);
 
             view.MiniMusicPlaylistButton = DesktopUiTheme.CreateButton("ListBtn", rt, theme, "List", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 32f, 28f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.MiniMusicPlaylistButton, "Playlist & Karaoke", view);
 
             view.StudioMiniMusicBar = bar.gameObject;
             view.StudioMiniMusicRect = rt;
@@ -468,7 +473,7 @@ namespace JoyfulPascal.Desktop.UI
             rt.anchorMax = new Vector2(0.5f, 0f);
             rt.pivot = new Vector2(0.5f, 0f);
             rt.anchoredPosition = new Vector2(0f, 18f);
-            rt.sizeDelta = new Vector2(620f, 52f);
+            rt.sizeDelta = new Vector2(596f, 52f);
             view.StudioPillDockGroup = dock.gameObject.AddComponent<CanvasGroup>();
 
             var hlg = dock.gameObject.AddComponent<HorizontalLayoutGroup>();
@@ -480,22 +485,30 @@ namespace JoyfulPascal.Desktop.UI
             hlg.childControlWidth = true;
             hlg.childControlHeight = true;
 
-            view.PillDockScheduleButton = DesktopUiTheme.CreateButton("DockScheduleBtn", rt, theme, "Schedule", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 72f, 34f, true, out _);
+            view.PillDockScheduleButton = DesktopUiTheme.CreateButton("DockScheduleBtn", rt, theme, "Schedule", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 68f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockScheduleButton, "Calendar", DesktopUiTheme.AccentCyan, 11f, false, 3f, 5f);
-            view.PillDockEnvButton = DesktopUiTheme.CreateButton("DockEnvBtn", rt, theme, "Env", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 48f, 34f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.PillDockScheduleButton, "Schedule & Tasks", view);
+            view.PillDockEnvButton = DesktopUiTheme.CreateButton("DockEnvBtn", rt, theme, "Env", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 46f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockEnvButton, "Env", DesktopUiTheme.AccentEmerald, 11f, false, 3f, 5f);
-            view.PillDockWardrobeButton = DesktopUiTheme.CreateButton("DockWardrobeBtn", rt, theme, "Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 76f, 34f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.PillDockEnvButton, "Room & Weather", view);
+            view.PillDockWardrobeButton = DesktopUiTheme.CreateButton("DockWardrobeBtn", rt, theme, "Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 72f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockWardrobeButton, "Wardrobe", DesktopUiTheme.AccentRose, 11f, false, 3f, 5f);
-            view.PillDockDanceButton = DesktopUiTheme.CreateButton("DockDanceBtn", rt, theme, "Dance", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 60f, 34f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.PillDockWardrobeButton, "Wardrobe & Style", view);
+            view.PillDockDanceButton = DesktopUiTheme.CreateButton("DockDanceBtn", rt, theme, "Dance", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 56f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockDanceButton, "Dance", DesktopUiTheme.AccentCyan, 11f, false, 3f, 5f);
-            view.PillDockCameraButton = DesktopUiTheme.CreateButton("DockCamBtn", rt, theme, "Cam: Front", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 80f, 34f, true, out view.PillDockCameraLabel);
+            DesktopUiTheme.AttachTooltip(view.PillDockDanceButton, "Toggle Dance Mode", view);
+            view.PillDockCameraButton = DesktopUiTheme.CreateButton("DockCamBtn", rt, theme, "Cam: Front", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 78f, 34f, true, out view.PillDockCameraLabel);
             UiVectorIconFactory.AttachIconToButton(view.PillDockCameraButton, "Camera", DesktopUiTheme.TextPrimary, 11f, false, 3f, 5f);
-            view.PillDockStoryChatButton = DesktopUiTheme.CreateButton("DockStoryBtn", rt, theme, "Story/Chat", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 80f, 34f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.PillDockCameraButton, "Cycle Camera Angle", view);
+            view.PillDockStoryChatButton = DesktopUiTheme.CreateButton("DockStoryBtn", rt, theme, "Story/Chat", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, 78f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockStoryChatButton, "ChatBubble", DesktopUiTheme.AccentRose, 11f, false, 3f, 5f);
-            view.PillDockOverlayButton = DesktopUiTheme.CreateButton("DockOverlayBtn", rt, theme, "Overlay", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 60f, 34f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.PillDockStoryChatButton, "Chat & Story Mode", view);
+            view.PillDockOverlayButton = DesktopUiTheme.CreateButton("DockOverlayBtn", rt, theme, "Overlay", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 58f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockOverlayButton, "Overlay", DesktopUiTheme.TextPrimary, 11f, false, 3f, 5f);
-            view.PillDockHideHudButton = DesktopUiTheme.CreateButton("DockHideHudBtn", rt, theme, "Hide HUD", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 68f, 34f, true, out _);
+            DesktopUiTheme.AttachTooltip(view.PillDockOverlayButton, "Switch to Overlay", view);
+            view.PillDockHideHudButton = DesktopUiTheme.CreateButton("DockHideHudBtn", rt, theme, "Hide HUD", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 64f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockHideHudButton, "HideHud", DesktopUiTheme.TextMuted, 11f, false, 3f, 5f);
+            DesktopUiTheme.AttachTooltip(view.PillDockHideHudButton, "Zen Mode (Hide HUD)", view);
 
             view.PillDockSettingsButton = DesktopUiTheme.CreateButton("DockSettingsBtn", rt, theme, string.Empty, DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 30f, 34f, true, out _);
             UiVectorIconFactory.AttachIconToButton(view.PillDockSettingsButton, "Gear", DesktopUiTheme.TextPrimary, 14f, iconOnly: true);

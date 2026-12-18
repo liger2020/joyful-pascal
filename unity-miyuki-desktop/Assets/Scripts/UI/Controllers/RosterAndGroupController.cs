@@ -56,7 +56,11 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        public void OnActivated() => SyncFromState();
+        public void OnActivated()
+        {
+            SyncFromState();
+            _ctx?.View?.RosterGroupModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
+        }
         public void Tick(float dt) { }
 
         public void SyncFromState()
@@ -97,6 +101,7 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _ctx.View.StudioSquadPillLabel.text = danceActive || roomActive ? $"Squad ({roster.ActiveSquadCount})" : "Squad";
             }
+            _ctx.UpdateStudioPillDockHighlights();
         }
 
         private void RebuildRosterCards(RosterGroupModalView v, CharacterRosterStoreDto store)
@@ -113,15 +118,21 @@ namespace JoyfulPascal.Desktop.UI
                 bool inSquad = memberSet.Contains(c.characterId);
 
                 RectTransform card = DesktopUiTheme.CreateRow($"RosterCard_{i}", v.RosterCardsContent, 4f, 28f);
+                HorizontalLayoutGroup cardHlg = card.GetComponent<HorizontalLayoutGroup>();
+                if (cardHlg != null) cardHlg.padding = new RectOffset(6, 6, 3, 3);
                 Image bg = card.gameObject.AddComponent<Image>();
+                bg.sprite = _ctx.Theme.RoundedPanelSprite;
+                bg.type = Image.Type.Sliced;
                 bg.color = isActive ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.PanelCardBg;
-                var le = card.gameObject.AddComponent<LayoutElement>();
+                LayoutElement le = card.GetComponent<LayoutElement>() ?? card.gameObject.AddComponent<LayoutElement>();
                 le.preferredHeight = 28f;
 
                 string styleTag = c.renderStyleMode == "SemiRealisticPBR" ? "PBR" : (c.renderStyleMode == "AnimeToon" ? "Toon" : "Auto");
                 TextMeshProUGUI nameLbl = DesktopUiTheme.CreateText(
                     "Name", card, _ctx.Theme, $"{c.displayName} [{styleTag}]", 10f,
-                    isActive ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+                    isActive ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, wrap: false);
+                nameLbl.overflowMode = TextOverflowModes.Truncate;
+                nameLbl.textWrappingMode = TextWrappingModes.NoWrap;
                 nameLbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
                 string cid = c.characterId;

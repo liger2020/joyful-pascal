@@ -228,6 +228,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 // Sample pose A at t into pre-allocated scratch buffers (zero GC)
                 Clip.SampleAnimation(_rootGo, t);
+                LookAtInput? lookAtA = AnimationInstance.LookAt;
                 Vector3 hipsA = Vector3.zero;
                 INormalizedPoseProvider poseProvider = AnimationInstance.ControlRig.Item1;
                 if (poseProvider != null)
@@ -293,7 +294,8 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                 }
 
-                CurrentLookAt = AnimationInstance.LookAt;
+                LookAtInput? lookAtB = AnimationInstance.LookAt;
+                CurrentLookAt = BlendLookAtInput(lookAtA, lookAtB, blendAlpha);
                 lookAtOut = CurrentLookAt;
                 return;
             }
@@ -336,6 +338,43 @@ namespace JoyfulPascal.Miyuki.Core
             lookAtOut = CurrentLookAt;
         }
 
+        private static LookAtInput? BlendLookAtInput(LookAtInput? a, LookAtInput? b, float alpha)
+        {
+            if (!a.HasValue && !b.HasValue) return null;
+            if (!a.HasValue) return b;
+            if (!b.HasValue) return a;
+
+            LookAtInput va = a.Value;
+            LookAtInput vb = b.Value;
+            LookAtEyeDirection? blendedYawPitch = null;
+            if (va.YawPitch.HasValue && vb.YawPitch.HasValue)
+            {
+                blendedYawPitch = new LookAtEyeDirection(
+                    Mathf.Lerp(va.YawPitch.Value.Yaw, vb.YawPitch.Value.Yaw, alpha),
+                    Mathf.Lerp(va.YawPitch.Value.Pitch, vb.YawPitch.Value.Pitch, alpha));
+            }
+            else if (va.YawPitch.HasValue || vb.YawPitch.HasValue)
+            {
+                blendedYawPitch = alpha < 0.5f ? va.YawPitch : vb.YawPitch;
+            }
+
+            Vector3? blendedWorldPos = null;
+            if (va.WorldPosition.HasValue && vb.WorldPosition.HasValue)
+            {
+                blendedWorldPos = Vector3.Lerp(va.WorldPosition.Value, vb.WorldPosition.Value, alpha);
+            }
+            else if (va.WorldPosition.HasValue || vb.WorldPosition.HasValue)
+            {
+                blendedWorldPos = alpha < 0.5f ? va.WorldPosition : vb.WorldPosition;
+            }
+
+            return new LookAtInput
+            {
+                YawPitch = blendedYawPitch,
+                WorldPosition = blendedWorldPos
+            };
+        }
+
         public void Dispose()
         {
             if (_disposed) return;
@@ -352,8 +391,16 @@ namespace JoyfulPascal.Miyuki.Core
     {
         public const long MaxVrmaFileSizeBytes = 64L * 1024L * 1024L;
 
-        private static readonly Regex PresetLookNodeRegex = new Regex(
-            "\"(lookUp|lookDown|lookLeft|lookRight)\"\\s*:\\s*\\{\\s*\"node\"\\s*:\\s*(\\d+)",
+        private static readonly Regex VrmaExtensionObjRegex = new Regex(
+            "\"VRMC_vrm_animation\"\\s*:\\s*\\{",
+            RegexOptions.Compiled);
+
+        private static readonly Regex PresetLookKeyRegex = new Regex(
+            "\"(lookUp|lookDown|lookLeft|lookRight)\"\\s*:\\s*\\{",
+            RegexOptions.Compiled);
+
+        private static readonly Regex NodeIndexRegex = new Regex(
+            "\"node\"\\s*:\\s*(\\d+)",
             RegexOptions.Compiled);
 
         public static async Task<VrmaMotionClip> LoadAsync(string filePath, CancellationToken cancellationToken = default)
@@ -466,6 +513,109 @@ namespace JoyfulPascal.Miyuki.Core
             return new VrmaMotionClip(filePath, rootGo, vrma, clip, lookCurves);
         }
 
+        public static Dictionary<string, int> ExtractPresetLookNodeIndices(string json)
+        {
+            var nodes = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(json)) return nodes;
+
+            Match vrmaMatch = VrmaExtensionObjRegex.Match(json);
+            if (!vrmaMatch.Success) return nodes;
+
+            if (!TryExtractBalancedObject(json, vrmaMatch.Index + vrmaMatch.Length - 1, out string vrmaObj))
+            {
+                return nodes;
+            }
+
+            if (!TryExtractNamedChildObject(vrmaObj, "expressions", out string expressionsObj) ||
+                !TryExtractNamedChildObject(expressionsObj, "preset", out string presetObj))
+            {
+                return nodes;
+            }
+
+            MatchCollection keyMatches = PresetLookKeyRegex.Matches(presetObj);
+            for (int i = 0; i < keyMatches.Count; i++)
+            {
+                Match km = keyMatches[i];
+                string exprName = km.Groups[1].Value;
+                if (nodes.ContainsKey(exprName)) continue;
+
+                int openBrace = km.Index + km.Length - 1;
+                if (!TryExtractBalancedObject(presetObj, openBrace, out string entryObj)) continue;
+
+                Match nm = NodeIndexRegex.Match(entryObj);
+                if (nm.Success && int.TryParse(nm.Groups[1].Value, out int nodeIndex))
+                {
+                    nodes[exprName] = nodeIndex;
+                }
+            }
+
+            return nodes;
+        }
+
+        private static bool TryExtractNamedChildObject(string parentObjJson, string propertyName, out string childObjJson)
+        {
+            childObjJson = null;
+            if (string.IsNullOrEmpty(parentObjJson) || string.IsNullOrEmpty(propertyName)) return false;
+
+            string token = "\"" + propertyName + "\"";
+            int idx = 0;
+            while (idx < parentObjJson.Length)
+            {
+                int found = parentObjJson.IndexOf(token, idx, StringComparison.Ordinal);
+                if (found < 0) return false;
+                int cursor = found + token.Length;
+                while (cursor < parentObjJson.Length && char.IsWhiteSpace(parentObjJson[cursor])) cursor++;
+                if (cursor < parentObjJson.Length && parentObjJson[cursor] == ':')
+                {
+                    cursor++;
+                    while (cursor < parentObjJson.Length && char.IsWhiteSpace(parentObjJson[cursor])) cursor++;
+                    if (cursor < parentObjJson.Length && parentObjJson[cursor] == '{')
+                    {
+                        return TryExtractBalancedObject(parentObjJson, cursor, out childObjJson);
+                    }
+                }
+                idx = found + token.Length;
+            }
+            return false;
+        }
+
+        private static bool TryExtractBalancedObject(string json, int openBraceIndex, out string objJson)
+        {
+            objJson = null;
+            if (string.IsNullOrEmpty(json) || openBraceIndex < 0 || openBraceIndex >= json.Length || json[openBraceIndex] != '{')
+            {
+                return false;
+            }
+
+            int depth = 0;
+            bool inString = false;
+            bool escaped = false;
+            for (int i = openBraceIndex; i < json.Length; i++)
+            {
+                char ch = json[i];
+                if (inString)
+                {
+                    if (escaped) { escaped = false; continue; }
+                    if (ch == '\\') { escaped = true; continue; }
+                    if (ch == '"') inString = false;
+                    continue;
+                }
+
+                if (ch == '"') { inString = true; continue; }
+                if (ch == '{') { depth++; continue; }
+                if (ch == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        objJson = json.Substring(openBraceIndex, i - openBraceIndex + 1);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private static VrmaMotionClip.LookCurveEntry[] ExtractPresetLookCurves(GltfData data)
         {
             if (data == null || data.GLTF == null || data.GLTF.animations == null || data.GLTF.animations.Count == 0)
@@ -473,27 +623,8 @@ namespace JoyfulPascal.Miyuki.Core
                 return Array.Empty<VrmaMotionClip.LookCurveEntry>();
             }
 
-            string json = data.Json;
-            if (string.IsNullOrEmpty(json))
-            {
-                return Array.Empty<VrmaMotionClip.LookCurveEntry>();
-            }
-
-            int vrmaIdx = json.IndexOf("\"VRMC_vrm_animation\"", StringComparison.Ordinal);
-            if (vrmaIdx < 0)
-            {
-                return Array.Empty<VrmaMotionClip.LookCurveEntry>();
-            }
-
-            int presetIdx = json.IndexOf("\"preset\"", vrmaIdx, StringComparison.Ordinal);
-            if (presetIdx < 0)
-            {
-                return Array.Empty<VrmaMotionClip.LookCurveEntry>();
-            }
-
-            int searchLen = Mathf.Min(2048, json.Length - presetIdx);
-            MatchCollection matches = PresetLookNodeRegex.Matches(json.Substring(presetIdx, searchLen));
-            if (matches.Count == 0)
+            Dictionary<string, int> presetLookNodes = ExtractPresetLookNodeIndices(data.Json);
+            if (presetLookNodes.Count == 0)
             {
                 return Array.Empty<VrmaMotionClip.LookCurveEntry>();
             }
@@ -505,12 +636,10 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             var result = new List<VrmaMotionClip.LookCurveEntry>(4);
-            var seenNames = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Match m in matches)
+            foreach (KeyValuePair<string, int> kvp in presetLookNodes)
             {
-                string exprName = m.Groups[1].Value;
-                if (!seenNames.Add(exprName)) continue;
-                if (!int.TryParse(m.Groups[2].Value, out int nodeIndex)) continue;
+                string exprName = kvp.Key;
+                int nodeIndex = kvp.Value;
 
                 for (int c = 0; c < gltfAnimation.channels.Count; c++)
                 {

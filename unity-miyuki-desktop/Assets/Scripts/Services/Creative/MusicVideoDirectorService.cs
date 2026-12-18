@@ -302,6 +302,8 @@ namespace JoyfulPascal.Desktop.Creative
 
         private CancellationTokenSource _exportCts;
         private bool _isExporting;
+        private bool _subscribedDanceController;
+        private bool _subscribedGroupDirector;
         private MvExportProgress _lastExportProgress = new MvExportProgress();
         private bool _disposed;
 
@@ -325,6 +327,7 @@ namespace JoyfulPascal.Desktop.Creative
             _beatCutInterval = _activePreset.BeatCutInterval;
             _dofBokehEnabled = _activePreset.DofBokehEnabled;
             _sparkleBurstsEnabled = _activePreset.SparkleWeatherBurst;
+            EnsureDanceSubscriptions();
         }
 
         public IReadOnlyList<MvDirectorPreset> Presets => BuiltInPresets;
@@ -436,6 +439,7 @@ namespace JoyfulPascal.Desktop.Creative
             }
 
             ResolveFramingAnchors(out Vector3 focusCenter, out float distMeters, out Vector3? soloistPelvis);
+            float eyeOffset = _cameraDirector != null ? _cameraDirector.EyeLevelOffsetMeters : 0f;
             ComputeShotCameraPose(
                 _currentShot,
                 _currentShotPhase01,
@@ -450,14 +454,15 @@ namespace JoyfulPascal.Desktop.Creative
                 out float rollDeg,
                 out float? dofStart,
                 out float? dofEnd,
-                out float? dofMaxRadius);
+                out float? dofMaxRadius,
+                eyeOffset);
 
             _cameraDirector?.SetExternalCameraOverride(
                 camPos,
                 camTarget,
                 fov,
                 rollDeg,
-                immediate: immediate || shotCut,
+                immediate: immediate,
                 dofStart: dofStart,
                 dofEnd: dofEnd,
                 dofMaxRadius: dofMaxRadius);
@@ -497,10 +502,13 @@ namespace JoyfulPascal.Desktop.Creative
             out float rollDeg,
             out float? dofStart,
             out float? dofEnd,
-            out float? dofMaxRadius)
+            out float? dofMaxRadius,
+            float eyeLevelOffsetMeters = 0f)
         {
             float p = Mathf.Clamp01(phase01);
+            float easedP = Mathf.SmoothStep(0f, 1f, p);
             float dist = Mathf.Clamp(distanceMeters, 2.2f, 12f);
+            float eyeShift = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
             Vector3 solo = soloistPelvis ?? (focusCenter + new Vector3(0f, 0.24f, 0f));
             dofStart = null;
             dofEnd = null;
@@ -509,32 +517,33 @@ namespace JoyfulPascal.Desktop.Creative
             switch (shot)
             {
                 case MvShotStyle.CraneOrbit:
-                    float yawRad = Mathf.Lerp(-0.46f, 0.46f, p);
-                    camTarget = focusCenter + new Vector3(0f, 0.14f, 0f);
+                    float yawRad = Mathf.Lerp(-0.46f, 0.46f, easedP);
+                    camTarget = focusCenter + new Vector3(0f, 0.14f + eyeShift * 0.5f, 0f);
                     camPos = focusCenter + new Vector3(
                         Mathf.Sin(yawRad) * dist * 0.86f,
-                        Mathf.Lerp(0.55f, 1.05f, p),
+                        Mathf.Lerp(0.55f, 1.05f, easedP) + eyeShift * 0.5f,
                         Mathf.Cos(yawRad) * dist * 0.88f);
                     fov = 29f;
-                    rollDeg = Mathf.Lerp(-maxRollDeg * 0.6f, maxRollDeg * 0.6f, p);
+                    rollDeg = Mathf.Lerp(-maxRollDeg * 0.6f, maxRollDeg * 0.6f, easedP);
                     break;
 
                 case MvShotStyle.SoloistCloseUp:
-                    camTarget = solo + new Vector3(0f, 0.30f, 0f);
-                    camPos = solo + new Vector3(Mathf.Lerp(-0.30f, 0.30f, p), 0.36f, 1.84f);
+                    camTarget = solo + new Vector3(0f, 0.30f + eyeShift, 0f);
+                    camPos = solo + new Vector3(Mathf.Lerp(-0.30f, 0.30f, easedP), 0.36f + eyeShift, 1.84f);
                     fov = 25f;
                     rollDeg = maxRollDeg * 0.55f;
                     if (dofBokehEnabled)
                     {
-                        dofStart = 1.30f;
-                        dofEnd = 3.20f;
-                        dofMaxRadius = 1.35f;
+                        // Camera-to-soloist distance is ~1.84m; start background blur past the soloist so their face stays crisp
+                        dofStart = 2.15f;
+                        dofEnd = 4.60f;
+                        dofMaxRadius = 0.95f;
                     }
                     break;
 
                 case MvShotStyle.LowHeroPushIn:
-                    camTarget = focusCenter + new Vector3(0f, 0.16f, 0f);
-                    camPos = focusCenter + new Vector3(Mathf.Lerp(0.58f, 0.20f, p), -0.22f, Mathf.Lerp(dist * 0.82f, dist * 0.68f, p));
+                    camTarget = focusCenter + new Vector3(0f, 0.16f + eyeShift * 0.5f, 0f);
+                    camPos = focusCenter + new Vector3(Mathf.Lerp(0.58f, 0.20f, easedP), -0.22f + eyeShift * 0.5f, Mathf.Lerp(dist * 0.82f, dist * 0.68f, easedP));
                     fov = 28f;
                     rollDeg = -maxRollDeg * 0.75f;
                     if (dofBokehEnabled)
@@ -546,16 +555,16 @@ namespace JoyfulPascal.Desktop.Creative
                     break;
 
                 case MvShotStyle.DollyPan:
-                    camTarget = focusCenter + new Vector3(Mathf.Lerp(-0.18f, 0.18f, p), 0.08f, 0f);
-                    camPos = focusCenter + new Vector3(Mathf.Lerp(-1.25f, 1.25f, p), 0.24f, dist * 0.84f);
+                    camTarget = focusCenter + new Vector3(Mathf.Lerp(-0.18f, 0.18f, easedP), 0.08f + eyeShift * 0.5f, 0f);
+                    camPos = focusCenter + new Vector3(Mathf.Lerp(-1.25f, 1.25f, easedP), 0.24f + eyeShift * 0.5f, dist * 0.84f);
                     fov = 27.5f;
                     rollDeg = 0f;
                     break;
 
                 case MvShotStyle.WideFormation:
                 default:
-                    camTarget = focusCenter;
-                    camPos = focusCenter + new Vector3(Mathf.Sin(p * Mathf.PI * 2f) * 0.26f, 0.34f, dist);
+                    camTarget = focusCenter + new Vector3(0f, eyeShift * 0.4f, 0f);
+                    camPos = focusCenter + new Vector3(Mathf.Sin(p * Mathf.PI * 2f) * 0.26f, 0.34f + eyeShift * 0.4f, dist);
                     fov = 31f;
                     rollDeg = 0f;
                     break;
@@ -726,6 +735,7 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed) return;
             _disposed = true;
+            UnsubscribeDanceEvents();
             CancelExport();
             _exportCts?.Dispose();
             _exportCts = null;
@@ -737,6 +747,45 @@ namespace JoyfulPascal.Desktop.Creative
             if (_ownsEncoder) _encoder?.Dispose();
         }
 
+        private void EnsureDanceSubscriptions()
+        {
+            if (!_subscribedDanceController && _danceController != null)
+            {
+                _danceController.OnDanceModeChanged += HandleAnyDanceModeChanged;
+                _subscribedDanceController = true;
+            }
+            if (!_subscribedGroupDirector && _groupDirector != null)
+            {
+                _groupDirector.OnGroupDanceStateChanged += HandleAnyDanceModeChanged;
+                _subscribedGroupDirector = true;
+            }
+        }
+
+        private void UnsubscribeDanceEvents()
+        {
+            if (_subscribedDanceController && _danceController != null)
+            {
+                _danceController.OnDanceModeChanged -= HandleAnyDanceModeChanged;
+                _subscribedDanceController = false;
+            }
+            if (_subscribedGroupDirector && _groupDirector != null)
+            {
+                _groupDirector.OnGroupDanceStateChanged -= HandleAnyDanceModeChanged;
+                _subscribedGroupDirector = false;
+            }
+        }
+
+        private void HandleAnyDanceModeChanged(bool active)
+        {
+            if (active || _disposed || !_isDirectorActive || _isExporting) return;
+            bool soloActive = _danceController != null && _danceController.IsDanceActive;
+            bool groupActive = _groupDirector != null && _groupDirector.IsGroupDanceActive;
+            if (!soloActive && !groupActive)
+            {
+                StopDirector();
+            }
+        }
+
         private GroupDanceDirector ResolveGroupDirector()
         {
             if (_groupDirector == null && _bridge != null)
@@ -744,6 +793,7 @@ namespace JoyfulPascal.Desktop.Creative
                 _groupDirector = _bridge.GetComponent<GroupDanceDirector>()
                     ?? UnityEngine.Object.FindAnyObjectByType<GroupDanceDirector>();
             }
+            EnsureDanceSubscriptions();
             return _groupDirector;
         }
 
@@ -782,7 +832,8 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 focusCenter = _cameraDirector.GroupLookCenter;
                 distMeters = Mathf.Max(3.4f, _cameraDirector.GroupDistanceMeters);
-                soloistPelvis = _cameraDirector.GroupSoloistPelvisWorld;
+                soloistPelvis = _cameraDirector.GroupSoloistPelvisWorld
+                    ?? (_bridge != null ? _bridge.GetHipsWorldPosition() : (focusCenter + new Vector3(0f, 0.24f, 0f)));
                 return;
             }
 

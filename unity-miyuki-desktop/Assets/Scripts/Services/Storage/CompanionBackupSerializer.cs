@@ -267,6 +267,11 @@ namespace JoyfulPascal.Desktop.Storage
                     0f,
                     AvatarCalibrationProfile.MinTeacupGripOffsetMeters,
                     AvatarCalibrationProfile.MaxTeacupGripOffsetMeters),
+                avatarChairForwardOffset = SanitizeFloat(
+                    src.avatarChairForwardOffset,
+                    0f,
+                    AvatarCalibrationProfile.MinChairForwardOffsetMeters,
+                    AvatarCalibrationProfile.MaxChairForwardOffsetMeters),
                 roomRealismBlend = SanitizeFloat(src.roomRealismBlend, 0f, 0f, 1f),
                 bodyProportions = new BodyProportionsDto
                 {
@@ -274,8 +279,36 @@ namespace JoyfulPascal.Desktop.Storage
                     waistSlim = SanitizeFloat(body.waistSlim, 0f, 0f, 1.5f),
                     hipWidth = SanitizeFloat(body.hipWidth, 0f, 0f, 1.5f),
                     thighFull = SanitizeFloat(body.thighFull, 0f, 0f, 1.5f)
-                }
+                },
+                avatarCalibrations = SanitizeAvatarCalibrations(src.avatarCalibrations)
             };
+        }
+
+        private static List<AvatarCalibrationEntryDto> SanitizeAvatarCalibrations(List<AvatarCalibrationEntryDto> source)
+        {
+            var result = new List<AvatarCalibrationEntryDto>();
+            if (source == null || source.Count == 0) return result;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int limit = Math.Min(source.Count, 64);
+            for (int i = 0; i < limit; i++)
+            {
+                AvatarCalibrationEntryDto item = source[i];
+                if (item == null || string.IsNullOrWhiteSpace(item.avatarKey)) continue;
+                string key = CompanionSettingsDto.NormalizeAvatarCalibrationKey(
+                    CleanString(item.avatarKey, string.Empty, 128, allowNewlines: false));
+                if (string.IsNullOrWhiteSpace(key) || !seen.Add(key)) continue;
+
+                result.Add(new AvatarCalibrationEntryDto
+                {
+                    avatarKey = key,
+                    seatHeightOffset = SanitizeFloat(item.seatHeightOffset, 0f, AvatarCalibrationProfile.MinSeatHeightOffsetMeters, AvatarCalibrationProfile.MaxSeatHeightOffsetMeters),
+                    eyeLevelOffset = SanitizeFloat(item.eyeLevelOffset, 0f, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters),
+                    teacupGripOffset = SanitizeFloat(item.teacupGripOffset, 0f, AvatarCalibrationProfile.MinTeacupGripOffsetMeters, AvatarCalibrationProfile.MaxTeacupGripOffsetMeters),
+                    chairForwardOffset = SanitizeFloat(item.chairForwardOffset, 0f, AvatarCalibrationProfile.MinChairForwardOffsetMeters, AvatarCalibrationProfile.MaxChairForwardOffsetMeters)
+                });
+            }
+            return result;
         }
 
         public static DesktopSettingsDto SanitizeDesktopSettings(DesktopSettingsDto input)
@@ -871,6 +904,7 @@ namespace JoyfulPascal.Desktop.Storage
             dto.avatarSeatHeightOffset = ReadFloat(obj, "avatarSeatHeightOffset", dto.avatarSeatHeightOffset);
             dto.avatarEyeLevelOffset = ReadFloat(obj, "avatarEyeLevelOffset", dto.avatarEyeLevelOffset);
             dto.avatarTeacupGripOffset = ReadFloat(obj, "avatarTeacupGripOffset", dto.avatarTeacupGripOffset);
+            dto.avatarChairForwardOffset = ReadFloat(obj, "avatarChairForwardOffset", dto.avatarChairForwardOffset);
             dto.roomRealismBlend = ReadFloat(obj, "roomRealismBlend", dto.roomRealismBlend);
 
             Dictionary<string, object> bodyObj = GetObject(obj, "bodyProportions");
@@ -883,6 +917,30 @@ namespace JoyfulPascal.Desktop.Storage
                     hipWidth = ReadFloat(bodyObj, "hipWidth", 0f),
                     thighFull = ReadFloat(bodyObj, "thighFull", 0f)
                 };
+            }
+
+            List<object> calibArr = GetArray(obj, "avatarCalibrations");
+            if (calibArr != null)
+            {
+                dto.avatarCalibrations = new List<AvatarCalibrationEntryDto>();
+                for (int i = 0; i < calibArr.Count && i < 64; i++)
+                {
+                    if (calibArr[i] is Dictionary<string, object> cObj)
+                    {
+                        string key = ReadString(cObj, "avatarKey", string.Empty);
+                        if (!string.IsNullOrWhiteSpace(key))
+                        {
+                            dto.avatarCalibrations.Add(new AvatarCalibrationEntryDto
+                            {
+                                avatarKey = key,
+                                seatHeightOffset = ReadFloat(cObj, "seatHeightOffset", 0f),
+                                eyeLevelOffset = ReadFloat(cObj, "eyeLevelOffset", 0f),
+                                teacupGripOffset = ReadFloat(cObj, "teacupGripOffset", 0f),
+                                chairForwardOffset = ReadFloat(cObj, "chairForwardOffset", 0f)
+                            });
+                        }
+                    }
+                }
             }
 
             return dto;
@@ -1201,6 +1259,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "avatarSeatHeightOffset", s.avatarSeatHeightOffset },
                 { "avatarEyeLevelOffset", s.avatarEyeLevelOffset },
                 { "avatarTeacupGripOffset", s.avatarTeacupGripOffset },
+                { "avatarChairForwardOffset", s.avatarChairForwardOffset },
                 { "roomRealismBlend", s.roomRealismBlend },
                 {
                     "bodyProportions", new Dictionary<string, object>
@@ -1210,8 +1269,30 @@ namespace JoyfulPascal.Desktop.Storage
                         { "hipWidth", b.hipWidth },
                         { "thighFull", b.thighFull }
                     }
-                }
+                },
+                { "avatarCalibrations", SerializeAvatarCalibrations(s.avatarCalibrations) }
             };
+        }
+
+        private static List<object> SerializeAvatarCalibrations(List<AvatarCalibrationEntryDto> list)
+        {
+            var output = new List<object>();
+            if (list == null) return output;
+            int limit = Math.Min(list.Count, 64);
+            for (int i = 0; i < limit; i++)
+            {
+                AvatarCalibrationEntryDto e = list[i];
+                if (e == null || string.IsNullOrWhiteSpace(e.avatarKey)) continue;
+                output.Add(new Dictionary<string, object>
+                {
+                    { "avatarKey", e.avatarKey },
+                    { "seatHeightOffset", e.seatHeightOffset },
+                    { "eyeLevelOffset", e.eyeLevelOffset },
+                    { "teacupGripOffset", e.teacupGripOffset },
+                    { "chairForwardOffset", e.chairForwardOffset }
+                });
+            }
+            return output;
         }
 
         private static Dictionary<string, object> SerializeDesktopSettings(DesktopSettingsDto d)

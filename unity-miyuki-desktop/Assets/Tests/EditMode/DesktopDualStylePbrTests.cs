@@ -513,6 +513,114 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(additiveMat.GetFloat("_DstBlendAlpha"), Is.EqualTo((float)BlendMode.One));
         }
 
+        [Test]
+        public void AutoCalibrateFromAvatar_WithPoseCompositor_IsSeatedInvariant_WingSafe_AndAppliesSeatedOffset()
+        {
+            var root = Track(new GameObject("TallWingedVrm"));
+            var hips = new GameObject("J_Bip_C_Hips").transform;
+            hips.SetParent(root.transform, false);
+            hips.localPosition = new Vector3(0f, 0.96f, 0f);
+
+            var upperChest = new GameObject("J_Bip_C_UpperChest").transform;
+            upperChest.SetParent(hips, false);
+            upperChest.localPosition = new Vector3(0f, 0.36f, 0f);
+
+            var lEye = new GameObject("J_Adj_L_FaceEye").transform;
+            lEye.SetParent(upperChest, false);
+            lEye.localPosition = new Vector3(-0.03f, 0.30f, 0f); // standing y = 1.62
+
+            var rEye = new GameObject("J_Adj_R_FaceEye").transform;
+            rEye.SetParent(upperChest, false);
+            rEye.localPosition = new Vector3(0.03f, 0.30f, 0f);
+
+            var wingGo = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wingGo.name = "Holo_Wing_Fin_L";
+            wingGo.transform.SetParent(upperChest, false);
+            wingGo.transform.localPosition = new Vector3(-0.35f, 0.45f, -0.45f);
+            wingGo.transform.localScale = new Vector3(0.20f, 1.20f, 0.30f); // extends far above head & behind torso
+
+            var comp = new MiyukiAvatarPoseCompositor();
+            comp.HipsBone = hips;
+            comp.CaptureRestPoses(root.transform, null, null);
+
+            // Now crouch hips into a seated pose (-0.42m) before calling AutoCalibrateFromAvatar
+            hips.localPosition = new Vector3(0f, 0.54f, -0.10f);
+
+            AvatarCalibrationProfile detected = AvatarCalibrationProfile.AutoCalibrateFromAvatar(root, null, comp);
+            Assert.That(detected.seatHeightOffsetMeters, Is.EqualTo(-0.10f).Within(0.002f),
+                "Rest-pose-aware auto-calibration must ignore live seated crouch.");
+            Assert.That(detected.eyeLevelOffsetMeters, Is.EqualTo(0.14f).Within(0.002f));
+            Assert.That(detected.detectedHeightMeters, Is.EqualTo(1.785f).Within(0.02f),
+                "Tall wings must not inflate skeletal detectedHeightMeters.");
+            Assert.That(detected.chairForwardOffsetMeters, Is.GreaterThan(0.02f).And.LessThanOrEqualTo(0.09f),
+                "Back wings must compute automatic positive chair-clearance forward offset.");
+            Assert.That(hips.localPosition.y, Is.EqualTo(0.54f).Within(0.001f),
+                "Live posed transform must be restored after rest-pose measurement.");
+
+            // Verify seated offsets actually take effect on lower-body seated clips (includesLowerBodyPose = true)
+            comp.SetSeatHeightOffsetMeters(-0.08f);
+            comp.SetChairForwardOffsetMeters(0.05f);
+            var seatedClips = new List<MiyukiRuntimeGestureClip>
+            {
+                new MiyukiRuntimeGestureClip
+                {
+                    name = "Seated_Idle_Breathe",
+                    duration = 1f,
+                    loop = true,
+                    includesLowerBodyPose = true,
+                    tracks =
+                    {
+                        new MiyukiRuntimeBoneTrack
+                        {
+                            humanoidBone = "hips",
+                            boneTransform = hips,
+                            times = new[] { 0f, 1f },
+                            rotations = new[] { Quaternion.identity, Quaternion.identity },
+                            localPositions = new[] { new Vector3(0f, 0.50f, -0.10f), new Vector3(0f, 0.50f, -0.10f) }
+                        }
+                    }
+                }
+            };
+            comp.BuildGestureLookup(seatedClips);
+            comp.EvaluateClipPoseImmediate(root.transform, null, "Seated_Idle_Breathe", 0.5f, isSeatedMode: true, currentGesture: "Seated_Idle_Breathe");
+            Assert.That(hips.localPosition.y, Is.EqualTo(0.42f).Within(0.001f));
+            Assert.That(hips.localPosition.z, Is.EqualTo(-0.05f).Within(0.001f));
+        }
+
+        [Test]
+        public void PerAvatarCalibration_BackupRoundTrip_AndMvEyeFraming_WorkCleanly()
+        {
+            var settings = new CompanionSettingsDto();
+            var pilotCalib = new AvatarCalibrationProfile
+            {
+                seatHeightOffsetMeters = -0.09f,
+                eyeLevelOffsetMeters = 0.14f,
+                teacupGripOffsetMeters = 0.04f,
+                chairForwardOffsetMeters = 0.06f
+            };
+            settings.ApplyCalibrationProfile(pilotCalib);
+            settings.UpsertAvatarCalibration("ete_aerial_pilot_unity_hybrid_pbr.vrm", pilotCalib);
+
+            var bundle = new CompanionBackupBundleDto
+            {
+                settings = settings,
+                desktopSettings = new DesktopSettingsDto()
+            };
+            string json = CompanionBackupSerializer.ExportJson(bundle);
+            bool parsedOk = CompanionBackupSerializer.TryImportJson(json, out CompanionBackupBundleDto restored, out string err);
+            Assert.That(parsedOk, Is.True, err);
+            Assert.That(restored.settings.TryGetSavedAvatarCalibration("ete_aerial_pilot_unity_hybrid_pbr.vrm", out var restoredPilot), Is.True);
+            Assert.That(restoredPilot.seatHeightOffsetMeters, Is.EqualTo(-0.09f).Within(0.001f));
+            Assert.That(restoredPilot.chairForwardOffsetMeters, Is.EqualTo(0.06f).Within(0.001f));
+            Assert.That(restored.settings.TryGetSavedAvatarCalibration("shiba_miyuki.vrm", out _), Is.False);
+
+            // Verify 8-arg ComputeBuiltInMvShot shifts Shot 3 vertically by exact eyeLevelOffsetMeters
+            MiyukiCameraDirector.ComputeBuiltInMvShot(3, 0.5f, Vector3.zero, 0f, out Vector3 p0, out Vector3 t0, out _, 0f);
+            MiyukiCameraDirector.ComputeBuiltInMvShot(3, 0.5f, Vector3.zero, 0f, out Vector3 p1, out Vector3 t1, out _, 0.14f);
+            Assert.That(p1.y - p0.y, Is.EqualTo(0.14f).Within(0.0001f));
+            Assert.That(t1.y - t0.y, Is.EqualTo(0.14f).Within(0.0001f));
+        }
+
         private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)
         {
             var go = Track(new GameObject(goName));

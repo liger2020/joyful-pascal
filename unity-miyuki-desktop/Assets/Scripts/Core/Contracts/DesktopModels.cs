@@ -28,6 +28,28 @@ namespace JoyfulPascal.Desktop.Storage
         }
     }
 
+    [Serializable]
+    public sealed class AvatarCalibrationEntryDto
+    {
+        public string avatarKey = "shiba_miyuki.vrm";
+        public float seatHeightOffset = 0.0f;
+        public float eyeLevelOffset = 0.0f;
+        public float teacupGripOffset = 0.0f;
+        public float chairForwardOffset = 0.0f;
+
+        public AvatarCalibrationEntryDto Clone()
+        {
+            return new AvatarCalibrationEntryDto
+            {
+                avatarKey = avatarKey ?? string.Empty,
+                seatHeightOffset = seatHeightOffset,
+                eyeLevelOffset = eyeLevelOffset,
+                teacupGripOffset = teacupGripOffset,
+                chairForwardOffset = chairForwardOffset
+            };
+        }
+    }
+
     /// <summary>
     /// Core companion personality, LLM sampling, voice, and avatar visual settings
     /// using exact camelCase JSON field parity with Android CompanionModels.CompanionSettings.
@@ -61,8 +83,100 @@ namespace JoyfulPascal.Desktop.Storage
         public float avatarSeatHeightOffset = 0.0f;
         public float avatarEyeLevelOffset = 0.0f;
         public float avatarTeacupGripOffset = 0.0f;
+        public float avatarChairForwardOffset = 0.0f;
         public float roomRealismBlend = 0.0f;
         public BodyProportionsDto bodyProportions = new BodyProportionsDto();
+        public List<AvatarCalibrationEntryDto> avatarCalibrations = new List<AvatarCalibrationEntryDto>();
+
+        public static string NormalizeAvatarCalibrationKey(string modelPathOrName)
+        {
+            if (string.IsNullOrWhiteSpace(modelPathOrName))
+            {
+                return "shiba_miyuki.vrm";
+            }
+
+            string trimmed = modelPathOrName.Trim();
+            string fileName = trimmed;
+            try
+            {
+                string extracted = System.IO.Path.GetFileName(trimmed);
+                if (!string.IsNullOrWhiteSpace(extracted))
+                {
+                    fileName = extracted;
+                }
+            }
+            catch (ArgumentException)
+            {
+                fileName = trimmed;
+            }
+
+            string normalized = fileName.Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(normalized) ||
+                string.Equals(normalized, "shiba miyuki", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "shiba_miyuki", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(normalized, "shiba_miyuki.vrm", StringComparison.OrdinalIgnoreCase))
+            {
+                return "shiba_miyuki.vrm";
+            }
+            return normalized;
+        }
+
+        public bool TryGetSavedAvatarCalibration(string avatarKey, out AvatarCalibrationProfile profile)
+        {
+            profile = null;
+            if (avatarCalibrations == null || avatarCalibrations.Count == 0) return false;
+            string key = NormalizeAvatarCalibrationKey(avatarKey);
+            for (int i = 0; i < avatarCalibrations.Count; i++)
+            {
+                AvatarCalibrationEntryDto entry = avatarCalibrations[i];
+                if (entry != null && string.Equals(NormalizeAvatarCalibrationKey(entry.avatarKey), key, StringComparison.OrdinalIgnoreCase))
+                {
+                    profile = new AvatarCalibrationProfile
+                    {
+                        seatHeightOffsetMeters = entry.seatHeightOffset,
+                        eyeLevelOffsetMeters = entry.eyeLevelOffset,
+                        teacupGripOffsetMeters = entry.teacupGripOffset,
+                        chairForwardOffsetMeters = entry.chairForwardOffset,
+                        recommendedRenderStyle = avatarRenderStyle
+                    }.Clamp();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void UpsertAvatarCalibration(string avatarKey, AvatarCalibrationProfile profile)
+        {
+            if (avatarCalibrations == null) avatarCalibrations = new List<AvatarCalibrationEntryDto>();
+            string key = NormalizeAvatarCalibrationKey(avatarKey);
+            AvatarCalibrationProfile safe = profile != null ? profile.Clone() : new AvatarCalibrationProfile();
+            for (int i = 0; i < avatarCalibrations.Count; i++)
+            {
+                AvatarCalibrationEntryDto existing = avatarCalibrations[i];
+                if (existing != null && string.Equals(NormalizeAvatarCalibrationKey(existing.avatarKey), key, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing.avatarKey = key;
+                    existing.seatHeightOffset = safe.seatHeightOffsetMeters;
+                    existing.eyeLevelOffset = safe.eyeLevelOffsetMeters;
+                    existing.teacupGripOffset = safe.teacupGripOffsetMeters;
+                    existing.chairForwardOffset = safe.chairForwardOffsetMeters;
+                    return;
+                }
+            }
+
+            if (avatarCalibrations.Count >= 64)
+            {
+                avatarCalibrations.RemoveAt(0);
+            }
+            avatarCalibrations.Add(new AvatarCalibrationEntryDto
+            {
+                avatarKey = key,
+                seatHeightOffset = safe.seatHeightOffsetMeters,
+                eyeLevelOffset = safe.eyeLevelOffsetMeters,
+                teacupGripOffset = safe.teacupGripOffsetMeters,
+                chairForwardOffset = safe.chairForwardOffsetMeters
+            });
+        }
 
         public AvatarCalibrationProfile ToCalibrationProfile()
         {
@@ -71,6 +185,7 @@ namespace JoyfulPascal.Desktop.Storage
                 seatHeightOffsetMeters = avatarSeatHeightOffset,
                 eyeLevelOffsetMeters = avatarEyeLevelOffset,
                 teacupGripOffsetMeters = avatarTeacupGripOffset,
+                chairForwardOffsetMeters = avatarChairForwardOffset,
                 recommendedRenderStyle = avatarRenderStyle
             }.Clamp();
         }
@@ -81,10 +196,23 @@ namespace JoyfulPascal.Desktop.Storage
             avatarSeatHeightOffset = safe.seatHeightOffsetMeters;
             avatarEyeLevelOffset = safe.eyeLevelOffsetMeters;
             avatarTeacupGripOffset = safe.teacupGripOffsetMeters;
+            avatarChairForwardOffset = safe.chairForwardOffsetMeters;
         }
 
         public CompanionSettingsDto Clone()
         {
+            var clonedCalibrations = new List<AvatarCalibrationEntryDto>();
+            if (avatarCalibrations != null)
+            {
+                for (int i = 0; i < avatarCalibrations.Count; i++)
+                {
+                    if (avatarCalibrations[i] != null)
+                    {
+                        clonedCalibrations.Add(avatarCalibrations[i].Clone());
+                    }
+                }
+            }
+
             return new CompanionSettingsDto
             {
                 characterName = characterName,
@@ -107,8 +235,10 @@ namespace JoyfulPascal.Desktop.Storage
                 avatarSeatHeightOffset = avatarSeatHeightOffset,
                 avatarEyeLevelOffset = avatarEyeLevelOffset,
                 avatarTeacupGripOffset = avatarTeacupGripOffset,
+                avatarChairForwardOffset = avatarChairForwardOffset,
                 roomRealismBlend = roomRealismBlend,
-                bodyProportions = bodyProportions != null ? bodyProportions.Clone() : new BodyProportionsDto()
+                bodyProportions = bodyProportions != null ? bodyProportions.Clone() : new BodyProportionsDto(),
+                avatarCalibrations = clonedCalibrations
             };
         }
     }

@@ -733,7 +733,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                     if (isDanceActive)
                     {
-                        BeginLiveDanceCrossFade();
+                        BeginLiveDanceCrossFade(allowInEditMode: true);
                     }
                     DisposeActiveVrma();
                     _activeVmdData = null;
@@ -840,7 +840,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             bool willBlend = _isDanceCrossFading && _danceBlendFromRots.Count > 0;
             EvaluateCurrentMotionPose(safeDt, applyPostAdjustments: !willBlend);
-            if (willBlend)
+            if (_isDanceCrossFading && _danceBlendFromRots.Count > 0)
             {
                 ApplyLiveDanceCrossFade(safeDt);
             }
@@ -974,10 +974,10 @@ namespace JoyfulPascal.Miyuki.Core
             backdropController?.SetDanceAudioVisuals(beatPulse, _audioSource?.EqBands01);
         }
 
-        private void BeginLiveDanceCrossFade()
+        private void BeginLiveDanceCrossFade(bool allowInEditMode = false)
         {
             var poseHost = PoseHost;
-            if (!Application.isPlaying || poseHost == null) return;
+            if ((!Application.isPlaying && !allowInEditMode) || poseHost == null) return;
             if (poseHost.CaptureCurrentDancePoseSnapshot(_danceBlendFromRots, out _danceBlendFromHipsPos))
             {
                 _danceBlendElapsed = 0f;
@@ -1037,7 +1037,7 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     poseHost.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value);
                 }
-                if (applyPostAdjustments)
+                if (applyPostAdjustments && !(_isDanceCrossFading && _danceBlendFromRots.Count > 0))
                 {
                     if (clampOverlay && stepDt > 0f)
                     {
@@ -1062,7 +1062,7 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     poseHost.ApplyVrmaBoneNormalizedRotation(kvp.Key, kvp.Value);
                 }
-                if (applyPostAdjustments)
+                if (applyPostAdjustments && !(_isDanceCrossFading && _danceBlendFromRots.Count > 0))
                 {
                     if (clampOverlay && stepDt > 0f)
                     {
@@ -1093,7 +1093,7 @@ namespace JoyfulPascal.Miyuki.Core
                     (!string.Equals(_lastChoreographyMoveId, moveDef.Id, StringComparison.OrdinalIgnoreCase) ||
                      !string.Equals(_lastChoreographyClipName, moveDef.ClipName, StringComparison.OrdinalIgnoreCase)))
                 {
-                    BeginLiveDanceCrossFade();
+                    BeginLiveDanceCrossFade(allowInEditMode: true);
                 }
 
                 int runStartBeat = beatIdx;
@@ -1126,7 +1126,7 @@ namespace JoyfulPascal.Miyuki.Core
                     OnChoreographyBeatChanged?.Invoke(beatIdx);
                 }
 
-                if (applyPostAdjustments)
+                if (applyPostAdjustments && !(_isDanceCrossFading && _danceBlendFromRots.Count > 0))
                 {
                     if (clampOverlay && stepDt > 0f)
                     {

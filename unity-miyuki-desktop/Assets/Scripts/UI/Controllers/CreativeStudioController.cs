@@ -122,6 +122,7 @@ namespace JoyfulPascal.Desktop.UI
                 bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf);
                 if (v.PhotoToolbarRoot.activeSelf != showBar) v.PhotoToolbarRoot.SetActive(showBar);
             }
+            _ctx.View?.SyncStudioBottomOverlaysLayout();
 
             if (_activeTab == 3 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio &&
                 _ctx.VirtualCameraService != null && _ctx.VirtualCameraService.IsRunning)

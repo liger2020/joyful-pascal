@@ -172,5 +172,107 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(camGo);
             }
         }
+
+        [Test]
+        public void StudioHud_ExpandedPomodoro_TopBadges_DancePhotoBars_AndClampedTooltips_HaveZeroOverlap()
+        {
+            var camGo = new GameObject("StudioHudOverlapTestCam");
+            var cam = camGo.AddComponent<Camera>();
+            var ui = new DesktopCompanionUi();
+            var ctx = new CompanionContext();
+            var view = new DesktopUiView();
+            try
+            {
+                ui.Initialize(ctx);
+                view = ui.View;
+                view.ApplyWindowLayout(DesktopWindowMode.Studio);
+                Canvas.ForceUpdateCanvases();
+
+                // 1. Expanding Pomodoro inline settings pushes quick pills downward with zero vertical overlap
+                view.StudioPomoSettingsPanel.SetActive(true);
+                view.RefreshStudioTopLeftLayout();
+                Canvas.ForceUpdateCanvases();
+
+                Rect pomoRect = GetWorldRect(view.StudioPomodoroRect);
+                RectTransform[] pills =
+                {
+                    view.FloatingStoryIndicatorRect,
+                    view.StudioSquadPillRect,
+                    view.StudioWatchRagPillRect,
+                    view.CreativeStudioView.PillRect
+                };
+                for (int i = 0; i < pills.Length; i++)
+                {
+                    Assert.That(pills[i], Is.Not.Null);
+                    Rect pillRect = GetWorldRect(pills[i]);
+                    Assert.That(pillRect.yMax, Is.LessThanOrEqualTo(pomoRect.yMin + 0.5f),
+                        $"Quick pill '{pills[i].name}' must sit cleanly below expanded Pomodoro card.");
+                }
+
+                // 2. Simultaneous top-center badges stack cleanly with zero overlap
+                view.AsmrHeadphonesToastRoot.SetActive(true);
+                view.WatchAlongLiveBadgeRoot.SetActive(true);
+                view.CreativeStudioView.WebcamLiveBadgeRoot.SetActive(true);
+                view.RefreshStudioTopLeftLayout();
+                Canvas.ForceUpdateCanvases();
+
+                Rect asmrR = GetWorldRect(view.AsmrHeadphonesToastRect);
+                Rect watchR = GetWorldRect(view.WatchAlongLiveBadgeRoot.transform as RectTransform);
+                Rect webR = GetWorldRect(view.CreativeStudioView.WebcamLiveBadgeRoot.transform as RectTransform);
+                Assert.That(watchR.yMax, Is.LessThanOrEqualTo(asmrR.yMin + 0.5f), "WatchAlongLiveBadge must sit below AsmrHeadphonesToast.");
+                Assert.That(webR.yMax, Is.LessThanOrEqualTo(watchR.yMin + 0.5f), "WebcamLiveBadge must sit below WatchAlongLiveBadge.");
+
+                // 3. Dance bar + Photo toolbar + Practice count-in banner stack cleanly above one another
+                view.StudioDanceBarRoot.SetActive(true);
+                view.CreativeStudioView.PhotoToolbarRoot.SetActive(true);
+                view.CreativeStudioView.CountInBannerRoot.SetActive(true);
+                view.SyncStudioBottomOverlaysLayout();
+                Canvas.ForceUpdateCanvases();
+
+                Rect danceR = GetWorldRect(view.StudioDanceBarRect);
+                Rect photoR = GetWorldRect(view.CreativeStudioView.PhotoToolbarRoot.transform as RectTransform);
+                Rect countR = GetWorldRect(view.CreativeStudioView.CountInBannerRoot.transform as RectTransform);
+                Assert.That(photoR.yMin, Is.GreaterThanOrEqualTo(danceR.yMax - 0.5f), "PhotoModeToolbar must sit above StudioDanceMiniBar.");
+                Assert.That(countR.yMin, Is.GreaterThanOrEqualTo(photoR.yMax - 0.5f), "CountInBanner must sit above PhotoModeToolbar.");
+
+                // 4. MiniMusicBar and StudioPillDock have >= 26px breathing gap at 1280x720
+                float musicRight = 18f + view.StudioMiniMusicRect.sizeDelta.x;
+                float dockLeft = 640f - view.StudioPillDockRect.sizeDelta.x * 0.5f;
+                Assert.That(dockLeft - musicRight, Is.GreaterThanOrEqualTo(26f),
+                    $"Expected >= 26px breathing gap between MiniMusicBar ({musicRight}) and StudioPillDock ({dockLeft}).");
+
+                // 5. Tooltip clamps strictly inside canvas bounds even from extreme edge anchors
+                RectTransform canvasRt = view.Canvas.transform as RectTransform;
+                var edgeGo = new GameObject("EdgeAnchor", typeof(RectTransform));
+                edgeGo.transform.SetParent(canvasRt, false);
+                var edgeRt = (RectTransform)edgeGo.transform;
+                edgeRt.anchorMin = new Vector2(0f, 1f);
+                edgeRt.anchorMax = new Vector2(0f, 1f);
+                edgeRt.pivot = new Vector2(0f, 1f);
+                edgeRt.anchoredPosition = new Vector2(2f, -2f);
+                edgeRt.sizeDelta = new Vector2(24f, 24f);
+                view.ShowTooltip("Very Long Edge Tooltip Label", edgeRt);
+
+                Rect cRect = canvasRt.rect;
+                Vector2 tipPos = view.TooltipRect.anchoredPosition;
+                Vector2 tipSize = view.TooltipRect.sizeDelta;
+                Assert.That(tipPos.x - tipSize.x * 0.5f, Is.GreaterThanOrEqualTo(cRect.xMin + 7.5f));
+                Assert.That(tipPos.x + tipSize.x * 0.5f, Is.LessThanOrEqualTo(cRect.xMax - 7.5f));
+                Assert.That(tipPos.y + tipSize.y * 0.5f, Is.LessThanOrEqualTo(cRect.yMax - 7.5f));
+                Assert.That(tipPos.y - tipSize.y * 0.5f, Is.GreaterThanOrEqualTo(cRect.yMin + 7.5f));
+            }
+            finally
+            {
+                ui.Shutdown();
+                UnityEngine.Object.DestroyImmediate(camGo);
+            }
+        }
+
+        private static Rect GetWorldRect(RectTransform rt)
+        {
+            var corners = new Vector3[4];
+            rt.GetWorldCorners(corners);
+            return Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+        }
     }
 }

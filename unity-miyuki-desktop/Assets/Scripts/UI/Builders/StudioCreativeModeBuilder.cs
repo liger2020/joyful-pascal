@@ -105,15 +105,16 @@ namespace JoyfulPascal.Desktop.UI
             CreativeStudioModalView cv = view.CreativeStudioView ??= new CreativeStudioModalView();
 
             // Top-bar Creative pill cleanly right of Watch • Study pill (244 + 106 + 6 = 356)
+            Transform pillParent = view.StudioTopLeftQuickPillsRect != null ? (Transform)view.StudioTopLeftQuickPillsRect : contentRoot;
             Image pill = DesktopUiTheme.CreateFrostedPanel(
-                "StudioCreativePill", contentRoot, theme,
+                "StudioCreativePill", pillParent, theme,
                 new Color(0.08f, 0.14f, 0.25f, 0.78f), DesktopUiTheme.AccentRose,
                 cornerRadius: 15f, blurRadius: 4f, raycastTarget: true, blockAvatarDrag: false);
             RectTransform pillRt = pill.rectTransform;
             pillRt.anchorMin = new Vector2(0f, 1f);
             pillRt.anchorMax = new Vector2(0f, 1f);
             pillRt.pivot = new Vector2(0f, 1f);
-            pillRt.anchoredPosition = new Vector2(356f, -134f);
+            pillRt.anchoredPosition = new Vector2(356f, view.StudioTopLeftQuickPillsRect != null ? 0f : -134f);
             pillRt.sizeDelta = new Vector2(96f, 30f);
             cv.PillGroup = pill.gameObject.AddComponent<CanvasGroup>();
             var pillBtn = pill.gameObject.AddComponent<Button>();
@@ -126,7 +127,8 @@ namespace JoyfulPascal.Desktop.UI
             cv.PillRect = pillRt;
             cv.PillButton = pillBtn;
 
-            BuildWebcamLiveBadge(contentRoot, theme, cv);
+            RectTransform badgeParent = view.StudioTopCenterBadgeStackRect != null ? view.StudioTopCenterBadgeStackRect : contentRoot;
+            BuildWebcamLiveBadge(badgeParent, theme, cv);
             BuildPracticeCountInBanner(contentRoot, theme, cv);
             BuildPhotoFloatingToolbar(contentRoot, theme, cv);
         }

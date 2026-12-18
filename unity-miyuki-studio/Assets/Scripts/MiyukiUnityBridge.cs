@@ -241,6 +241,7 @@ namespace JoyfulPascal.Companion
         public Camera OverlaySsaaCamera => _overlaySsaaCamera;
         public MiyukiIkController IkController => ikController;
         public Vrm10Instance ActiveVrmInstance => vrmInstance;
+        public Animator CharacterAnimator => characterAnimator;
         public Transform HeadBone => PoseCompositor.HeadBone;
         public Transform UpperChestBone => PoseCompositor.UpperChestBone;
         public Camera MainCamera => mainCamera;
@@ -571,6 +572,7 @@ namespace JoyfulPascal.Companion
 
         private void SyncAvatarContextAndBindings(GameObject targetRoot)
         {
+            if (_avatarContext == null) _avatarContext = new MiyukiAvatarContext();
             _avatarContext.AvatarRoot = targetRoot;
             _avatarContext.Animator = characterAnimator;
             _avatarContext.Vrm10Instance = vrmInstance;
@@ -1485,6 +1487,11 @@ namespace JoyfulPascal.Companion
                 cameraDirector,
                 activityController,
                 out _activeCalibrationProfile);
+        }
+
+        public AvatarCalibrationProfile DetectActiveAvatarCalibrationMetrics()
+        {
+            return AvatarCalibrationProfile.AutoCalibrateFromAvatar(AvatarRoot, characterAnimator, PoseCompositor);
         }
 
         public void SetRoomRealismBlend(float blend01)

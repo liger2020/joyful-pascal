@@ -229,6 +229,25 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                     Path.Combine(_tempDir, "mv_cancel.mp4"), 320, 180, 15f, 0.4f,
                     customFrameCapture: (w, h) => new byte[w * h * 3], ct: cts.Token);
                 Assert.That(cancelled.Succeeded, Is.False);
+
+                // Exiting dance mode must automatically stop MV Director and release external camera override
+                Assert.That(mv.IsDirectorActive, Is.True);
+                Assert.That(camDir.HasExternalCameraOverride, Is.True);
+                danceCtrl.ExitDanceMode();
+                Assert.That(mv.IsDirectorActive, Is.False, "MV Director must auto-stop when dance exits.");
+                Assert.That(camDir.HasExternalCameraOverride, Is.False, "Camera override must be cleared on dance exit.");
+
+                // SoloistCloseUp DoF must start past camera-to-soloist distance (~1.84m) and respect eyeLevelOffset
+                MusicVideoDirectorService.ComputeShotCameraPose(
+                    MvShotStyle.SoloistCloseUp, 0.5f, Vector3.zero, 4.35f, new Vector3(0f, 0.92f, 0f), 3f, true,
+                    out Vector3 pos0, out Vector3 tgt0, out _, out _, out float? dofStart, out _, out _, eyeLevelOffsetMeters: 0f);
+                MusicVideoDirectorService.ComputeShotCameraPose(
+                    MvShotStyle.SoloistCloseUp, 0.5f, Vector3.zero, 4.35f, new Vector3(0f, 0.92f, 0f), 3f, true,
+                    out Vector3 pos1, out Vector3 tgt1, out _, out _, out _, out _, out _, eyeLevelOffsetMeters: 0.14f);
+                Assert.That(dofStart.HasValue && dofStart.Value > 1.95f, Is.True,
+                    $"SoloistCloseUp dofStart ({dofStart}) must be past ~1.84m subject distance.");
+                Assert.That(pos1.y - pos0.y, Is.EqualTo(0.14f).Within(0.0001f));
+                Assert.That(tgt1.y - tgt0.y, Is.EqualTo(0.14f).Within(0.0001f));
             }
             finally
             {

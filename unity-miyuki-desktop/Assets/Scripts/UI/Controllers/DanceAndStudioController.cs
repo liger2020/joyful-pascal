@@ -229,6 +229,7 @@ namespace JoyfulPascal.Desktop.UI
             bool isStudio = _ctx.WindowController == null || _ctx.WindowController.CurrentMode == DesktopWindowMode.Studio;
 
             if (view.StudioDanceBarRoot != null) view.StudioDanceBarRoot.SetActive(danceActive && isStudio);
+            view.SyncStudioBottomOverlaysLayout();
 
             Image dockDanceImg = view.DockDanceButton != null ? view.DockDanceButton.GetComponent<Image>() : null;
             if (dockDanceImg != null) dockDanceImg.color = danceActive ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;

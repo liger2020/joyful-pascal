@@ -989,6 +989,26 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
         }
 
         [Test]
+        public void VrmaMotionLoader_ExtractPresetLookNodeIndices_SkipsExtensionsUsed_HandlesReorderedKeys_AndIgnoresCustom()
+        {
+            string padding = new string('x', 2600);
+            string json =
+                "{\"extensionsUsed\":[\"VRMC_vrm_animation\"]," +
+                "\"asset\":{\"extras\":\"" + padding + "\"}," +
+                "\"extensions\":{\"VRMC_vrm_animation\":{\"specVersion\":\"1.0\",\"expressions\":{" +
+                "\"preset\":{\"happy\":{\"node\":5},\"lookUp\":{\"overrideBlink\":\"none\",\"node\":17},\"lookRight\":{\"node\":18}}," +
+                "\"custom\":{\"lookDown\":{\"node\":99},\"lookLeft\":{\"node\":100}}}}}}";
+
+            var nodes = VrmaMotionLoader.ExtractPresetLookNodeIndices(json);
+            Assert.That(nodes.ContainsKey("lookUp"), Is.True);
+            Assert.That(nodes["lookUp"], Is.EqualTo(17));
+            Assert.That(nodes.ContainsKey("lookRight"), Is.True);
+            Assert.That(nodes["lookRight"], Is.EqualTo(18));
+            Assert.That(nodes.ContainsKey("lookDown"), Is.False, "Custom expressions must not bleed into preset look curves.");
+            Assert.That(nodes.ContainsKey("lookLeft"), Is.False);
+        }
+
+        [Test]
         public void ContactShadow_AndOverlayFootPlanting_BehaveCorrectlyInEditMode()
         {
             EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
