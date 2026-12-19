@@ -33,3 +33,13 @@ plugins {
 rootProject.name = "Miyuki Companion"
 
 include(":app")
+
+val miyukiEnableUnityRequested = providers.gradleProperty("miyukiEnableUnity")
+  .map { it.equals("true", ignoreCase = true) }
+  .orElse(false)
+  .get()
+val unityLibraryDir = file("unityLibrary")
+if (miyukiEnableUnityRequested && unityLibraryDir.isDirectory && File(unityLibraryDir, "build.gradle").isFile) {
+  include(":unityLibrary")
+  project(":unityLibrary").projectDir = unityLibraryDir
+}

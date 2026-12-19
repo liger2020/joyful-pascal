@@ -148,3 +148,22 @@ def test_one_sided_shader_fails_parity(tmp_path: Path) -> None:
     )
     errors = parity.check_parity(tmp_path, allowlist)
     assert any("OnlyDesktopShader.shader" in e for e in errors)
+
+
+def test_real_repo_consolidates_all_shaders_in_core_package() -> None:
+    core_shaders_dir = REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Shaders"
+    core_shaders = [p for p in core_shaders_dir.iterdir() if p.is_file() and p.suffix in (".shader", ".hlsl")]
+    assert len(core_shaders) >= 29, f"Expected >= 29 consolidated shaders in core package, got {len(core_shaders)}"
+    assert not (REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Shaders").exists()
+    assert not (REPO_ROOT / "unity-miyuki-studio" / "Assets" / "Shaders").exists()
+
+
+def test_duplicate_core_shader_in_assets_fails(tmp_path: Path) -> None:
+    allowlist = _make_synthetic_repo(tmp_path)
+    core_sh = tmp_path / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Shaders"
+    core_sh.mkdir(parents=True, exist_ok=True)
+    (core_sh / "MiyukiPbrSkinSSS.shader").write_text('Shader "JoyfulPascal/PbrSkinSSS" {}\n', encoding="utf-8")
+    dup = tmp_path / "unity-miyuki-desktop" / "Assets" / "Shaders" / "MiyukiPbrSkinSSS.shader"
+    dup.write_text('Shader "JoyfulPascal/PbrSkinSSS" {}\n', encoding="utf-8")
+    errors = parity.check_parity(tmp_path, allowlist)
+    assert any("Duplicate of core-package file MiyukiPbrSkinSSS.shader" in e for e in errors)

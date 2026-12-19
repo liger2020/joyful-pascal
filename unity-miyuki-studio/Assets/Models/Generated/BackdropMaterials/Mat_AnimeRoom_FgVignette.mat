@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Mat_AnimeRoom_FgVignette
-  m_Shader: {fileID: 4800000, guid: 05265af6a07ad4349b3f408ca01d7f57, type: 3}
+  m_Shader: {fileID: 4800000, guid: 0074ac7f750598246baa4a286a1c1866, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []

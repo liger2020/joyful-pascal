@@ -624,7 +624,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
         [Test]
         public void Round2V1_ShadersUseClusterLightLoopAndLightLayers_AndNewShadersCompileCleanly()
         {
-            string shadersDir = Path.Combine(Application.dataPath, "Shaders");
+            string shadersDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Shaders"));
             string[] migratedShaders =
             {
                 "MiyukiAAAAnimeFace.shader",

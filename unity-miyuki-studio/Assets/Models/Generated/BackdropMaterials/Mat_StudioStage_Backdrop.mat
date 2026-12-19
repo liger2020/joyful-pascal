@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Mat_StudioStage_Backdrop
-  m_Shader: {fileID: 4800000, guid: 95c3d972a2d45da458372fdac15d89a9, type: 3}
+  m_Shader: {fileID: 4800000, guid: 9eccb2e14debe9044a20ee8473b0296c, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []

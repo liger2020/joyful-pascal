@@ -166,25 +166,30 @@ namespace JoyfulPascal.Miyuki.Core
             EnsureMaterial();
             EnsureSortCompute();
 
-            _splatBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatGpuData.StrideBytes);
-            _splatBuffer.SetData(asset.Splats);
+            bool gpuComputeSupported =
+                SystemInfo.supportsComputeShaders &&
+                SystemInfo.graphicsShaderLevel >= 45 &&
+                SystemInfo.maxComputeWorkGroupSize >= 256;
 
-            if (_hasShL1)
+            if (gpuComputeSupported)
             {
-                _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatShL1Packed.StrideBytes);
-                _shL1Buffer.SetData(asset.ShL1);
-            }
-            else
-            {
-                _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, SplatShL1Packed.StrideBytes);
-                _shL1Buffer.SetData(new[] { default(SplatShL1Packed) });
-            }
+                _splatBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatGpuData.StrideBytes);
+                _splatBuffer.SetData(asset.Splats);
 
-            _sortIndexBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
-            _sortIndexBuffer.SetData(_sortIndices);
+                if (_hasShL1)
+                {
+                    _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatShL1Packed.StrideBytes);
+                    _shL1Buffer.SetData(asset.ShL1);
+                }
+                else
+                {
+                    _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, SplatShL1Packed.StrideBytes);
+                    _shL1Buffer.SetData(new[] { default(SplatShL1Packed) });
+                }
 
-            if (SystemInfo.supportsComputeShaders)
-            {
+                _sortIndexBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
+                _sortIndexBuffer.SetData(_sortIndices);
+
                 _valuesBBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
                 _keysABuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
                 _keysBBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
@@ -540,9 +545,9 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_material != null) return;
             Shader shader = Shader.Find(ShaderName);
-            if (shader == null)
+            if (shader == null || !shader.isSupported)
             {
-                Debug.LogWarning($"[GaussianSplatRenderer] Shader '{ShaderName}' not found. Ensure it is listed in GraphicsSettings m_AlwaysIncludedShaders.");
+                Debug.LogWarning($"[GaussianSplatRenderer] Shader '{ShaderName}' not found or unsupported on this GPU.");
                 return;
             }
             _material = new Material(shader)

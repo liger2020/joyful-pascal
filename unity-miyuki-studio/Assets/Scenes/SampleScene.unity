@@ -10341,7 +10341,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CrystalSpotConeMat_0
-  m_Shader: {fileID: 4800000, guid: 05265af6a07ad4349b3f408ca01d7f57, type: 3}
+  m_Shader: {fileID: 4800000, guid: 0074ac7f750598246baa4a286a1c1866, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -23970,7 +23970,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CrystalSpotConeMat_1
-  m_Shader: {fileID: 4800000, guid: 05265af6a07ad4349b3f408ca01d7f57, type: 3}
+  m_Shader: {fileID: 4800000, guid: 0074ac7f750598246baa4a286a1c1866, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -26309,7 +26309,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CrystalHoloStageFloor_Mat
-  m_Shader: {fileID: 4800000, guid: 13e5814b738357e498b4b5da2dfc2728, type: 3}
+  m_Shader: {fileID: 4800000, guid: 8f073a2b592e7c941aa02bf3285eb746, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -39266,7 +39266,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CrystalHoloBackdrop_Mat
-  m_Shader: {fileID: 4800000, guid: 95c3d972a2d45da458372fdac15d89a9, type: 3}
+  m_Shader: {fileID: 4800000, guid: 9eccb2e14debe9044a20ee8473b0296c, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []

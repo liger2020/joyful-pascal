@@ -57,3 +57,8 @@
 
 # 7. Home-Screen Quick Companion AppWidget Receiver
 -keep class com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider { *; }
+
+# 8. Opt-In Unity 6 Unity-as-a-Library (UaaL) Bridge
+-keep class com.joyfulpascal.companion.ui.components.MiyukiUnityReceiver { *; }
+-keep class com.unity3d.player.** { *; }
+-dontwarn com.unity3d.player.**

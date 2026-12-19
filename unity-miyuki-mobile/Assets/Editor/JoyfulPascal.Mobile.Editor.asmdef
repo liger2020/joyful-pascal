@@ -1,0 +1,21 @@
+{
+    "name": "JoyfulPascal.Mobile.Editor",
+    "rootNamespace": "JoyfulPascal.Mobile.Editor",
+    "references": [
+        "JoyfulPascal.Mobile.Runtime",
+        "JoyfulPascal.Miyuki.Core",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

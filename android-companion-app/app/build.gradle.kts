@@ -4,6 +4,12 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+val unityLibraryDir = rootProject.file("unityLibrary")
+val miyukiUnityEnabled =
+  (project.findProperty("miyukiEnableUnity")?.toString()?.equals("true", ignoreCase = true) == true) &&
+    unityLibraryDir.isDirectory &&
+    File(unityLibraryDir, "build.gradle").isFile
+
 android {
   namespace = "com.joyfulpascal.companion"
   compileSdk = 36
@@ -14,6 +20,17 @@ android {
     versionCode = (project.findProperty("miyukiVersionCode")?.toString()?.toIntOrNull() ?: 30000)
     versionName = (project.findProperty("miyukiVersionName")?.toString() ?: "3.0.0")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    if (miyukiUnityEnabled) {
+      ndk {
+        abiFilters += listOf("arm64-v8a")
+      }
+    }
+  }
+
+  sourceSets {
+    getByName("main") {
+      kotlin.directories.add(if (miyukiUnityEnabled) "src/unityEnabled/kotlin" else "src/unityDisabled/kotlin")
+    }
   }
 
   lint {
@@ -47,7 +64,7 @@ android {
     shaders = false
   }
   androidResources {
-    noCompress += listOf("vrm", "glb", "gltf", "ktx2", "hdr", "wasm")
+    noCompress += listOf("vrm", "glb", "gltf", "ktx2", "hdr", "wasm", "vrma", "unity3d", "ress", "resource", "obb")
   }
   packaging {
     resources {
@@ -84,6 +101,11 @@ dependencies {
 
   // WebViewAssetLoader for offline 60-120Hz Three.js + @pixiv/three-vrm 3D Viewport
   implementation(libs.androidx.webkit)
+
+  // Opt-In Unity 6 ARM64 Vulkan URP Unity-as-a-Library module (enabled only via -PmiyukiEnableUnity=true)
+  if (miyukiUnityEnabled) {
+    implementation(project(":unityLibrary"))
+  }
 
   // Built-in On-Device Gemini Nano via Google AICore (ML Kit GenAI Prompt API)
   implementation(libs.mlkit.genai.prompt)

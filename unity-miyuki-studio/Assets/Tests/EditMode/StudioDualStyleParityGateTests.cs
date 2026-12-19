@@ -39,17 +39,16 @@ namespace JoyfulPascal.Companion.Tests.EditMode
         [Test]
         public void StudioGate_ShaderParityAndRoomRealismAndStagesAndCalibrationAndDanceUnderPbr()
         {
-            // Area 1: Shader parity with Desktop + _MiyukiRoomRealismBlend
-            string studioShaderPath = Path.Combine(Application.dataPath, "Shaders", "MiyukiAnimeCelToon.shader");
-            string desktopShaderPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "unity-miyuki-desktop", "Assets", "Shaders", "MiyukiAnimeCelToon.shader"));
-            Assert.That(File.Exists(studioShaderPath), Is.True);
-            Assert.That(File.Exists(desktopShaderPath), Is.True);
-            using (var sha = SHA256.Create())
-            {
-                string studioHash = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(studioShaderPath)));
-                string desktopHash = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(desktopShaderPath)));
-                Assert.That(studioHash, Is.EqualTo(desktopHash), "MiyukiAnimeCelToon.shader must be byte-for-byte identical between Desktop and Studio.");
-            }
+            // Area 1: Consolidated shared shader single-source-of-truth + _MiyukiRoomRealismBlend
+            string coreShaderPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Shaders", "MiyukiAnimeCelToon.shader"));
+            string studioDupPath = Path.Combine(Application.dataPath, "Shaders", "MiyukiAnimeCelToon.shader");
+            string desktopDupPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "unity-miyuki-desktop", "Assets", "Shaders", "MiyukiAnimeCelToon.shader"));
+            Assert.That(File.Exists(coreShaderPath), Is.True, "Consolidated MiyukiAnimeCelToon.shader must live in packages-shared/com.joyfulpascal.miyuki.core/Shaders.");
+            Assert.That(File.Exists(studioDupPath), Is.False, "Studio Assets/Shaders must not duplicate consolidated core shader.");
+            Assert.That(File.Exists(desktopDupPath), Is.False, "Desktop Assets/Shaders must not duplicate consolidated core shader.");
+            Shader celShader = Shader.Find("JoyfulPascal/AnimeCelToon");
+            Assert.That(celShader, Is.Not.Null, "Consolidated JoyfulPascal/AnimeCelToon shader must resolve and compile.");
+            Assert.That(celShader.isSupported, Is.True);
 
             EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
             var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();

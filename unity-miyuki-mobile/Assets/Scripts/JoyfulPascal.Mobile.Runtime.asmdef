@@ -1,0 +1,23 @@
+{
+    "name": "JoyfulPascal.Mobile.Runtime",
+    "rootNamespace": "JoyfulPascal.Mobile",
+    "references": [
+        "JoyfulPascal.Miyuki.Core",
+        "VRM10",
+        "UniGLTF",
+        "UniGLTF.Utils",
+        "SpringBoneJobs",
+        "Unity.Mathematics",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

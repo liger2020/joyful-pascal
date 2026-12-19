@@ -95,6 +95,8 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsCaptureHidden => _captureHidden;
         public bool IsReady =>
             SystemInfo.supportsComputeShaders &&
+            SystemInfo.graphicsShaderLevel >= 45 &&
+            SystemInfo.maxComputeWorkGroupSize >= ThreadGroupSize &&
             _compute != null &&
             _kernelStep >= 0 &&
             _particleBuffer != null && _particleBuffer.IsValid() &&
@@ -131,7 +133,10 @@ namespace JoyfulPascal.Miyuki.Core
             EnsureQuadMesh();
             EnsureMaterial();
 
-            if (!SystemInfo.supportsComputeShaders || _compute == null || _kernelStep < 0 || _material == null)
+            if (!SystemInfo.supportsComputeShaders ||
+                SystemInfo.graphicsShaderLevel < 45 ||
+                SystemInfo.maxComputeWorkGroupSize < ThreadGroupSize ||
+                _compute == null || _kernelStep < 0 || _material == null)
             {
                 return false;
             }
@@ -426,7 +431,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_material != null) return;
             Shader shader = Shader.Find(ShaderName);
-            if (shader == null) return;
+            if (shader == null || !shader.isSupported) return;
             _material = new Material(shader)
             {
                 name = "MiyukiGpuWeatherRuntimeMat",

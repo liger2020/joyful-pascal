@@ -1,0 +1,6 @@
+<linker>
+  <assembly fullname="JoyfulPascal.Mobile.Runtime" preserve="all" />
+  <assembly fullname="JoyfulPascal.Miyuki.Core" preserve="all" />
+  <assembly fullname="VRM10" preserve="all" />
+  <assembly fullname="UniGLTF" preserve="all" />
+</linker>

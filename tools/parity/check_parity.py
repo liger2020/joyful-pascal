@@ -198,14 +198,28 @@ def check_parity(repo_root: Path = REPO_ROOT, allowlist_path: Optional[Path] = N
         elif sha256_file(d_specs[name]) != sha256_file(s_specs[name]):
             errors.append(f"SpecMask SHA-256 mismatch: {name}")
 
-    # 4. Shared Shaders parity
+    # 4. Shared Shaders parity (consolidated in core package + any optional project-local Assets/Shaders/)
+    core_sh_dir = core_pkg / "Shaders"
+    core_sh = (
+        {p.name: p for p in sorted(core_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+        if core_sh_dir.exists()
+        else {}
+    )
     d_sh_dir = desktop_root / "Assets" / "Shaders"
     s_sh_dir = studio_root / "Assets" / "Shaders"
-    d_sh = {p.name: p for p in sorted(d_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
-    s_sh = {p.name: p for p in sorted(s_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+    d_sh = (
+        {p.name: p for p in sorted(d_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+        if d_sh_dir.exists()
+        else {}
+    )
+    s_sh = (
+        {p.name: p for p in sorted(s_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+        if s_sh_dir.exists()
+        else {}
+    )
     all_shaders = sorted(set(d_sh) | set(s_sh))
-    if not all_shaders:
-        errors.append("No shared shaders found between Desktop and Studio")
+    if not core_sh and not all_shaders:
+        errors.append("No shared shaders found in core package or between Desktop and Studio")
     for name in all_shaders:
         if name in allowed_shader_diffs:
             continue

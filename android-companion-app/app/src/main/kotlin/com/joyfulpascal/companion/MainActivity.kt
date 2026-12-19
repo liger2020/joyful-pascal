@@ -1,6 +1,7 @@
 package com.joyfulpascal.companion
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModelProvider
+import com.joyfulpascal.companion.ui.components.MiyukiViewportLifecycleBus
 import com.joyfulpascal.companion.ui.main.MainScreen
 import com.joyfulpascal.companion.ui.main.MainScreenViewModel
 import com.joyfulpascal.companion.ui.main.MainScreenViewModelFactory
@@ -97,5 +99,22 @@ class MainActivity : ComponentActivity() {
   override fun onStop() {
     super.onStop()
     viewModel.onAppBackgrounded()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    MiyukiViewportLifecycleBus.dispatchWindowFocusChanged(hasFocus)
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    MiyukiViewportLifecycleBus.dispatchConfigurationChanged(newConfig)
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onLowMemory() {
+    @Suppress("DEPRECATION")
+    super.onLowMemory()
+    MiyukiViewportLifecycleBus.dispatchLowMemory()
   }
 }

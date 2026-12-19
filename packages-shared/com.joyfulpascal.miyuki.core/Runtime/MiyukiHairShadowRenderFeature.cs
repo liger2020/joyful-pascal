@@ -29,6 +29,23 @@ namespace JoyfulPascal.Miyuki.Core
                 renderPassEvent = RenderPassEvent.BeforeRenderingOpaques;
             }
 
+            private static GraphicsFormat ResolveColorFormat()
+            {
+                const GraphicsFormatUsage usage = GraphicsFormatUsage.Render | GraphicsFormatUsage.Sample;
+                if (SystemInfo.IsFormatSupported(GraphicsFormat.R16_UNorm, usage)) return GraphicsFormat.R16_UNorm;
+                if (SystemInfo.IsFormatSupported(GraphicsFormat.R16_SFloat, usage)) return GraphicsFormat.R16_SFloat;
+                if (SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, usage)) return GraphicsFormat.R32_SFloat;
+                return GraphicsFormat.R8G8B8A8_UNorm;
+            }
+
+            private static GraphicsFormat ResolveDepthFormat(GraphicsFormat cameraFallback)
+            {
+                if (SystemInfo.IsFormatSupported(GraphicsFormat.D16_UNorm, GraphicsFormatUsage.Render)) return GraphicsFormat.D16_UNorm;
+                if (SystemInfo.IsFormatSupported(GraphicsFormat.D24_UNorm_S8_UInt, GraphicsFormatUsage.Render)) return GraphicsFormat.D24_UNorm_S8_UInt;
+                if (SystemInfo.IsFormatSupported(GraphicsFormat.D32_SFloat, GraphicsFormatUsage.Render)) return GraphicsFormat.D32_SFloat;
+                return cameraFallback != GraphicsFormat.None ? cameraFallback : GraphicsFormat.D24_UNorm_S8_UInt;
+            }
+
             public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
             {
                 UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
@@ -43,14 +60,14 @@ namespace JoyfulPascal.Miyuki.Core
                 RenderTextureDescriptor colorDesc = cameraData.cameraTargetDescriptor;
                 colorDesc.depthBufferBits = 0;
                 colorDesc.msaaSamples = 1;
-                colorDesc.graphicsFormat = GraphicsFormat.R16_UNorm;
+                colorDesc.graphicsFormat = ResolveColorFormat();
                 colorDesc.width = Mathf.Max(1, colorDesc.width);
                 colorDesc.height = Mathf.Max(1, colorDesc.height);
 
                 RenderTextureDescriptor depthDesc = cameraData.cameraTargetDescriptor;
                 depthDesc.msaaSamples = 1;
                 depthDesc.graphicsFormat = GraphicsFormat.None;
-                depthDesc.depthStencilFormat = GraphicsFormat.D16_UNorm;
+                depthDesc.depthStencilFormat = ResolveDepthFormat(cameraData.cameraTargetDescriptor.depthStencilFormat);
                 depthDesc.width = colorDesc.width;
                 depthDesc.height = colorDesc.height;
 

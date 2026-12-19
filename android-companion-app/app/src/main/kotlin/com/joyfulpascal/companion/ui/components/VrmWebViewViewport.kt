@@ -575,23 +575,44 @@ class VrmViewportController {
     }
   }
 
+  private var activeBackend: MiyukiViewportBackend? = null
+
+  val activeBackendKind: MiyukiViewportKind
+    get() = synchronized(lock) { activeBackend?.kind ?: MiyukiViewportKind.THREE_JS_WEBVIEW }
+
+  val isUnityCompiledIn: Boolean
+    get() = UnityViewportBackendFactory.IS_UNITY_COMPILED_IN
+
+  fun setBackend(backend: MiyukiViewportBackend?) {
+    synchronized(lock) {
+      activeBackend = backend
+    }
+  }
+
+  private fun currentBackend(): MiyukiViewportBackend? = synchronized(lock) { activeBackend }
+
   fun setExpression(emotion: String) {
+    currentBackend()?.let { it.setExpression(emotion); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetExpression(emotion))
   }
 
   fun setGesture(gesture: String, durationSec: Float = 0f) {
+    currentBackend()?.let { it.setGesture(gesture, durationSec); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetGesture(gesture, durationSec))
   }
 
   fun setViseme(vowel: String?, weight: Float = 0.85f) {
+    currentBackend()?.let { it.setViseme(vowel, weight); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetViseme(vowel, weight))
   }
 
   fun setSpeaking(speaking: Boolean) {
+    currentBackend()?.let { it.setSpeaking(speaking); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetSpeaking(speaking))
   }
 
   fun setBodyProportions(bust: Float, waist: Float, hip: Float, thigh: Float) {
+    currentBackend()?.let { it.setBodyProportions(bust, waist, hip, thigh); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetBodyProportions(bust, waist, hip, thigh))
   }
 
@@ -600,6 +621,7 @@ class VrmViewportController {
   }
 
   fun setCameraPreset(preset: String) {
+    currentBackend()?.let { it.setCameraPreset(preset); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetCameraPreset(preset))
   }
 
@@ -608,74 +630,91 @@ class VrmViewportController {
   }
 
   fun setEnvironmentPreset(preset: String) {
+    currentBackend()?.let { it.setEnvironmentPreset(preset); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetEnvironmentPreset(preset))
   }
 
   fun setLookAtTarget(normX: Float, normY: Float, active: Boolean) {
+    currentBackend()?.let { it.setLookAtTarget(normX, normY, active); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetLookAtTarget(normX, normY, active))
   }
 
   fun setArPassthrough(enabled: Boolean) {
+    currentBackend()?.let { it.setArPassthrough(enabled); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetArPassthrough(enabled))
   }
 
   fun setLiveliness(preset: String) {
+    currentBackend()?.let { it.setLiveliness(preset); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetLiveliness(preset))
   }
 
   fun setListening(listening: Boolean, intensity: Float = 0.5f) {
+    currentBackend()?.let { it.setListening(listening, intensity); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetListening(listening, intensity))
   }
 
   fun setThinking(thinking: Boolean) {
+    currentBackend()?.let { it.setThinking(thinking); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetThinking(thinking))
   }
 
   fun setWorkPeriod(period: String) {
+    currentBackend()?.let { it.setWorkPeriod(period); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetWorkPeriod(period))
   }
 
   fun setWeatherPreset(preset: String) {
+    currentBackend()?.let { it.setWeatherPreset(preset); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetWeatherPreset(preset))
   }
 
   fun setActivity(activity: String) {
+    currentBackend()?.let { it.setActivity(activity); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetActivity(activity))
   }
 
   fun setRenderStyle(style: String) {
+    currentBackend()?.let { it.setRenderStyle(style); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetRenderStyle(style))
   }
 
   fun setRoomStage(stage: String) {
+    currentBackend()?.let { it.setRoomStage(stage); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetRoomStage(stage))
   }
 
   fun setRoomRealismBlend(blend01: Float) {
+    currentBackend()?.let { it.setRoomRealismBlend(blend01); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetRoomRealismBlend(blend01))
   }
 
   fun setBodyMorph(name: String, value: Float) {
+    currentBackend()?.let { it.setBodyMorph(name, value); return }
     val json = MiyukiBridgeScriptBuilder.quote(name)
     val safeVal = MiyukiBridgeScriptBuilder.sanitizeFloat(value, 0f, 1.5f, 0f)
     evalJs("window.CompanionBridge && window.CompanionBridge.setBodyMorph($json, $safeVal);")
   }
 
   fun resetBodyMorphs() {
+    currentBackend()?.let { it.resetBodyMorphs(); return }
     evalJs("window.CompanionBridge && window.CompanionBridge.resetBodyMorphs();")
   }
 
   fun setOutline(enabled: Boolean) {
+    currentBackend()?.let { it.setOutline(enabled); return }
     evalJs("window.CompanionBridge && window.CompanionBridge.setOutline($enabled);")
   }
 
   fun setTheme(theme: String) {
+    currentBackend()?.let { it.setTheme(theme); return }
     val json = MiyukiBridgeScriptBuilder.quote(theme)
     evalJs("window.CompanionBridge && window.CompanionBridge.setTheme($json);")
   }
 
   fun loadModelUrl(url: String, displayName: String) {
     if (!MiyukiBridgeScriptBuilder.isValidModelUrl(url)) return
+    currentBackend()?.let { it.loadModelUrl(url, displayName); return }
     val jsonUrl = MiyukiBridgeScriptBuilder.quote(url)
     val jsonName = MiyukiBridgeScriptBuilder.quote(displayName)
     evalJs("window.CompanionBridge && window.CompanionBridge.loadModelUrl($jsonUrl, $jsonName);")
@@ -683,42 +722,52 @@ class VrmViewportController {
 
   fun loadVrmaDance(url: String, displayName: String, loop: Boolean = true) {
     if (!MiyukiBridgeScriptBuilder.isValidCustomDanceUrl(url)) return
+    currentBackend()?.let { it.loadVrmaDance(url, displayName, loop); return }
     evalJs(MiyukiBridgeScriptBuilder.buildLoadVrmaDance(url, displayName, loop))
   }
 
   fun stopVrmaDance() {
+    currentBackend()?.let { it.stopVrmaDance(); return }
     evalJs(MiyukiBridgeScriptBuilder.buildStopVrmaDance())
   }
 
   fun setVrmaDanceSpeed(speed: Float) {
+    currentBackend()?.let { it.setVrmaDanceSpeed(speed); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetVrmaDanceSpeed(speed))
   }
 
   fun setGroupDanceSquad(squadJson: String) {
+    currentBackend()?.let { it.setGroupDanceSquad(squadJson); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetGroupDanceSquad(squadJson))
   }
 
   fun setGroupFormation(formation: String) {
+    currentBackend()?.let { it.setGroupFormation(formation); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetGroupFormation(formation))
   }
 
   fun setGroupSyncPattern(pattern: String, canonBeatLag: Float = 0.5f) {
+    currentBackend()?.let { it.setGroupSyncPattern(pattern, canonBeatLag); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetGroupSyncPattern(pattern, canonBeatLag))
   }
 
   fun stopGroupDance() {
+    currentBackend()?.let { it.stopGroupDance(); return }
     evalJs(MiyukiBridgeScriptBuilder.buildStopGroupDance())
   }
 
   fun setDanceMirror(enabled: Boolean) {
+    currentBackend()?.let { it.setDanceMirror(enabled); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetDanceMirror(enabled))
   }
 
   fun setSoloPracticeDance(active: Boolean) {
+    currentBackend()?.let { it.setSoloPracticeDance(active); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetSoloPracticeDance(active))
   }
 
   fun setPoseFrozen(frozen: Boolean) {
+    currentBackend()?.let { it.setPoseFrozen(frozen); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetPoseFrozen(frozen))
   }
 
@@ -742,19 +791,23 @@ class VrmViewportController {
   }
 
   fun captureSnapshot(maxDim: Int = 720, quality: Float = 0.86f) {
+    currentBackend()?.let { it.captureSnapshot(maxDim, quality); return }
     evalJs(MiyukiBridgeScriptBuilder.buildCaptureSnapshot(maxDim, quality))
   }
 
   fun loadGaussianSplat(url: String) {
     if (!MiyukiBridgeScriptBuilder.isValidCustomSplatUrl(url)) return
+    currentBackend()?.let { it.loadGaussianSplat(url); return }
     evalJs(MiyukiBridgeScriptBuilder.buildLoadGaussianSplat(url))
   }
 
   fun clearGaussianSplat() {
+    currentBackend()?.let { it.clearGaussianSplat(); return }
     evalJs(MiyukiBridgeScriptBuilder.buildClearGaussianSplat())
   }
 
   fun setArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float) {
+    currentBackend()?.let { it.setArLightEstimate(luxNormalized, r, g, b); return }
     // Drop high-frequency sensor updates while page is not loaded so pendingScripts never floods
     evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetArLightEstimate(luxNormalized, r, g, b))
   }

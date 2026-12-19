@@ -29,6 +29,7 @@ Shader "Miyuki/GaussianSplat"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma exclude_renderers gles
             #pragma vertex Vert
             #pragma fragment Frag
 

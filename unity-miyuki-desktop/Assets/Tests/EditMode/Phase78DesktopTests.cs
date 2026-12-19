@@ -120,7 +120,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
 
             Shader frostedShader = Shader.Find("JoyfulPascal/FrostedGlassUI");
             Assert.That(frostedShader, Is.Not.Null);
-            string frostedSrc = File.ReadAllText(Path.Combine(Application.dataPath, "Shaders", "MiyukiFrostedGlassUI.shader"));
+            string frostedSrc = File.ReadAllText(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Shaders", "MiyukiFrostedGlassUI.shader")));
             Assert.That(frostedSrc, Does.Contain("_MiyukiBlurredSceneTex"));
 
             foreach (string path in new[] { "Assets/Settings/PC_Renderer.asset", "Assets/Settings/Mobile_Renderer.asset" })

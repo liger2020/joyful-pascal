@@ -129,7 +129,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
                 return o;
             }
 
-            half4 frag(Varyings input, half facing : VFACE) : SV_Target
+            half4 frag(Varyings input, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 half4 baseTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv) * _BaseColor;
@@ -137,7 +137,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
                     clip(baseTex.a - _Cutoff);
                 #endif
 
-                bool isBackface = facing < 0.0h;
+                bool isBackface = IS_FRONT_VFACE(facing, false, true);
                 float3 N_geo = normalize(input.normalWS) * (isBackface ? -1.0 : 1.0);
                 half3 nTS = isBackface
                     ? half3(0.0h, 0.0h, 1.0h)

@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Mat_Storage_LinenBox
-  m_Shader: {fileID: 4800000, guid: f399c0f98401b634f9079f59bda6287e, type: 3}
+  m_Shader: {fileID: 4800000, guid: faafd3a2f3a12564d94e2496ba589e2c, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []

@@ -27,7 +27,7 @@ namespace JoyfulPascal.Companion.Tests.EditMode
             Assert.That(kawase, Is.Not.Null, "Studio project must have MiyukiKawaseBlur.shader synced.");
             Assert.That(kawase.isSupported, Is.True);
 
-            string frostedSrc = File.ReadAllText(Path.Combine(Application.dataPath, "Shaders", "MiyukiFrostedGlassUI.shader"));
+            string frostedSrc = File.ReadAllText(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "packages-shared", "com.joyfulpascal.miyuki.core", "Shaders", "MiyukiFrostedGlassUI.shader")));
             Assert.That(frostedSrc, Does.Contain("_MiyukiBlurredSceneTex"));
 
             foreach (string path in new[] { "Assets/Settings/PC_Renderer.asset", "Assets/Settings/Mobile_Renderer.asset" })

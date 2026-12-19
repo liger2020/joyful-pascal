@@ -1,0 +1,264 @@
+package com.joyfulpascal.companion.ui.components
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.Configuration
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import com.unity3d.player.UnityPlayer
+import com.unity3d.player.UnityPlayerForActivityOrService
+import java.io.File
+
+/**
+ * Process-scoped Unity 6 UaaL holder.
+ * Unity 6's UnityPlayerForActivityOrService cannot be safely destroyed and recreated inside
+ * the same process, so we retain a single instance, detach its frameLayout on Compose dispose,
+ * and NEVER call destroy() or quit() during normal lifecycle transitions.
+ */
+internal object UnityPlayerSingletonHolder {
+  private val lock = Any()
+
+  @SuppressLint("StaticFieldLeak")
+  private var player: UnityPlayerForActivityOrService? = null
+
+  fun getOrCreate(context: Context): UnityPlayerForActivityOrService {
+    synchronized(lock) {
+      val existing = player
+      if (existing != null) return existing
+      val created = UnityPlayerForActivityOrService(context)
+      player = created
+      return created
+    }
+  }
+
+  fun currentOrNull(): UnityPlayerForActivityOrService? = synchronized(lock) { player }
+}
+
+/**
+ * Unity 6 ARM64 Vulkan URP viewport backend sending JSON command envelopes to
+ * unity-miyuki-mobile's MiyukiMobileBridge.DispatchCommand.
+ */
+class UnityViewportBackend(
+  private val filesDir: File
+) : MiyukiViewportBackend {
+  override val kind: MiyukiViewportKind = MiyukiViewportKind.UNITY_VULKAN
+
+  private val lock = Any()
+  private var bridgeReady: Boolean = false
+  internal val pendingEnvelopes = mutableListOf<String>()
+
+  override val isReady: Boolean
+    get() = synchronized(lock) { bridgeReady }
+
+  internal fun onUnityBridgeReady() {
+    val queued = synchronized(lock) {
+      bridgeReady = true
+      val copy = pendingEnvelopes.toList()
+      pendingEnvelopes.clear()
+      copy
+    }
+    queued.forEach { envelope ->
+      sendRawEnvelope(envelope)
+    }
+  }
+
+  private fun enqueueOrSend(envelope: String) {
+    val sendNow = synchronized(lock) {
+      if (bridgeReady) {
+        true
+      } else {
+        pendingEnvelopes.add(envelope)
+        false
+      }
+    }
+    if (sendNow) {
+      sendRawEnvelope(envelope)
+    }
+  }
+
+  private fun sendTransientIfReady(envelope: String) {
+    val ready = synchronized(lock) { bridgeReady }
+    if (ready) {
+      sendRawEnvelope(envelope)
+    }
+  }
+
+  private fun sendRawEnvelope(envelope: String) {
+    runCatching {
+      UnityPlayer.UnitySendMessage(
+        UnityCommandEnvelopeBuilder.UNITY_BRIDGE_OBJECT,
+        UnityCommandEnvelopeBuilder.UNITY_BRIDGE_METHOD,
+        envelope
+      )
+    }
+  }
+
+  override fun setExpression(emotion: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetExpression(emotion))
+
+  override fun setGesture(gesture: String, durationSec: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetGesture(gesture, durationSec))
+
+  override fun setViseme(vowel: String?, weight: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetViseme(vowel, weight))
+
+  override fun setSpeaking(speaking: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetSpeaking(speaking))
+
+  override fun setBodyProportions(bust: Float, waist: Float, hip: Float, thigh: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetBodyProportions(bust, waist, hip, thigh))
+
+  override fun setCameraPreset(preset: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetCameraPreset(preset))
+
+  override fun setEnvironmentPreset(preset: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetEnvironmentPreset(preset))
+
+  override fun setLookAtTarget(normX: Float, normY: Float, active: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetLookAtTarget(normX, normY, active))
+
+  override fun setArPassthrough(enabled: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetArPassthrough(enabled))
+
+  override fun setLiveliness(preset: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetLiveliness(preset))
+
+  override fun setListening(listening: Boolean, intensity: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetListening(listening, intensity))
+
+  override fun setThinking(thinking: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetThinking(thinking))
+
+  override fun setWorkPeriod(period: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetWorkPeriod(period))
+
+  override fun setWeatherPreset(preset: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetWeatherPreset(preset))
+
+  override fun setActivity(activity: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetActivity(activity))
+
+  override fun setRenderStyle(style: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetRenderStyle(style))
+
+  override fun setRoomStage(stage: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetRoomStage(stage))
+
+  override fun setRoomRealismBlend(blend01: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetRoomRealismBlend(blend01))
+
+  override fun setBodyMorph(name: String, value: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetBodyMorph(name, value))
+
+  override fun resetBodyMorphs() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildResetBodyMorphs())
+
+  override fun setOutline(enabled: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetOutline(enabled))
+
+  override fun setTheme(theme: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetTheme(theme))
+
+  override fun loadModelUrl(url: String, displayName: String) {
+    val resolved = UnityCommandEnvelopeBuilder.resolveUnityAssetPath(url, filesDir) ?: return
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildLoadModelUrl(resolved, displayName))
+  }
+
+  override fun loadVrmaDance(url: String, displayName: String, loop: Boolean) {
+    val resolved = UnityCommandEnvelopeBuilder.resolveUnityAssetPath(url, filesDir) ?: return
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildLoadVrmaDance(resolved, displayName, loop))
+  }
+
+  override fun stopVrmaDance() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildStopVrmaDance())
+
+  override fun setVrmaDanceSpeed(speed: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetVrmaDanceSpeed(speed))
+
+  override fun setGroupDanceSquad(squadJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetGroupDanceSquad(squadJson))
+
+  override fun setGroupFormation(formation: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetGroupFormation(formation))
+
+  override fun setGroupSyncPattern(pattern: String, canonBeatLag: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetGroupSyncPattern(pattern, canonBeatLag))
+
+  override fun stopGroupDance() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildStopGroupDance())
+
+  override fun setDanceMirror(enabled: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDanceMirror(enabled))
+
+  override fun setSoloPracticeDance(active: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetSoloPracticeDance(active))
+
+  override fun setPoseFrozen(frozen: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetPoseFrozen(frozen))
+
+  override fun captureSnapshot(maxDim: Int, quality: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildCaptureSnapshot(maxDim, quality))
+
+  override fun loadGaussianSplat(url: String) {
+    val resolved = UnityCommandEnvelopeBuilder.resolveUnityAssetPath(url, filesDir) ?: return
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildLoadGaussianSplat(resolved))
+  }
+
+  override fun clearGaussianSplat() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearGaussianSplat())
+
+  override fun setArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float) {
+    // Drop transient high-frequency sensor frames before bridge ready so pendingEnvelopes never floods
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetArLightEstimate(luxNormalized, r, g, b))
+  }
+
+  override fun onHostPause() {
+    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.onPause() }
+  }
+
+  override fun onHostResume() {
+    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.onResume() }
+  }
+
+  override fun onHostWindowFocusChanged(hasFocus: Boolean) {
+    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.windowFocusChanged(hasFocus) }
+  }
+
+  override fun onHostConfigurationChanged(newConfig: Configuration) {
+    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.configurationChanged(newConfig) }
+  }
+
+  override fun onHostLowMemory() {
+    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.lowMemory() }
+  }
+
+  internal fun attachPlayerToContainer(container: FrameLayout, context: Context) {
+    val player = UnityPlayerSingletonHolder.getOrCreate(context)
+    val frame = player.frameLayout ?: return
+    (frame.parent as? ViewGroup)?.removeView(frame)
+    container.removeAllViews()
+    container.addView(
+      frame,
+      FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+    player.onStart()
+    player.onResume()
+    player.windowFocusChanged(true)
+  }
+
+  internal fun detachPlayerFromContainer(container: FrameLayout) {
+    val player = UnityPlayerSingletonHolder.currentOrNull()
+    val frame = player?.frameLayout
+    if (frame != null && frame.parent === container) {
+      container.removeView(frame)
+    }
+    // Never call player.destroy() or player.quit() — Unity 6 UaaL cannot re-init in the same process.
+    runCatching {
+      player?.onPause()
+      player?.onStop()
+    }
+  }
+}

@@ -86,16 +86,22 @@ namespace JoyfulPascal.Miyuki.Core
                 int eW = Math.Max(8, fullW / 8);
                 int eH = Math.Max(8, fullH / 8);
 
+                const GraphicsFormatUsage renderSample = GraphicsFormatUsage.Render | GraphicsFormatUsage.Sample;
+                GraphicsFormat blurFmt = baseDesc.graphicsFormat;
+                if (blurFmt == GraphicsFormat.None || !SystemInfo.IsFormatSupported(blurFmt, renderSample))
+                {
+                    blurFmt = QualitySettings.activeColorSpace == ColorSpace.Linear
+                        ? GraphicsFormat.R8G8B8A8_SRGB
+                        : GraphicsFormat.R8G8B8A8_UNorm;
+                }
+
                 var quarterDesc = new RenderTextureDescriptor(qW, qH)
                 {
-                    graphicsFormat = baseDesc.graphicsFormat != GraphicsFormat.None
-                        ? baseDesc.graphicsFormat
-                        : GraphicsFormat.R8G8B8A8_UNorm,
+                    graphicsFormat = blurFmt,
                     depthBufferBits = 0,
                     msaaSamples = 1,
                     useMipMap = false,
-                    autoGenerateMips = false,
-                    sRGB = QualitySettings.activeColorSpace == ColorSpace.Linear
+                    autoGenerateMips = false
                 };
 
                 var eighthDesc = quarterDesc;

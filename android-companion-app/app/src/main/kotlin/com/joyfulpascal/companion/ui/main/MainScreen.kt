@@ -58,10 +58,10 @@ import com.joyfulpascal.companion.ui.components.DancePracticeOverlay
 import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StatusBannerBar
+import com.joyfulpascal.companion.ui.components.MiyukiViewportHost
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioBottomSheetModal
 import com.joyfulpascal.companion.ui.components.TopHudBar
-import com.joyfulpascal.companion.ui.components.VrmWebViewViewport
 import com.joyfulpascal.companion.ui.theme.GlassBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -188,7 +188,7 @@ fun MainScreen(
       )
     }
 
-    VrmWebViewViewport(
+    MiyukiViewportHost(
       controller = viewModel.viewportController,
       onModelLoaded = viewModel::onModelLoaded,
       onModelError = viewModel::onModelError,
