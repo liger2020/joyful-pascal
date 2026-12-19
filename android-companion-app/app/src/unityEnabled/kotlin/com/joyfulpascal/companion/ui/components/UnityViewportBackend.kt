@@ -229,7 +229,10 @@ class UnityViewportBackend(
   }
 
   override fun onHostLowMemory() {
-    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.lowMemory() }
+    runCatching {
+      UnityPlayerSingletonHolder.currentOrNull()
+        ?.onTrimMemory(UnityPlayerForActivityOrService.MemoryUsage.Critical)
+    }
   }
 
   internal fun attachPlayerToContainer(container: FrameLayout, context: Context) {

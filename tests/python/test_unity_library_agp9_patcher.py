@@ -29,6 +29,8 @@ buildscript {
 }
 
 apply plugin: 'com.android.library'
+apply from: '../shared/keepUnitySymbols.gradle'
+apply from: '../shared/common.gradle'
 
 repositories {
     flatDir {
@@ -122,7 +124,7 @@ def test_patch_unity_library_dir_enforces_all_12_agp9_rules(tmp_path: Path) -> N
     assert "allprojects {" not in gradle_out
     assert "flatDir" not in gradle_out
     assert "implementation(name:" not in gradle_out
-    assert "implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])" in gradle_out
+    assert "api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])" in gradle_out
     assert "namespace = 'com.unity3d.player'" in gradle_out
     assert "compileSdk = 36" in gradle_out
     assert "minSdk = 31" in gradle_out
@@ -142,6 +144,9 @@ def test_patch_unity_library_dir_enforces_all_12_agp9_rules(tmp_path: Path) -> N
     assert "consumerProguardFiles 'proguard-unity.txt'" in gradle_out
     assert "project.findProperty('unityStreamingAssets')" in gradle_out
     assert "System.getenv('ANDROID_NDK_HOME')" in gradle_out
+    assert "../shared/keepUnitySymbols.gradle" not in gradle_out
+    assert "../shared/common.gradle" not in gradle_out
+    assert "libil2cpp.usym.so" in gradle_out
     assert (ulib / "proguard-unity.txt").is_file()
     assert not (ulib / "settings.gradle").exists()
 
@@ -149,6 +154,8 @@ def test_patch_unity_library_dir_enforces_all_12_agp9_rules(tmp_path: Path) -> N
     root = ET.fromstring(manifest_out)
     assert "package" not in root.attrib
     assert "usesCleartextTraffic" not in manifest_out
+    assert "extractNativeLibs" not in manifest_out
+    assert 'exported="false"' in manifest_out
     assert "android.intent.action.MAIN" not in manifest_out
     assert "android.intent.category.LAUNCHER" not in manifest_out
     assert "android.permission.CAMERA" not in manifest_out

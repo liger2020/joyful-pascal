@@ -105,9 +105,15 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
     """Apply all AGP 9.0.1 + FAIL_ON_PROJECT_REPOS build.gradle patches idempotently."""
     stats: Dict[str, int] = {}
 
-    # 1 & 2. Strip buildscript {}, repositories {}, allprojects {}, flatDir {}
+    # 1 & 2. Strip buildscript {}, repositories {}, allprojects {}, flatDir {}, and ../shared/*.gradle hooks
     text, removed_blocks = _strip_named_blocks(text, ("buildscript", "repositories", "allprojects", "flatDir"))
     stats["stripped_forbidden_blocks"] = removed_blocks
+    text, removed_shared = re.subn(
+        r"(?m)^[ \t]*apply\s+from\s*:\s*['\"]\.\./shared/[^'\"]+\.gradle['\"][ \t]*\r?\n?",
+        "",
+        text,
+    )
+    stats["stripped_shared_gradle_hooks"] = removed_shared
 
     # Also strip stray `apply plugin: 'com.android.application'` if mis-exported and ensure library plugin
     text = re.sub(
@@ -116,10 +122,16 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
         text,
     )
 
-    # 8. Replace flatDir-dependent unity-classes jar/aar references with fileTree
+    # 8. Expose unityLibrary/libs/*.jar|*.aar via `api` (not `implementation`) so `:app` sees
+    #    com.unity3d.player.UnityPlayerForActivityOrService without flatDir.
     text, flat_dep_count = re.subn(
         r"implementation\s*\(\s*name\s*:\s*['\"][^'\"]+['\"]\s*,\s*ext\s*:\s*['\"](?:jar|aar)['\"]\s*\)",
-        "implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])",
+        "api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])",
+        text,
+    )
+    text = re.sub(
+        r"(?m)^([ \t]*)implementation\s+fileTree\s*\(\s*dir\s*:\s*['\"]libs['\"][^)]*\)",
+        r"\1api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])",
         text,
     )
     stats["replaced_flatdir_deps"] = flat_dep_count
@@ -135,10 +147,19 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
     text = re.sub(r"(?m)^\s*targetSdk(?:Version)?\s*=?\s*.*\r?\n", "", text)
     text = re.sub(r"(?m)^\s*buildToolsVersion\s*=?\s*.*\r?\n", "", text)
 
-    # 9. Guard unityStreamingAssets property access safely (never relies on root gradle.properties)
+    # 9. Guard unityStreamingAssets, unity.androidNdkPath, and unity.androidSdkPath safely
+    #    (never relies on overwriting host root gradle.properties)
     text = text.replace(
         "unityStreamingAssets.tokenize(', ')",
         "(project.findProperty('unityStreamingAssets') ?: '.vrm, .glb, .vrma').toString().tokenize(', ')",
+    )
+    text = text.replace(
+        'getProperty("unity.androidNdkPath")',
+        '(project.findProperty("unity.androidNdkPath") ?: android.ndkPath).toString()',
+    )
+    text = text.replace(
+        'getProperty("unity.androidSdkPath")',
+        '(project.findProperty("unity.androidSdkPath") ?: getSdkDir()).toString()',
     )
     text = re.sub(
         r"(?m)^(\s*)ndkPath\s+(['\"])([^'\"]+)\2",
@@ -214,6 +235,22 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
                 "    }\n"
             )
 
+        # Ensure libil2cpp.usym.so is excluded from llvm-strip inside packaging.jniLibs
+        pkg_span = _find_block_span(android_body, r"^[ \t]*packaging[ \t]*\{")
+        if pkg_span is not None:
+            p_start, p_end = pkg_span
+            pkg_body = android_body[p_start + 1 : p_end]
+            if "libil2cpp.usym.so" not in pkg_body:
+                jni_span = _find_block_span(pkg_body, r"^[ \t]*jniLibs[ \t]*\{")
+                if jni_span is not None:
+                    j_start, j_end = jni_span
+                    jni_body = pkg_body[j_start + 1 : j_end]
+                    jni_body += "\n            keepDebugSymbols += \"**/libil2cpp.usym.so\"\n"
+                    pkg_body = pkg_body[: j_start + 1] + jni_body + pkg_body[j_end:]
+                else:
+                    pkg_body += "\n        jniLibs {\n            keepDebugSymbols += \"**/libil2cpp.usym.so\"\n        }\n"
+                android_body = android_body[: p_start + 1] + pkg_body + android_body[p_end:]
+
         text = text[: a_start + 1] + android_body + text[a_end:]
 
     # Collapse excessive blank lines
@@ -258,6 +295,13 @@ def sanitize_unity_manifest(xml_text: str) -> Tuple[str, Dict[str, int]]:
             del app_el.attrib[cleartext_key]
             stats["stripped_cleartext_attr"] = 1
 
+        # Prevent manifest merger conflicts with host app <application> attributes
+        for conflict_attr in ("appCategory", "enableOnBackInvokedCallback", "extractNativeLibs"):
+            k = f"{{{ANDROID_NS}}}{conflict_attr}"
+            if k in app_el.attrib:
+                del app_el.attrib[k]
+
+        exported_key = f"{{{ANDROID_NS}}}exported"
         for act in list(app_el.findall("activity")):
             for filt in list(act.findall("intent-filter")):
                 has_main = any(
@@ -271,6 +315,8 @@ def sanitize_unity_manifest(xml_text: str) -> Tuple[str, Dict[str, int]]:
                 if has_main or has_launcher:
                     act.remove(filt)
                     stats["stripped_launcher_filters"] += 1
+            if act.attrib.get(android_name_key) == "com.unity3d.player.UnityPlayerActivity":
+                act.attrib[exported_key] = "false"
 
     output = '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
     return output, stats

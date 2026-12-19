@@ -91,5 +91,6 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+$UnityOpenJdk = Join-Path (Split-Path -Parent $UnityExe) "Data\PlaybackEngines\AndroidPlayer\OpenJDK"
 Write-Host "[UaaL Export] SUCCESS: Patched unityLibrary is ready at $TargetUnityLibraryDir"
-Write-Host "[UaaL Export] Next: cd android-companion-app; .\gradlew.bat assembleDebug -PmiyukiEnableUnity=true"
+Write-Host "[UaaL Export] Next: cd android-companion-app; .\gradlew.bat assembleDebug -PmiyukiEnableUnity=true `"-Dorg.gradle.java.home=$UnityOpenJdk`""
