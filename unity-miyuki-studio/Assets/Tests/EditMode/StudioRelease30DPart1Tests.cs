@@ -306,5 +306,51 @@ namespace JoyfulPascal.Companion.Tests.EditMode
             Assert.That(opaqueFg, Is.GreaterThan(2500));
             Assert.That(transparentBg, Is.GreaterThan(40000));
         }
+
+        [Test]
+        public void Studio_Round4ComputeShadersAndStageLensFlareScoping_Verify()
+        {
+            Assert.That(Resources.Load<ComputeShader>(GaussianSplatRenderer.SortComputeResourcePath), Is.Not.Null);
+            Assert.That(Resources.Load<ComputeShader>(MiyukiGpuWeatherController.ComputeResourcePath), Is.Not.Null);
+            Assert.That(Shader.Find(MiyukiGpuWeatherController.ShaderName), Is.Not.Null);
+
+            EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var backdrop = UnityEngine.Object.FindAnyObjectByType<MiyukiBackdropController>();
+            var vol = UnityEngine.Object.FindAnyObjectByType<Volume>();
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(backdrop, Is.Not.Null);
+            Assert.That(vol, Is.Not.Null);
+
+            bridge.ResolveReferences();
+            VolumeProfile prof = vol.sharedProfile != null ? vol.sharedProfile : vol.profile;
+            Assert.That(prof, Is.Not.Null);
+
+            // CozyStudyDesk default: ScreenSpaceLensFlare strictly OFF
+            backdrop.SetArHidden(false);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            Assert.That(prof.TryGet<ScreenSpaceLensFlare>(out var flare), Is.True);
+            Assert.That(flare.active, Is.False);
+            Assert.That(flare.intensity.value, Is.EqualTo(0f).Within(1e-4f));
+
+            // Night Balcony & Cafe Window: subtle ScreenSpaceLensFlare active in [0.14, 0.20]
+            bridge.SetBackdropPreset("Night Balcony");
+            Assert.That(flare.active, Is.True);
+            Assert.That(flare.intensity.value, Is.InRange(0.14f, 0.20f));
+
+            bridge.SetBackdropPreset("Cafe Window");
+            Assert.That(flare.active, Is.True);
+            Assert.That(flare.intensity.value, Is.InRange(0.14f, 0.20f));
+
+            // Overlay / AR passthrough: ScreenSpaceLensFlare strictly OFF
+            backdrop.SetArHidden(true);
+            Assert.That(flare.active, Is.False);
+            Assert.That(flare.intensity.value, Is.EqualTo(0f).Within(1e-4f));
+
+            // Restore clean Studio Cozy Study Desk state
+            backdrop.SetArHidden(false);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            Assert.That(flare.active, Is.False);
+        }
     }
 }

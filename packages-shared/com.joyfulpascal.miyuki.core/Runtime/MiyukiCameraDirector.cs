@@ -82,6 +82,31 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _savedDofMaxRadiusOverride;
         private bool _savedDofHighQuality;
         private bool _savedDofHighQualityOverride;
+        private float _savedDofFocusDistance;
+        private bool _savedDofFocusDistanceOverride;
+        private float _savedDofAperture;
+        private bool _savedDofApertureOverride;
+        private float _savedDofFocalLength;
+        private bool _savedDofFocalLengthOverride;
+        private int _savedDofBladeCount;
+        private bool _savedDofBladeCountOverride;
+        private float _savedDofBladeCurvature;
+        private bool _savedDofBladeCurvatureOverride;
+        private float _savedDofBladeRotation;
+        private bool _savedDofBladeRotationOverride;
+
+        // Round 4 V3-B: Optical Bokeh DoF with critically-damped eye-bone autofocus
+        private bool _bokehOverrideActive;
+        private bool _bokehOwnedByExternalOverride;
+        private bool _bokehAutoFocusEye = true;
+        private float _bokehTargetFocusDistance = 2.0f;
+        private float _bokehCurrentFocusDistance = 2.0f;
+        private float _bokehFocusVelocity;
+        private float _bokehAperture = 2.8f;
+        private float _bokehFocalLength = 50f;
+        private int _bokehBladeCount = 7;
+        private float _bokehBladeCurvature = 0.9f;
+        private float _bokehFocusSmoothTime = 0.045f;
 
         public event Action<bool> OnDynamicMvCameraChanged;
 
@@ -103,6 +128,11 @@ namespace JoyfulPascal.Miyuki.Core
         public float GroupFovDeg => _groupFovDeg;
         public Vector3? GroupSoloistPelvisWorld => _groupSoloistPelvisWorld;
         public bool HasExternalCameraOverride => _hasExternalCameraOverride;
+        public bool IsOpticalBokehActive => _bokehOverrideActive;
+        public bool IsBokehAutoFocusEnabled => _bokehAutoFocusEye;
+        public float CurrentBokehFocusDistance => _bokehCurrentFocusDistance;
+        public float CurrentBokehAperture => _bokehAperture;
+        public float CurrentBokehFocalLength => _bokehFocalLength;
 
         private void Awake()
         {
@@ -264,9 +294,11 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (dofStart.HasValue || dofEnd.HasValue || dofMaxRadius.HasValue)
             {
+                _bokehOverrideActive = false;
+                _bokehOwnedByExternalOverride = false;
                 ApplyExternalDofOverride(dofStart, dofEnd, dofMaxRadius);
             }
-            else if (_extHasDofOverride)
+            else if (_extHasDofOverride && !_bokehOverrideActive)
             {
                 RestoreSavedDofState();
             }
@@ -277,13 +309,103 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        /// <summary>
+        /// Activates physically-based URP 17.6 Bokeh Depth of Field with optional critically-damped
+        /// eye-bone autofocus (via GetAvatarEyeWorldPosition). Preserves DeskHeadRestAsmr Gaussian DoF
+        /// and Overlay transparency, and snapshots prior DoF state for lossless restoration.
+        /// </summary>
+        public void SetBokehDofOverride(
+            bool autoFocusEye,
+            float manualFocusDistanceMeters,
+            float apertureFStop,
+            float focalLengthMm,
+            bool immediate = false,
+            bool ownedByExternalOverride = false,
+            int bladeCount = 7,
+            float bladeCurvature = 0.9f)
+        {
+            ResolveReferences();
+
+            // Protect Option 1 Visible-Hands ASMR (Gaussian DoF) and Overlay framing (no post-processing)
+            if (_isOverlayFraming || (!_isDanceMode && currentView == CameraViewAngle.DeskHeadRestAsmr))
+            {
+                return;
+            }
+
+            VolumeProfile prof = ResolveVolumeProfile();
+            if (prof == null || !prof.TryGet<DepthOfField>(out var dof) || dof == null) return;
+
+            EnsureSavedDofState(dof);
+
+            float safeAperture = (!float.IsNaN(apertureFStop) && !float.IsInfinity(apertureFStop))
+                ? Mathf.Clamp(apertureFStop, 1.8f, 8.0f)
+                : 2.8f;
+            float safeFocal = (!float.IsNaN(focalLengthMm) && !float.IsInfinity(focalLengthMm))
+                ? Mathf.Clamp(focalLengthMm, 35f, 85f)
+                : 50f;
+            float safeManualDist = (!float.IsNaN(manualFocusDistanceMeters) && !float.IsInfinity(manualFocusDistanceMeters))
+                ? Mathf.Clamp(manualFocusDistanceMeters, 0.35f, 12.0f)
+                : 2.0f;
+
+            bool wasActive = _bokehOverrideActive;
+            _bokehOverrideActive = true;
+            _bokehOwnedByExternalOverride = ownedByExternalOverride;
+            _bokehAutoFocusEye = autoFocusEye;
+            _bokehTargetFocusDistance = safeManualDist;
+            _bokehAperture = safeAperture;
+            _bokehFocalLength = safeFocal;
+            _bokehBladeCount = Mathf.Clamp(bladeCount, 3, 9);
+            _bokehBladeCurvature = Mathf.Clamp01(bladeCurvature);
+
+            float desiredDist = ComputeDesiredBokehFocusDistance();
+            if (immediate || !wasActive)
+            {
+                _bokehCurrentFocusDistance = desiredDist;
+                _bokehFocusVelocity = 0f;
+            }
+
+            dof.active = true;
+            dof.mode.Override(DepthOfFieldMode.Bokeh);
+            dof.focusDistance.Override(_bokehCurrentFocusDistance);
+            dof.aperture.Override(_bokehAperture);
+            dof.focalLength.Override(_bokehFocalLength);
+            dof.bladeCount.Override(_bokehBladeCount);
+            dof.bladeCurvature.Override(_bokehBladeCurvature);
+            dof.bladeRotation.Override(0f);
+            _extHasDofOverride = ownedByExternalOverride;
+        }
+
+        public void ClearBokehDofOverride(bool onlyIfOwnedByExternal = false)
+        {
+            if (!_bokehOverrideActive) return;
+            if (onlyIfOwnedByExternal && !_bokehOwnedByExternalOverride) return;
+
+            _bokehOverrideActive = false;
+            _bokehOwnedByExternalOverride = false;
+            _bokehFocusVelocity = 0f;
+
+            bool restored = RestoreSavedDofState();
+            if (!restored || _goalBokehEnabled)
+            {
+                ApplyBackgroundBokeh(_goalBokehEnabled);
+            }
+        }
+
         public void ClearExternalCameraOverride()
         {
-            if (!_hasExternalCameraOverride && !_extHasDofOverride) return;
+            if (!_hasExternalCameraOverride && !_extHasDofOverride && !(_bokehOverrideActive && _bokehOwnedByExternalOverride)) return;
             _hasExternalCameraOverride = false;
             _extCamRollDeg = 0f;
 
-            bool restoredSavedDof = RestoreSavedDofState();
+            bool restoreDof = _extHasDofOverride || (_bokehOverrideActive && _bokehOwnedByExternalOverride);
+            if (_bokehOverrideActive && _bokehOwnedByExternalOverride)
+            {
+                _bokehOverrideActive = false;
+                _bokehOwnedByExternalOverride = false;
+                _bokehFocusVelocity = 0f;
+            }
+
+            bool restoredSavedDof = restoreDof && RestoreSavedDofState();
 
             if (_isDanceMode)
             {
@@ -295,7 +417,7 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     ComputeCameraPose(CameraViewAngle.Standing, "full", _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, isDanceMode: true, _eyeLevelOffsetMeters);
                 }
-                if (!restoredSavedDof) ApplyBackgroundBokeh(false);
+                if (restoreDof && !restoredSavedDof && !_bokehOverrideActive) ApplyBackgroundBokeh(false);
                 if (!Application.isPlaying && targetCamera != null)
                 {
                     SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
@@ -304,7 +426,7 @@ namespace JoyfulPascal.Miyuki.Core
             else
             {
                 ComputeCameraPose(currentView, standingSubPreset, _isOverlayFraming, _isOverlayFraming ? 0f : _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, out _goalBokehEnabled, _isDanceMode, _eyeLevelOffsetMeters);
-                if (!restoredSavedDof || _goalBokehEnabled)
+                if (restoreDof && (!_bokehOverrideActive) && (!restoredSavedDof || _goalBokehEnabled))
                 {
                     ApplyBackgroundBokeh(_goalBokehEnabled);
                 }
@@ -759,7 +881,11 @@ namespace JoyfulPascal.Miyuki.Core
             bool tgtDone = (_currentTarget - _goalTarget).sqrMagnitude < 1e-7f;
             bool fovDone = Mathf.Abs(targetCamera.fieldOfView - _goalFov) < 0.01f;
             bool rollDone = Mathf.Abs(_currentRollDeg - goalRoll) < 0.01f;
-            if (posDone && tgtDone && fovDone && rollDone) return;
+            if (posDone && tgtDone && fovDone && rollDone)
+            {
+                StepBokehAutoFocus(safeDt);
+                return;
+            }
 
             targetCamera.transform.position = Vector3.SmoothDamp(
                 targetCamera.transform.position,
@@ -798,6 +924,9 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 targetCamera.transform.Rotate(0f, 0f, _currentRollDeg, Space.Self);
             }
+
+            // Update critically-damped Bokeh eye autofocus AFTER camera pose advances so focus plane matches exact view depth
+            StepBokehAutoFocus(safeDt);
         }
 
         public static CameraViewAngle ParseViewAngle(string raw, bool isSeatedMode, out string subPreset)
@@ -996,26 +1125,78 @@ namespace JoyfulPascal.Miyuki.Core
             return prof;
         }
 
+        private float ComputeDesiredBokehFocusDistance()
+        {
+            if (_bokehAutoFocusEye && targetCamera != null)
+            {
+                Vector3 eyeWorld = GetAvatarEyeWorldPosition();
+                // URP BokehDepthOfField compares LinearEyeDepth (camera view-plane Z) against focusDistance
+                Vector3 delta = eyeWorld - targetCamera.transform.position;
+                float viewPlaneDepth = Vector3.Dot(delta, targetCamera.transform.forward);
+                float dist = viewPlaneDepth > 0.25f ? viewPlaneDepth : delta.magnitude;
+                return Mathf.Clamp(dist, 0.35f, 12.0f);
+            }
+            return Mathf.Clamp(_bokehTargetFocusDistance, 0.35f, 12.0f);
+        }
+
+        private void StepBokehAutoFocus(float safeDt)
+        {
+            if (!_bokehOverrideActive || _isOverlayFraming || (!_isDanceMode && currentView == CameraViewAngle.DeskHeadRestAsmr))
+            {
+                return;
+            }
+            VolumeProfile prof = ResolveVolumeProfile();
+            if (prof == null || !prof.TryGet<DepthOfField>(out var dof) || dof == null) return;
+
+            float desired = ComputeDesiredBokehFocusDistance();
+            _bokehCurrentFocusDistance = Mathf.SmoothDamp(
+                _bokehCurrentFocusDistance,
+                desired,
+                ref _bokehFocusVelocity,
+                Mathf.Max(0.03f, _bokehFocusSmoothTime),
+                Mathf.Infinity,
+                safeDt);
+
+            dof.active = true;
+            dof.mode.Override(DepthOfFieldMode.Bokeh);
+            dof.focusDistance.Override(_bokehCurrentFocusDistance);
+        }
+
+        private void EnsureSavedDofState(DepthOfField dof)
+        {
+            if (_hasSavedDofState || dof == null) return;
+            _savedDofActive = dof.active;
+            _savedDofMode = dof.mode.value;
+            _savedDofModeOverride = dof.mode.overrideState;
+            _savedDofStart = dof.gaussianStart.value;
+            _savedDofStartOverride = dof.gaussianStart.overrideState;
+            _savedDofEnd = dof.gaussianEnd.value;
+            _savedDofEndOverride = dof.gaussianEnd.overrideState;
+            _savedDofMaxRadius = dof.gaussianMaxRadius.value;
+            _savedDofMaxRadiusOverride = dof.gaussianMaxRadius.overrideState;
+            _savedDofHighQuality = dof.highQualitySampling.value;
+            _savedDofHighQualityOverride = dof.highQualitySampling.overrideState;
+            _savedDofFocusDistance = dof.focusDistance.value;
+            _savedDofFocusDistanceOverride = dof.focusDistance.overrideState;
+            _savedDofAperture = dof.aperture.value;
+            _savedDofApertureOverride = dof.aperture.overrideState;
+            _savedDofFocalLength = dof.focalLength.value;
+            _savedDofFocalLengthOverride = dof.focalLength.overrideState;
+            _savedDofBladeCount = dof.bladeCount.value;
+            _savedDofBladeCountOverride = dof.bladeCount.overrideState;
+            _savedDofBladeCurvature = dof.bladeCurvature.value;
+            _savedDofBladeCurvatureOverride = dof.bladeCurvature.overrideState;
+            _savedDofBladeRotation = dof.bladeRotation.value;
+            _savedDofBladeRotationOverride = dof.bladeRotation.overrideState;
+            _hasSavedDofState = true;
+        }
+
         private void ApplyExternalDofOverride(float? dofStart, float? dofEnd, float? dofMaxRadius)
         {
             VolumeProfile prof = ResolveVolumeProfile();
             if (prof == null || !prof.TryGet<DepthOfField>(out var dof) || dof == null) return;
 
-            if (!_hasSavedDofState)
-            {
-                _savedDofActive = dof.active;
-                _savedDofMode = dof.mode.value;
-                _savedDofModeOverride = dof.mode.overrideState;
-                _savedDofStart = dof.gaussianStart.value;
-                _savedDofStartOverride = dof.gaussianStart.overrideState;
-                _savedDofEnd = dof.gaussianEnd.value;
-                _savedDofEndOverride = dof.gaussianEnd.overrideState;
-                _savedDofMaxRadius = dof.gaussianMaxRadius.value;
-                _savedDofMaxRadiusOverride = dof.gaussianMaxRadius.overrideState;
-                _savedDofHighQuality = dof.highQualitySampling.value;
-                _savedDofHighQualityOverride = dof.highQualitySampling.overrideState;
-                _hasSavedDofState = true;
-            }
+            EnsureSavedDofState(dof);
 
             float gStart = dofStart.HasValue && !float.IsNaN(dofStart.Value) && !float.IsInfinity(dofStart.Value)
                 ? Mathf.Max(0.1f, dofStart.Value)
@@ -1057,6 +1238,18 @@ namespace JoyfulPascal.Miyuki.Core
                 dof.gaussianMaxRadius.overrideState = _savedDofMaxRadiusOverride;
                 dof.highQualitySampling.value = _savedDofHighQuality;
                 dof.highQualitySampling.overrideState = _savedDofHighQualityOverride;
+                dof.focusDistance.value = _savedDofFocusDistance;
+                dof.focusDistance.overrideState = _savedDofFocusDistanceOverride;
+                dof.aperture.value = _savedDofAperture;
+                dof.aperture.overrideState = _savedDofApertureOverride;
+                dof.focalLength.value = _savedDofFocalLength;
+                dof.focalLength.overrideState = _savedDofFocalLengthOverride;
+                dof.bladeCount.value = _savedDofBladeCount;
+                dof.bladeCount.overrideState = _savedDofBladeCountOverride;
+                dof.bladeCurvature.value = _savedDofBladeCurvature;
+                dof.bladeCurvature.overrideState = _savedDofBladeCurvatureOverride;
+                dof.bladeRotation.value = _savedDofBladeRotation;
+                dof.bladeRotation.overrideState = _savedDofBladeRotationOverride;
             }
             _hasSavedDofState = false;
             _extHasDofOverride = false;

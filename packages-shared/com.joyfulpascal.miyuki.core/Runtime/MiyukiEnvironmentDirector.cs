@@ -152,15 +152,19 @@ namespace JoyfulPascal.Miyuki.Core
         private Texture2D _runtimeParticleTex;
         private Texture2D _deskLampSpotCookie;
         private MiyukiIblProbeController _iblProbeController;
+        private MiyukiGpuWeatherController _gpuWeather;
         private MiyukiAvatarContext _context;
         private bool? _lastWeatherBackdropVisible;
         private bool _weatherCaptureHidden;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
+        public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
+        public bool IsGpuWeatherActive => _gpuWeather != null && _gpuWeather.IsReady;
 
         public void SetWeatherCaptureHidden(bool hidden)
         {
             _weatherCaptureHidden = hidden;
+            _gpuWeather?.SetCaptureHidden(hidden);
             SetEmitterRendererEnabled(lightRainEmitter, !hidden);
             SetEmitterRendererEnabled(snowflakesEmitter, !hidden);
             SetEmitterRendererEnabled(cherryBlossomsEmitter, !hidden);
@@ -453,6 +457,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             ApplyLookState(_currentState);
             ApplyWeatherShaderEffects(safeDt);
+            _gpuWeather?.Step(safeDt);
         }
 
         public void SimulateWeatherForPreview(float seconds = 1.6f)
@@ -461,12 +466,19 @@ namespace JoyfulPascal.Miyuki.Core
             ApplyWeatherVisibilityImmediate();
             _rainGlassWeight = weatherPreset == WeatherPreset.LightRain ? 1f : 0f;
             _weatherTime = Mathf.Max(0.45f, seconds);
-            ParticleSystem active = GetEmitter(weatherPreset);
-            if (active != null && active.gameObject.activeInHierarchy)
+            if (IsGpuWeatherActive)
             {
-                active.Clear(true);
-                active.Simulate(Mathf.Max(0.25f, seconds), true, true);
-                active.Pause(true);
+                _gpuWeather.SimulateToTime(Mathf.Max(0.25f, seconds));
+            }
+            else
+            {
+                ParticleSystem active = GetEmitter(weatherPreset);
+                if (active != null && active.gameObject.activeInHierarchy)
+                {
+                    active.Clear(true);
+                    active.Simulate(Mathf.Max(0.25f, seconds), true, true);
+                    active.Pause(true);
+                }
             }
             ApplyWeatherShaderEffects(0f);
         }
@@ -805,6 +817,10 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 ApplyWeatherVisibilityImmediate();
             }
+            else
+            {
+                SyncGpuWeatherState(currentWeatherBackdropVisible);
+            }
 
             if (driveSceneLights && !ExternalLightingOverrideActive)
             {
@@ -1130,17 +1146,93 @@ namespace JoyfulPascal.Miyuki.Core
                 weatherVfxRoot.SetActive(weatherBackdropVisible && weatherPreset != WeatherPreset.Clear);
             }
 
-            ToggleEmitter(lightRainEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.LightRain);
-            ToggleEmitter(snowflakesEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.Snowflakes);
-            ToggleEmitter(cherryBlossomsEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.CherryBlossoms);
-            ToggleEmitter(shootingStarsEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.ShootingStars);
-            ToggleEmitter(fireworksEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.Fireworks);
+            bool gpuActive = IsGpuWeatherActive;
+            ToggleEmitter(lightRainEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.LightRain, gpuActive);
+            ToggleEmitter(snowflakesEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.Snowflakes, gpuActive);
+            ToggleEmitter(cherryBlossomsEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.CherryBlossoms, gpuActive);
+            ToggleEmitter(shootingStarsEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.ShootingStars, gpuActive);
+            ToggleEmitter(fireworksEmitter, weatherBackdropVisible && weatherPreset == WeatherPreset.Fireworks, gpuActive);
+
+            SyncGpuWeatherState(weatherBackdropVisible);
         }
 
-        private static void ToggleEmitter(ParticleSystem ps, bool active)
+        private void SyncGpuWeatherState(bool weatherBackdropVisible)
+        {
+            if (_gpuWeather == null) return;
+
+            Transform space = backdropController != null ? backdropController.transform : transform;
+            bool restrictBehindWindow = true;
+            Vector3 volCenter = new Vector3(0f, 1.85f, -2.55f);
+            Vector3 volExtents = new Vector3(1.35f, 0.72f, 0.28f);
+            float floorY = 0.85f;
+            float windowBackWallZ = -2.26f;
+
+            if (backdropController != null)
+            {
+                if ((!backdropController.IsDanceMode && backdropController.ActivePreset == StudioBackdropPreset.NightBalcony) ||
+                    (backdropController.IsDanceMode && backdropController.ActiveDanceStageMode == DanceStageMode.NightBalcony))
+                {
+                    restrictBehindWindow = false;
+                    volCenter = new Vector3(0f, 2.35f, -2.6f);
+                    volExtents = new Vector3(6.2f, 2.8f, 4.6f);
+                    floorY = 0.02f;
+                }
+                else if (!backdropController.IsDanceMode &&
+                         (backdropController.ActivePreset == StudioBackdropPreset.ModernLoft ||
+                          backdropController.ActivePreset == StudioBackdropPreset.CafeWindow))
+                {
+                    restrictBehindWindow = false;
+                    volCenter = new Vector3(0f, 2.0f, -3.5f);
+                    volExtents = new Vector3(3.4f, 1.35f, 1.4f);
+                    floorY = 0.05f;
+                }
+                else if (backdropController.IsDanceMode && backdropController.ActiveDanceStageMode == DanceStageMode.CozyRoomOpenFloor)
+                {
+                    restrictBehindWindow = true;
+                    volCenter = new Vector3(0f, 1.85f, -2.55f);
+                    volExtents = new Vector3(1.55f, 0.80f, 0.28f);
+                    floorY = 0.85f;
+                }
+            }
+
+            Color tint = _currentState.keyColor.maxColorComponent > 0.05f
+                ? _currentState.keyColor
+                : new Color(1f, 0.94f, 0.84f, 1f);
+
+            _gpuWeather.ApplyState(
+                weatherPreset,
+                weatherBackdropVisible,
+                _weatherCaptureHidden,
+                restrictBehindWindow,
+                volCenter,
+                volExtents,
+                floorY,
+                windowBackWallZ,
+                tint,
+                space);
+        }
+
+        private static void ToggleEmitter(ParticleSystem ps, bool active, bool silenceCpuEmissionForGpu)
         {
             if (ps == null) return;
             ps.gameObject.SetActive(active);
+            if (silenceCpuEmissionForGpu)
+            {
+                // Keep GameObject active state, transform, texture sheet, and ParticleSystemRenderer.enabled
+                // intact for compatibility contracts while letting MiyukiGpuWeatherController draw all particles.
+                var em = ps.emission;
+                em.enabled = false;
+                if (ps.isPlaying)
+                {
+                    ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+                else
+                {
+                    ps.Clear(true);
+                }
+                return;
+            }
+
             if (active && Application.isPlaying && !ps.isPlaying)
             {
                 ps.Play(true);
@@ -1276,6 +1368,17 @@ namespace JoyfulPascal.Miyuki.Core
             if (cherryBlossomsEmitter == null) cherryBlossomsEmitter = FindOrCreateEmitter("Weather_CherryBlossoms", WeatherPreset.CherryBlossoms);
             if (shootingStarsEmitter == null) shootingStarsEmitter = FindOrCreateEmitter("Weather_ShootingStars", WeatherPreset.ShootingStars);
             if (fireworksEmitter == null) fireworksEmitter = FindOrCreateEmitter("Weather_Fireworks", WeatherPreset.Fireworks);
+
+            if (_gpuWeather == null)
+            {
+                _gpuWeather = GetComponent<MiyukiGpuWeatherController>();
+                if (_gpuWeather == null)
+                {
+                    _gpuWeather = gameObject.AddComponent<MiyukiGpuWeatherController>();
+                }
+            }
+            _gpuWeather.Initialize(EnsureSdfWeatherAtlas(), backdropController != null ? backdropController.transform : transform);
+            SyncGpuWeatherState(ComputeWeatherBackdropVisible());
         }
 
         private ParticleSystem FindOrCreateEmitter(string objName, WeatherPreset preset)

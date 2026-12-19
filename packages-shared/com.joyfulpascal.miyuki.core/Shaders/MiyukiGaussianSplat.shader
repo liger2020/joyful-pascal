@@ -45,7 +45,17 @@ Shader "Miyuki/GaussianSplat"
                 float4 color;
             };
 
+            struct SplatShL1Packed
+            {
+                uint w0;
+                uint w1;
+                uint w2;
+                uint w3;
+                uint w4;
+            };
+
             StructuredBuffer<SplatGpuData> _SplatBuffer;
+            StructuredBuffer<SplatShL1Packed> _ShL1Buffer;
             StructuredBuffer<uint> _SortIndices;
 
             CBUFFER_START(UnityPerMaterial)
@@ -53,6 +63,7 @@ Shader "Miyuki/GaussianSplat"
                 float _SplatScale;
                 half4 _MoodTint;
                 float4x4 _SplatLocalToWorld;
+                float _HasShL1;
             CBUFFER_END
 
             struct Attributes
@@ -149,7 +160,27 @@ Shader "Miyuki/GaussianSplat"
                 float2 planeOffset = majorAxis * (corner.x * r1) + minorAxis * (corner.y * r2);
                 float3 worldPos = centerWS + camRight * planeOffset.x + camUp * planeOffset.y;
 
-                float3 splatColor = saturate(s.color.rgb);
+                float3 splatColor = s.color.rgb;
+                if (_HasShL1 > 0.5)
+                {
+                    SplatShL1Packed sh = _ShL1Buffer[sortedIdx];
+                    float3 c1 = float3(
+                        f16tof32(sh.w0 & 0xFFFFu),
+                        f16tof32(sh.w1 >> 16),
+                        f16tof32(sh.w3 & 0xFFFFu));
+                    float3 c2 = float3(
+                        f16tof32(sh.w0 >> 16),
+                        f16tof32(sh.w2 & 0xFFFFu),
+                        f16tof32(sh.w3 >> 16));
+                    float3 c3 = float3(
+                        f16tof32(sh.w1 & 0xFFFFu),
+                        f16tof32(sh.w2 >> 16),
+                        f16tof32(sh.w4 & 0xFFFFu));
+                    float3 viewDir = normalize(centerWS - _WorldSpaceCameraPos);
+                    const float kShC1 = 0.4886025119029199;
+                    splatColor += kShC1 * (-viewDir.y * c1 + viewDir.z * c2 - viewDir.x * c3);
+                }
+                splatColor = saturate(splatColor);
                 #if !defined(UNITY_COLORSPACE_GAMMA)
                     splatColor = SRGBToLinear(splatColor);
                 #endif

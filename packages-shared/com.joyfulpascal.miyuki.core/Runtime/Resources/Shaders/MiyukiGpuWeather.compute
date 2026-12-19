@@ -1,0 +1,371 @@
+#pragma kernel CS_InitWeather
+#pragma kernel CS_StepWeather
+
+struct GpuWeatherParticle
+{
+    float3 position;
+    float age;
+    float3 velocity;
+    float lifetime;
+    float4 color;
+    float size;
+    float rotation;
+    float spinSpeed;
+    uint flags;
+};
+
+RWStructuredBuffer<GpuWeatherParticle> _Particles;
+RWStructuredBuffer<uint> _IndirectDrawArgs;
+
+uint _ParticleCount;
+uint _ActiveCount;
+uint _WeatherPreset; // 0=Clear(DustMotes), 1=LightRain, 2=Snowflakes, 3=CherryBlossoms, 4=ShootingStars, 5=Fireworks
+uint _Seed;
+float _DeltaTime;
+float _ElapsedTime;
+float _FloorY;
+float _WindowBackWallZ;
+uint _RestrictBehindWindow;
+float4 _VolumeCenter;
+float4 _VolumeExtents;
+float4 _AmbientTint;
+
+uint HashUInt(uint x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float Rand01(inout uint state)
+{
+    state = HashUInt(state + 0x9e3779b9u);
+    return (float)(state & 0x00FFFFFFu) * (1.0 / 16777216.0);
+}
+
+float3 Hash33(float3 p)
+{
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx) * 2.0 - 1.0;
+}
+
+// Smooth 3D value noise gradient for lightweight curl noise
+float ValueNoise3D(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    float3 u = f * f * (3.0 - 2.0 * f);
+
+    float n000 = dot(Hash33(i + float3(0, 0, 0)), f - float3(0, 0, 0));
+    float n100 = dot(Hash33(i + float3(1, 0, 0)), f - float3(1, 0, 0));
+    float n010 = dot(Hash33(i + float3(0, 1, 0)), f - float3(0, 1, 0));
+    float n110 = dot(Hash33(i + float3(1, 1, 0)), f - float3(1, 1, 0));
+    float n001 = dot(Hash33(i + float3(0, 0, 1)), f - float3(0, 0, 1));
+    float n101 = dot(Hash33(i + float3(1, 0, 1)), f - float3(1, 0, 1));
+    float n011 = dot(Hash33(i + float3(0, 1, 1)), f - float3(0, 1, 1));
+    float n111 = dot(Hash33(i + float3(1, 1, 1)), f - float3(1, 1, 1));
+
+    float nx00 = lerp(n000, n100, u.x);
+    float nx10 = lerp(n010, n110, u.x);
+    float nx01 = lerp(n001, n101, u.x);
+    float nx11 = lerp(n011, n111, u.x);
+    float nxy0 = lerp(nx00, nx10, u.y);
+    float nxy1 = lerp(nx01, nx11, u.y);
+    return lerp(nxy0, nxy1, u.z);
+}
+
+float3 CurlNoise3D(float3 p)
+{
+    const float eps = 0.08;
+    float p1 = ValueNoise3D(p + float3(0, eps, 0)) - ValueNoise3D(p - float3(0, eps, 0));
+    float p2 = ValueNoise3D(p + float3(0, 0, eps)) - ValueNoise3D(p - float3(0, 0, eps));
+    float q1 = ValueNoise3D(p + float3(eps, 0, 0) + 17.3) - ValueNoise3D(p - float3(eps, 0, 0) + 17.3);
+    float q2 = ValueNoise3D(p + float3(0, 0, eps) + 17.3) - ValueNoise3D(p - float3(0, 0, eps) + 17.3);
+    float r1 = ValueNoise3D(p + float3(eps, 0, 0) + 37.1) - ValueNoise3D(p - float3(eps, 0, 0) + 37.1);
+    float r2 = ValueNoise3D(p + float3(0, eps, 0) + 37.1) - ValueNoise3D(p - float3(0, eps, 0) + 37.1);
+    return float3(p1 - q2, q1 - r2, r1 - p2) / (2.0 * eps);
+}
+
+float3 HsvToRgb(float h, float s, float v)
+{
+    float3 rgb = saturate(abs(fmod(h * 6.0 + float3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0);
+    return v * lerp(float3(1.0, 1.0, 1.0), rgb, s);
+}
+
+GpuWeatherParticle SpawnParticle(uint idx, uint seedState, bool prewarm)
+{
+    uint rng = HashUInt(seedState ^ (idx * 747796405u + 2891336453u));
+    GpuWeatherParticle p;
+    p.position = _VolumeCenter.xyz;
+    p.velocity = float3(0, 0, 0);
+    p.age = 0.0;
+    p.lifetime = 3.0;
+    p.color = float4(1, 1, 1, 0);
+    p.size = 0.02;
+    p.rotation = Rand01(rng) * 6.2831853;
+    p.spinSpeed = (Rand01(rng) - 0.5) * 2.0;
+    p.flags = 4u;
+
+    float rx = (Rand01(rng) * 2.0 - 1.0) * _VolumeExtents.x;
+    float ry = (Rand01(rng) * 2.0 - 1.0) * _VolumeExtents.y;
+    float rz = (Rand01(rng) * 2.0 - 1.0) * _VolumeExtents.z;
+
+    if (_WeatherPreset == 0u)
+    {
+        // Clear: subtle sunbeam dust motes & soft bokeh halos
+        p.position = _VolumeCenter.xyz + float3(rx, ry, rz);
+        p.velocity = float3((Rand01(rng) - 0.5) * 0.06, 0.015 + Rand01(rng) * 0.035, (Rand01(rng) - 0.5) * 0.04);
+        p.lifetime = 4.5 + Rand01(rng) * 4.0;
+        p.size = 0.012 + Rand01(rng) * 0.022;
+        p.color = float4(_AmbientTint.rgb * 1.15, 0.14 + Rand01(rng) * 0.14);
+        p.flags = 4u | 32u; // kind=4 (Bokeh/Dust), additive
+    }
+    else if (_WeatherPreset == 1u)
+    {
+        // LightRain: 84% angled rain streaks + 16% ground/sill splash rings
+        bool isSplash = (idx % 6u) == 0u && (_RestrictBehindWindow == 0u);
+        if (isSplash)
+        {
+            p.position = float3(_VolumeCenter.x + rx, _FloorY + 0.015, _VolumeCenter.z + rz);
+            p.velocity = float3(0.0, 0.02, 0.0);
+            p.lifetime = 0.30 + Rand01(rng) * 0.25;
+            p.size = 0.028 + Rand01(rng) * 0.032;
+            p.color = float4(0.76, 0.89, 1.0, 0.48);
+            p.spinSpeed = 0.0;
+            p.flags = 5u; // kind=5 (RainSplash), alpha-blended
+        }
+        else
+        {
+            p.position = float3(
+                _VolumeCenter.x + rx,
+                _VolumeCenter.y + _VolumeExtents.y * (0.65 + 0.35 * Rand01(rng)),
+                _VolumeCenter.z + rz);
+            p.velocity = float3(-0.22 - Rand01(rng) * 0.18, -3.2 - Rand01(rng) * 1.4, (Rand01(rng) - 0.5) * 0.08);
+            p.lifetime = 0.55 + Rand01(rng) * 0.55;
+            p.size = 0.0065 + Rand01(rng) * 0.0065;
+            p.color = float4(0.74, 0.89, 1.0, 0.36 + Rand01(rng) * 0.22);
+            p.spinSpeed = 0.0;
+            p.flags = 2u | 16u | 32u; // kind=2 (RainStreak), stretchByVelocity, additive
+        }
+    }
+    else if (_WeatherPreset == 2u)
+    {
+        // Snowflakes: layered delicate crystalline flakes + soft ambient bokeh snow
+        bool isBokeh = (idx % 12u) == 0u;
+        bool isHero = (idx % 5u) == 0u;
+        p.position = float3(
+            _VolumeCenter.x + rx,
+            _VolumeCenter.y + _VolumeExtents.y * (0.55 + 0.45 * Rand01(rng)),
+            _VolumeCenter.z + rz);
+        p.velocity = float3((Rand01(rng) - 0.5) * 0.16, -0.32 - Rand01(rng) * 0.26, (Rand01(rng) - 0.5) * 0.10);
+        p.lifetime = 4.2 + Rand01(rng) * 3.0;
+        p.size = isBokeh ? (0.022 + Rand01(rng) * 0.018) : (isHero ? (0.014 + Rand01(rng) * 0.012) : (0.007 + Rand01(rng) * 0.006));
+        p.color = isBokeh
+            ? float4(0.86, 0.94, 1.0, 0.14 + Rand01(rng) * 0.12)
+            : float4(0.92, 0.97, 1.0, isHero ? (0.58 + Rand01(rng) * 0.22) : (0.34 + Rand01(rng) * 0.18));
+        p.spinSpeed = (Rand01(rng) - 0.5) * 1.8;
+        p.flags = (isBokeh ? 4u : 1u) | 32u; // kind=1 (Snowflake) or 4 (Bokeh), additive
+    }
+    else if (_WeatherPreset == 3u)
+    {
+        // CherryBlossoms: airy 3-tier parallax sakura (delicate distant drift + crisp midground petals + sparse bokeh)
+        uint tier = idx % 20u;
+        bool isBokeh = (tier == 0u);
+        bool isHeroPetal = (tier >= 1u && tier <= 4u);
+        float px = _VolumeCenter.x + rx - 0.25;
+        float pz = _VolumeCenter.z + rz;
+        // Gentle face-framing corridor so foreground petals drift around Miyuki rather than obscuring her eyes
+        if (_RestrictBehindWindow == 0u && pz > -0.45 && abs(px) < 0.72)
+        {
+            px += (px >= 0.0 ? 0.78 : -0.78);
+        }
+        p.position = float3(
+            px,
+            _VolumeCenter.y + _VolumeExtents.y * (0.45 + 0.55 * Rand01(rng)),
+            pz);
+        p.velocity = float3(0.18 + Rand01(rng) * 0.26, -0.32 - Rand01(rng) * 0.26, (Rand01(rng) - 0.5) * 0.10);
+        p.lifetime = 4.0 + Rand01(rng) * 3.0;
+        p.size = isBokeh
+            ? (0.026 + Rand01(rng) * 0.020)
+            : (isHeroPetal ? (0.016 + Rand01(rng) * 0.013) : (0.0065 + Rand01(rng) * 0.006));
+        float pinkShade = Rand01(rng);
+        p.color = isBokeh
+            ? float4(1.0, 0.78, 0.90, 0.14 + Rand01(rng) * 0.10)
+            : float4(
+                1.0,
+                lerp(0.76, 0.93, pinkShade),
+                lerp(0.86, 0.96, pinkShade),
+                isHeroPetal ? (0.64 + Rand01(rng) * 0.22) : (0.28 + Rand01(rng) * 0.20));
+        p.spinSpeed = (Rand01(rng) - 0.5) * 3.4;
+        p.flags = isBokeh ? (4u | 32u) : 0u; // kind=0 (Sakura, alpha blend) or 4 (Bokeh, additive)
+    }
+    else if (_WeatherPreset == 4u)
+    {
+        // ShootingStars: ~18% fast diagonal meteor streaks + ~82% twinkling high-altitude star motes
+        bool isMeteor = (idx % 5u) == 0u;
+        if (isMeteor)
+        {
+            p.position = float3(
+                _VolumeCenter.x + rx * 0.85 - 0.35,
+                _VolumeCenter.y + _VolumeExtents.y * (0.25 + 0.75 * Rand01(rng)),
+                _VolumeCenter.z + rz * 0.5);
+            p.velocity = float3(1.8 + Rand01(rng) * 1.1, -0.85 - Rand01(rng) * 0.45, 0.0);
+            p.lifetime = 0.48 + Rand01(rng) * 0.38;
+            p.size = 0.018 + Rand01(rng) * 0.016;
+            p.color = float4(0.80, 0.94, 1.0, 0.85);
+            p.spinSpeed = 0.0;
+            p.flags = 2u | 16u | 32u; // kind=2 (Meteor Streak), stretchByVelocity, additive
+        }
+        else
+        {
+            p.position = _VolumeCenter.xyz + float3(rx, ry, rz);
+            p.velocity = float3(0.02, -0.01, 0.0);
+            p.lifetime = 2.8 + Rand01(rng) * 3.2;
+            p.size = 0.014 + Rand01(rng) * 0.018;
+            p.color = float4(0.74, 0.90, 1.0, 0.38 + Rand01(rng) * 0.32);
+            p.flags = 3u | 32u; // kind=3 (Starburst), additive
+        }
+    }
+    else
+    {
+        // Fireworks: cyclic spherical radial bursts across 4 sky burst centers
+        uint burstGroup = idx % 4u;
+        uint cycleSeed = HashUInt(_Seed + burstGroup * 9187u + (uint)(_ElapsedTime * 0.65) * 3571u);
+        float bx = (Rand01(cycleSeed) * 2.0 - 1.0) * _VolumeExtents.x * 0.65;
+        float by = _VolumeExtents.y * (0.12 + 0.55 * Rand01(cycleSeed));
+        float bz = (Rand01(cycleSeed) * 2.0 - 1.0) * _VolumeExtents.z * 0.35;
+        float3 origin = _VolumeCenter.xyz + float3(bx, by, bz);
+
+        // Fibonacci / uniform sphere direction
+        float u = Rand01(rng) * 2.0 - 1.0;
+        float phi = Rand01(rng) * 6.2831853;
+        float sRad = sqrt(max(0.0, 1.0 - u * u));
+        float3 dir = float3(sRad * cos(phi), u, sRad * sin(phi));
+        if (_RestrictBehindWindow != 0u) dir.z *= 0.08;
+
+        float speed = 0.55 + Rand01(rng) * 1.15;
+        float hue = frac(Rand01(cycleSeed) + (Rand01(rng) - 0.5) * 0.14);
+        float3 rgb = HsvToRgb(hue, 0.72, 1.0);
+
+        p.position = origin;
+        p.velocity = dir * speed;
+        p.lifetime = 0.95 + Rand01(rng) * 0.75;
+        p.size = 0.020 + Rand01(rng) * 0.022;
+        p.color = float4(rgb, 0.92);
+        p.spinSpeed = (Rand01(rng) - 0.5) * 4.0;
+        p.flags = 3u | 32u; // kind=3 (Starburst/Spark), additive
+    }
+
+    if (_RestrictBehindWindow != 0u)
+    {
+        p.position.z = min(p.position.z, _WindowBackWallZ);
+    }
+
+    if (prewarm)
+    {
+        float fracAge = Rand01(rng);
+        p.age = fracAge * p.lifetime;
+        // Advance initial position along velocity for smooth instant prewarm distribution
+        p.position += p.velocity * p.age;
+        if (_WeatherPreset == 5u)
+        {
+            p.position.y -= 0.18 * p.age * p.age;
+        }
+        if (_RestrictBehindWindow != 0u)
+        {
+            p.position.z = min(p.position.z, _WindowBackWallZ);
+        }
+    }
+
+    return p;
+}
+
+[numthreads(256, 1, 1)]
+void CS_InitWeather(uint3 dispatchId : SV_DispatchThreadID)
+{
+    uint idx = dispatchId.x;
+    if (idx == 0u)
+    {
+        _IndirectDrawArgs[0] = 6u;
+        _IndirectDrawArgs[1] = min(_ActiveCount, _ParticleCount);
+        _IndirectDrawArgs[2] = 0u;
+        _IndirectDrawArgs[3] = 0u;
+        _IndirectDrawArgs[4] = 0u;
+    }
+    if (idx >= _ParticleCount)
+    {
+        return;
+    }
+    _Particles[idx] = SpawnParticle(idx, _Seed, true);
+}
+
+[numthreads(256, 1, 1)]
+void CS_StepWeather(uint3 dispatchId : SV_DispatchThreadID)
+{
+    uint idx = dispatchId.x;
+    if (idx == 0u)
+    {
+        _IndirectDrawArgs[0] = 6u;
+        _IndirectDrawArgs[1] = min(_ActiveCount, _ParticleCount);
+        _IndirectDrawArgs[2] = 0u;
+        _IndirectDrawArgs[3] = 0u;
+        _IndirectDrawArgs[4] = 0u;
+    }
+    if (idx >= _ActiveCount || idx >= _ParticleCount)
+    {
+        return;
+    }
+
+    GpuWeatherParticle p = _Particles[idx];
+    float dt = clamp(_DeltaTime, 0.0, 0.05);
+    p.age += dt;
+
+    bool needsRespawn = (p.age >= p.lifetime) || (p.position.y < _FloorY - 0.15);
+    if (needsRespawn)
+    {
+        uint respawnSeed = HashUInt(_Seed ^ (uint)(_ElapsedTime * 1000.0) ^ (idx * 1664525u));
+        p = SpawnParticle(idx, respawnSeed, false);
+        _Particles[idx] = p;
+        return;
+    }
+
+    uint kind = p.flags & 0xFu;
+
+    // Apply curl noise turbulence to drifting organic/atmospheric particles
+    if (_WeatherPreset == 3u || _WeatherPreset == 2u || _WeatherPreset == 0u)
+    {
+        float freq = (_WeatherPreset == 3u) ? 0.65 : ((_WeatherPreset == 2u) ? 0.55 : 0.45);
+        float amp = (_WeatherPreset == 3u) ? 0.42 : ((_WeatherPreset == 2u) ? 0.22 : 0.08);
+        float3 curl = CurlNoise3D(p.position * freq + float3(_ElapsedTime * 0.25, 0.0, _ElapsedTime * 0.18));
+        if (_RestrictBehindWindow != 0u) curl.z *= 0.05;
+        p.position += (p.velocity + curl * amp) * dt;
+    }
+    else if (_WeatherPreset == 5u)
+    {
+        // Fireworks: aerodynamic drag + gentle gravity
+        p.velocity *= exp(-1.35 * dt);
+        p.velocity.y -= 0.36 * dt;
+        p.position += p.velocity * dt;
+    }
+    else if (kind == 5u)
+    {
+        // Rain splash ring stays pinned to floor
+        p.position.y = _FloorY + 0.015;
+    }
+    else
+    {
+        p.position += p.velocity * dt;
+    }
+
+    p.rotation += p.spinSpeed * dt;
+    if (_RestrictBehindWindow != 0u)
+    {
+        p.position.z = min(p.position.z, _WindowBackWallZ);
+    }
+
+    _Particles[idx] = p;
+}

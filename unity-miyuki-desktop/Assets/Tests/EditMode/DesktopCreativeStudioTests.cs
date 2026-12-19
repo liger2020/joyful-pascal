@@ -604,5 +604,113 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 service.Dispose();
             }
         }
+
+        [Test]
+        public void Round4Cinema_CatmullRomContinuityBokehSaveRestoreAsmrLockAndPhotoUi_Verify()
+        {
+            // 1. Centripetal Catmull-Rom spline C1 continuity, exact endpoints, arc-length uniform speed, coincident safety
+            var pts = new[]
+            {
+                new Vector3(-1.5f, 1.2f, 2.4f),
+                new Vector3(-0.5f, 1.5f, 2.0f),
+                new Vector3( 0.6f, 1.3f, 2.1f),
+                new Vector3( 1.6f, 1.6f, 2.5f)
+            };
+            Vector3 pStart = MiyukiCameraSplineEvaluator.EvaluateArcLength(pts, 0f);
+            Vector3 pEnd = MiyukiCameraSplineEvaluator.EvaluateArcLength(pts, 1f);
+            Assert.That(Vector3.Distance(pStart, pts[0]), Is.LessThan(1e-3f));
+            Assert.That(Vector3.Distance(pEnd, pts[pts.Length - 1]), Is.LessThan(1e-3f));
+
+            // C1 continuity across interior segment boundary
+            var sBefore = MiyukiCameraSplineEvaluator.EvaluateArcLengthWithTangent(pts, 0.332f);
+            var sAfter = MiyukiCameraSplineEvaluator.EvaluateArcLengthWithTangent(pts, 0.335f);
+            Assert.That(Vector3.Dot(sBefore.Tangent, sAfter.Tangent), Is.GreaterThan(0.995f),
+                "Centripetal Catmull-Rom spline must maintain C1 tangent continuity across interior knots.");
+
+            // Constant speed via arc-length parameterization
+            float minStep = float.MaxValue;
+            float maxStep = 0f;
+            Vector3 prevP = MiyukiCameraSplineEvaluator.EvaluateArcLength(pts, 0f, samplesPerSegment: 32);
+            for (int i = 1; i <= 20; i++)
+            {
+                Vector3 curP = MiyukiCameraSplineEvaluator.EvaluateArcLength(pts, i / 20f, samplesPerSegment: 32);
+                float d = Vector3.Distance(prevP, curP);
+                if (d < minStep) minStep = d;
+                if (d > maxStep) maxStep = d;
+                prevP = curP;
+            }
+            Assert.That(maxStep / Mathf.Max(1e-5f, minStep), Is.LessThan(1.15f),
+                "Arc-length parameterization must maintain nearly constant camera speed.");
+
+            // Coincident control points produce finite values (no NaN)
+            Vector3 deg = MiyukiCameraSplineEvaluator.EvaluateArcLength4(Vector3.one, Vector3.one, Vector3.one, Vector3.one, 0.5f);
+            Assert.That(float.IsFinite(deg.x) && float.IsFinite(deg.y) && float.IsFinite(deg.z), Is.True);
+
+            // 2. Optical Bokeh DoF save/restore + critically-damped eye autofocus + ASMR Gaussian lock
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out MiyukiCameraDirector camDir, out _, out _);
+            var volGo = new GameObject("Round4BokehVol");
+            _created.Add(volGo);
+            var vol = volGo.AddComponent<UnityEngine.Rendering.Volume>();
+            var profile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            _created.Add(profile);
+            var dof = profile.Add<UnityEngine.Rendering.Universal.DepthOfField>(overrides: true);
+            dof.active = false;
+            dof.mode.Override(UnityEngine.Rendering.Universal.DepthOfFieldMode.Off);
+            dof.gaussianStart.Override(4.2f);
+            dof.gaussianEnd.Override(11.5f);
+            dof.focusDistance.Override(5.0f);
+            dof.aperture.Override(5.6f);
+            dof.focalLength.Override(50f);
+            vol.sharedProfile = profile;
+            camDir.ConfigureReferences(camDir.GetComponent<Camera>() ?? Camera.main, vol, null);
+
+            // Start from CozyStudyDesk FrontSeated (Off) -> enable Optical Bokeh f/1.8 75mm -> restore Off
+            camDir.SetView(CameraViewAngle.FrontSeated, "upper", immediate: true);
+            Assert.That(dof.active, Is.False);
+
+            camDir.SetBokehDofOverride(autoFocusEye: true, manualFocusDistanceMeters: 2.0f, apertureFStop: 1.8f, focalLengthMm: 75f, immediate: true);
+            Assert.That(camDir.IsOpticalBokehActive, Is.True);
+            Assert.That(dof.active, Is.True);
+            Assert.That(dof.mode.value, Is.EqualTo(UnityEngine.Rendering.Universal.DepthOfFieldMode.Bokeh));
+            Assert.That(dof.aperture.value, Is.EqualTo(1.8f).Within(1e-3f));
+            Assert.That(dof.focalLength.value, Is.EqualTo(75f).Within(1e-3f));
+
+            // Stepping a stationary camera still updates critically-damped focus distance smoothly
+            camDir.SetBokehDofOverride(autoFocusEye: false, manualFocusDistanceMeters: 4.5f, apertureFStop: 2.2f, focalLengthMm: 65f, immediate: false);
+            float beforeStep = camDir.CurrentBokehFocusDistance;
+            for (int i = 0; i < 8; i++) camDir.Step(0.05f);
+            Assert.That(camDir.CurrentBokehFocusDistance, Is.GreaterThan(beforeStep + 0.5f));
+
+            // Clear restores ALL saved DoF fields (including prior Off mode & original Bokeh defaults)
+            camDir.ClearBokehDofOverride();
+            Assert.That(camDir.IsOpticalBokehActive, Is.False);
+            Assert.That(dof.active, Is.False);
+            Assert.That(dof.mode.value, Is.EqualTo(UnityEngine.Rendering.Universal.DepthOfFieldMode.Off));
+            Assert.That(dof.aperture.value, Is.EqualTo(5.6f).Within(1e-3f));
+            Assert.That(dof.focalLength.value, Is.EqualTo(50f).Within(1e-3f));
+
+            // Option 1 ASMR Head-Rest preserves Gaussian DoF and blocks Bokeh override
+            camDir.SetView(CameraViewAngle.DeskHeadRestAsmr, "upper", immediate: true);
+            Assert.That(dof.active, Is.True);
+            Assert.That(dof.mode.value, Is.EqualTo(UnityEngine.Rendering.Universal.DepthOfFieldMode.Gaussian));
+            camDir.SetBokehDofOverride(autoFocusEye: true, manualFocusDistanceMeters: 1.0f, apertureFStop: 1.8f, focalLengthMm: 85f, immediate: true);
+            Assert.That(dof.mode.value, Is.EqualTo(UnityEngine.Rendering.Universal.DepthOfFieldMode.Gaussian),
+                "DeskHeadRestAsmr must keep Gaussian DoF and never be hijacked by Bokeh.");
+
+            // 3. PhotoModeDiaryService Bokeh controls + Photo UI sub-panel switch
+            camDir.SetView(CameraViewAngle.FrontSeated, "upper", immediate: true);
+            var clock = new FakeClock();
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), clock, bus);
+            using var photoSvc = new PhotoModeDiaryService(bridge, repo, null, bus, clock);
+            photoSvc.SetBokehDofEnabled(true);
+            photoSvc.SetBokehParameters(1.8f, 2.2f, 80f);
+            Assert.That(photoSvc.IsBokehDofEnabled, Is.True);
+            Assert.That(dof.mode.value, Is.EqualTo(UnityEngine.Rendering.Universal.DepthOfFieldMode.Bokeh));
+            Assert.That(dof.aperture.value, Is.EqualTo(1.8f).Within(1e-3f));
+            photoSvc.ResetBokehDof();
+            Assert.That(photoSvc.IsBokehDofEnabled, Is.False);
+            Assert.That(dof.active, Is.False);
+        }
     }
 }

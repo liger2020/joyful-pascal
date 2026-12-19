@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace JoyfulPascal.Miyuki.Core
 {
@@ -626,6 +627,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (crystalHoloStageRoot != null) crystalHoloStageRoot.SetActive(showCrystalHoloDance);
 
             _avatarContext?.ContactShadow?.SetStageFloorClearanceY(showModernLoft ? 0.002f : 0f);
+            ApplyStageLensFlareForActiveBackdrop(showNightBalcony, showCrystalHoloDance, showCafeWindow);
 
             CozyDeskStage.ApplyCozyOpenFloorDeskVisibility(cozyStudyDeskRoot, showCozyOpenFloorDance);
 
@@ -633,6 +635,38 @@ namespace JoyfulPascal.Miyuki.Core
             if (showRoom && roomBokehParticles != null && !roomBokehParticles.isPlaying) roomBokehParticles.Play(true);
             if (showStage && stageAmbientParticles != null && !stageAmbientParticles.isPlaying) stageAmbientParticles.Play(true);
             if (showCrystalHoloDance) CrystalStage.PlayParticlesIfNeeded();
+        }
+
+        private void ApplyStageLensFlareForActiveBackdrop(bool showNightBalcony, bool showCrystalHoloDance, bool showCafeWindow)
+        {
+            if (!MiyukiAvatarContext.CanWriteGlobals(_avatarContext)) return;
+            Volume vol = _avatarContext?.StudioVolume;
+            if (vol == null) return;
+            VolumeProfile prof = vol.sharedProfile != null ? vol.sharedProfile : vol.profile;
+            if (prof == null) return;
+
+            if (hiddenForArPassthrough)
+            {
+                MiyukiUrpSharedHelpers.ApplyStageLensFlare(prof, enable: false);
+                return;
+            }
+
+            if (showCrystalHoloDance)
+            {
+                MiyukiUrpSharedHelpers.ApplyStageLensFlare(prof, enable: true, intensity: 0.20f, tint: new Color(0.76f, 0.92f, 1.0f, 1f), streaksIntensity: 0.24f);
+            }
+            else if (showNightBalcony)
+            {
+                MiyukiUrpSharedHelpers.ApplyStageLensFlare(prof, enable: true, intensity: 0.18f, tint: new Color(1.0f, 0.90f, 0.76f, 1f), streaksIntensity: 0.20f);
+            }
+            else if (showCafeWindow)
+            {
+                MiyukiUrpSharedHelpers.ApplyStageLensFlare(prof, enable: true, intensity: 0.15f, tint: new Color(1.0f, 0.88f, 0.70f, 1f), streaksIntensity: 0.14f);
+            }
+            else
+            {
+                MiyukiUrpSharedHelpers.ApplyStageLensFlare(prof, enable: false);
+            }
         }
 
         private void ApplyMoodImmediate(string mood)

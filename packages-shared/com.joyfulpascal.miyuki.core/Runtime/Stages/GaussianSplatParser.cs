@@ -25,6 +25,60 @@ namespace JoyfulPascal.Miyuki.Core
     }
 
     /// <summary>
+    /// 20-byte packed FP16 Band-1 Spherical Harmonics (9 half-floats = R/G/B x 3 L1 bases + 1 pad half)
+    /// stored in 5 uint32 words via Mathf.FloatToHalf. Keeps SplatGpuData strictly at 64 bytes.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SplatShL1Packed
+    {
+        public uint W0; // (R0, R1)
+        public uint W1; // (R2, G0)
+        public uint W2; // (G1, G2)
+        public uint W3; // (B0, B1)
+        public uint W4; // (B2, 0)
+
+        public const int StrideBytes = 20;
+
+        public static SplatShL1Packed Pack(
+            float r0, float r1, float r2,
+            float g0, float g1, float g2,
+            float b0, float b1, float b2)
+        {
+            return new SplatShL1Packed
+            {
+                W0 = PackTwoHalves(r0, r1),
+                W1 = PackTwoHalves(r2, g0),
+                W2 = PackTwoHalves(g1, g2),
+                W3 = PackTwoHalves(b0, b1),
+                W4 = PackTwoHalves(b2, 0f)
+            };
+        }
+
+        public void Unpack(
+            out float r0, out float r1, out float r2,
+            out float g0, out float g1, out float g2,
+            out float b0, out float b1, out float b2)
+        {
+            r0 = Mathf.HalfToFloat((ushort)(W0 & 0xFFFFu));
+            r1 = Mathf.HalfToFloat((ushort)(W0 >> 16));
+            r2 = Mathf.HalfToFloat((ushort)(W1 & 0xFFFFu));
+            g0 = Mathf.HalfToFloat((ushort)(W1 >> 16));
+            g1 = Mathf.HalfToFloat((ushort)(W2 & 0xFFFFu));
+            g2 = Mathf.HalfToFloat((ushort)(W2 >> 16));
+            b0 = Mathf.HalfToFloat((ushort)(W3 & 0xFFFFu));
+            b1 = Mathf.HalfToFloat((ushort)(W3 >> 16));
+            b2 = Mathf.HalfToFloat((ushort)(W4 & 0xFFFFu));
+        }
+
+        private static uint PackTwoHalves(float lo, float hi)
+        {
+            float clo = (float.IsNaN(lo) || float.IsInfinity(lo)) ? 0f : Mathf.Clamp(lo, -65000f, 65000f);
+            float chi = (float.IsNaN(hi) || float.IsInfinity(hi)) ? 0f : Mathf.Clamp(hi, -65000f, 65000f);
+            return (uint)Mathf.FloatToHalf(clo) | ((uint)Mathf.FloatToHalf(chi) << 16);
+        }
+    }
+
+    /// <summary>
     /// Parsed 3D Gaussian Splat scene data with floor-aligned bounds and derived room lighting tints.
     /// </summary>
     public sealed class GaussianSplatAsset
@@ -33,6 +87,7 @@ namespace JoyfulPascal.Miyuki.Core
         public string SourcePath = string.Empty;
         public bool IsProceduralFallback;
         public SplatGpuData[] Splats = Array.Empty<SplatGpuData>();
+        public SplatShL1Packed[] ShL1 = Array.Empty<SplatShL1Packed>();
         public int OriginalSplatCount;
         public int DecimationStride = 1;
         public Bounds Bounds;
@@ -45,6 +100,7 @@ namespace JoyfulPascal.Miyuki.Core
         public Color KeyTint = new Color(1.0f, 0.84f, 0.60f, 1f);
 
         public int Count => Splats != null ? Splats.Length : 0;
+        public bool HasShL1 => ShL1 != null && ShL1.Length == Count && Count > 0;
     }
 
     /// <summary>
@@ -457,9 +513,15 @@ namespace JoyfulPascal.Miyuki.Core
             bool hasShDc = idxDc0 >= 0 && idxDc1 >= 0 && idxDc2 >= 0;
             bool hasRgb = idxRed >= 0 && idxGreen >= 0 && idxBlue >= 0;
 
+            // Optional Band-1 Spherical Harmonics (f_rest_0..8 for L1-only, or channel-major L2=24 / L3=45).
+            // L2/L3 higher bands are intentionally trimmed to keep VRAM lean while preserving view-dependent sheen.
+            int[] idxShL1 = ResolvePlyShL1Indices(properties);
+            bool hasShL1 = idxShL1 != null;
+
             int stride = ComputeDecimationStride(vertexCount);
             int estimatedCap = (vertexCount + stride - 1) / stride;
             var kept = new List<SplatGpuData>(estimatedCap);
+            List<SplatShL1Packed> keptShL1 = hasShL1 ? new List<SplatShL1Packed>(estimatedCap) : null;
 
             for (int i = 0; i < vertexCount; i += stride)
             {
@@ -527,6 +589,20 @@ namespace JoyfulPascal.Miyuki.Core
                     Rotation = rot,
                     Color = new Vector4(r, g, b, opacity)
                 });
+
+                if (hasShL1)
+                {
+                    keptShL1.Add(SplatShL1Packed.Pack(
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[0]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[1]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[2]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[3]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[4]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[5]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[6]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[7]]),
+                        ReadPlyScalar(bytes, recOff, properties[idxShL1[8]])));
+                }
             }
 
             if (kept.Count == 0)
@@ -540,7 +616,8 @@ namespace JoyfulPascal.Miyuki.Core
                 vertexCount,
                 stride,
                 string.IsNullOrWhiteSpace(sourceName) ? "ply" : sourceName.Trim(),
-                isProceduralFallback: false);
+                isProceduralFallback: false,
+                shL1: hasShL1 ? keptShL1.ToArray() : null);
             return true;
         }
 
@@ -774,12 +851,53 @@ namespace JoyfulPascal.Miyuki.Core
             return 1f / (1f + Mathf.Exp(-clamped));
         }
 
+        private static int[] ResolvePlyShL1Indices(List<PlyProperty> properties)
+        {
+            int maxRestIdx = -1;
+            int restCount = 0;
+            for (int i = 0; i < properties.Count; i++)
+            {
+                string name = properties[i].Name;
+                if (name != null && name.StartsWith("f_rest_", StringComparison.Ordinal))
+                {
+                    if (int.TryParse(name.Substring(7), NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) && k >= 0)
+                    {
+                        restCount++;
+                        if (k > maxRestIdx) maxRestIdx = k;
+                    }
+                }
+            }
+
+            // Standard 3DGS channel-major layouts: L1=9 (stride 3), L2=24 (stride 8), L3=45 (stride 15).
+            int totalSlots = maxRestIdx + 1;
+            if (restCount < 9 || totalSlots < 9 || (totalSlots % 3) != 0)
+            {
+                return null;
+            }
+
+            int chStride = totalSlots / 3;
+            if (chStride < 3) return null;
+
+            var indices = new int[9];
+            for (int c = 0; c < 3; c++)
+            {
+                for (int b = 0; b < 3; b++)
+                {
+                    int propIdx = FindPropertyIndex(properties, $"f_rest_{c * chStride + b}");
+                    if (propIdx < 0) return null;
+                    indices[c * 3 + b] = propIdx;
+                }
+            }
+            return indices;
+        }
+
         private static GaussianSplatAsset FinalizeAsset(
             SplatGpuData[] splats,
             int originalCount,
             int decimationStride,
             string sourceName,
-            bool isProceduralFallback)
+            bool isProceduralFallback,
+            SplatShL1Packed[] shL1 = null)
         {
             float minY = float.MaxValue;
             for (int i = 0; i < splats.Length; i++)
@@ -879,6 +997,7 @@ namespace JoyfulPascal.Miyuki.Core
                 SourceName = sourceName,
                 IsProceduralFallback = isProceduralFallback,
                 Splats = splats,
+                ShL1 = shL1 ?? Array.Empty<SplatShL1Packed>(),
                 OriginalSplatCount = originalCount,
                 DecimationStride = decimationStride,
                 Bounds = bounds,

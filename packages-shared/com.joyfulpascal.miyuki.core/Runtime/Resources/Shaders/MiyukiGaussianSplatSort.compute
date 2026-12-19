@@ -1,0 +1,261 @@
+#pragma kernel CS_ResetCounters
+#pragma kernel CS_FrustumCullAndKeys
+#pragma kernel CS_PrepareSortAndDraw
+#pragma kernel CS_RadixHistogram
+#pragma kernel CS_RadixPrefixSum
+#pragma kernel CS_RadixScatter
+
+struct SplatGpuData
+{
+    float3 position;
+    float opacity;
+    float3 scale;
+    float pad0;
+    float4 rotation;
+    float4 color;
+};
+
+StructuredBuffer<SplatGpuData> _SplatBuffer;
+RWStructuredBuffer<uint> _KeysIn;
+RWStructuredBuffer<uint> _ValuesIn;
+RWStructuredBuffer<uint> _KeysOut;
+RWStructuredBuffer<uint> _ValuesOut;
+RWStructuredBuffer<uint> _VisibleCountBuffer;
+RWStructuredBuffer<uint> _IndirectDrawArgs;
+RWStructuredBuffer<uint> _IndirectDispatchArgs;
+RWStructuredBuffer<uint> _SortMetaBuffer;
+RWStructuredBuffer<uint> _BlockHistograms;
+RWStructuredBuffer<uint> _BucketOffsets;
+
+uint _SplatCount;
+uint _BitShift;
+uint _EnableFrustumCull;
+float _SplatScale;
+float _MaxStageAxisScale;
+float4 _CameraPosWS;
+float4 _CameraFwdWS;
+float4x4 _SplatLocalToWorld;
+float4 _FrustumPlanes[6];
+
+groupshared uint s_Hist[256];
+groupshared uint s_ScanA[256];
+groupshared uint s_ScanB[256];
+groupshared uint s_ZeroFlag[256];
+groupshared uint s_KeyScratch[256];
+groupshared uint s_ValScratch[256];
+groupshared uint s_DigScratch[256];
+groupshared uint s_LocalStart[256];
+
+uint FloatDepthToDescendingKey(float depth)
+{
+    uint u = asuint(depth);
+    uint mask = ((u & 0x80000000u) != 0u) ? 0xFFFFFFFFu : 0x80000000u;
+    return ~(u ^ mask);
+}
+
+[numthreads(1, 1, 1)]
+void CS_ResetCounters(uint3 id : SV_DispatchThreadID)
+{
+    _VisibleCountBuffer[0] = 0u;
+}
+
+[numthreads(256, 1, 1)]
+void CS_FrustumCullAndKeys(uint3 dispatchId : SV_DispatchThreadID)
+{
+    uint idx = dispatchId.x;
+    if (idx >= _SplatCount)
+    {
+        return;
+    }
+
+    SplatGpuData s = _SplatBuffer[idx];
+    float3 worldPos = mul(_SplatLocalToWorld, float4(s.position, 1.0)).xyz;
+
+    if (_EnableFrustumCull != 0u)
+    {
+        if (s.opacity < 0.004)
+        {
+            return;
+        }
+        float maxLocalScale = max(max(s.scale.x, s.scale.y), s.scale.z);
+        float boundRadius = max(maxLocalScale * _SplatScale * 2.5 * _MaxStageAxisScale, 0.02);
+
+        [unroll]
+        for (int p = 0; p < 6; p++)
+        {
+            float dist = dot(_FrustumPlanes[p].xyz, worldPos) + _FrustumPlanes[p].w;
+            if (dist + boundRadius < 0.0)
+            {
+                return;
+            }
+        }
+    }
+
+    float depth = dot(worldPos - _CameraPosWS.xyz, _CameraFwdWS.xyz);
+    uint key = FloatDepthToDescendingKey(depth);
+
+    uint slot = 0u;
+    InterlockedAdd(_VisibleCountBuffer[0], 1u, slot);
+    _KeysOut[slot] = key;
+    _ValuesOut[slot] = idx;
+}
+
+[numthreads(1, 1, 1)]
+void CS_PrepareSortAndDraw(uint3 id : SV_DispatchThreadID)
+{
+    uint count = _VisibleCountBuffer[0];
+    uint groups = (count + 255u) / 256u;
+
+    // GraphicsBuffer.IndirectDrawIndexedArgs layout:
+    // indexCountPerInstance, instanceCount, startIndex, baseVertexIndex, startInstance
+    _IndirectDrawArgs[0] = 6u;
+    _IndirectDrawArgs[1] = count;
+    _IndirectDrawArgs[2] = 0u;
+    _IndirectDrawArgs[3] = 0u;
+    _IndirectDrawArgs[4] = 0u;
+
+    _IndirectDispatchArgs[0] = groups;
+    _IndirectDispatchArgs[1] = 1u;
+    _IndirectDispatchArgs[2] = 1u;
+
+    _SortMetaBuffer[0] = count;
+    _SortMetaBuffer[1] = groups;
+}
+
+[numthreads(256, 1, 1)]
+void CS_RadixHistogram(uint3 dispatchId : SV_DispatchThreadID, uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID)
+{
+    uint tid = groupThreadId.x;
+    uint gid = dispatchId.x;
+    uint count = _SortMetaBuffer[0];
+    uint numBlocks = _SortMetaBuffer[1];
+
+    s_Hist[tid] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (gid < count)
+    {
+        uint digit = (_KeysIn[gid] >> _BitShift) & 0xFFu;
+        InterlockedAdd(s_Hist[digit], 1u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (groupId.x < numBlocks)
+    {
+        _BlockHistograms[tid * numBlocks + groupId.x] = s_Hist[tid];
+    }
+}
+
+[numthreads(256, 1, 1)]
+void CS_RadixPrefixSum(uint3 groupThreadId : SV_GroupThreadID)
+{
+    uint tid = groupThreadId.x;
+    uint numBlocks = _SortMetaBuffer[1];
+
+    uint running = 0u;
+    for (uint b = 0u; b < numBlocks; b++)
+    {
+        uint cell = tid * numBlocks + b;
+        uint c = _BlockHistograms[cell];
+        _BlockHistograms[cell] = running;
+        running += c;
+    }
+
+    s_Hist[tid] = running;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Exclusive Hillis-Steele prefix sum across the 256 bucket totals (8 steps -> result in s_ScanA)
+    s_ScanA[tid] = (tid > 0u) ? s_Hist[tid - 1u] : 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    [unroll]
+    for (uint step = 0u; step < 8u; step++)
+    {
+        uint offset = 1u << step;
+        if ((step & 1u) == 0u)
+        {
+            s_ScanB[tid] = s_ScanA[tid] + ((tid >= offset) ? s_ScanA[tid - offset] : 0u);
+        }
+        else
+        {
+            s_ScanA[tid] = s_ScanB[tid] + ((tid >= offset) ? s_ScanB[tid - offset] : 0u);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    _BucketOffsets[tid] = s_ScanA[tid];
+}
+
+[numthreads(256, 1, 1)]
+void CS_RadixScatter(uint3 dispatchId : SV_DispatchThreadID, uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID)
+{
+    uint tid = groupThreadId.x;
+    uint gid = dispatchId.x;
+    uint count = _SortMetaBuffer[0];
+    uint numBlocks = _SortMetaBuffer[1];
+    bool inActiveGroup = groupId.x < numBlocks;
+
+    bool valid = inActiveGroup && (gid < count);
+    uint k = valid ? _KeysIn[gid] : 0xFFFFFFFFu;
+    uint v = valid ? _ValuesIn[gid] : 0u;
+    uint d = valid ? ((k >> _BitShift) & 0xFFu) : 256u;
+
+    // 9-bit stable local radix sort in groupshared memory (bits 0..7 = digit, bit 8 = invalid sentinel)
+    // Guarantees deterministic stability across all 4 passes and coalesced global scatter writes.
+    [unroll]
+    for (uint bit = 0u; bit < 9u; bit++)
+    {
+        uint isZero = 1u - ((d >> bit) & 1u);
+        s_ZeroFlag[tid] = isZero;
+        GroupMemoryBarrierWithGroupSync();
+
+        s_ScanA[tid] = (tid > 0u) ? s_ZeroFlag[tid - 1u] : 0u;
+        GroupMemoryBarrierWithGroupSync();
+
+        [unroll]
+        for (uint step = 0u; step < 8u; step++)
+        {
+            uint offset = 1u << step;
+            if ((step & 1u) == 0u)
+            {
+                s_ScanB[tid] = s_ScanA[tid] + ((tid >= offset) ? s_ScanA[tid - offset] : 0u);
+            }
+            else
+            {
+                s_ScanA[tid] = s_ScanB[tid] + ((tid >= offset) ? s_ScanB[tid - offset] : 0u);
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+
+        uint totalZeros = s_ScanA[255] + s_ZeroFlag[255];
+        uint dstLocal = (isZero != 0u) ? s_ScanA[tid] : (totalZeros + (tid - s_ScanA[tid]));
+
+        s_KeyScratch[dstLocal] = k;
+        s_ValScratch[dstLocal] = v;
+        s_DigScratch[dstLocal] = d;
+        GroupMemoryBarrierWithGroupSync();
+
+        k = s_KeyScratch[tid];
+        v = s_ValScratch[tid];
+        d = s_DigScratch[tid];
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    s_DigScratch[tid] = d;
+    s_LocalStart[tid] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (d < 256u && (tid == 0u || s_DigScratch[tid - 1u] != d))
+    {
+        s_LocalStart[d] = tid;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (inActiveGroup && d < 256u)
+    {
+        uint localRank = tid - s_LocalStart[d];
+        uint dstGlobal = _BucketOffsets[d] + _BlockHistograms[d * numBlocks + groupId.x] + localRank;
+        _KeysOut[dstGlobal] = k;
+        _ValuesOut[dstGlobal] = v;
+    }
+}

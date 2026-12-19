@@ -74,6 +74,10 @@ namespace JoyfulPascal.Desktop.UI
         // Tab 2 — 4K Photo & Diary
         public Button PhotoFreezeToggleButton;
         public TextMeshProUGUI PhotoFreezeToggleLabel;
+        public Button PhotoSubLightButton;
+        public Button PhotoSubBokehButton;
+        public GameObject PhotoLightPanelRoot;
+        public GameObject PhotoBokehPanelRoot;
         public readonly Dictionary<string, Button> PhotoExprButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Button> PhotoLightingButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
         public Slider PhotoKeySlider;
@@ -82,6 +86,17 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI PhotoRimValueText;
         public Slider PhotoAmbientSlider;
         public TextMeshProUGUI PhotoAmbientValueText;
+        public Button PhotoBokehToggleButton;
+        public TextMeshProUGUI PhotoBokehToggleLabel;
+        public Button PhotoAutoFocusEyeButton;
+        public TextMeshProUGUI PhotoAutoFocusEyeLabel;
+        public Button PhotoResetBokehButton;
+        public Slider PhotoApertureSlider;
+        public TextMeshProUGUI PhotoApertureValueText;
+        public Slider PhotoFocusDistSlider;
+        public TextMeshProUGUI PhotoFocusDistValueText;
+        public Slider PhotoFocalLenSlider;
+        public TextMeshProUGUI PhotoFocalLenValueText;
         public TMP_InputField PhotoCaptionInput;
         public Button PhotoCapture1080Button;
         public Button PhotoCapture4KButton;
@@ -360,20 +375,40 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform col = DesktopUiTheme.CreateColumn("TabPhotoBody", parent, 4f);
             col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
 
-            v.PhotoFreezeToggleButton = DesktopUiTheme.CreateButton("PhotoFreezeBtn", col, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 25f, pill: true, out v.PhotoFreezeToggleLabel);
+            RectTransform topRow = DesktopUiTheme.CreateRow("PhotoTopRow", col, 4f, 25f);
+            v.PhotoFreezeToggleButton = DesktopUiTheme.CreateButton("PhotoFreezeBtn", topRow, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, pill: true, out v.PhotoFreezeToggleLabel);
+            v.PhotoFreezeToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoSubLightButton = DesktopUiTheme.CreateButton("PhotoSubLightBtn", topRow, theme, "Light", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.5f, 52f, 25f, pill: true, out _);
+            v.PhotoSubBokehButton = DesktopUiTheme.CreateButton("PhotoSubBokehBtn", topRow, theme, "Bokeh", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 56f, 25f, pill: true, out _);
+
             UiBuilderPrimitives.AddButtonRows(col, theme, new[]
             {
                 ("Neutral", "neutral"), ("Happy", "happy"), ("Surprised", "surprised"), ("Relaxed", "relaxed")
             }, 4, DesktopUiTheme.TextPrimary, v.PhotoExprButtons);
 
-            UiBuilderPrimitives.AddButtonRows(col, theme, new[]
+            // Switchable Light / Bokeh DoF panels share the exact same vertical slot (zero Overlay 412x444 overflow)
+            RectTransform lightCol = DesktopUiTheme.CreateColumn("PhotoLightPanel", col, 4f);
+            UiBuilderPrimitives.AddButtonRows(lightCol, theme, new[]
             {
                 ("Studio Soft", "StudioSoft"), ("Golden", "GoldenBalcony"), ("Neon Rim", "NeonRim"), ("Moonlit", "MoonlitCool")
             }, 4, DesktopUiTheme.AccentCyan, v.PhotoLightingButtons);
+            v.PhotoKeySlider = DesktopUiTheme.CreateLabeledSlider("PhotoKeySlider", lightCol, theme, "Key Light", 0f, 3f, 1.05f, out v.PhotoKeyValueText, DesktopUiTheme.AccentAmber);
+            v.PhotoRimSlider = DesktopUiTheme.CreateLabeledSlider("PhotoRimSlider", lightCol, theme, "Rim Light", 0f, 3f, 0.65f, out v.PhotoRimValueText, DesktopUiTheme.AccentCyan);
+            v.PhotoAmbientSlider = DesktopUiTheme.CreateLabeledSlider("PhotoAmbSlider", lightCol, theme, "Ambient", 0f, 2f, 0.62f, out v.PhotoAmbientValueText, DesktopUiTheme.AccentRose);
+            v.PhotoLightPanelRoot = lightCol.gameObject;
 
-            v.PhotoKeySlider = DesktopUiTheme.CreateLabeledSlider("PhotoKeySlider", col, theme, "Key Light", 0f, 3f, 1.05f, out v.PhotoKeyValueText, DesktopUiTheme.AccentAmber);
-            v.PhotoRimSlider = DesktopUiTheme.CreateLabeledSlider("PhotoRimSlider", col, theme, "Rim Light", 0f, 3f, 0.65f, out v.PhotoRimValueText, DesktopUiTheme.AccentCyan);
-            v.PhotoAmbientSlider = DesktopUiTheme.CreateLabeledSlider("PhotoAmbSlider", col, theme, "Ambient", 0f, 2f, 0.62f, out v.PhotoAmbientValueText, DesktopUiTheme.AccentRose);
+            RectTransform bokehCol = DesktopUiTheme.CreateColumn("PhotoBokehPanel", col, 4f);
+            RectTransform bokehToggleRow = DesktopUiTheme.CreateRow("PhotoBokehToggleRow", bokehCol, 4f, 24f);
+            v.PhotoBokehToggleButton = DesktopUiTheme.CreateButton("PhotoBokehToggleBtn", bokehToggleRow, theme, "Bokeh: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, pill: true, out v.PhotoBokehToggleLabel);
+            v.PhotoBokehToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoAutoFocusEyeButton = DesktopUiTheme.CreateButton("PhotoEyeAfBtn", bokehToggleRow, theme, "Eye AF: Lock", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, null, 24f, pill: true, out v.PhotoAutoFocusEyeLabel);
+            v.PhotoAutoFocusEyeButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoResetBokehButton = DesktopUiTheme.CreateButton("PhotoResetBokehBtn", bokehToggleRow, theme, "Reset", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9f, 48f, 24f, false, out _);
+            v.PhotoApertureSlider = DesktopUiTheme.CreateLabeledSlider("PhotoApertureSlider", bokehCol, theme, "Aperture (f/)", 1.8f, 8.0f, 2.4f, out v.PhotoApertureValueText, DesktopUiTheme.AccentCyan);
+            v.PhotoFocusDistSlider = DesktopUiTheme.CreateLabeledSlider("PhotoFocusDistSlider", bokehCol, theme, "Focus Dist (m)", 0.5f, 8.0f, 1.85f, out v.PhotoFocusDistValueText, DesktopUiTheme.AccentEmerald);
+            v.PhotoFocalLenSlider = DesktopUiTheme.CreateLabeledSlider("PhotoFocalLenSlider", bokehCol, theme, "Focal Len (mm)", 35f, 85f, 58f, out v.PhotoFocalLenValueText, DesktopUiTheme.AccentRose);
+            bokehCol.gameObject.SetActive(false);
+            v.PhotoBokehPanelRoot = bokehCol.gameObject;
 
             v.PhotoCaptionInput = DesktopUiTheme.CreateInputField("PhotoCaptionInput", col, theme, "Photo Diary caption...", 10f, false, 26f);
             RectTransform snapRow = DesktopUiTheme.CreateRow("PhotoSnapRow", col, 4f, 25f);

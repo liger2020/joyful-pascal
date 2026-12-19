@@ -804,5 +804,179 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(env.GetEmitter(WeatherPreset.LightRain).gameObject.activeSelf, Is.True);
             Assert.That(env.GetEmitter(WeatherPreset.LightRain).GetComponent<ParticleSystemRenderer>().enabled, Is.True);
         }
+
+        [Test]
+        public void GaussianSplat_Round4GpuRadixSortZeroInversionsFrustumCullAndFp16ShL1_Verify()
+        {
+            Assert.That(Marshal.SizeOf<SplatGpuData>(), Is.EqualTo(SplatGpuData.StrideBytes));
+            Assert.That(Marshal.SizeOf<SplatShL1Packed>(), Is.EqualTo(SplatShL1Packed.StrideBytes));
+            Assert.That(Resources.Load<ComputeShader>(GaussianSplatRenderer.SortComputeResourcePath), Is.Not.Null,
+                "MiyukiGaussianSplatSort.compute must load via Resources.Load.");
+
+            // 1. Parse synthetic 3DGS .ply with L1 (9 f_rest) AND L3 (45 f_rest) channel-major layouts
+            foreach (int restCount in new[] { 9, 45 })
+            {
+                int chStride = restCount / 3;
+                var headerSb = new StringBuilder();
+                headerSb.Append("ply\nformat binary_little_endian 1.0\nelement vertex 2\n");
+                headerSb.Append("property float x\nproperty float y\nproperty float z\n");
+                headerSb.Append("property float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\n");
+                for (int k = 0; k < restCount; k++) headerSb.Append($"property float f_rest_{k}\n");
+                headerSb.Append("property float opacity\n");
+                headerSb.Append("property float scale_0\nproperty float scale_1\nproperty float scale_2\n");
+                headerSb.Append("property float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\n");
+                headerSb.Append("end_header\n");
+
+                using var ms = new MemoryStream();
+                byte[] hdrBytes = Encoding.ASCII.GetBytes(headerSb.ToString());
+                ms.Write(hdrBytes, 0, hdrBytes.Length);
+                using (var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true))
+                {
+                    for (int v = 0; v < 2; v++)
+                    {
+                        bw.Write(v == 0 ? 0.0f : 1.0f); bw.Write(0.5f); bw.Write(-2.0f);
+                        bw.Write(0.1f); bw.Write(0.2f); bw.Write(0.3f);
+                        for (int k = 0; k < restCount; k++)
+                        {
+                            float val = 0f;
+                            if (k == 0) val = 0.25f;
+                            else if (k == 1) val = -0.35f;
+                            else if (k == 2) val = 0.45f;
+                            else if (k == chStride + 0) val = -0.15f;
+                            else if (k == chStride + 1) val = 0.55f;
+                            else if (k == chStride + 2) val = -0.25f;
+                            else if (k == 2 * chStride + 0) val = 0.30f;
+                            else if (k == 2 * chStride + 1) val = -0.40f;
+                            else if (k == 2 * chStride + 2) val = 0.60f;
+                            bw.Write(val);
+                        }
+                        bw.Write(2.0f); // opacity logit
+                        bw.Write(-2.5f); bw.Write(-2.5f); bw.Write(-2.5f);
+                        bw.Write(1f); bw.Write(0f); bw.Write(0f); bw.Write(0f);
+                    }
+                }
+
+                Assert.That(GaussianSplatParser.TryParsePlyBytes(ms.ToArray(), out GaussianSplatAsset parsed, out string err, $"sh_l1_{restCount}"), Is.True, err);
+                Assert.That(parsed.HasShL1, Is.True, $"Expected HasShL1=true for restCount={restCount}.");
+                parsed.ShL1[0].Unpack(out float r0, out float r1, out float r2, out float g0, out float g1, out float g2, out float b0, out float b1, out float b2);
+                Assert.That(r0, Is.EqualTo(0.25f).Within(0.01f));
+                Assert.That(r1, Is.EqualTo(-0.35f).Within(0.01f));
+                Assert.That(r2, Is.EqualTo(0.45f).Within(0.01f));
+                Assert.That(g0, Is.EqualTo(-0.15f).Within(0.01f));
+                Assert.That(g1, Is.EqualTo(0.55f).Within(0.01f));
+                Assert.That(g2, Is.EqualTo(-0.25f).Within(0.01f));
+                Assert.That(b0, Is.EqualTo(0.30f).Within(0.01f));
+                Assert.That(b1, Is.EqualTo(-0.40f).Within(0.01f));
+                Assert.That(b2, Is.EqualTo(0.60f).Within(0.01f));
+            }
+
+            // 2. GPU 4-pass 8-bit Device Radix Sort on 10,000 splats: 0 inversions vs depth + frustum culling
+            if (!SystemInfo.supportsComputeShaders) return;
+            const int n = 10_000;
+            var rng = new System.Random(4042026);
+            var splats = new SplatGpuData[n];
+            for (int i = 0; i < n; i++)
+            {
+                // Place half in front of camera (z in [1..18]) and half behind (z in [-15..-1])
+                float z = (i % 2 == 0) ? (1.0f + (float)rng.NextDouble() * 17.0f) : (-1.0f - (float)rng.NextDouble() * 14.0f);
+                splats[i] = new SplatGpuData
+                {
+                    Position = new Vector3(((float)rng.NextDouble() - 0.5f) * 3.0f, ((float)rng.NextDouble() - 0.5f) * 2.0f, z),
+                    Opacity = 0.85f,
+                    Scale = new Vector3(0.04f, 0.04f, 0.04f),
+                    Rotation = new Vector4(0f, 0f, 0f, 1f),
+                    Color = new Vector4(0.8f, 0.7f, 0.9f, 0.85f)
+                };
+            }
+            var asset = new GaussianSplatAsset
+            {
+                SourceName = "RadixTest10k",
+                Splats = splats,
+                Bounds = new Bounds(Vector3.zero, new Vector3(10f, 10f, 40f))
+            };
+
+            var hostGo = Track(new GameObject("RadixSortRendererHost"));
+            var renderer = hostGo.AddComponent<GaussianSplatRenderer>();
+            Assert.That(renderer.LoadSplats(asset), Is.True);
+            Assert.That(renderer.IsGpuSortReady, Is.True);
+
+            var camGo = Track(new GameObject("RadixSortCam"));
+            var cam = camGo.AddComponent<Camera>();
+            cam.transform.position = Vector3.zero;
+            cam.transform.rotation = Quaternion.identity; // forward = +Z
+            cam.nearClipPlane = 0.2f;
+            cam.farClipPlane = 40f;
+            cam.fieldOfView = 60f;
+
+            // Unculled sort of all 10,000 splats (including positive AND negative depths)
+            Assert.That(renderer.DispatchGpuSort(cam, enableFrustumCull: false), Is.True);
+            var gpuIndices = new uint[n];
+            Assert.That(renderer.TryReadbackGpuSortIndices(gpuIndices, out int visibleAll), Is.True);
+            Assert.That(visibleAll, Is.EqualTo(n));
+
+            int inversions = 0;
+            float prevDepth = float.PositiveInfinity;
+            var seen = new bool[n];
+            for (int i = 0; i < n; i++)
+            {
+                uint idx = gpuIndices[i];
+                Assert.That(idx, Is.LessThan((uint)n));
+                Assert.That(seen[idx], Is.False, $"Duplicate index {idx} at sorted position {i}.");
+                seen[idx] = true;
+                float depth = splats[idx].Position.z;
+                if (depth > prevDepth + 1e-4f) inversions++;
+                prevDepth = depth;
+            }
+            Assert.That(inversions, Is.EqualTo(0), "GPU 4-pass Radix Sort must produce zero depth inversions on 10K splats.");
+
+            // Frustum-culled sort must cull splats behind the camera
+            Assert.That(renderer.DispatchGpuSort(cam, enableFrustumCull: true), Is.True);
+            Assert.That(renderer.TryReadbackGpuSortIndices(gpuIndices, out int visibleCulled), Is.True);
+            Assert.That(visibleCulled, Is.GreaterThan(100).And.LessThan(n / 2 + 200),
+                $"Expected off-frustum/behind-camera splats to be culled (visible={visibleCulled} / {n}).");
+        }
+
+        [Test]
+        public void GpuWeather_Round4ComputeDeterministicStepAndBounds_Verify()
+        {
+            Assert.That(Resources.Load<ComputeShader>(MiyukiGpuWeatherController.ComputeResourcePath), Is.Not.Null,
+                "MiyukiGpuWeather.compute must load via Resources.Load.");
+            Assert.That(Shader.Find(MiyukiGpuWeatherController.ShaderName), Is.Not.Null,
+                "Miyuki/GpuWeatherParticle shader must be discoverable via Shader.Find.");
+
+            if (!SystemInfo.supportsComputeShaders) return;
+
+            var hostGo = Track(new GameObject("GpuWeatherTestHost"));
+            var ctrl = hostGo.AddComponent<MiyukiGpuWeatherController>();
+            var atlas = Track(new Texture2D(16, 16, TextureFormat.RGBA32, false));
+            Assert.That(ctrl.Initialize(atlas, hostGo.transform, MiyukiGpuWeatherController.BalancedParticleCapacity), Is.True);
+            Assert.That(ctrl.IsReady, Is.True);
+            Assert.That(ctrl.ParticleCapacity, Is.EqualTo(MiyukiGpuWeatherController.BalancedParticleCapacity));
+
+            ctrl.ApplyState(
+                WeatherPreset.CherryBlossoms,
+                backdropVisible: true,
+                captureHidden: false,
+                restrictBehindWindow: true,
+                volumeCenter: new Vector3(0f, 1.85f, -2.55f),
+                volumeExtents: new Vector3(1.35f, 0.72f, 0.28f),
+                floorY: 0.85f,
+                windowBackWallZ: -2.26f,
+                ambientTint: Color.white);
+
+            ctrl.SimulateToTime(1.4f);
+            var runA = new MiyukiGpuWeatherController.GpuWeatherParticleData[64];
+            Assert.That(ctrl.TryReadbackParticles(runA, 64), Is.True);
+
+            ctrl.SimulateToTime(1.4f);
+            var runB = new MiyukiGpuWeatherController.GpuWeatherParticleData[64];
+            Assert.That(ctrl.TryReadbackParticles(runB, 64), Is.True);
+
+            for (int i = 0; i < 64; i++)
+            {
+                Assert.That(runA[i].Position, Is.EqualTo(runB[i].Position), $"Particle {i} must be bit-deterministic across SimulateToTime runs.");
+                Assert.That(runA[i].Position.z, Is.LessThanOrEqualTo(-2.259f), "Behind-window particles must stay strictly behind CozyStudyDesk glass.");
+            }
+        }
     }
 }

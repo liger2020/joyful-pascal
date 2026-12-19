@@ -6,9 +6,10 @@ namespace JoyfulPascal.Miyuki.Core
 {
     /// <summary>
     /// URP 17.6 Forward+ GPU renderer for 3D Gaussian Splatting stages.
-    /// Owns Structured GraphicsBuffers (_SplatBuffer, _SortIndices), performs zero-GC managed
-    /// back-to-front depth sorting only when camera pose moves past a threshold, and submits
-    /// instanced Gaussian ellipsoid billboards via Graphics.RenderMeshPrimitives.
+    /// Runs 100% GPU frustum culling + 4-pass 8-bit Device Radix Sort via MiyukiGaussianSplatSort.compute
+    /// every frame (zero CPU sort stalls or 5cm/5deg hysteresis pop) and submits instanced Gaussian
+    /// billboards via Graphics.RenderMeshIndirect. Retains managed CPU fallback (SortIfCameraMoved /
+    /// TryCopySortIndices) for software contexts and EditMode unit tests.
     /// Zero Find* calls in Update/LateUpdate.
     /// </summary>
     [ExecuteAlways]
@@ -16,35 +17,85 @@ namespace JoyfulPascal.Miyuki.Core
     public sealed class GaussianSplatRenderer : MonoBehaviour
     {
         public const string ShaderName = "Miyuki/GaussianSplat";
+        public const string SortComputeResourcePath = "Shaders/MiyukiGaussianSplatSort";
 
         private static readonly int ShaderIdSplatBuffer = Shader.PropertyToID("_SplatBuffer");
+        private static readonly int ShaderIdShL1Buffer = Shader.PropertyToID("_ShL1Buffer");
         private static readonly int ShaderIdSortIndices = Shader.PropertyToID("_SortIndices");
         private static readonly int ShaderIdExposure = Shader.PropertyToID("_Exposure");
         private static readonly int ShaderIdSplatScale = Shader.PropertyToID("_SplatScale");
         private static readonly int ShaderIdMoodTint = Shader.PropertyToID("_MoodTint");
         private static readonly int ShaderIdLocalToWorld = Shader.PropertyToID("_SplatLocalToWorld");
+        private static readonly int ShaderIdHasShL1 = Shader.PropertyToID("_HasShL1");
 
-        private const float CameraMoveThresholdSqr = 0.0025f; // 5 cm
-        private const float CameraForwardDotThreshold = 0.996f; // ~5 degrees
+        private static readonly int CsIdKeysIn = Shader.PropertyToID("_KeysIn");
+        private static readonly int CsIdValuesIn = Shader.PropertyToID("_ValuesIn");
+        private static readonly int CsIdKeysOut = Shader.PropertyToID("_KeysOut");
+        private static readonly int CsIdValuesOut = Shader.PropertyToID("_ValuesOut");
+        private static readonly int CsIdVisibleCountBuffer = Shader.PropertyToID("_VisibleCountBuffer");
+        private static readonly int CsIdIndirectDrawArgs = Shader.PropertyToID("_IndirectDrawArgs");
+        private static readonly int CsIdIndirectDispatchArgs = Shader.PropertyToID("_IndirectDispatchArgs");
+        private static readonly int CsIdSortMetaBuffer = Shader.PropertyToID("_SortMetaBuffer");
+        private static readonly int CsIdBlockHistograms = Shader.PropertyToID("_BlockHistograms");
+        private static readonly int CsIdBucketOffsets = Shader.PropertyToID("_BucketOffsets");
+        private static readonly int CsIdSplatCount = Shader.PropertyToID("_SplatCount");
+        private static readonly int CsIdBitShift = Shader.PropertyToID("_BitShift");
+        private static readonly int CsIdEnableFrustumCull = Shader.PropertyToID("_EnableFrustumCull");
+        private static readonly int CsIdMaxStageAxisScale = Shader.PropertyToID("_MaxStageAxisScale");
+        private static readonly int CsIdCameraPosWS = Shader.PropertyToID("_CameraPosWS");
+        private static readonly int CsIdCameraFwdWS = Shader.PropertyToID("_CameraFwdWS");
+        private static readonly int CsIdFrustumPlanes = Shader.PropertyToID("_FrustumPlanes");
+
+        private const float CameraMoveThresholdSqr = 0.0025f; // 5 cm (CPU fallback)
+        private const float CameraForwardDotThreshold = 0.996f; // ~5 degrees (CPU fallback)
+        private const int RadixBlockSize = 256;
+
+        private static ComputeShader s_cachedSortCompute;
+        private static bool s_sortComputeLookupDone;
 
         private GaussianSplatAsset _asset;
         private int _splatCount;
+        private int _maxSortBlocks;
         private float _exposure = 1.0f;
         private float _splatScale = 1.0f;
         private Color _moodTint = Color.white;
+        private bool _hasShL1;
 
         private GraphicsBuffer _splatBuffer;
-        private GraphicsBuffer _sortIndexBuffer;
+        private GraphicsBuffer _shL1Buffer;
+        private GraphicsBuffer _sortIndexBuffer; // ValuesA (final sorted indices after Pass 3)
+        private GraphicsBuffer _valuesBBuffer;
+        private GraphicsBuffer _keysABuffer;
+        private GraphicsBuffer _keysBBuffer;
+        private GraphicsBuffer _visibleCountBuffer;
+        private GraphicsBuffer _indirectDrawArgsBuffer;
+        private GraphicsBuffer _indirectDispatchArgsBuffer;
+        private GraphicsBuffer _sortMetaBuffer;
+        private GraphicsBuffer _blockHistogramsBuffer;
+        private GraphicsBuffer _bucketOffsetsBuffer;
+
+        private ComputeShader _sortCompute;
+        private int _kernelResetCounters = -1;
+        private int _kernelFrustumCull = -1;
+        private int _kernelPrepareSort = -1;
+        private int _kernelHistogram = -1;
+        private int _kernelPrefixSum = -1;
+        private int _kernelScatter = -1;
+
         private Material _material;
         private Mesh _quadMesh;
 
         private uint[] _sortIndices;
         private float[] _sortDepthKeys;
+        private readonly Plane[] _frustumPlanesScratch = new Plane[6];
+        private readonly Vector4[] _frustumPlaneVecScratch = new Vector4[6];
+        private readonly uint[] _readbackSingleUint = new uint[1];
         private bool _hasSortedCameraState;
         private Vector3 _lastSortCamPos;
         private Vector3 _lastSortCamFwd;
         private Matrix4x4 _lastSortMatrix;
         private int _sortExecutionCount;
+        private int _gpuSortDispatchCount;
         private bool _subscribedToBeginCamera;
 
         public int SplatCount => _splatCount;
@@ -54,9 +105,18 @@ namespace JoyfulPascal.Miyuki.Core
         public GaussianSplatAsset ActiveAsset => _asset;
         public Material RuntimeMaterial => _material;
         public int SortExecutionCount => _sortExecutionCount;
+        public int GpuSortDispatchCount => _gpuSortDispatchCount;
+        public bool HasShL1 => _hasShL1;
         public bool HasGpuBuffers =>
             _splatBuffer != null && _splatBuffer.IsValid() &&
             _sortIndexBuffer != null && _sortIndexBuffer.IsValid();
+        public bool IsGpuSortReady =>
+            SystemInfo.supportsComputeShaders &&
+            _sortCompute != null &&
+            _kernelScatter >= 0 &&
+            HasGpuBuffers &&
+            _keysABuffer != null && _keysABuffer.IsValid() &&
+            _indirectDrawArgsBuffer != null && _indirectDrawArgsBuffer.IsValid();
 
         private void OnEnable()
         {
@@ -85,6 +145,8 @@ namespace JoyfulPascal.Miyuki.Core
 
             _asset = asset;
             _splatCount = asset.Splats.Length;
+            _hasShL1 = asset.HasShL1;
+            _maxSortBlocks = Math.Max(1, (_splatCount + RadixBlockSize - 1) / RadixBlockSize);
 
             if (_sortIndices == null || _sortIndices.Length != _splatCount)
             {
@@ -102,12 +164,54 @@ namespace JoyfulPascal.Miyuki.Core
 
             EnsureQuadMesh();
             EnsureMaterial();
+            EnsureSortCompute();
 
             _splatBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatGpuData.StrideBytes);
             _splatBuffer.SetData(asset.Splats);
 
+            if (_hasShL1)
+            {
+                _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatShL1Packed.StrideBytes);
+                _shL1Buffer.SetData(asset.ShL1);
+            }
+            else
+            {
+                _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, SplatShL1Packed.StrideBytes);
+                _shL1Buffer.SetData(new[] { default(SplatShL1Packed) });
+            }
+
             _sortIndexBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
             _sortIndexBuffer.SetData(_sortIndices);
+
+            if (SystemInfo.supportsComputeShaders)
+            {
+                _valuesBBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
+                _keysABuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
+                _keysBBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
+                _visibleCountBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, sizeof(uint));
+                _visibleCountBuffer.SetData(new uint[] { (uint)_splatCount });
+
+                _indirectDrawArgsBuffer = new GraphicsBuffer(
+                    GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.Structured,
+                    5,
+                    sizeof(uint));
+                _indirectDrawArgsBuffer.SetData(new uint[] { 6u, (uint)_splatCount, 0u, 0u, 0u });
+
+                _indirectDispatchArgsBuffer = new GraphicsBuffer(
+                    GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.Structured,
+                    3,
+                    sizeof(uint));
+                _indirectDispatchArgsBuffer.SetData(new uint[] { (uint)_maxSortBlocks, 1u, 1u });
+
+                _sortMetaBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 2, sizeof(uint));
+                _sortMetaBuffer.SetData(new uint[] { (uint)_splatCount, (uint)_maxSortBlocks });
+
+                _blockHistogramsBuffer = new GraphicsBuffer(
+                    GraphicsBuffer.Target.Structured,
+                    RadixBlockSize * _maxSortBlocks,
+                    sizeof(uint));
+                _bucketOffsetsBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, RadixBlockSize, sizeof(uint));
+            }
 
             ApplyMaterialState();
             _hasSortedCameraState = false;
@@ -153,8 +257,115 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
-        /// Performs a zero-GC managed back-to-front sort when the camera position/orientation or
-        /// stage transform moved beyond threshold. Returns true if a sort was executed.
+        /// Dispatches the 100% GPU frustum-culling + 4-pass 8-bit Device Radix Sort pipeline.
+        /// Runs continuously every frame with zero CPU readback stalls.
+        /// </summary>
+        public bool DispatchGpuSort(Camera cam, bool enableFrustumCull = true)
+        {
+            if (cam == null || !IsGpuSortReady || _splatCount <= 0)
+            {
+                return false;
+            }
+
+            Transform camTf = cam.transform;
+            Vector3 camPos = camTf.position;
+            Vector3 camFwd = camTf.forward;
+            Matrix4x4 localToWorld = transform.localToWorldMatrix;
+            Vector3 lossy = transform.lossyScale;
+            float maxAxisScale = Mathf.Max(0.01f, Mathf.Max(Mathf.Abs(lossy.x), Mathf.Max(Mathf.Abs(lossy.y), Mathf.Abs(lossy.z))));
+
+            GeometryUtility.CalculateFrustumPlanes(cam, _frustumPlanesScratch);
+            for (int p = 0; p < 6; p++)
+            {
+                Vector3 n = _frustumPlanesScratch[p].normal;
+                _frustumPlaneVecScratch[p] = new Vector4(n.x, n.y, n.z, _frustumPlanesScratch[p].distance);
+            }
+
+            _sortCompute.SetInt(CsIdSplatCount, _splatCount);
+            _sortCompute.SetInt(CsIdEnableFrustumCull, enableFrustumCull ? 1 : 0);
+            _sortCompute.SetFloat(ShaderIdSplatScale, _splatScale);
+            _sortCompute.SetFloat(CsIdMaxStageAxisScale, maxAxisScale);
+            _sortCompute.SetVector(CsIdCameraPosWS, new Vector4(camPos.x, camPos.y, camPos.z, 1f));
+            _sortCompute.SetVector(CsIdCameraFwdWS, new Vector4(camFwd.x, camFwd.y, camFwd.z, 0f));
+            _sortCompute.SetMatrix(ShaderIdLocalToWorld, localToWorld);
+            _sortCompute.SetVectorArray(CsIdFrustumPlanes, _frustumPlaneVecScratch);
+
+            // 1. Reset visible counter on GPU
+            _sortCompute.SetBuffer(_kernelResetCounters, CsIdVisibleCountBuffer, _visibleCountBuffer);
+            _sortCompute.Dispatch(_kernelResetCounters, 1, 1, 1);
+
+            // 2. Frustum cull + emit descending depth sort keys into KeysA / ValuesA
+            _sortCompute.SetBuffer(_kernelFrustumCull, ShaderIdSplatBuffer, _splatBuffer);
+            _sortCompute.SetBuffer(_kernelFrustumCull, CsIdVisibleCountBuffer, _visibleCountBuffer);
+            _sortCompute.SetBuffer(_kernelFrustumCull, CsIdKeysOut, _keysABuffer);
+            _sortCompute.SetBuffer(_kernelFrustumCull, CsIdValuesOut, _sortIndexBuffer);
+            _sortCompute.Dispatch(_kernelFrustumCull, _maxSortBlocks, 1, 1);
+
+            // 3. Prepare indirect draw args + indirect sort dispatch args
+            _sortCompute.SetBuffer(_kernelPrepareSort, CsIdVisibleCountBuffer, _visibleCountBuffer);
+            _sortCompute.SetBuffer(_kernelPrepareSort, CsIdIndirectDrawArgs, _indirectDrawArgsBuffer);
+            _sortCompute.SetBuffer(_kernelPrepareSort, CsIdIndirectDispatchArgs, _indirectDispatchArgsBuffer);
+            _sortCompute.SetBuffer(_kernelPrepareSort, CsIdSortMetaBuffer, _sortMetaBuffer);
+            _sortCompute.Dispatch(_kernelPrepareSort, 1, 1, 1);
+
+            // 4. 4-pass 8-bit Device Radix Sort (ping-pong A->B->A->B->A; final sorted indices land in _sortIndexBuffer)
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool even = (pass & 1) == 0;
+                GraphicsBuffer keysIn = even ? _keysABuffer : _keysBBuffer;
+                GraphicsBuffer valsIn = even ? _sortIndexBuffer : _valuesBBuffer;
+                GraphicsBuffer keysOut = even ? _keysBBuffer : _keysABuffer;
+                GraphicsBuffer valsOut = even ? _valuesBBuffer : _sortIndexBuffer;
+
+                _sortCompute.SetInt(CsIdBitShift, pass * 8);
+
+                _sortCompute.SetBuffer(_kernelHistogram, CsIdKeysIn, keysIn);
+                _sortCompute.SetBuffer(_kernelHistogram, CsIdSortMetaBuffer, _sortMetaBuffer);
+                _sortCompute.SetBuffer(_kernelHistogram, CsIdBlockHistograms, _blockHistogramsBuffer);
+                _sortCompute.DispatchIndirect(_kernelHistogram, _indirectDispatchArgsBuffer, 0);
+
+                _sortCompute.SetBuffer(_kernelPrefixSum, CsIdSortMetaBuffer, _sortMetaBuffer);
+                _sortCompute.SetBuffer(_kernelPrefixSum, CsIdBlockHistograms, _blockHistogramsBuffer);
+                _sortCompute.SetBuffer(_kernelPrefixSum, CsIdBucketOffsets, _bucketOffsetsBuffer);
+                _sortCompute.Dispatch(_kernelPrefixSum, 1, 1, 1);
+
+                _sortCompute.SetBuffer(_kernelScatter, CsIdKeysIn, keysIn);
+                _sortCompute.SetBuffer(_kernelScatter, CsIdValuesIn, valsIn);
+                _sortCompute.SetBuffer(_kernelScatter, CsIdKeysOut, keysOut);
+                _sortCompute.SetBuffer(_kernelScatter, CsIdValuesOut, valsOut);
+                _sortCompute.SetBuffer(_kernelScatter, CsIdSortMetaBuffer, _sortMetaBuffer);
+                _sortCompute.SetBuffer(_kernelScatter, CsIdBlockHistograms, _blockHistogramsBuffer);
+                _sortCompute.SetBuffer(_kernelScatter, CsIdBucketOffsets, _bucketOffsetsBuffer);
+                _sortCompute.DispatchIndirect(_kernelScatter, _indirectDispatchArgsBuffer, 0);
+            }
+
+            _gpuSortDispatchCount++;
+            return true;
+        }
+
+        /// <summary>
+        /// Diagnostic/test-only GPU readback of the sorted indices and visible splat count.
+        /// Never called during normal rendering frames.
+        /// </summary>
+        public bool TryReadbackGpuSortIndices(uint[] destination, out int visibleCount)
+        {
+            visibleCount = 0;
+            if (!IsGpuSortReady || destination == null || destination.Length < _splatCount)
+            {
+                return false;
+            }
+            _visibleCountBuffer.GetData(_readbackSingleUint, 0, 0, 1);
+            visibleCount = Mathf.Clamp((int)_readbackSingleUint[0], 0, _splatCount);
+            if (visibleCount > 0)
+            {
+                _sortIndexBuffer.GetData(destination, 0, 0, visibleCount);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Managed CPU back-to-front sort fallback with movement hysteresis (5 cm / 5 deg).
+        /// Retained for software contexts and deterministic EditMode test compatibility.
         /// </summary>
         public bool SortIfCameraMoved(Camera cam, bool force = false)
         {
@@ -241,10 +452,17 @@ namespace JoyfulPascal.Miyuki.Core
                 return;
             }
 
-            SortIfCameraMoved(cam);
+            bool usedGpuSort = IsGpuSortReady && DispatchGpuSort(cam, enableFrustumCull: true);
+            if (!usedGpuSort)
+            {
+                SortIfCameraMoved(cam);
+            }
+
             _material.SetMatrix(ShaderIdLocalToWorld, transform.localToWorldMatrix);
             _material.SetBuffer(ShaderIdSplatBuffer, _splatBuffer);
+            _material.SetBuffer(ShaderIdShL1Buffer, _shL1Buffer);
             _material.SetBuffer(ShaderIdSortIndices, _sortIndexBuffer);
+            _material.SetFloat(ShaderIdHasShL1, _hasShL1 ? 1f : 0f);
 
             var rp = new RenderParams(_material)
             {
@@ -256,7 +474,14 @@ namespace JoyfulPascal.Miyuki.Core
                 motionVectorMode = MotionVectorGenerationMode.ForceNoMotion
             };
 
-            Graphics.RenderMeshPrimitives(rp, _quadMesh, 0, _splatCount);
+            if (usedGpuSort)
+            {
+                Graphics.RenderMeshIndirect(rp, _quadMesh, _indirectDrawArgsBuffer, 1);
+            }
+            else
+            {
+                Graphics.RenderMeshPrimitives(rp, _quadMesh, 0, _splatCount);
+            }
         }
 
         private Bounds ComputeWorldBounds()
@@ -271,6 +496,25 @@ namespace JoyfulPascal.Miyuki.Core
                 Mathf.Max(2f, localB.size.y * Mathf.Abs(lossy.y) + 2f),
                 Mathf.Max(2f, localB.size.z * Mathf.Abs(lossy.z) + 2f));
             return new Bounds(worldCenter, worldSize);
+        }
+
+        private void EnsureSortCompute()
+        {
+            if (_sortCompute != null && _kernelScatter >= 0) return;
+            if (!SystemInfo.supportsComputeShaders) return;
+            if (!s_sortComputeLookupDone)
+            {
+                s_cachedSortCompute = Resources.Load<ComputeShader>(SortComputeResourcePath);
+                s_sortComputeLookupDone = true;
+            }
+            if (s_cachedSortCompute == null) return;
+            _sortCompute = s_cachedSortCompute;
+            _kernelResetCounters = _sortCompute.FindKernel("CS_ResetCounters");
+            _kernelFrustumCull = _sortCompute.FindKernel("CS_FrustumCullAndKeys");
+            _kernelPrepareSort = _sortCompute.FindKernel("CS_PrepareSortAndDraw");
+            _kernelHistogram = _sortCompute.FindKernel("CS_RadixHistogram");
+            _kernelPrefixSum = _sortCompute.FindKernel("CS_RadixPrefixSum");
+            _kernelScatter = _sortCompute.FindKernel("CS_RadixScatter");
         }
 
         private void EnsureQuadMesh()
@@ -315,10 +559,15 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _material.SetBuffer(ShaderIdSplatBuffer, _splatBuffer);
             }
+            if (_shL1Buffer != null && _shL1Buffer.IsValid())
+            {
+                _material.SetBuffer(ShaderIdShL1Buffer, _shL1Buffer);
+            }
             if (_sortIndexBuffer != null && _sortIndexBuffer.IsValid())
             {
                 _material.SetBuffer(ShaderIdSortIndices, _sortIndexBuffer);
             }
+            _material.SetFloat(ShaderIdHasShL1, _hasShL1 ? 1f : 0f);
             _material.SetFloat(ShaderIdExposure, _exposure);
             _material.SetFloat(ShaderIdSplatScale, _splatScale);
             _material.SetColor(ShaderIdMoodTint, _moodTint);
@@ -339,21 +588,33 @@ namespace JoyfulPascal.Miyuki.Core
             _subscribedToBeginCamera = false;
         }
 
+        private static void ReleaseBuffer(ref GraphicsBuffer buf)
+        {
+            if (buf != null)
+            {
+                buf.Release();
+                buf.Dispose();
+                buf = null;
+            }
+        }
+
         private void ReleaseGpuBuffers()
         {
-            if (_splatBuffer != null)
-            {
-                _splatBuffer.Release();
-                _splatBuffer.Dispose();
-                _splatBuffer = null;
-            }
-            if (_sortIndexBuffer != null)
-            {
-                _sortIndexBuffer.Release();
-                _sortIndexBuffer.Dispose();
-                _sortIndexBuffer = null;
-            }
+            ReleaseBuffer(ref _splatBuffer);
+            ReleaseBuffer(ref _shL1Buffer);
+            ReleaseBuffer(ref _sortIndexBuffer);
+            ReleaseBuffer(ref _valuesBBuffer);
+            ReleaseBuffer(ref _keysABuffer);
+            ReleaseBuffer(ref _keysBBuffer);
+            ReleaseBuffer(ref _visibleCountBuffer);
+            ReleaseBuffer(ref _indirectDrawArgsBuffer);
+            ReleaseBuffer(ref _indirectDispatchArgsBuffer);
+            ReleaseBuffer(ref _sortMetaBuffer);
+            ReleaseBuffer(ref _blockHistogramsBuffer);
+            ReleaseBuffer(ref _bucketOffsetsBuffer);
             _splatCount = 0;
+            _maxSortBlocks = 0;
+            _hasShL1 = false;
             _hasSortedCameraState = false;
         }
 
@@ -362,17 +623,16 @@ namespace JoyfulPascal.Miyuki.Core
             ReleaseGpuBuffers();
             if (_material != null)
             {
-                StageBuilderUtilities.DestroyObjectSafe(_material);
+                if (Application.isPlaying) Destroy(_material);
+                else DestroyImmediate(_material);
                 _material = null;
             }
             if (_quadMesh != null)
             {
-                StageBuilderUtilities.DestroyObjectSafe(_quadMesh);
+                if (Application.isPlaying) Destroy(_quadMesh);
+                else DestroyImmediate(_quadMesh);
                 _quadMesh = null;
             }
-            _asset = null;
-            _sortIndices = null;
-            _sortDepthKeys = null;
         }
     }
 }

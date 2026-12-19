@@ -9,6 +9,7 @@ using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
+using UnityEngine;
 
 namespace JoyfulPascal.Desktop.AI
 {
@@ -249,18 +250,54 @@ namespace JoyfulPascal.Desktop.AI
             PublishStoryState();
         }
 
+        private bool _cinemaSplineActive;
+        private float _cinemaBeatElapsed;
+        private Vector3 _cinemaBasePos;
+        private Vector3 _cinemaBaseTarget;
+        private float _cinemaBaseFov = 28f;
+
         public void Tick(float deltaTime)
         {
-            // Story beats progress on explicit user choice clicks or milestone/time triggers.
+            if (!_initialized || _activeEpisode == null || !_cinemaSplineActive) return;
+            var camDir = _bridge?.CameraDirector;
+            if (camDir == null || camDir.IsOverlayFraming || camDir.IsDanceMode) return;
+            if (camDir.CurrentView == CameraViewAngle.DeskHeadRestAsmr)
+            {
+                ClearStoryCinemaCamera();
+                return;
+            }
+
+            _cinemaBeatElapsed += Mathf.Clamp(deltaTime, 0f, 0.1f);
+            float phase01 = 0.5f - 0.5f * Mathf.Cos(_cinemaBeatElapsed * 0.45f);
+            Vector3 w0 = _cinemaBasePos + new Vector3(-0.075f, 0.008f, 0.025f);
+            Vector3 w1 = _cinemaBasePos + new Vector3(-0.025f, -0.006f, -0.015f);
+            Vector3 w2 = _cinemaBasePos + new Vector3( 0.025f, -0.006f, -0.015f);
+            Vector3 w3 = _cinemaBasePos + new Vector3( 0.075f, 0.008f, 0.025f);
+            Vector3 splinePos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, phase01);
+            camDir.SetExternalCameraOverride(splinePos, _cinemaBaseTarget, _cinemaBaseFov, 0f, immediate: false);
         }
 
         public void Shutdown()
         {
             if (!_initialized) return;
             _initialized = false;
+            ClearStoryCinemaCamera();
             _eventBus?.Unsubscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
             _activeEpisode = null;
             _currentBeatIndex = -1;
+        }
+
+        private void ClearStoryCinemaCamera()
+        {
+            if (!_cinemaSplineActive) return;
+            _cinemaSplineActive = false;
+            _cinemaBeatElapsed = 0f;
+            var camDir = _bridge?.CameraDirector;
+            if (camDir != null)
+            {
+                camDir.ClearExternalCameraOverride();
+                camDir.ClearBokehDofOverride(onlyIfOwnedByExternal: true);
+            }
         }
 
         public string ResolveTimeOfDayEpisodeId(DateTime localNow)
@@ -305,6 +342,10 @@ namespace JoyfulPascal.Desktop.AI
             if (choiceIndex < 0 || choiceIndex >= beat.Choices.Count) return false;
 
             StoryChoiceOption choice = beat.Choices[choiceIndex];
+            if (choice.NextBeatIndex < 0 || choice.ContinueIntoLlmChat)
+            {
+                ClearStoryCinemaCamera();
+            }
 
             bool wasAsmrWhisper = beat.IsAsmrWhisper ||
                                   string.Equals(beat.Activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
@@ -655,6 +696,7 @@ namespace JoyfulPascal.Desktop.AI
 
         public void DismissStory()
         {
+            ClearStoryCinemaCamera();
             _activeEpisode = null;
             _currentBeatIndex = -1;
             _pendingEpisodeId = ResolveTimeOfDayEpisodeId(_clock != null ? _clock.LocalNow : DateTime.Now);
@@ -807,6 +849,11 @@ namespace JoyfulPascal.Desktop.AI
         {
             if (beat == null) return;
 
+            ClearStoryCinemaCamera();
+            bool isAsmrBeat = beat.IsAsmrWhisper ||
+                              string.Equals(beat.Activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(beat.CameraAngle, "Desk Head-Rest ASMR Close-Up", StringComparison.OrdinalIgnoreCase);
+
             string enLine = GetDisplayEnglishLine(beat);
             if (!string.IsNullOrWhiteSpace(beat.Activity))
             {
@@ -818,9 +865,27 @@ namespace JoyfulPascal.Desktop.AI
             }
             if (_voiceManager != null)
             {
-                bool asmr = beat.IsAsmrWhisper ||
-                            string.Equals(beat.CameraAngle, "Desk Head-Rest ASMR Close-Up", StringComparison.OrdinalIgnoreCase);
-                _voiceManager.SetSpatialAsmrMode(asmr);
+                _voiceManager.SetSpatialAsmrMode(isAsmrBeat);
+            }
+
+            // Story Cinema spline micro-dolly + subtle eye-autofocus Bokeh on non-ASMR beats ONLY
+            // (preserving Option 1 Visible-Hands ASMR Gaussian DoF and 26-deg closeup lock).
+            var camDir = _bridge?.CameraDirector;
+            if (!isAsmrBeat && camDir != null && !camDir.IsOverlayFraming && !camDir.IsDanceMode &&
+                camDir.CurrentView != CameraViewAngle.DeskHeadRestAsmr)
+            {
+                _cinemaBasePos = camDir.GoalPosition;
+                _cinemaBaseTarget = camDir.GoalTarget;
+                _cinemaBaseFov = camDir.GoalFov;
+                _cinemaBeatElapsed = 0f;
+                _cinemaSplineActive = true;
+                camDir.SetBokehDofOverride(
+                    autoFocusEye: true,
+                    manualFocusDistanceMeters: Vector3.Distance(_cinemaBasePos, _cinemaBaseTarget),
+                    apertureFStop: 3.2f,
+                    focalLengthMm: 48f,
+                    immediate: !Application.isPlaying,
+                    ownedByExternalOverride: true);
             }
 
             _bridge?.TransitionExpression(beat.Emotion, 0.18f);

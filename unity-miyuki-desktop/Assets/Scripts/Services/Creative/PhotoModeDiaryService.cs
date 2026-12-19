@@ -79,6 +79,11 @@ namespace JoyfulPascal.Desktop.Creative
         private float _rimIntensity = 0.65f;
         private Color _rimColor = new Color(0.78f, 0.90f, 1.0f, 1f);
         private float _ambientIntensity = 0.62f;
+        private bool _bokehDofEnabled;
+        private bool _bokehAutoFocusEye = true;
+        private float _bokehAperture = 2.4f;
+        private float _bokehFocusDistance = 1.85f;
+        private float _bokehFocalLengthMm = 58f;
         private bool _disposed;
 
         public PhotoModeDiaryService(
@@ -105,6 +110,11 @@ namespace JoyfulPascal.Desktop.Creative
         public float RimIntensity => _rimIntensity;
         public Color RimColor => _rimColor;
         public float AmbientIntensity => _ambientIntensity;
+        public bool IsBokehDofEnabled => _bokehDofEnabled;
+        public bool AutoFocusEyeLock => _bokehAutoFocusEye;
+        public float BokehAperture => _bokehAperture;
+        public float BokehFocusDistance => _bokehFocusDistance;
+        public float BokehFocalLengthMm => _bokehFocalLengthMm;
 
         public bool TogglePoseFreeze()
         {
@@ -179,6 +189,71 @@ namespace JoyfulPascal.Desktop.Creative
         {
             _bridge?.ClearPhotoLightingOverride();
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Photo lighting cleared."));
+        }
+
+        public void SetBokehDofEnabled(bool enabled)
+        {
+            if (_disposed) return;
+            _bokehDofEnabled = enabled;
+            ApplyBokehDofToCamera(immediate: !Application.isPlaying);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent(enabled ? $"Photo Bokeh f/{_bokehAperture:0.0} active." : "Photo Bokeh disabled."));
+        }
+
+        public void SetBokehAutoFocusEye(bool enabled)
+        {
+            if (_disposed) return;
+            _bokehAutoFocusEye = enabled;
+            if (_bokehDofEnabled)
+            {
+                ApplyBokehDofToCamera(immediate: !Application.isPlaying);
+            }
+        }
+
+        public void SetBokehParameters(float apertureFStop, float focusDistanceMeters, float focalLengthMm)
+        {
+            if (_disposed) return;
+            _bokehAperture = (!float.IsNaN(apertureFStop) && !float.IsInfinity(apertureFStop))
+                ? Mathf.Clamp(apertureFStop, 1.8f, 8.0f)
+                : 2.4f;
+            _bokehFocusDistance = (!float.IsNaN(focusDistanceMeters) && !float.IsInfinity(focusDistanceMeters))
+                ? Mathf.Clamp(focusDistanceMeters, 0.35f, 8.0f)
+                : 1.85f;
+            _bokehFocalLengthMm = (!float.IsNaN(focalLengthMm) && !float.IsInfinity(focalLengthMm))
+                ? Mathf.Clamp(focalLengthMm, 35f, 85f)
+                : 58f;
+            if (_bokehDofEnabled)
+            {
+                ApplyBokehDofToCamera(immediate: !Application.isPlaying);
+            }
+        }
+
+        public void ResetBokehDof()
+        {
+            _bokehDofEnabled = false;
+            _bokehAutoFocusEye = true;
+            _bokehAperture = 2.4f;
+            _bokehFocusDistance = 1.85f;
+            _bokehFocalLengthMm = 58f;
+            _bridge?.CameraDirector?.ClearBokehDofOverride(onlyIfOwnedByExternal: false);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent("Photo Bokeh reset."));
+        }
+
+        private void ApplyBokehDofToCamera(bool immediate)
+        {
+            var camDir = _bridge?.CameraDirector;
+            if (camDir == null) return;
+            if (!_bokehDofEnabled)
+            {
+                camDir.ClearBokehDofOverride(onlyIfOwnedByExternal: false);
+                return;
+            }
+            camDir.SetBokehDofOverride(
+                autoFocusEye: _bokehAutoFocusEye,
+                manualFocusDistanceMeters: _bokehFocusDistance,
+                apertureFStop: _bokehAperture,
+                focalLengthMm: _bokehFocalLengthMm,
+                immediate: immediate,
+                ownedByExternalOverride: false);
         }
 
         public byte[] CaptureCleanPhotoPng(int width = 1920, int height = 1080)
@@ -288,6 +363,11 @@ namespace JoyfulPascal.Desktop.Creative
             _disposed = true;
             if (_bridge != null)
             {
+                if (_bokehDofEnabled)
+                {
+                    _bokehDofEnabled = false;
+                    _bridge.CameraDirector?.ClearBokehDofOverride(onlyIfOwnedByExternal: false);
+                }
                 if (_bridge.HasPhotoLightingOverride) _bridge.ClearPhotoLightingOverride();
                 if (_bridge.IsPoseFrozen) _bridge.SetPoseFrozen(false);
             }

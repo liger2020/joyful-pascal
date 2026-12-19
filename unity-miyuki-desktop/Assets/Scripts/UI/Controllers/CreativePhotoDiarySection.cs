@@ -20,6 +20,7 @@ namespace JoyfulPascal.Desktop.UI
         private readonly DesktopUiControllerContext _ctx;
         private readonly List<Texture2D> _ownedThumbTextures = new List<Texture2D>(32);
         private int _diaryLoadGeneration;
+        private bool _showingBokehSubPanel;
         private bool _disposed;
 
         public CreativePhotoDiarySection(DesktopUiControllerContext ctx)
@@ -32,6 +33,8 @@ namespace JoyfulPascal.Desktop.UI
             if (v == null) return;
 
             v.PhotoFreezeToggleButton?.onClick.AddListener(OnTogglePoseFreezeClicked);
+            v.PhotoSubLightButton?.onClick.AddListener(() => SelectSubPanel(showBokeh: false));
+            v.PhotoSubBokehButton?.onClick.AddListener(() => SelectSubPanel(showBokeh: true));
             v.PhotoToolbarFreezeButton?.onClick.AddListener(OnTogglePoseFreezeClicked);
             v.PhotoToolbarCloseButton?.onClick.AddListener(() =>
             {
@@ -56,6 +59,32 @@ namespace JoyfulPascal.Desktop.UI
             v.PhotoKeySlider?.onValueChanged.AddListener(_ => OnLightingSliderChanged());
             v.PhotoRimSlider?.onValueChanged.AddListener(_ => OnLightingSliderChanged());
             v.PhotoAmbientSlider?.onValueChanged.AddListener(_ => OnLightingSliderChanged());
+
+            v.PhotoBokehToggleButton?.onClick.AddListener(() =>
+            {
+                _ctx?.ResetPointerIdle();
+                PhotoModeDiaryService svc = _ctx?.PhotoModeDiaryService;
+                if (svc == null) return;
+                svc.SetBokehDofEnabled(!svc.IsBokehDofEnabled);
+                SyncPhotoControls(rebuildDiary: false);
+            });
+            v.PhotoAutoFocusEyeButton?.onClick.AddListener(() =>
+            {
+                _ctx?.ResetPointerIdle();
+                PhotoModeDiaryService svc = _ctx?.PhotoModeDiaryService;
+                if (svc == null) return;
+                svc.SetBokehAutoFocusEye(!svc.AutoFocusEyeLock);
+                SyncPhotoControls(rebuildDiary: false);
+            });
+            v.PhotoResetBokehButton?.onClick.AddListener(() =>
+            {
+                _ctx?.ResetPointerIdle();
+                _ctx?.PhotoModeDiaryService?.ResetBokehDof();
+                SyncPhotoControls(rebuildDiary: false);
+            });
+            v.PhotoApertureSlider?.onValueChanged.AddListener(_ => OnBokehSliderChanged(fromFocusDist: false));
+            v.PhotoFocusDistSlider?.onValueChanged.AddListener(_ => OnBokehSliderChanged(fromFocusDist: true));
+            v.PhotoFocalLenSlider?.onValueChanged.AddListener(_ => OnBokehSliderChanged(fromFocusDist: false));
 
             v.PhotoCapture1080Button?.onClick.AddListener(() => CaptureAndSaveAsync(1920, 1080).SafeFireAndForget(nameof(CaptureAndSaveAsync)));
             v.PhotoCapture4KButton?.onClick.AddListener(() => CaptureAndSaveAsync(3840, 2160).SafeFireAndForget(nameof(CaptureAndSaveAsync)));
@@ -92,6 +121,18 @@ namespace JoyfulPascal.Desktop.UI
 
             DesktopUiControllerContext.HighlightButtonDictionary(v.PhotoLightingButtons, svc.ActiveLightingPresetId);
 
+            if (v.PhotoLightPanelRoot != null) v.PhotoLightPanelRoot.SetActive(!_showingBokehSubPanel);
+            if (v.PhotoBokehPanelRoot != null) v.PhotoBokehPanelRoot.SetActive(_showingBokehSubPanel);
+            CreativeStudioController.SetButtonHighlight(v.PhotoSubLightButton, !_showingBokehSubPanel, DesktopUiTheme.AccentAmber, DesktopUiTheme.TextMuted);
+            CreativeStudioController.SetButtonHighlight(v.PhotoSubBokehButton, _showingBokehSubPanel, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextMuted);
+
+            bool bokehOn = svc.IsBokehDofEnabled;
+            bool eyeAf = svc.AutoFocusEyeLock;
+            if (v.PhotoBokehToggleLabel != null) v.PhotoBokehToggleLabel.text = bokehOn ? $"Bokeh: f/{svc.BokehAperture:0.0}" : "Bokeh: Off";
+            CreativeStudioController.SetButtonHighlight(v.PhotoBokehToggleButton, bokehOn, DesktopUiTheme.AccentEmerald, DesktopUiTheme.AccentCyan);
+            if (v.PhotoAutoFocusEyeLabel != null) v.PhotoAutoFocusEyeLabel.text = eyeAf ? "Eye AF: Lock" : "Eye AF: Manual";
+            CreativeStudioController.SetButtonHighlight(v.PhotoAutoFocusEyeButton, eyeAf, DesktopUiTheme.AccentEmerald, DesktopUiTheme.TextMuted);
+
             bool prevSuppress = _ctx.SuppressUiEvents;
             _ctx.SuppressUiEvents = true;
             try
@@ -102,6 +143,13 @@ namespace JoyfulPascal.Desktop.UI
                 if (v.PhotoRimValueText != null) v.PhotoRimValueText.text = svc.RimIntensity.ToString("0.00", CultureInfo.InvariantCulture);
                 if (v.PhotoAmbientSlider != null) v.PhotoAmbientSlider.value = svc.AmbientIntensity;
                 if (v.PhotoAmbientValueText != null) v.PhotoAmbientValueText.text = svc.AmbientIntensity.ToString("0.00", CultureInfo.InvariantCulture);
+
+                if (v.PhotoApertureSlider != null) v.PhotoApertureSlider.value = svc.BokehAperture;
+                if (v.PhotoApertureValueText != null) v.PhotoApertureValueText.text = $"f/{svc.BokehAperture.ToString("0.0", CultureInfo.InvariantCulture)}";
+                if (v.PhotoFocusDistSlider != null) v.PhotoFocusDistSlider.value = svc.BokehFocusDistance;
+                if (v.PhotoFocusDistValueText != null) v.PhotoFocusDistValueText.text = eyeAf ? "Eye AF" : $"{svc.BokehFocusDistance.ToString("0.00", CultureInfo.InvariantCulture)}m";
+                if (v.PhotoFocalLenSlider != null) v.PhotoFocalLenSlider.value = svc.BokehFocalLengthMm;
+                if (v.PhotoFocalLenValueText != null) v.PhotoFocalLenValueText.text = $"{Mathf.RoundToInt(svc.BokehFocalLengthMm)}mm";
             }
             finally
             {
@@ -135,6 +183,39 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx.SuppressUiEvents) return;
             svc.SetCustomLighting(key, svc.KeyYawDeg, svc.KeyPitchDeg, rim, svc.RimColor, amb);
             DesktopUiControllerContext.HighlightButtonDictionary(v.PhotoLightingButtons, svc.ActiveLightingPresetId);
+        }
+
+        private void SelectSubPanel(bool showBokeh)
+        {
+            _ctx?.ResetPointerIdle();
+            _showingBokehSubPanel = showBokeh;
+            SyncPhotoControls(rebuildDiary: false);
+        }
+
+        private void OnBokehSliderChanged(bool fromFocusDist)
+        {
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            PhotoModeDiaryService svc = _ctx?.PhotoModeDiaryService;
+            if (v == null || svc == null) return;
+
+            float aperture = v.PhotoApertureSlider != null ? v.PhotoApertureSlider.value : svc.BokehAperture;
+            float focusDist = v.PhotoFocusDistSlider != null ? v.PhotoFocusDistSlider.value : svc.BokehFocusDistance;
+            float focalLen = v.PhotoFocalLenSlider != null ? v.PhotoFocalLenSlider.value : svc.BokehFocalLengthMm;
+
+            if (v.PhotoApertureValueText != null) v.PhotoApertureValueText.text = $"f/{aperture.ToString("0.0", CultureInfo.InvariantCulture)}";
+            if (v.PhotoFocalLenValueText != null) v.PhotoFocalLenValueText.text = $"{Mathf.RoundToInt(focalLen)}mm";
+
+            if (_ctx.SuppressUiEvents) return;
+            if (fromFocusDist && svc.AutoFocusEyeLock)
+            {
+                svc.SetBokehAutoFocusEye(false);
+            }
+            if (!svc.IsBokehDofEnabled)
+            {
+                svc.SetBokehDofEnabled(true);
+            }
+            svc.SetBokehParameters(aperture, focusDist, focalLen);
+            SyncPhotoControls(rebuildDiary: false);
         }
 
         private async Task CaptureAndSaveAsync(int width, int height)

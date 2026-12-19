@@ -127,6 +127,16 @@ namespace JoyfulPascal.Miyuki.Core
             if (!Mathf.Approximately(colorAdj.contrast.value, settings.ColorContrast) || !colorAdj.contrast.overrideState) { colorAdj.contrast.Override(settings.ColorContrast); profileModified = true; }
             if (!Mathf.Approximately(colorAdj.saturation.value, settings.ColorSaturation) || !colorAdj.saturation.overrideState) { colorAdj.saturation.Override(settings.ColorSaturation); profileModified = true; }
 
+            // URP 17.6 ScreenSpaceLensFlare defaults strictly OFF (CozyStudyDesk default & Overlay);
+            // enabled selectively per stage (NightBalcony, CrystalHoloStage, CafeWindow) via ApplyStageLensFlare.
+            var lensFlare = GetOrAddVolumeComponent<ScreenSpaceLensFlare>(profile, ref profileModified);
+            if (lensFlare.active) { lensFlare.active = false; profileModified = true; }
+            if (!Mathf.Approximately(lensFlare.intensity.value, 0f) || !lensFlare.intensity.overrideState)
+            {
+                lensFlare.intensity.Override(0f);
+                profileModified = true;
+            }
+
 #if UNITY_EDITOR
             if (profileModified && !Application.isPlaying && AssetDatabase.Contains(profile))
             {
@@ -154,6 +164,48 @@ namespace JoyfulPascal.Miyuki.Core
                     pbrColorAdj.saturation.Override(Mathf.Clamp(settings.ColorSaturation, -10f, 6.0f));
                 }
             }
+        }
+
+        /// <summary>
+        /// Configures subtle bloom-coupled URP 17.6 ScreenSpaceLensFlare selectively for bright
+        /// atmospheric stages (NightBalcony, CrystalHoloStage, CafeWindow), keeping it strictly disabled
+        /// on CozyStudyDesk default and Overlay/AR modes.
+        /// </summary>
+        public static void ApplyStageLensFlare(
+            VolumeProfile profile,
+            bool enable,
+            float intensity = 0.16f,
+            Color? tint = null,
+            float streaksIntensity = 0.18f)
+        {
+            if (profile == null) return;
+            bool ignoredModified = false;
+            var flare = GetOrAddVolumeComponent<ScreenSpaceLensFlare>(profile, ref ignoredModified);
+            if (flare == null) return;
+
+            if (!enable)
+            {
+                flare.active = false;
+                flare.intensity.Override(0f);
+                return;
+            }
+
+            flare.active = true;
+            flare.intensity.Override(Mathf.Clamp(intensity, 0.14f, 0.20f));
+            flare.tintColor.Override(tint ?? new Color(0.96f, 0.92f, 1.0f, 1f));
+            flare.bloomMip.Override(1);
+            flare.firstFlareIntensity.Override(0.55f);
+            flare.secondaryFlareIntensity.Override(0.35f);
+            flare.warpedFlareIntensity.Override(0.22f);
+            flare.samples.Override(2);
+            flare.sampleDimmer.Override(0.55f);
+            flare.vignetteEffect.Override(0.85f);
+            flare.streaksIntensity.Override(Mathf.Clamp(streaksIntensity, 0f, 0.35f));
+            flare.streaksLength.Override(0.38f);
+            flare.streaksOrientation.Override(0f);
+            flare.streaksThreshold.Override(0.45f);
+            flare.resolution.Override(ScreenSpaceLensFlareResolution.Quarter);
+            flare.chromaticAbberationIntensity.Override(0.25f);
         }
 
         public static void ApplyLightingRigSettings(

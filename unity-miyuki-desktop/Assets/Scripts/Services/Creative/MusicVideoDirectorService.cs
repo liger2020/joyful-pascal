@@ -457,15 +457,39 @@ namespace JoyfulPascal.Desktop.Creative
                 out float? dofMaxRadius,
                 eyeOffset);
 
+            bool useOpticalBokeh = _dofBokehEnabled &&
+                (_currentShot == MvShotStyle.SoloistCloseUp ||
+                 _currentShot == MvShotStyle.LowHeroPushIn ||
+                 _currentShot == MvShotStyle.CraneOrbit);
+
             _cameraDirector?.SetExternalCameraOverride(
                 camPos,
                 camTarget,
                 fov,
                 rollDeg,
                 immediate: immediate,
-                dofStart: dofStart,
-                dofEnd: dofEnd,
-                dofMaxRadius: dofMaxRadius);
+                dofStart: useOpticalBokeh ? (float?)null : dofStart,
+                dofEnd: useOpticalBokeh ? (float?)null : dofEnd,
+                dofMaxRadius: useOpticalBokeh ? (float?)null : dofMaxRadius);
+
+            if (useOpticalBokeh && _cameraDirector != null)
+            {
+                float aperture = _currentShot == MvShotStyle.SoloistCloseUp ? 2.0f
+                    : (_currentShot == MvShotStyle.LowHeroPushIn ? 2.8f : 4.2f);
+                float focalMm = _currentShot == MvShotStyle.SoloistCloseUp ? 75f
+                    : (_currentShot == MvShotStyle.LowHeroPushIn ? 55f : 42f);
+                _cameraDirector.SetBokehDofOverride(
+                    autoFocusEye: true,
+                    manualFocusDistanceMeters: Vector3.Distance(camPos, camTarget),
+                    apertureFStop: aperture,
+                    focalLengthMm: focalMm,
+                    immediate: immediate || shotCut,
+                    ownedByExternalOverride: true);
+            }
+            else
+            {
+                _cameraDirector?.ClearBokehDofOverride(onlyIfOwnedByExternal: true);
+            }
         }
 
         public static void ComputeShotForBeat(
@@ -517,19 +541,28 @@ namespace JoyfulPascal.Desktop.Creative
             switch (shot)
             {
                 case MvShotStyle.CraneOrbit:
-                    float yawRad = Mathf.Lerp(-0.46f, 0.46f, easedP);
+                {
+                    // Arc-length-parameterized Centripetal Catmull-Rom 4-waypoint crane sweep
+                    Vector3 w0 = focusCenter + new Vector3(Mathf.Sin(-0.46f) * dist * 0.86f, 0.55f + eyeShift * 0.5f, Mathf.Cos(-0.46f) * dist * 0.88f);
+                    Vector3 w1 = focusCenter + new Vector3(Mathf.Sin(-0.16f) * dist * 0.84f, 0.72f + eyeShift * 0.5f, Mathf.Cos(-0.16f) * dist * 0.90f);
+                    Vector3 w2 = focusCenter + new Vector3(Mathf.Sin( 0.16f) * dist * 0.84f, 0.89f + eyeShift * 0.5f, Mathf.Cos( 0.16f) * dist * 0.90f);
+                    Vector3 w3 = focusCenter + new Vector3(Mathf.Sin( 0.46f) * dist * 0.86f, 1.05f + eyeShift * 0.5f, Mathf.Cos( 0.46f) * dist * 0.88f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
                     camTarget = focusCenter + new Vector3(0f, 0.14f + eyeShift * 0.5f, 0f);
-                    camPos = focusCenter + new Vector3(
-                        Mathf.Sin(yawRad) * dist * 0.86f,
-                        Mathf.Lerp(0.55f, 1.05f, easedP) + eyeShift * 0.5f,
-                        Mathf.Cos(yawRad) * dist * 0.88f);
                     fov = 29f;
                     rollDeg = Mathf.Lerp(-maxRollDeg * 0.6f, maxRollDeg * 0.6f, easedP);
                     break;
+                }
 
                 case MvShotStyle.SoloistCloseUp:
+                {
+                    float yPos = solo.y + 0.36f + eyeShift;
+                    Vector3 w0 = new Vector3(solo.x - 0.30f, yPos, solo.z + 1.86f);
+                    Vector3 w1 = new Vector3(solo.x - 0.10f, yPos, solo.z + 1.83f);
+                    Vector3 w2 = new Vector3(solo.x + 0.10f, yPos, solo.z + 1.83f);
+                    Vector3 w3 = new Vector3(solo.x + 0.30f, yPos, solo.z + 1.86f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
                     camTarget = solo + new Vector3(0f, 0.30f + eyeShift, 0f);
-                    camPos = solo + new Vector3(Mathf.Lerp(-0.30f, 0.30f, easedP), 0.36f + eyeShift, 1.84f);
                     fov = 25f;
                     rollDeg = maxRollDeg * 0.55f;
                     if (dofBokehEnabled)
@@ -540,10 +573,17 @@ namespace JoyfulPascal.Desktop.Creative
                         dofMaxRadius = 0.95f;
                     }
                     break;
+                }
 
                 case MvShotStyle.LowHeroPushIn:
+                {
+                    float yLow = focusCenter.y - 0.22f + eyeShift * 0.5f;
+                    Vector3 w0 = new Vector3(focusCenter.x + 0.58f, yLow - 0.04f, focusCenter.z + dist * 0.82f);
+                    Vector3 w1 = new Vector3(focusCenter.x + 0.44f, yLow - 0.01f, focusCenter.z + dist * 0.77f);
+                    Vector3 w2 = new Vector3(focusCenter.x + 0.31f, yLow + 0.02f, focusCenter.z + dist * 0.72f);
+                    Vector3 w3 = new Vector3(focusCenter.x + 0.20f, yLow + 0.04f, focusCenter.z + dist * 0.68f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
                     camTarget = focusCenter + new Vector3(0f, 0.16f + eyeShift * 0.5f, 0f);
-                    camPos = focusCenter + new Vector3(Mathf.Lerp(0.58f, 0.20f, easedP), -0.22f + eyeShift * 0.5f, Mathf.Lerp(dist * 0.82f, dist * 0.68f, easedP));
                     fov = 28f;
                     rollDeg = -maxRollDeg * 0.75f;
                     if (dofBokehEnabled)
@@ -553,13 +593,21 @@ namespace JoyfulPascal.Desktop.Creative
                         dofMaxRadius = 0.85f;
                     }
                     break;
+                }
 
                 case MvShotStyle.DollyPan:
+                {
+                    float yPan = focusCenter.y + 0.24f + eyeShift * 0.5f;
+                    Vector3 w0 = new Vector3(focusCenter.x - 1.25f, yPan, focusCenter.z + dist * 0.86f);
+                    Vector3 w1 = new Vector3(focusCenter.x - 0.42f, yPan + 0.03f, focusCenter.z + dist * 0.82f);
+                    Vector3 w2 = new Vector3(focusCenter.x + 0.42f, yPan + 0.03f, focusCenter.z + dist * 0.82f);
+                    Vector3 w3 = new Vector3(focusCenter.x + 1.25f, yPan, focusCenter.z + dist * 0.86f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
                     camTarget = focusCenter + new Vector3(Mathf.Lerp(-0.18f, 0.18f, easedP), 0.08f + eyeShift * 0.5f, 0f);
-                    camPos = focusCenter + new Vector3(Mathf.Lerp(-1.25f, 1.25f, easedP), 0.24f + eyeShift * 0.5f, dist * 0.84f);
                     fov = 27.5f;
                     rollDeg = 0f;
                     break;
+                }
 
                 case MvShotStyle.WideFormation:
                 default:
