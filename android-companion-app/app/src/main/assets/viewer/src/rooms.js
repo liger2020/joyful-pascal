@@ -4,6 +4,8 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from '../lib/DRACOLoader.js';
+import { KTX2Loader } from '../lib/KTX2Loader.js';
 import {
   viewerState,
   morphTargetsGoal,
@@ -14,6 +16,108 @@ import {
 import { sceneContext } from './scene.js';
 import { ensurePbrEnvironment, updateModelRootOutlines } from './pbrStyle.js';
 import { ensureGaussianSplatGroup } from './gaussianSplat.js';
+
+let sharedStageGltfLoader = null;
+let sharedDracoLoader = null;
+let sharedKtx2Loader = null;
+const authoredStagePromises = {};
+
+function resolveViewerRelativeUrl(relPath) {
+  if (typeof window !== 'undefined' && window.location && window.location.href && window.location.href !== 'about:blank') {
+    try {
+      return new URL(relPath, window.location.href).href;
+    } catch (_) {
+      // Fallback to literal relative path
+    }
+  }
+  return relPath;
+}
+
+function getMobileStageLoader() {
+  const { renderer } = sceneContext;
+  if (!renderer || !renderer.isWebGLRenderer) return null;
+  if (sharedStageGltfLoader) return sharedStageGltfLoader;
+
+  const libBase = resolveViewerRelativeUrl('./lib/');
+  sharedDracoLoader = new DRACOLoader();
+  sharedDracoLoader.setDecoderPath(libBase);
+  sharedDracoLoader.setWorkerLimit(2);
+
+  sharedKtx2Loader = new KTX2Loader();
+  sharedKtx2Loader.setTranscoderPath(libBase);
+  sharedKtx2Loader.setWorkerLimit(2);
+  sharedKtx2Loader.detectSupport(renderer);
+
+  sharedStageGltfLoader = new GLTFLoader();
+  sharedStageGltfLoader.setDRACOLoader(sharedDracoLoader);
+  sharedStageGltfLoader.setKTX2Loader(sharedKtx2Loader);
+  return sharedStageGltfLoader;
+}
+
+/**
+ * Asynchronously upgrades a synchronously-constructed procedural stage group with its
+ * Blender 5.3 Draco+KTX2 authored GLB from `assets/stages/<slug>.glb`.
+ * Preserves the parent group's PointLights and `userData.baseRoughness` contracts.
+ * @param {'modern_loft'|'cafe_window'|'night_balcony'} slug
+ * @param {THREE.Group} parentGroup
+ * @param {THREE.Group} proceduralFallback
+ * @param {'modernLoftAuthoredLoaded'|'cafeWindowAuthoredLoaded'|'nightBalconyAuthoredLoaded'} stateFlagKey
+ * @returns {Promise<boolean>}
+ */
+export function upgradeStageWithAuthoredGlb(slug, parentGroup, proceduralFallback, stateFlagKey) {
+  if (viewerState[stateFlagKey]) return Promise.resolve(true);
+  if (authoredStagePromises[slug]) return authoredStagePromises[slug];
+
+  const loader = getMobileStageLoader();
+  if (!loader || typeof fetch !== 'function') {
+    return Promise.resolve(false);
+  }
+
+  const stageUrl = resolveViewerRelativeUrl(`../stages/${slug}.glb`);
+  const promise = loader.loadAsync(stageUrl).then((gltf) => {
+    const authoredRoot = gltf.scene;
+    authoredRoot.name = `${slug}_authored_glb`;
+    const blend = Number.isFinite(Number(viewerState.roomRealismBlend))
+      ? THREE.MathUtils.clamp(Number(viewerState.roomRealismBlend), 0.0, 1.0)
+      : 0.0;
+
+    authoredRoot.traverse((obj) => {
+      if (!obj || !obj.isMesh) return;
+      obj.receiveShadow = true;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (!m || !m.isMeshStandardMaterial) return;
+        const baseR = m.roughness !== undefined ? m.roughness : 0.65;
+        if (!m.userData) m.userData = {};
+        m.userData.baseRoughness = baseR;
+        if (!m.roughnessMap) {
+          m.roughness = THREE.MathUtils.lerp(Math.min(0.95, baseR + 0.12), baseR * 0.85, blend);
+        }
+        m.envMapIntensity = m.transparent ? 1.15 : 0.92;
+        if (m.transparent) {
+          m.depthWrite = false;
+        }
+        stageRealismMaterials.push(m);
+        m.needsUpdate = true;
+      });
+    });
+
+    if (proceduralFallback) {
+      proceduralFallback.visible = false;
+    }
+    parentGroup.add(authoredRoot);
+    viewerState[stateFlagKey] = true;
+    console.log(`[Room] Upgraded ${slug} stage with authored Draco+KTX2 GLB`);
+    return true;
+  }).catch((err) => {
+    console.warn(`[Room] Keeping procedural fallback for ${slug}:`, err?.message || err);
+    delete authoredStagePromises[slug];
+    return false;
+  });
+
+  authoredStagePromises[slug] = promise;
+  return promise;
+}
 
 export const VALID_ENVIRONMENT_PRESETS = [
   'Studio Dark',
@@ -203,9 +307,7 @@ export function recomputeLightingGoal() {
 export function applyWorkPeriodMood(period) {
   viewerState.currentWorkPeriod = matchBridgeEnum(period, VALID_WORK_PERIODS, 'Auto');
   recomputeLightingGoal();
-  if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
-    ensurePbrEnvironment(false);
-  }
+  ensurePbrEnvironment(false);
 }
 
 /**
@@ -258,13 +360,27 @@ function createStageMesh(geo, colorHex, roughness = 0.72, metalness = 0.06, emis
  * @returns {THREE.Group|null}
  */
 export function ensureModernLoftGroup() {
-  if (viewerState.modernLoftGroup) return viewerState.modernLoftGroup;
+  if (viewerState.modernLoftGroup) {
+    if (!viewerState.modernLoftAuthoredLoaded && viewerState.modernLoftGroup.userData?.proceduralFallback) {
+      upgradeStageWithAuthoredGlb(
+        'modern_loft',
+        viewerState.modernLoftGroup,
+        viewerState.modernLoftGroup.userData.proceduralFallback,
+        'modernLoftAuthoredLoaded'
+      );
+    }
+    return viewerState.modernLoftGroup;
+  }
   const g = new THREE.Group();
   g.name = 'ModernLoftStage';
+  const fallback = new THREE.Group();
+  fallback.name = 'ModernLoftProceduralFallback';
+  g.add(fallback);
+  g.userData.proceduralFallback = fallback;
   const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
     const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
     mesh.position.set(x, y, z);
-    g.add(mesh);
+    fallback.add(mesh);
     return mesh;
   };
   addBox(7.2, 0.04, 6.2, 0, -0.02, -0.3, 0x997047, 0.58, 0.04);
@@ -287,8 +403,8 @@ export function ensureModernLoftGroup() {
   addBox(0.032, 1.8, 0.032, -1.18, 0.92, -1.32, 0xd6b061, 0.32, 0.82);
   const shade = createStageMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.22, 18), 0xfaf0d9, 0.75, 0.0, 0x8c703c, 0.55);
   shade.position.set(-1.18, 1.82, -1.32);
-  g.add(shade);
-  const loftLight = new THREE.PointLight(0xffd694, 1.1, 4.8);
+  fallback.add(shade);
+  const loftLight = new THREE.PointLight(0xffd694, 1.25, 5.2);
   loftLight.position.set(-1.18, 1.72, -1.25);
   g.add(loftLight);
 
@@ -297,21 +413,36 @@ export function ensureModernLoftGroup() {
     sceneContext.scene.add(g);
   }
   viewerState.modernLoftGroup = g;
+  upgradeStageWithAuthoredGlb('modern_loft', g, fallback, 'modernLoftAuthoredLoaded');
   return g;
 }
 
 /**
- * Lazily builds and caches the procedural Cafe Window stage group.
+ * Lazily builds and caches the Cafe Window stage group (sync procedural fallback + async authored Draco+KTX2 GLB).
  * @returns {THREE.Group|null}
  */
 export function ensureCafeWindowGroup() {
-  if (viewerState.cafeWindowGroup) return viewerState.cafeWindowGroup;
+  if (viewerState.cafeWindowGroup) {
+    if (!viewerState.cafeWindowAuthoredLoaded && viewerState.cafeWindowGroup.userData?.proceduralFallback) {
+      upgradeStageWithAuthoredGlb(
+        'cafe_window',
+        viewerState.cafeWindowGroup,
+        viewerState.cafeWindowGroup.userData.proceduralFallback,
+        'cafeWindowAuthoredLoaded'
+      );
+    }
+    return viewerState.cafeWindowGroup;
+  }
   const g = new THREE.Group();
   g.name = 'CafeWindowStage';
+  const fallback = new THREE.Group();
+  fallback.name = 'CafeWindowProceduralFallback';
+  g.add(fallback);
+  g.userData.proceduralFallback = fallback;
   const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
     const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
     mesh.position.set(x, y, z);
-    g.add(mesh);
+    fallback.add(mesh);
     return mesh;
   };
   addBox(7.2, 0.04, 6.2, 0, -0.02, -0.3, 0x6b472b, 0.62, 0.04);
@@ -324,7 +455,7 @@ export function ensureCafeWindowGroup() {
     const orbCol = i % 2 === 0 ? 0xffc75c : 0xfa9e6b;
     const orb = createStageMesh(new THREE.SphereGeometry(0.08 + (i % 2) * 0.04, 12, 12), orbCol, 0.9, 0.0, orbCol, 0.95);
     orb.position.set(THREE.MathUtils.lerp(-0.88, 0.88, i / 5), 1.25 + (i % 3) * 0.34, -2.38);
-    g.add(orb);
+    fallback.add(orb);
   }
   addBox(2.4, 0.06, 0.16, 0, 0.90, -2.12, 0x52331f, 0.58, 0.04);
   for (let c = 0; c < 3; c++) {
@@ -334,18 +465,18 @@ export function ensureCafeWindowGroup() {
   addBox(2.24, 0.07, 0.06, 0, 2.80, -2.12, 0xdbad57, 0.30, 0.85);
   const tableTop = createStageMesh(new THREE.CylinderGeometry(0.34, 0.34, 0.025, 24), 0x855733, 0.48, 0.05);
   tableTop.position.set(0.86, 0.74, -1.12);
-  g.add(tableTop);
+  fallback.add(tableTop);
   addBox(0.06, 0.72, 0.06, 0.86, 0.36, -1.12, 0x3b2415, 0.55, 0.1);
   const saucer = createStageMesh(new THREE.CylinderGeometry(0.07, 0.06, 0.01, 18), 0xf5f0e6, 0.25, 0.05);
   saucer.position.set(0.76, 0.76, -1.04);
-  g.add(saucer);
+  fallback.add(saucer);
   const cup = createStageMesh(new THREE.CylinderGeometry(0.042, 0.036, 0.065, 18), 0xf5f0e6, 0.22, 0.05);
   cup.position.set(0.76, 0.795, -1.04);
-  g.add(cup);
+  fallback.add(cup);
   const pendant = createStageMesh(new THREE.SphereGeometry(0.12, 16, 14), 0xffd170, 0.35, 0.0, 0xd18529, 0.85);
   pendant.position.set(-0.78, 2.08, -1.05);
-  g.add(pendant);
-  const cafeLight = new THREE.PointLight(0xffc266, 1.3, 4.4);
+  fallback.add(pendant);
+  const cafeLight = new THREE.PointLight(0xffc266, 1.4, 4.8);
   cafeLight.position.set(-0.78, 1.98, -1.05);
   g.add(cafeLight);
 
@@ -354,21 +485,36 @@ export function ensureCafeWindowGroup() {
     sceneContext.scene.add(g);
   }
   viewerState.cafeWindowGroup = g;
+  upgradeStageWithAuthoredGlb('cafe_window', g, fallback, 'cafeWindowAuthoredLoaded');
   return g;
 }
 
 /**
- * Lazily builds and caches the procedural Night Balcony stage group.
+ * Lazily builds and caches the Night Balcony stage group (sync procedural fallback + async authored Draco+KTX2 GLB).
  * @returns {THREE.Group|null}
  */
 export function ensureNightBalconyGroup() {
-  if (viewerState.nightBalconyGroup) return viewerState.nightBalconyGroup;
+  if (viewerState.nightBalconyGroup) {
+    if (!viewerState.nightBalconyAuthoredLoaded && viewerState.nightBalconyGroup.userData?.proceduralFallback) {
+      upgradeStageWithAuthoredGlb(
+        'night_balcony',
+        viewerState.nightBalconyGroup,
+        viewerState.nightBalconyGroup.userData.proceduralFallback,
+        'nightBalconyAuthoredLoaded'
+      );
+    }
+    return viewerState.nightBalconyGroup;
+  }
   const g = new THREE.Group();
   g.name = 'NightBalconyStage';
+  const fallback = new THREE.Group();
+  fallback.name = 'NightBalconyProceduralFallback';
+  g.add(fallback);
+  g.userData.proceduralFallback = fallback;
   const addBox = (w, h, d, x, y, z, col, r = 0.65, m = 0.05, em = 0x000000, emI = 0) => {
     const mesh = createStageMesh(new THREE.BoxGeometry(w, h, d), col, r, m, em, emI);
     mesh.position.set(x, y, z);
-    g.add(mesh);
+    fallback.add(mesh);
     return mesh;
   };
 
@@ -413,7 +559,7 @@ export function ensureNightBalconyGroup() {
     const fy = 2.64 - sag;
     const bulb = createStageMesh(new THREE.SphereGeometry(0.034, 10, 10), 0xffd67a, 0.2, 0.0, 0xffb84d, 1.15);
     bulb.position.set(fx, fy, -2.14);
-    g.add(bulb);
+    fallback.add(bulb);
   }
 
   // Brass/paper balcony lantern + warm PointLight inside the group
@@ -423,9 +569,9 @@ export function ensureNightBalconyGroup() {
   addBox(0.18, 0.03, 0.18, lx, ly + 0.015, lz, 0xc7994d, 0.35, 0.75);
   const lanternBody = createStageMesh(new THREE.CylinderGeometry(0.075, 0.075, 0.22, 16), 0xffdb8f, 0.85, 0.0, 0xf2ad47, 0.95);
   lanternBody.position.set(lx, ly + 0.15, lz);
-  g.add(lanternBody);
+  fallback.add(lanternBody);
   addBox(0.17, 0.025, 0.17, lx, ly + 0.27, lz, 0xc7994d, 0.35, 0.75);
-  const balconyLanternLight = new THREE.PointLight(0xffc76b, 1.45, 6.0);
+  const balconyLanternLight = new THREE.PointLight(0xffc76b, 1.55, 6.2);
   balconyLanternLight.position.set(lx + 0.1, ly + 0.24, lz + 0.22);
   g.add(balconyLanternLight);
 
@@ -435,7 +581,7 @@ export function ensureNightBalconyGroup() {
     const starCol = s % 3 === 0 ? 0xd1ebff : 0xfff2cc;
     const star = createStageMesh(new THREE.SphereGeometry(0.022 + (s % 3) * 0.008, 8, 8), starCol, 0.2, 0.0, starCol, 1.1);
     star.position.set(THREE.MathUtils.lerp(-5.2, 5.2, ((s * 37) % 10) / 9), 2.65 + ((s * 19) % 7) * 0.36, -7.05);
-    g.add(star);
+    fallback.add(star);
   }
   const towers = [
     [-4.8, 1.25, 2.75, -5.8],
@@ -463,6 +609,7 @@ export function ensureNightBalconyGroup() {
     sceneContext.scene.add(g);
   }
   viewerState.nightBalconyGroup = g;
+  upgradeStageWithAuthoredGlb('night_balcony', g, fallback, 'nightBalconyAuthoredLoaded');
   return g;
 }
 
@@ -692,7 +839,7 @@ export function applyEnvironmentPreset(preset) {
       fillColor: new THREE.Color(0xf1f5f9),
       fillIntensity: 0.55,
       fillPos: new THREE.Vector3(-1.5, 1.5, 1.8),
-      rimColor: new THREE.Color(0x6ee7b7),
+      rimColor: new THREE.Color(viewerState.isShibaMiyukiActive ? 0x6ee7b7 : 0xe2ecff),
       rimIntensity: 0.65,
       rimPos: new THREE.Vector3(0, 2.2, -2.4),
     };
@@ -714,7 +861,7 @@ export function applyEnvironmentPreset(preset) {
       fillColor: new THREE.Color(0xdbeafe),
       fillIntensity: 0.75,
       fillPos: new THREE.Vector3(-1.6, 1.5, 2.0),
-      rimColor: new THREE.Color(0x6ee7b7),
+      rimColor: new THREE.Color(viewerState.isShibaMiyukiActive ? 0x6ee7b7 : 0xe2ecff),
       rimIntensity: 0.85,
       rimPos: new THREE.Vector3(0, 2.2, -2.4),
     };
@@ -739,7 +886,5 @@ export function applyEnvironmentPreset(preset) {
     viewerState.lightTransitionElapsed = 0;
   }
 
-  if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
-    ensurePbrEnvironment(false);
-  }
+  ensurePbrEnvironment(false);
 }

@@ -1,0 +1,264 @@
+/**
+ * Anime character shader polish: smooth weld-normal MToon outlines, Miyuki-scoped rim lighting,
+ * anime face shadow lift, and procedural hair angel-ring highlight matcap.
+ * @module animePolish
+ */
+import * as THREE from 'three';
+import { viewerState } from './state.js';
+
+let cachedHairMatcapTexture = null;
+
+/**
+ * Generates a compact 64x64 procedural anime hair studio highlight matcap texture once.
+ * Adds a subtle horizontal silk angel-ring highlight band across dark anime hair.
+ * @returns {THREE.DataTexture}
+ */
+function getAnimeHairHighlightMatcap() {
+  if (cachedHairMatcapTexture) return cachedHairMatcapTexture;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ny = (y + 0.5) / size * 2.0 - 1.0; // -1 bottom .. +1 top
+    for (let x = 0; x < size; x++) {
+      const nx = (x + 0.5) / size * 2.0 - 1.0;
+      const r2 = nx * nx + ny * ny;
+      const sphereMask = r2 <= 1.0 ? 1.0 : 0.0;
+      // Primary horizontal anime halo band slightly above crown center + secondary soft band
+      const band1 = Math.exp(-Math.pow((ny - 0.34) / 0.14, 2)) * Math.exp(-Math.pow(nx / 0.78, 2));
+      const band2 = Math.exp(-Math.pow((ny + 0.12) / 0.22, 2)) * 0.22;
+      const rim = Math.pow(Math.min(1.0, Math.sqrt(Math.max(0.0, r2))), 3.5) * 0.18;
+      const val = Math.min(1.0, (band1 * 0.78 + band2 + rim) * sphereMask);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(Math.min(255, val * 228));
+      data[idx + 1] = Math.round(Math.min(255, val * 238));
+      data[idx + 2] = Math.round(Math.min(255, val * 255));
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  cachedHairMatcapTexture = tex;
+  return tex;
+}
+
+/**
+ * Determines whether a loaded avatar root belongs to Shiba Miyuki (for mint rim scoping).
+ * @param {THREE.Object3D|null} root
+ * @param {string} displayName
+ * @returns {boolean}
+ */
+export function isShibaMiyukiAvatar(root, displayName = '') {
+  const lowerName = String(displayName || viewerState.currentModelDisplayName || '').toLowerCase();
+  if (lowerName.includes('miyuki')) return true;
+  if (!root || typeof root.traverse !== 'function') return false;
+  let found = false;
+  root.traverse((obj) => {
+    if (found || !obj) return;
+    const objName = String(obj.name || '').toLowerCase();
+    if (objName.includes('miyuki')) {
+      found = true;
+      return;
+    }
+    const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
+    for (const m of mats) {
+      if (m && String(m.name || '').toLowerCase().includes('miyuki')) {
+        found = true;
+        return;
+      }
+    }
+  });
+  return found;
+}
+
+/**
+ * Computes position-welded smooth vertex normals into an auxiliary `aSmoothNormal` attribute
+ * so back-face extruded MToon outlines never split at UV/hard-edge seams.
+ * @param {THREE.BufferGeometry} geometry
+ * @returns {boolean}
+ */
+export function buildWeldedSmoothNormals(geometry) {
+  if (!geometry || !geometry.attributes || !geometry.attributes.position || !geometry.attributes.normal) {
+    return false;
+  }
+  if (geometry.userData && geometry.userData._hasSmoothOutlineNormal && geometry.attributes.aSmoothNormal) {
+    return true;
+  }
+
+  const pos = geometry.attributes.position;
+  const norm = geometry.attributes.normal;
+  const count = pos.count;
+  if (count <= 0) return false;
+
+  const accum = new Map();
+  const keys = new Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const qx = Math.round(pos.getX(i) * 2000);
+    const qy = Math.round(pos.getY(i) * 2000);
+    const qz = Math.round(pos.getZ(i) * 2000);
+    const key = `${qx},${qy},${qz}`;
+    keys[i] = key;
+    let entry = accum.get(key);
+    if (!entry) {
+      entry = [0, 0, 0];
+      accum.set(key, entry);
+    }
+    entry[0] += norm.getX(i);
+    entry[1] += norm.getY(i);
+    entry[2] += norm.getZ(i);
+  }
+
+  const smooth = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const entry = accum.get(keys[i]);
+    const nx = entry[0];
+    const ny = entry[1];
+    const nz = entry[2];
+    const len = Math.hypot(nx, ny, nz);
+    const i3 = i * 3;
+    if (len > 1e-6) {
+      smooth[i3] = nx / len;
+      smooth[i3 + 1] = ny / len;
+      smooth[i3 + 2] = nz / len;
+    } else {
+      smooth[i3] = norm.getX(i);
+      smooth[i3 + 1] = norm.getY(i);
+      smooth[i3 + 2] = norm.getZ(i);
+    }
+  }
+
+  geometry.setAttribute('aSmoothNormal', new THREE.BufferAttribute(smooth, 3));
+  if (!geometry.userData) geometry.userData = {};
+  geometry.userData._hasSmoothOutlineNormal = true;
+  return true;
+}
+
+/**
+ * Patches an MToon outline material's vertex shader to extrude along `aSmoothNormal`
+ * while preserving full skinning and morph target deformations.
+ * @param {THREE.Material} outlineMat
+ */
+function patchOutlineMaterialSmoothNormals(outlineMat) {
+  if (!outlineMat || !outlineMat.isMToonMaterial || !outlineMat.isOutline) return;
+  if (!outlineMat.userData) outlineMat.userData = {};
+  if (outlineMat.userData._smoothOutlinePatched) return;
+
+  const prevOnBeforeCompile = outlineMat.onBeforeCompile;
+  outlineMat.customProgramCacheKey = () => 'miyuki_mtoon_smooth_outline_v1';
+  outlineMat.onBeforeCompile = (shader, renderer) => {
+    if (typeof prevOnBeforeCompile === 'function') {
+      prevOnBeforeCompile.call(outlineMat, shader, renderer);
+    }
+    if (!shader.vertexShader.includes('attribute vec3 aSmoothNormal;')) {
+      shader.vertexShader = `attribute vec3 aSmoothNormal;\n${shader.vertexShader}`;
+    }
+    if (shader.vertexShader.includes('#include <beginnormal_vertex>')) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <beginnormal_vertex>',
+        'vec3 objectNormal = vec3( aSmoothNormal );'
+      );
+    }
+  };
+  outlineMat.userData._smoothOutlinePatched = true;
+  outlineMat.needsUpdate = true;
+}
+
+/**
+ * Applies smooth weld-normal outlines, real `@pixiv/three-vrm` `*Factor` rim parameters (mint scoped
+ * strictly to Shiba Miyuki), anime face shadow lift, and subtle hair highlight sheen to a model root.
+ * @param {THREE.Object3D|null} root
+ * @param {string} displayName
+ */
+export function applyAnimePolishToRoot(root, displayName = '') {
+  if (!root || typeof root.traverse !== 'function') return;
+  const isMiyuki = isShibaMiyukiAvatar(root, displayName);
+  const hairMatcap = getAnimeHairHighlightMatcap();
+
+  root.traverse((obj) => {
+    if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const meshLower = String(obj.name || '').toLowerCase();
+
+    let hasOutlineMat = false;
+    for (const m of mats) {
+      if (m && m.isMToonMaterial && m.isOutline) {
+        hasOutlineMat = true;
+        break;
+      }
+    }
+    if (hasOutlineMat && obj.geometry && buildWeldedSmoothNormals(obj.geometry)) {
+      mats.forEach((m) => {
+        if (m && m.isMToonMaterial && m.isOutline) {
+          patchOutlineMaterialSmoothNormals(m);
+        }
+      });
+    }
+
+    mats.forEach((m) => {
+      if (!m || !m.isMToonMaterial || m.isOutline) return;
+      if (!m.userData) m.userData = {};
+
+      const matLower = String(m.name || '').toLowerCase();
+      const combined = `${matLower} ${meshLower}`;
+      const isFaceOrSkin =
+        (matLower.includes('face_skin') || matLower.includes('body_skin') || combined.includes('skin') || combined.includes('face')) &&
+        !matLower.includes('eyelash') &&
+        !matLower.includes('eye') &&
+        !matLower.includes('brow') &&
+        !matLower.includes('blush');
+      const isHair = combined.includes('hair') || combined.includes('bang') || combined.includes('ahoge');
+
+      // Real @pixiv/three-vrm MToonMaterial `*Factor` rim controls (subtle stage-lit edge catchlights;
+      // low-amplitude values avoid neon wash over dark navy hair or pure white fabric)
+      if (m.parametricRimColorFactor && typeof m.parametricRimColorFactor.setHex === 'function') {
+        if (isMiyuki) {
+          if (isFaceOrSkin) {
+            m.parametricRimColorFactor.setHex(0x3a2a26);
+          } else if (isHair) {
+            m.parametricRimColorFactor.setHex(0x3c628a);
+          } else {
+            m.parametricRimColorFactor.setHex(0x1f453e);
+          }
+        } else {
+          // Neutral subtle studio rim for non-Miyuki VRMs (zero mint wash)
+          m.parametricRimColorFactor.setHex(isFaceOrSkin ? 0x382c28 : 0x333c48);
+        }
+      }
+      if (m.parametricRimFresnelPowerFactor !== undefined) {
+        m.parametricRimFresnelPowerFactor = isHair ? 5.2 : (isFaceOrSkin ? 6.5 : 6.0);
+      }
+      if (m.parametricRimLiftFactor !== undefined) {
+        m.parametricRimLiftFactor = isHair ? 0.02 : 0.0;
+      }
+      if (m.rimLightingMixFactor !== undefined) {
+        m.rimLightingMixFactor = 0.85;
+      }
+
+      // Anime face shadow lift: prevent muddy dark cheeks under Sunset/Night presets
+      if (isFaceOrSkin) {
+        if (m.giEqualizationFactor !== undefined && m.giEqualizationFactor < 0.48) {
+          m.giEqualizationFactor = 0.48;
+        }
+        if (m.shadeColorFactor && typeof m.shadeColorFactor.lerp === 'function' && !m.userData._faceShadeLifted) {
+          const lum = m.shadeColorFactor.r * 0.2126 + m.shadeColorFactor.g * 0.7152 + m.shadeColorFactor.b * 0.0722;
+          if (lum < 0.62) {
+            m.shadeColorFactor.lerp(new THREE.Color(0xf6d5cb), 0.24);
+          }
+          m.userData._faceShadeLifted = true;
+        }
+      }
+
+      // Anime hair studio highlight band via lightweight procedural matcap (only if author left matcap empty)
+      if (isHair && !m.matcapTexture && m.matcapFactor && typeof m.matcapFactor.setHex === 'function') {
+        m.matcapTexture = hairMatcap;
+        m.matcapFactor.setHex(0x283650);
+      }
+
+      m.needsUpdate = true;
+    });
+  });
+}

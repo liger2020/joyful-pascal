@@ -60,16 +60,22 @@ export const viewerState = {
   currentModelRoot: null,
   currentVRM: null,
   currentGLTF: null,
+  currentModelDisplayName: '',
+  isShibaMiyukiActive: true,
   activeLoadToken: 0,
   outlineEnabled: true,
   isTPoseBind: true,
   hasArkit52Fallback: false,
 
-  // Render profile & PMREM IBL
+  // Render profile, PostFX & PMREM HDRI IBL
   activeRenderStyleMode: 'Auto',
   resolvedRenderProfile: 'AnimeToon',
+  postFxEnabled: true,
   pmremEnvTarget: null,
   pmremBakedKey: '',
+  hdriEnvCache: {},
+  hdriActiveFile: '',
+  hdriLoadToken: 0,
 
   // Emotion, gesture, speech & liveliness
   activeEmotion: 'neutral',
@@ -126,8 +132,11 @@ export const viewerState = {
   currentRoomStage: 'Cozy Study Desk',
   roomRealismBlend: 0.0,
   modernLoftGroup: null,
+  modernLoftAuthoredLoaded: false,
   cafeWindowGroup: null,
+  cafeWindowAuthoredLoaded: false,
   nightBalconyGroup: null,
+  nightBalconyAuthoredLoaded: false,
   gaussianSplatGroup: null,
   gaussianSplatLoadToken: 0,
   gaussianSplatRoomColor: null,
@@ -148,6 +157,7 @@ export const viewerState = {
   fadeToActionFn: null,
   stopGroupDanceFn: null,
   onGroupStyleRefreshFn: null,
+  onResizePostFxFn: null,
 
   // Group dance squad state
   groupDance: {

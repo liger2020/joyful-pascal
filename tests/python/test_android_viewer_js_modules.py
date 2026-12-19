@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -92,14 +93,26 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
         ".css": "text/css; charset=utf-8",
         ".html": "text/html; charset=utf-8",
         ".vrm": "application/octet-stream",
-        ".glb": "application/octet-stream",
+        ".glb": "model/gltf-binary",
         ".splat": "application/octet-stream",
         ".ply": "application/octet-stream",
+        ".hdr": "application/octet-stream",
+        ".ktx2": "image/ktx2",
+        ".wasm": "application/wasm",
+        ".webp": "image/webp",
     }
 
     def __init__(self, *args, directory: str, virtual_routes: dict[str, bytes], **kwargs):
         self.virtual_routes = virtual_routes
         super().__init__(*args, directory=directory, **kwargs)
+
+    def translate_path(self, path: str) -> str:
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        for prefix in ("/env/", "/stages/", "/models/"):
+            if clean.startswith(prefix):
+                rel = clean.lstrip("/")
+                return str(VIEWER_DIR.parent / rel)
+        return super().translate_path(path)
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
@@ -107,6 +120,14 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         route_path = self.path.split("?", 1)[0]
+        if route_path == "/__wall_sleep":
+            time.sleep(0.06)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+            return
         if route_path == "/favicon.ico" and route_path not in self.virtual_routes:
             self.send_response(204)
             self.send_header("Content-Length", "0")
@@ -138,7 +159,7 @@ class _ThreadingServer(http.server.ThreadingHTTPServer):
     request_queue_size = 64
 
 
-def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes]) -> str:
+def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes], virtual_time_budget_ms: int = 4000) -> str:
     browser = _find_browser()
     if browser is None:
         pytest.skip("Neither Chrome nor Edge is installed for headless V8 tests.")
@@ -171,7 +192,7 @@ def _run_headless_dom(url_path: str, virtual_routes: dict[str, bytes]) -> str:
             "--use-angle=swiftshader",
             "--enable-webgl",
             "--enable-unsafe-swiftshader",
-            "--virtual-time-budget=4000",
+            f"--virtual-time-budget={virtual_time_budget_ms}",
             "--dump-dom",
             f"http://127.0.0.1:{port}{url_path}",
         ]
@@ -1021,10 +1042,13 @@ def test_live_index_html_swiftshader_webgl2_boot() -> None:
     csp_val = csp_match.group(1)
     assert "default-src 'self'" in csp_val
     assert "object-src 'none'" in csp_val
+    assert "worker-src 'self'" in csp_val
+    assert "blob:" not in re.search(r"worker-src\s+([^;]+)", csp_val).group(1)
     script_src = re.search(r"script-src\s+([^;]+)", csp_val)
     assert script_src is not None and "'unsafe-inline'" not in script_src.group(1), (
         f"script-src must not allow unsafe-inline: {csp_val}"
     )
+    assert "'wasm-unsafe-eval'" in script_src.group(1)
 
     # Serve test harness scripts as same-origin files so the REAL strict CSP is enforced end-to-end
     stub_js = """
@@ -1226,3 +1250,220 @@ def test_gaussian_splat_js_rejects_prototype_property_and_duplicate_vertex() -> 
     for c in res["checks"]:
         assert c["threw"] is True, f"Expected parsePlyBuffer to reject {c['label']}, but it succeeded"
     assert res["validCount"] == 1, f"Valid minimal .ply failed to parse: {res['validCount']}"
+
+
+def test_round5_android_visual_leap_webgl2_contracts() -> None:
+    """Round 5 (M1-A + M1-B): Verify Dual-Kawase alpha-safe bloom, bundled HDRI RGBELoader+PMREM,
+    smooth welded outlines, Miyuki-scoped rim, contact shadows, live Draco+KTX2 stage GLBs,
+    and RGBA32F NearestFilter + same-origin splatSortWorker.js in real SwiftShader WebGL2 under strict CSP."""
+    index_html = (VIEWER_DIR / "index.html").read_text(encoding="utf-8")
+
+    stub_js = """
+    window.__pageErrors = [];
+    window.__cspViolations = [];
+    window.__r5Step = 'init';
+    // Cap rAF ticks during headless virtual-time probing so async WASM workers have real wall-clock time
+    const _origRaf = window.requestAnimationFrame.bind(window);
+    let _rafCount = 0;
+    window.requestAnimationFrame = (cb) => {
+      if (_rafCount++ < 2) return _origRaf(cb);
+      return 0;
+    };
+    window.addEventListener('error', (e) => window.__pageErrors.push(String(e.message || e.error || e)));
+    window.addEventListener('unhandledrejection', (e) => window.__pageErrors.push(String(e.reason || e)));
+    window.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push(`${e.violatedDirective}:${e.blockedURI}`);
+    });
+    window.AndroidBridge = {
+      onBridgeReady() {}, onModelLoaded() {}, onModelError() {},
+      onAvatarTouched() {}, onVrmaDanceStateChanged() {}, onVrmaDanceError() {}, onSnapshotCaptured() {}
+    };
+"""
+
+    probe_js = """
+    import * as THREE from 'three';
+    import { sceneContext } from './src/scene.js';
+    import { viewerState } from './src/state.js';
+    import { renderSceneWithPostFx, getPostFxDiagnostics } from './src/postfx.js';
+    import { buildWeldedSmoothNormals, isShibaMiyukiAvatar } from './src/animePolish.js';
+    import { updateContactShadows, getContactShadowGroup } from './src/contactShadow.js';
+    import { loadBundledHdriEnvironmentAsync, selectBundledHdriFile } from './src/pbrStyle.js';
+    import { upgradeStageWithAuthoredGlb, ensureModernLoftGroup, ensureCafeWindowGroup, ensureNightBalconyGroup } from './src/rooms.js';
+    import { MAX_MOBILE_SPLATS, applySplatData, updateGaussianSplatSort, getGaussianSplatDiagnostics, ensureGaussianSplatGroup } from './src/gaussianSplat.js';
+
+    async function runRound5Probe() {
+      const checks = {};
+      const outEl = document.getElementById('r5-results');
+      const flush = (extra = {}) => {
+        outEl.textContent = JSON.stringify({
+          step: window.__r5Step,
+          checks,
+          pageErrors: window.__pageErrors,
+          cspViolations: window.__cspViolations,
+          ...extra,
+        });
+      };
+      try {
+        // Wait until main.js finishes initScene()
+        for (let i = 0; i < 40 && (!sceneContext.renderer || !window.CompanionBridge); i++) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        const bridge = window.CompanionBridge;
+        const { renderer, scene, camera } = sceneContext;
+        const gl = renderer ? renderer.getContext() : null;
+
+        // 1. DPR clamp <= 2.0
+        window.__r5Step = 'dpr';
+        checks.dprClamped = Boolean(renderer && renderer.getPixelRatio() <= 2.0);
+
+        // 2. Alpha-safe Dual-Kawase bloom (empty AR scene must keep alpha == 0 at corners)
+        window.__r5Step = 'postfx';
+        bridge.setEnvironmentPreset('AR Desk Mode');
+        const postFxRan = renderSceneWithPostFx(renderer, scene, camera);
+        const glErrAfterPostFx = gl ? gl.getError() : -1;
+        const px = new Uint8Array(4);
+        if (gl) {
+          gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        }
+        checks.postFxActive = postFxRan === true && getPostFxDiagnostics().supported === true;
+        checks.postFxGlError = glErrAfterPostFx;
+        checks.arClearAlphaZero = px[3] === 0;
+        flush();
+
+        // 3. Bundled 256x128 HDRI via RGBELoader + PMREMGenerator
+        window.__r5Step = 'hdri';
+        checks.hdriFileMap = selectBundledHdriFile('Sunset', 'Sunset Warmth') === 'HDRI_Sunset_Golden.hdr';
+        const hdriTex = await loadBundledHdriEnvironmentAsync('Sunset', 'Sunset Warmth');
+        checks.hdriLoaded = Boolean(hdriTex && hdriTex.isTexture);
+        flush();
+
+        // 4. Smooth weld-normal outline attribute + Miyuki rim scoping + Contact Shadows
+        window.__r5Step = 'anime_and_shadows';
+        const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+        checks.smoothNormalsBuilt = buildWeldedSmoothNormals(boxGeo) && Boolean(boxGeo.attributes.aSmoothNormal);
+        const nonMiyukiGroup = new THREE.Group();
+        nonMiyukiGroup.name = 'ete_aerial_pilot';
+        checks.miyukiScopeTrue = isShibaMiyukiAvatar(null, 'shiba_miyuki_v2_mobile.vrm') === true;
+        checks.miyukiScopeFalse = isShibaMiyukiAvatar(nonMiyukiGroup, 'ete_aerial_pilot_unity_hybrid_pbr.vrm') === false;
+
+        const dummyRoot = new THREE.Group();
+        viewerState.currentModelRoot = dummyRoot;
+        bridge.setEnvironmentPreset('Studio Dark');
+        updateContactShadows();
+        checks.contactShadowVisibleInStudio = Boolean(getContactShadowGroup() && getContactShadowGroup().visible === true);
+        bridge.setEnvironmentPreset('AR Desk Mode');
+        updateContactShadows();
+        checks.contactShadowHiddenInAr = Boolean(getContactShadowGroup() && getContactShadowGroup().visible === false);
+        viewerState.currentModelRoot = null;
+        bridge.setEnvironmentPreset('Studio Dark');
+        flush();
+
+        // 5. Authored Draco + KTX2 mobile stages via same-origin WASM workers (zero blob: workers)
+        async function waitWithWallClock(promise, maxTicks = 80) {
+          let done = false, res, err;
+          promise.then((r) => { res = r; done = true; }, (e) => { err = e; done = true; });
+          for (let i = 0; i < maxTicks && !done; i++) {
+            await fetch('/__wall_sleep?i=' + i);
+          }
+          if (err) throw err;
+          return res;
+        }
+        window.__r5Step = 'stages';
+        const loftG = ensureModernLoftGroup();
+        const cafeG = ensureCafeWindowGroup();
+        const balcG = ensureNightBalconyGroup();
+        const [loftOk, cafeOk, balcOk] = await waitWithWallClock(Promise.all([
+          upgradeStageWithAuthoredGlb('modern_loft', loftG, loftG.userData.proceduralFallback, 'modernLoftAuthoredLoaded'),
+          upgradeStageWithAuthoredGlb('cafe_window', cafeG, cafeG.userData.proceduralFallback, 'cafeWindowAuthoredLoaded'),
+          upgradeStageWithAuthoredGlb('night_balcony', balcG, balcG.userData.proceduralFallback, 'nightBalconyAuthoredLoaded'),
+        ]));
+        checks.authoredStagesLoaded = Boolean(loftOk && cafeOk && balcOk &&
+          viewerState.modernLoftAuthoredLoaded && viewerState.cafeWindowAuthoredLoaded && viewerState.nightBalconyAuthoredLoaded);
+        bridge.setRoomStage('Night Balcony');
+        renderSceneWithPostFx(renderer, scene, camera);
+        checks.stagesGlError = gl ? gl.getError() : -1;
+        flush();
+
+        // 6. RGBA32F NearestFilter DataTexture + same-origin splatSortWorker.js (4,096 splats)
+        window.__r5Step = 'splat_worker';
+        ensureGaussianSplatGroup();
+        bridge.setRoomStage('Gaussian Splat Room');
+        const n = 4096;
+        const positions = new Float32Array(n * 3);
+        const scales = new Float32Array(n * 3);
+        const rotations = new Float32Array(n * 4);
+        const colors = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) {
+          positions[i * 3] = ((i % 64) - 32) * 0.08;
+          positions[i * 3 + 1] = Math.floor(i / 64) * 0.04;
+          positions[i * 3 + 2] = -2.2 - (i % 17) * 0.05;
+          scales[i * 3] = scales[i * 3 + 1] = scales[i * 3 + 2] = 0.04;
+          rotations[i * 4 + 3] = 1.0;
+          colors[i * 4] = 0.7; colors[i * 4 + 1] = 0.6; colors[i * 4 + 2] = 0.9; colors[i * 4 + 3] = 0.85;
+        }
+        applySplatData({ count: n, positions, scales, rotations, colors });
+        camera.position.set(0.3, 1.25, 1.7);
+        const dispatched = updateGaussianSplatSort(camera, false);
+        for (let w = 0; w < 50 && getGaussianSplatDiagnostics().workerCompletedSorts < 1; w++) {
+          await fetch('/__wall_sleep?w=' + w);
+        }
+        renderSceneWithPostFx(renderer, scene, camera);
+        const diag = getGaussianSplatDiagnostics();
+        checks.splatCeiling200k = MAX_MOBILE_SPLATS >= 200000;
+        checks.splatNearestFilter = diag.minFilter === THREE.NearestFilter && diag.magFilter === THREE.NearestFilter;
+        checks.splatWorkerDispatched = dispatched === true;
+        checks.splatWorkerCompleted = diag.workerCompletedSorts >= 1;
+        checks.splatWorkerGlError = gl ? gl.getError() : -1;
+        window.__r5Step = 'done';
+        flush();
+      } catch (err) {
+        flush({ probeError: String(err && err.stack ? err.stack : err) });
+      }
+    }
+
+    if (document.readyState === 'complete') {
+      runRound5Probe();
+    } else {
+      window.addEventListener('load', runRound5Probe);
+    }
+"""
+
+    test_html = index_html.replace(
+        "</head>", '  <script src="/__r5_stub.js"></script>\n</head>'
+    ).replace(
+        "</body>", '  <pre id="r5-results"></pre>\n  <script type="module" src="/__r5_probe.js"></script>\n</body>'
+    )
+
+    dom = _run_headless_dom(
+        "/__r5_test.html",
+        {
+            "/__r5_test.html": test_html.encode("utf-8"),
+            "/__r5_stub.js": stub_js.encode("utf-8"),
+            "/__r5_probe.js": probe_js.encode("utf-8"),
+        },
+        virtual_time_budget_ms=10000,
+    )
+    out = _extract_pre_json(dom, "r5-results")
+    c = out["checks"]
+    assert c["dprClamped"] is True
+    assert c["postFxActive"] is True, f"Dual-Kawase PostFX not active: {c}"
+    assert c["postFxGlError"] == 0, f"PostFX WebGL error: {c}"
+    assert c["arClearAlphaZero"] is True, f"AR background alpha leaked: {c}"
+    assert c["hdriFileMap"] is True
+    assert c["hdriLoaded"] is True, f"Bundled HDRI failed to load: {c}"
+    assert c["smoothNormalsBuilt"] is True
+    assert c["miyukiScopeTrue"] is True and c["miyukiScopeFalse"] is True
+    assert c["contactShadowVisibleInStudio"] is True and c["contactShadowHiddenInAr"] is True
+    assert c["authoredStagesLoaded"] is True, f"Authored Draco+KTX2 stages failed: {c}"
+    assert c["stagesGlError"] == 0, f"Authored stages WebGL error: {c}"
+    assert c["splatCeiling200k"] is True
+    assert c["splatNearestFilter"] is True
+    assert c["splatWorkerDispatched"] is True and c["splatWorkerCompleted"] is True, f"3DGS Worker failed: {c}"
+    assert c["splatWorkerGlError"] == 0, f"3DGS Worker WebGL error: {c}"
+
+    unexpected_csp = [
+        v for v in out["cspViolations"]
+        if not v.startswith("connect-src:https://appassets.androidplatform.net")
+    ]
+    assert unexpected_csp == [], f"Unexpected CSP violations in Round 5 WebGL2 test: {unexpected_csp}"
+    assert out["pageErrors"] == [], f"Uncaught page errors in Round 5 WebGL2 test: {out['pageErrors']}"

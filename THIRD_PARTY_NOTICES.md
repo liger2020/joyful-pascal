@@ -6,7 +6,9 @@ Joyful Pascal (Shiba Miyuki Companion) incorporates or integrates with the follo
 
 | Component | Version / Pin | License | Notes |
 |---|---|---|---|
-| **Three.js** | `r170` (`three.module.js`, `OrbitControls.js`, `GLTFLoader.js`) | MIT License | Bundled offline inside `android-companion-app/app/src/main/assets/viewer/lib/`. |
+| **Three.js** | `r170` (`three.module.js`, `OrbitControls.js`, `GLTFLoader.js`, `RGBELoader.js`, `DRACOLoader.js`, `KTX2Loader.js`, `ktx-parse.module.js`, `zstddec.module.js`) | MIT License | Bundled offline inside `android-companion-app/app/src/main/assets/viewer/lib/`. |
+| **Google Draco** | Three.js `r170` glTF decoder (`draco_wasm_wrapper.js`, `draco_decoder.wasm`) | Apache License 2.0 | Bundled offline for Draco-compressed mobile stage `.glb` geometry. |
+| **Basis Universal** | Three.js `r170` transcoder (`basis_transcoder.js`, `basis_transcoder.wasm`) | Apache License 2.0 | Bundled offline for `KHR_texture_basisu` `.ktx2` GPU-compressed mobile stage textures. |
 | **@pixiv/three-vrm** | `3.x` (`three-vrm.module.min.js`) | MIT License | VRM 1.0 & VRMA playback in Android offline WebView. |
 | **UniVRM / UniGLTF / VRM10** | `v0.128+` | MIT License | VRM 1.0, MToon10, SpringBone, and VRMA support in Unity 6 Desktop & Studio. |
 | **Jetpack Compose / AndroidX / Kotlinx Serialization / Coroutines / ZXing** | See `android-companion-app/gradle/libs.versions.toml` | Apache License 2.0 | Android UI, WebViewAssetLoader, QR code generation, encrypted storage. |

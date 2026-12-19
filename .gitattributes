@@ -65,3 +65,7 @@
 *.dds -text
 *.gif -text
 *.hdr -text
+*.ktx2 -text
+*.wasm -text
+*.splat -text
+*.ply -text

@@ -956,8 +956,8 @@ fun VrmWebViewViewport(
                   ByteArrayInputStream(ByteArray(0))
                 )
               }
-              return assetLoader.shouldInterceptRequest(request.url)
-                ?: WebResourceResponse(
+              val response = assetLoader.shouldInterceptRequest(request.url)
+                ?: return WebResourceResponse(
                   "text/plain",
                   "utf-8",
                   404,
@@ -965,6 +965,19 @@ fun VrmWebViewViewport(
                   mapOf("Cache-Control" to "no-store"),
                   ByteArrayInputStream(ByteArray(0))
                 )
+              val reqPath = request.url?.path?.lowercase().orEmpty()
+              val fixedMime = when {
+                reqPath.endsWith(".wasm") -> "application/wasm"
+                reqPath.endsWith(".ktx2") -> "image/ktx2"
+                reqPath.endsWith(".hdr") -> "application/octet-stream"
+                reqPath.endsWith(".glb") || reqPath.endsWith(".vrm") -> "model/gltf-binary"
+                else -> null
+              }
+              return if (fixedMime != null) {
+                WebResourceResponse(fixedMime, null, response.data)
+              } else {
+                response
+              }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {

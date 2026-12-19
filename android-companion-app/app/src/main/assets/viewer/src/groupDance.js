@@ -335,14 +335,18 @@ function applyMixedStyleArbitration(forceRebuild = false) {
   gd.isMixedOrAllPbr = anyPbr;
 
   const { renderer, scene } = sceneContext;
-  const pbrEnvMap = anyAnime && anyPbr ? bakePbrEnvironmentTexture(forceRebuild) : null;
+  const pbrEnvMap = anyAnime ? bakePbrEnvironmentTexture(forceRebuild) : null;
 
   applyRenderStyleToModelRoot(
     viewerState.currentModelRoot,
     viewerState.currentGLTF,
     viewerState.currentVRM,
     slot0Mode,
-    { allowOutlines, envMap: slot0Profile === 'SemiRealisticPBR' ? pbrEnvMap : null }
+    {
+      allowOutlines,
+      envMap: pbrEnvMap,
+      displayName: gd.squadSpecs[0]?.displayName || viewerState.currentModelDisplayName,
+    }
   );
 
   gd.backupDancers.forEach((b, idx) => {
@@ -352,7 +356,11 @@ function applyMixedStyleArbitration(forceRebuild = false) {
       b.gltf,
       b.vrm,
       b.spec?.renderStyleMode || 'Auto',
-      { allowOutlines, envMap: prof === 'SemiRealisticPBR' ? pbrEnvMap : null }
+      {
+        allowOutlines,
+        envMap: pbrEnvMap,
+        displayName: b.spec?.displayName || '',
+      }
     );
   });
 

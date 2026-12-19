@@ -12,6 +12,8 @@ import {
   animationActions,
 } from './state.js';
 import { sceneContext } from './scene.js';
+import { renderSceneWithPostFx } from './postfx.js';
+import { updateContactShadows } from './contactShadow.js';
 import { applyRenderStyleProfile, ensurePbrEnvironment, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
 import {
   EMOTIONS,
@@ -429,8 +431,9 @@ export function createCompanionBridge() {
         return;
       }
 
-      updateGaussianSplatSort(camera);
-      renderer.render(scene, camera);
+      updateContactShadows();
+      updateGaussianSplatSort(camera, true);
+      renderSceneWithPostFx(renderer, scene, camera);
       const srcCanvas = renderer.domElement;
       const srcW = srcCanvas.width || 720;
       const srcH = srcCanvas.height || 720;
@@ -505,9 +508,7 @@ export function createCompanionBridge() {
       return loadGaussianSplatFromUrl(url).then((ok) => {
         if (ok) {
           recomputeLightingGoal();
-          if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
-            ensurePbrEnvironment(false);
-          }
+          ensurePbrEnvironment(false);
         }
         return ok;
       });
@@ -516,9 +517,7 @@ export function createCompanionBridge() {
     clearGaussianSplat() {
       clearGaussianSplat();
       recomputeLightingGoal();
-      if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
-        ensurePbrEnvironment(false);
-      }
+      ensurePbrEnvironment(false);
     },
   };
 }

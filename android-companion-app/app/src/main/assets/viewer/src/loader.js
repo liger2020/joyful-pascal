@@ -23,6 +23,7 @@ import {
 } from './state.js';
 import { sceneContext } from './scene.js';
 import { applyRenderStyleProfile } from './pbrStyle.js';
+import { isShibaMiyukiAvatar } from './animePolish.js';
 import {
   BODY_MORPHS,
   JBIP_TO_HUMANOID,
@@ -236,7 +237,12 @@ export function setupLoadedGLTF(gltf, displayName) {
   }
   viewerState.currentGLTF = gltf;
   viewerState.currentVRM = vrm;
+  viewerState.currentModelDisplayName = String(displayName || '');
   viewerState.currentModelRoot = vrm ? vrm.scene : gltf.scene;
+  viewerState.isShibaMiyukiActive = isShibaMiyukiAvatar(viewerState.currentModelRoot, displayName);
+  if (sceneContext.rimLight && !viewerState.isShibaMiyukiActive) {
+    sceneContext.rimLight.color.setHex(0xe2ecff);
+  }
   if (sceneContext.scene) {
     sceneContext.scene.add(viewerState.currentModelRoot);
   }
@@ -282,7 +288,7 @@ export function setupLoadedGLTF(gltf, displayName) {
       mats.forEach((m) => {
         if (m && m.isMToonMaterial) {
           if (m.parametricRimColor !== undefined) {
-            m.parametricRimColor.setHex(0x6ee7b7);
+            m.parametricRimColor.setHex(viewerState.isShibaMiyukiActive ? 0x6ee7b7 : 0xf1f5f9);
           }
           if (m.parametricRimFresnelPower !== undefined) {
             m.parametricRimFresnelPower = 4.2;

@@ -47,7 +47,7 @@ android {
     shaders = false
   }
   androidResources {
-    noCompress += listOf("vrm", "glb", "gltf")
+    noCompress += listOf("vrm", "glb", "gltf", "ktx2", "hdr", "wasm")
   }
   packaging {
     resources {

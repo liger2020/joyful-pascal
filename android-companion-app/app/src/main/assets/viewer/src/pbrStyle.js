@@ -3,19 +3,109 @@
  * @module pbrStyle
  */
 import * as THREE from 'three';
+import { RGBELoader } from '../lib/RGBELoader.js';
 import { viewerState, mtoonOutlineMaterials } from './state.js';
 import { sceneContext } from './scene.js';
+import { applyAnimePolishToRoot, isShibaMiyukiAvatar } from './animePolish.js';
 
 export const VALID_RENDER_STYLES = ['Auto', 'AnimeToon', 'SemiRealisticPBR'];
 
+export const BUNDLED_HDRI_FILES = {
+  Morning: 'HDRI_Morning_Clear.hdr',
+  Noon: 'HDRI_Noon_Daylight.hdr',
+  Sunset: 'HDRI_Sunset_Golden.hdr',
+  Night: 'HDRI_Night_CitySky.hdr',
+  MidnightNeon: 'HDRI_Midnight_Neon.hdr',
+};
+
 let pmremGenerator = null;
+let rgbeLoader = null;
 
 function getPmremGenerator(renderer) {
-  if (!renderer) return null;
+  if (!renderer || typeof renderer.getContext !== 'function') return null;
   if (!pmremGenerator) {
     pmremGenerator = new THREE.PMREMGenerator(renderer);
+    if (typeof pmremGenerator.compileEquirectangularShader === 'function') {
+      pmremGenerator.compileEquirectangularShader();
+    }
   }
   return pmremGenerator;
+}
+
+/**
+ * Selects the matching bundled 256x128 Radiance `.hdr` file for the active work period / environment preset.
+ * @param {string} workPeriod
+ * @param {string} envPreset
+ * @returns {string}
+ */
+export function selectBundledHdriFile(workPeriod, envPreset) {
+  const period = String(workPeriod || 'Auto');
+  const preset = String(envPreset || 'Studio Dark');
+  if (period === 'Morning') return BUNDLED_HDRI_FILES.Morning;
+  if (period === 'Noon') return BUNDLED_HDRI_FILES.Noon;
+  if (period === 'Sunset') return BUNDLED_HDRI_FILES.Sunset;
+  if (period === 'Night') return BUNDLED_HDRI_FILES.Night;
+
+  if (preset === 'Daylight Sun' || preset === 'AR Desk Mode') return BUNDLED_HDRI_FILES.Noon;
+  if (preset === 'Sunset Warmth') return BUNDLED_HDRI_FILES.Sunset;
+  if (preset === 'Midnight Neon') return BUNDLED_HDRI_FILES.MidnightNeon;
+  return BUNDLED_HDRI_FILES.Night;
+}
+
+function resolveHdriUrl(fileName) {
+  if (typeof window !== 'undefined' && window.location && window.location.href && window.location.href !== 'about:blank') {
+    try {
+      return new URL(`../env/${fileName}`, window.location.href).href;
+    } catch (_) {
+      // Fall back to relative path
+    }
+  }
+  return `../env/${fileName}`;
+}
+
+/**
+ * Asynchronously loads and PMREM-convolves a bundled 256x128 Radiance `.hdr` skybox.
+ * Cached by filename so preset switches are instant after first load.
+ * @param {string} workPeriod
+ * @param {string} envPreset
+ * @returns {Promise<THREE.Texture|null>}
+ */
+export async function loadBundledHdriEnvironmentAsync(workPeriod, envPreset) {
+  const { renderer } = sceneContext;
+  if (!renderer || !renderer.isWebGLRenderer || typeof fetch !== 'function') return null;
+
+  const fileName = selectBundledHdriFile(workPeriod, envPreset);
+  const cached = viewerState.hdriEnvCache[fileName];
+  if (cached && cached.texture) {
+    viewerState.hdriActiveFile = fileName;
+    return cached.texture;
+  }
+
+  const token = ++viewerState.hdriLoadToken;
+  const gen = getPmremGenerator(renderer);
+  if (!gen) return null;
+
+  try {
+    if (!rgbeLoader) {
+      rgbeLoader = new RGBELoader();
+      rgbeLoader.setDataType(THREE.HalfFloatType);
+    }
+    const url = resolveHdriUrl(fileName);
+    const hdrTex = await rgbeLoader.loadAsync(url);
+    hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+    const pmremRT = gen.fromEquirectangular(hdrTex);
+    hdrTex.dispose();
+
+    viewerState.hdriEnvCache[fileName] = pmremRT;
+    if (token !== viewerState.hdriLoadToken) {
+      return pmremRT.texture;
+    }
+    viewerState.hdriActiveFile = fileName;
+    return pmremRT.texture;
+  } catch (err) {
+    console.warn(`[HDRI] Could not load bundled ${fileName}, keeping procedural PMREM:`, err?.message || err);
+    return null;
+  }
 }
 
 /**
@@ -88,6 +178,15 @@ export function bakePbrEnvironmentTexture(forceRebuild = false) {
   const splatHex = splatTintActive && typeof viewerState.gaussianSplatRoomColor.getHexString === 'function'
     ? viewerState.gaussianSplatRoomColor.getHexString()
     : '';
+  // Prefer cached bundled 256x128 HDRI PMREM texture when not in a custom splat room tint
+  if (!splatTintActive) {
+    const hdriFile = selectBundledHdriFile(viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset);
+    const cachedHdri = viewerState.hdriEnvCache[hdriFile];
+    if (cachedHdri && cachedHdri.texture) {
+      viewerState.hdriActiveFile = hdriFile;
+      return cachedHdri.texture;
+    }
+  }
   const key = splatHex
     ? `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}|splat:${splatHex}`
     : `${viewerState.currentWorkPeriod}|${viewerState.currentEnvironmentPreset}`;
@@ -159,7 +258,10 @@ export function bakePbrEnvironmentTexture(forceRebuild = false) {
 }
 
 /**
- * Ensures the procedural PMREM HDR/IBL environment texture is baked and attached in SemiRealisticPBR mode.
+ * Ensures a matched bundled HDRI (with instant procedural PMREM fallback) is attached to `scene.environment`.
+ * Keeps MToon avatars untouched (MToon ignores `scene.environment`) while giving real specular IBL
+ * to Hybrid PBR+MToon VRMs and authored 3D room stages. Preserves `scene.environment === null`
+ * during mixed-style Group Dance via `onGroupStyleRefreshFn`.
  * @param {boolean} forceRebuild
  */
 export function ensurePbrEnvironment(forceRebuild = false) {
@@ -169,15 +271,38 @@ export function ensurePbrEnvironment(forceRebuild = false) {
     viewerState.onGroupStyleRefreshFn(forceRebuild);
     return;
   }
-  if (viewerState.resolvedRenderProfile !== 'SemiRealisticPBR') {
-    scene.environment = null;
-    return;
-  }
 
+  const targetIntensity = viewerState.resolvedRenderProfile === 'SemiRealisticPBR' ? 0.92 : 0.78;
   const tex = bakePbrEnvironmentTexture(forceRebuild);
   if (tex) {
     scene.environment = tex;
-    scene.environmentIntensity = 0.85;
+    scene.environmentIntensity = targetIntensity;
+  }
+
+  const splatTintActive =
+    viewerState.currentRoomStage === 'Gaussian Splat Room' &&
+    !viewerState.isArPassthrough &&
+    viewerState.currentEnvironmentPreset !== 'AR Desk Mode' &&
+    viewerState.gaussianSplatRoomColor;
+  if (!splatTintActive) {
+    const targetFile = selectBundledHdriFile(viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset);
+    if (!viewerState.hdriEnvCache[targetFile]) {
+      loadBundledHdriEnvironmentAsync(viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset).then((hdriTex) => {
+        if (!hdriTex || !sceneContext.scene) return;
+        if (viewerState.groupDance?.isActive) {
+          if (typeof viewerState.onGroupStyleRefreshFn === 'function') {
+            viewerState.onGroupStyleRefreshFn(false);
+          }
+          return;
+        }
+        const currentFile = selectBundledHdriFile(viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset);
+        if (currentFile === targetFile) {
+          sceneContext.scene.environment = hdriTex;
+          sceneContext.scene.environmentIntensity =
+            viewerState.resolvedRenderProfile === 'SemiRealisticPBR' ? 0.92 : 0.78;
+        }
+      });
+    }
   }
 }
 
@@ -281,31 +406,31 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
   };
 
   if (surface === 'skin') {
-    params.roughness = 0.45;
+    params.roughness = 0.48;
     params.metalness = 0.0;
-    params.sheen = 0.45;
-    params.sheenRoughness = 0.55;
-    params.sheenColor = new THREE.Color(0xfca5a5);
-    params.clearcoat = 0.06;
-    params.clearcoatRoughness = 0.45;
-    params.envMapIntensity = 0.85;
+    params.sheen = 0.52;
+    params.sheenRoughness = 0.52;
+    params.sheenColor = new THREE.Color(0xffb4a2);
+    params.clearcoat = 0.05;
+    params.clearcoatRoughness = 0.48;
+    params.envMapIntensity = 0.92;
   } else if (surface === 'hair') {
-    params.roughness = 0.42;
+    params.roughness = 0.40;
     params.metalness = 0.04;
-    params.sheen = 0.85;
-    params.sheenRoughness = 0.32;
+    params.sheen = 0.88;
+    params.sheenRoughness = 0.30;
     params.sheenColor = new THREE.Color(0xdbeafe);
-    params.clearcoat = 0.25;
-    params.clearcoatRoughness = 0.28;
-    params.envMapIntensity = 0.72;
+    params.clearcoat = 0.28;
+    params.clearcoatRoughness = 0.26;
+    params.envMapIntensity = 0.82;
   } else if (surface === 'eye') {
-    params.roughness = 0.08;
+    params.roughness = 0.06;
     params.metalness = 0.0;
     params.clearcoat = 1.0;
-    params.clearcoatRoughness = 0.04;
-    params.ior = 1.38;
-    params.reflectivity = 0.9;
-    params.envMapIntensity = 1.25;
+    params.clearcoatRoughness = 0.03;
+    params.ior = 1.40;
+    params.reflectivity = 0.92;
+    params.envMapIntensity = 1.35;
   } else if (surface === 'lash') {
     params.roughness = 0.72;
     params.metalness = 0.0;
@@ -313,11 +438,11 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
     params.clearcoat = 0.0;
     params.envMapIntensity = 0.45;
   } else {
-    params.roughness = srcMat.roughness !== undefined ? srcMat.roughness : 0.62;
+    params.roughness = srcMat.roughness !== undefined ? srcMat.roughness : 0.58;
     params.metalness = srcMat.metalness !== undefined ? srcMat.metalness : 0.08;
-    params.sheen = 0.22;
-    params.sheenRoughness = 0.70;
-    params.envMapIntensity = 0.85;
+    params.sheen = 0.24;
+    params.sheenRoughness = 0.68;
+    params.envMapIntensity = 0.95;
   }
 
   const physMat = new THREE.MeshPhysicalMaterial(params);
@@ -326,18 +451,21 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
 }
 
 /**
- * Applies Miyuki's mint MToon parametric rim defaults to all MToon materials on the target model root.
+ * Applies Miyuki-scoped MToon rim defaults (plus smooth outlines & face/hair polish) to the target model root.
+ * Preserves legacy property fallbacks alongside real `@pixiv/three-vrm` `*Factor` controls.
  * @param {THREE.Object3D|null} rootOverride
+ * @param {string} displayName
  */
-export function applyAnimeMToonRimDefaults(rootOverride = viewerState.currentModelRoot) {
+export function applyAnimeMToonRimDefaults(rootOverride = viewerState.currentModelRoot, displayName = '') {
   if (!rootOverride) return;
+  const isMiyuki = isShibaMiyukiAvatar(rootOverride, displayName);
   rootOverride.traverse((obj) => {
     if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m) => {
       if (m && m.isMToonMaterial) {
         if (m.parametricRimColor !== undefined) {
-          m.parametricRimColor.setHex(0x6ee7b7);
+          m.parametricRimColor.setHex(isMiyuki ? 0x6ee7b7 : 0xf1f5f9);
         }
         if (m.parametricRimFresnelPower !== undefined) {
           m.parametricRimFresnelPower = 4.2;
@@ -349,9 +477,16 @@ export function applyAnimeMToonRimDefaults(rootOverride = viewerState.currentMod
           m.rimLightingMix = 0.65;
         }
         m.needsUpdate = true;
+      } else if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+        // Hybrid PBR+MToon VRMs (e.g., ete_aerial_pilot_unity_hybrid_pbr.vrm): preserve full HDRI IBL response
+        if (m.envMapIntensity === undefined || m.envMapIntensity < 0.9) {
+          m.envMapIntensity = 0.98;
+        }
+        m.needsUpdate = true;
       }
     });
   });
+  applyAnimePolishToRoot(rootOverride, displayName);
 }
 
 /**
@@ -432,11 +567,22 @@ export function applyRenderStyleToModelRoot(
       } else {
         obj.material = obj.userData._origDualStyleMat;
         obj.visible = obj.userData._origDualStyleVisible !== false;
+        // Preserve per-material HDRI IBL on Hybrid PBR+MToon VRMs during mixed-style Group Dance
+        if (envMap) {
+          const origMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          origMats.forEach((m) => {
+            if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+              m.envMap = envMap;
+              m.envMapIntensity = Math.max(m.envMapIntensity || 1.0, 0.95);
+              m.needsUpdate = true;
+            }
+          });
+        }
       }
     });
 
     if (profile === 'AnimeToon') {
-      applyAnimeMToonRimDefaults(root);
+      applyAnimeMToonRimDefaults(root, options?.displayName || '');
       updateModelRootOutlines(root, allowOutlines);
     }
   }
@@ -446,6 +592,7 @@ export function applyRenderStyleToModelRoot(
 
 /**
  * Switches between AnimeToon (NeutralToneMapping) and SemiRealisticPBR (ACESFilmicToneMapping + PMREM IBL).
+ * Keeps bundled HDRI IBL active on `scene.environment` in solo mode for authored stages and Hybrid PBR+MToon VRMs.
  * @param {string} mode
  */
 export function applyRenderStyleProfile(mode) {
@@ -460,10 +607,10 @@ export function applyRenderStyleProfile(mode) {
     viewerState.currentGLTF,
     viewerState.currentVRM,
     viewerState.activeRenderStyleMode,
-    { allowOutlines, envMap: null }
+    { allowOutlines, envMap: null, displayName: viewerState.currentModelDisplayName }
   );
 
-  const { renderer, scene } = sceneContext;
+  const { renderer } = sceneContext;
   if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
     mtoonOutlineMaterials.forEach((m) => {
       m.outlineWidthMode = 'none';
@@ -479,13 +626,11 @@ export function applyRenderStyleProfile(mode) {
       m.outlineWidthMode = allowOutlines ? (m.userData.defaultOutlineMode || 'worldCoordinates') : 'none';
       m.needsUpdate = true;
     });
-    applyAnimeMToonRimDefaults(viewerState.currentModelRoot);
+    applyAnimeMToonRimDefaults(viewerState.currentModelRoot, viewerState.currentModelDisplayName);
     if (renderer) {
       renderer.toneMapping = THREE.NeutralToneMapping;
       renderer.toneMappingExposure = 1.05;
     }
-    if (scene) {
-      scene.environment = null;
-    }
+    ensurePbrEnvironment(false);
   }
 }

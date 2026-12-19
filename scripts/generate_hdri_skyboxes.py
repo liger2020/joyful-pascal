@@ -22,9 +22,12 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DESKTOP_HDRI_DIR = REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Resources" / "HDRI"
 STUDIO_HDRI_DIR = REPO_ROOT / "unity-miyuki-studio" / "Assets" / "Resources" / "HDRI"
+ANDROID_ENV_DIR = REPO_ROOT / "android-companion-app" / "app" / "src" / "main" / "assets" / "env"
 
 WIDTH = 1024
 HEIGHT = 512
+MOBILE_WIDTH = 256
+MOBILE_HEIGHT = 128
 
 
 def _spherical_directions(w: int, h: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -234,6 +237,29 @@ def _save_exr(pixels_rgba: np.ndarray, out_path: Path) -> None:
     bpy.data.images.remove(bl_img)
 
 
+def _save_mobile_hdr(pixels_rgba: np.ndarray, out_path: Path) -> None:
+    """Downsample 1024x512 linear HDRI via 4x4 energy-preserving box filter and save Radiance RLE .hdr."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    scale_y = pixels_rgba.shape[0] // MOBILE_HEIGHT
+    scale_x = pixels_rgba.shape[1] // MOBILE_WIDTH
+    small = pixels_rgba.reshape(MOBILE_HEIGHT, scale_y, MOBILE_WIDTH, scale_x, 4).mean(axis=(1, 3)).astype(np.float32)
+
+    img_name = f"tmp_mobile_{out_path.stem}"
+    if img_name in bpy.data.images:
+        bpy.data.images.remove(bpy.data.images[img_name])
+
+    bl_img = bpy.data.images.new(name=img_name, width=MOBILE_WIDTH, height=MOBILE_HEIGHT, alpha=False, float_buffer=True)
+    bl_img.colorspace_settings.name = "Linear Rec.709"
+    bl_img.pixels.foreach_set(small.ravel())
+
+    scene = bpy.context.scene
+    scene.render.image_settings.file_format = "HDR"
+    scene.render.image_settings.color_mode = "RGB"
+
+    bl_img.save_render(str(out_path), scene=scene)
+    bpy.data.images.remove(bl_img)
+
+
 def main() -> int:
     presets = [
         "HDRI_Morning_Clear",
@@ -242,17 +268,25 @@ def main() -> int:
         "HDRI_Night_CitySky",
         "HDRI_Midnight_Neon",
     ]
-    DESKTOP_HDRI_DIR.mkdir(parents=True, exist_ok=True)
-    STUDIO_HDRI_DIR.mkdir(parents=True, exist_ok=True)
+    mobile_only = "--mobile-only" in sys.argv
+    ANDROID_ENV_DIR.mkdir(parents=True, exist_ok=True)
+    if not mobile_only:
+        DESKTOP_HDRI_DIR.mkdir(parents=True, exist_ok=True)
+        STUDIO_HDRI_DIR.mkdir(parents=True, exist_ok=True)
 
     for name in presets:
         pixels = _generate_preset(name)
-        desktop_out = DESKTOP_HDRI_DIR / f"{name}.exr"
-        studio_out = STUDIO_HDRI_DIR / f"{name}.exr"
-        _save_exr(pixels, desktop_out)
-        shutil.copy2(desktop_out, studio_out)
-        size_kb = desktop_out.stat().st_size / 1024.0
-        print(f"[HDRI] Generated {name}.exr ({size_kb:.1f} KiB) -> Desktop & Studio")
+        if not mobile_only:
+            desktop_out = DESKTOP_HDRI_DIR / f"{name}.exr"
+            studio_out = STUDIO_HDRI_DIR / f"{name}.exr"
+            _save_exr(pixels, desktop_out)
+            shutil.copy2(desktop_out, studio_out)
+            size_kb = desktop_out.stat().st_size / 1024.0
+            print(f"[HDRI] Generated {name}.exr ({size_kb:.1f} KiB) -> Desktop & Studio")
+        android_out = ANDROID_ENV_DIR / f"{name}.hdr"
+        _save_mobile_hdr(pixels, android_out)
+        hdr_kb = android_out.stat().st_size / 1024.0
+        print(f"[HDRI] Generated {name}.hdr ({hdr_kb:.1f} KiB) -> Android assets/env/")
 
     return 0
 

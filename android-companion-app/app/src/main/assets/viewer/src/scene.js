@@ -46,7 +46,8 @@ export function initScene() {
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setSize(width, height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.25));
+  // Clamp DPR to 2.0 (~21% fillrate savings on 6.8" OLED to offset Dual-Kawase bloom)
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -143,4 +144,7 @@ export function updateRendererSize() {
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
+  if (typeof viewerState.onResizePostFxFn === 'function') {
+    viewerState.onResizePostFxFn();
+  }
 }

@@ -18,6 +18,8 @@ import {
   clipFingerCoverage,
 } from './state.js';
 import { sceneContext, updateRendererSize } from './scene.js';
+import { renderSceneWithPostFx, resizePostFx } from './postfx.js';
+import { updateContactShadows } from './contactShadow.js';
 import {
   EMOTIONS,
   VISEMES,
@@ -698,6 +700,7 @@ export function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.1);
   updateProceduralAnimation(dt);
+  updateContactShadows();
   if (sceneContext.controls) {
     sceneContext.controls.update();
   }
@@ -705,7 +708,7 @@ export function animate() {
     updateGaussianSplatSort(sceneContext.camera);
   }
   if (sceneContext.renderer && sceneContext.scene && sceneContext.camera) {
-    sceneContext.renderer.render(sceneContext.scene, sceneContext.camera);
+    renderSceneWithPostFx(sceneContext.renderer, sceneContext.scene, sceneContext.camera);
   }
 }
 
@@ -713,6 +716,7 @@ export function animate() {
  * Attaches the window resize handler to keep camera aspect and renderer dimensions in sync.
  */
 export function attachResizeListener() {
+  viewerState.onResizePostFxFn = resizePostFx;
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', updateRendererSize);
   }

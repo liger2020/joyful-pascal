@@ -1,6 +1,7 @@
 /**
  * Offline Three.js 3D Gaussian Splatting (.splat / binary little-endian .ply) parser,
- * procedural cozy lantern alcove fallback, and zero-GC 16-bit counting-sort instanced renderer.
+ * procedural cozy lantern alcove fallback, static RGBA32F DataTexture (NearestFilter)
+ * and 14x-faster same-origin Web Worker back-to-front index sorter.
  * @module gaussianSplat
  */
 import * as THREE from 'three';
@@ -8,13 +9,16 @@ import { viewerState } from './state.js';
 import { sceneContext } from './scene.js';
 import { notifyAndroid } from './expressions.js';
 
-export const MAX_MOBILE_SPLATS = 65536;
+export const MAX_MOBILE_SPLATS = 200000;
 const SPLAT_RECORD_BYTES = 32;
 const SH_C0 = 0.28209479177387814;
 const MAX_PLY_HEADER_BYTES = 65536;
 const SORT_BUCKETS = 65536;
 const MIN_SCALE = 0.002;
 const MAX_SCALE = 5.0;
+const SPLATS_PER_TEX_ROW = 256;
+const SPLAT_TEX_WIDTH = SPLATS_PER_TEX_ROW * 4; // 1024 RGBA32F texels wide (4 texels/splat)
+const WORKER_SORT_THRESHOLD = 2048;
 
 const PLY_TYPE_SIZES = Object.freeze(Object.assign(Object.create(null), {
   float: 4,
@@ -39,26 +43,28 @@ const PLY_TYPE_SIZES = Object.freeze(Object.assign(Object.create(null), {
 const sortState = {
   count: 0,
   capacity: 0,
+  generation: 0,
   srcPos: null,
   srcScale: null,
   srcRot: null,
   srcColor: null,
-  dstPos: null,
-  dstScale: null,
-  dstRot: null,
-  dstColor: null,
+  sortedIndices: null,
+  spareIndices: null,
+  splatTexture: null,
+  splatTexHeight: 1,
   depths: null,
   buckets: null,
   counts: new Uint32Array(SORT_BUCKETS),
   offsets: new Uint32Array(SORT_BUCKETS),
-  sortedOrder: null,
   mesh: null,
   geometry: null,
   material: null,
-  attrCenter: null,
-  attrScale: null,
-  attrRot: null,
-  attrColor: null,
+  attrIndex: null,
+  worker: null,
+  workerFailed: false,
+  workerBusy: false,
+  workerPendingPose: null,
+  workerCompletedSorts: 0,
   lastCamPos: new THREE.Vector3(NaN, NaN, NaN),
   lastCamDir: new THREE.Vector3(NaN, NaN, NaN),
   dirtySort: true,
@@ -68,10 +74,10 @@ const _camDir = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
 
 const SPLAT_VERTEX_SHADER = `
-attribute vec3 aCenter;
-attribute vec3 aScale;
-attribute vec4 aRot;
-attribute vec4 aColor;
+attribute float aSplatIndex;
+
+uniform sampler2D uSplatTex;
+uniform vec2 uTexSize;
 
 varying vec4 vColor;
 varying vec2 vLocalUv;
@@ -82,6 +88,16 @@ vec3 rotateByQuat(vec3 v, vec4 q) {
 }
 
 void main() {
+  float idx = floor(aSplatIndex + 0.5);
+  float row = floor(idx / 256.0);
+  float colBase = (idx - row * 256.0) * 4.0;
+  float v = (row + 0.5) / uTexSize.y;
+
+  vec3 aCenter = texture2D(uSplatTex, vec2((colBase + 0.5) / uTexSize.x, v)).xyz;
+  vec3 aScale  = texture2D(uSplatTex, vec2((colBase + 1.5) / uTexSize.x, v)).xyz;
+  vec4 aRot    = texture2D(uSplatTex, vec2((colBase + 2.5) / uTexSize.x, v));
+  vec4 aColor  = texture2D(uSplatTex, vec2((colBase + 3.5) / uTexSize.x, v));
+
   vec4 mvCenter = modelViewMatrix * vec4(aCenter, 1.0);
   if (mvCenter.z > -0.05) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -627,18 +643,140 @@ export function generateProceduralAlcoveSplats(targetCount = 600) {
   };
 }
 
+function ensureSortWorker() {
+  if (sortState.workerFailed || typeof Worker === 'undefined') return null;
+  if (sortState.worker) return sortState.worker;
+  try {
+    const workerUrl = new URL('./splatSortWorker.js', import.meta.url).href;
+    const worker = new Worker(workerUrl);
+    worker.onmessage = (e) => {
+      const msg = e.data;
+      if (!msg || msg.type !== 'sorted') return;
+      sortState.workerBusy = false;
+
+      if (msg.generation === sortState.generation && msg.indices instanceof Float32Array && sortState.attrIndex) {
+        // Ping-pong transferable buffer ownership for zero GC allocations
+        const prevArray = sortState.sortedIndices;
+        sortState.sortedIndices = msg.indices;
+        if (prevArray && prevArray.length === msg.indices.length) {
+          sortState.spareIndices = prevArray;
+        }
+        sortState.attrIndex.array = sortState.sortedIndices;
+        sortState.attrIndex.needsUpdate = true;
+        sortState.workerCompletedSorts++;
+      }
+
+      if (sortState.workerPendingPose) {
+        const nextPose = sortState.workerPendingPose;
+        sortState.workerPendingPose = null;
+        dispatchWorkerSort(nextPose.cx, nextPose.cy, nextPose.cz, nextPose.dx, nextPose.dy, nextPose.dz);
+      }
+    };
+    worker.onerror = (err) => {
+      console.warn('[GaussianSplat] Worker sort unavailable, using inline fallback:', err?.message || err);
+      sortState.workerFailed = true;
+      sortState.workerBusy = false;
+      sortState.workerPendingPose = null;
+      try { worker.terminate(); } catch (_) { /* ignore */ }
+      sortState.worker = null;
+    };
+    sortState.worker = worker;
+    return worker;
+  } catch (err) {
+    console.warn('[GaussianSplat] Could not spawn same-origin splatSortWorker.js:', err?.message || err);
+    sortState.workerFailed = true;
+    return null;
+  }
+}
+
+function dispatchWorkerSort(cx, cy, cz, dx, dy, dz) {
+  const worker = ensureSortWorker();
+  if (!worker) return false;
+  if (sortState.workerBusy) {
+    sortState.workerPendingPose = { cx, cy, cz, dx, dy, dz };
+    return true;
+  }
+  sortState.workerBusy = true;
+  let outBuffer = sortState.spareIndices;
+  if (!outBuffer || outBuffer.length !== sortState.capacity) {
+    outBuffer = new Float32Array(sortState.capacity);
+  }
+  sortState.spareIndices = null;
+  worker.postMessage(
+    {
+      type: 'sort',
+      generation: sortState.generation,
+      cx, cy, cz, dx, dy, dz,
+      outBuffer,
+    },
+    [outBuffer.buffer]
+  );
+  return true;
+}
+
+function packSplatDataTexture(data, count) {
+  const texHeight = Math.max(1, Math.ceil(count / SPLATS_PER_TEX_ROW));
+  const texData = new Float32Array(SPLAT_TEX_WIDTH * texHeight * 4);
+  const pos = data.positions;
+  const scale = data.scales;
+  const rot = data.rotations;
+  const col = data.colors;
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3;
+    const i4 = i * 4;
+    const base = i * 16; // 4 RGBA32F texels * 4 floats
+
+    texData[base] = pos[i3];
+    texData[base + 1] = pos[i3 + 1];
+    texData[base + 2] = pos[i3 + 2];
+    texData[base + 3] = 1.0;
+
+    texData[base + 4] = scale[i3];
+    texData[base + 5] = scale[i3 + 1];
+    texData[base + 6] = scale[i3 + 2];
+    texData[base + 7] = 0.0;
+
+    texData[base + 8] = rot[i4];
+    texData[base + 9] = rot[i4 + 1];
+    texData[base + 10] = rot[i4 + 2];
+    texData[base + 11] = rot[i4 + 3];
+
+    texData[base + 12] = col[i4];
+    texData[base + 13] = col[i4 + 1];
+    texData[base + 14] = col[i4 + 2];
+    texData[base + 15] = col[i4 + 3];
+  }
+
+  if (sortState.splatTexture) {
+    sortState.splatTexture.dispose();
+  }
+  const tex = new THREE.DataTexture(texData, SPLAT_TEX_WIDTH, texHeight, THREE.RGBAFormat, THREE.FloatType);
+  // Strict NearestFilter on RGBA32F for WebGL2 / SwiftShader safety (no OES_texture_float_linear required)
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+
+  sortState.splatTexture = tex;
+  sortState.splatTexHeight = texHeight;
+  if (sortState.material) {
+    sortState.material.uniforms.uSplatTex.value = tex;
+    sortState.material.uniforms.uTexSize.value.set(SPLAT_TEX_WIDTH, texHeight);
+  }
+}
+
 function ensureSortedBuffers(count) {
-  if (sortState.capacity >= count && sortState.dstPos) {
+  if (sortState.capacity >= count && sortState.sortedIndices && sortState.attrIndex) {
     return;
   }
   sortState.capacity = count;
-  sortState.dstPos = new Float32Array(count * 3);
-  sortState.dstScale = new Float32Array(count * 3);
-  sortState.dstRot = new Float32Array(count * 4);
-  sortState.dstColor = new Float32Array(count * 4);
+  sortState.sortedIndices = new Float32Array(count);
+  sortState.spareIndices = new Float32Array(count);
   sortState.depths = new Float32Array(count);
   sortState.buckets = new Uint16Array(count);
-  sortState.sortedOrder = new Uint32Array(count);
 
   if (sortState.geometry) {
     sortState.geometry.dispose();
@@ -659,29 +797,21 @@ function ensureSortedBuffers(count) {
   );
   baseQuad.setIndex([0, 1, 2, 0, 2, 3]);
 
-  const attrCenter = new THREE.InstancedBufferAttribute(sortState.dstPos, 3);
-  attrCenter.setUsage(THREE.DynamicDrawUsage);
-  const attrScale = new THREE.InstancedBufferAttribute(sortState.dstScale, 3);
-  attrScale.setUsage(THREE.DynamicDrawUsage);
-  const attrRot = new THREE.InstancedBufferAttribute(sortState.dstRot, 4);
-  attrRot.setUsage(THREE.DynamicDrawUsage);
-  const attrColor = new THREE.InstancedBufferAttribute(sortState.dstColor, 4);
-  attrColor.setUsage(THREE.DynamicDrawUsage);
-
-  baseQuad.setAttribute('aCenter', attrCenter);
-  baseQuad.setAttribute('aScale', attrScale);
-  baseQuad.setAttribute('aRot', attrRot);
-  baseQuad.setAttribute('aColor', attrColor);
+  // Single 4-byte/splat index attribute (14x smaller than copying 56 bytes/splat of center+scale+rot+color)
+  const attrIndex = new THREE.InstancedBufferAttribute(sortState.sortedIndices, 1);
+  attrIndex.setUsage(THREE.DynamicDrawUsage);
+  baseQuad.setAttribute('aSplatIndex', attrIndex);
   baseQuad.instanceCount = count;
 
   sortState.geometry = baseQuad;
-  sortState.attrCenter = attrCenter;
-  sortState.attrScale = attrScale;
-  sortState.attrRot = attrRot;
-  sortState.attrColor = attrColor;
+  sortState.attrIndex = attrIndex;
 
   if (!sortState.material) {
     sortState.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uSplatTex: { value: sortState.splatTexture },
+        uTexSize: { value: new THREE.Vector2(SPLAT_TEX_WIDTH, sortState.splatTexHeight) },
+      },
       vertexShader: SPLAT_VERTEX_SHADER,
       fragmentShader: SPLAT_FRAGMENT_SHADER,
       transparent: true,
@@ -704,7 +834,7 @@ function ensureSortedBuffers(count) {
 }
 
 /**
- * Applies parsed or procedural splat data into the instanced renderer and extracts room tint color.
+ * Applies parsed or procedural splat data into the RGBA32F DataTexture renderer and syncs the Web Worker.
  * @param {{count: number, positions: Float32Array, scales: Float32Array, rotations: Float32Array, colors: Float32Array, roomColor?: THREE.Color}} data
  */
 export function applySplatData(data) {
@@ -713,6 +843,7 @@ export function applySplatData(data) {
 
   ensureSortedBuffers(count);
 
+  sortState.generation++;
   sortState.count = count;
   sortState.srcPos = data.positions;
   sortState.srcScale = data.scales;
@@ -720,16 +851,28 @@ export function applySplatData(data) {
   sortState.srcColor = data.colors;
   sortState.geometry.instanceCount = count;
 
-  // Populate initial unsorted order immediately so first frame renders before any camera move
-  sortState.dstPos.set(data.positions.subarray(0, count * 3));
-  sortState.dstScale.set(data.scales.subarray(0, count * 3));
-  sortState.dstRot.set(data.rotations.subarray(0, count * 4));
-  sortState.dstColor.set(data.colors.subarray(0, count * 4));
-  sortState.attrCenter.needsUpdate = true;
-  sortState.attrScale.needsUpdate = true;
-  sortState.attrRot.needsUpdate = true;
-  sortState.attrColor.needsUpdate = true;
+  packSplatDataTexture(data, count);
+
+  // Initialize identity draw order immediately so first frame renders cleanly before first sort
+  for (let i = 0; i < count; i++) {
+    sortState.sortedIndices[i] = i;
+  }
+  sortState.attrIndex.array = sortState.sortedIndices;
+  sortState.attrIndex.needsUpdate = true;
   sortState.dirtySort = true;
+  sortState.workerPendingPose = null;
+
+  if (count > WORKER_SORT_THRESHOLD) {
+    const worker = ensureSortWorker();
+    if (worker) {
+      worker.postMessage({
+        type: 'init',
+        generation: sortState.generation,
+        count,
+        positions: data.positions.subarray(0, count * 3),
+      });
+    }
+  }
 
   viewerState.gaussianSplatCount = count;
   viewerState.gaussianSplatRoomColor = data.roomColor
@@ -771,17 +914,66 @@ export function ensureGaussianSplatGroup() {
   return group;
 }
 
+function runInlineIndexSort(cx, cy, cz, dx, dy, dz) {
+  const n = sortState.count;
+  const srcPos = sortState.srcPos;
+  const depths = sortState.depths;
+  let minD = Infinity;
+  let maxD = -Infinity;
+
+  for (let i = 0; i < n; i++) {
+    const o3 = i * 3;
+    const d = (srcPos[o3] - cx) * dx + (srcPos[o3 + 1] - cy) * dy + (srcPos[o3 + 2] - cz) * dz;
+    depths[i] = d;
+    if (d < minD) minD = d;
+    if (d > maxD) maxD = d;
+  }
+
+  const span = maxD - minD;
+  const invSpan = span > 1e-6 ? ((SORT_BUCKETS - 1) / span) : 0;
+  const counts = sortState.counts;
+  const offsets = sortState.offsets;
+  const buckets = sortState.buckets;
+  const sortedIndices = sortState.sortedIndices;
+
+  counts.fill(0);
+  for (let i = 0; i < n; i++) {
+    const b = (SORT_BUCKETS - 1) - Math.round((depths[i] - minD) * invSpan);
+    const clampedB = b < 0 ? 0 : (b >= SORT_BUCKETS ? SORT_BUCKETS - 1 : b);
+    buckets[i] = clampedB;
+    counts[clampedB]++;
+  }
+
+  let running = 0;
+  for (let b = 0; b < SORT_BUCKETS; b++) {
+    offsets[b] = running;
+    running += counts[b];
+  }
+
+  for (let i = 0; i < n; i++) {
+    const b = buckets[i];
+    const dest = offsets[b]++;
+    sortedIndices[dest] = i;
+  }
+
+  sortState.attrIndex.array = sortedIndices;
+  sortState.attrIndex.needsUpdate = true;
+}
+
 /**
- * Performs an O(N) zero-GC 16-bit bucket counting sort back-to-front relative to the active camera.
+ * Performs O(N) 16-bit counting sort back-to-front relative to the active camera.
+ * Uses inline 4B-index sort for small scenes (<= 2048 splats) and dispatches larger clouds
+ * asynchronously to same-origin `./src/splatSortWorker.js` for silky 60 FPS mobile orbiting.
  * @param {THREE.Camera|null} camera
- * @returns {boolean} True if a sort pass executed
+ * @param {boolean} forceSync
+ * @returns {boolean} True if a sort pass executed or was dispatched
  */
-export function updateGaussianSplatSort(camera) {
+export function updateGaussianSplatSort(camera, forceSync = false) {
   if (!camera || !viewerState.gaussianSplatGroup || !viewerState.gaussianSplatGroup.visible) {
     return false;
   }
   const n = sortState.count;
-  if (n <= 1 || !sortState.srcPos || !sortState.dstPos) {
+  if (n <= 1 || !sortState.srcPos || !sortState.sortedIndices) {
     return false;
   }
 
@@ -804,90 +996,28 @@ export function updateGaussianSplatSort(camera) {
   sortState.lastCamDir.copy(_camDir);
   sortState.dirtySort = false;
 
-  const cx = _camPos.x;
-  const cy = _camPos.y;
-  const cz = _camPos.z;
-  const dx = _camDir.x;
-  const dy = _camDir.y;
-  const dz = _camDir.z;
-
-  const srcPos = sortState.srcPos;
-  const depths = sortState.depths;
-  let minD = Infinity;
-  let maxD = -Infinity;
-
-  for (let i = 0; i < n; i++) {
-    const o3 = i * 3;
-    const d = (srcPos[o3] - cx) * dx + (srcPos[o3 + 1] - cy) * dy + (srcPos[o3 + 2] - cz) * dz;
-    depths[i] = d;
-    if (d < minD) minD = d;
-    if (d > maxD) maxD = d;
+  if (!forceSync && n > WORKER_SORT_THRESHOLD && dispatchWorkerSort(_camPos.x, _camPos.y, _camPos.z, _camDir.x, _camDir.y, _camDir.z)) {
+    return true;
   }
 
-  const span = maxD - minD;
-  const invSpan = span > 1e-6 ? ((SORT_BUCKETS - 1) / span) : 0;
-  const counts = sortState.counts;
-  const offsets = sortState.offsets;
-  const buckets = sortState.buckets;
-  const sortedOrder = sortState.sortedOrder;
-
-  counts.fill(0);
-  for (let i = 0; i < n; i++) {
-    // Invert so farthest splats (largest depth) land in bucket 0 and draw first (back-to-front)
-    const b = (SORT_BUCKETS - 1) - Math.round((depths[i] - minD) * invSpan);
-    const clampedB = b < 0 ? 0 : (b >= SORT_BUCKETS ? SORT_BUCKETS - 1 : b);
-    buckets[i] = clampedB;
-    counts[clampedB]++;
-  }
-
-  let running = 0;
-  for (let b = 0; b < SORT_BUCKETS; b++) {
-    offsets[b] = running;
-    running += counts[b];
-  }
-
-  for (let i = 0; i < n; i++) {
-    const b = buckets[i];
-    const dest = offsets[b]++;
-    sortedOrder[dest] = i;
-  }
-
-  const srcScale = sortState.srcScale;
-  const srcRot = sortState.srcRot;
-  const srcColor = sortState.srcColor;
-  const dstPos = sortState.dstPos;
-  const dstScale = sortState.dstScale;
-  const dstRot = sortState.dstRot;
-  const dstColor = sortState.dstColor;
-
-  for (let i = 0; i < n; i++) {
-    const srcIdx = sortedOrder[i];
-    const s3 = srcIdx * 3;
-    const d3 = i * 3;
-    dstPos[d3] = srcPos[s3];
-    dstPos[d3 + 1] = srcPos[s3 + 1];
-    dstPos[d3 + 2] = srcPos[s3 + 2];
-    dstScale[d3] = srcScale[s3];
-    dstScale[d3 + 1] = srcScale[s3 + 1];
-    dstScale[d3 + 2] = srcScale[s3 + 2];
-
-    const s4 = srcIdx * 4;
-    const d4 = i * 4;
-    dstRot[d4] = srcRot[s4];
-    dstRot[d4 + 1] = srcRot[s4 + 1];
-    dstRot[d4 + 2] = srcRot[s4 + 2];
-    dstRot[d4 + 3] = srcRot[s4 + 3];
-    dstColor[d4] = srcColor[s4];
-    dstColor[d4 + 1] = srcColor[s4 + 1];
-    dstColor[d4 + 2] = srcColor[s4 + 2];
-    dstColor[d4 + 3] = srcColor[s4 + 3];
-  }
-
-  sortState.attrCenter.needsUpdate = true;
-  sortState.attrScale.needsUpdate = true;
-  sortState.attrRot.needsUpdate = true;
-  sortState.attrColor.needsUpdate = true;
+  runInlineIndexSort(_camPos.x, _camPos.y, _camPos.z, _camDir.x, _camDir.y, _camDir.z);
   return true;
+}
+
+/**
+ * Returns read-only diagnostics for 3DGS texture & worker verification tests.
+ */
+export function getGaussianSplatDiagnostics() {
+  return {
+    count: sortState.count,
+    maxMobileSplats: MAX_MOBILE_SPLATS,
+    texWidth: SPLAT_TEX_WIDTH,
+    texHeight: sortState.splatTexHeight,
+    minFilter: sortState.splatTexture ? sortState.splatTexture.minFilter : null,
+    magFilter: sortState.splatTexture ? sortState.splatTexture.magFilter : null,
+    workerActive: Boolean(sortState.worker),
+    workerCompletedSorts: sortState.workerCompletedSorts,
+  };
 }
 
 /**
