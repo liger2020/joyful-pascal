@@ -805,13 +805,13 @@ def run_extraction(
                     skeleton_mp4.parent.mkdir(parents=True, exist_ok=True)
                     skel_w = vid_w - (vid_w % 2)
                     skel_h = vid_h - (vid_h % 2)
-                    skel_container = av.open(str(skeleton_mp4), mode="w")
+                    skel_container = av.open(str(skeleton_mp4), mode="w", format="mp4", options={"movflags": "+faststart"})
                     rate_frac = Fraction(native_fps).limit_denominator(1001)
                     skel_stream = skel_container.add_stream("libx264", rate=rate_frac)
                     skel_stream.width = max(2, skel_w)
                     skel_stream.height = max(2, skel_h)
                     skel_stream.pix_fmt = "yuv420p"
-                    skel_stream.options = {"crf": "20", "preset": "fast", "movflags": "+faststart"}
+                    skel_stream.options = {"crf": "20", "preset": "fast"}
 
             bboxes = wb.det_model(bgr)
             picked_bb, track_status = tracker.update(bboxes)
@@ -875,6 +875,8 @@ def run_extraction(
                 )
                 ov_crop = ov[:skel_h, :skel_w]
                 vf = av.VideoFrame.from_ndarray(ov_crop, format="bgr24")
+                vf.pts = idx
+                vf.time_base = Fraction(1, rate_frac) if isinstance(rate_frac, int) else (1 / rate_frac)
                 for pkt in skel_stream.encode(vf):
                     skel_container.mux(pkt)
 

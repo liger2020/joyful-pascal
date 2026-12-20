@@ -229,7 +229,7 @@ namespace JoyfulPascal.Companion
             }
             if (_angleBtnLabel != null)
             {
-                string angle = bridge?.CameraDirector != null
+                string angle = bridge != null && bridge.CameraDirector != null
                     ? bridge.CameraDirector.CurrentViewName
                     : CameraAngles[_angleIndex];
                 _angleBtnLabel.text = $"Angle: {angle}";

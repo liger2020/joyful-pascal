@@ -104,6 +104,31 @@ export function upgradeStageWithAuthoredGlb(slug, parentGroup, proceduralFallbac
 
     if (proceduralFallback) {
       proceduralFallback.visible = false;
+      const disposedMats = new Set();
+      proceduralFallback.traverse((node) => {
+        if (node && node.isMesh) {
+          if (node.geometry && typeof node.geometry.dispose === 'function') {
+            node.geometry.dispose();
+          }
+          const fmats = node.material ? (Array.isArray(node.material) ? node.material : [node.material]) : [];
+          for (const fm of fmats) {
+            if (fm && !disposedMats.has(fm)) {
+              disposedMats.add(fm);
+              if (typeof fm.dispose === 'function') fm.dispose();
+            }
+          }
+        }
+      });
+      if (disposedMats.size > 0) {
+        for (let i = stageRealismMaterials.length - 1; i >= 0; i--) {
+          if (disposedMats.has(stageRealismMaterials[i])) {
+            stageRealismMaterials.splice(i, 1);
+          }
+        }
+      }
+      if (proceduralFallback.parent) {
+        proceduralFallback.parent.remove(proceduralFallback);
+      }
     }
     parentGroup.add(authoredRoot);
     viewerState[stateFlagKey] = true;

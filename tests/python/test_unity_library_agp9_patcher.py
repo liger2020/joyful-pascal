@@ -180,3 +180,64 @@ def test_patcher_is_idempotent(tmp_path: Path) -> None:
 
     assert second_gradle == first_gradle
     assert second_manifest == first_manifest
+    assert first_gradle.count("api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])") == 1
+    assert 'keepDebugSymbols.add("**/libil2cpp.usym.so")' in first_gradle
+
+
+def test_patcher_handles_comments_escapes_missing_packaging_and_game_activity() -> None:
+    tricky_gradle = """
+buildscript {
+    // comment with unmatched brace } and apostrophe don't
+    /* block comment with { and } */
+    ext.path = "C:\\\\Unity\\\\"
+    repositories { google() }
+}
+apply plugin: 'com.android.library'
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar'])
+    implementation(name: 'unity-classes', ext: 'jar')
+}
+android {
+    compileSdkVersion 35
+    defaultConfig {
+        minSdkVersion 26
+        ndk {
+            abiFilters("armeabi-v7a", "arm64-v8a")
+        }
+    }
+}
+"""
+    patched, stats = patcher.patch_unity_build_gradle(tricky_gradle, compile_sdk=36, min_sdk=31)
+    assert stats["stripped_forbidden_blocks"] >= 1
+    assert "buildscript" not in patched
+    assert "abiFilters 'arm64-v8a'" in patched
+    assert "armeabi-v7a" not in patched
+    assert patched.count("api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])") == 1
+    assert 'keepDebugSymbols.add("**/libil2cpp.usym.so")' in patched
+
+    game_act_manifest = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    package="com.unity3d.player">
+    <application tools:replace="android:label">
+        <activity android:name="com.unity3d.player.UnityPlayerGameActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"""
+    sanitized, _ = patcher.sanitize_unity_manifest(game_act_manifest)
+    assert 'xmlns:tools="http://schemas.android.com/tools"' in sanitized
+    assert 'tools:replace="android:label"' in sanitized
+    assert 'exported="false"' in sanitized
+    assert "android.intent.action.MAIN" not in sanitized
+
+
+def test_patcher_raises_on_unclosed_groovy_block() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="Unclosed Groovy block"):
+        patcher.patch_unity_build_gradle("buildscript {\n    repositories {\n")

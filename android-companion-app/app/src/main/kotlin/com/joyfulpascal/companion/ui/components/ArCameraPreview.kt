@@ -294,6 +294,8 @@ internal class ArCameraController(
     }
   }
 
+  private var previewSurface: Surface? = null
+
   private fun createCameraPreviewSession(camera: CameraDevice, st: SurfaceTexture) {
     synchronized(lock) {
       val handler = backgroundHandler ?: return
@@ -302,7 +304,9 @@ internal class ArCameraController(
           if (surfaceWidth > 0) surfaceWidth else 1920,
           if (surfaceHeight > 0) surfaceHeight else 1080
         )
+        runCatching { previewSurface?.release() }
         val surface = Surface(st)
+        previewSurface = surface
         val previewRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
           addTarget(surface)
           set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
@@ -390,6 +394,13 @@ internal class ArCameraController(
         // Safe disposal
       }
       cameraDevice = null
+
+      try {
+        previewSurface?.release()
+      } catch (e: Exception) {
+        // Safe disposal
+      }
+      previewSurface = null
 
       // Unregister SensorEventListener strictly BEFORE stopping the background HandlerThread
       unregisterLightSensorLocked()

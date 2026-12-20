@@ -210,7 +210,7 @@ Shader "JoyfulPascal/AnimeCelToon"
                 half3 lit = lerp(shadeAlb, baseAlb, ramp) * light.color;
 
                 // Crisp anime cel specular band smoothly transitioning toward Blinn-Phong with _MiyukiRoomRealismBlend
-                half3 H = normalize(light.direction + V);
+                half3 H = (half3)SafeNormalize((float3)light.direction + (float3)V);
                 half ndoth = saturate(dot(N, H));
                 half celSpec = smoothstep(_SpecSize - 0.015h, _SpecSize + 0.015h, ndoth) * celRamp * _SpecIntensity;
                 half pbrSpecPower = lerp(24.0h, 96.0h, saturate(_SpecSize));
@@ -301,9 +301,9 @@ Shader "JoyfulPascal/AnimeCelToon"
                         nTS.z = max(nTS.z, 0.45h);
                         nTS = normalize(nTS);
                         float3 N_geo = (float3)N;
-                        float3 T_ws = normalize(input.tangentWS - N_geo * dot(N_geo, input.tangentWS));
-                        float3 B_ws = normalize(input.bitangentWS - N_geo * dot(N_geo, input.bitangentWS));
-                        N = (half3)normalize(T_ws * nTS.x + B_ws * nTS.y + N_geo * nTS.z);
+                        float3 T_ws = SafeNormalize(input.tangentWS - N_geo * dot(N_geo, input.tangentWS));
+                        float3 B_ws = SafeNormalize(input.bitangentWS - N_geo * dot(N_geo, input.bitangentWS));
+                        N = (half3)SafeNormalize(T_ws * nTS.x + B_ws * nTS.y + N_geo * nTS.z);
                     }
                 }
                 half3 V = normalize(GetWorldSpaceViewDir(input.positionWS));
@@ -336,7 +336,7 @@ Shader "JoyfulPascal/AnimeCelToon"
                     half depthGrad = lerp(0.68h, 1.05h, smoothstep(0.25h, 0.95h, (half)r));
                     half meniscus = smoothstep(0.82h, 0.96h, (half)r) * 0.22h;
                     Light mainL = GetMainLight();
-                    half3 H = normalize(mainL.direction + V);
+                    half3 H = (half3)SafeNormalize((float3)mainL.direction + (float3)V);
                     half teaSpec = smoothstep(0.91h, 0.97h, saturate(dot(N, H))) * 0.72h;
                     half3 teaCol = _BaseColor.rgb * depthGrad + half3(1.0h, 0.88h, 0.62h) * (teaSpec + meniscus);
                     return half4(teaCol, saturate(_BaseColor.a + teaSpec * 0.2h));

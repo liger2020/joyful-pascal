@@ -560,18 +560,24 @@ def smooth_confidence_series(
 def detect_and_fix_lr_swaps(
     joints: Dict[str, np.ndarray],
     joint_scores: Optional[Dict[str, np.ndarray]] = None,
+    swap_masks_out: Optional[Dict[str, np.ndarray]] = None,
 ) -> Tuple[Dict[str, np.ndarray], Optional[Dict[str, np.ndarray]], int]:
     """
     Detects and fixes Left/Right label swaps in side/back views using temporal velocity
     continuity and parent-child bone-length consistency.
+    When `swap_masks_out` is provided, records per-frame boolean swap masks keyed by distal group
+    (`"wrist"`, `"ankle"`, etc.) so paired auxiliary hand/finger arrays can stay in sync.
     """
     j = {k: v.astype(np.float64).copy() for k, v in joints.items()}
     sc = {k: v.astype(np.float64).copy() for k, v in joint_scores.items()} if joint_scores is not None else None
     t_len = j["hips"].shape[0]
     if t_len < 2:
+        if swap_masks_out is not None:
+            swap_masks_out["wrist"] = np.zeros((t_len,), dtype=bool)
         return j, sc, 0
 
     swaps_fixed = 0
+    wrist_swapped = np.zeros((t_len,), dtype=bool)
 
     def _swap_at(t: int, keys_l: Tuple[str, ...], keys_r: Tuple[str, ...]) -> None:
         for kl, kr in zip(keys_l, keys_r):
@@ -626,8 +632,12 @@ def detect_and_fix_lr_swaps(
             len_bad_swap = has_parent and len_keep > 0.10 and len_swap < 0.45 * len_keep and d_swap <= d_keep + 0.12
             if vel_swap or len_bad_swap:
                 _swap_at(t, keys_l, keys_r)
+                if kl0 == "l_wrist":
+                    wrist_swapped[t] = not wrist_swapped[t]
                 swaps_fixed += 1
 
+    if swap_masks_out is not None:
+        swap_masks_out["wrist"] = wrist_swapped
     return j, sc, swaps_fixed
 
 
@@ -1882,8 +1892,31 @@ def solve_motion(
     if t_len < 2:
         raise ValueError(f"Need at least 2 frames to solve motion (got {t_len}).")
 
-    # 1. Detect & recover L/R label swaps before temporal filtering
-    joints_unswapped, scores_unswapped, lr_swaps_fixed = detect_and_fix_lr_swaps(joints_raw, joint_scores_raw)
+    # 1. Detect & recover L/R label swaps before temporal filtering (keeping hand features synced)
+    lr_swap_masks: Dict[str, np.ndarray] = {}
+    joints_unswapped, scores_unswapped, lr_swaps_fixed = detect_and_fix_lr_swaps(
+        joints_raw, joint_scores_raw, swap_masks_out=lr_swap_masks
+    )
+
+    l_hand_conf_raw = canon["l_hand_conf"].copy()
+    r_hand_conf_raw = canon["r_hand_conf"].copy()
+    l_curls_raw = canon["l_curls"].copy()
+    r_curls_raw = canon["r_curls"].copy()
+    l_splays_raw = canon["l_splays"].copy()
+    r_splays_raw = canon["r_splays"].copy()
+    l_thumb_opp_raw = canon["l_thumb_opp"].copy()
+    r_thumb_opp_raw = canon["r_thumb_opp"].copy()
+    wrist_mask = lr_swap_masks.get("wrist")
+    if wrist_mask is not None and bool(np.any(wrist_mask)):
+        for l_arr, r_arr in (
+            (l_hand_conf_raw, r_hand_conf_raw),
+            (l_curls_raw, r_curls_raw),
+            (l_splays_raw, r_splays_raw),
+            (l_thumb_opp_raw, r_thumb_opp_raw),
+        ):
+            tmp_h = l_arr[wrist_mask].copy()
+            l_arr[wrist_mask] = r_arr[wrist_mask]
+            r_arr[wrist_mask] = tmp_h
 
     # 2. Confidence-gated Hampel + confidence-weighted zero-phase smoothing
     j_names = sorted(joints_unswapped.keys())
@@ -1895,19 +1928,19 @@ def solve_motion(
     )
     j: Dict[str, np.ndarray] = {name: j_smooth[:, idx] for idx, name in enumerate(j_names)}
 
-    hand_sc_l = np.broadcast_to(canon["l_hand_conf"][:, None], canon["l_curls"].shape)
-    hand_sc_r = np.broadcast_to(canon["r_hand_conf"][:, None], canon["r_curls"].shape)
-    l_curls, _ = smooth_confidence_series(canon["l_curls"], hand_sc_l, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.5 if butter_cutoff is None else butter_cutoff)
-    r_curls, _ = smooth_confidence_series(canon["r_curls"], hand_sc_r, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.5 if butter_cutoff is None else butter_cutoff)
+    hand_sc_l = np.broadcast_to(l_hand_conf_raw[:, None], l_curls_raw.shape)
+    hand_sc_r = np.broadcast_to(r_hand_conf_raw[:, None], r_curls_raw.shape)
+    l_curls, _ = smooth_confidence_series(l_curls_raw, hand_sc_l, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.5 if butter_cutoff is None else butter_cutoff)
+    r_curls, _ = smooth_confidence_series(r_curls_raw, hand_sc_r, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.5 if butter_cutoff is None else butter_cutoff)
     l_curls = np.clip(l_curls, 0.04, 1.10)
     r_curls = np.clip(r_curls, 0.04, 1.10)
 
-    splay_sc_l = np.broadcast_to(canon["l_hand_conf"][:, None], canon["l_splays"].shape)
-    splay_sc_r = np.broadcast_to(canon["r_hand_conf"][:, None], canon["r_splays"].shape)
-    l_splays, _ = smooth_confidence_series(canon["l_splays"], splay_sc_l, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
-    r_splays, _ = smooth_confidence_series(canon["r_splays"], splay_sc_r, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
-    l_thumb_opp, _ = smooth_confidence_series(canon["l_thumb_opp"], canon["l_hand_conf"], fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
-    r_thumb_opp, _ = smooth_confidence_series(canon["r_thumb_opp"], canon["r_hand_conf"], fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
+    splay_sc_l = np.broadcast_to(l_hand_conf_raw[:, None], l_splays_raw.shape)
+    splay_sc_r = np.broadcast_to(r_hand_conf_raw[:, None], r_splays_raw.shape)
+    l_splays, _ = smooth_confidence_series(l_splays_raw, splay_sc_l, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
+    r_splays, _ = smooth_confidence_series(r_splays_raw, splay_sc_r, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
+    l_thumb_opp, _ = smooth_confidence_series(l_thumb_opp_raw, l_hand_conf_raw, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
+    r_thumb_opp, _ = smooth_confidence_series(r_thumb_opp_raw, r_hand_conf_raw, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
 
     face_raw = canon["face_exprs"]
     if no_face:
@@ -1927,7 +1960,7 @@ def solve_motion(
     # 3. Body frames (pelvis, chest, head quaternions) + limb directions + ankles + pelvis-reach
     frames = _solve_body_frames(j, fps=native_fps, smooth_preset=smooth, butter_cutoff=butter_cutoff, use_one_euro=use_one_euro)
     limbs = _solve_limbs_and_ankles(
-        j, frames, canon["l_hand_conf"], canon["r_hand_conf"],
+        j, frames, l_hand_conf_raw, r_hand_conf_raw,
         fps=native_fps, loop=loop, max_root_xz=max_root_xz, static_camera=static_camera,
     )
 

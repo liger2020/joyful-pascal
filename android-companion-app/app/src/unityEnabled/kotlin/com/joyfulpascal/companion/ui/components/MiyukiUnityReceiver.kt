@@ -38,6 +38,7 @@ object MiyukiUnityReceiver {
   @JvmStatic
   fun onBridgeReady(@Suppress("UNUSED_PARAMETER") payload: String = "") {
     if (payload.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    UnityPlayerSingletonHolder.markBridgeReady()
     mainHandler.post { activeBackend?.onUnityBridgeReady() }
   }
 

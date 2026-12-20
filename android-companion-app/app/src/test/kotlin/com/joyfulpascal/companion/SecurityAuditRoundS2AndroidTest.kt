@@ -173,7 +173,7 @@ class SecurityAuditRoundS2AndroidTest {
 
     // 2. MainScreenViewModel rejects unsolicited & oversized snapshots, accepts solicited valid snapshot
     val (app, _) = createTestApp()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val vm = MainScreenViewModel(
       application = app,
       repository = repo,

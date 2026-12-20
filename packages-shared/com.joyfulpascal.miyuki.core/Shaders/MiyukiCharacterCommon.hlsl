@@ -22,7 +22,7 @@ inline float3 GetCharacterKeyDirection(float3 mainLightDirWS)
 {
     if (_MiyukiCharKeyDir.w > 0.01 && dot(_MiyukiCharKeyDir.xyz, _MiyukiCharKeyDir.xyz) > 0.01)
     {
-        return normalize(lerp(mainLightDirWS, normalize(_MiyukiCharKeyDir.xyz), saturate(_MiyukiCharKeyDir.w)));
+        return SafeNormalize(lerp(mainLightDirWS, SafeNormalize(_MiyukiCharKeyDir.xyz), saturate(_MiyukiCharKeyDir.w)));
     }
     return mainLightDirWS;
 }
@@ -62,10 +62,10 @@ inline float3 DecodeSmoothOutlineNormalOS(float3 normalOS, float4 tangentOS, flo
     {
         return N;
     }
-    T = normalize(T - N * dot(N, T));
+    T = SafeNormalize(T - N * dot(N, T));
     float3 B = cross(N, T) * (tangentOS.w < 0.0 ? -1.0 : 1.0);
     float3 smoothOS = T * ts.x + B * ts.y + N * ts.z;
-    return normalize(smoothOS);
+    return SafeNormalize(smoothOS);
 }
 
 inline float4 ComputeMiyukiOutlinePositionCS(

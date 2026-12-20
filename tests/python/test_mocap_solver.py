@@ -197,8 +197,11 @@ def test_lr_swap_recovery():
         joints["l_wrist"][t], joints["r_wrist"][t] = orig_rw[t].copy(), orig_lw[t].copy()
         joints["l_ankle"][t], joints["r_ankle"][t] = orig_ra[t].copy(), orig_la[t].copy()
 
-    fixed, _, count = solver.detect_and_fix_lr_swaps(joints)
+    swap_masks = {}
+    fixed, _, count = solver.detect_and_fix_lr_swaps(joints, swap_masks_out=swap_masks)
     assert count >= 2
+    assert "wrist" in swap_masks
+    assert list(np.where(swap_masks["wrist"])[0]) == [10, 11, 12]
     assert np.allclose(fixed["l_wrist"], orig_lw, atol=1e-6)
     assert np.allclose(fixed["r_wrist"], orig_rw, atol=1e-6)
     assert np.allclose(fixed["l_ankle"], orig_la, atol=1e-6)

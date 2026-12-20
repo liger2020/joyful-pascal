@@ -116,15 +116,15 @@ Shader "JoyfulPascal/AAAAnimeEye"
                     float pupilMask = saturate(1.0 - rad);
 
                     // Cornea parallax UV refraction in tangent space + 2nd-order micro-jiggle + emotional dilation
-                    float3 T = normalize(input.tangentWS);
-                    float3 B = normalize(input.bitangentWS);
+                    float3 T = SafeNormalize(input.tangentWS);
+                    float3 B = SafeNormalize(input.bitangentWS);
                     float2 viewTS = float2(dot(V, T), dot(V, B));
                     float dilationScale = 1.0 - clamp(_EyeDilation, -0.15, 0.25) * 0.14;
                     float2 refractedUv = irisCenter + rel * dilationScale - viewTS * (_ParallaxDepth * pupilMask) + _EyeMicroJiggle * 0.0025;
                     texCol = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, refractedUv).rgb * _Color.rgb;
 
                     // Multi-layer HSR / Blue Archive jewel-grade lower crescent + crystalline radial fiber sparkle
-                    float angle = atan2(rel.y, rel.x);
+                    float angle = (dot(rel, rel) > 1e-8) ? atan2(rel.y, rel.x) : 0.0;
                     float facetWave = 0.55 + 0.45 * cos(angle * 16.0 + viewTS.x * 2.5);
                     float lowerCrescent = smoothstep(0.015, -0.048, rel.y) * smoothstep(0.95, 0.22, rad);
                     float ringGlow = smoothstep(0.32, 0.68, rad) * (1.0 - smoothstep(0.76, 0.96, rad));

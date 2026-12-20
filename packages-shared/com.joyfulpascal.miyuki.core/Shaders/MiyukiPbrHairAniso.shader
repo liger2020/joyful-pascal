@@ -104,7 +104,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
 
             inline float KajiyaKayStrandSpecular(float3 T, float3 V, float3 L, float exponent)
             {
-                float3 H = normalize(L + V);
+                float3 H = SafeNormalize(L + V);
                 float dotTH = dot(T, H);
                 float sinTH = sqrt(max(0.0, 1.0 - dotTH * dotTH));
                 float dirAtten = smoothstep(-1.0, 0.0, dotTH);
@@ -390,13 +390,13 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
                 o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 return o;
             }
-            half4 DepthNormalsFragment(Varyings input) : SV_Target
+            half4 DepthNormalsFragment(Varyings input, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target
             {
                 #if defined(_ALPHATEST_ON)
                     half a = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).a * _BaseColor.a;
                     clip(a - _Cutoff);
                 #endif
-                return half4(NormalizeNormalPerPixel(input.normalWS), 0.0);
+                return half4(NormalizeNormalPerPixel(input.normalWS * IS_FRONT_VFACE(facing, 1.0h, -1.0h)), 0.0);
             }
             ENDHLSL
         }

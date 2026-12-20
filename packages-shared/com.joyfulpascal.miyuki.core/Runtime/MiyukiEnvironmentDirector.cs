@@ -156,6 +156,24 @@ namespace JoyfulPascal.Miyuki.Core
         private MiyukiAvatarContext _context;
         private bool? _lastWeatherBackdropVisible;
         private bool _weatherCaptureHidden;
+        private bool _lookStateDirty = true;
+        private float _lastAutoEvaluatedHour = -100f;
+        private bool _hasLastBackdropKey;
+        private StudioBackdropPreset _lastBackdropPreset;
+        private DanceStageMode _lastDanceStageMode;
+        private bool _lastIsDanceMode;
+        private bool _lastIsArHidden;
+        private bool _lastBackdropActive;
+        private string _lastBackdropMood;
+        private GaussianSplatAsset _lastSplatAsset;
+        private bool _lastExternalLightingOverride;
+        private bool _lastTransparentOverlay;
+        private Shader _cachedPanoramicSkyShader;
+        private string _cachedHdriPath;
+        private Cubemap _cachedHdriCubemap;
+        private GameObject _lastRimTintAvatarRoot;
+        private Color _lastAppliedRimTint;
+        private bool _hasAppliedRimTint;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
@@ -232,6 +250,18 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void OnDestroy()
         {
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Shader.SetGlobalFloat("_MiyukiFogDensity", 0f);
+                Shader.SetGlobalFloat("_MiyukiRainGlassIntensity", 0f);
+                if (_panoramicSkyboxMat != null && RenderSettings.skybox == _panoramicSkyboxMat)
+                {
+                    RenderSettings.skybox = null;
+                }
+            }
+            _baseMToonRimColors.Clear();
+            _hasAppliedRimTint = false;
+            _lastRimTintAvatarRoot = null;
             if (_runtimeParticleMat != null)
             {
                 if (Application.isPlaying) Destroy(_runtimeParticleMat);
@@ -258,12 +288,6 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (_panoramicSkyboxMat != null)
             {
-                if (MiyukiAvatarContext.CanWriteGlobals(_context))
-                {
-                    if (RenderSettings.skybox == _panoramicSkyboxMat) RenderSettings.skybox = null;
-                    Shader.SetGlobalFloat("_MiyukiFogDensity", 0f);
-                    Shader.SetGlobalFloat("_MiyukiRainGlassIntensity", 0f);
-                }
                 if (Application.isPlaying) Destroy(_panoramicSkyboxMat);
                 else DestroyImmediate(_panoramicSkyboxMat);
                 _panoramicSkyboxMat = null;
@@ -415,17 +439,24 @@ namespace JoyfulPascal.Miyuki.Core
             float safeDt = Mathf.Clamp(dt, 0f, 0.15f);
             _weatherTime += safeDt;
 
+            bool needsLookApply = _lookStateDirty || !_hasInitializedState;
+
             if (workPeriod == WorkPeriod.Auto)
             {
-                WorkPeriod autoResolved = ResolveWorkPeriodForHour(GetCurrentLocalHour());
+                float currentHour = GetCurrentLocalHour();
+                WorkPeriod autoResolved = ResolveWorkPeriodForHour(currentHour);
                 if (autoResolved != _lastAutoPeriod)
                 {
                     _lastAutoPeriod = autoResolved;
                     RefreshTargetState(immediate: false);
+                    _lastAutoEvaluatedHour = currentHour;
+                    needsLookApply = true;
                 }
-                else
+                else if (Mathf.Abs(currentHour - _lastAutoEvaluatedHour) > 0.002f)
                 {
-                    _targetState = EvaluateLookForHour(GetCurrentLocalHour());
+                    _targetState = EvaluateLookForHour(currentHour);
+                    _lastAutoEvaluatedHour = currentHour;
+                    needsLookApply = true;
                 }
             }
 
@@ -444,20 +475,77 @@ namespace JoyfulPascal.Miyuki.Core
                     _vistaBlendFactor = 0f;
                     _isBlending = false;
                 }
+                needsLookApply = true;
             }
-            else if (workPeriod == WorkPeriod.Auto)
+            else if (workPeriod == WorkPeriod.Auto && needsLookApply)
             {
                 _currentState = _targetState;
                 EvaluateAutoVistaPair(GetCurrentLocalHour());
             }
 
+            if (!needsLookApply && HasBackdropOrContextStateChanged())
+            {
+                needsLookApply = true;
+            }
+
             float targetRain = weatherPreset == WeatherPreset.LightRain ? 1f : 0f;
             float rainAlpha = 1f - Mathf.Exp(-safeDt / 0.35f);
+            float prevRain = _rainGlassWeight;
             _rainGlassWeight = Mathf.Lerp(_rainGlassWeight, targetRain, rainAlpha);
+            if (Mathf.Abs(_rainGlassWeight - targetRain) < 0.0005f)
+            {
+                _rainGlassWeight = targetRain;
+            }
 
-            ApplyLookState(_currentState);
-            ApplyWeatherShaderEffects(safeDt);
+            if (needsLookApply)
+            {
+                _lookStateDirty = false;
+                ApplyLookState(_currentState);
+            }
+            if (needsLookApply || _rainGlassWeight > 0.001f || prevRain > 0.001f || weatherPreset != WeatherPreset.Clear)
+            {
+                ApplyWeatherShaderEffects(safeDt);
+            }
             _gpuWeather?.Step(safeDt);
+        }
+
+        private bool HasBackdropOrContextStateChanged()
+        {
+            StudioBackdropPreset preset = backdropController != null ? backdropController.ActivePreset : StudioBackdropPreset.CozyStudyDesk;
+            DanceStageMode danceStage = backdropController != null ? backdropController.ActiveDanceStageMode : DanceStageMode.CozyRoomOpenFloor;
+            bool isDance = backdropController != null && backdropController.IsDanceMode;
+            bool isArHidden = backdropController != null && backdropController.IsArHidden;
+            bool isActive = backdropController != null && backdropController.gameObject.activeInHierarchy;
+            string mood = backdropController != null ? backdropController.CurrentMoodPreset : string.Empty;
+            GaussianSplatAsset splatAsset = backdropController != null ? backdropController.ActiveGaussianSplatAsset : null;
+            Camera mainCam = _context != null && _context.MainCamera != null ? _context.MainCamera : Camera.main;
+            bool isTransparent = mainCam != null && mainCam.backgroundColor.a < 0.99f;
+
+            return !_hasLastBackdropKey
+                || _lastBackdropPreset != preset
+                || _lastDanceStageMode != danceStage
+                || _lastIsDanceMode != isDance
+                || _lastIsArHidden != isArHidden
+                || _lastBackdropActive != isActive
+                || !string.Equals(_lastBackdropMood, mood, StringComparison.Ordinal)
+                || _lastSplatAsset != splatAsset
+                || _lastExternalLightingOverride != ExternalLightingOverrideActive
+                || _lastTransparentOverlay != isTransparent;
+        }
+
+        private void RecordAppliedBackdropKey()
+        {
+            _hasLastBackdropKey = true;
+            _lastBackdropPreset = backdropController != null ? backdropController.ActivePreset : StudioBackdropPreset.CozyStudyDesk;
+            _lastDanceStageMode = backdropController != null ? backdropController.ActiveDanceStageMode : DanceStageMode.CozyRoomOpenFloor;
+            _lastIsDanceMode = backdropController != null && backdropController.IsDanceMode;
+            _lastIsArHidden = backdropController != null && backdropController.IsArHidden;
+            _lastBackdropActive = backdropController != null && backdropController.gameObject.activeInHierarchy;
+            _lastBackdropMood = backdropController != null ? backdropController.CurrentMoodPreset : string.Empty;
+            _lastSplatAsset = backdropController != null ? backdropController.ActiveGaussianSplatAsset : null;
+            _lastExternalLightingOverride = ExternalLightingOverrideActive;
+            Camera mainCam = _context != null && _context.MainCamera != null ? _context.MainCamera : Camera.main;
+            _lastTransparentOverlay = mainCam != null && mainCam.backgroundColor.a < 0.99f;
         }
 
         public void SimulateWeatherForPreview(float seconds = 1.6f)
@@ -766,6 +854,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void ApplyLookState(in EnvironmentLookState rawState)
         {
+            _lookStateDirty = false;
+            RecordAppliedBackdropKey();
             EnvironmentLookState s = rawState;
             if (quietLateNightWarmthEnabled && ResolvedWorkPeriod == WorkPeriod.Night)
             {
@@ -974,8 +1064,17 @@ namespace JoyfulPascal.Miyuki.Core
                 string hdriPath = MiyukiIblProbeController.ResolveHdriResourcePath(
                     resolvedPeriod,
                     backdropController != null ? backdropController.CurrentMoodPreset : "Studio Dark");
-                Cubemap hdriCube = Resources.Load<Cubemap>(hdriPath);
-                Shader skyShader = Shader.Find("JoyfulPascal/PanoramicSkybox");
+                if (!string.Equals(_cachedHdriPath, hdriPath, StringComparison.Ordinal) || _cachedHdriCubemap == null)
+                {
+                    _cachedHdriPath = hdriPath;
+                    _cachedHdriCubemap = Resources.Load<Cubemap>(hdriPath);
+                }
+                Cubemap hdriCube = _cachedHdriCubemap;
+                if (_cachedPanoramicSkyShader == null)
+                {
+                    _cachedPanoramicSkyShader = Shader.Find("JoyfulPascal/PanoramicSkybox");
+                }
+                Shader skyShader = _cachedPanoramicSkyShader;
                 if (hdriCube != null && skyShader != null)
                 {
                     if (_panoramicSkyboxMat == null || _panoramicSkyboxMat.shader != skyShader)
@@ -1041,6 +1140,16 @@ namespace JoyfulPascal.Miyuki.Core
         private void ApplyMToonGlobalRimTint(Color rimTint)
         {
             if (avatarRoot == null) return;
+            if (_hasAppliedRimTint && _lastRimTintAvatarRoot == avatarRoot &&
+                Mathf.Abs(_lastAppliedRimTint.r - rimTint.r) < 0.002f &&
+                Mathf.Abs(_lastAppliedRimTint.g - rimTint.g) < 0.002f &&
+                Mathf.Abs(_lastAppliedRimTint.b - rimTint.b) < 0.002f)
+            {
+                return;
+            }
+            _lastRimTintAvatarRoot = avatarRoot;
+            _lastAppliedRimTint = rimTint;
+            _hasAppliedRimTint = true;
             Renderer[] renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
             for (int r = 0; r < renderers.Length; r++)
             {
@@ -1780,7 +1889,8 @@ namespace JoyfulPascal.Miyuki.Core
             Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit")
                 ?? Shader.Find("Particles/Standard Unlit")
                 ?? Shader.Find("Universal Render Pipeline/Unlit");
-            _runtimeParticleMat = new Material(sh);
+            if (sh == null) return null;
+            _runtimeParticleMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
             Texture2D atlas = EnsureSdfWeatherAtlas();
             if (_runtimeParticleMat.HasProperty("_BaseMap")) _runtimeParticleMat.SetTexture("_BaseMap", atlas);
             if (_runtimeParticleMat.HasProperty("_MainTex")) _runtimeParticleMat.SetTexture("_MainTex", atlas);
@@ -1800,7 +1910,8 @@ namespace JoyfulPascal.Miyuki.Core
             Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit")
                 ?? Shader.Find("Particles/Standard Unlit")
                 ?? Shader.Find("Universal Render Pipeline/Unlit");
-            _runtimeAlphaParticleMat = new Material(sh);
+            if (sh == null) return null;
+            _runtimeAlphaParticleMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
             Texture2D atlas = EnsureSdfWeatherAtlas();
             if (_runtimeAlphaParticleMat.HasProperty("_BaseMap")) _runtimeAlphaParticleMat.SetTexture("_BaseMap", atlas);
             if (_runtimeAlphaParticleMat.HasProperty("_MainTex")) _runtimeAlphaParticleMat.SetTexture("_MainTex", atlas);

@@ -83,43 +83,52 @@ def iter_frames_dir(
             yield np.ascontiguousarray(arr)
 
 
-def _select_video_codec(requested_codec: str) -> str:
+def _probe_nvenc_runtime(width: int, height: int, fps_frac: Fraction) -> bool:
+    """Probe h264_nvenc codec context initialization in an isolated in-memory container."""
+    import io
+
+    probe_container = None
+    try:
+        av.codec.Codec("h264_nvenc", "w")
+        probe_container = av.open(io.BytesIO(), mode="w", format="mp4")
+        probe_stream = probe_container.add_stream("h264_nvenc", rate=fps_frac)
+        probe_stream.width = max(16, int(width))
+        probe_stream.height = max(16, int(height))
+        probe_stream.pix_fmt = "yuv420p"
+        probe_stream.options = {"preset": "p4", "cq": "20"}
+        probe_stream.codec_context.open()
+        return True
+    except Exception as exc:
+        print(
+            f"[encode_mv_mp4] h264_nvenc runtime probe failed ({exc}); falling back to libx264.",
+            file=sys.stderr,
+        )
+        return False
+    finally:
+        if probe_container is not None:
+            try:
+                probe_container.close()
+            except Exception:
+                pass
+
+
+def _select_video_codec(requested_codec: str, width: int = 640, height: int = 360, fps_frac: Fraction = Fraction(30, 1)) -> str:
     clean = (requested_codec or "libx264").strip().lower()
     if clean == "h264_nvenc":
-        try:
-            av.codec.Codec("h264_nvenc", "w")
-            return "h264_nvenc"
-        except Exception:
-            print(
-                "[encode_mv_mp4] h264_nvenc unavailable; falling back to libx264.",
-                file=sys.stderr,
-            )
-            return "libx264"
+        return "h264_nvenc" if _probe_nvenc_runtime(width, height, fps_frac) else "libx264"
     return clean
 
 
 def _open_video_stream(container: av.container.OutputContainer, codec_name: str, width: int, height: int, fps_frac: Fraction):
-    try:
-        stream = container.add_stream(codec_name, rate=fps_frac)
-        stream.width = width
-        stream.height = height
-        stream.pix_fmt = "yuv420p"
-        if codec_name == "libx264":
-            stream.options = {"crf": "18", "preset": "fast"}
-        elif codec_name == "h264_nvenc":
-            stream.options = {"preset": "p4", "cq": "20"}
-        # Probe codec context open if nvenc was requested so runtime NVENC init failures fall back cleanly
-        if codec_name == "h264_nvenc":
-            stream.codec_context.open()
-        return stream
-    except Exception as exc:
-        if codec_name != "libx264":
-            print(
-                f"[encode_mv_mp4] Codec '{codec_name}' failed ({exc}); falling back to libx264.",
-                file=sys.stderr,
-            )
-            return _open_video_stream(container, "libx264", width, height, fps_frac)
-        raise
+    stream = container.add_stream(codec_name, rate=fps_frac)
+    stream.width = width
+    stream.height = height
+    stream.pix_fmt = "yuv420p"
+    if codec_name == "libx264":
+        stream.options = {"crf": "18", "preset": "fast"}
+    elif codec_name == "h264_nvenc":
+        stream.options = {"preset": "p4", "cq": "20"}
+    return stream
 
 
 def encode_mp4(
@@ -146,7 +155,7 @@ def encode_mp4(
     tmp_path = output_path.with_suffix(".tmp.mp4")
 
     fps_frac = Fraction(fps).limit_denominator(1001)
-    chosen_codec = _select_video_codec(codec)
+    chosen_codec = _select_video_codec(codec, width=width, height=height, fps_frac=fps_frac)
 
     out_container = None
     in_audio_container = None
@@ -155,7 +164,22 @@ def encode_mp4(
 
     try:
         out_container = av.open(str(tmp_path), mode="w", format="mp4", options={"movflags": "+faststart"})
-        video_stream = _open_video_stream(out_container, chosen_codec, width, height, fps_frac)
+        try:
+            video_stream = _open_video_stream(out_container, chosen_codec, width, height, fps_frac)
+        except Exception as exc:
+            if chosen_codec == "libx264":
+                raise
+            print(
+                f"[encode_mv_mp4] Codec '{chosen_codec}' failed ({exc}); reopening container with libx264.",
+                file=sys.stderr,
+            )
+            try:
+                out_container.close()
+            except Exception:
+                pass
+            out_container = av.open(str(tmp_path), mode="w", format="mp4", options={"movflags": "+faststart"})
+            chosen_codec = "libx264"
+            video_stream = _open_video_stream(out_container, chosen_codec, width, height, fps_frac)
 
         audio_stream = None
         resampler = None
@@ -266,10 +290,16 @@ def encode_mp4(
 
     except Exception:
         if in_audio_container is not None:
-            in_audio_container.close()
+            try:
+                in_audio_container.close()
+            except Exception:
+                pass
             in_audio_container = None
         if out_container is not None:
-            out_container.close()
+            try:
+                out_container.close()
+            except Exception:
+                pass
             out_container = None
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)

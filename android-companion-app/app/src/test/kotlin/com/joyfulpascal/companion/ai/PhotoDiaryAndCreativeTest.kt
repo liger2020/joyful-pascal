@@ -236,7 +236,7 @@ class PhotoDiaryAndCreativeTest {
   @Test
   fun viewModel_practiceCountIn_poseFreeze_andSnapshotCapture_behaveCleanly() = runTest {
     val (app, _) = createTestContext()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val controller = VrmViewportController()
     val vm = MainScreenViewModel(app, repo, viewportController = controller, ioDispatcher = testDispatcher)
 

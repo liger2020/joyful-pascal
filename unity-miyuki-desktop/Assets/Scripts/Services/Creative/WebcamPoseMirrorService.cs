@@ -959,9 +959,9 @@ namespace JoyfulPascal.Desktop.Creative
                 if (_activeConversionProc != null)
                 {
                     try { if (!_activeConversionProc.HasExited) _activeConversionProc.Kill(); }
+                    catch (ObjectDisposedException) { /* Already disposed */ }
                     catch (InvalidOperationException) { /* Already exited */ }
                     catch (System.ComponentModel.Win32Exception) { /* Exiting */ }
-                    _activeConversionProc.Dispose();
                     _activeConversionProc = null;
                 }
             }
@@ -997,15 +997,34 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 proc = Process.Start(psi);
                 if (proc == null) return false;
-                lock (_procGate) { _activeConversionProc = proc; }
+                bool disposeImmediately = false;
+                lock (_procGate)
+                {
+                    if (_disposed)
+                    {
+                        disposeImmediately = true;
+                    }
+                    else
+                    {
+                        _activeConversionProc = proc;
+                    }
+                }
+                if (disposeImmediately)
+                {
+                    try { if (!proc.HasExited) proc.Kill(); }
+                    catch (InvalidOperationException) { /* Exited */ }
+                    catch (System.ComponentModel.Win32Exception) { /* Exiting */ }
+                    return false;
+                }
                 Task<string> outTask = proc.StandardOutput.ReadToEndAsync();
                 Task<string> errTask = proc.StandardError.ReadToEndAsync();
                 while (!proc.HasExited)
                 {
                     if (ct.IsCancellationRequested || _disposed)
                     {
-                        try { proc.Kill(); }
+                        try { if (!proc.HasExited) proc.Kill(); }
                         catch (InvalidOperationException) { /* Exited */ }
+                        catch (System.ComponentModel.Win32Exception) { /* Exiting */ }
                         return false;
                     }
                     await Task.Delay(30, ct);
@@ -1013,7 +1032,18 @@ namespace JoyfulPascal.Desktop.Creative
                 await Task.WhenAll(outTask, errTask);
                 return proc.ExitCode == 0;
             }
-            catch (Exception ex) when (ex is OperationCanceledException || ex is IOException || ex is System.ComponentModel.Win32Exception)
+            catch (OperationCanceledException)
+            {
+                if (proc != null)
+                {
+                    try { if (!proc.HasExited) proc.Kill(); }
+                    catch (ObjectDisposedException) { /* Disposed */ }
+                    catch (InvalidOperationException) { /* Exited */ }
+                    catch (System.ComponentModel.Win32Exception) { /* Exiting */ }
+                }
+                return false;
+            }
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
             {
                 return false;
             }

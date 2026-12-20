@@ -74,12 +74,13 @@ Shader "JoyfulPascal/CrystalHoloStageFloor"
                 if (radialMask <= 0.001) discard;
 
                 float t = _Time.y;
-                float angle = atan2(xz.y, xz.x);
+                float angle = (r > 1e-4) ? atan2(xz.y, xz.x) : 0.0;
 
                 // Dark-glass reflective center gradient + subtle specular sheen
                 float spot = exp(-(r * r) * 0.72);
                 half3 baseCol = lerp(_FloorBaseColor.rgb, _SpotlightColor.rgb, (half)spot * _SpotlightColor.a);
-                float glassReflection = exp(-pow(abs(xz.x) * 1.15, 2.0)) * exp(-max(0.0, -xz.y) * 0.45) * 0.14;
+                float gx = xz.x * 1.15;
+                float glassReflection = exp(-(gx * gx)) * exp(-max(0.0, -xz.y) * 0.45) * 0.14;
                 baseCol += _MagicCyanColor.rgb * (half)glassReflection;
 
                 float rDeriv = max(fwidth(r), 0.0008);

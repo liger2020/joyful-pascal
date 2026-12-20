@@ -94,6 +94,9 @@ try {
         Write-Host "[VerifyAll] 2/4 Running 4 sequential Unity test suites (GPU PlayMode without -nographics)..."
         foreach ($suite in $suites) {
             Assert-NoUnityRunning
+            if (Test-Path $suite.Xml) {
+                Remove-Item $suite.Xml -Force
+            }
             Write-Host "  -> Running $($suite.Name) ($($suite.Platform))..."
             $argList = @(
                 "-batchmode",
@@ -158,7 +161,11 @@ temp_dir = Path(os.environ["VERIFY_TEMP_DIR"])
 skip_unity = os.environ.get("VERIFY_SKIP_UNITY") == "1"
 
 PRUNE_DIRS = {"Library", "Temp", "Logs", "obj", "build", ".gradle", "Packages", ".git"}
-WATCHED_EXTS = {".cs", ".shader", ".hlsl", ".vrm", ".fbx", ".glb", ".anim", ".ogg", ".json"}
+WATCHED_EXTS = {
+    ".cs", ".shader", ".hlsl", ".compute", ".vrm", ".fbx", ".glb", ".anim", ".ogg", ".json",
+    ".asset", ".mat", ".unity", ".prefab", ".png", ".exr", ".vrma", ".asmdef",
+}
+PLAYMODE_MUTATED_ASSET_DIRS = {"Generated", "CozyDeskMaterials", "AuthoredStages", "Fonts"}
 
 def latest_source_mtime(root: Path) -> float:
     latest = 0.0
@@ -166,9 +173,14 @@ def latest_source_mtime(root: Path) -> float:
         return latest
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in PRUNE_DIRS]
+        parts = set(Path(dirpath).parts)
+        is_playmode_mutated = bool(parts & PLAYMODE_MUTATED_ASSET_DIRS)
         for fn in filenames:
             p = Path(dirpath) / fn
-            if p.suffix.lower() in WATCHED_EXTS:
+            ext = p.suffix.lower()
+            if ext in WATCHED_EXTS:
+                if is_playmode_mutated and ext in {".asset", ".mat"}:
+                    continue
                 latest = max(latest, p.stat().st_mtime)
     return latest
 
@@ -238,10 +250,13 @@ expected_baselines = [
     "BaselineFillIntensity",
     "BaselineRimIntensity",
 ]
+missing_baselines = []
 for const_name in expected_baselines:
     if not re.search(rf"\bconst\b.*\b{re.escape(const_name)}\b", urp_text):
+        missing_baselines.append(const_name)
         errors.append(f"Missing Baseline constant in Studio MiyukiUrpSetup.cs: {const_name}")
-print(f"  [Audit] Verified all {len(expected_baselines)} Baseline* constants in MiyukiUrpSetup.cs")
+if not missing_baselines:
+    print(f"  [Audit] Verified all {len(expected_baselines)} Baseline* constants in MiyukiUrpSetup.cs")
 
 if errors:
     for e in errors:

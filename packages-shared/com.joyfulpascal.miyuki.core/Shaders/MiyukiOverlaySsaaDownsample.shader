@@ -38,16 +38,17 @@ Shader "JoyfulPascal/OverlaySsaaDownsample"
             TEXTURE2D(_MiyukiOverlaySsaaTex);
             SAMPLER(sampler_MiyukiOverlaySsaaTex);
             float4 _MiyukiOverlaySsaaTex_TexelSize;
-            float4 _MainTex_TexelSize;
-            float _UseGlobalOverlaySsaaTex;
-            float _PremultiplyOutput;
-            float4 _OverlayColorParams;
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _MainTex_TexelSize;
+                float _UseGlobalOverlaySsaaTex;
+                float _PremultiplyOutput;
+                float4 _OverlayColorParams;
+            CBUFFER_END
 
             struct Attributes
             {
                 uint vertexID : SV_VertexID;
-                float4 positionOS : POSITION;
-                float2 uv : TEXCOORD0;
             };
 
             struct Varyings
@@ -59,14 +60,8 @@ Shader "JoyfulPascal/OverlaySsaaDownsample"
             Varyings Vert(Attributes input)
             {
                 Varyings output;
-                if (_UseGlobalOverlaySsaaTex > 0.5)
-                {
-                    output.positionCS = GetFullScreenTriangleVertexPosition(input.vertexID);
-                    output.uv = GetFullScreenTriangleTexCoord(input.vertexID);
-                    return output;
-                }
-                output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
-                output.uv = input.uv;
+                output.positionCS = GetFullScreenTriangleVertexPosition(input.vertexID);
+                output.uv = GetFullScreenTriangleTexCoord(input.vertexID);
                 return output;
             }
 

@@ -715,7 +715,7 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 return false;
             }
-            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is InvalidOperationException)
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is InvalidOperationException || ex is ObjectDisposedException)
             {
                 // Optional local CSM-1B/Moshi sidecar offline; silently continue
                 return false;
@@ -769,7 +769,7 @@ namespace JoyfulPascal.Desktop.Voice
                     ct);
 
                 string clean = string.IsNullOrWhiteSpace(transcript) ? string.Empty : transcript.Trim();
-                if (clean.Length > 0 && !_disposed && !IsAsmrHeadRestActive())
+                if (clean.Length > 0 && !_disposed && _state.IsEnabled && !IsAsmrHeadRestActive())
                 {
                     _state.LastTranscript = clean;
                     _state.StatusMessage = $"Heard: {(clean.Length > 32 ? clean.Substring(0, 32) + "..." : clean)}";
@@ -780,7 +780,7 @@ namespace JoyfulPascal.Desktop.Voice
                         await dispatcher.SendChatMessageAsync(clean);
                     }
                 }
-                else if (!_disposed)
+                else if (!_disposed && _state.IsEnabled)
                 {
                     _state.StatusMessage = IsAsmrHeadRestActive()
                         ? "Paused during ASMR Rest"

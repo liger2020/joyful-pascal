@@ -92,7 +92,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        public void CaptureIfMissing(GameObject targetRoot)
+        public void CaptureIfMissing(GameObject targetRoot, bool useSharedMaterials = false)
         {
             if (targetRoot == null) return;
 
@@ -115,7 +115,7 @@ namespace JoyfulPascal.Miyuki.Core
                     };
                 }
 
-                Material[] mats = Application.isPlaying ? rend.materials : rend.sharedMaterials;
+                Material[] mats = (!useSharedMaterials && Application.isPlaying) ? rend.materials : rend.sharedMaterials;
                 if (mats == null) continue;
 
                 for (int i = 0; i < mats.Length; i++)
@@ -246,7 +246,7 @@ namespace JoyfulPascal.Miyuki.Core
             "_MTOON_PARAMETERMAP"
         };
 
-        public static void ApplySemiRealisticPbrProfile(GameObject targetRoot)
+        public static void ApplySemiRealisticPbrProfile(GameObject targetRoot, bool useSharedMaterials = false)
         {
             if (targetRoot == null) return;
 
@@ -255,7 +255,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 snapshot = targetRoot.AddComponent<MiyukiAvatarStyleSnapshot>();
             }
-            snapshot.CaptureIfMissing(targetRoot);
+            snapshot.CaptureIfMissing(targetRoot, useSharedMaterials);
 
             Shader urpLit = Shader.Find(UrpLitShaderName);
             Shader skinShader = Shader.Find(SkinSssShaderName) ?? urpLit;
@@ -271,7 +271,7 @@ namespace JoyfulPascal.Miyuki.Core
                     continue;
                 }
 
-                Material[] mats = Application.isPlaying ? rend.materials : rend.sharedMaterials;
+                Material[] mats = (!useSharedMaterials && Application.isPlaying) ? rend.materials : rend.sharedMaterials;
                 if (mats == null || mats.Length == 0) continue;
 
                 bool rendererHasOpaqueShadowSurface = false;
@@ -292,7 +292,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        public static void RestoreAnimeToonProfile(GameObject targetRoot)
+        public static void RestoreAnimeToonProfile(GameObject targetRoot, bool useSharedMaterials = false)
         {
             if (targetRoot == null) return;
 
@@ -302,7 +302,7 @@ namespace JoyfulPascal.Miyuki.Core
                 snapshot.RestoreAll();
             }
 
-            MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(targetRoot);
+            MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(targetRoot, useSharedMaterials);
         }
 
         private static void ConvertMaterialToPbr(

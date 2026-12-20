@@ -367,7 +367,11 @@ namespace JoyfulPascal.Desktop.AI
             }
             if (!string.IsNullOrWhiteSpace(choice.ReactionGesture))
             {
-                _bridge?.SetGesture(choice.ReactionGesture, 2.5f);
+                bool isLoopingPose = stayingInAsmr
+                    || string.Equals(choice.ReactionGesture, "Seated_Idle_Breathe", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(choice.ReactionGesture, "Seated_Typing_CAD", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(choice.ReactionGesture, "Seated_Chat_Listen", StringComparison.OrdinalIgnoreCase);
+                _bridge?.SetGesture(choice.ReactionGesture, isLoopingPose ? 0f : 2.5f);
             }
 
             if (!string.IsNullOrWhiteSpace(choice.UnlockFlag))

@@ -2288,7 +2288,7 @@ namespace JoyfulPascal.Miyuki.Core
                 return track.rotations[0];
             }
 
-            int last = track.times.Length - 1;
+            int last = Math.Min(track.times.Length, track.rotations.Length) - 1;
             if (time <= track.times[0]) return track.rotations[0];
             if (time >= track.times[last]) return track.rotations[last];
 

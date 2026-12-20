@@ -20,6 +20,9 @@ internal object UnityPlayerSingletonHolder {
 
   @SuppressLint("StaticFieldLeak")
   private var player: UnityPlayerForActivityOrService? = null
+  private var bridgeSignaledReady: Boolean = false
+  private var isStarted: Boolean = false
+  private var isResumed: Boolean = false
 
   fun getOrCreate(context: Context): UnityPlayerForActivityOrService {
     synchronized(lock) {
@@ -32,6 +35,56 @@ internal object UnityPlayerSingletonHolder {
   }
 
   fun currentOrNull(): UnityPlayerForActivityOrService? = synchronized(lock) { player }
+
+  fun markBridgeReady() {
+    synchronized(lock) {
+      bridgeSignaledReady = true
+    }
+  }
+
+  fun isBridgeReady(): Boolean = synchronized(lock) { bridgeSignaledReady }
+
+  fun ensureStarted(target: UnityPlayerForActivityOrService? = null) {
+    val p = synchronized(lock) {
+      val resolved = target ?: player ?: return
+      if (isStarted) return
+      isStarted = true
+      resolved
+    }
+    runCatching { p.onStart() }
+  }
+
+  fun ensureResumed(target: UnityPlayerForActivityOrService? = null) {
+    ensureStarted(target)
+    val p = synchronized(lock) {
+      val resolved = target ?: player ?: return
+      if (isResumed) return
+      isResumed = true
+      resolved
+    }
+    runCatching { p.onResume() }
+  }
+
+  fun ensurePaused() {
+    val p = synchronized(lock) {
+      val resolved = player ?: return
+      if (!isResumed) return
+      isResumed = false
+      resolved
+    }
+    runCatching { p.onPause() }
+  }
+
+  fun ensureStopped() {
+    ensurePaused()
+    val p = synchronized(lock) {
+      val resolved = player ?: return
+      if (!isStarted) return
+      isStarted = false
+      resolved
+    }
+    runCatching { p.onStop() }
+  }
 }
 
 /**
@@ -39,18 +92,20 @@ internal object UnityPlayerSingletonHolder {
  * unity-miyuki-mobile's MiyukiMobileBridge.DispatchCommand.
  */
 class UnityViewportBackend(
-  private val filesDir: File
+  private val filesDir: File,
+  internal val callbacks: MiyukiViewportCallbacks? = null
 ) : MiyukiViewportBackend {
   override val kind: MiyukiViewportKind = MiyukiViewportKind.UNITY_VULKAN
 
   private val lock = Any()
-  private var bridgeReady: Boolean = false
+  private var bridgeReady: Boolean = UnityPlayerSingletonHolder.isBridgeReady()
   internal val pendingEnvelopes = mutableListOf<String>()
 
   override val isReady: Boolean
     get() = synchronized(lock) { bridgeReady }
 
   internal fun onUnityBridgeReady() {
+    UnityPlayerSingletonHolder.markBridgeReady()
     val queued = synchronized(lock) {
       bridgeReady = true
       val copy = pendingEnvelopes.toList()
@@ -212,12 +267,20 @@ class UnityViewportBackend(
     sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetArLightEstimate(luxNormalized, r, g, b))
   }
 
+  internal fun onHostStart() {
+    UnityPlayerSingletonHolder.ensureStarted()
+  }
+
+  internal fun onHostStop() {
+    UnityPlayerSingletonHolder.ensureStopped()
+  }
+
   override fun onHostPause() {
-    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.onPause() }
+    UnityPlayerSingletonHolder.ensurePaused()
   }
 
   override fun onHostResume() {
-    runCatching { UnityPlayerSingletonHolder.currentOrNull()?.onResume() }
+    UnityPlayerSingletonHolder.ensureResumed()
   }
 
   override fun onHostWindowFocusChanged(hasFocus: Boolean) {
@@ -247,9 +310,11 @@ class UnityViewportBackend(
         ViewGroup.LayoutParams.MATCH_PARENT
       )
     )
-    player.onStart()
-    player.onResume()
-    player.windowFocusChanged(true)
+    UnityPlayerSingletonHolder.ensureResumed(player)
+    runCatching { player.windowFocusChanged(true) }
+    if (UnityPlayerSingletonHolder.isBridgeReady()) {
+      onUnityBridgeReady()
+    }
   }
 
   internal fun detachPlayerFromContainer(container: FrameLayout) {
@@ -259,9 +324,6 @@ class UnityViewportBackend(
       container.removeView(frame)
     }
     // Never call player.destroy() or player.quit() — Unity 6 UaaL cannot re-init in the same process.
-    runCatching {
-      player?.onPause()
-      player?.onStop()
-    }
+    UnityPlayerSingletonHolder.ensureStopped()
   }
 }

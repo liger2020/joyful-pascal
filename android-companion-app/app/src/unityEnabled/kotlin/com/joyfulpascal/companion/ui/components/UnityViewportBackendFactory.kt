@@ -4,6 +4,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -19,13 +20,11 @@ object UnityViewportBackendFactory {
   const val IS_UNITY_COMPILED_IN: Boolean = true
 
   fun createBackend(
-    controller: VrmViewportController,
+    @Suppress("UNUSED_PARAMETER") controller: VrmViewportController,
     filesDir: File,
     callbacks: MiyukiViewportCallbacks
-  ): MiyukiViewportBackend {
-    val backend = UnityViewportBackend(filesDir)
-    MiyukiUnityReceiver.bind(backend, controller, callbacks)
-    return backend
+  ): MiyukiViewportBackend? {
+    return UnityViewportBackend(filesDir, callbacks)
   }
 
   @Composable
@@ -39,8 +38,15 @@ object UnityViewportBackendFactory {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, unityBackend, controller) {
+      unityBackend.callbacks?.let { cb ->
+        MiyukiUnityReceiver.bind(unityBackend, controller, cb)
+      }
+      if (UnityPlayerSingletonHolder.isBridgeReady()) {
+        unityBackend.onUnityBridgeReady()
+      }
       val observer = LifecycleEventObserver { _, event ->
         when (event) {
+          Lifecycle.Event.ON_START -> unityBackend.onHostStart()
           Lifecycle.Event.ON_RESUME -> unityBackend.onHostResume()
           Lifecycle.Event.ON_PAUSE -> {
             controller.stopGroupDance()
@@ -49,6 +55,7 @@ object UnityViewportBackendFactory {
             controller.notifyViewportPaused()
             unityBackend.onHostPause()
           }
+          Lifecycle.Event.ON_STOP -> unityBackend.onHostStop()
           else -> Unit
         }
       }
@@ -57,6 +64,10 @@ object UnityViewportBackendFactory {
         lifecycleOwner.lifecycle.removeObserver(observer)
         MiyukiUnityReceiver.unbind(unityBackend)
       }
+    }
+
+    LaunchedEffect(unityBackend, isTransparent) {
+      unityBackend.setArPassthrough(isTransparent)
     }
 
     AndroidView(
@@ -69,12 +80,10 @@ object UnityViewportBackendFactory {
           )
           setBackgroundColor(if (isTransparent) android.graphics.Color.TRANSPARENT else 0xFF0D1322.toInt())
           unityBackend.attachPlayerToContainer(this, context)
-          unityBackend.setArPassthrough(isTransparent)
         }
       },
       update = { container ->
         container.setBackgroundColor(if (isTransparent) android.graphics.Color.TRANSPARENT else 0xFF0D1322.toInt())
-        unityBackend.setArPassthrough(isTransparent)
       },
       onRelease = { container ->
         unityBackend.detachPlayerFromContainer(container)

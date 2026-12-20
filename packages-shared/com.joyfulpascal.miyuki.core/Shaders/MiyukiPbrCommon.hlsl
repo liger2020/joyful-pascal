@@ -32,8 +32,8 @@ inline float3 TransformTangentNormalToWorld(
     {
         return N;
     }
-    float3 T = normalize(tangentWS - N * dot(N, tangentWS));
-    float3 B = normalize(bitangentWS - N * dot(N, bitangentWS));
+    float3 T = SafeNormalize(tangentWS - N * dot(N, tangentWS));
+    float3 B = SafeNormalize(bitangentWS - N * dot(N, bitangentWS));
     float3 bumped = T * normalTS.x + B * normalTS.y + N * normalTS.z;
     float bumpedLenSq = dot(bumped, bumped);
     return bumpedLenSq > 1e-5 ? bumped * rsqrt(bumpedLenSq) : N;
@@ -82,7 +82,7 @@ inline float3 EvaluateGGXSpecular(
     {
         return float3(0.0, 0.0, 0.0);
     }
-    float3 H = normalize(L + V);
+    float3 H = SafeNormalize(L + V);
     float ndoth = saturate(dot(N, H));
     float vdoth = saturate(dot(V, H));
 
@@ -118,7 +118,8 @@ inline half3 EvaluatePreIntegratedSkinDiffuse(
     float wrapB = saturate((rawNdotL + 0.22) / 1.22);
     half3 rgbWrap = half3((half)wrapR, (half)wrapG, (half)wrapB);
 
-    float terminatorCurve = exp(-pow((rawNdotL - 0.08) / 0.38, 2.0));
+    float termT = (rawNdotL - 0.08) / 0.38;
+    float terminatorCurve = exp(-(termT * termT));
     float backScatter = saturate((-rawNdotL + 0.25) * 0.55) * 0.30;
     half3 cleanSssTint = lerp(half3(1.0h, 0.62h, 0.56h), sssColor, 0.55h);
     half3 sssGlow = cleanSssTint * (half)((terminatorCurve * 0.42 + backScatter) * sssStrength * lerp(0.55, 1.0, (float)shadowAtten));
@@ -131,7 +132,8 @@ inline half3 EvaluateSkinSssTerminator(
     half sssStrength,
     half shadowAtten)
 {
-    float terminatorCurve = exp(-pow((rawNdotL - 0.06) / 0.34, 2.0));
+    float termT = (rawNdotL - 0.06) / 0.34;
+    float terminatorCurve = exp(-(termT * termT));
     float backScatter = saturate((-rawNdotL + 0.25) * 0.55) * 0.32;
     float sssWeight = (terminatorCurve * 0.55 + backScatter) * lerp(0.50, 1.0, (float)shadowAtten);
     return lerp(half3(1.0h, 0.62h, 0.56h), sssColor, 0.60h) * (sssStrength * (half)sssWeight);

@@ -341,6 +341,18 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void CleanupResources()
         {
+            if (_containerGo != null)
+            {
+                if (Application.isPlaying) Destroy(_containerGo);
+                else DestroyImmediate(_containerGo);
+                _containerGo = null;
+                _leftQuad = null;
+                _rightQuad = null;
+                _torsoQuad = null;
+                _leftRenderer = null;
+                _rightRenderer = null;
+                _torsoRenderer = null;
+            }
             if (_sharedMaterial != null)
             {
                 if (Application.isPlaying) Destroy(_sharedMaterial);

@@ -187,6 +187,7 @@ namespace JoyfulPascal.Desktop.UI
                 TextMeshProUGUI nameLbl = DesktopUiTheme.CreateText(
                     $"PackLbl_{i}", row, _ctx.Theme, labelText,
                     9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: false);
+                nameLbl.overflowMode = TextOverflowModes.Truncate;
                 nameLbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
                 Button applyBtn = DesktopUiTheme.CreateButton(

@@ -166,7 +166,7 @@ class MainScreenViewModel(
     scope = viewModelScope,
     onSettingsPersist = { soundSettings ->
       saveSoundscapeJob?.cancel()
-      saveSoundscapeJob = viewModelScope.launch(Dispatchers.IO) {
+      saveSoundscapeJob = viewModelScope.launch(ioDispatcher) {
         delay(200L)
         repository.saveSoundscapeSettings(soundSettings)
       }
@@ -175,7 +175,7 @@ class MainScreenViewModel(
 
   private val storyEngine = MiyukiStoryEngine(
     onArcProgressPersist = { arcs ->
-      viewModelScope.launch(Dispatchers.IO) {
+      viewModelScope.launch(ioDispatcher) {
         repository.saveStoryArcProgress(arcs)
       }
     }
@@ -453,7 +453,7 @@ class MainScreenViewModel(
       viewportController.setGesture(state.activeGesture)
     }
     viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled || state.singingState.isSinging)
-    viewModelScope.launch(Dispatchers.IO) {
+    viewModelScope.launch(ioDispatcher) {
       val splatUrl = repository.resolveActiveSplatUrl()
       if (splatUrl != null) {
         withContext(Dispatchers.Main) {
@@ -589,7 +589,7 @@ class MainScreenViewModel(
           repository.insertOrUpdateMessage(userMessage)
         }
         val ragContextChunks = if (useRagContext) {
-          withContext(Dispatchers.IO) { ragStudyEngine.buildAugmentedPromptContext(trimmed, 3) }
+          withContext(ioDispatcher) { ragStudyEngine.buildAugmentedPromptContext(trimmed, 3) }
         } else {
           emptyList()
         }
@@ -1023,7 +1023,7 @@ class MainScreenViewModel(
   fun addPinnedMemory(fact: String) {
     viewModelScope.launch {
       val updated = repository.addPinnedMemory(fact)
-      val blocks = withContext(Dispatchers.IO) { repository.loadMemoryBlocks() }
+      val blocks = withContext(ioDispatcher) { repository.loadMemoryBlocks() }
       _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks) }
     }
   }
@@ -1031,7 +1031,7 @@ class MainScreenViewModel(
   fun removePinnedMemory(fact: String) {
     viewModelScope.launch {
       val updated = repository.removePinnedMemory(fact)
-      val blocks = withContext(Dispatchers.IO) { repository.loadMemoryBlocks() }
+      val blocks = withContext(ioDispatcher) { repository.loadMemoryBlocks() }
       _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks) }
     }
   }
@@ -1042,7 +1042,7 @@ class MainScreenViewModel(
       val fact = geminiNanoEngine.extractMemoryFact(_uiState.value.messages)
       if (!fact.isNullOrBlank()) {
         val updated = repository.addPinnedMemory(fact)
-        val blocks = withContext(Dispatchers.IO) { repository.loadMemoryBlocks() }
+        val blocks = withContext(ioDispatcher) { repository.loadMemoryBlocks() }
         _uiState.update {
           it.copy(
             pinnedMemories = updated,
@@ -1205,7 +1205,7 @@ class MainScreenViewModel(
         )
       }
 
-      val result = withContext(Dispatchers.IO) {
+      val result = withContext(ioDispatcher) {
         val localBundle = repository.exportSyncBundle()
         lanSyncClient.syncWithDesktop(trimmed, localBundle).map { syncRes ->
           val finalBundle = repository.applyMergedSyncBundleWithLocalCatchup(
@@ -1228,10 +1228,10 @@ class MainScreenViewModel(
         val merged = syncRes.mergedBundle
         val summary = syncRes.report.toSummaryString()
         storyEngine.replaceStoredArcs(merged.storyArcs)
-        val syncedRoster = merged.characterRoster ?: repository.loadRosterStore()
-        val syncedRag = withContext(Dispatchers.IO) { repository.loadRagKnowledgeStore() }
-        val syncedPhotoDiary = withContext(Dispatchers.IO) { repository.loadPhotoDiaryStore() }
-        val syncedModPacks = withContext(Dispatchers.IO) { repository.loadModPackStore() }
+        val syncedRoster = merged.characterRoster ?: withContext(ioDispatcher) { repository.loadRosterStore() }
+        val syncedRag = withContext(ioDispatcher) { repository.loadRagKnowledgeStore() }
+        val syncedPhotoDiary = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
+        val syncedModPacks = withContext(ioDispatcher) { repository.loadModPackStore() }
         _uiState.update {
           it.copy(
             isLanSyncing = false,

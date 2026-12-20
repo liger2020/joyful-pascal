@@ -148,9 +148,9 @@ Shader "JoyfulPascal/AAAAnimeToon"
                     if (tLenSq > 0.0001 && bLenSq > 0.0001)
                     {
                         half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv), _BumpScale);
-                        float3 T_ws = normalize(input.tangentWS - N_geo * dot(N_geo, input.tangentWS));
-                        float3 B_ws = normalize(input.bitangentWS - N_geo * dot(N_geo, input.bitangentWS));
-                        N = normalize(T_ws * nTS.x + B_ws * nTS.y + N_geo * nTS.z);
+                        float3 T_ws = SafeNormalize(input.tangentWS - N_geo * dot(N_geo, input.tangentWS));
+                        float3 B_ws = SafeNormalize(input.bitangentWS - N_geo * dot(N_geo, input.bitangentWS));
+                        N = SafeNormalize(T_ws * nTS.x + B_ws * nTS.y + N_geo * nTS.z);
                     }
                 }
                 float3 V = normalize(input.viewDirWS);
@@ -167,7 +167,8 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 }
                 half creaseAo = lerp(1.0h, saturate(specMask.b), maskInfluence * 0.60h);
 
-                half shadeStep = smoothstep(-1.0h + _ShadingToonyFactor, 1.0h - _ShadingToonyFactor, dot(N, L) + _ShadingShiftFactor - (1.0h - creaseAo) * 0.18h);
+                half toony = min(_ShadingToonyFactor, 0.995h);
+                half shadeStep = smoothstep(-1.0h + toony, 1.0h - toony, dot(N, L) + _ShadingShiftFactor - (1.0h - creaseAo) * 0.18h);
                 half3 surfaceCol = lerp(shadeCol, litCol, shadeStep) * lerp(1.0h, creaseAo, 0.45h);
 
                 // Optional pearl-pink clearcoat (3D fingernails) or ZZZ crisp metallic/enamel/crystal specular
@@ -175,7 +176,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 half effCoat = lerp(_ClearCoatStrength, max(_ClearCoatStrength, specMask.g * 0.72h), maskInfluence);
                 if (effCoat > 0.01h || effMetal > 0.01h)
                 {
-                    float3 H = normalize(L + V);
+                    float3 H = SafeNormalize(L + V);
                     half ndoth = saturate(dot(N, H));
                     half glossExp = lerp(18.0h, 42.0h, lerp(0.35h, specMask.g, maskInfluence));
                     half coat = smoothstep(0.88h, 0.96h, ndoth) * effCoat * 0.65h;
@@ -300,7 +301,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             ZWrite On
             ZTest LEqual
             ColorMask 0
-            Cull Back
+            Cull [_Cull]
             HLSLPROGRAM
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
@@ -328,7 +329,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             Tags { "LightMode" = "DepthOnly" }
             ZWrite On
             ColorMask R
-            Cull Back
+            Cull [_Cull]
             HLSLPROGRAM
             #pragma vertex DepthOnlyVertex
             #pragma fragment DepthOnlyFragment
@@ -346,7 +347,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             Name "DepthNormals"
             Tags { "LightMode" = "DepthNormals" }
             ZWrite On
-            Cull Back
+            Cull [_Cull]
             HLSLPROGRAM
             #pragma vertex DepthNormalsVertex
             #pragma fragment DepthNormalsFragment
@@ -355,7 +356,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings DepthNormalsVertex(Attributes input) { Varyings o; UNITY_SETUP_INSTANCE_ID(input); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS = TransformObjectToHClip(input.positionOS.xyz); o.normalWS = TransformObjectToWorldNormal(input.normalOS); return o; }
-            half4 DepthNormalsFragment(Varyings input) : SV_Target { return half4(NormalizeNormalPerPixel(input.normalWS), 0.0); }
+            half4 DepthNormalsFragment(Varyings input, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target { return half4(NormalizeNormalPerPixel(input.normalWS * IS_FRONT_VFACE(facing, 1.0h, -1.0h)), 0.0); }
             ENDHLSL
         }
     }

@@ -9,6 +9,16 @@ import { viewerState } from './state.js';
 let cachedHairMatcapTexture = null;
 
 /**
+ * Returns true if the texture is a viewer-wide shared singleton that must NOT be disposed
+ * when unloading an individual avatar root via `VRMUtils.deepDispose`.
+ * @param {THREE.Texture|null|undefined} tex
+ * @returns {boolean}
+ */
+export function isSharedAnimePolishTexture(tex) {
+  return Boolean(tex && tex === cachedHairMatcapTexture);
+}
+
+/**
  * Generates a compact 64x64 procedural anime hair studio highlight matcap texture once.
  * Adds a subtle horizontal silk angel-ring highlight band across dark anime hair.
  * @returns {THREE.DataTexture}

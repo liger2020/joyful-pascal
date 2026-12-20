@@ -9,6 +9,7 @@ namespace JoyfulPascal.Miyuki.Core
     /// </summary>
     internal sealed class CrystalHoloStageBuilder
     {
+        private readonly List<UnityEngine.Object> _ownedAssets;
         private Material _crystalFloorMat;
         private Material _crystalBackdropMat;
         private Transform[] _crystalEqPillars;
@@ -17,6 +18,21 @@ namespace JoyfulPascal.Miyuki.Core
         private Light[] _crystalBeatLights;
         private ParticleSystem _crystalParticles;
         private float _danceBeatPulse;
+
+        public CrystalHoloStageBuilder(List<UnityEngine.Object> ownedAssets = null)
+        {
+            _ownedAssets = ownedAssets;
+        }
+
+        private T TrackAsset<T>(T asset) where T : UnityEngine.Object
+        {
+            if (asset != null)
+            {
+                asset.hideFlags = HideFlags.HideAndDontSave;
+                _ownedAssets?.Add(asset);
+            }
+            return asset;
+        }
 
         public bool NeedsChildCache => _crystalFloorMat == null || _crystalEqPillars == null;
 
@@ -122,7 +138,7 @@ namespace JoyfulPascal.Miyuki.Core
                     var psr = psTf.GetComponent<ParticleSystemRenderer>();
                     if (psr != null && psr.sharedMaterial != null && psr.sharedMaterial.mainTexture == null)
                     {
-                        Texture2D bokehTex = CreateSoftStarBokehTexture();
+                        Texture2D bokehTex = TrackAsset(CreateSoftStarBokehTexture());
                         if (psr.sharedMaterial.HasProperty("_BaseMap")) psr.sharedMaterial.SetTexture("_BaseMap", bokehTex);
                         if (psr.sharedMaterial.HasProperty("_MainTex")) psr.sharedMaterial.SetTexture("_MainTex", bokehTex);
                         psr.sharedMaterial.mainTexture = bokehTex;
@@ -265,7 +281,7 @@ namespace JoyfulPascal.Miyuki.Core
                 ?? Shader.Find("Universal Render Pipeline/Unlit");
             if (floorShader != null)
             {
-                _crystalFloorMat = new Material(floorShader) { name = "CrystalHoloStageFloor_Mat" };
+                _crystalFloorMat = TrackAsset(new Material(floorShader) { name = "CrystalHoloStageFloor_Mat" });
                 if (_crystalFloorMat.HasProperty("_FloorBaseColor")) _crystalFloorMat.SetColor("_FloorBaseColor", new Color(0.022f, 0.036f, 0.088f, 0.94f));
                 if (_crystalFloorMat.HasProperty("_SpotlightColor")) _crystalFloorMat.SetColor("_SpotlightColor", new Color(0.095f, 0.245f, 0.460f, 0.58f));
                 if (_crystalFloorMat.HasProperty("_MagicCyanColor")) _crystalFloorMat.SetColor("_MagicCyanColor", new Color(0.360f, 0.910f, 1.000f, 0.95f));
@@ -290,7 +306,7 @@ namespace JoyfulPascal.Miyuki.Core
                 ?? Shader.Find("Universal Render Pipeline/Unlit");
             if (bgShader != null)
             {
-                _crystalBackdropMat = new Material(bgShader) { name = "CrystalHoloBackdrop_Mat" };
+                _crystalBackdropMat = TrackAsset(new Material(bgShader) { name = "CrystalHoloBackdrop_Mat" });
                 if (_crystalBackdropMat.HasProperty("_CenterColor")) _crystalBackdropMat.SetColor("_CenterColor", new Color(0.11f, 0.16f, 0.34f, 1f));
                 if (_crystalBackdropMat.HasProperty("_MidColor")) _crystalBackdropMat.SetColor("_MidColor", new Color(0.05f, 0.07f, 0.18f, 1f));
                 if (_crystalBackdropMat.HasProperty("_OuterColor")) _crystalBackdropMat.SetColor("_OuterColor", new Color(0.02f, 0.03f, 0.08f, 1f));
@@ -337,7 +353,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (pillarShader != null)
                 {
                     Color c = Color.Lerp(new Color(0.20f, 0.88f, 1.0f, 1f), new Color(0.72f, 0.46f, 1.0f, 1f), frac);
-                    var pMat = new Material(pillarShader) { name = $"CrystalEqMat_{i:D2}" };
+                    var pMat = TrackAsset(new Material(pillarShader) { name = $"CrystalEqMat_{i:D2}" });
                     pMat.SetColor("_BaseColor", c);
                     if (pMat.HasProperty("_EmissionColor")) pMat.SetColor("_EmissionColor", c * 1.6f);
                     var mr = pillar.GetComponent<MeshRenderer>();
@@ -374,7 +390,7 @@ namespace JoyfulPascal.Miyuki.Core
                 StageBuilderUtilities.StripCollider(cone);
                 if (coneShader != null)
                 {
-                    var cMat = new Material(coneShader) { name = $"CrystalSpotConeMat_{i}" };
+                    var cMat = TrackAsset(new Material(coneShader) { name = $"CrystalSpotConeMat_{i}" });
                     cMat.SetColor("_Color", coneCols[i]);
                     if (cMat.HasProperty("_BaseColor")) cMat.SetColor("_BaseColor", coneCols[i]);
                     if (cMat.HasProperty("_Mode")) cMat.SetFloat("_Mode", 1f);
@@ -470,8 +486,8 @@ namespace JoyfulPascal.Miyuki.Core
             Shader psShader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Universal Render Pipeline/Unlit");
             if (psRenderer != null && psShader != null)
             {
-                Texture2D bokehTex = CreateSoftStarBokehTexture();
-                var pMat = new Material(psShader) { name = "CrystalStarlightParticleMat" };
+                Texture2D bokehTex = TrackAsset(CreateSoftStarBokehTexture());
+                var pMat = TrackAsset(new Material(psShader) { name = "CrystalStarlightParticleMat" });
                 if (pMat.HasProperty("_BaseMap")) pMat.SetTexture("_BaseMap", bokehTex);
                 if (pMat.HasProperty("_MainTex")) pMat.SetTexture("_MainTex", bokehTex);
                 pMat.mainTexture = bokehTex;

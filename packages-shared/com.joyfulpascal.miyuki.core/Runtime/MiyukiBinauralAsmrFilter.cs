@@ -76,7 +76,16 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private volatile bool _pendingReset;
+
         public void ResetDspState()
+        {
+            _pendingReset = true;
+            _lastPan = 0f;
+            _lastItdMs = 0f;
+        }
+
+        private void ResetDspStateInternal()
         {
             Array.Clear(_delayLineL, 0, _delayLineL.Length);
             Array.Clear(_delayLineR, 0, _delayLineR.Length);
@@ -139,6 +148,11 @@ namespace JoyfulPascal.Miyuki.Core
         /// </summary>
         public void ProcessBuffer(float[] data, int channels, int sampleRate = TargetSampleRate)
         {
+            if (_pendingReset)
+            {
+                _pendingReset = false;
+                ResetDspStateInternal();
+            }
             if (!_filterEnabled || data == null || data.Length == 0 || channels <= 0)
             {
                 return;
@@ -271,7 +285,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private volatile bool _muffleEnabled;
         private volatile int _runtimeSampleRate = MiyukiBinauralAsmrFilter.TargetSampleRate;
-        private float _muffleBlend;
+        private volatile float _muffleBlend;
         private float _lp1L;
         private float _lp1R;
         private float _lp2L;

@@ -35,7 +35,7 @@ if (-not (Test-Path $PythonExe)) {
 
 if (-not $PatchOnly) {
     if (-not (Test-Path $UnityExe)) {
-        Write-Error "Unity executable not found at: $UnityExe"
+        Write-Error "Unity executable not found at: $UnityExe" -ErrorAction Continue
         exit 1
     }
 
@@ -43,12 +43,12 @@ if (-not $PatchOnly) {
     $AndroidPlayerDir = Join-Path $EditorDir "Data\PlaybackEngines\AndroidPlayer"
     if (-not (Test-Path $AndroidPlayerDir)) {
         Write-Error ("Unity Android Build Support is NOT installed at: $AndroidPlayerDir`n" +
-            "Install 'Android Build Support' (with OpenJDK + Android SDK & NDK Tools) via Unity Hub -> Installs -> 6000.6.11f1 -> Add modules, then re-run this script.")
+            "Install 'Android Build Support' (with OpenJDK + Android SDK & NDK Tools) via Unity Hub -> Installs -> 6000.6.11f1 -> Add modules, then re-run this script.") -ErrorAction Continue
         exit 2
     }
 
-    if (@(Get-Process Unity -ErrorAction SilentlyContinue).Count -ne 0) {
-        Write-Error "Another Unity.exe process is currently running. Close it before exporting unityLibrary."
+    if (@(Get-Process Unity -ErrorAction SilentlyContinue | Where-Object { $_.Path -notmatch "WindowsApps" }).Count -ne 0) {
+        Write-Error "Another Unity.exe process is currently running. Close it before exporting unityLibrary." -ErrorAction Continue
         exit 1
     }
 
@@ -58,25 +58,29 @@ if (-not $PatchOnly) {
     Write-Host "[UaaL Export] Exporting unity-miyuki-mobile -> $StagingExport (log: $UnityLog)..."
     $proc = Start-Process -FilePath $UnityExe -ArgumentList @(
         "-batchmode",
-        "-projectPath", $MobileProject,
+        "-projectPath", "`"$MobileProject`"",
         "-buildTarget", "Android",
         "-executeMethod", "JoyfulPascal.Mobile.Editor.AndroidLibraryExporter.ExportUnityLibrary",
-        "-exportPath", $StagingExport,
+        "-exportPath", "`"$StagingExport`"",
         "-quit",
-        "-logFile", $UnityLog
+        "-logFile", "`"$UnityLog`""
     ) -Wait -PassThru
 
     if ($proc.ExitCode -ne 0) {
-        Write-Error "Unity Android library export failed with exit code $($proc.ExitCode). See $UnityLog"
+        Write-Error "Unity Android library export failed with exit code $($proc.ExitCode). See $UnityLog" -ErrorAction Continue
         exit $proc.ExitCode
     }
 
     $ExportedLib = Join-Path $StagingExport "unityLibrary"
     if (-not (Test-Path $ExportedLib)) {
-        Write-Error "Expected exported unityLibrary directory missing at: $ExportedLib"
+        Write-Error "Expected exported unityLibrary directory missing at: $ExportedLib" -ErrorAction Continue
         exit 1
     }
 
+    $targetParent = Split-Path -Parent $TargetUnityLibraryDir
+    if ($targetParent -and -not (Test-Path $targetParent)) {
+        New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+    }
     if (Test-Path $TargetUnityLibraryDir) {
         Remove-Item -Recurse -Force $TargetUnityLibraryDir
     }
@@ -87,7 +91,7 @@ if (-not $PatchOnly) {
 Write-Host "[UaaL Export] Applying 12-point AGP 9.0.1 + compileSdk 36 patcher..."
 & $PythonExe $PatcherScript --unity-library $TargetUnityLibraryDir --compile-sdk 36 --min-sdk 31
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "AGP 9.0.1 patcher failed with exit code $LASTEXITCODE"
+    Write-Error "AGP 9.0.1 patcher failed with exit code $LASTEXITCODE" -ErrorAction Continue
     exit $LASTEXITCODE
 }
 

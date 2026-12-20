@@ -89,7 +89,7 @@ class Release30DAndroidTest {
     val store = ViewModelStore()
     val factory = object : ViewModelProvider.Factory {
       @Suppress("UNCHECKED_CAST")
-      override fun <T : ViewModel> create(modelClass: Class<T>): T = MainScreenViewModel(app, repo) as T
+      override fun <T : ViewModel> create(modelClass: Class<T>): T = MainScreenViewModel(app, repo, ioDispatcher = testDispatcher) as T
     }
     val vm = ViewModelProvider(store, factory)[MainScreenViewModel::class.java]
     return vm to store
@@ -258,7 +258,7 @@ class Release30DAndroidTest {
   @Test
   fun creatorPackStoreManager_rejectsZipSlipDisallowedExtensionsAndOversizedEntries() {
     val (app, _) = createTestApp()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val manager = repo.creatorPackStoreManager
 
     // Zip-slip traversal rejected
@@ -377,7 +377,7 @@ class Release30DAndroidTest {
   @Test
   fun applyCreatorPack_persistsActiveSplatAcrossUnrelatedRemoval_andEvictionCleansSplats() {
     val (app, _) = createTestApp()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val manager = repo.creatorPackStoreManager
 
     val packA = manager.importArchiveStream(
@@ -488,7 +488,7 @@ class Release30DAndroidTest {
 
     // 2. TOCTOU catch-up preserves a Creator Mod Pack installed locally while LAN sync was in flight
     val (app, _) = createTestApp()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val exportedBefore = repo.exportSyncBundle(nowMs = 10_000L)
     assertTrue(exportedBefore.creatorPacks.isEmpty())
 
@@ -595,7 +595,7 @@ class Release30DAndroidTest {
     assertNull("Wrong host must be rejected", MainActivity.parseValidatedWidgetUri("miyuki-widget", "other", listOf("voice")))
 
     // ViewModel widget action routing
-    val (vm, vmStore) = createManagedViewModel(app, DataRepository(app, CryptoManager(context = null)))
+    val (vm, vmStore) = createManagedViewModel(app, DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher))
     try {
       vm.handleWidgetAction("photo_diary")
       assertTrue(vm.uiState.value.isStudioSheetOpen)

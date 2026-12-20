@@ -10,7 +10,7 @@ namespace JoyfulPascal.Miyuki.Core
     /// </summary>
     public static class MiyukiMToonPolishUtility
     {
-        public static void ApplyAnimeMToonPolish(GameObject targetRoot)
+        public static void ApplyAnimeMToonPolish(GameObject targetRoot, bool useSharedMaterials = false)
         {
             if (targetRoot == null) return;
 
@@ -46,7 +46,7 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                 }
 
-                Material[] mats = Application.isPlaying ? rend.materials : rend.sharedMaterials;
+                Material[] mats = (!useSharedMaterials && Application.isPlaying) ? rend.materials : rend.sharedMaterials;
                 if (mats == null) continue;
 
                 for (int i = 0; i < mats.Length; i++)
@@ -575,7 +575,7 @@ namespace JoyfulPascal.Miyuki.Core
         /// <summary>
         /// Applies <see cref="SanitizeTransparentUrpPbrMaterial"/> across all renderers under <paramref name="targetRoot"/>.
         /// </summary>
-        public static int SanitizeTransparentUrpPbrMaterials(GameObject targetRoot)
+        public static int SanitizeTransparentUrpPbrMaterials(GameObject targetRoot, bool useSharedMaterials = false)
         {
             if (targetRoot == null) return 0;
             int fixedCount = 0;
@@ -584,7 +584,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Renderer rend = renderers[r];
                 if (rend == null) continue;
-                Material[] mats = Application.isPlaying ? rend.materials : rend.sharedMaterials;
+                Material[] mats = (!useSharedMaterials && Application.isPlaying) ? rend.materials : rend.sharedMaterials;
                 if (mats == null) continue;
                 for (int i = 0; i < mats.Length; i++)
                 {

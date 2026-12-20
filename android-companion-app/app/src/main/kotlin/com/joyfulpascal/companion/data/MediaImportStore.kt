@@ -11,6 +11,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -24,7 +25,8 @@ internal class MediaImportStore(
   private val prefs: SharedPreferences,
   private val json: Json,
   private val cryptoManager: CryptoManager,
-  private val repoLock: Any
+  private val repoLock: Any,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
   companion object {
@@ -37,7 +39,7 @@ internal class MediaImportStore(
     DataRepository.resolveModelLoadTarget(activeModelSource, dir)
   }
 
-  suspend fun importCustomModel(uri: Uri): Pair<String, String>? = withContext(Dispatchers.IO) {
+  suspend fun importCustomModel(uri: Uri): Pair<String, String>? = withContext(ioDispatcher) {
     synchronized(repoLock) {
       try {
         var displayName = "custom_avatar.vrm"
@@ -139,7 +141,7 @@ internal class MediaImportStore(
     prefs.edit { putString(KEY_IMPORTED_VRMA_DANCES_ENCRYPTED, encrypted) }
   }
 
-  suspend fun importVrmaDance(uri: Uri): Pair<ImportedVrmaDance, String>? = withContext(Dispatchers.IO) {
+  suspend fun importVrmaDance(uri: Uri): Pair<ImportedVrmaDance, String>? = withContext(ioDispatcher) {
     try {
       var rawName = "custom_dance.vrma"
       context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->

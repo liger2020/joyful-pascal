@@ -1361,7 +1361,7 @@ namespace JoyfulPascal.Desktop.Voice
                             _currentSpeechIsAmbient = next.IsAmbient;
 
                             _audioSource.clip = _activeAudioClip;
-                            _audioSource.volume = next.Volume;
+                            _audioSource.volume = _isSpatialAsmrMode ? Mathf.Clamp01(next.Volume * 0.78f) : next.Volume;
                             _audioSource.Play();
 
                             _isNeuralAudioActive = true;
@@ -1369,6 +1369,11 @@ namespace JoyfulPascal.Desktop.Voice
                             _bridge?.SetSpeaking(true);
                             TryStartNextPrefetch();
                             return true;
+                        }
+                        if (ready.Clip != null)
+                        {
+                            if (Application.isPlaying) UnityEngine.Object.Destroy(ready.Clip);
+                            else UnityEngine.Object.DestroyImmediate(ready.Clip);
                         }
                     }
                     else if (!_prefetch.IsReady && !_prefetch.Failed && _prefetch.Request != null)

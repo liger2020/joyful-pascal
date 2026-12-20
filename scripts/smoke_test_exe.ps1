@@ -51,6 +51,7 @@ finally {
         $proc.Refresh()
         if (-not $proc.HasExited) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            $null = $proc.WaitForExit(5000)
         }
     }
 }

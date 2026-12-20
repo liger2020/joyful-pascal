@@ -200,13 +200,17 @@ namespace JoyfulPascal.Miyuki.Core
             _customCubemapActive = true;
 
             EnsureProbeAndCubemap();
-            RebuildCubemapFromPalette(BuildSplatPalette(_customAmbientTint, _customKeyTint));
+            var splatPal = BuildSplatPalette(_customAmbientTint, _customKeyTint);
+            RebuildCubemapFromPalette(splatPal);
+            _activeHdriCubemap = null;
+            _hasCachedKey = false;
             _probe.customBakedTexture = _cubemap;
             _probe.enabled = true;
             if (MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
                 RenderSettings.customReflectionTexture = _cubemap;
+                UploadCalibratedIrradianceGlobals(splatPal, _cachedTonemapComp);
             }
         }
 

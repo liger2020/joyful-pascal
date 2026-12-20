@@ -72,6 +72,8 @@ namespace JoyfulPascal.Desktop.AI
             }
         }
 
+        private long _turnGeneration;
+
         public async Task<LlmChatResponse> SendGroupTurnAsync(
             string userPrompt,
             string displayUserText = null,
@@ -80,8 +82,10 @@ namespace JoyfulPascal.Desktop.AI
             if (_disposed || string.IsNullOrWhiteSpace(userPrompt)) return null;
 
             CancelActiveTurn();
-            _activeCts = ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct) : new CancellationTokenSource();
-            CancellationToken linkedCt = _activeCts.Token;
+            long turnGen = ++_turnGeneration;
+            CancellationTokenSource localCts = ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct) : new CancellationTokenSource();
+            _activeCts = localCts;
+            CancellationToken linkedCt = localCts.Token;
 
             string trimmedPrompt = userPrompt.Trim();
             string shownUser = string.IsNullOrWhiteSpace(displayUserText) ? trimmedPrompt : displayUserText.Trim();
@@ -173,13 +177,21 @@ namespace JoyfulPascal.Desktop.AI
             }
             catch (OperationCanceledException)
             {
-                SetAllSlotsNeutralLookAtUser();
+                if (_turnGeneration == turnGen) SetAllSlotsNeutralLookAtUser();
                 throw;
             }
             catch (Exception)
             {
-                SetAllSlotsNeutralLookAtUser();
+                if (_turnGeneration == turnGen) SetAllSlotsNeutralLookAtUser();
                 throw;
+            }
+            finally
+            {
+                if (ReferenceEquals(_activeCts, localCts))
+                {
+                    _activeCts = null;
+                }
+                localCts.Dispose();
             }
         }
 
@@ -379,11 +391,11 @@ namespace JoyfulPascal.Desktop.AI
 
         private void CancelActiveTurn()
         {
-            if (_activeCts == null) return;
-            try { _activeCts.Cancel(); }
-            catch (ObjectDisposedException) { /* Safe during rapid turn switch or shutdown. */ }
-            _activeCts.Dispose();
+            CancellationTokenSource cts = _activeCts;
             _activeCts = null;
+            if (cts == null) return;
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { /* Safe during rapid turn switch or shutdown. */ }
         }
 
         private static readonly Regex ConversationTurnTagRegex = new Regex(

@@ -149,7 +149,8 @@ Shader "JoyfulPascal/AAAAnimeSheer"
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
 
-                half shadeStep = smoothstep(-1.0h + _ShadingToonyFactor, 1.0h - _ShadingToonyFactor, dot(N, L) + _ShadingShiftFactor);
+                half toony = min(_ShadingToonyFactor, 0.995h);
+                half shadeStep = smoothstep(-1.0h + toony, 1.0h - toony, dot(N, L) + _ShadingShiftFactor);
                 half3 surfaceCol = lerp(shadeCol, litCol, shadeStep);
 
                 half3 sh = SampleSH(N);
@@ -166,7 +167,7 @@ Shader "JoyfulPascal/AAAAnimeSheer"
                 half3 iridRim = lerp(lerp(iridA, iridB, saturate(iridPhase * 1.6h)), iridC, smoothstep(0.45h, 0.95h, iridPhase));
                 half3 rimTint = lerp(_RimColor.rgb, iridRim, 0.62h);
 
-                float3 H = normalize(L + V);
+                float3 H = SafeNormalize(L + V);
                 half laceGlint = pow(saturate(dot(N, H)), 24.0h) * smoothstep(0.35h, 0.85h, baseTex.a) * 0.28h;
 
                 half3 col = surfaceCol * (mainLight.color * 0.78h + indirect * 0.68h)

@@ -9,6 +9,7 @@ import androidx.core.content.edit
 import androidx.core.database.sqlite.transaction
 import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -28,7 +29,8 @@ internal class ChatAndMemoryStore(
   private val rosterStore: RosterStore,
   private val ragStoreManager: RagKnowledgeStoreManager,
   private val photoDiaryStoreManager: PhotoDiaryStoreManager,
-  private val creatorPackStoreManager: CreatorPackStoreManager
+  private val creatorPackStoreManager: CreatorPackStoreManager,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
   companion object {
@@ -80,7 +82,7 @@ internal class ChatAndMemoryStore(
     }
   }
 
-  suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = withContext(Dispatchers.IO) {
+  suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = withContext(ioDispatcher) {
     synchronized(repoLock) {
       loadChatHistoryLocked(limit)
     }
@@ -168,7 +170,7 @@ internal class ChatAndMemoryStore(
     }
   }
 
-  suspend fun insertOrUpdateMessage(msg: ChatMessage) = withContext(Dispatchers.IO) {
+  suspend fun insertOrUpdateMessage(msg: ChatMessage) = withContext(ioDispatcher) {
     synchronized(repoLock) {
       val db = openWritableDbOrNull("sqliteAccess") ?: return@synchronized
       val cv = buildMessageContentValues(msg) ?: return@synchronized
@@ -176,7 +178,7 @@ internal class ChatAndMemoryStore(
     }
   }
 
-  suspend fun clearChatHistory(): List<ChatMessage> = withContext(Dispatchers.IO) {
+  suspend fun clearChatHistory(): List<ChatMessage> = withContext(ioDispatcher) {
     synchronized(repoLock) {
       val fresh = ChatMessage(
         id = UUID.randomUUID().toString(),
@@ -258,7 +260,7 @@ internal class ChatAndMemoryStore(
     return facts
   }
 
-  suspend fun loadPinnedMemories(): List<String> = withContext(Dispatchers.IO) {
+  suspend fun loadPinnedMemories(): List<String> = withContext(ioDispatcher) {
     synchronized(repoLock) {
       val db = openWritableDbOrNull("sqliteAccess")
       if (db != null) {
@@ -269,7 +271,7 @@ internal class ChatAndMemoryStore(
     }
   }
 
-  suspend fun addPinnedMemory(fact: String): List<String> = withContext(Dispatchers.IO) {
+  suspend fun addPinnedMemory(fact: String): List<String> = withContext(ioDispatcher) {
     synchronized(repoLock) {
       val trimmed = fact.trim()
       val db = openWritableDbOrNull("sqliteAccess")
@@ -302,7 +304,7 @@ internal class ChatAndMemoryStore(
     }
   }
 
-  suspend fun removePinnedMemory(fact: String): List<String> = withContext(Dispatchers.IO) {
+  suspend fun removePinnedMemory(fact: String): List<String> = withContext(ioDispatcher) {
     synchronized(repoLock) {
       val target = fact.trim()
       if (target.isEmpty()) {

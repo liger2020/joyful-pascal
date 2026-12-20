@@ -76,6 +76,10 @@ fun MiyukiViewportHost(
   }
 
   if (unityBackend == null) {
+    DisposableEffect(controller) {
+      controller.setBackend(null)
+      onDispose {}
+    }
     VrmWebViewViewport(
       controller = controller,
       onModelLoaded = onModelLoaded,

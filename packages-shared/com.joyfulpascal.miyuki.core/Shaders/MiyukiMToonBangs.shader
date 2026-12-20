@@ -203,10 +203,10 @@ Shader "JoyfulPascal/MToon10Bangs"
                     float bLenSq = dot(input.bitangentWS, input.bitangentWS);
                     if (tLenSq > 0.0001 && bLenSq > 0.0001)
                     {
-                        float3 T_ws = normalize(input.tangentWS - N_geo * dot(N_geo, input.tangentWS));
-                        float3 B_ws = normalize(input.bitangentWS - N_geo * dot(N_geo, input.bitangentWS));
-                        float3 N_bump = normalize(T_ws * nTS.x + B_ws * nTS.y + N_geo * nTS.z);
-                        N = normalize(lerp(N_geo, N_bump, 0.24));
+                        float3 T_ws = SafeNormalize(input.tangentWS - N_geo * dot(N_geo, input.tangentWS));
+                        float3 B_ws = SafeNormalize(input.bitangentWS - N_geo * dot(N_geo, input.bitangentWS));
+                        float3 N_bump = SafeNormalize(T_ws * nTS.x + B_ws * nTS.y + N_geo * nTS.z);
+                        N = SafeNormalize(lerp(N_geo, N_bump, 0.24));
                     }
                 }
 
@@ -218,7 +218,7 @@ Shader "JoyfulPascal/MToon10Bangs"
                 float3 L = GetCharacterKeyDirection(L_raw);
 
                 half dotNL = dot(N, L);
-                half toony = _ShadingToonyFactor;
+                half toony = min(_ShadingToonyFactor, 0.995h);
                 half shadeStep = smoothstep(-1.0h + toony, 1.0h - toony, dotNL + _ShadingShiftFactor);
                 half3 surfaceCol = lerp(shadeCol, litCol, shadeStep);
 
@@ -231,7 +231,7 @@ Shader "JoyfulPascal/MToon10Bangs"
                     float3 strandFlow = normalize(lerp(-headUp, B_uv, 0.18));
                     float strandShift = clamp((nTS.x * 0.28 + nTS.y * 0.10) * _StrandAnisoPerturb, -0.14, 0.14);
                     float scallop = 0.032 * cos(input.uv.x * 16.0) + 0.014 * sin(input.uv.x * 28.0) + strandShift;
-                    float3 H = normalize(L + V);
+                    float3 H = SafeNormalize(L + V);
 
                     float3 T_primary = normalize(strandFlow + N_geo * (_AnisoShiftPrimary + scallop));
                     float dotTH1 = dot(T_primary, H);
@@ -472,7 +472,7 @@ Shader "JoyfulPascal/MToon10Bangs"
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings DepthNormalsVertex(Attributes input) { Varyings o; UNITY_SETUP_INSTANCE_ID(input); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); o.positionCS = TransformObjectToHClip(input.positionOS.xyz); o.normalWS = TransformObjectToWorldNormal(input.normalOS); return o; }
-            half4 DepthNormalsFragment(Varyings input) : SV_Target { return half4(NormalizeNormalPerPixel(input.normalWS), 0.0); }
+            half4 DepthNormalsFragment(Varyings input, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target { return half4(NormalizeNormalPerPixel(input.normalWS * IS_FRONT_VFACE(facing, 1.0h, -1.0h)), 0.0); }
             ENDHLSL
         }
     }

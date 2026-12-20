@@ -674,12 +674,13 @@ namespace JoyfulPascal.Desktop.Creative
 
                 proc.ErrorDataReceived += (_, __) => { };
                 proc.BeginErrorReadLine();
-                string stdout = proc.StandardOutput.ReadToEnd();
+                Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
                 if (!proc.WaitForExit(4000))
                 {
                     SafeExecution.TryBestEffort(() => proc.Kill());
                     return new VirtualCameraBridgeProbeResult { Detail = "virtual_cam_bridge.py --probe timed out." };
                 }
+                string stdout = stdoutTask.Wait(1000) ? stdoutTask.Result : string.Empty;
 
                 if (MiniJson.TryDeserialize(stdout, out object rootObj, out _) && rootObj is Dictionary<string, object> dict)
                 {

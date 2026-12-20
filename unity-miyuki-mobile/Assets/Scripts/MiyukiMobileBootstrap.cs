@@ -51,6 +51,7 @@ namespace JoyfulPascal.Mobile
 
         private readonly Dictionary<HumanBodyBones, Transform> _humanoidBones = new Dictionary<HumanBodyBones, Transform>(64);
         private readonly Dictionary<HumanBodyBones, Quaternion> _restLocalRotations = new Dictionary<HumanBodyBones, Quaternion>(64);
+        private readonly Dictionary<HumanBodyBones, Quaternion> _restWorldRotations = new Dictionary<HumanBodyBones, Quaternion>(64);
         private readonly Dictionary<HumanBodyBones, Quaternion> _vrmaRotBuffer = new Dictionary<HumanBodyBones, Quaternion>(64);
         private readonly Dictionary<string, float> _vrmaExprBuffer = new Dictionary<string, float>(16);
 
@@ -61,6 +62,7 @@ namespace JoyfulPascal.Mobile
         private string _vrmaDisplayName = string.Empty;
 
         private CancellationTokenSource _loadCts;
+        private CancellationTokenSource _vrmaLoadCts;
         private MiyukiMobileBridge _bridge;
         private Material _backdropMat;
         private GameObject _backdropDome;
@@ -73,6 +75,7 @@ namespace JoyfulPascal.Mobile
         private bool _isListening;
         private bool _isThinking;
         private bool _poseFrozen;
+        private bool _outlineEnabled = true;
         private bool _arPassthrough;
         private string _environmentPreset = "Studio Dark";
         private string _roomStage = "Cozy Study Desk";
@@ -136,11 +139,45 @@ namespace JoyfulPascal.Mobile
 
         private void OnDestroy()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            _loadCts = null;
+            CancelModelLoad();
+            CancelVrmaLoad();
             DisposeActiveVrma();
             DisposeActiveVrm();
+            if (_backdropMat != null)
+            {
+                Destroy(_backdropMat);
+                _backdropMat = null;
+            }
+        }
+
+        private CancellationToken BeginNewModelLoadToken()
+        {
+            CancelModelLoad();
+            _loadCts = new CancellationTokenSource();
+            return _loadCts.Token;
+        }
+
+        private void CancelModelLoad()
+        {
+            if (_loadCts == null) return;
+            try { _loadCts.Cancel(); } catch (ObjectDisposedException) { }
+            _loadCts.Dispose();
+            _loadCts = null;
+        }
+
+        private CancellationToken BeginNewVrmaLoadToken()
+        {
+            CancelVrmaLoad();
+            _vrmaLoadCts = new CancellationTokenSource();
+            return _vrmaLoadCts.Token;
+        }
+
+        private void CancelVrmaLoad()
+        {
+            if (_vrmaLoadCts == null) return;
+            try { _vrmaLoadCts.Cancel(); } catch (ObjectDisposedException) { }
+            _vrmaLoadCts.Dispose();
+            _vrmaLoadCts = null;
         }
 
         private void Update()
@@ -261,13 +298,29 @@ namespace JoyfulPascal.Mobile
 
         public async Task LoadBundledMiyukiAsync()
         {
-            byte[] bytes = await ReadBundledAssetBytesAsync(BundledVrmRelativePath);
-            if (bytes == null || bytes.Length == 0)
+            CancellationToken ct = BeginNewModelLoadToken();
+            try
             {
-                _bridge?.NotifyModelError("Bundled shiba_miyuki.vrm not found in APK StreamingAssets.");
-                return;
+                byte[] bytes = await ReadBundledAssetBytesAsync(BundledVrmRelativePath, ct);
+                if (ct.IsCancellationRequested || this == null) return;
+                if (bytes == null || bytes.Length == 0)
+                {
+                    _bridge?.NotifyModelError("Bundled shiba_miyuki.vrm not found in APK StreamingAssets.");
+                    return;
+                }
+                await LoadVrmBytesInternalAsync(bytes, "shiba_miyuki.vrm", ct);
             }
-            await LoadVrmBytesInternalAsync(bytes, "Shiba Miyuki");
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer model load or destroy
+            }
+            catch (Exception ex)
+            {
+                if (this != null)
+                {
+                    _bridge?.NotifyModelError($"Failed to load bundled Miyuki VRM: {ex.Message}");
+                }
+            }
         }
 
         public async Task LoadModelFromPathAsync(string pathOrToken, string displayName)
@@ -282,13 +335,27 @@ namespace JoyfulPascal.Mobile
                     _bridge?.NotifyModelError("Rejected unsafe bundled model path.");
                     return;
                 }
-                byte[] bundled = await ReadBundledAssetBytesAsync(rel);
-                if (bundled == null || bundled.Length == 0)
+                CancellationToken ct = BeginNewModelLoadToken();
+                try
                 {
-                    _bridge?.NotifyModelError($"Bundled model missing: {rel}");
-                    return;
+                    byte[] bundled = await ReadBundledAssetBytesAsync(rel, ct);
+                    if (ct.IsCancellationRequested || this == null) return;
+                    if (bundled == null || bundled.Length == 0)
+                    {
+                        _bridge?.NotifyModelError($"Bundled model missing: {rel}");
+                        return;
+                    }
+                    string fileName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileName(rel) : displayName.Trim();
+                    await LoadVrmBytesInternalAsync(bundled, fileName, ct);
                 }
-                await LoadVrmBytesInternalAsync(bundled, string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(rel) : displayName);
+                catch (OperationCanceledException)
+                {
+                    // Superseded by newer model load
+                }
+                catch (Exception ex)
+                {
+                    if (this != null) _bridge?.NotifyModelError($"Failed to load bundled model: {ex.Message}");
+                }
                 return;
             }
 
@@ -299,18 +366,25 @@ namespace JoyfulPascal.Mobile
                 return;
             }
 
+            CancellationToken localCt = BeginNewModelLoadToken();
             try
             {
-                byte[] bytes = File.ReadAllBytes(validated);
-                await LoadVrmBytesInternalAsync(bytes, string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(validated) : displayName);
+                byte[] bytes = await Task.Run(() => File.ReadAllBytes(validated), localCt);
+                if (localCt.IsCancellationRequested || this == null) return;
+                string fileName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileName(validated) : displayName.Trim();
+                await LoadVrmBytesInternalAsync(bytes, fileName, localCt);
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer model load
             }
             catch (Exception ex)
             {
-                _bridge?.NotifyModelError($"Failed to read VRM: {ex.Message}");
+                if (this != null) _bridge?.NotifyModelError($"Failed to read VRM: {ex.Message}");
             }
         }
 
-        private async Task<byte[]> ReadBundledAssetBytesAsync(string relativeAssetPath)
+        private async Task<byte[]> ReadBundledAssetBytesAsync(string relativeAssetPath, CancellationToken ct)
         {
             string cleanRel = relativeAssetPath.TrimStart('/').Replace('\\', '/');
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -318,9 +392,17 @@ namespace JoyfulPascal.Mobile
             using (var req = UnityWebRequest.Get(url))
             {
                 var op = req.SendWebRequest();
-                while (!op.isDone)
+                try
                 {
-                    await Task.Yield();
+                    while (!op.isDone)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Yield();
+                    }
+                }
+                finally
+                {
+                    if (!op.isDone) req.Abort();
                 }
                 if (req.result != UnityWebRequest.Result.Success)
                 {
@@ -333,27 +415,23 @@ namespace JoyfulPascal.Mobile
             string localStreaming = Path.Combine(Application.streamingAssetsPath, cleanRel);
             if (File.Exists(localStreaming))
             {
-                return File.ReadAllBytes(localStreaming);
+                return await Task.Run(() => File.ReadAllBytes(localStreaming), ct);
             }
             // In Unity Editor, load directly from android-companion-app assets without duplicating the 19 MB VRM!
             string repoAndroidAsset = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "android-companion-app", "app", "src", "main", "assets", cleanRel));
             if (File.Exists(repoAndroidAsset))
             {
-                return await Task.Run(() => File.ReadAllBytes(repoAndroidAsset));
+                return await Task.Run(() => File.ReadAllBytes(repoAndroidAsset), ct);
             }
             return null;
 #endif
         }
 
-        private async Task LoadVrmBytesInternalAsync(byte[] vrmBytes, string displayName)
+        private async Task LoadVrmBytesInternalAsync(byte[] vrmBytes, string fileName, CancellationToken ct)
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            _loadCts = new CancellationTokenSource();
-            CancellationToken ct = _loadCts.Token;
-
             try
             {
+                CancelVrmaLoad();
                 IMaterialDescriptorGenerator materialGenerator =
                     Vrm10MaterialDescriptorGeneratorUtility.GetValidVrm10MaterialDescriptorGenerator();
 
@@ -365,12 +443,13 @@ namespace JoyfulPascal.Mobile
                     materialGenerator: materialGenerator,
                     ct: ct);
 
-                if (ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested || this == null)
                 {
                     if (instance != null) Destroy(instance.gameObject);
                     return;
                 }
 
+                DisposeActiveVrma();
                 DisposeActiveVrm();
                 _activeVrm = instance;
                 _avatarRoot = instance.transform;
@@ -382,9 +461,10 @@ namespace JoyfulPascal.Mobile
                 UpdateHeadSdfShaderGlobals();
 
                 int triCount = CountTriangles(_avatarRoot.gameObject);
-                int exprCount = CountExpressions(instance);
-                int matCount = CountMaterials(_avatarRoot.gameObject);
-                _bridge?.NotifyModelLoaded(displayName, triCount, matCount, exprCount, _renderStyle);
+                int boneCount = _humanoidBones.Count;
+                int shapeKeyCount = CountShapeKeys(_avatarRoot.gameObject, instance);
+                string format = $"VRM 1.0 (Unity Vulkan URP • {_renderStyle})";
+                _bridge?.NotifyModelLoaded(fileName, format, triCount, boneCount, shapeKeyCount);
             }
             catch (OperationCanceledException)
             {
@@ -393,7 +473,7 @@ namespace JoyfulPascal.Mobile
             catch (Exception ex)
             {
                 Debug.LogError($"[MiyukiMobileBootstrap] VRM load failed: {ex}");
-                _bridge?.NotifyModelError($"VRM load failed: {ex.Message}");
+                if (this != null) _bridge?.NotifyModelError($"VRM load failed: {ex.Message}");
             }
         }
 
@@ -401,10 +481,12 @@ namespace JoyfulPascal.Mobile
         {
             _humanoidBones.Clear();
             _restLocalRotations.Clear();
+            _restWorldRotations.Clear();
             _headBone = null;
             _hipsBone = null;
-            if (_activeVrm == null) return;
+            if (_activeVrm == null || _avatarRoot == null) return;
 
+            Quaternion invRootRot = Quaternion.Inverse(_avatarRoot.rotation);
             foreach (HumanBodyBones bone in Enum.GetValues(typeof(HumanBodyBones)))
             {
                 if (bone == HumanBodyBones.LastBone) continue;
@@ -412,6 +494,7 @@ namespace JoyfulPascal.Mobile
                 {
                     _humanoidBones[bone] = tf;
                     _restLocalRotations[bone] = tf.localRotation;
+                    _restWorldRotations[bone] = invRootRot * tf.rotation;
                 }
             }
 
@@ -439,7 +522,7 @@ namespace JoyfulPascal.Mobile
             else
             {
                 MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(_avatarRoot.gameObject);
-                MiyukiOutlineRenderFeature.SuppressOutlines = false;
+                MiyukiOutlineRenderFeature.SuppressOutlines = !_outlineEnabled;
             }
         }
 
@@ -532,6 +615,25 @@ namespace JoyfulPascal.Mobile
                 }
                 expr.SetWeight(ExpressionKey.CreateFromPreset(vp), w);
             }
+
+            // Overlay optional VRMA facial expression weights when a VRMA dance is playing
+            if (_activeVrma != null && _vrmaExprBuffer.Count > 0)
+            {
+                foreach (var kvp in _vrmaExprBuffer)
+                {
+                    if (string.IsNullOrWhiteSpace(kvp.Key)) continue;
+                    float weight = Mathf.Clamp01(kvp.Value);
+                    if (weight <= 0.001f) continue;
+                    if (Enum.TryParse(kvp.Key, ignoreCase: true, out ExpressionPreset vrmaPreset))
+                    {
+                        expr.SetWeight(ExpressionKey.CreateFromPreset(vrmaPreset), weight);
+                    }
+                    else
+                    {
+                        expr.SetWeight(ExpressionKey.CreateCustom(kvp.Key), weight);
+                    }
+                }
+            }
         }
 
         private void StepVrmaPlayback(float dt)
@@ -566,7 +668,17 @@ namespace JoyfulPascal.Mobile
             {
                 if (_humanoidBones.TryGetValue(kvp.Key, out Transform boneTf) && boneTf != null)
                 {
-                    boneTf.localRotation = kvp.Value;
+                    if (_restLocalRotations.TryGetValue(kvp.Key, out Quaternion restLocal) &&
+                        _restWorldRotations.TryGetValue(kvp.Key, out Quaternion initWorld))
+                    {
+                        Quaternion invWorld = Quaternion.Inverse(initWorld);
+                        Quaternion localDelta = invWorld * Quaternion.Normalize(kvp.Value) * initWorld;
+                        boneTf.localRotation = Quaternion.Normalize(restLocal * localDelta);
+                    }
+                    else
+                    {
+                        boneTf.localRotation = Quaternion.Normalize(kvp.Value);
+                    }
                 }
             }
         }
@@ -589,6 +701,10 @@ namespace JoyfulPascal.Mobile
                     _dragDistancePx += delta.magnitude;
                     _camYaw = Mathf.Repeat(_camYaw + delta.x * 0.25f, 360f);
                     _camPitch = Mathf.Clamp(_camPitch - delta.y * 0.18f, -15f, 38f);
+                }
+                else if (touch.phase == TouchPhase.Canceled)
+                {
+                    _isDragging = false;
                 }
                 else if (touch.phase == TouchPhase.Ended && _isDragging)
                 {
@@ -614,7 +730,11 @@ namespace JoyfulPascal.Mobile
         {
             if (mainCamera == null) return;
             float normY = screenPos.y / Mathf.Max(1f, Screen.height);
-            string zone = normY > 0.65f ? "head" : (normY > 0.40f ? "chest" : "body");
+            string zone;
+            if (normY > 0.74f) zone = "headpat";
+            else if (normY > 0.58f) zone = "face_poke";
+            else if (normY > 0.42f) zone = "shoulder_tap";
+            else zone = "outfit_tap";
             _bridge?.NotifyAvatarTouched(zone);
         }
 
@@ -644,7 +764,11 @@ namespace JoyfulPascal.Mobile
         public void SetListening(bool listening, float intensity) => _isListening = listening;
         public void SetThinking(bool thinking) => _isThinking = thinking;
         public void SetPoseFrozen(bool frozen) => _poseFrozen = frozen;
-        public void SetOutline(bool enabled) => MiyukiOutlineRenderFeature.SuppressOutlines = !enabled;
+        public void SetOutline(bool enabled)
+        {
+            _outlineEnabled = enabled;
+            ApplyCurrentRenderStyle();
+        }
         public void SetRoomStage(string stage) => _roomStage = string.IsNullOrWhiteSpace(stage) ? "Cozy Study Desk" : stage.Trim();
         public void SetRoomRealismBlend(float blend01) => Shader.SetGlobalFloat(RoomRealismBlendId, Mathf.Clamp01(blend01));
 
@@ -702,6 +826,10 @@ namespace JoyfulPascal.Mobile
             {
                 stageRoot.SetActive(!enabled);
             }
+            if (!enabled)
+            {
+                ApplyPresetLighting(_environmentPreset);
+            }
         }
 
         public void ApplyEnvironmentPreset(string preset)
@@ -741,9 +869,15 @@ namespace JoyfulPascal.Mobile
                 _bridge?.NotifyVrmaDanceError("Rejected invalid or missing .vrma dance path.");
                 return;
             }
+            CancellationToken ct = BeginNewVrmaLoadToken();
             try
             {
-                VrmaMotionClip clip = await VrmaMotionLoader.LoadAsync(validated);
+                VrmaMotionClip clip = await VrmaMotionLoader.LoadAsync(validated, ct);
+                if (ct.IsCancellationRequested || this == null)
+                {
+                    clip?.Dispose();
+                    return;
+                }
                 DisposeActiveVrma();
                 _activeVrma = clip;
                 _vrmaLoop = loop;
@@ -751,14 +885,19 @@ namespace JoyfulPascal.Mobile
                 _vrmaDisplayName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(validated) : displayName;
                 _bridge?.NotifyVrmaDanceStateChanged(true, _vrmaDisplayName);
             }
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer VRMA load or stop
+            }
             catch (Exception ex)
             {
-                _bridge?.NotifyVrmaDanceError($"VRMA load failed: {ex.Message}");
+                if (this != null) _bridge?.NotifyVrmaDanceError($"VRMA load failed: {ex.Message}");
             }
         }
 
         public void StopVrmaDance()
         {
+            CancelVrmaLoad();
             DisposeActiveVrma();
             RestoreRestPose();
             _bridge?.NotifyVrmaDanceStateChanged(false, string.Empty);
@@ -776,24 +915,57 @@ namespace JoyfulPascal.Mobile
             yield return new WaitForEndOfFrame();
             int srcW = Screen.width;
             int srcH = Screen.height;
-            if (srcW <= 0 || srcH <= 0) yield break;
+            if (srcW <= 0 || srcH <= 0)
+            {
+                _bridge?.NotifySnapshotCaptured(string.Empty, 0, 0, _roomStage, _emotion, _gesture, _poseFrozen);
+                yield break;
+            }
 
-            var tex = new Texture2D(srcW, srcH, TextureFormat.RGB24, false);
+            Texture2D rawTex = new Texture2D(srcW, srcH, TextureFormat.RGB24, false);
+            Texture2D exportTex = rawTex;
+            RenderTexture downRt = null;
+            RenderTexture prevActive = null;
             try
             {
-                tex.ReadPixels(new Rect(0, 0, srcW, srcH), 0, 0, false);
-                tex.Apply(false, false);
-                byte[] jpg = tex.EncodeToJPG(Mathf.RoundToInt(quality * 100f));
+                rawTex.ReadPixels(new Rect(0, 0, srcW, srcH), 0, 0, false);
+                rawTex.Apply(false, false);
+
+                int outW = srcW;
+                int outH = srcH;
+                int maxSrc = Mathf.Max(srcW, srcH);
+                if (maxSrc > maxDim)
+                {
+                    float scale = maxDim / (float)maxSrc;
+                    outW = Mathf.Max(16, Mathf.RoundToInt(srcW * scale));
+                    outH = Mathf.Max(16, Mathf.RoundToInt(srcH * scale));
+                    downRt = RenderTexture.GetTemporary(outW, outH, 0, RenderTextureFormat.ARGB32);
+                    Graphics.Blit(rawTex, downRt);
+                    prevActive = RenderTexture.active;
+                    RenderTexture.active = downRt;
+                    exportTex = new Texture2D(outW, outH, TextureFormat.RGB24, false);
+                    exportTex.ReadPixels(new Rect(0, 0, outW, outH), 0, 0, false);
+                    exportTex.Apply(false, false);
+                    RenderTexture.active = prevActive;
+                }
+
+                byte[] jpg = exportTex.EncodeToJPG(Mathf.RoundToInt(quality * 100f));
                 string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(jpg);
-                _bridge?.NotifySnapshotCaptured(dataUrl, srcW, srcH, _roomStage, _emotion, _gesture, _poseFrozen);
+                _bridge?.NotifySnapshotCaptured(dataUrl, outW, outH, _roomStage, _emotion, _gesture, _poseFrozen);
             }
             catch (Exception ex)
             {
                 Debug.LogWarning($"[MiyukiMobileBootstrap] Snapshot capture failed: {ex.Message}");
+                _bridge?.NotifySnapshotCaptured(string.Empty, 0, 0, _roomStage, _emotion, _gesture, _poseFrozen);
             }
             finally
             {
-                Destroy(tex);
+                if (downRt != null)
+                {
+                    if (RenderTexture.active == downRt) RenderTexture.active = prevActive;
+                    RenderTexture.ReleaseTemporary(downRt);
+                }
+                if (exportTex != null && exportTex != rawTex) Destroy(exportTex);
+                if (rawTex != null) Destroy(rawTex);
             }
         }
 
@@ -819,6 +991,7 @@ namespace JoyfulPascal.Mobile
                 _activeVrma.Dispose();
                 _activeVrma = null;
             }
+            _vrmaExprBuffer.Clear();
             _vrmaDisplayName = string.Empty;
             _vrmaTime = 0f;
         }
@@ -834,6 +1007,7 @@ namespace JoyfulPascal.Mobile
                 _hipsBone = null;
                 _humanoidBones.Clear();
                 _restLocalRotations.Clear();
+                _restWorldRotations.Clear();
             }
         }
 
@@ -850,29 +1024,64 @@ namespace JoyfulPascal.Mobile
 
         private void ApplyPresetLighting(string preset)
         {
-            if (keyLight == null) return;
-            switch ((preset ?? string.Empty).Trim().ToLowerInvariant())
+            string norm = (preset ?? string.Empty).Trim().ToLowerInvariant();
+            Color centerCol, midCol, outerCol;
+            if (keyLight != null)
+            {
+                switch (norm)
+                {
+                    case "daylight sun":
+                        keyLight.color = new Color(1.0f, 0.98f, 0.94f);
+                        keyLight.intensity = 1.55f;
+                        if (rimLight != null) rimLight.color = new Color(0.86f, 0.94f, 1.0f);
+                        break;
+                    case "sunset warmth":
+                        keyLight.color = new Color(1.0f, 0.78f, 0.62f);
+                        keyLight.intensity = 1.45f;
+                        if (rimLight != null) rimLight.color = new Color(1.0f, 0.68f, 0.80f);
+                        break;
+                    case "midnight neon":
+                        keyLight.color = new Color(0.76f, 0.86f, 1.0f);
+                        keyLight.intensity = 1.25f;
+                        if (rimLight != null) rimLight.color = new Color(0.95f, 0.55f, 1.0f);
+                        break;
+                    default:
+                        keyLight.color = new Color(1.0f, 0.96f, 0.92f);
+                        keyLight.intensity = 1.35f;
+                        if (rimLight != null) rimLight.color = new Color(0.95f, 0.88f, 1.0f);
+                        break;
+                }
+            }
+
+            switch (norm)
             {
                 case "daylight sun":
-                    keyLight.color = new Color(1.0f, 0.98f, 0.94f);
-                    keyLight.intensity = 1.55f;
-                    if (rimLight != null) rimLight.color = new Color(0.86f, 0.94f, 1.0f);
+                    centerCol = new Color(0.28f, 0.38f, 0.54f, 1f);
+                    midCol = new Color(0.18f, 0.25f, 0.38f, 1f);
+                    outerCol = new Color(0.10f, 0.14f, 0.24f, 1f);
                     break;
                 case "sunset warmth":
-                    keyLight.color = new Color(1.0f, 0.78f, 0.62f);
-                    keyLight.intensity = 1.45f;
-                    if (rimLight != null) rimLight.color = new Color(1.0f, 0.68f, 0.80f);
+                    centerCol = new Color(0.32f, 0.19f, 0.24f, 1f);
+                    midCol = new Color(0.20f, 0.12f, 0.18f, 1f);
+                    outerCol = new Color(0.09f, 0.06f, 0.12f, 1f);
                     break;
                 case "midnight neon":
-                    keyLight.color = new Color(0.76f, 0.86f, 1.0f);
-                    keyLight.intensity = 1.25f;
-                    if (rimLight != null) rimLight.color = new Color(0.95f, 0.55f, 1.0f);
+                    centerCol = new Color(0.12f, 0.14f, 0.30f, 1f);
+                    midCol = new Color(0.06f, 0.07f, 0.18f, 1f);
+                    outerCol = new Color(0.02f, 0.03f, 0.09f, 1f);
                     break;
                 default:
-                    keyLight.color = new Color(1.0f, 0.96f, 0.92f);
-                    keyLight.intensity = 1.35f;
-                    if (rimLight != null) rimLight.color = new Color(0.95f, 0.88f, 1.0f);
+                    centerCol = new Color(0.10f, 0.14f, 0.24f, 1f);
+                    midCol = new Color(0.05f, 0.08f, 0.15f, 1f);
+                    outerCol = new Color(0.02f, 0.03f, 0.07f, 1f);
                     break;
+            }
+            if (_backdropMat != null)
+            {
+                if (_backdropMat.HasProperty("_CenterColor")) _backdropMat.SetColor("_CenterColor", centerCol);
+                if (_backdropMat.HasProperty("_MidColor")) _backdropMat.SetColor("_MidColor", midCol);
+                if (_backdropMat.HasProperty("_OuterColor")) _backdropMat.SetColor("_OuterColor", outerCol);
+                if (_backdropMat.HasProperty("_BaseColor")) _backdropMat.SetColor("_BaseColor", midCol);
             }
         }
 
@@ -931,13 +1140,33 @@ namespace JoyfulPascal.Mobile
             int total = 0;
             foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                if (smr.sharedMesh != null) total += smr.sharedMesh.triangles.Length / 3;
+                Mesh mesh = smr.sharedMesh;
+                if (mesh == null) continue;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    total += (int)(mesh.GetIndexCount(s) / 3u);
+                }
             }
             foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
             {
-                if (mf.sharedMesh != null) total += mf.sharedMesh.triangles.Length / 3;
+                Mesh mesh = mf.sharedMesh;
+                if (mesh == null) continue;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    total += (int)(mesh.GetIndexCount(s) / 3u);
+                }
             }
             return total;
+        }
+
+        private static int CountShapeKeys(GameObject root, Vrm10Instance instance)
+        {
+            int blendShapes = 0;
+            foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr.sharedMesh != null) blendShapes += smr.sharedMesh.blendShapeCount;
+            }
+            return blendShapes > 0 ? blendShapes : CountExpressions(instance);
         }
 
         private static int CountExpressions(Vrm10Instance instance)

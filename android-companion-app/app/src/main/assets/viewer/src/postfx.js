@@ -356,16 +356,17 @@ function ensureInitialized(renderer) {
   }
 }
 
+const _drawSize = new THREE.Vector2();
+
 /**
  * Resizes HalfFloat Dual-Kawase render targets when viewport dimensions change.
  */
 export function resizePostFx() {
   const { renderer } = sceneContext;
   if (!postFxState.supported || !renderer || typeof renderer.getDrawingBufferSize !== 'function') return;
-  const drawSize = new THREE.Vector2();
-  renderer.getDrawingBufferSize(drawSize);
-  const w = Math.max(4, Math.round(drawSize.x || 0));
-  const h = Math.max(4, Math.round(drawSize.y || 0));
+  renderer.getDrawingBufferSize(_drawSize);
+  const w = Math.max(4, Math.round(_drawSize.x || 0));
+  const h = Math.max(4, Math.round(_drawSize.y || 0));
   if (w > 0 && h > 0 && (w !== postFxState.width || h !== postFxState.height)) {
     allocateTargets(renderer, w, h);
   }
@@ -405,10 +406,9 @@ export function renderSceneWithPostFx(renderer, scene, camera) {
     return false;
   }
 
-  const drawSize = new THREE.Vector2();
-  renderer.getDrawingBufferSize(drawSize);
-  const w = Math.max(4, Math.round(drawSize.x || 0));
-  const h = Math.max(4, Math.round(drawSize.y || 0));
+  renderer.getDrawingBufferSize(_drawSize);
+  const w = Math.max(4, Math.round(_drawSize.x || 0));
+  const h = Math.max(4, Math.round(_drawSize.y || 0));
   if (w !== postFxState.width || h !== postFxState.height) {
     allocateTargets(renderer, w, h);
   }
@@ -495,6 +495,7 @@ export function renderSceneWithPostFx(renderer, scene, camera) {
     console.warn('[PostFX] Runtime error during Dual-Kawase bloom, disabling PostFX:', err);
     postFxState.failed = true;
     postFxState.supported = false;
+    disposeTargets();
     renderer.setRenderTarget(prevTarget);
     renderer.toneMapping = prevToneMapping;
     renderer.toneMappingExposure = prevExposure;

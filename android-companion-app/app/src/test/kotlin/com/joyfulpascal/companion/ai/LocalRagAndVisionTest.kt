@@ -137,7 +137,7 @@ class LocalRagAndVisionTest {
   @Test
   fun localRagEngine_chunksDedupsCapsRetrievesCitesQuizzesAndPersistsEncrypted() {
     val (app, prefs) = createTestContext()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val engine = LocalRagStudyEngine(repo) { 1765600000000L }
 
     // Disallowed extension fails
@@ -293,7 +293,7 @@ class LocalRagAndVisionTest {
     assertTrue(StudyImageDecoder.decodeSampledBitmapFromBytes(ByteArray(StudyImageDecoder.MAX_IMAGE_BYTES + 1)).isFailure)
 
     val (app, _) = createTestContext()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val engine = LocalRagStudyEngine(repo) { 1765600000000L }
     val doc = engine.ingestText(
       "cad_manual.md",
@@ -338,7 +338,7 @@ class LocalRagAndVisionTest {
   @Test
   fun localRagEngine_round3RelevanceGateCacheInvalidationAndQuizStopwords() {
     val (app, _) = createTestContext()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val engine = LocalRagStudyEngine(repo) { 1765600000000L }
 
     val doc = engine.ingestText(

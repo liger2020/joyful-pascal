@@ -639,32 +639,6 @@
         "studio": []
       },
       {
-        "sig": "e3d844f2f171a47e",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "isArPassthrough = true;"
-        ]
-      },
-      {
-        "sig": "c9523d2fae94412f",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [],
-        "studio": [
-          "isArPassthrough = false;"
-        ]
-      },
-      {
-        "sig": "37adba7487dfc4ed",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "environmentDirector != null && !_isOverlayMode && !isArPassthrough &&"
-        ],
-        "studio": [
-          "environmentDirector != null &&"
-        ]
-      },
-      {
         "sig": "cd86471fe0b31da0",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
@@ -681,17 +655,6 @@
         "studio": [
           "if (environmentDirector != null && !isArPassthrough &&",
           "string.Equals(normalized, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase))"
-        ]
-      },
-      {
-        "sig": "3cef1d8222f7eaa5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase)))",
-          "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);"
-        ],
-        "studio": [
-          "UpdateContactShadowsPublic();"
         ]
       },
       {
@@ -740,7 +703,7 @@
         ]
       },
       {
-        "sig": "f144045a86ab8045",
+        "sig": "4923c47b78b69724",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
           "if (cameraDirector != null)",
@@ -758,9 +721,14 @@
           "cameraDirector.SetView(CameraViewAngle.Standing, \"upper\", immediate: true);",
           "}",
           "}",
-          "}",
-          "if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase)))",
-          "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);",
+          "}"
+        ],
+        "studio": []
+      },
+      {
+        "sig": "abd16bc02d2d4a52",
+        "reason": "Known intentional Desktop vs Studio architectural difference",
+        "desktop": [
           "if (Application.isPlaying && LightRig.HasLightsInitialized)",
           "{",
           "ApplyEnvironmentPreset(currentEnvironmentPreset, immediate: true);",
@@ -791,17 +759,6 @@
         ],
         "studio": [
           "if (environmentDirector != null && !enabled &&"
-        ]
-      },
-      {
-        "sig": "3cef1d8222f7eaa5",
-        "reason": "Known intentional Desktop vs Studio architectural difference",
-        "desktop": [
-          "if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, \"Cozy Study Desk\", StringComparison.OrdinalIgnoreCase)))",
-          "Shader.SetGlobalVector(\"_MiyukiCharKeyDir\", Vector4.zero);"
-        ],
-        "studio": [
-          "UpdateContactShadowsPublic();"
         ]
       }
     ]

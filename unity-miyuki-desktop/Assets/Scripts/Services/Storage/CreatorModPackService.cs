@@ -646,6 +646,11 @@ namespace JoyfulPascal.Desktop.Storage
 
                 return FinalizeStagedPack(stagingDir, copiedRelPaths, manifest.packId, out summary, out error, autoApplySplatRoom);
             }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
+            {
+                error = $"Failed to import standalone pack manifest: {ex.Message}";
+                return false;
+            }
             finally
             {
                 if (Directory.Exists(stagingDir))

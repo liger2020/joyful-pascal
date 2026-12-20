@@ -318,8 +318,8 @@ namespace JoyfulPascal.Desktop.AI
                 if (ReferenceEquals(_activeCts, localCts))
                 {
                     _activeCts = null;
-                    localCts.Dispose();
                 }
+                localCts.Dispose();
             }
         }
 
@@ -390,10 +390,10 @@ namespace JoyfulPascal.Desktop.AI
 
         private void CancelInFlightRequest()
         {
-            if (_activeCts == null) return;
-            try { _activeCts.Cancel(); } catch (ObjectDisposedException) { /* Safe during shutdown */ }
-            _activeCts.Dispose();
+            CancellationTokenSource cts = _activeCts;
             _activeCts = null;
+            if (cts == null) return;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { /* Safe during shutdown */ }
         }
 
         private static string BuildWatchAlongSystemPrompt(WatchAlongMode mode, bool isQuestion)

@@ -7,6 +7,7 @@ import { VRMUtils } from '@pixiv/three-vrm';
 import { viewerState, morphTargetsGoal } from './state.js';
 import { sceneContext } from './scene.js';
 import { createGLTFLoader } from './loader.js';
+import { isSharedAnimePolishTexture } from './animePolish.js';
 import { applyActivityState } from './rooms.js';
 import {
   detectRenderProfile,
@@ -229,10 +230,21 @@ function disposeBackupDancers() {
         if (pbrMat) {
           const list = Array.isArray(pbrMat) ? pbrMat : [pbrMat];
           list.forEach((m) => {
-            if (m && typeof m.dispose === 'function') m.dispose();
+            if (m) {
+              m.envMap = null;
+              if (typeof m.dispose === 'function') m.dispose();
+            }
           });
           obj.userData._pbrDualStyleMat = null;
         }
+        const origMats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
+        origMats.forEach((m) => {
+          if (!m) return;
+          if (m.envMap) m.envMap = null;
+          if (m.matcapTexture && isSharedAnimePolishTexture(m.matcapTexture)) {
+            m.matcapTexture = null;
+          }
+        });
       }
     });
     if (sceneContext.scene) {

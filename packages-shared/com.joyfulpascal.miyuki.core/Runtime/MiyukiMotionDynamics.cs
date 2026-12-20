@@ -35,12 +35,10 @@ namespace JoyfulPascal.Miyuki.Core
         public static string Normalize(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "natural";
-            switch (raw.Trim().ToLowerInvariant())
-            {
-                case "calm": return "calm";
-                case "expressive": return "expressive";
-                default: return "natural";
-            }
+            ReadOnlySpan<char> trimmed = raw.AsSpan().Trim();
+            if (trimmed.Equals("calm".AsSpan(), StringComparison.OrdinalIgnoreCase)) return "calm";
+            if (trimmed.Equals("expressive".AsSpan(), StringComparison.OrdinalIgnoreCase)) return "expressive";
+            return "natural";
         }
 
         public static InteractionLivelinessProfile ForPreset(string raw)
@@ -243,60 +241,69 @@ namespace JoyfulPascal.Miyuki.Core
                 : 0f;
 
             Vector3 delta = Vector3.zero;
-            switch (boneName.ToLowerInvariant())
+            if (string.Equals(boneName, "hips", StringComparison.OrdinalIgnoreCase))
             {
-                case "hips":
-                    delta.y += (h1 * 0.008f + h2 * 0.004f) * idleScale;
-                    delta.z += (h1 * 0.010f + h3 * 0.003f) * idleScale + dragRoll * 0.5f;
-                    delta.x += dragPitch * 0.35f;
-                    break;
-                case "spine":
-                    delta.x += breath * 0.45f + dragPitch * 0.5f;
-                    delta.z += (h1 * 0.006f - h2 * 0.003f) * idleScale + dragRoll * 0.65f;
-                    delta.y += speakMed * 0.012f;
-                    break;
-                case "chest":
-                    delta.x += breath + speakMed * 0.010f;
-                    delta.z += dragRoll * 0.35f;
-                    break;
-                case "upperchest":
-                    delta.x += breath * 0.8f;
-                    break;
-                case "neck":
-                    delta.x += -breath * 0.25f + listenNod * 0.45f + _thinkingEnvelope * 0.025f + _headpatEnvelope * 0.04f;
-                    delta.y += speakFast * 0.014f + _thinkingEnvelope * -0.035f;
-                    delta.z += (_listeningEnvelope * 0.045f) + (_headpatEnvelope * Mathf.Clamp(_smoothedStrokeDelta.x * 0.4f, -0.08f, 0.08f));
-                    break;
-                case "head":
-                    if (isNeutralGesture)
-                    {
-                        delta.y += (h1 * 0.024f + h2 * 0.010f) * idleScale;
-                        delta.z += (Mathf.Cos(t * 0.72f) * 0.016f) * idleScale;
-                    }
-                    delta.x += -breath * 0.35f + listenNod * 0.85f + speakFast * 0.024f + _thinkingEnvelope * -0.045f + _headpatEnvelope * (0.065f + Mathf.Sin(t * 4.5f) * 0.025f);
-                    delta.y += speakMed * 0.018f + _thinkingEnvelope * -0.055f;
-                    delta.z += (_listeningEnvelope * 0.065f) + _thinkingEnvelope * 0.055f + (_headpatEnvelope * (Mathf.Sin(t * 5.8f) * 0.045f + Mathf.Clamp(_smoothedStrokeDelta.x * 0.75f, -0.14f, 0.14f)));
-                    break;
-                case "leftshoulder":
-                    delta.z += -breath * 0.35f;
-                    break;
-                case "rightshoulder":
-                    delta.z += breath * 0.35f;
-                    break;
-                case "leftupperarm":
-                    delta.z += breath * 0.75f - dragRoll * 0.55f;
-                    delta.x += speakMed * 0.015f;
-                    break;
-                case "rightupperarm":
-                    delta.z += -breath * 0.75f - dragRoll * 0.55f;
-                    delta.x += -speakMed * 0.015f;
-                    break;
-                case "lefthand":
-                    delta.z += breath * 0.3f - dragRoll * 0.4f + speakFast * 0.018f;
-                    break;
-                case "righthand":
-                    delta.z += -breath * 0.3f - dragRoll * 0.4f - speakFast * 0.018f;
-                    break;
+                delta.y += (h1 * 0.008f + h2 * 0.004f) * idleScale;
+                delta.z += (h1 * 0.010f + h3 * 0.003f) * idleScale + dragRoll * 0.5f;
+                delta.x += dragPitch * 0.35f;
+            }
+            else if (string.Equals(boneName, "spine", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.x += breath * 0.45f + dragPitch * 0.5f;
+                delta.z += (h1 * 0.006f - h2 * 0.003f) * idleScale + dragRoll * 0.65f;
+                delta.y += speakMed * 0.012f;
+            }
+            else if (string.Equals(boneName, "chest", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.x += breath + speakMed * 0.010f;
+                delta.z += dragRoll * 0.35f;
+            }
+            else if (string.Equals(boneName, "upperchest", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.x += breath * 0.8f;
+            }
+            else if (string.Equals(boneName, "neck", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.x += -breath * 0.25f + listenNod * 0.45f + _thinkingEnvelope * 0.025f + _headpatEnvelope * 0.04f;
+                delta.y += speakFast * 0.014f + _thinkingEnvelope * -0.035f;
+                delta.z += (_listeningEnvelope * 0.045f) + (_headpatEnvelope * Mathf.Clamp(_smoothedStrokeDelta.x * 0.4f, -0.08f, 0.08f));
+            }
+            else if (string.Equals(boneName, "head", StringComparison.OrdinalIgnoreCase))
+            {
+                if (isNeutralGesture)
+                {
+                    delta.y += (h1 * 0.024f + h2 * 0.010f) * idleScale;
+                    delta.z += (Mathf.Cos(t * 0.72f) * 0.016f) * idleScale;
+                }
+                delta.x += -breath * 0.35f + listenNod * 0.85f + speakFast * 0.024f + _thinkingEnvelope * -0.045f + _headpatEnvelope * (0.065f + Mathf.Sin(t * 4.5f) * 0.025f);
+                delta.y += speakMed * 0.018f + _thinkingEnvelope * -0.055f;
+                delta.z += (_listeningEnvelope * 0.065f) + _thinkingEnvelope * 0.055f + (_headpatEnvelope * (Mathf.Sin(t * 5.8f) * 0.045f + Mathf.Clamp(_smoothedStrokeDelta.x * 0.75f, -0.14f, 0.14f)));
+            }
+            else if (string.Equals(boneName, "leftshoulder", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.z += -breath * 0.35f;
+            }
+            else if (string.Equals(boneName, "rightshoulder", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.z += breath * 0.35f;
+            }
+            else if (string.Equals(boneName, "leftupperarm", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.z += breath * 0.75f - dragRoll * 0.55f;
+                delta.x += speakMed * 0.015f;
+            }
+            else if (string.Equals(boneName, "rightupperarm", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.z += -breath * 0.75f - dragRoll * 0.55f;
+                delta.x += -speakMed * 0.015f;
+            }
+            else if (string.Equals(boneName, "lefthand", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.z += breath * 0.3f - dragRoll * 0.4f + speakFast * 0.018f;
+            }
+            else if (string.Equals(boneName, "righthand", StringComparison.OrdinalIgnoreCase))
+            {
+                delta.z += -breath * 0.3f - dragRoll * 0.4f - speakFast * 0.018f;
             }
 
             return delta;

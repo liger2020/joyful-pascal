@@ -20,6 +20,7 @@ export const BUNDLED_HDRI_FILES = {
 
 let pmremGenerator = null;
 let rgbeLoader = null;
+const hdriInFlightPromises = new Map();
 
 function getPmremGenerator(renderer) {
   if (!renderer || typeof renderer.getContext !== 'function') return null;
@@ -85,22 +86,37 @@ export async function loadBundledHdriEnvironmentAsync(workPeriod, envPreset) {
   const gen = getPmremGenerator(renderer);
   if (!gen) return null;
 
-  try {
-    if (!rgbeLoader) {
-      rgbeLoader = new RGBELoader();
-      rgbeLoader.setDataType(THREE.HalfFloatType);
-    }
-    const url = resolveHdriUrl(fileName);
-    const hdrTex = await rgbeLoader.loadAsync(url);
-    hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-    const pmremRT = gen.fromEquirectangular(hdrTex);
-    hdrTex.dispose();
+  let loadPromise = hdriInFlightPromises.get(fileName);
+  if (!loadPromise) {
+    loadPromise = (async () => {
+      if (!rgbeLoader) {
+        rgbeLoader = new RGBELoader();
+        rgbeLoader.setDataType(THREE.HalfFloatType);
+      }
+      const url = resolveHdriUrl(fileName);
+      const hdrTex = await rgbeLoader.loadAsync(url);
+      hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+      const pmremRT = gen.fromEquirectangular(hdrTex);
+      hdrTex.dispose();
 
-    viewerState.hdriEnvCache[fileName] = pmremRT;
-    if (token !== viewerState.hdriLoadToken) {
-      return pmremRT.texture;
+      const prev = viewerState.hdriEnvCache[fileName];
+      if (prev && prev !== pmremRT && typeof prev.dispose === 'function') {
+        prev.dispose();
+      }
+      viewerState.hdriEnvCache[fileName] = pmremRT;
+      return pmremRT;
+    })().finally(() => {
+      hdriInFlightPromises.delete(fileName);
+    });
+    hdriInFlightPromises.set(fileName, loadPromise);
+  }
+
+  try {
+    const pmremRT = await loadPromise;
+    if (!pmremRT || !pmremRT.texture) return null;
+    if (token === viewerState.hdriLoadToken) {
+      viewerState.hdriActiveFile = fileName;
     }
-    viewerState.hdriActiveFile = fileName;
     return pmremRT.texture;
   } catch (err) {
     console.warn(`[HDRI] Could not load bundled ${fileName}, keeping procedural PMREM:`, err?.message || err);
@@ -567,17 +583,18 @@ export function applyRenderStyleToModelRoot(
       } else {
         obj.material = obj.userData._origDualStyleMat;
         obj.visible = obj.userData._origDualStyleVisible !== false;
-        // Preserve per-material HDRI IBL on Hybrid PBR+MToon VRMs during mixed-style Group Dance
-        if (envMap) {
-          const origMats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          origMats.forEach((m) => {
-            if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
-              m.envMap = envMap;
+        // Preserve per-material HDRI IBL on Hybrid PBR+MToon VRMs during mixed-style Group Dance,
+        // and explicitly clear stale envMap when no envMap is provided.
+        const origMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        origMats.forEach((m) => {
+          if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+            m.envMap = envMap || null;
+            if (envMap) {
               m.envMapIntensity = Math.max(m.envMapIntensity || 1.0, 0.95);
-              m.needsUpdate = true;
             }
-          });
-        }
+            m.needsUpdate = true;
+          }
+        });
       }
     });
 

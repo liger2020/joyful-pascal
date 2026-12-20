@@ -883,8 +883,13 @@ namespace JoyfulPascal.Desktop.Voice
 
         private bool IsAsmrHeadRestActive()
         {
-            return _bridge?.ActivityController != null &&
-                   _bridge.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest;
+            if (_bridge == null) return false;
+            if (_bridge.ActivityController != null &&
+                _bridge.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest)
+            {
+                return true;
+            }
+            return string.Equals(_bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
         }
 
         private void EnsureVocalAudioSource()

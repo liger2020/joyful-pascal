@@ -198,22 +198,22 @@ def check_parity(repo_root: Path = REPO_ROOT, allowlist_path: Optional[Path] = N
         elif sha256_file(d_specs[name]) != sha256_file(s_specs[name]):
             errors.append(f"SpecMask SHA-256 mismatch: {name}")
 
-    # 4. Shared Shaders parity (consolidated in core package + any optional project-local Assets/Shaders/)
+    # 4. Shared Shaders parity (recursive scan in core package + any optional project-local Assets/Shaders/)
     core_sh_dir = core_pkg / "Shaders"
     core_sh = (
-        {p.name: p for p in sorted(core_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+        {p.relative_to(core_sh_dir).as_posix(): p for p in sorted(core_sh_dir.rglob("*")) if p.is_file() and p.suffix in (".shader", ".hlsl")}
         if core_sh_dir.exists()
         else {}
     )
     d_sh_dir = desktop_root / "Assets" / "Shaders"
     s_sh_dir = studio_root / "Assets" / "Shaders"
     d_sh = (
-        {p.name: p for p in sorted(d_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+        {p.relative_to(d_sh_dir).as_posix(): p for p in sorted(d_sh_dir.rglob("*")) if p.is_file() and p.suffix in (".shader", ".hlsl")}
         if d_sh_dir.exists()
         else {}
     )
     s_sh = (
-        {p.name: p for p in sorted(s_sh_dir.iterdir()) if p.is_file() and p.suffix in (".shader", ".hlsl")}
+        {p.relative_to(s_sh_dir).as_posix(): p for p in sorted(s_sh_dir.rglob("*")) if p.is_file() and p.suffix in (".shader", ".hlsl")}
         if s_sh_dir.exists()
         else {}
     )

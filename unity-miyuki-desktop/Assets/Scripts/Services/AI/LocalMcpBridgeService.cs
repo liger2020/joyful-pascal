@@ -176,6 +176,7 @@ namespace JoyfulPascal.Desktop.AI
         private readonly Dictionary<string, PendingConsentEntry> _pendingConsents = new Dictionary<string, PendingConsentEntry>(StringComparer.Ordinal);
         private readonly List<PendingMcpConsentRequest> _pendingOrder = new List<PendingMcpConsentRequest>();
         private readonly object _consentLock = new object();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _mainThreadQueue = new System.Collections.Concurrent.ConcurrentQueue<Action>();
 
         private ICompanionStorage _storage;
         private CompanionEventBus _eventBus;
@@ -229,7 +230,15 @@ namespace JoyfulPascal.Desktop.AI
 
         public void Tick(float deltaTime)
         {
-            if (!_initialized || _isShutdown || _isDndSuppressed || _storage == null) return;
+            if (!_initialized || _isShutdown) return;
+
+            while (_mainThreadQueue.TryDequeue(out Action pendingAction))
+            {
+                if (_isShutdown) break;
+                pendingAction?.Invoke();
+            }
+
+            if (_isDndSuppressed || _storage == null) return;
 
             _briefingCheckAccumulator += Math.Max(0f, deltaTime);
             if (_briefingCheckAccumulator < 15f) return;
@@ -525,7 +534,7 @@ namespace JoyfulPascal.Desktop.AI
                     if (removed)
                     {
                         tcs.TrySetCanceled(ct);
-                        PublishStateChanged();
+                        _mainThreadQueue.Enqueue(PublishStateChanged);
                     }
                 });
 
@@ -782,10 +791,20 @@ namespace JoyfulPascal.Desktop.AI
             webRequest.timeout = 5;
 
             UnityWebRequestAsyncOperation op = webRequest.SendWebRequest();
-            while (!op.isDone)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                await Task.Yield();
+                while (!op.isDone)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await Task.Yield();
+                }
+            }
+            finally
+            {
+                if (!op.isDone)
+                {
+                    webRequest.Abort();
+                }
             }
 
             bool ok = webRequest.result == UnityWebRequest.Result.Success &&

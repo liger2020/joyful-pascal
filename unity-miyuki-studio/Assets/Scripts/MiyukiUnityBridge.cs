@@ -280,6 +280,11 @@ namespace JoyfulPascal.Companion
         private void OnDestroy()
         {
             RenderPipelineManager.beginCameraRendering -= HandleBeginCameraRendering;
+            if (CanMutateCamera && _hasSavedMainCamCullingMask)
+            {
+                mainCamera.cullingMask = _savedMainCamCullingMask;
+                _hasSavedMainCamCullingMask = false;
+            }
             ReleaseOverlaySsaaResources();
             if (CanWriteGlobalState)
             {
@@ -1272,7 +1277,7 @@ namespace JoyfulPascal.Companion
             }
 
             if (string.Equals(preset, "Studio Dark", StringComparison.OrdinalIgnoreCase) &&
-                environmentDirector != null &&
+                environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
             {
                 environmentDirector.ApplyImmediate();
@@ -1319,6 +1324,8 @@ namespace JoyfulPascal.Companion
                 environmentDirector.ApplyImmediate();
             }
             SyncSeatedStateToActivePreset();
+            if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
+                Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             UpdateContactShadowsPublic();
             if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
@@ -1725,6 +1732,8 @@ namespace JoyfulPascal.Companion
                 shadowCatcherPlane.SetActive(false);
             }
             SyncSeatedStateToActivePreset();
+            if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
+                Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             UpdateContactShadowsPublic();
             if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))
@@ -1829,6 +1838,8 @@ namespace JoyfulPascal.Companion
                 environmentDirector.ApplyImmediate();
             }
             SyncSeatedStateToActivePreset();
+            if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
+                Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
             UpdateContactShadowsPublic();
             if (environmentDirector != null && !_isOverlayMode && !isArPassthrough &&
                 MiyukiBridgeSharedHelpers.IsEnvironmentDirectorBackdrop(CurrentBackdropPreset))

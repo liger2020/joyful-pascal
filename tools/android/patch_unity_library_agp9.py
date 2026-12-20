@@ -29,6 +29,73 @@ FORBIDDEN_LIBRARY_PERMISSIONS = {
 }
 
 
+def _is_escaped(text: str, idx: int) -> bool:
+    """Return True if text[idx] is preceded by an odd number of backslashes."""
+    backslashes = 0
+    pos = idx - 1
+    while pos >= 0 and text[pos] == "\\":
+        backslashes += 1
+        pos -= 1
+    return (backslashes % 2) == 1
+
+
+def _find_matching_brace(text: str, brace_start: int) -> int:
+    """
+    Scan from `{` at brace_start to its matching `}`, respecting Groovy single/double strings,
+    escape sequences (including `\\\\`), `//` line comments, and `/* ... */` block comments.
+    Raises ValueError if the block is unclosed.
+    """
+    depth = 0
+    idx = brace_start
+    n = len(text)
+    in_single = False
+    in_double = False
+    in_line_comment = False
+    in_block_comment = False
+
+    while idx < n:
+        ch = text[idx]
+        nxt = text[idx + 1] if idx + 1 < n else ""
+
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            idx += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                idx += 2
+                continue
+            idx += 1
+            continue
+
+        if not in_single and not in_double:
+            if ch == "/" and nxt == "/":
+                in_line_comment = True
+                idx += 2
+                continue
+            if ch == "/" and nxt == "*":
+                in_block_comment = True
+                idx += 2
+                continue
+
+        if ch == "'" and not in_double and not _is_escaped(text, idx):
+            in_single = not in_single
+        elif ch == '"' and not in_single and not _is_escaped(text, idx):
+            in_double = not in_double
+        elif not in_single and not in_double:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return idx
+        idx += 1
+
+    raise ValueError(f"Unclosed Groovy block starting at character offset {brace_start}")
+
+
 def _strip_named_blocks(text: str, block_names: Tuple[str, ...]) -> Tuple[str, int]:
     """Remove top-level or nested Groovy blocks like `buildscript { ... }` or `repositories { ... }`."""
     removed = 0
@@ -39,27 +106,8 @@ def _strip_named_blocks(text: str, block_names: Tuple[str, ...]) -> Tuple[str, i
             break
         start = match.start()
         brace_start = text.find("{", match.start())
-        depth = 0
-        idx = brace_start
-        in_single = False
-        in_double = False
-        while idx < len(text):
-            ch = text[idx]
-            prev = text[idx - 1] if idx > 0 else ""
-            if ch == "'" and not in_double and prev != "\\":
-                in_single = not in_single
-            elif ch == '"' and not in_single and prev != "\\":
-                in_double = not in_double
-            elif not in_single and not in_double:
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        idx += 1
-                        break
-            idx += 1
-        end = idx
+        close_idx = _find_matching_brace(text, brace_start)
+        end = close_idx + 1
         while end < len(text) and text[end] in " \t":
             end += 1
         if end < len(text) and text[end] == "\r":
@@ -79,26 +127,8 @@ def _find_block_span(text: str, header_regex: str) -> Tuple[int, int] | None:
     brace_start = text.find("{", match.start())
     if brace_start < 0:
         return None
-    depth = 0
-    idx = brace_start
-    in_single = False
-    in_double = False
-    while idx < len(text):
-        ch = text[idx]
-        prev = text[idx - 1] if idx > 0 else ""
-        if ch == "'" and not in_double and prev != "\\":
-            in_single = not in_single
-        elif ch == '"' and not in_single and prev != "\\":
-            in_double = not in_double
-        elif not in_single and not in_double:
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    return (brace_start, idx)
-        idx += 1
-    return None
+    close_idx = _find_matching_brace(text, brace_start)
+    return (brace_start, close_idx)
 
 
 def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31) -> Tuple[str, Dict[str, int]]:
@@ -123,7 +153,7 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
     )
 
     # 8. Expose unityLibrary/libs/*.jar|*.aar via `api` (not `implementation`) so `:app` sees
-    #    com.unity3d.player.UnityPlayerForActivityOrService without flatDir.
+    #    com.unity3d.player.UnityPlayerForActivityOrService without flatDir, deduplicating repeats.
     text, flat_dep_count = re.subn(
         r"implementation\s*\(\s*name\s*:\s*['\"][^'\"]+['\"]\s*,\s*ext\s*:\s*['\"](?:jar|aar)['\"]\s*\)",
         "api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])",
@@ -134,6 +164,15 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
         r"\1api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])",
         text,
     )
+    seen_libs_api = False
+    deduped_lines: List[str] = []
+    for line in text.splitlines(keepends=True):
+        if line.strip() == "api fileTree(dir: 'libs', include: ['*.jar', '*.aar'])":
+            if seen_libs_api:
+                continue
+            seen_libs_api = True
+        deduped_lines.append(line)
+    text = "".join(deduped_lines)
     stats["replaced_flatdir_deps"] = flat_dep_count
 
     # 7. Migrate deprecated AGP DSL blocks to AGP 9.0.1 syntax
@@ -155,11 +194,11 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
     )
     text = text.replace(
         'getProperty("unity.androidNdkPath")',
-        '(project.findProperty("unity.androidNdkPath") ?: android.ndkPath).toString()',
+        '(project.findProperty("unity.androidNdkPath") ?: android.ndkPath ?: "").toString()',
     )
     text = text.replace(
         'getProperty("unity.androidSdkPath")',
-        '(project.findProperty("unity.androidSdkPath") ?: getSdkDir()).toString()',
+        '(project.findProperty("unity.androidSdkPath") ?: getSdkDir() ?: "").toString()',
     )
     text = re.sub(
         r"(?m)^(\s*)ndkPath\s+(['\"])([^'\"]+)\2",
@@ -216,9 +255,13 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
             dc_body = android_body[dc_start + 1 : dc_end]
             if not re.search(r"(?m)^\s*minSdk\s*=", dc_body):
                 dc_body = f"\n        minSdk = {min_sdk}" + dc_body
-            # Replace any existing abiFilters with arm64-v8a only
-            if re.search(r"abiFilters\b", dc_body):
-                dc_body = re.sub(r"abiFilters\s+[^\r\n}]+", "abiFilters 'arm64-v8a'", dc_body)
+            # Replace any existing abiFilters syntax (space, parens, =, +=) with arm64-v8a only
+            if re.search(r"\babiFilters\b", dc_body):
+                dc_body = re.sub(
+                    r"\babiFilters(?:\s*\([^)]*\)|\s*\+?=?\s*[^\r\n}]+|\s+[^\r\n}]+)",
+                    "abiFilters 'arm64-v8a'",
+                    dc_body,
+                )
             else:
                 dc_body += "\n        ndk {\n            abiFilters 'arm64-v8a'\n        }\n"
             if "consumerProguardFiles" not in dc_body:
@@ -235,21 +278,35 @@ def patch_unity_build_gradle(text: str, compile_sdk: int = 36, min_sdk: int = 31
                 "    }\n"
             )
 
-        # Ensure libil2cpp.usym.so is excluded from llvm-strip inside packaging.jniLibs
+        # Ensure libil2cpp.usym.so is excluded from llvm-strip inside packaging.jniLibs (AGP 9 MutableSet API)
         pkg_span = _find_block_span(android_body, r"^[ \t]*packaging[ \t]*\{")
         if pkg_span is not None:
             p_start, p_end = pkg_span
             pkg_body = android_body[p_start + 1 : p_end]
+            # Upgrade legacy `keepDebugSymbols += "..."` to AGP 9 `keepDebugSymbols.add("...")`
+            pkg_body = re.sub(
+                r'keepDebugSymbols\s*\+=\s*["\']\*\*/libil2cpp\.usym\.so["\']',
+                'keepDebugSymbols.add("**/libil2cpp.usym.so")',
+                pkg_body,
+            )
             if "libil2cpp.usym.so" not in pkg_body:
                 jni_span = _find_block_span(pkg_body, r"^[ \t]*jniLibs[ \t]*\{")
                 if jni_span is not None:
                     j_start, j_end = jni_span
                     jni_body = pkg_body[j_start + 1 : j_end]
-                    jni_body += "\n            keepDebugSymbols += \"**/libil2cpp.usym.so\"\n"
+                    jni_body += '\n            keepDebugSymbols.add("**/libil2cpp.usym.so")\n'
                     pkg_body = pkg_body[: j_start + 1] + jni_body + pkg_body[j_end:]
                 else:
-                    pkg_body += "\n        jniLibs {\n            keepDebugSymbols += \"**/libil2cpp.usym.so\"\n        }\n"
-                android_body = android_body[: p_start + 1] + pkg_body + android_body[p_end:]
+                    pkg_body += '\n        jniLibs {\n            keepDebugSymbols.add("**/libil2cpp.usym.so")\n        }\n'
+            android_body = android_body[: p_start + 1] + pkg_body + android_body[p_end:]
+        else:
+            android_body += (
+                "\n    packaging {\n"
+                "        jniLibs {\n"
+                '            keepDebugSymbols.add("**/libil2cpp.usym.so")\n'
+                "        }\n"
+                "    }\n"
+            )
 
         text = text[: a_start + 1] + android_body + text[a_end:]
 
@@ -273,6 +330,9 @@ def sanitize_unity_manifest(xml_text: str) -> Tuple[str, Dict[str, int]]:
         "stripped_cleartext_attr": 0,
         "stripped_permissions": 0,
     }
+    # Preserve all XML namespace prefixes declared in source manifest (e.g. xmlns:tools)
+    for prefix, uri in re.findall(r'xmlns:([A-Za-z_][\w.-]*)\s*=\s*["\']([^"\']+)["\']', xml_text):
+        ET.register_namespace(prefix, uri)
     root = ET.fromstring(xml_text)
 
     if "package" in root.attrib:
@@ -315,7 +375,10 @@ def sanitize_unity_manifest(xml_text: str) -> Tuple[str, Dict[str, int]]:
                 if has_main or has_launcher:
                     act.remove(filt)
                     stats["stripped_launcher_filters"] += 1
-            if act.attrib.get(android_name_key) == "com.unity3d.player.UnityPlayerActivity":
+            if act.attrib.get(android_name_key) in (
+                "com.unity3d.player.UnityPlayerActivity",
+                "com.unity3d.player.UnityPlayerGameActivity",
+            ):
                 act.attrib[exported_key] = "false"
 
     output = '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"

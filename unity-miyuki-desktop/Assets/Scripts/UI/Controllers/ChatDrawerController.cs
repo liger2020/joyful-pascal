@@ -205,8 +205,8 @@ namespace JoyfulPascal.Desktop.UI
                         ShowSpeechBubble(groupResp.CleanText, groupResp.Emotion, groupResp.Gesture, autoHide: true);
                     return groupResp;
                 }
-                catch (OperationCanceledException) { _isStreamingChat = false; return null; }
-                catch (Exception ex) { _isStreamingChat = false; if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] Group chat error: {ex.Message}"); return null; }
+                catch (OperationCanceledException) { if (_activeChatGeneration == chatGeneration) _isStreamingChat = false; return null; }
+                catch (Exception ex) { if (_activeChatGeneration == chatGeneration) _isStreamingChat = false; if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] Group chat error: {ex.Message}"); return null; }
             }
 
             long nowMs = _ctx.CompanionContext?.Clock != null
@@ -227,7 +227,7 @@ namespace JoyfulPascal.Desktop.UI
             CreateStreamingAssistantRow();
             _isStreamingChat = true;
             _ctx.Bridge?.SetThinking(true);
-            _ctx.Bridge?.SetGesture("Think", 2.0f);
+            if (!IsAsmrHeadRestActive()) _ctx.Bridge?.SetGesture("Think", 2.0f);
             ShowSpeechBubble("...", "relaxed", "Think", autoHide: false);
 
             var sentenceExtractor = new StreamingSentenceExtractor();
@@ -271,7 +271,7 @@ namespace JoyfulPascal.Desktop.UI
                         if (!string.Equals(partialParsed.Gesture, streamedGesture, StringComparison.OrdinalIgnoreCase))
                         {
                             streamedGesture = partialParsed.Gesture;
-                            _ctx.Bridge?.SetGesture(streamedGesture, 3.0f);
+                            if (!IsAsmrHeadRestActive()) _ctx.Bridge?.SetGesture(streamedGesture, 3.0f);
                         }
 
                         if (_ctx.VoiceManager != null && _ctx.VoiceManager.IsTtsEnabled && !_ctx.IsJapaneseLanguageActive())
@@ -365,8 +365,9 @@ namespace JoyfulPascal.Desktop.UI
             _isStreamingChat = false;
 
             _ctx.Bridge?.TransitionExpression(response.Emotion, 0.16f);
-            if (!string.Equals(response.Gesture, streamedGesture, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(streamedGesture, "Idle", StringComparison.OrdinalIgnoreCase))
+            if (!IsAsmrHeadRestActive() &&
+                (!string.Equals(response.Gesture, streamedGesture, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(streamedGesture, "Idle", StringComparison.OrdinalIgnoreCase)))
             {
                 _ctx.Bridge?.SetGesture(response.Gesture, 3.0f);
             }
@@ -493,6 +494,11 @@ namespace JoyfulPascal.Desktop.UI
             catch (Exception ex) { if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] {opLabel} error: {ex.Message}"); }
         }
 
+        private bool IsAsmrHeadRestActive() =>
+            _ctx?.Bridge != null && (
+                (_ctx.Bridge.ActivityController != null && _ctx.Bridge.ActivityController.CurrentActivity == JoyfulPascal.Miyuki.Core.MiyukiActivityState.AsmrHeadRest) ||
+                string.Equals(_ctx.Bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase));
+
         private async Task OnSendChatClickedAsync()
         {
             if (_ctx == null || _ctx.IsShutdown || _ctx.View?.ChatInputField == null) return;
@@ -504,11 +510,9 @@ namespace JoyfulPascal.Desktop.UI
             try { await SendChatMessageAsync(text); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _isStreamingChat = false; _ctx.Bridge?.SetThinking(false);
                 if (!_ctx.IsShutdown) Debug.LogWarning($"[DesktopCompanionUi] SendChat failed: {ex.Message}");
                 throw;
             }
-            finally { _isStreamingChat = false; _ctx.Bridge?.SetThinking(false); }
         }
 
         private LlmChatRequest BuildLlmRequest(string userPrompt)

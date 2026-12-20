@@ -102,7 +102,7 @@ class MainScreenViewModelTest {
   @Test
   fun viewModel_studioControlsUpdateStateAndValidateEnums() {
     val app = createTestApplication()
-    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null)), ioDispatcher = testDispatcher)
+    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher), ioDispatcher = testDispatcher)
 
     assertEquals("shiba_miyuki.vrm", vm.uiState.value.settings.activeModelSource)
     assertEquals("Auto", vm.uiState.value.settings.workPeriod)
@@ -141,7 +141,7 @@ class MainScreenViewModelTest {
       override fun getFilesDir(): File = tempDir
       override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = sharedPrefs
     }
-    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null)), ioDispatcher = testDispatcher)
+    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher), ioDispatcher = testDispatcher)
     vm.switchBundledModel("shiba_miyuki_v2_mobile.vrm")
     vm.setWorkPeriod("Sunset")
     vm.setWeatherPreset("CherryBlossoms")
@@ -176,7 +176,7 @@ class MainScreenViewModelTest {
   fun viewModelFactory_injectsDependenciesAndRejectsUnknownViewModel() {
     val app = createTestApplication()
     val customController = VrmViewportController()
-    val customRepo = DataRepository(app, CryptoManager(context = null))
+    val customRepo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val factory = MainScreenViewModelFactory(
       application = app,
       repositoryFactory = { customRepo },
@@ -196,7 +196,7 @@ class MainScreenViewModelTest {
   @Test
   fun viewModel_vrmaDanceBridgeCallbacksUpdatePlaybackStateAndErrors() {
     val app = createTestApplication()
-    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null)), ioDispatcher = testDispatcher)
+    val vm = MainScreenViewModel(app, repository = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher), ioDispatcher = testDispatcher)
 
     assertFalse(vm.uiState.value.isVrmaDancePlaying)
 
@@ -224,7 +224,7 @@ class MainScreenViewModelTest {
   @Test
   fun viewModel_rosterSelectionDeletionAndGroupDanceSyncViewport() {
     val app = createTestApplication()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = testDispatcher)
 
     vm.selectRosterCharacter("aria_co")
@@ -255,7 +255,7 @@ class MainScreenViewModelTest {
   fun viewModel_coldStartHydrateDoesNotClobberEarlyRosterOrSettingsMutations() = runTest {
     val pausedIo = StandardTestDispatcher(testScheduler)
     val app = createTestApplication()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = pausedIo)
     val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = pausedIo)
 
     // Mutate roster & settings BEFORE cold-start IO hydration runs
@@ -277,7 +277,7 @@ class MainScreenViewModelTest {
   @Test
   fun viewModel_singingDoesNotDuckSoundscape_andBrokenCustomModelRevertsOnError() {
     val app = createTestApplication()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = testDispatcher)
     val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = testDispatcher)
 
     // 1. Singing must NOT trigger soundscape TTS ducking
@@ -309,7 +309,7 @@ class MainScreenViewModelTest {
   fun viewModel_rosterOffMainThreadPersistenceAndCanonLagDebounce() = runTest {
     val pausedIo = StandardTestDispatcher(testScheduler)
     val app = createTestApplication()
-    val repo = DataRepository(app, CryptoManager(context = null))
+    val repo = DataRepository(app, CryptoManager(context = null), ioDispatcher = pausedIo)
     val vm = MainScreenViewModel(app, repository = repo, ioDispatcher = pausedIo)
 
     // Rapid canon beat lag slider updates update UI state synchronously on Main

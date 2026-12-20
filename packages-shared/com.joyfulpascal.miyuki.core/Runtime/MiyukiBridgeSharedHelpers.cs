@@ -243,6 +243,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (allowGlobalShaderWrites)
             {
                 Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
+                Shader.SetGlobalTexture(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaTex, Texture2D.blackTexture);
             }
             if (overlaySsaaCamera != null)
             {

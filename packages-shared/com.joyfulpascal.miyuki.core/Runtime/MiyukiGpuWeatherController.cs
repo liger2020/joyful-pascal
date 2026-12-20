@@ -59,7 +59,12 @@ namespace JoyfulPascal.Miyuki.Core
         private static readonly int MatIdLocalToWorld = Shader.PropertyToID("_WeatherLocalToWorld");
 
         private static ComputeShader s_cachedCompute;
-        private static bool s_computeLookupDone;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticComputeCache()
+        {
+            s_cachedCompute = null;
+        }
 
         private ComputeShader _compute;
         private int _kernelInit = -1;
@@ -197,11 +202,16 @@ namespace JoyfulPascal.Miyuki.Core
                 _spaceTransform = spaceTransform;
             }
 
+            Vector3 clampedExtents = new Vector3(
+                Mathf.Max(0.25f, volumeExtents.x),
+                Mathf.Max(0.25f, volumeExtents.y),
+                Mathf.Max(0.08f, volumeExtents.z));
+
             bool geometryChanged =
                 _preset != preset ||
                 _restrictBehindWindow != restrictBehindWindow ||
                 (_volumeCenter - volumeCenter).sqrMagnitude > 1e-4f ||
-                (_volumeExtents - volumeExtents).sqrMagnitude > 1e-4f ||
+                (_volumeExtents - clampedExtents).sqrMagnitude > 1e-4f ||
                 Mathf.Abs(_floorY - floorY) > 1e-3f;
 
             _preset = preset;
@@ -209,10 +219,7 @@ namespace JoyfulPascal.Miyuki.Core
             _captureHidden = captureHidden;
             _restrictBehindWindow = restrictBehindWindow;
             _volumeCenter = volumeCenter;
-            _volumeExtents = new Vector3(
-                Mathf.Max(0.25f, volumeExtents.x),
-                Mathf.Max(0.25f, volumeExtents.y),
-                Mathf.Max(0.08f, volumeExtents.z));
+            _volumeExtents = clampedExtents;
             _floorY = floorY;
             _windowBackWallZ = windowBackWallZ;
             _ambientTint = ambientTint;
@@ -397,10 +404,9 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_compute != null && _kernelStep >= 0) return;
             if (!SystemInfo.supportsComputeShaders) return;
-            if (!s_computeLookupDone)
+            if (s_cachedCompute == null)
             {
                 s_cachedCompute = Resources.Load<ComputeShader>(ComputeResourcePath);
-                s_computeLookupDone = true;
             }
             if (s_cachedCompute == null) return;
             _compute = s_cachedCompute;

@@ -220,4 +220,48 @@ class MiyukiViewportBackendAndGradleOptInTest {
     val modelFiles = File(root, "app/src/main/assets/models").listFiles()?.filter { it.isFile }?.size ?: 0
     assertEquals("assets/models/ must stay locked at 5 files", 5, modelFiles)
   }
+
+  @Test
+  fun mobileBridgePayload_remountReadiness_andThreeJsDisposeGuardsHold() {
+    val root = resolveAndroidRoot()
+    val repoRoot = root.parentFile ?: root
+    val mobileBridgeCs = File(repoRoot, "unity-miyuki-mobile/Assets/Scripts/MiyukiMobileBridge.cs")
+    if (mobileBridgeCs.isFile) {
+      val bridgeText = mobileBridgeCs.readText()
+      for (field in listOf("fileName", "format", "triangles", "bones", "shapeKeys")) {
+        assertTrue("MobileModelStatsPayload must expose '$field'", bridgeText.contains(" $field;"))
+      }
+      val json = Json { ignoreUnknownKeys = true }
+      val decoded = json.decodeFromString<com.joyfulpascal.companion.data.ModelStats>(
+        """{"fileName":"pilot.vrm","format":"VRM 1.0 (Unity Vulkan URP)","triangles":42000,"bones":55,"shapeKeys":52}"""
+      )
+      assertEquals("pilot.vrm", decoded.fileName)
+      assertEquals("VRM 1.0 (Unity Vulkan URP)", decoded.format)
+      assertEquals(42000, decoded.triangles)
+      assertEquals(55, decoded.bones)
+      assertEquals(52, decoded.shapeKeys)
+    }
+
+    val mobileBootstrapCs = File(repoRoot, "unity-miyuki-mobile/Assets/Scripts/MiyukiMobileBootstrap.cs")
+    if (mobileBootstrapCs.isFile) {
+      val bootText = mobileBootstrapCs.readText()
+      assertTrue(bootText.contains("_restWorldRotations"))
+      for (zone in listOf("\"headpat\"", "\"face_poke\"", "\"shoulder_tap\"", "\"outfit_tap\"")) {
+        assertTrue("MiyukiMobileBootstrap must emit canonical tap zone $zone", bootText.contains(zone))
+      }
+    }
+
+    val unityBackendCode = File(
+      root,
+      "app/src/unityEnabled/kotlin/com/joyfulpascal/companion/ui/components/UnityViewportBackend.kt"
+    ).readText()
+    assertTrue(unityBackendCode.contains("bridgeSignaledReady"))
+    assertTrue(unityBackendCode.contains("ensureResumed"))
+
+    for (jsRel in listOf("app/src/main/assets/viewer/src/loader.js", "app/src/main/assets/viewer/src/groupDance.js")) {
+      val jsText = File(root, jsRel).readText()
+      assertTrue("$jsRel must detach shared hair matcap before deepDispose", jsText.contains("isSharedAnimePolishTexture"))
+      assertTrue("$jsRel must clear envMap before deepDispose", jsText.contains("m.envMap = null"))
+    }
+  }
 }

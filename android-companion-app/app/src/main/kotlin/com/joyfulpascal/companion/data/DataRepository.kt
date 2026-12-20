@@ -7,6 +7,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
 
 /**
@@ -17,7 +19,8 @@ import kotlinx.serialization.json.Json
  */
 class DataRepository(
   private val context: Context,
-  private val cryptoManager: CryptoManager = CryptoManager(context)
+  private val cryptoManager: CryptoManager = CryptoManager(context),
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
   companion object {
@@ -236,8 +239,8 @@ class DataRepository(
   private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock)
   private val photoDiaryStoreManager = PhotoDiaryStoreManager(context, prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
-  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, creatorPackStoreManager)
-  private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock)
+  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, creatorPackStoreManager, ioDispatcher)
+  private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock, ioDispatcher)
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
   fun saveSettings(settings: CompanionSettings) = settingsStore.saveSettings(settings)

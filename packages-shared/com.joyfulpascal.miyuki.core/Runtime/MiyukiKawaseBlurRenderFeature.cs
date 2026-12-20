@@ -25,10 +25,16 @@ namespace JoyfulPascal.Miyuki.Core
             private Material _material;
             private RTHandle _blurredOutputHandle;
 
+            private sealed class PublishPassData
+            {
+                internal TextureHandle blurredTex;
+            }
+
             public KawaseBlurPass()
             {
                 profilingSampler = new ProfilingSampler("MiyukiDualKawaseBlur");
                 renderPassEvent = RenderPassEvent.AfterRenderingTransparents;
+                requiresIntermediateTexture = true;
             }
 
             public void EnsureMaterial()
@@ -61,7 +67,11 @@ namespace JoyfulPascal.Miyuki.Core
 
             public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
             {
-                if (Shader.GetGlobalFloat(OverlayActiveId) >= 0.5f) return;
+                if (Shader.GetGlobalFloat(OverlayActiveId) >= 0.5f)
+                {
+                    Shader.SetGlobalFloat(BlurredSceneAvailableId, 0f);
+                    return;
+                }
 
                 UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
                 Camera cam = cameraData.camera;
@@ -74,6 +84,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (_material == null) return;
 
                 UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
+                if (resourceData.isActiveTargetBackBuffer) return;
                 TextureHandle src = resourceData.activeColorTexture;
                 if (!src.IsValid()) return;
 
@@ -133,8 +144,19 @@ namespace JoyfulPascal.Miyuki.Core
                 var up1 = new RenderGraphUtils.BlitMaterialParameters(eighthDown, quarterUp, _material, shaderPass: 1);
                 renderGraph.AddBlitPass(up1, "MiyukiKawase_Up_1_4");
 
-                Shader.SetGlobalTexture(BlurredSceneTexId, _blurredOutputHandle);
-                Shader.SetGlobalFloat(BlurredSceneAvailableId, 1f);
+                // Pass 4: Publish globals at GPU execution time strictly after Pass 3 completes
+                using (var pubBuilder = renderGraph.AddUnsafePass<PublishPassData>("MiyukiKawase_PublishGlobals", out var pubData, profilingSampler))
+                {
+                    pubData.blurredTex = quarterUp;
+                    pubBuilder.UseTexture(quarterUp, AccessFlags.Read);
+                    pubBuilder.AllowGlobalStateModification(true);
+                    pubBuilder.AllowPassCulling(false);
+                    pubBuilder.SetRenderFunc(static (PublishPassData data, UnsafeGraphContext ctx) =>
+                    {
+                        ctx.cmd.SetGlobalTexture(BlurredSceneTexId, data.blurredTex);
+                        ctx.cmd.SetGlobalFloat(BlurredSceneAvailableId, 1f);
+                    });
+                }
             }
         }
 

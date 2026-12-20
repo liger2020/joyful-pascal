@@ -750,6 +750,7 @@ def run_streamer(
 
     frame_w = 640
     frame_h = 480
+    applied_rotation_deg = 0
     frames_sent = 0
     cap = None
     in_container = None
@@ -762,6 +763,7 @@ def run_streamer(
         if src_clean.lower() == "synthetic":
             n_frames = max_frames if max_frames > 0 else 60
             for idx in range(n_frames):
+                frame_t0 = time.perf_counter()
                 t_rel = idx / max(1.0, float(fps))
                 k3, k2, sc, bb = generate_synthetic_rtmw3d_frame(idx, fps=fps, width=frame_w, height=frame_h)
                 q_norm, hips_off, expr = retargeter.process_frame(k3, k2, sc, t_rel)
@@ -791,7 +793,9 @@ def run_streamer(
 
                 frames_sent += 1
                 if sleep_realtime:
-                    time.sleep(target_dt)
+                    rem = target_dt - (time.perf_counter() - frame_t0)
+                    if rem > 0.0:
+                        time.sleep(rem)
         else:
             wb = _init_wholebody3d(device=device, cache_dir=cache_dir)
             if src_clean.isdigit():
@@ -804,14 +808,17 @@ def run_streamer(
 
                 def _frame_iter():
                     idx_cam = 0
+                    cam_t0 = time.perf_counter()
                     while max_frames <= 0 or idx_cam < max_frames:
                         ok, bgr = cap.read()
                         if not ok or bgr is None:
                             break
-                        yield idx_cam, bgr, idx_cam / max(1.0, float(fps))
+                        t_now = max(0.0, time.perf_counter() - cam_t0)
+                        yield idx_cam, bgr, t_now
                         idx_cam += 1
             else:
                 import av
+                from extract_video_pose3d import get_frame_rotation_deg, rotate_bgr_frame
 
                 video_path = Path(src_clean)
                 if not video_path.exists():
@@ -823,6 +830,7 @@ def run_streamer(
                 v_stream.thread_type = "AUTO"
 
                 def _frame_iter():
+                    nonlocal applied_rotation_deg
                     idx_vid = 0
                     first_pts: Optional[float] = None
                     for frame in in_container.decode(v_stream):
@@ -836,6 +844,10 @@ def run_streamer(
                         if first_pts is None:
                             first_pts = pts_sec
                         bgr = frame.to_ndarray(format="bgr24")
+                        rot_deg = get_frame_rotation_deg(frame, v_stream)
+                        if rot_deg != 0:
+                            applied_rotation_deg = rot_deg
+                            bgr = rotate_bgr_frame(bgr, rot_deg)
                         yield idx_vid, bgr, max(0.0, pts_sec - first_pts)
                         idx_vid += 1
 
@@ -846,6 +858,7 @@ def run_streamer(
             has_valid_pose = False
 
             for idx, bgr, t_rel in _frame_iter():
+                frame_t0 = time.perf_counter()
                 frame_h, frame_w = int(bgr.shape[0]), int(bgr.shape[1])
                 bboxes = wb.det_model(bgr)
                 is_det = False
@@ -860,7 +873,8 @@ def run_streamer(
                     is_det = True
                     has_valid_pose = True
                 else:
-                    k3, k2, sc, bb = last_k3, last_k2, last_sc, last_bb
+                    k3, k2, bb = last_k3, last_k2, last_bb
+                    sc = np.zeros_like(last_sc)
 
                 if has_valid_pose:
                     q_norm, hips_off, expr = retargeter.process_frame(k3, k2, sc, t_rel)
@@ -889,7 +903,9 @@ def run_streamer(
                     rec_ts.append(float(t_rel))
 
                 if sleep_realtime:
-                    time.sleep(target_dt)
+                    rem = target_dt - (time.perf_counter() - frame_t0)
+                    if rem > 0.0:
+                        time.sleep(rem)
     finally:
         sock.close()
         if cap is not None:
@@ -911,7 +927,7 @@ def run_streamer(
                 native_fps=np.float64(fps),
                 target_fps=np.float64(fps),
                 first_pts_sec=np.float64(0.0),
-                rotation_deg=np.int32(0),
+                rotation_deg=np.int32(applied_rotation_deg),
                 video_size=np.array([frame_w, frame_h], dtype=np.int32),
             )
 
@@ -937,6 +953,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--max-frames", type=int, default=0, help="Optional frame limit (0 = unlimited).")
     parser.add_argument("--device", type=str, default="cuda", choices=["cuda", "cpu"], help="Inference device.")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Cached ONNX model directory.")
+    parser.add_argument("--sleep-realtime", action="store_true", help="Pace video/synthetic streaming to target FPS.")
     args = parser.parse_args(argv)
 
     summary = run_streamer(
@@ -949,6 +966,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         max_frames=args.max_frames,
         device=args.device,
         cache_dir=args.cache_dir,
+        sleep_realtime=args.sleep_realtime,
     )
     print(
         f"[webcam_pose_streamer] Streamed {summary['frames_sent']} frame(s) "

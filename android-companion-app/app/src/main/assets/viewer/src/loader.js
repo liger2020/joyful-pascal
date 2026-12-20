@@ -23,7 +23,7 @@ import {
 } from './state.js';
 import { sceneContext } from './scene.js';
 import { applyRenderStyleProfile } from './pbrStyle.js';
-import { isShibaMiyukiAvatar } from './animePolish.js';
+import { isShibaMiyukiAvatar, isSharedAnimePolishTexture } from './animePolish.js';
 import {
   BODY_MORPHS,
   JBIP_TO_HUMANOID,
@@ -75,10 +75,22 @@ export function clearCurrentModel() {
         if (pbrMat) {
           const list = Array.isArray(pbrMat) ? pbrMat : [pbrMat];
           list.forEach((m) => {
-            if (m && typeof m.dispose === 'function') m.dispose();
+            if (m) {
+              m.envMap = null;
+              if (typeof m.dispose === 'function') m.dispose();
+            }
           });
           obj.userData._pbrDualStyleMat = null;
         }
+        // Detach shared HDRI envMaps and singleton hair matcap before VRMUtils.deepDispose
+        const origMats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
+        origMats.forEach((m) => {
+          if (!m) return;
+          if (m.envMap) m.envMap = null;
+          if (m.matcapTexture && isSharedAnimePolishTexture(m.matcapTexture)) {
+            m.matcapTexture = null;
+          }
+        });
       }
     });
     if (sceneContext.scene) {

@@ -147,6 +147,10 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void RebindAvatarRoot(GameObject newAvatarRoot)
         {
+            if (avatarRoot != newAvatarRoot)
+            {
+                CleanupShimmerResources();
+            }
             avatarRoot = newAvatarRoot;
             _meshObjects.Clear();
             CacheMeshObjects();
@@ -468,7 +472,10 @@ namespace JoyfulPascal.Miyuki.Core
                 if (_shimmerParticles != null) return;
             }
 
-            var go = new GameObject("MiyukiWardrobeShimmerFx");
+            var go = new GameObject("MiyukiWardrobeShimmerFx")
+            {
+                hideFlags = HideFlags.DontSave
+            };
             go.SetActive(false);
             go.transform.SetParent(avatarRoot.transform, false);
             go.transform.localPosition = new Vector3(0f, 1.05f, 0.04f);
@@ -529,8 +536,14 @@ namespace JoyfulPascal.Miyuki.Core
                 _shimmerParticleMat = new Material(partShader) { hideFlags = HideFlags.HideAndDontSave };
                 if (_shimmerParticleMat.HasProperty("_BaseMap")) _shimmerParticleMat.SetTexture("_BaseMap", _shimmerSnowflakeTex);
                 if (_shimmerParticleMat.HasProperty("_MainTex")) _shimmerParticleMat.SetTexture("_MainTex", _shimmerSnowflakeTex);
+                _shimmerParticleMat.mainTexture = _shimmerSnowflakeTex;
                 if (_shimmerParticleMat.HasProperty("_Surface")) _shimmerParticleMat.SetFloat("_Surface", 1f);
                 if (_shimmerParticleMat.HasProperty("_Blend")) _shimmerParticleMat.SetFloat("_Blend", 2f);
+                if (_shimmerParticleMat.HasProperty("_SrcBlend")) _shimmerParticleMat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                if (_shimmerParticleMat.HasProperty("_DstBlend")) _shimmerParticleMat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                if (_shimmerParticleMat.HasProperty("_ZWrite")) _shimmerParticleMat.SetFloat("_ZWrite", 0f);
+                _shimmerParticleMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                _shimmerParticleMat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             }
 
             var psRend = go.GetComponent<ParticleSystemRenderer>();
@@ -574,6 +587,16 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void CleanupShimmerResources()
         {
+            if (_shimmerParticles != null)
+            {
+                GameObject fxGo = _shimmerParticles.gameObject;
+                _shimmerParticles = null;
+                if (fxGo != null)
+                {
+                    if (Application.isPlaying) Destroy(fxGo);
+                    else DestroyImmediate(fxGo);
+                }
+            }
             if (_shimmerParticleMat != null)
             {
                 if (Application.isPlaying) Destroy(_shimmerParticleMat);

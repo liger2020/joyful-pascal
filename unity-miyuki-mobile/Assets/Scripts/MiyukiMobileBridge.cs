@@ -27,11 +27,11 @@ namespace JoyfulPascal.Mobile
     [Preserve]
     internal sealed class MobileModelStatsPayload
     {
-        public string name;
+        public string fileName;
+        public string format;
         public int triangles;
-        public int materials;
-        public int expressions;
-        public string renderStyle;
+        public int bones;
+        public int shapeKeys;
     }
 
     [Serializable]
@@ -182,21 +182,21 @@ namespace JoyfulPascal.Mobile
 
         public void NotifyBridgeReady() => InvokeAndroidStatic("onBridgeReady", string.Empty);
 
-        public void NotifyModelLoaded(string displayName, int triangles, int materials, int expressions, string renderStyle)
+        public void NotifyModelLoaded(string fileName, string format, int triangles, int bones, int shapeKeys)
         {
             var payload = new MobileModelStatsPayload
             {
-                name = displayName ?? "Shiba Miyuki",
+                fileName = string.IsNullOrWhiteSpace(fileName) ? "shiba_miyuki.vrm" : fileName,
+                format = string.IsNullOrWhiteSpace(format) ? "VRM 1.0 (Unity Vulkan URP)" : format,
                 triangles = triangles,
-                materials = materials,
-                expressions = expressions,
-                renderStyle = renderStyle ?? "Auto"
+                bones = bones,
+                shapeKeys = shapeKeys
             };
             InvokeAndroidStatic("onModelLoaded", JsonUtility.ToJson(payload));
         }
 
         public void NotifyModelError(string message) => InvokeAndroidStatic("onModelError", message ?? "Unknown Unity VRM error");
-        public void NotifyAvatarTouched(string zone) => InvokeAndroidStatic("onAvatarTouched", zone ?? "head");
+        public void NotifyAvatarTouched(string zone) => InvokeAndroidStatic("onAvatarTouched", string.IsNullOrWhiteSpace(zone) ? "headpat" : zone);
 
         public void NotifyVrmaDanceStateChanged(bool playing, string name)
         {

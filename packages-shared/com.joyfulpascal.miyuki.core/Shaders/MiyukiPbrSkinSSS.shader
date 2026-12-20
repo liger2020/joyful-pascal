@@ -159,7 +159,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 float3 frontKeyDir = _MiyukiCharKeyDir.w > 0.5
                     ? normalize(_MiyukiCharKeyDir.xyz)
                     : normalize(V + float3(0.18, 0.35, 0.25));
-                float3 effectiveL = normalize(lerp(L, frontKeyDir, backlitFactor * 0.58));
+                float3 effectiveL = SafeNormalize(lerp(L, frontKeyDir, backlitFactor * 0.58));
 
                 float rawNdotL = dot(N, effectiveL);
                 half shadowAtten = lerp(0.54h, 1.0h, mainLight.shadowAttenuation) * mainLight.distanceAttenuation;

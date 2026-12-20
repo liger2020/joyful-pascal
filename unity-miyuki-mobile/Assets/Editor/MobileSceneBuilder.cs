@@ -90,11 +90,11 @@ namespace JoyfulPascal.Mobile.Editor
             var camData = camGo.AddComponent<UniversalAdditionalCameraData>();
             camData.renderPostProcessing = true;
 
-            // Global ACES + Bloom Volume
+            // Global ACES + Bloom Volume (clean serialized asset with zero orphaned test components)
             var volGo = new GameObject("Global Volume");
             var vol = volGo.AddComponent<Volume>();
             vol.isGlobal = true;
-            vol.profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>("Assets/Settings/DefaultVolumeProfile.asset");
+            vol.sharedProfile = EnsureCleanMobileVolumeProfile();
 
             // Bridge + Bootstrap Root
             var bridgeGo = new GameObject(MiyukiMobileBridge.BridgeObjectName);
@@ -106,6 +106,40 @@ namespace JoyfulPascal.Mobile.Editor
             {
                 new EditorBuildSettingsScene(MobileScenePath, true)
             };
+        }
+
+        public static VolumeProfile EnsureCleanMobileVolumeProfile()
+        {
+            const string profilePath = "Assets/Settings/DefaultVolumeProfile.asset";
+            string settingsDir = Path.Combine(Application.dataPath, "Settings");
+            if (!Directory.Exists(settingsDir))
+            {
+                Directory.CreateDirectory(settingsDir);
+            }
+
+            if (AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath) != null)
+            {
+                AssetDatabase.DeleteAsset(profilePath);
+            }
+
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile, profilePath);
+
+            var tonemapping = profile.Add<Tonemapping>(overrides: true);
+            tonemapping.mode.overrideState = true;
+            tonemapping.mode.value = TonemappingMode.ACES;
+
+            var bloom = profile.Add<Bloom>(overrides: true);
+            bloom.threshold.overrideState = true;
+            bloom.threshold.value = 1.08f;
+            bloom.intensity.overrideState = true;
+            bloom.intensity.value = 0.28f;
+            bloom.scatter.overrideState = true;
+            bloom.scatter.value = 0.62f;
+
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
+            return profile;
         }
 
         public static void VerifyCoreShadersResolve()

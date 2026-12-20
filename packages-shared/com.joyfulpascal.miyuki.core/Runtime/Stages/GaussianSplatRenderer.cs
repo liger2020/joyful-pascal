@@ -51,7 +51,12 @@ namespace JoyfulPascal.Miyuki.Core
         private const int RadixBlockSize = 256;
 
         private static ComputeShader s_cachedSortCompute;
-        private static bool s_sortComputeLookupDone;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticSortComputeCache()
+        {
+            s_cachedSortCompute = null;
+        }
 
         private GaussianSplatAsset _asset;
         private int _splatCount;
@@ -507,10 +512,9 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_sortCompute != null && _kernelScatter >= 0) return;
             if (!SystemInfo.supportsComputeShaders) return;
-            if (!s_sortComputeLookupDone)
+            if (s_cachedSortCompute == null)
             {
                 s_cachedSortCompute = Resources.Load<ComputeShader>(SortComputeResourcePath);
-                s_sortComputeLookupDone = true;
             }
             if (s_cachedSortCompute == null) return;
             _sortCompute = s_cachedSortCompute;

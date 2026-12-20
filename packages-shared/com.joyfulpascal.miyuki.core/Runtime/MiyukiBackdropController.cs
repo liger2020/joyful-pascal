@@ -96,7 +96,7 @@ namespace JoyfulPascal.Miyuki.Core
         private GaussianSplatStageBuilder _gaussianSplatStage;
 
         private CozyStudyDeskStageBuilder CozyDeskStage => _cozyDeskStage ??= new CozyStudyDeskStageBuilder();
-        private CrystalHoloStageBuilder CrystalStage => _crystalStage ??= new CrystalHoloStageBuilder();
+        private CrystalHoloStageBuilder CrystalStage => _crystalStage ??= new CrystalHoloStageBuilder(_runtimeOwnedAssets);
         private ModernLoftStageBuilder ModernLoftStage => _modernLoftStage ??= new ModernLoftStageBuilder(_runtimeOwnedAssets);
         private CafeWindowStageBuilder CafeWindowStage => _cafeWindowStage ??= new CafeWindowStageBuilder(_runtimeOwnedAssets);
         private NightBalconyStageBuilder NightBalconyStage => _nightBalconyStage ??= new NightBalconyStageBuilder(_runtimeOwnedAssets);

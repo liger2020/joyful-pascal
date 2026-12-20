@@ -726,6 +726,9 @@ namespace JoyfulPascal.Miyuki.Core
             UpdateSingleForearmShadow(forearmShadowRight, rightLowerArmBone, rightHandBone);
         }
 
+        private static readonly int ShaderIdBaseColor = Shader.PropertyToID("_BaseColor");
+        private static MaterialPropertyBlock s_forearmShadowMpb;
+
         private static void UpdateSingleForearmShadow(Transform decal, Transform lowerArm, Transform hand)
         {
             if (decal == null) return;
@@ -751,12 +754,15 @@ namespace JoyfulPascal.Miyuki.Core
             var mr = decal.GetComponent<MeshRenderer>();
             if (mr != null)
             {
-                Material m = Application.isPlaying ? mr.material : mr.sharedMaterial;
-                if (m != null && m.HasProperty("_BaseColor"))
+                Material m = mr.sharedMaterial;
+                if (m != null && m.HasProperty(ShaderIdBaseColor))
                 {
-                    Color c = m.GetColor("_BaseColor");
+                    Color c = m.GetColor(ShaderIdBaseColor);
                     c.a = 0.34f * weight;
-                    m.SetColor("_BaseColor", c);
+                    s_forearmShadowMpb ??= new MaterialPropertyBlock();
+                    mr.GetPropertyBlock(s_forearmShadowMpb);
+                    s_forearmShadowMpb.SetColor(ShaderIdBaseColor, c);
+                    mr.SetPropertyBlock(s_forearmShadowMpb);
                 }
             }
         }

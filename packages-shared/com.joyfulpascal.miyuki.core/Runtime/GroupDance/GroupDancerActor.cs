@@ -247,11 +247,11 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (report.ResolvedProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr)
             {
-                MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(gameObject);
+                MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(gameObject, useSharedMaterials: true);
             }
             else
             {
-                MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(gameObject);
+                MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(gameObject, useSharedMaterials: true);
             }
             return report.ResolvedProfile;
         }

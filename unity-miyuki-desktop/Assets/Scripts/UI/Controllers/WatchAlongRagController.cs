@@ -386,6 +386,7 @@ namespace JoyfulPascal.Desktop.UI
                 WatchAlongRagModalView v = _ctx.View?.WatchAlongRagView;
                 if (v?.QuizQuestionText != null) v.QuizQuestionText.text = "Click Quiz Me to generate a study flashcard from your indexed docs.";
                 if (v?.QuizAnswerText != null) v.QuizAnswerText.text = string.Empty;
+                if (v?.QuizOptionsGridRoot != null) v.QuizOptionsGridRoot.SetActive(false);
             }
             SyncStudyRagTab(_ctx.View?.WatchAlongRagView);
         }
