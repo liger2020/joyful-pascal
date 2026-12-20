@@ -34,13 +34,13 @@ STAGE_NAME = "ModernLoft"
 def build_modern_loft() -> None:
     sau.clear_scene()
 
-    # 1. Synthesize tactile PBR texture maps (saved identically to Desktop & Studio)
+    # 1. Synthesize tactile PBR texture maps + sync high-res 3-time painted anime city panoramas
     tex_parquet = sau.gen_parquet_pbr(STAGE_NAME, "Loft_Parquet", tint=(0.62, 0.43, 0.27), size=512)
     tex_brick = sau.gen_brick_pbr(STAGE_NAME, "Loft_Brick", size=512)
     tex_plaster = sau.gen_plaster_pbr(STAGE_NAME, "Loft_Plaster", tint=(0.82, 0.79, 0.74), size=512)
     tex_rug = sau.gen_fabric_pbr(STAGE_NAME, "Loft_RugFabric", tint=(0.84, 0.79, 0.71), size=256)
     tex_sofa = sau.gen_fabric_pbr(STAGE_NAME, "Loft_SofaFabric", tint=(0.30, 0.34, 0.40), size=256)
-    sau.gen_skyline_emission_tex(STAGE_NAME, "Loft_Skyline_Emissive.png", theme="night", size=512)
+    sau.ensure_stage_vista_panoramas(STAGE_NAME, "Loft", "Loft_Skyline_Emissive.png", stage_theme="loft", compat_mode="Night")
 
     # 2. Define cleanly named PBR materials (wired in Unity to MiyukiArchitecturalStage)
     mat_parquet = sau.make_pbr_mat("Mat_Loft_Parquet", (0.62, 0.44, 0.28, 1.0), metallic=0.0, roughness=0.45)
@@ -57,8 +57,13 @@ def build_modern_loft() -> None:
     mat_foliage = sau.make_pbr_mat("Mat_Loft_Foliage", (0.20, 0.44, 0.24, 1.0), metallic=0.0, roughness=0.52)
     mat_art_frame = sau.make_pbr_mat("Mat_Loft_ArtCanvas", (0.78, 0.65, 0.52, 1.0), metallic=0.0, roughness=0.65)
     mat_lamp_glow = sau.make_pbr_mat("Mat_Loft_LampGlow", (1.0, 0.90, 0.72, 1.0), metallic=0.0, roughness=0.35, emission=(1.0, 0.84, 0.56), emission_strength=2.2)
+    mat_cove_glow = sau.make_pbr_mat("Mat_Loft_CoveGlow", (1.0, 0.88, 0.66, 1.0), metallic=0.0, roughness=0.35, emission=(1.0, 0.82, 0.50), emission_strength=1.9)
+    mat_sheer = sau.make_pbr_mat("Mat_Loft_SheerCurtain", (0.94, 0.92, 0.88, 0.42), metallic=0.0, roughness=0.88)
     mat_glass = sau.make_pbr_mat("Mat_Loft_WindowGlass", (0.68, 0.80, 0.92, 0.24), metallic=0.0, roughness=0.08)
-    mat_skyline = sau.make_pbr_mat("Mat_Loft_Skyline", (0.14, 0.17, 0.26, 1.0), metallic=0.0, roughness=0.90, emission=(0.85, 0.72, 0.54), emission_strength=0.65)
+    mat_veil = sau.make_pbr_mat("Mat_Loft_WindowVeil", (1.0, 0.94, 0.86, 0.09), metallic=0.0, roughness=0.90)
+    mat_ext_sil = sau.make_pbr_mat("Mat_Loft_ExteriorSilhouette", (0.032, 0.038, 0.052, 1.0), metallic=0.08, roughness=0.86)
+    mat_ext_glow = sau.make_pbr_mat("Mat_Loft_ExteriorWarmGlow", (1.0, 0.84, 0.56, 1.0), metallic=0.0, roughness=0.35, emission=(1.0, 0.78, 0.44), emission_strength=1.4)
+    mat_skyline = sau.make_pbr_mat("Mat_Loft_Skyline", (0.94, 0.95, 0.98, 1.0), metallic=0.0, roughness=0.92, emission=(0.90, 0.86, 0.80), emission_strength=0.45)
 
     stage_root = bpy.data.objects.new("ModernLoftStageAsset", None)
     bpy.context.collection.objects.link(stage_root)
@@ -97,14 +102,20 @@ def build_modern_loft() -> None:
     # Ceiling slab
     sau.add_beveled_box_u(bm, uv, 1, Vector((-3.10, 3.30, -2.60)), Vector((3.10, 3.45, 2.50)), bevel=0.005, uv_scale=0.45)
 
-    # Industrial black-steel window frame + grid mullions (4x3 loft muntins)
-    sau.add_beveled_box_u(bm, uv, 2, Vector((-1.98, 0.27, -2.36)), Vector((-1.91, 2.96, -2.24)), bevel=0.005)
-    sau.add_beveled_box_u(bm, uv, 2, Vector((1.91, 0.27, -2.36)), Vector((1.98, 2.96, -2.24)), bevel=0.005)
-    sau.add_beveled_box_u(bm, uv, 2, Vector((-1.98, 2.90, -2.36)), Vector((1.98, 2.97, -2.24)), bevel=0.005)
+    # Industrial black-steel window frame + beveled casing trim + grid mullions (4x3 loft muntins)
+    sau.add_beveled_box_u(bm, uv, 2, Vector((-1.98, 0.27, -2.36)), Vector((-1.91, 2.96, -2.22)), bevel=0.006)
+    sau.add_beveled_box_u(bm, uv, 2, Vector((1.91, 0.27, -2.36)), Vector((1.98, 2.96, -2.22)), bevel=0.006)
+    sau.add_beveled_box_u(bm, uv, 2, Vector((-1.98, 2.90, -2.36)), Vector((1.98, 2.97, -2.22)), bevel=0.006)
+    # Recessed warm architectural LED cove strip tucked inside upper window lintel
+    sau.add_beveled_box_u(bm, uv, 5, Vector((-1.90, 2.92, -2.23)), Vector((1.90, 2.945, -2.19)), bevel=0.003)
+    # Brushed-brass sheer curtain rod & wall mounting brackets above window opening
+    sau.add_curved_tube_u(bm, uv, 6, [Vector((-2.06, 2.96, -2.17)), Vector((2.06, 2.96, -2.17))], [0.011, 0.011], segs=12)
+    for bx in (-1.98, 1.98):
+        sau.add_beveled_box_u(bm, uv, 6, Vector((bx - 0.015, 2.94, -2.25)), Vector((bx + 0.015, 2.98, -2.16)), bevel=0.003)
     for mx in (-0.98, 0.0, 0.98):
-        sau.add_beveled_box_u(bm, uv, 2, Vector((mx - 0.028, 0.28, -2.35)), Vector((mx + 0.028, 2.94, -2.25)), bevel=0.004)
+        sau.add_beveled_box_u(bm, uv, 2, Vector((mx - 0.026, 0.28, -2.35)), Vector((mx + 0.026, 2.94, -2.24)), bevel=0.005)
     for my in (1.12, 2.02):
-        sau.add_beveled_box_u(bm, uv, 2, Vector((-1.96, my - 0.024, -2.34)), Vector((1.96, my + 0.024, -2.26)), bevel=0.004)
+        sau.add_beveled_box_u(bm, uv, 2, Vector((-1.96, my - 0.022, -2.34)), Vector((1.96, my + 0.022, -2.25)), bevel=0.005)
 
     # Exposed industrial steel ceiling I-beams & track lighting rail
     for bz in (-1.65, -0.25, 1.15):
@@ -114,7 +125,7 @@ def build_modern_loft() -> None:
     for ay, az, w_art, h_art in ((1.68, -1.15, 0.62, 0.78), (1.72, -0.20, 0.50, 0.64)):
         sau.add_beveled_box_u(bm, uv, 3, Vector((2.76, ay - h_art * 0.5, az - w_art * 0.5)), Vector((2.83, ay + h_art * 0.5, az + w_art * 0.5)), bevel=0.006)
         sau.add_beveled_box_u(bm, uv, 4, Vector((2.74, ay - h_art * 0.44, az - w_art * 0.44)), Vector((2.77, ay + h_art * 0.44, az + w_art * 0.44)), bevel=0.002)
-    arch_obj = sau.create_mesh_obj("Loft_Architecture", bm, [mat_brick, mat_plaster, mat_steel, mat_walnut, mat_art_frame], stage_root)
+    arch_obj = sau.create_mesh_obj("Loft_Architecture", bm, [mat_brick, mat_plaster, mat_steel, mat_walnut, mat_art_frame, mat_cove_glow, mat_brass], stage_root)
 
     # 5. Sculpted Furniture & Decor (ALL strictly behind z <= -0.95 or |x| >= 2.05!)
     bm = bmesh.new()
@@ -142,13 +153,22 @@ def build_modern_loft() -> None:
     for lx in (0.66, 1.87):
         for lz in (-1.96, -1.61):
             sau.add_cylinder_u(bm, uv, 3, Vector((lx, 0.0, lz)), 0.014, 0.020, 0.19, segs=14)
-    # Brass drawer pulls + ceramic sculptural vase + stacked art books
+    # Brass drawer pulls + ceramic sculptural vase + beveled tableware coffee tray + vinyl deck & art books
     for px in (0.85, 1.26, 1.68):
         sau.add_beveled_box_u(bm, uv, 3, Vector((px - 0.07, 0.55, -1.52)), Vector((px + 0.07, 0.58, -1.49)), bevel=0.004)
     sau.add_lathe_u(bm, uv, 4, Vector((0.88, 0.72, -1.78)), [(0.055, 0.0), (0.095, 0.09), (0.088, 0.21), (0.042, 0.29), (0.048, 0.34), (0.038, 0.34)], segs=28)
     sau.add_lathe_u(bm, uv, 5, Vector((1.06, 0.72, -1.72)), [(0.042, 0.0), (0.064, 0.06), (0.052, 0.15), (0.032, 0.19)], segs=24)
-    sau.add_beveled_box_u(bm, uv, 2, Vector((1.40, 0.72, -1.90)), Vector((1.72, 0.755, -1.66)), bevel=0.004)
-    sau.add_beveled_box_u(bm, uv, 4, Vector((1.43, 0.755, -1.88)), Vector((1.69, 0.785, -1.68)), bevel=0.004)
+    # Beveled walnut coffee tray + ceramic pour-over carafe & mug
+    sau.add_beveled_box_u(bm, uv, 0, Vector((1.14, 0.72, -1.94)), Vector((1.40, 0.736, -1.66)), bevel=0.004)
+    sau.add_lathe_u(bm, uv, 4, Vector((1.22, 0.736, -1.82)), [(0.046, 0.0), (0.052, 0.045), (0.030, 0.115), (0.036, 0.145), (0.032, 0.145)], segs=20, cap_top=False)
+    sau.add_lathe_u(bm, uv, 4, Vector((1.33, 0.736, -1.74)), [(0.030, 0.0), (0.032, 0.062), (0.029, 0.064)], segs=18, cap_top=False)
+    # Minimalist vinyl turntable plinth + platter + brass tonearm alongside art books
+    sau.add_beveled_box_u(bm, uv, 8, Vector((1.46, 0.72, -1.96)), Vector((1.88, 0.768, -1.64)), bevel=0.006)
+    sau.add_cylinder_u(bm, uv, 3, Vector((1.63, 0.768, -1.80)), 0.132, 0.130, 0.012, segs=28)
+    sau.add_cylinder_u(bm, uv, 8, Vector((1.63, 0.780, -1.80)), 0.122, 0.122, 0.004, segs=28)
+    sau.add_curved_tube_u(bm, uv, 3, [Vector((1.81, 0.782, -1.90)), Vector((1.79, 0.790, -1.78)), Vector((1.72, 0.786, -1.72))], [0.006, 0.005, 0.005], segs=8)
+    sau.add_beveled_box_u(bm, uv, 2, Vector((0.60, 0.72, -1.92)), Vector((0.82, 0.752, -1.68)), bevel=0.004)
+    sau.add_beveled_box_u(bm, uv, 4, Vector((0.62, 0.752, -1.90)), Vector((0.80, 0.780, -1.70)), bevel=0.004)
 
     # C. Arched Brushed-Brass Floor Lamp at (2.26, 0, -1.42) curving gracefully over right corner
     sau.add_cylinder_u(bm, uv, 4, Vector((2.26, 0.0, -1.42)), 0.17, 0.16, 0.055, segs=28)
@@ -186,22 +206,53 @@ def build_modern_loft() -> None:
         stage_root,
     )
 
-    # 6. Tall Loft Window Glass Pane (rain-streaked Fresnel glass, stage-prefixed name)
+    # 6. Tall Loft Window Glass Pane + Soft Sheer Pleated Side Curtains + Exterior Bloom Veil
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
     sau.add_quad_u(bm, uv, 0, Vector((-1.96, 0.28, -2.30)), Vector((1.96, 0.28, -2.30)), Vector((1.96, 2.94, -2.30)), Vector((-1.96, 2.94, -2.30)), Vector((0, 0, 1)))
-    glass_obj = sau.create_mesh_obj("Loft_Window_Glass", bm, [mat_glass], stage_root)
+    glass_obj = sau.create_mesh_obj("Loft_Window_Glass", bm, [mat_glass], stage_root, recalc_normals=False)
 
-    # 7. Exterior Distant City Skyline Silhouette (lower horizon only so HDRI sky shows cleanly above)
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
-    towers = [
-        (-3.6, -4.4, 0.95, 1.85), (-2.4, -4.8, 1.10, 2.25), (-1.1, -5.2, 0.85, 1.60),
-        (0.1, -5.0, 1.15, 2.05), (1.4, -4.7, 0.95, 1.75), (2.7, -4.5, 1.10, 2.30), (3.9, -4.6, 0.95, 1.80),
-    ]
-    for tx, tz, tw, th in towers:
-        sau.add_beveled_box_u(bm, uv, 0, Vector((tx - tw * 0.5, -0.60, tz - 0.35)), Vector((tx + tw * 0.5, th, tz + 0.35)), bevel=0.015, uv_scale=0.55)
-    skyline_obj = sau.create_mesh_obj("Loft_Exterior_Skyline", bm, [mat_skyline], stage_root)
+    sau.add_sheer_curtain_drape_u(bm, uv, 0, -1.96, -1.44, 0.26, 2.95, -2.17, pleats=6, amp=0.030, pinch_side=-1.0)
+    sau.add_sheer_curtain_drape_u(bm, uv, 0, 1.44, 1.96, 0.26, 2.95, -2.17, pleats=6, amp=0.030, pinch_side=1.0)
+    sheer_obj = sau.create_mesh_obj("Loft_SheerCurtains", bm, [mat_sheer], stage_root, recalc_normals=False)
+
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_quad_u(bm, uv, 0, Vector((3.40, 0.15, -4.45)), Vector((-3.40, 0.15, -4.45)), Vector((-3.40, 3.25, -4.45)), Vector((3.40, 3.25, -4.45)), Vector((0, 0, 1)))
+    veil_obj = sau.create_mesh_obj("Loft_Window_BloomVeil", bm, [mat_veil], stage_root, recalc_normals=False)
+
+    # 7A. Layer 1 Foreground Exterior Architectural Silhouettes (Juliet balcony ledge, flanking rooftop gables & HVAC units)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    # Exterior steel Juliet balcony coping & slender rail just outside tall loft window
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-2.25, 0.14, -2.72)), Vector((2.25, 0.26, -2.38)), bevel=0.008)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-2.15, 0.54, -2.70)), Vector((2.15, 0.58, -2.65)), bevel=0.004)
+    for rx in (-2.0, -1.0, 0.0, 1.0, 2.0):
+        sau.add_beveled_box_u(bm, uv, 0, Vector((rx - 0.015, 0.24, -2.69)), Vector((rx + 0.015, 0.56, -2.66)), bevel=0.002)
+    # Neighboring rooftop gable silhouettes + flat parapet ledges & dark louvered AC units framing far outer vista flanks
+    sau.add_gable_roof_silhouette_u(bm, uv, 0, -4.65, -2.55, -0.60, 0.72, 1.06, -4.25, -3.20)
+    sau.add_gable_roof_silhouette_u(bm, uv, 0, 2.55, 4.65, -0.60, 0.68, 1.02, -4.15, -3.15)
+    # Flat stepped rooftop mechanical ledges holding AC condenser units cleanly in front of gables (dark metal grilles, never emissive!)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-3.20, -0.50, -3.20)), Vector((-2.35, 0.52, -2.84)), bevel=0.010)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((2.35, -0.50, -3.18)), Vector((3.20, 0.48, -2.82)), bevel=0.010)
+    sau.add_rooftop_ac_unit_u(bm, uv, 0, 0, Vector((-2.72, 0.52, -3.02)), width=0.40, height=0.28, depth=0.22)
+    sau.add_rooftop_ac_unit_u(bm, uv, 0, 0, Vector((2.72, 0.48, -3.00)), width=0.38, height=0.26, depth=0.22)
+    # Subtle warm interior stairwell accent peeking on distant flanking rooftop wall
+    sau.add_beveled_box_u(bm, uv, 1, Vector((-2.88, 0.22, -2.83)), Vector((-2.68, 0.40, -2.81)), bevel=0.002)
+    sau.add_beveled_box_u(bm, uv, 1, Vector((2.68, 0.20, -2.81)), Vector((2.88, 0.38, -2.79)), bevel=0.002)
+    # Exterior balcony foliage accents near far window edge
+    for li in range(7):
+        ang = li * 48.0 - 20.0
+        sau.add_arched_leaf_u(bm, uv, 2, Vector((-1.78, 0.30 + (li % 3) * 0.08, -2.56)), yaw_deg=ang, pitch_deg=35.0 + (li % 2) * 18.0, length=0.24, max_width=0.09)
+    fg_ext_obj = sau.create_mesh_obj("Loft_Exterior_Foreground", bm, [mat_ext_sil, mat_ext_glow, mat_foliage], stage_root)
+
+    # 7B. Layer 2 Midground High-Res Painted Day/Sunset/Night Anime City Panorama Arc (zero dot-grid boxes!)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_curved_vista_arc_u(bm, uv, 0, Vector((0.0, 0.0, -0.35)), radius=6.6, y_min=-0.65, y_max=5.10, half_angle_deg=64.0, segs_u=36, segs_v=6)
+    skyline_obj = sau.create_mesh_obj("Loft_Exterior_Skyline", bm, [mat_skyline], stage_root, recalc_normals=False)
 
     # 8. Bake Cycles OIDN Day / Sunset / Night GI Lightmaps onto TEXCOORD_1 (UVLightmap)
     def setup_loft_lights(mode: str, w_bg, add_area, add_point):
@@ -237,7 +288,7 @@ def build_modern_loft() -> None:
             (arch_obj, (0.52, 0.02, 0.98, 0.98)),
             (furn_obj, (0.02, 0.52, 0.48, 0.98)),
         ],
-        [glass_obj, skyline_obj],
+        [glass_obj, sheer_obj, veil_obj, fg_ext_obj, skyline_obj],
         setup_loft_lights,
         gi_size=1024,
         samples=96,

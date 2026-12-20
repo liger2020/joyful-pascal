@@ -31,6 +31,51 @@ namespace JoyfulPascal.Miyuki.Core
         public const float DefaultCrossFadeSeconds = 1.2f;
 
         [Serializable]
+        public struct StageDirectionalBounceSh
+        {
+            public Color skyTopBounce;
+            public Color windowHorizonBounce;
+            public Color warmFloorBounce;
+            public Color characterRimTint;
+            public Vector3 dominantBounceDir;
+
+            public static StageDirectionalBounceSh Lerp(in StageDirectionalBounceSh a, in StageDirectionalBounceSh b, float t)
+            {
+                float k = Mathf.Clamp01(t);
+                Vector3 da = a.dominantBounceDir.sqrMagnitude > 1e-4f ? a.dominantBounceDir.normalized : Vector3.forward;
+                Vector3 db = b.dominantBounceDir.sqrMagnitude > 1e-4f ? b.dominantBounceDir.normalized : Vector3.forward;
+                Vector3 dir = Vector3.Slerp(da, db, k);
+                return new StageDirectionalBounceSh
+                {
+                    skyTopBounce = Color.Lerp(a.skyTopBounce, b.skyTopBounce, k),
+                    windowHorizonBounce = Color.Lerp(a.windowHorizonBounce, b.windowHorizonBounce, k),
+                    warmFloorBounce = Color.Lerp(a.warmFloorBounce, b.warmFloorBounce, k),
+                    characterRimTint = Color.Lerp(a.characterRimTint, b.characterRimTint, k),
+                    dominantBounceDir = dir.sqrMagnitude > 1e-4f ? dir.normalized : Vector3.forward
+                };
+            }
+
+            public bool IsFinite()
+            {
+                return IsColorFinite(skyTopBounce)
+                    && IsColorFinite(windowHorizonBounce)
+                    && IsColorFinite(warmFloorBounce)
+                    && IsColorFinite(characterRimTint)
+                    && !float.IsNaN(dominantBounceDir.x) && !float.IsInfinity(dominantBounceDir.x)
+                    && !float.IsNaN(dominantBounceDir.y) && !float.IsInfinity(dominantBounceDir.y)
+                    && !float.IsNaN(dominantBounceDir.z) && !float.IsInfinity(dominantBounceDir.z);
+            }
+
+            private static bool IsColorFinite(Color c)
+            {
+                return !float.IsNaN(c.r) && !float.IsInfinity(c.r)
+                    && !float.IsNaN(c.g) && !float.IsInfinity(c.g)
+                    && !float.IsNaN(c.b) && !float.IsInfinity(c.b)
+                    && !float.IsNaN(c.a) && !float.IsInfinity(c.a);
+            }
+        }
+
+        [Serializable]
         public struct EnvironmentLookState
         {
             public Color skyTopColor;
@@ -183,6 +228,18 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _hasAppliedRimTint;
         private Volume _cachedGlobalVolume;
         private Texture2D _cachedAnimeRampLut;
+        private StageDirectionalBounceSh _lastAppliedStageBounceSh;
+        private StudioBackdropPreset _lastAppliedBounceStage = StudioBackdropPreset.CozyStudyDesk;
+        private StageDirectionalBounceSh _blendFromStageBounceSh;
+        private StudioBackdropPreset _blendFromBounceStage = StudioBackdropPreset.CozyStudyDesk;
+        private bool _hasBlendFromBounceSnapshot;
+        private WorkPeriod _blendFromPeriod = WorkPeriod.Night;
+        private bool _blendFromWasAuto;
+        private float _blendFromAutoHour;
+        private WorkPeriod _lastSettledWorkPeriod = WorkPeriod.Auto;
+        private float _currentBlendSmoothT = 1f;
+        private MiyukiBackdropController _subscribedBackdrop;
+        private bool _isApplyingLookState;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
@@ -232,6 +289,8 @@ namespace JoyfulPascal.Miyuki.Core
             : workPeriod;
         public EnvironmentLookState CurrentEvaluatedState => _currentState;
         public EnvironmentLookState LastAppliedLookState => _lastAppliedLookState;
+        public StageDirectionalBounceSh LastAppliedStageBounceSh => _lastAppliedStageBounceSh;
+        public StudioBackdropPreset LastAppliedBounceStage => _lastAppliedBounceStage;
         public float CurrentRainGlassIntensity => _rainGlassWeight;
         public float CrossFadeSeconds => crossFadeSeconds;
         public bool ExternalLightingOverrideActive { get; set; }
@@ -253,16 +312,26 @@ namespace JoyfulPascal.Miyuki.Core
         private void OnEnable()
         {
             ResolveReferences();
+            SyncBackdropEventSubscription();
             EnsureWeatherEmittersExist();
             ApplyImmediate();
         }
 
+        private void OnDisable()
+        {
+            UnsubscribeBackdropEvents();
+        }
+
         private void OnDestroy()
         {
+            UnsubscribeBackdropEvents();
             if (MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 Shader.SetGlobalFloat("_MiyukiFogDensity", 0f);
                 Shader.SetGlobalFloat("_MiyukiRainGlassIntensity", 0f);
+                Shader.SetGlobalColor("_MiyukiStageBounceSky", Color.black);
+                Shader.SetGlobalColor("_MiyukiStageBounceHorizon", Color.black);
+                Shader.SetGlobalColor("_MiyukiStageBounceGround", Color.black);
                 if (_panoramicSkyboxMat != null && RenderSettings.skybox == _panoramicSkyboxMat)
                 {
                     RenderSettings.skybox = null;
@@ -357,8 +426,55 @@ namespace JoyfulPascal.Miyuki.Core
             if (skylineMat != null) windowSkylineMaterial = skylineMat;
             if (glassMat != null) windowGlassMaterial = glassMat;
             if (characterRoot != null) avatarRoot = characterRoot;
+            SyncBackdropEventSubscription();
             CacheBaseMToonRims();
             ApplyImmediate();
+        }
+
+        private void SyncBackdropEventSubscription()
+        {
+            if (_subscribedBackdrop == backdropController) return;
+            UnsubscribeBackdropEvents();
+            _subscribedBackdrop = backdropController;
+            if (_subscribedBackdrop != null)
+            {
+                _subscribedBackdrop.OnPresetChanged += HandleBackdropStageChanged;
+                _subscribedBackdrop.OnDanceStageChanged += HandleDanceStageChanged;
+            }
+        }
+
+        private void UnsubscribeBackdropEvents()
+        {
+            if (_subscribedBackdrop != null)
+            {
+                _subscribedBackdrop.OnPresetChanged -= HandleBackdropStageChanged;
+                _subscribedBackdrop.OnDanceStageChanged -= HandleDanceStageChanged;
+                _subscribedBackdrop = null;
+            }
+        }
+
+        private void HandleBackdropStageChanged(StudioBackdropPreset _)
+        {
+            if (_hasInitializedState && !_isApplyingLookState)
+            {
+                ApplyLookState(_currentState);
+            }
+            else
+            {
+                _lookStateDirty = true;
+            }
+        }
+
+        private void HandleDanceStageChanged(DanceStageMode _)
+        {
+            if (_hasInitializedState && !_isApplyingLookState)
+            {
+                ApplyLookState(_currentState);
+            }
+            else
+            {
+                _lookStateDirty = true;
+            }
         }
 
         public void ConfigureWeatherEmitters(
@@ -386,8 +502,9 @@ namespace JoyfulPascal.Miyuki.Core
         public void SetWorkPeriod(WorkPeriod period, bool immediate = false)
         {
             bool changed = workPeriod != period;
+            WorkPeriod previousWorkPeriod = workPeriod;
             workPeriod = period;
-            RefreshTargetState(immediate || !Application.isPlaying);
+            RefreshTargetState(immediate || !Application.isPlaying, previousWorkPeriod);
             if (changed)
             {
                 OnWorkPeriodChanged?.Invoke(workPeriod);
@@ -477,12 +594,16 @@ namespace JoyfulPascal.Miyuki.Core
                 float smoothT = rawT * rawT * (3f - 2f * rawT);
                 _currentState = EnvironmentLookState.Lerp(_blendFromState, _targetState, smoothT);
                 _vistaBlendFactor = smoothT;
+                _currentBlendSmoothT = smoothT;
                 if (rawT >= 1f)
                 {
                     _currentState = _targetState;
                     _vistaFromTex = _vistaToTex;
                     _vistaBlendFactor = 0f;
+                    _currentBlendSmoothT = 1f;
                     _isBlending = false;
+                    _hasBlendFromBounceSnapshot = false;
+                    _lastSettledWorkPeriod = workPeriod;
                 }
                 needsLookApply = true;
             }
@@ -731,8 +852,8 @@ namespace JoyfulPascal.Miyuki.Core
                     ambientSky = new Color(0.98f, 0.78f, 0.66f) * 0.42f,
                     ambientEquator = new Color(0.72f, 0.58f, 0.74f) * 0.38f,
                     ambientGround = new Color(0.28f, 0.26f, 0.36f) * 0.34f,
-                    deskLampColor = new Color(1.00f, 0.72f, 0.34f, 1f),
-                    deskLampIntensity = 0.11f,
+                    deskLampColor = new Color(1.00f, 0.76f, 0.42f, 1f),
+                    deskLampIntensity = 0.36f,
                     mtoonGlobalRimTint = new Color(0.68f, 0.42f, 0.32f, 1f),
                     backdropRoomTint = new Color(1.06f, 0.88f, 0.76f, 1f),
                     backdropRoomExposure = 0.96f,
@@ -761,8 +882,8 @@ namespace JoyfulPascal.Miyuki.Core
                     ambientSky = new Color(0.84f, 0.88f, 1.00f) * 0.38f,
                     ambientEquator = new Color(0.52f, 0.58f, 0.76f) * 0.34f,
                     ambientGround = new Color(0.22f, 0.26f, 0.34f) * 0.30f,
-                    deskLampColor = new Color(1.00f, 0.74f, 0.36f, 1f),
-                    deskLampIntensity = 0.14f,
+                    deskLampColor = new Color(1.00f, 0.78f, 0.44f, 1f),
+                    deskLampIntensity = 0.52f,
                     mtoonGlobalRimTint = new Color(0.36f, 0.68f, 0.96f, 1f),
                     backdropRoomTint = new Color(0.92f, 0.95f, 1.02f, 1f),
                     backdropRoomExposure = 0.92f,
@@ -833,13 +954,18 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void RefreshTargetState(bool immediate)
         {
+            RefreshTargetState(immediate, _lastSettledWorkPeriod);
+        }
+
+        private void RefreshTargetState(bool immediate, WorkPeriod previousWorkPeriod)
+        {
             Texture2D nextVista;
+            float currentHour = GetCurrentLocalHour();
             if (workPeriod == WorkPeriod.Auto)
             {
-                float h = GetCurrentLocalHour();
-                _lastAutoPeriod = ResolveWorkPeriodForHour(h);
-                _targetState = EvaluateLookForHour(h);
-                EvaluateAutoVistaPair(h);
+                _lastAutoPeriod = ResolveWorkPeriodForHour(currentHour);
+                _targetState = EvaluateLookForHour(currentHour);
+                EvaluateAutoVistaPair(currentHour);
                 nextVista = _vistaToTex;
             }
             else
@@ -853,6 +979,12 @@ namespace JoyfulPascal.Miyuki.Core
                 _hasInitializedState = true;
                 _isBlending = false;
                 _blendElapsed = 0f;
+                _currentBlendSmoothT = 1f;
+                _hasBlendFromBounceSnapshot = false;
+                _lastSettledWorkPeriod = workPeriod;
+                _blendFromWasAuto = workPeriod == WorkPeriod.Auto;
+                _blendFromAutoHour = currentHour;
+                _blendFromPeriod = ResolvedWorkPeriod;
                 _currentState = _targetState;
                 if (workPeriod != WorkPeriod.Auto)
                 {
@@ -865,31 +997,278 @@ namespace JoyfulPascal.Miyuki.Core
             else
             {
                 _blendFromState = _currentState;
+                _blendFromStageBounceSh = _lastAppliedStageBounceSh;
+                _blendFromBounceStage = _lastAppliedBounceStage;
+                _hasBlendFromBounceSnapshot = true;
+                _blendFromWasAuto = previousWorkPeriod == WorkPeriod.Auto;
+                _blendFromAutoHour = currentHour;
+                _blendFromPeriod = previousWorkPeriod == WorkPeriod.Auto
+                    ? ResolveWorkPeriodForHour(currentHour)
+                    : previousWorkPeriod;
                 _vistaFromTex = _vistaFromTex ?? _vistaToTex ?? nextVista;
                 _vistaToTex = nextVista;
                 _vistaBlendFactor = 0f;
+                _currentBlendSmoothT = 0f;
                 _blendElapsed = 0f;
                 _isBlending = true;
             }
         }
 
+        public StudioBackdropPreset ResolveEffectiveBounceStage()
+        {
+            if (backdropController == null) return StudioBackdropPreset.CozyStudyDesk;
+            if (backdropController.IsDanceMode)
+            {
+                return backdropController.ActiveDanceStageMode switch
+                {
+                    DanceStageMode.NightBalcony => StudioBackdropPreset.NightBalcony,
+                    DanceStageMode.GaussianSplatRoom => StudioBackdropPreset.GaussianSplatRoom,
+                    _ => StudioBackdropPreset.CozyStudyDesk
+                };
+            }
+            return backdropController.ActivePreset;
+        }
+
+        /// <summary>
+        /// Evaluates calibrated per-stage x per-WorkPeriod tri-band directional SH bounce
+        /// (sky top, window horizon, warm floor bounce, harmonized character rim, and dominant bounce direction).
+        /// Replaces overlapping-stage APV with zero-leak, zero-bloat stage transitions across Desktop, Studio, Overlay, and Mobile.
+        /// </summary>
+        public static StageDirectionalBounceSh EvaluateStageDirectionalBounceSh(
+            StudioBackdropPreset stage,
+            WorkPeriod period,
+            in EnvironmentLookState baseState)
+        {
+            WorkPeriod concrete = period == WorkPeriod.Auto ? WorkPeriod.Night : period;
+            Vector3 defaultDir = Vector3.Slerp(
+                new Vector3(-0.46f, 0.44f, 0.77f).normalized,
+                new Vector3(0.58f, 0.42f, 0.69f).normalized,
+                Mathf.Clamp01(baseState.giWeights.z));
+
+            Color sky = baseState.ambientSky;
+            Color eq = baseState.ambientEquator;
+            Color grd = baseState.ambientGround;
+            Color rim = baseState.mtoonGlobalRimTint;
+            Vector3 dir = defaultDir;
+
+            switch (stage)
+            {
+                case StudioBackdropPreset.ModernLoft:
+                    // Herringbone oak parquet + terracotta brick left wall + Venetian cream plaster + tall industrial window
+                    switch (concrete)
+                    {
+                        case WorkPeriod.Morning:
+                            sky = new Color(0.28f, 0.34f, 0.42f, 1f);
+                            eq = new Color(0.27f, 0.25f, 0.24f, 1f);
+                            grd = new Color(0.22f, 0.16f, 0.12f, 1f);
+                            rim = new Color(0.56f, 0.66f, 0.74f, 1f);
+                            dir = new Vector3(-0.52f, 0.48f, 0.71f).normalized;
+                            break;
+                        case WorkPeriod.Noon:
+                            sky = new Color(0.42f, 0.46f, 0.52f, 1f);
+                            eq = new Color(0.36f, 0.35f, 0.34f, 1f);
+                            grd = new Color(0.28f, 0.22f, 0.17f, 1f);
+                            rim = new Color(0.52f, 0.72f, 0.82f, 1f);
+                            dir = new Vector3(-0.34f, 0.62f, 0.71f).normalized;
+                            break;
+                        case WorkPeriod.Sunset:
+                            sky = new Color(0.44f, 0.30f, 0.34f, 1f);
+                            eq = new Color(0.42f, 0.26f, 0.22f, 1f);
+                            grd = new Color(0.30f, 0.17f, 0.13f, 1f);
+                            rim = new Color(0.84f, 0.52f, 0.34f, 1f);
+                            dir = new Vector3(-0.56f, 0.36f, 0.74f).normalized;
+                            break;
+                        default:
+                            sky = new Color(0.24f, 0.28f, 0.40f, 1f);
+                            eq = new Color(0.26f, 0.23f, 0.25f, 1f);
+                            grd = new Color(0.22f, 0.16f, 0.13f, 1f);
+                            rim = new Color(0.48f, 0.60f, 0.86f, 1f);
+                            dir = new Vector3(0.48f, 0.46f, 0.75f).normalized;
+                            break;
+                    }
+                    break;
+
+                case StudioBackdropPreset.CafeWindow:
+                    // Warm walnut floor + espresso wainscot + cream stucco + amber pendant lamps + European/Tokyo street window
+                    switch (concrete)
+                    {
+                        case WorkPeriod.Morning:
+                            sky = new Color(0.32f, 0.30f, 0.27f, 1f);
+                            eq = new Color(0.30f, 0.27f, 0.22f, 1f);
+                            grd = new Color(0.21f, 0.15f, 0.10f, 1f);
+                            rim = new Color(0.76f, 0.68f, 0.48f, 1f);
+                            dir = new Vector3(-0.42f, 0.42f, 0.80f).normalized;
+                            break;
+                        case WorkPeriod.Noon:
+                            sky = new Color(0.44f, 0.42f, 0.38f, 1f);
+                            eq = new Color(0.38f, 0.36f, 0.32f, 1f);
+                            grd = new Color(0.26f, 0.20f, 0.14f, 1f);
+                            rim = new Color(0.68f, 0.76f, 0.66f, 1f);
+                            dir = new Vector3(-0.28f, 0.56f, 0.78f).normalized;
+                            break;
+                        case WorkPeriod.Sunset:
+                            sky = new Color(0.48f, 0.33f, 0.26f, 1f);
+                            eq = new Color(0.46f, 0.29f, 0.20f, 1f);
+                            grd = new Color(0.32f, 0.19f, 0.11f, 1f);
+                            rim = new Color(0.92f, 0.60f, 0.30f, 1f);
+                            dir = new Vector3(-0.50f, 0.34f, 0.80f).normalized;
+                            break;
+                        default:
+                            sky = new Color(0.28f, 0.23f, 0.24f, 1f);
+                            eq = new Color(0.30f, 0.22f, 0.18f, 1f);
+                            grd = new Color(0.25f, 0.16f, 0.10f, 1f);
+                            rim = new Color(0.84f, 0.60f, 0.36f, 1f);
+                            dir = new Vector3(0.34f, 0.48f, 0.81f).normalized;
+                            break;
+                    }
+                    break;
+
+                case StudioBackdropPreset.NightBalcony:
+                    // Open panoramic sky + dark slate paver deck + warm cedar pergola + gold fairy lights & bay skyline
+                    switch (concrete)
+                    {
+                        case WorkPeriod.Morning:
+                            sky = new Color(0.28f, 0.38f, 0.50f, 1f);
+                            eq = new Color(0.26f, 0.32f, 0.40f, 1f);
+                            grd = new Color(0.14f, 0.16f, 0.21f, 1f);
+                            rim = new Color(0.46f, 0.76f, 0.92f, 1f);
+                            dir = new Vector3(-0.48f, 0.58f, 0.66f).normalized;
+                            break;
+                        case WorkPeriod.Noon:
+                            sky = new Color(0.38f, 0.48f, 0.60f, 1f);
+                            eq = new Color(0.34f, 0.42f, 0.50f, 1f);
+                            grd = new Color(0.19f, 0.22f, 0.28f, 1f);
+                            rim = new Color(0.56f, 0.84f, 0.96f, 1f);
+                            dir = new Vector3(-0.30f, 0.68f, 0.67f).normalized;
+                            break;
+                        case WorkPeriod.Sunset:
+                            sky = new Color(0.38f, 0.24f, 0.44f, 1f);
+                            eq = new Color(0.44f, 0.26f, 0.34f, 1f);
+                            grd = new Color(0.22f, 0.15f, 0.20f, 1f);
+                            rim = new Color(0.90f, 0.54f, 0.48f, 1f);
+                            dir = new Vector3(-0.54f, 0.38f, 0.75f).normalized;
+                            break;
+                        default:
+                            sky = new Color(0.18f, 0.24f, 0.44f, 1f);
+                            eq = new Color(0.20f, 0.24f, 0.40f, 1f);
+                            grd = new Color(0.14f, 0.15f, 0.22f, 1f);
+                            rim = new Color(0.44f, 0.74f, 1.00f, 1f);
+                            dir = new Vector3(-0.36f, 0.56f, 0.75f).normalized;
+                            break;
+                    }
+                    break;
+
+                default:
+                    // CozyStudyDesk: slate-indigo room + honey-oak desk + subtle warm practical desk-lamp bounce in Sunset/Night
+                    switch (concrete)
+                    {
+                        case WorkPeriod.Morning:
+                            sky = new Color(0.21f, 0.22f, 0.24f, 1f);
+                            eq = new Color(0.16f, 0.17f, 0.20f, 1f);
+                            grd = new Color(0.11f, 0.09f, 0.08f, 1f);
+                            rim = new Color(0.44f, 0.60f, 0.70f, 1f);
+                            dir = new Vector3(-0.44f, 0.45f, 0.78f).normalized;
+                            break;
+                        case WorkPeriod.Noon:
+                            sky = new Color(0.37f, 0.39f, 0.42f, 1f);
+                            eq = new Color(0.27f, 0.30f, 0.35f, 1f);
+                            grd = new Color(0.15f, 0.14f, 0.14f, 1f);
+                            rim = new Color(0.32f, 0.60f, 0.76f, 1f);
+                            dir = new Vector3(-0.36f, 0.52f, 0.77f).normalized;
+                            break;
+                        case WorkPeriod.Sunset:
+                            sky = new Color(0.40f, 0.32f, 0.30f, 1f);
+                            eq = new Color(0.30f, 0.24f, 0.29f, 1f);
+                            grd = new Color(0.24f, 0.17f, 0.13f, 1f);
+                            rim = new Color(0.72f, 0.46f, 0.34f, 1f);
+                            dir = new Vector3(0.40f, 0.40f, 0.82f).normalized;
+                            break;
+                        default:
+                            sky = new Color(0.30f, 0.33f, 0.40f, 1f);
+                            eq = new Color(0.20f, 0.22f, 0.30f, 1f);
+                            grd = new Color(0.22f, 0.16f, 0.12f, 1f);
+                            rim = new Color(0.40f, 0.68f, 0.94f, 1f);
+                            dir = new Vector3(0.56f, 0.40f, 0.72f).normalized;
+                            break;
+                    }
+                    break;
+            }
+
+            return new StageDirectionalBounceSh
+            {
+                skyTopBounce = sky,
+                windowHorizonBounce = eq,
+                warmFloorBounce = grd,
+                characterRimTint = rim,
+                dominantBounceDir = dir.sqrMagnitude > 1e-4f ? dir.normalized : Vector3.forward
+            };
+        }
+
+        public static StageDirectionalBounceSh EvaluateStageDirectionalBounceShForHour(
+            StudioBackdropPreset stage,
+            float hour24,
+            in EnvironmentLookState baseState)
+        {
+            float h = ((hour24 % 24f) + 24f) % 24f;
+            var morning = EvaluateStageDirectionalBounceSh(stage, WorkPeriod.Morning, baseState);
+            var noon = EvaluateStageDirectionalBounceSh(stage, WorkPeriod.Noon, baseState);
+            var sunset = EvaluateStageDirectionalBounceSh(stage, WorkPeriod.Sunset, baseState);
+            var night = EvaluateStageDirectionalBounceSh(stage, WorkPeriod.Night, baseState);
+
+            if (h >= 5.0f && h < 6.5f) return StageDirectionalBounceSh.Lerp(night, morning, (h - 5.0f) / 1.5f);
+            if (h >= 6.5f && h < 10.0f) return morning;
+            if (h >= 10.0f && h < 11.5f) return StageDirectionalBounceSh.Lerp(morning, noon, (h - 10.0f) / 1.5f);
+            if (h >= 11.5f && h < 16.0f) return noon;
+            if (h >= 16.0f && h < 17.5f) return StageDirectionalBounceSh.Lerp(noon, sunset, (h - 16.0f) / 1.5f);
+            if (h >= 17.5f && h < 19.0f) return sunset;
+            if (h >= 19.0f && h < 20.5f) return StageDirectionalBounceSh.Lerp(sunset, night, (h - 19.0f) / 1.5f);
+            return night;
+        }
+
+        private StageDirectionalBounceSh EvaluateActiveStageBounceSh(StudioBackdropPreset stage, in EnvironmentLookState s)
+        {
+            StageDirectionalBounceSh targetBounce = workPeriod == WorkPeriod.Auto
+                ? EvaluateStageDirectionalBounceShForHour(stage, GetCurrentLocalHour(), s)
+                : EvaluateStageDirectionalBounceSh(stage, workPeriod, s);
+
+            if (_isBlending)
+            {
+                StageDirectionalBounceSh fromBounce = (_hasBlendFromBounceSnapshot && _blendFromBounceStage == stage)
+                    ? _blendFromStageBounceSh
+                    : (_blendFromWasAuto
+                        ? EvaluateStageDirectionalBounceShForHour(stage, _blendFromAutoHour, s)
+                        : EvaluateStageDirectionalBounceSh(stage, _blendFromPeriod, s));
+                return StageDirectionalBounceSh.Lerp(fromBounce, targetBounce, _currentBlendSmoothT);
+            }
+
+            return targetBounce;
+        }
+
         private void ApplyLookState(in EnvironmentLookState rawState)
         {
+            if (_isApplyingLookState) return;
+            _isApplyingLookState = true;
+            try
+            {
             _lookStateDirty = false;
             RecordAppliedBackdropKey();
             EnvironmentLookState s = rawState;
-            if (quietLateNightWarmthEnabled && ResolvedWorkPeriod == WorkPeriod.Night)
+            WorkPeriod resolvedPeriod = ResolvedWorkPeriod;
+            StudioBackdropPreset bounceStage = ResolveEffectiveBounceStage();
+            StageDirectionalBounceSh stageBounce = EvaluateActiveStageBounceSh(bounceStage, s);
+
+            if (quietLateNightWarmthEnabled && resolvedPeriod == WorkPeriod.Night)
             {
                 s.deskLampColor = Color.Lerp(s.deskLampColor, new Color(1.00f, 0.78f, 0.42f, 1f), 0.35f);
                 s.deskLampIntensity *= 1.28f;
                 s.keyColor = Color.Lerp(s.keyColor, new Color(0.96f, 0.78f, 0.56f, 1f), 0.25f);
-                s.ambientSky = Color.Lerp(s.ambientSky, new Color(0.42f, 0.36f, 0.32f, 1f), 0.18f);
-                s.ambientEquator = Color.Lerp(s.ambientEquator, new Color(0.32f, 0.28f, 0.28f, 1f), 0.18f);
-                s.mtoonGlobalRimTint = Color.Lerp(s.mtoonGlobalRimTint, new Color(0.76f, 0.64f, 0.52f, 1f), 0.22f);
+                stageBounce.skyTopBounce = Color.Lerp(stageBounce.skyTopBounce, new Color(0.42f, 0.36f, 0.32f, 1f), 0.18f);
+                stageBounce.windowHorizonBounce = Color.Lerp(stageBounce.windowHorizonBounce, new Color(0.32f, 0.28f, 0.28f, 1f), 0.18f);
+                stageBounce.warmFloorBounce = Color.Lerp(stageBounce.warmFloorBounce, new Color(0.30f, 0.22f, 0.16f, 1f), 0.20f);
+                stageBounce.characterRimTint = Color.Lerp(stageBounce.characterRimTint, new Color(0.76f, 0.64f, 0.52f, 1f), 0.22f);
                 s.splitToningHighlights = Color.Lerp(s.splitToningHighlights, new Color(0.57f, 0.51f, 0.43f, 1f), 0.35f);
                 s.splitToningBalance = Mathf.Lerp(s.splitToningBalance, 4f, 0.35f);
             }
-            _lastAppliedLookState = s;
 
             bool isGaussianSplatStage = backdropController != null &&
                 !backdropController.IsArHidden &&
@@ -902,12 +1281,20 @@ namespace JoyfulPascal.Miyuki.Core
                 GaussianSplatAsset splatAsset = backdropController.ActiveGaussianSplatAsset;
                 s.keyColor = Color.Lerp(s.keyColor, splatAsset.KeyTint, 0.55f);
                 s.keyIntensity = Mathf.Max(s.keyIntensity, 0.72f);
-                s.ambientSky = Color.Lerp(s.ambientSky, splatAsset.AmbientTint * 0.65f, 0.60f);
-                s.ambientEquator = Color.Lerp(s.ambientEquator, splatAsset.AmbientTint * 0.48f, 0.60f);
-                s.ambientGround = Color.Lerp(s.ambientGround, splatAsset.AmbientTint * 0.30f, 0.60f);
+                stageBounce.skyTopBounce = Color.Lerp(stageBounce.skyTopBounce, splatAsset.AmbientTint * 0.65f, 0.60f);
+                stageBounce.windowHorizonBounce = Color.Lerp(stageBounce.windowHorizonBounce, splatAsset.AmbientTint * 0.48f, 0.60f);
+                stageBounce.warmFloorBounce = Color.Lerp(stageBounce.warmFloorBounce, splatAsset.AmbientTint * 0.30f, 0.60f);
+                stageBounce.characterRimTint = Color.Lerp(stageBounce.characterRimTint, splatAsset.KeyTint, 0.50f);
                 s.rimColor = Color.Lerp(s.rimColor, splatAsset.KeyTint, 0.50f);
-                _lastAppliedLookState = s;
             }
+
+            s.ambientSky = stageBounce.skyTopBounce;
+            s.ambientEquator = stageBounce.windowHorizonBounce;
+            s.ambientGround = stageBounce.warmFloorBounce;
+            s.mtoonGlobalRimTint = stageBounce.characterRimTint;
+            _lastAppliedStageBounceSh = stageBounce;
+            _lastAppliedBounceStage = bounceStage;
+            _lastAppliedLookState = s;
 
             bool driveSceneLights = backdropController == null ||
                 (!backdropController.IsArHidden &&
@@ -962,24 +1349,41 @@ namespace JoyfulPascal.Miyuki.Core
                 Color fillBounce = s.fillColor * (s.fillIntensity * 0.45f);
                 if (MiyukiAvatarContext.CanWriteGlobals(_context))
                 {
+                    Color shSky = stageBounce.skyTopBounce + fillBounce * 0.30f;
+                    Color shHorizon = stageBounce.windowHorizonBounce + fillBounce * 0.45f;
+                    Color shGround = stageBounce.warmFloorBounce + fillBounce * 0.25f;
+
                     RenderSettings.ambientMode = AmbientMode.Trilight;
-                    RenderSettings.ambientSkyColor = s.ambientSky + fillBounce * 0.35f;
-                    RenderSettings.ambientEquatorColor = s.ambientEquator + fillBounce * 0.50f;
-                    RenderSettings.ambientGroundColor = s.ambientGround + fillBounce * 0.25f;
+                    RenderSettings.ambientSkyColor = shSky;
+                    RenderSettings.ambientEquatorColor = shHorizon;
+                    RenderSettings.ambientGroundColor = shGround;
 
-                    Shader.SetGlobalColor("_MiyukiRimColor", s.rimColor);
+                    Shader.SetGlobalColor("_MiyukiStageBounceSky", shSky);
+                    Shader.SetGlobalColor("_MiyukiStageBounceHorizon", shHorizon);
+                    Shader.SetGlobalColor("_MiyukiStageBounceGround", shGround);
+
+                    Color stageRimCol = Color.Lerp(s.rimColor, stageBounce.characterRimTint, 0.38f);
+                    Shader.SetGlobalColor("_MiyukiRimColor", stageRimCol);
                     Shader.SetGlobalFloat("_MiyukiRimIntensity", s.rimIntensity);
-                    Shader.SetGlobalColor("_MiyukiFillColor", s.fillColor * s.fillIntensity);
 
-                    // Character face/uniform soft bounce key: room-bounced window light in Day/Sunset, warm DeskLamp at Night
-                    Vector3 dayBounceDir = new Vector3(-0.46f, 0.44f, 0.77f).normalized;
-                    Vector3 nightLampDir = new Vector3(0.58f, 0.42f, 0.69f).normalized;
-                    Vector3 charKeyDir = Vector3.Slerp(dayBounceDir, nightLampDir, Mathf.Clamp01(s.giWeights.z));
+                    // Subtle warm practical desk-lamp fill boost on CozyStudyDesk in Night/Sunset (continuous via giWeights)
+                    Color fillGlobal = s.fillColor * s.fillIntensity;
+                    if (bounceStage == StudioBackdropPreset.CozyStudyDesk)
+                    {
+                        float warmFillWeight = Mathf.Clamp01(s.giWeights.z) * 0.16f + Mathf.Clamp01(s.giWeights.y) * 0.13f;
+                        if (warmFillWeight > 0.001f)
+                        {
+                            fillGlobal += s.deskLampColor * warmFillWeight;
+                        }
+                    }
+                    Shader.SetGlobalColor("_MiyukiFillColor", fillGlobal);
+
+                    Vector3 charKeyDir = stageBounce.dominantBounceDir;
                     Shader.SetGlobalVector("_MiyukiCharKeyDir", new Vector4(charKeyDir.x, charKeyDir.y, charKeyDir.z, 0.85f));
                     Shader.SetGlobalVector("_MiyukiGiWeights", new Vector4(s.giWeights.x, s.giWeights.y, s.giWeights.z, 0.88f));
                 }
 
-                ApplyMToonGlobalRimTint(s.mtoonGlobalRimTint);
+                ApplyMToonGlobalRimTint(stageBounce.characterRimTint);
             }
             else if (!ExternalLightingOverrideActive && MiyukiAvatarContext.CanWriteGlobals(_context))
             {
@@ -1042,25 +1446,25 @@ namespace JoyfulPascal.Miyuki.Core
                 deskLampLight.type = LightType.Spot;
                 deskLampLight.color = s.deskLampColor;
                 deskLampLight.intensity = s.deskLampIntensity;
-                deskLampLight.range = 2.40f;
-                deskLampLight.spotAngle = 106f;
-                deskLampLight.innerSpotAngle = 30f;
+                deskLampLight.range = 2.65f;
+                deskLampLight.spotAngle = 118f;
+                deskLampLight.innerSpotAngle = 42f;
                 deskLampLight.shadows = LightShadows.Soft;
                 deskLampLight.shadowStrength = 0.74f;
                 deskLampLight.shadowBias = 0.04f;
                 deskLampLight.shadowNormalBias = 0.25f;
                 deskLampLight.cookie = EnsureDeskLampSpotCookie();
-                deskLampLight.transform.LookAt(new Vector3(0.08f, 0.71f, 0.38f));
+                deskLampLight.transform.LookAt(new Vector3(0.06f, 0.84f, 0.34f));
             }
 
             if (windowLightShaftMaterial != null)
             {
                 float rainDim = weatherPreset == WeatherPreset.LightRain ? 0.35f : 1.0f;
-                float shaftAlpha = Mathf.Lerp(0.10f, 0.04f, Mathf.Clamp01(s.giWeights.z)) * rainDim;
+                float shaftAlpha = Mathf.Lerp(0.075f, 0.030f, Mathf.Clamp01(s.giWeights.z)) * rainDim;
                 Color shaftCol = Color.Lerp(s.keyColor, new Color(0.55f, 0.74f, 1.0f, 1f), Mathf.Clamp01(s.giWeights.z));
                 shaftCol.a = shaftAlpha;
                 if (windowLightShaftMaterial.HasProperty("_BaseColor")) windowLightShaftMaterial.SetColor("_BaseColor", shaftCol);
-                if (windowLightShaftMaterial.HasProperty("_EmissionColor")) windowLightShaftMaterial.SetColor("_EmissionColor", shaftCol * 1.15f);
+                if (windowLightShaftMaterial.HasProperty("_EmissionColor")) windowLightShaftMaterial.SetColor("_EmissionColor", shaftCol * 1.05f);
             }
 
             if (fairyLightGlowMaterial != null && fairyLightGlowMaterial.HasProperty("_EmissionColor"))
@@ -1090,7 +1494,9 @@ namespace JoyfulPascal.Miyuki.Core
                 if (windowSkylineMaterial.HasProperty("_SkyBuildingTint")) windowSkylineMaterial.SetColor("_SkyBuildingTint", s.skyBuildingTint);
                 if (windowSkylineMaterial.HasProperty("_SkyStarIntensity")) windowSkylineMaterial.SetFloat("_SkyStarIntensity", s.skyStarIntensity);
                 if (windowSkylineMaterial.HasProperty("_SkyWindowLightScale")) windowSkylineMaterial.SetFloat("_SkyWindowLightScale", s.skyWindowLightScale);
-                if (windowSkylineMaterial.HasProperty("_EmissionColor")) windowSkylineMaterial.SetColor("_EmissionColor", hasPaintedVistas ? Color.white * 0.25f : s.skyHorizonColor * 0.72f);
+                float warmOrNight = Mathf.Clamp01(s.giWeights.y + s.giWeights.z);
+                Color paintedVistaEm = Color.white * Mathf.Lerp(0.20f, 0.10f, warmOrNight);
+                if (windowSkylineMaterial.HasProperty("_EmissionColor")) windowSkylineMaterial.SetColor("_EmissionColor", hasPaintedVistas ? paintedVistaEm : s.skyHorizonColor * 0.72f);
             }
 
             if (windowGlassMaterial != null)
@@ -1107,13 +1513,17 @@ namespace JoyfulPascal.Miyuki.Core
                 if (windowGlassMaterial.HasProperty("_SkyHorizonColor")) windowGlassMaterial.SetColor("_SkyHorizonColor", s.skyHorizonColor);
             }
 
-            WorkPeriod resolvedPeriod = ResolvedWorkPeriod;
             ApplyStageSkyboxAndFog(s, resolvedPeriod);
             if (_iblProbeController != null)
             {
                 _iblProbeController.EnsureForWorkPeriod(resolvedPeriod);
             }
             OnLookStateApplied?.Invoke(resolvedPeriod);
+            }
+            finally
+            {
+                _isApplyingLookState = false;
+            }
         }
 
         private void ApplyStageSkyboxAndFog(in EnvironmentLookState s, WorkPeriod resolvedPeriod)
@@ -1506,6 +1916,7 @@ namespace JoyfulPascal.Miyuki.Core
                     weatherVfxRoot = backdropController.transform.Find("WeatherVfxRoot")?.gameObject;
                 }
             }
+            SyncBackdropEventSubscription();
             CacheBaseMToonRims();
         }
 

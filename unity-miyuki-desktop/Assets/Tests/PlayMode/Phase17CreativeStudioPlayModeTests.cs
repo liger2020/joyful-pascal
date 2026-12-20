@@ -193,6 +193,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             {
                 // 1. Night Balcony Stage + Shooting Stars weather showcase
                 bridge.SetBackdropPreset("Night Balcony");
+                bridge.SetWorkPeriod("Night", immediate: true);
                 bridge.SetWeatherPreset("Shooting Stars", immediate: true);
                 bridge.SetCameraPreset("Standing");
                 for (int i = 0; i < 6; i++) yield return null;
@@ -386,6 +387,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 bridge.DanceController.ExitDanceMode();
                 app.CompanionUi.CloseAllDrawers();
                 bridge.SetBackdropPreset("Cozy Study Desk");
+                bridge.SetWorkPeriod("Auto", immediate: true);
                 bridge.SetWeatherPreset("Clear", immediate: true);
             }
         }

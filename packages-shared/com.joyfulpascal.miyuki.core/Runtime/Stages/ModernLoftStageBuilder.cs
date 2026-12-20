@@ -14,6 +14,8 @@ namespace JoyfulPascal.Miyuki.Core
         private Light[] _scenePracticalLights;
         private Material _loftWindowSkyMat;
         private Material _loftLampGlowMat;
+        private Material _loftCoveGlowMat;
+        private Material _loftExteriorWarmGlowMat;
 
         public ModernLoftStageBuilder(List<UnityEngine.Object> ownedAssets)
         {
@@ -26,6 +28,8 @@ namespace JoyfulPascal.Miyuki.Core
             _scenePracticalLights = null;
             _loftWindowSkyMat = null;
             _loftLampGlowMat = null;
+            _loftCoveGlowMat = null;
+            _loftExteriorWarmGlowMat = null;
         }
 
         public void BindExistingIfNeeded(GameObject modernLoftRoot)
@@ -49,6 +53,10 @@ namespace JoyfulPascal.Miyuki.Core
                     string mn = mat.name ?? string.Empty;
                     if (_loftLampGlowMat == null && mn.IndexOf("LampGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
                         _loftLampGlowMat = mat;
+                    else if (_loftCoveGlowMat == null && mn.IndexOf("CoveGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _loftCoveGlowMat = mat;
+                    else if (_loftExteriorWarmGlowMat == null && mn.IndexOf("ExteriorWarmGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _loftExteriorWarmGlowMat = mat;
                     else if (_loftWindowSkyMat == null && mn.IndexOf("WindowSky", System.StringComparison.OrdinalIgnoreCase) >= 0)
                         _loftWindowSkyMat = mat;
                 }
@@ -171,9 +179,21 @@ namespace JoyfulPascal.Miyuki.Core
                             : new Color(0.24f, 0.34f, 0.54f, 1f)));
                 StageBuilderUtilities.SetMatColor(_loftWindowSkyMat, loftSky);
             }
+            bool isDayMood = lowerMood.Contains("daylight");
+            if (_loftCoveGlowMat != null && _loftCoveGlowMat.HasProperty("_EmissionColor"))
+                _loftCoveGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (1.85f * (isDayMood ? 0.26f : 1.0f)));
+            if (_loftExteriorWarmGlowMat != null && _loftExteriorWarmGlowMat.HasProperty("_EmissionColor"))
+                _loftExteriorWarmGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.44f, 1f) * (1.45f * (isDayMood ? 0.14f : 1.0f)));
         }
 
         public void UpdateWorkPeriodVisuals(Color skyCol, float lampBoost)
+        {
+            WorkPeriod inferred = lampBoost <= 0.55f ? WorkPeriod.Noon
+                : (lampBoost <= 0.85f ? WorkPeriod.Morning : (lampBoost <= 1.20f ? WorkPeriod.Sunset : WorkPeriod.Night));
+            UpdateWorkPeriodVisuals(inferred, skyCol, lampBoost);
+        }
+
+        public void UpdateWorkPeriodVisuals(WorkPeriod period, Color skyCol, float lampBoost)
         {
             if (_loftWindowSkyMat != null) StageBuilderUtilities.SetMatColor(_loftWindowSkyMat, skyCol);
             if (_scenePracticalLights != null && _scenePracticalLights.Length > 0)
@@ -201,6 +221,16 @@ namespace JoyfulPascal.Miyuki.Core
             if (_loftLampGlowMat != null && _loftLampGlowMat.HasProperty("_EmissionColor"))
             {
                 _loftLampGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.84f, 0.56f, 1f) * (1.65f * lampBoost));
+            }
+            if (_loftCoveGlowMat != null && _loftCoveGlowMat.HasProperty("_EmissionColor"))
+            {
+                float coveScale = period == WorkPeriod.Noon ? 0.22f : (period == WorkPeriod.Morning ? 0.38f : (period == WorkPeriod.Sunset ? 0.90f : 1.0f));
+                _loftCoveGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (1.85f * coveScale));
+            }
+            if (_loftExteriorWarmGlowMat != null && _loftExteriorWarmGlowMat.HasProperty("_EmissionColor"))
+            {
+                float extScale = period == WorkPeriod.Noon ? 0.10f : (period == WorkPeriod.Morning ? 0.22f : (period == WorkPeriod.Sunset ? 0.85f : 1.0f));
+                _loftExteriorWarmGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.44f, 1f) * (1.45f * extScale));
             }
         }
     }

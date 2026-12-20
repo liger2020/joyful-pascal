@@ -333,5 +333,124 @@ namespace JoyfulPascal.Companion.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
+
+        [Test]
+        public void RoundL3_StudioDirectionalBounceSh_LayeredVistas_AndCozyDeskLock()
+        {
+            EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
+            var backdrop = UnityEngine.Object.FindAnyObjectByType<MiyukiBackdropController>();
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            Assert.That(backdrop, Is.Not.Null);
+            Assert.That(envDir, Is.Not.Null);
+
+            Transform cozyRoot = backdrop.transform.Find("CozyStudyDeskRoot");
+            Assert.That(cozyRoot, Is.Not.Null);
+            foreach (MeshRenderer mr in cozyRoot.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                foreach (Material m in mr.sharedMaterials)
+                {
+                    if (m == null || m.shader == null) continue;
+                    Assert.That(m.shader.name, Is.EqualTo("JoyfulPascal/AnimeCelToon"),
+                        $"Studio CozyStudyDesk lock violated on '{mr.name}': '{m.shader.name}'.");
+                }
+            }
+
+            foreach (var (rootName, vistaObj, fgObj, veilObj) in new[]
+            {
+                ("ModernLoftRoot", "Loft_Exterior_Skyline", "Loft_Exterior_Foreground", "Loft_Window_BloomVeil"),
+                ("CafeWindowRoot", "Cafe_Exterior_Street", "Cafe_Exterior_Foreground", "Cafe_Window_BloomVeil"),
+                ("NightBalconyRoot", "Balcony_Skyline", "Balcony_Exterior_Foreground", "Balcony_Horizon_Veil")
+            })
+            {
+                Transform stageTf = backdrop.transform.Find(rootName);
+                Assert.That(stageTf, Is.Not.Null, $"Studio missing {rootName}");
+                MeshRenderer vistaMr = FindDescendantMr(stageTf, vistaObj);
+                Assert.That(vistaMr, Is.Not.Null, $"Studio {rootName} missing {vistaObj}");
+                Assert.That(FindDescendantMr(stageTf, fgObj), Is.Not.Null, $"Studio {rootName} missing {fgObj}");
+                MeshRenderer veilMr = FindDescendantMr(stageTf, veilObj);
+                Assert.That(veilMr, Is.Not.Null, $"Studio {rootName} missing {veilObj}");
+                Assert.That(vistaMr.sharedMaterial.GetFloat("_VistaMode"), Is.EqualTo(1f).Within(0.01f));
+                Assert.That(vistaMr.sharedMaterial.GetTexture("_GiDayMap"), Is.Not.Null);
+                Assert.That(vistaMr.sharedMaterial.GetTexture("_GiSunsetMap"), Is.Not.Null);
+                Assert.That(vistaMr.sharedMaterial.GetTexture("_GiNightMap"), Is.Not.Null);
+                Assert.That(veilMr.sharedMaterial.GetFloat("_VistaMode"), Is.EqualTo(2f).Within(0.01f));
+                MeshRenderer fgMr = FindDescendantMr(stageTf, fgObj);
+                Assert.That(fgMr.sharedMaterial.GetColor("_BaseColor").maxColorComponent, Is.LessThanOrEqualTo(0.28f));
+                Assert.That(fgMr.sharedMaterial.GetFloat("_IblIntensity"), Is.LessThanOrEqualTo(0.25f));
+            }
+
+            StudioBackdropPreset[] stages =
+            {
+                StudioBackdropPreset.CozyStudyDesk,
+                StudioBackdropPreset.ModernLoft,
+                StudioBackdropPreset.CafeWindow,
+                StudioBackdropPreset.NightBalcony
+            };
+            WorkPeriod[] periods = { WorkPeriod.Morning, WorkPeriod.Noon, WorkPeriod.Sunset, WorkPeriod.Night };
+            var palettes = new Dictionary<(StudioBackdropPreset, WorkPeriod), MiyukiEnvironmentDirector.StageDirectionalBounceSh>();
+            try
+            {
+                foreach (StudioBackdropPreset st in stages)
+                {
+                    backdrop.SetPreset(st);
+                    foreach (WorkPeriod wp in periods)
+                    {
+                        envDir.SetWorkPeriod(wp, immediate: true);
+                        var sh = envDir.LastAppliedStageBounceSh;
+                        Assert.That(sh.IsFinite(), Is.True, $"Studio non-finite SH for {st}/{wp}");
+                        Assert.That(RenderSettings.ambientMode, Is.EqualTo(AmbientMode.Trilight));
+                        palettes[(st, wp)] = sh;
+                    }
+                }
+                foreach (WorkPeriod wp in periods)
+                {
+                    for (int a = 0; a < stages.Length; a++)
+                    {
+                        for (int b = a + 1; b < stages.Length; b++)
+                        {
+                            var pa = palettes[(stages[a], wp)];
+                            var pb = palettes[(stages[b], wp)];
+                            float d = Vector4.Distance((Vector4)pa.skyTopBounce, (Vector4)pb.skyTopBounce)
+                                + Vector4.Distance((Vector4)pa.windowHorizonBounce, (Vector4)pb.windowHorizonBounce)
+                                + Vector4.Distance((Vector4)pa.warmFloorBounce, (Vector4)pb.warmFloorBounce)
+                                + Vector4.Distance((Vector4)pa.characterRimTint, (Vector4)pb.characterRimTint);
+                            Assert.That(d, Is.GreaterThan(0.08f));
+                        }
+                    }
+                }
+
+                // Daylight dimming on DeckLed in Studio scene
+                backdrop.SetPreset(StudioBackdropPreset.NightBalcony);
+                envDir.SetWorkPeriod(WorkPeriod.Noon, immediate: true);
+                Material deckLed = null;
+                foreach (MeshRenderer mr in backdrop.transform.Find("NightBalconyRoot").GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    foreach (Material m in mr.sharedMaterials)
+                    {
+                        if (m != null && m.name.IndexOf("DeckLed", StringComparison.OrdinalIgnoreCase) >= 0) deckLed = m;
+                    }
+                }
+                Assert.That(deckLed, Is.Not.Null);
+                float noonDeckEm = deckLed.GetColor("_EmissionColor").maxColorComponent;
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                float nightDeckEm = deckLed.GetColor("_EmissionColor").maxColorComponent;
+                Assert.That(noonDeckEm, Is.LessThan(nightDeckEm * 0.35f));
+            }
+            finally
+            {
+                backdrop.SetPreset(StudioBackdropPreset.CozyStudyDesk);
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+        }
+
+        private static MeshRenderer FindDescendantMr(Transform root, string name)
+        {
+            foreach (MeshRenderer mr in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr != null && string.Equals(mr.gameObject.name, name, StringComparison.OrdinalIgnoreCase))
+                    return mr;
+            }
+            return null;
+        }
     }
 }

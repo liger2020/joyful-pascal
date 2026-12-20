@@ -206,8 +206,8 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             // 3. Render Showcase 2: 12K GPU Curl-Noise Sakura on Night Balcony + LensFlare
             // -----------------------------------------------------------------
             bridge.SetBackdropPreset("Night Balcony");
-            bridge.SetWorkPeriod("Night");
-            bridge.SetWeatherPreset("Cherry Blossoms");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetWeatherPreset("Cherry Blossoms", immediate: true);
             bridge.SetCameraPreset("Standing");
             bridge.SetExpression("happy");
             bridge.EnvironmentDirector.SimulateWeatherForPreview(1.8f);
@@ -222,8 +222,8 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             // 4. Render Showcase 3: 12K GPU Rain + Splashes on Cafe Window + LensFlare
             // -----------------------------------------------------------------
             bridge.SetBackdropPreset("Cafe Window");
-            bridge.SetWorkPeriod("Sunset");
-            bridge.SetWeatherPreset("Light Rain");
+            bridge.SetWorkPeriod("Sunset", immediate: true);
+            bridge.SetWeatherPreset("Light Rain", immediate: true);
             bridge.SetCameraPreset("Standing");
             bridge.SetExpression("relaxed");
             bridge.EnvironmentDirector.SimulateWeatherForPreview(1.6f);
@@ -263,8 +263,8 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             // 6. Render Showcase 5: Photo Mode f/1.8 Bokeh Portrait + Bokeh Sub-Panel UI
             // -----------------------------------------------------------------
             bridge.SetBackdropPreset("Night Balcony");
-            bridge.SetWorkPeriod("Night");
-            bridge.SetWeatherPreset("Clear");
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
             bridge.CameraDirector.SetView(CameraViewAngle.Standing, "upper", immediate: true);
             bridge.SetExpression("happy");
             app.CompanionUi.OpenCreativeStudioModal(2);
@@ -290,6 +290,135 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             yield return null;
             Assert.That(dof.active, Is.False, "CozyStudyDesk idle must restore DepthOfField Off.");
             Assert.That(flare.active, Is.False, "CozyStudyDesk default must disable ScreenSpaceLensFlare.");
+        }
+
+        [UnityTest]
+        public IEnumerator RoundL3_LiveWorkPeriodCrossfade_StageBounceSh_AndExtendedVistaMatrix()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Camera cam = Camera.main;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(cam, Is.Not.Null);
+
+            var envDir = bridge.EnvironmentDirector;
+            var backdrop = bridge.BackdropController;
+            Assert.That(envDir, Is.Not.Null);
+            Assert.That(backdrop, Is.Not.Null);
+
+            try
+            {
+                app.WindowController.SetMode(DesktopWindowMode.Studio);
+                app.CompanionUi.CloseAllDrawers();
+
+                // 1. Live non-immediate 1.2s Morning -> Night crossfade must interpolate StageDirectionalBounceSh smoothly (no snap!)
+                bridge.SetBackdropPreset("Modern Loft");
+                bridge.SetWorkPeriod("Morning", immediate: true);
+                yield return null;
+                var morningSh = envDir.LastAppliedStageBounceSh;
+
+                bridge.SetWorkPeriod("Night", immediate: true);
+                yield return null;
+                var nightSh = envDir.LastAppliedStageBounceSh;
+
+                bridge.SetWorkPeriod("Morning", immediate: true);
+                yield return null;
+                bridge.SetWorkPeriod("Night", immediate: false);
+
+                // Frame 0 right after starting non-immediate blend must still stay at Morning (no immediate snap to Night!)
+                float distToMorningStart = BounceDist(envDir.LastAppliedStageBounceSh, morningSh);
+                Assert.That(distToMorningStart, Is.LessThan(0.01f),
+                    $"Non-immediate crossfade snapped immediately on frame 0 (dist={distToMorningStart:F4}).");
+
+                // Step ~0.60s (50% of 1.2s crossfade): strictly between Morning and Night
+                for (int s = 0; s < 4; s++) envDir.StepTransition(0.15f);
+                var midSh = envDir.LastAppliedStageBounceSh;
+                Assert.That(midSh.IsFinite(), Is.True);
+                Assert.That(BounceDist(midSh, morningSh), Is.GreaterThan(0.04f), "Crossfade midpoint did not advance from Morning.");
+                Assert.That(BounceDist(midSh, nightSh), Is.GreaterThan(0.04f), "Crossfade midpoint snapped prematurely to Night.");
+
+                // Switch stage MID-CROSSFADE -> zero cross-stage leak: LastAppliedBounceStage updates immediately to CafeWindow!
+                bridge.SetBackdropPreset("Cafe Window");
+                Assert.That(envDir.LastAppliedBounceStage, Is.EqualTo(StudioBackdropPreset.CafeWindow));
+                var cafeMidSh = envDir.LastAppliedStageBounceSh;
+                Assert.That(BounceDist(cafeMidSh, midSh), Is.GreaterThan(0.04f),
+                    "Switching stage mid-crossfade must immediately switch to new stage bounce palette without leaking old stage.");
+
+                // Finish crossfade -> converges cleanly to CafeWindow Night
+                for (int s = 0; s < 6; s++) envDir.StepTransition(0.15f);
+                var cafeNightExpected = MiyukiEnvironmentDirector.EvaluateStageDirectionalBounceSh(
+                    StudioBackdropPreset.CafeWindow, WorkPeriod.Night, envDir.CurrentEvaluatedState);
+                Assert.That(BounceDist(envDir.LastAppliedStageBounceSh, cafeNightExpected), Is.LessThan(0.02f),
+                    "Crossfade failed to converge cleanly onto target CafeWindow Night bounce SH.");
+
+                // 2. Capture all 6 previously uncaptured stage x period combos + wide +-45deg NightBalcony orbit to TEMP for visual QA
+                string qaDir = Path.Combine(Path.GetTempPath(), "round_l3_qa_matrix");
+                Directory.CreateDirectory(qaDir);
+                bridge.SetWeatherPreset("Clear", immediate: true);
+                bridge.SetCameraPreset("Standing");
+                bridge.SetExpression("happy");
+
+                (string stage, string period, string fileName)[] matrix =
+                {
+                    ("Modern Loft", "Sunset", "loft_sunset.png"),
+                    ("Modern Loft", "Night", "loft_night.png"),
+                    ("Cafe Window", "Noon", "cafe_noon.png"),
+                    ("Cafe Window", "Night", "cafe_night.png"),
+                    ("Night Balcony", "Noon", "balcony_noon.png"),
+                    ("Night Balcony", "Sunset", "balcony_sunset.png"),
+                };
+                foreach (var (stage, period, fileName) in matrix)
+                {
+                    bridge.SetBackdropPreset(stage);
+                    bridge.SetWorkPeriod(period, immediate: true);
+                    for (int i = 0; i < 4; i++) yield return null;
+                    yield return CaptureAndSave(cam, 1280, 720, Path.Combine(qaDir, fileName));
+                }
+
+                // Wide +42deg horizontal orbit on Night Balcony Night to verify zero panorama edge seams
+                bridge.SetBackdropPreset("Night Balcony");
+                bridge.SetWorkPeriod("Night", immediate: true);
+                Vector3 savedCamPos = cam.transform.position;
+                Quaternion savedCamRot = cam.transform.rotation;
+                bool prevCamDirEnabled = bridge.CameraDirector != null && bridge.CameraDirector.enabled;
+                try
+                {
+                    if (bridge.CameraDirector != null) bridge.CameraDirector.enabled = false;
+                    cam.transform.position = new Vector3(1.85f, 1.42f, 2.25f);
+                    cam.transform.LookAt(new Vector3(-1.35f, 1.32f, -1.80f));
+                    yield return null;
+                    yield return CaptureAndSave(cam, 1280, 720, Path.Combine(qaDir, "balcony_night_wide_orbit.png"));
+                }
+                finally
+                {
+                    cam.transform.position = savedCamPos;
+                    cam.transform.rotation = savedCamRot;
+                    if (bridge.CameraDirector != null) bridge.CameraDirector.enabled = prevCamDirEnabled;
+                }
+            }
+            finally
+            {
+                bridge.SetBackdropPreset("Cozy Study Desk");
+                bridge.SetWorkPeriod("Auto", immediate: true);
+                bridge.SetWeatherPreset("Clear", immediate: true);
+                bridge.SetCameraPreset("Front Seated");
+            }
+        }
+
+        private static float BounceDist(
+            in MiyukiEnvironmentDirector.StageDirectionalBounceSh a,
+            in MiyukiEnvironmentDirector.StageDirectionalBounceSh b)
+        {
+            return Vector4.Distance((Vector4)a.skyTopBounce, (Vector4)b.skyTopBounce)
+                + Vector4.Distance((Vector4)a.windowHorizonBounce, (Vector4)b.windowHorizonBounce)
+                + Vector4.Distance((Vector4)a.warmFloorBounce, (Vector4)b.warmFloorBounce)
+                + Vector4.Distance((Vector4)a.characterRimTint, (Vector4)b.characterRimTint);
         }
 
         private static IEnumerator CaptureAndSave(Camera cam, int width, int height, string outPath)

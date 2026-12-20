@@ -198,6 +198,18 @@ def check_parity(repo_root: Path = REPO_ROOT, allowlist_path: Optional[Path] = N
         elif sha256_file(d_specs[name]) != sha256_file(s_specs[name]):
             errors.append(f"SpecMask SHA-256 mismatch: {name}")
 
+    # 3B. Authored stage textures parity (Assets/Art/Stages/**/*.png)
+    d_stage_art = desktop_root / "Assets" / "Art" / "Stages"
+    s_stage_art = studio_root / "Assets" / "Art" / "Stages"
+    if d_stage_art.exists() or s_stage_art.exists():
+        d_art = {p.relative_to(d_stage_art).as_posix(): p for p in sorted(d_stage_art.rglob("*.png"))} if d_stage_art.exists() else {}
+        s_art = {p.relative_to(s_stage_art).as_posix(): p for p in sorted(s_stage_art.rglob("*.png"))} if s_stage_art.exists() else {}
+        for rel in sorted(set(d_art) | set(s_art)):
+            if rel not in d_art or rel not in s_art:
+                errors.append(f"Stage art missing on one side: Assets/Art/Stages/{rel} (desktop={rel in d_art}, studio={rel in s_art})")
+            elif sha256_file(d_art[rel]) != sha256_file(s_art[rel]):
+                errors.append(f"Stage art SHA-256 mismatch: Assets/Art/Stages/{rel}")
+
     # 4. Shared Shaders parity (recursive scan in core package + any optional project-local Assets/Shaders/)
     core_sh_dir = core_pkg / "Shaders"
     core_sh = (

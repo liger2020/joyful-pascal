@@ -90,7 +90,7 @@ Material:
     - _ZWrite: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 0.9639762, b: 0.85430574, a: 1}
-    - _EmissionColor: {r: 0.45, g: 0.35099998, b: 0.162, a: 0.45}
+    - _EmissionColor: {r: 1.5268338, g: 1.1909302, b: 0.5496602, a: 1.5268338}
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 1, g: 0.82, b: 0.45, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}

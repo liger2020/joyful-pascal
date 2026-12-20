@@ -61,14 +61,17 @@ Material:
     - _FogInfluence: 0.4
     - _GiStrength: 0.95
     - _GlassMode: 1
-    - _GlassOpacity: 0.18
+    - _GlassOpacity: 0.15
     - _IblIntensity: 0.78
     - _Metallic: 0
     - _OcclusionStrength: 0.6
     - _RainGlassIntensity: 0
+    - _SheerMode: 0
     - _Smoothness: 0.85
     - _SrcBlend: 5
     - _UseBakedGi: 0
+    - _VistaExposure: 1
+    - _VistaMode: 0
     - _ZWrite: 0
     m_Colors:
     - _BaseColor: {r: 0.8756056, g: 0.9162735, b: 0.9452768, a: 1}

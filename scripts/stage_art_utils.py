@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 import struct
 import zlib
 from typing import Iterable, Sequence
@@ -278,34 +279,163 @@ def gen_fabric_pbr(stage_name: str, prefix: str, tint=(0.82, 0.78, 0.72), size: 
     }
 
 
-def gen_skyline_emission_tex(stage_name: str, filename: str, theme: str = "night", size: int = 512) -> str:
-    """Generates a sharp emissive architectural window grid for distant skyline silhouettes."""
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    cols, rows = 20.0, 28.0
-    cid = np.floor(xx * cols)
-    rid = np.floor(yy * rows)
-    u = (xx * cols) % 1.0
-    v = (yy * rows) % 1.0
-    win = ((u > 0.16) & (u < 0.84) & (v > 0.20) & (v < 0.78)).astype(np.float32)
-    h = np.sin(cid * 127.1 + rid * 311.7) * 43758.5453
-    h = h - np.floor(h)
-    floor_band = np.sin(rid * 73.3) * 12345.67
-    floor_band = floor_band - np.floor(floor_band)
-    lit = ((h > 0.44) & (floor_band > 0.18)).astype(np.float32) * win
-    warm = (h > 0.66).astype(np.float32)
-    cyan = ((h > 0.44) & (h <= 0.54)).astype(np.float32)
-    white = ((h > 0.54) & (h <= 0.66)).astype(np.float32)
+def generate_procedural_vista_panorama(
+    mode: str = "Night",
+    stage_theme: str = "loft",
+    width: int = 1024,
+    height: int = 576,
+) -> np.ndarray:
+    """Procedural painterly fallback anime cityscape panorama (zero uniform dot grids):
+    layered sky gradient, atmospheric haze, varied silhouettes with gables/spires,
+    and organic warm window clusters + distant bokeh lights."""
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    u = xx / max(1, width - 1)
+    v = 1.0 - yy / max(1, height - 1)  # v=0 bottom, v=1 top
 
-    rgb = np.zeros((size, size, 3), dtype=np.float32)
-    if theme == "sunset":
-        rgb[:, :, 0] = lit * (warm * 1.0 + white * 0.96 + cyan * 0.84)
-        rgb[:, :, 1] = lit * (warm * 0.72 + white * 0.86 + cyan * 0.76)
-        rgb[:, :, 2] = lit * (warm * 0.36 + white * 0.62 + cyan * 0.86)
+    if mode == "Day":
+        sky_top = np.array([0.24, 0.56, 0.92], dtype=np.float32)
+        sky_mid = np.array([0.56, 0.78, 0.97], dtype=np.float32)
+        sky_hor = np.array([0.96, 0.93, 0.85], dtype=np.float32)
+        far_col = np.array([0.56, 0.66, 0.78], dtype=np.float32)
+        mid_col = np.array([0.36, 0.44, 0.56], dtype=np.float32)
+        near_col = np.array([0.24, 0.29, 0.38], dtype=np.float32)
+        win_strength = 0.14
+    elif mode == "Sunset":
+        sky_top = np.array([0.24, 0.20, 0.46], dtype=np.float32)
+        sky_mid = np.array([0.84, 0.46, 0.52], dtype=np.float32)
+        sky_hor = np.array([1.00, 0.72, 0.42], dtype=np.float32)
+        far_col = np.array([0.46, 0.34, 0.46], dtype=np.float32)
+        mid_col = np.array([0.26, 0.21, 0.32], dtype=np.float32)
+        near_col = np.array([0.15, 0.13, 0.22], dtype=np.float32)
+        win_strength = 0.72
     else:
-        rgb[:, :, 0] = lit * (warm * 1.0 + white * 0.92 + cyan * 0.38)
-        rgb[:, :, 1] = lit * (warm * 0.78 + white * 0.90 + cyan * 0.84)
-        rgb[:, :, 2] = lit * (warm * 0.40 + white * 0.96 + cyan * 1.0)
-    return save_stage_texture_dual(stage_name, filename, np.clip(rgb * 255, 0, 255).astype(np.uint8))
+        sky_top = np.array([0.05, 0.08, 0.20], dtype=np.float32)
+        sky_mid = np.array([0.11, 0.17, 0.36], dtype=np.float32)
+        sky_hor = np.array([0.24, 0.31, 0.54], dtype=np.float32)
+        far_col = np.array([0.13, 0.18, 0.32], dtype=np.float32)
+        mid_col = np.array([0.09, 0.12, 0.24], dtype=np.float32)
+        near_col = np.array([0.06, 0.08, 0.16], dtype=np.float32)
+        win_strength = 0.95
+
+    # Smooth 3-stop anime sky gradient + wispy cloud bands
+    t_low = np.clip((v - 0.25) / 0.35, 0.0, 1.0)[:, :, None]
+    t_hi = np.clip((v - 0.55) / 0.45, 0.0, 1.0)[:, :, None]
+    sky = sky_hor * (1.0 - t_low) + sky_mid * t_low
+    sky = sky * (1.0 - t_hi) + sky_top * t_hi
+
+    cloud_wave = (
+        np.sin(u * 11.0 + 0.7) * np.cos(v * 9.0 - 0.5)
+        + 0.45 * np.sin(u * 23.0 - v * 7.0 + 1.3)
+        + 0.25 * np.cos(u * 37.0 + v * 13.0)
+    )
+    cloud_mask = np.clip((cloud_wave - 0.18) * 1.15, 0.0, 1.0) * np.clip((v - 0.34) / 0.18, 0.0, 1.0) * np.clip((0.94 - v) / 0.24, 0.0, 1.0)
+    cloud_tint = np.array([1.0, 0.97, 0.94] if mode == "Day" else ([1.0, 0.76, 0.58] if mode == "Sunset" else [0.24, 0.32, 0.52]), dtype=np.float32)
+    rgb = sky * (1.0 - cloud_mask[:, :, None] * 0.42) + cloud_tint[None, None, :] * (cloud_mask[:, :, None] * 0.42)
+
+    # 3 atmospheric depth silhouette bands with varied roof profiles (setbacks, gables, spires)
+    seed_offset = {"loft": 17, "cafe": 43, "balcony": 79}.get(stage_theme, 17)
+    rng = np.random.default_rng(seed_offset)
+    horizon_scale = 0.42 if stage_theme == "cafe" else (0.34 if stage_theme == "balcony" else 0.38)
+    layers = [
+        (36, 0.20, horizon_scale + 0.16, far_col, 0.55),
+        (26, 0.16, horizon_scale + 0.08, mid_col, 0.30),
+        (18, 0.10, horizon_scale - 0.02, near_col, 0.12),
+    ]
+    for n_bldg, h_min, h_max, bcol, haze_mix in layers:
+        edges = np.linspace(0.0, 1.0, n_bldg + 1)
+        layer_mask = np.zeros((height, width), dtype=np.float32)
+        for bi in range(n_bldg):
+            x0, x1 = edges[bi], edges[bi + 1]
+            bh = float(rng.uniform(h_min, h_max))
+            in_x = (u >= x0) & (u <= x1)
+            local_x = np.clip((u - x0) / max(1e-4, x1 - x0), 0.0, 1.0)
+            if stage_theme == "cafe" and (bi % 2 == 0):
+                # Pitched European/Tokyo townhouse gable
+                roof = bh - 0.055 * np.abs(local_x - 0.5) * 2.0
+            elif bi % 5 == 0:
+                # Stepped tower with slender penthouse setback
+                roof = np.where(np.abs(local_x - 0.5) < 0.22, bh + 0.05, bh)
+            else:
+                roof = bh
+            b_mask = (in_x & (v <= roof)).astype(np.float32)
+            layer_mask = np.maximum(layer_mask, b_mask)
+            # Soft organic window accents (irregular clusters, never uniform grids)
+            if win_strength > 0.2 and bi % 3 != 1:
+                cx_w = float(rng.uniform(x0 + 0.006, max(x0 + 0.007, x1 - 0.006)))
+                cy_w = float(rng.uniform(0.08, max(0.09, bh - 0.04)))
+                rad = float(rng.uniform(0.004, 0.011))
+                glow = np.exp(-(((u - cx_w) / rad) ** 2 + ((v - cy_w) / (rad * 1.4)) ** 2))
+                w_col = np.array([1.0, 0.80, 0.44] if (bi % 4 != 0) else [0.64, 0.88, 1.0], dtype=np.float32)
+                rgb += glow[:, :, None] * w_col[None, None, :] * (win_strength * 0.65 * (1.0 - haze_mix))
+
+        shaded = bcol[None, None, :] * (1.0 - haze_mix * 0.55) + sky_hor[None, None, :] * (haze_mix * 0.55)
+        rgb = rgb * (1.0 - layer_mask[:, :, None]) + shaded * layer_mask[:, :, None]
+
+    # Soft atmospheric horizon mist glow + lower street-level city glow + distant circular bokeh orbs
+    mist = np.exp(-((v - (horizon_scale * 0.72)) / 0.12) ** 2)[:, :, None]
+    rgb = rgb * (1.0 - mist * 0.30) + sky_hor[None, None, :] * (mist * 0.30)
+    if mode == "Night":
+        city_glow = np.exp(-((v - 0.10) / 0.18) ** 2)[:, :, None]
+        rgb += city_glow * np.array([0.16, 0.11, 0.06], dtype=np.float32)[None, None, :]
+    for _ in range(36):
+        bx = float(rng.uniform(0.04, 0.96))
+        by = float(rng.uniform(0.03, horizon_scale + 0.06))
+        br = float(rng.uniform(0.006, 0.016))
+        bokeh = np.exp(-(((u - bx) / br) ** 2 + ((v - by) / (br * 1.78)) ** 2))
+        tint = np.array([1.0, 0.82, 0.46] if rng.random() > 0.25 else [0.68, 0.88, 1.0], dtype=np.float32)
+        rgb += bokeh[:, :, None] * tint[None, None, :] * (0.52 * win_strength)
+
+    return np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
+
+
+def ensure_stage_vista_panoramas(
+    stage_name: str,
+    prefix: str,
+    compat_emissive_name: str,
+    stage_theme: str = "loft",
+    compat_mode: str = "Night",
+) -> dict[str, str]:
+    """Preserves curated high-res painted Day/Sunset/Night anime panoramas with Desktop/Studio SHA-256 parity,
+    falling back to procedural painterly synthesis only if a vista PNG is missing."""
+    out: dict[str, str] = {}
+    for mode in ("Day", "Sunset", "Night"):
+        fname = f"{prefix}_Vista_{mode}.png"
+        d_path = os.path.join(DESKTOP_STAGES_ART_DIR, stage_name, fname)
+        s_path = os.path.join(STUDIO_STAGES_ART_DIR, stage_name, fname)
+        if os.path.isfile(d_path):
+            os.makedirs(os.path.dirname(s_path), exist_ok=True)
+            shutil.copy2(d_path, s_path)
+            out[mode] = d_path
+        elif os.path.isfile(s_path):
+            os.makedirs(os.path.dirname(d_path), exist_ok=True)
+            shutil.copy2(s_path, d_path)
+            out[mode] = d_path
+        else:
+            arr = generate_procedural_vista_panorama(mode=mode, stage_theme=stage_theme)
+            out[mode] = save_stage_texture_dual(stage_name, fname, arr)
+
+    # Keep legacy compat emissive filename synced cleanly (never reverting to dot-grid boxes)
+    d_em = os.path.join(DESKTOP_STAGES_ART_DIR, stage_name, compat_emissive_name)
+    s_em = os.path.join(STUDIO_STAGES_ART_DIR, stage_name, compat_emissive_name)
+    if os.path.isfile(d_em):
+        os.makedirs(os.path.dirname(s_em), exist_ok=True)
+        shutil.copy2(d_em, s_em)
+        out["compat_emissive"] = d_em
+    else:
+        src_vista = out.get(compat_mode, out["Night"])
+        os.makedirs(os.path.dirname(d_em), exist_ok=True)
+        os.makedirs(os.path.dirname(s_em), exist_ok=True)
+        shutil.copy2(src_vista, d_em)
+        shutil.copy2(src_vista, s_em)
+        out["compat_emissive"] = d_em
+    return out
+
+
+def gen_skyline_emission_tex(stage_name: str, filename: str, theme: str = "night", size: int = 512) -> str:
+    """Backward-compatible helper delegating to non-grid painterly panorama synthesis."""
+    mode = "Sunset" if theme == "sunset" else "Night"
+    arr = generate_procedural_vista_panorama(mode=mode, stage_theme="cafe" if theme == "sunset" else "loft", width=size, height=size)
+    return save_stage_texture_dual(stage_name, filename, arr)
 
 
 def make_pbr_mat(
@@ -607,18 +737,224 @@ def add_uv_sphere_u(
 
 def add_quad_u(bm, uv_layer, mat_idx: int, p0_u: Vector, p1_u: Vector, p2_u: Vector, p3_u: Vector, normal_hint_u: Vector | None = None):
     vs = [bm.verts.new(u2b(p.x, p.y, p.z)) for p in (p0_u, p1_u, p2_u, p3_u)]
+    uv_map = {vs[0]: (0.0, 0.0), vs[1]: (1.0, 0.0), vs[2]: (1.0, 1.0), vs[3]: (0.0, 1.0)}
     f = bm.faces.new(vs)
     f.material_index = mat_idx
     if normal_hint_u is not None:
         _orient_face_normal_bl(f, u2b(normal_hint_u.x, normal_hint_u.y, normal_hint_u.z))
-    uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-    for li, loop in enumerate(f.loops):
-        loop[uv_layer].uv = uvs[li]
+    for loop in f.loops:
+        loop[uv_layer].uv = uv_map[loop.vert]
     return f
 
 
-def create_mesh_obj(name: str, bm, materials: Sequence[bpy.types.Material], parent=None, loc_u: Vector = Vector((0, 0, 0))) -> bpy.types.Object:
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+def add_curved_vista_arc_u(
+    bm,
+    uv_layer,
+    mat_idx: int,
+    center_u: Vector,
+    radius: float,
+    y_min: float,
+    y_max: float,
+    half_angle_deg: float = 56.0,
+    segs_u: int = 32,
+    segs_v: int = 6,
+) -> list:
+    """Creates a smooth concave panoramic cyclorama arc facing +Z toward the camera.
+    Maps u=0 at screen-left (+X) to u=1 at screen-right (-X), v=0 bottom to v=1 top
+    so 16:9 painted anime panoramas display upright and un-mirrored."""
+    half_rad = math.radians(half_angle_deg)
+    grid = []
+    for iv in range(segs_v + 1):
+        tv = iv / segs_v
+        yu = y_min + tv * (y_max - y_min)
+        row = []
+        for iu in range(segs_u + 1):
+            tu = iu / segs_u
+            # +half_rad (+X, screen left) -> -half_rad (-X, screen right)
+            ang = half_rad * (1.0 - 2.0 * tu)
+            xu = center_u.x + math.sin(ang) * radius
+            zu = center_u.z - math.cos(ang) * radius
+            vtx = bm.verts.new(u2b(xu, yu, zu))
+            row.append((vtx, tu, tv, ang))
+        grid.append(row)
+
+    faces = []
+    for iv in range(segs_v):
+        for iu in range(segs_u):
+            v00, u00, tv00, a00 = grid[iv][iu]
+            v10, u10, tv10, a10 = grid[iv][iu + 1]
+            v11, u11, tv11, a11 = grid[iv + 1][iu + 1]
+            v01, u01, tv01, a01 = grid[iv + 1][iu]
+            uv_map = {v00: (u00, tv00), v10: (u10, tv10), v11: (u11, tv11), v01: (u01, tv01)}
+            f = bm.faces.new([v00, v10, v11, v01])
+            f.material_index = mat_idx
+            f.smooth = True
+            mid_ang = 0.5 * (a00 + a10)
+            inward_u = Vector((-math.sin(mid_ang), 0.0, math.cos(mid_ang)))
+            _orient_face_normal_bl(f, u2b(inward_u.x, inward_u.y, inward_u.z))
+            for loop in f.loops:
+                loop[uv_layer].uv = uv_map[loop.vert]
+            faces.append(f)
+    return faces
+
+
+def add_sheer_curtain_drape_u(
+    bm,
+    uv_layer,
+    mat_idx: int,
+    x_start: float,
+    x_end: float,
+    y_bottom: float,
+    y_top: float,
+    z_plane: float,
+    pleats: int = 6,
+    amp: float = 0.030,
+    nx: int = 20,
+    ny: int = 24,
+    pinch_side: float = 0.0,
+) -> list:
+    """Sculpts a gently pleated sheer curtain panel with optional subtle tieback waist gathering."""
+    grid = []
+    for iy in range(ny + 1):
+        ty = iy / ny
+        yu = y_bottom + ty * (y_top - y_bottom)
+        waist = math.exp(-((ty - 0.36) / 0.16) ** 2) if abs(pinch_side) > 0.01 else 0.0
+        pinch = 1.0 - 0.22 * waist
+        row = []
+        for ix in range(nx + 1):
+            tx = ix / nx
+            xm = 0.5 * (x_start + x_end)
+            xu = xm + pinch_side * 0.05 * waist + (x_start + tx * (x_end - x_start) - xm) * pinch
+            pleat_wave = math.sin(tx * math.pi * pleats) * amp * (0.72 + 0.28 * (1.0 - ty))
+            zu = z_plane + pleat_wave
+            vtx = bm.verts.new(u2b(xu, yu, zu))
+            row.append((vtx, tx, ty))
+        grid.append(row)
+
+    faces = []
+    for iy in range(ny):
+        for ix in range(nx):
+            v00, u00, tv00 = grid[iy][ix]
+            v10, u10, tv10 = grid[iy][ix + 1]
+            v11, u11, tv11 = grid[iy + 1][ix + 1]
+            v01, u01, tv01 = grid[iy + 1][ix]
+            uv_map = {v00: (u00, tv00), v10: (u10, tv10), v11: (u11, tv11), v01: (u01, tv01)}
+            f = bm.faces.new([v00, v10, v11, v01])
+            f.material_index = mat_idx
+            f.smooth = True
+            _orient_face_normal_bl(f, u2b(0.0, 0.0, 1.0))
+            for loop in f.loops:
+                loop[uv_layer].uv = uv_map[loop.vert]
+            faces.append(f)
+    return faces
+
+
+def add_rooftop_ac_unit_u(
+    bm,
+    uv_layer,
+    body_mat_idx: int,
+    accent_mat_idx: int,
+    base_center_u: Vector,
+    width: float = 0.42,
+    height: float = 0.32,
+    depth: float = 0.24,
+) -> list:
+    """Adds a detailed rooftop HVAC/AC condenser silhouette with mounting feet and louvered fan ring."""
+    faces = []
+    cx, cy, cz = base_center_u.x, base_center_u.y, base_center_u.z
+    faces.extend(add_beveled_box_u(bm, uv_layer, body_mat_idx, Vector((cx - width * 0.5, cy + 0.03, cz - depth * 0.5)), Vector((cx + width * 0.5, cy + height, cz + depth * 0.5)), bevel=0.008))
+    # Mounting plinth feet
+    for dx in (-width * 0.36, width * 0.36):
+        faces.extend(add_beveled_box_u(bm, uv_layer, body_mat_idx, Vector((cx + dx - 0.04, cy, cz - depth * 0.45)), Vector((cx + dx + 0.04, cy + 0.035, cz + depth * 0.45)), bevel=0.003))
+    # Front circular fan grille housing + side louver slats
+    faces.extend(add_beveled_box_u(bm, uv_layer, accent_mat_idx, Vector((cx - width * 0.36, cy + height * 0.22, cz + depth * 0.48)), Vector((cx + width * 0.08, cy + height * 0.84, cz + depth * 0.54)), bevel=0.006))
+    for li in range(3):
+        ly = cy + height * (0.28 + li * 0.20)
+        faces.extend(add_beveled_box_u(bm, uv_layer, accent_mat_idx, Vector((cx + width * 0.16, ly, cz + depth * 0.48)), Vector((cx + width * 0.42, ly + 0.025, cz + depth * 0.53)), bevel=0.002))
+    return faces
+
+
+def add_gable_roof_silhouette_u(
+    bm,
+    uv_layer,
+    mat_idx: int,
+    x0: float,
+    x1: float,
+    y_base: float,
+    y_eave: float,
+    y_ridge: float,
+    z0: float,
+    z1: float,
+) -> list:
+    """Adds a neighboring architectural building silhouette with sloped gable roof and overhanging eave."""
+    faces = []
+    faces.extend(add_beveled_box_u(bm, uv_layer, mat_idx, Vector((x0, y_base, z0)), Vector((x1, y_eave, z1)), bevel=0.012, uv_scale=0.5))
+    # Overhanging roof eave cornice
+    faces.extend(add_beveled_box_u(bm, uv_layer, mat_idx, Vector((x0 - 0.05, y_eave - 0.03, z0 - 0.04)), Vector((x1 + 0.05, y_eave + 0.03, z1 + 0.04)), bevel=0.006, uv_scale=0.5))
+    # Pitched triangular gable prism (extruded along Z)
+    xm = 0.5 * (x0 + x1)
+    p_fl = bm.verts.new(u2b(x0 - 0.04, y_eave + 0.02, z1 + 0.03))
+    p_fr = bm.verts.new(u2b(x1 + 0.04, y_eave + 0.02, z1 + 0.03))
+    p_ft = bm.verts.new(u2b(xm, y_ridge, z1 + 0.03))
+    p_bl = bm.verts.new(u2b(x0 - 0.04, y_eave + 0.02, z0 - 0.03))
+    p_br = bm.verts.new(u2b(x1 + 0.04, y_eave + 0.02, z0 - 0.03))
+    p_bt = bm.verts.new(u2b(xm, y_ridge, z0 - 0.03))
+    gable_faces = [
+        bm.faces.new([p_fl, p_fr, p_ft]),
+        bm.faces.new([p_br, p_bl, p_bt]),
+        bm.faces.new([p_fl, p_ft, p_bt, p_bl]),
+        bm.faces.new([p_fr, p_br, p_bt, p_ft]),
+        bm.faces.new([p_fl, p_bl, p_br, p_fr]),
+    ]
+    for f in gable_faces:
+        f.material_index = mat_idx
+        f.smooth = False
+    _box_project_uv(bm, uv_layer, gable_faces, uv_scale=0.5)
+    faces.extend(gable_faces)
+    return faces
+
+
+def add_vintage_streetlamp_u(
+    bm,
+    uv_layer,
+    iron_mat_idx: int,
+    glow_mat_idx: int,
+    base_u: Vector,
+    height: float = 2.45,
+    arm_dir_x: float = 1.0,
+) -> list:
+    """Adds a classic wrought-iron Tokyo/European exterior streetlamp with curved scroll arm & warm lantern."""
+    faces = []
+    bx, by, bz = base_u.x, base_u.y, base_u.z
+    # Fluted plinth + tapered cast-iron column
+    faces.extend(add_lathe_u(bm, uv_layer, iron_mat_idx, Vector((bx, by, bz)), [(0.085, 0.0), (0.072, 0.18), (0.046, 0.36), (0.034, height * 0.55), (0.024, height)], segs=14))
+    # Graceful curved bracket arm reaching slightly inward
+    arm_pts = [
+        Vector((bx, by + height - 0.14, bz)),
+        Vector((bx + arm_dir_x * 0.14, by + height + 0.04, bz)),
+        Vector((bx + arm_dir_x * 0.28, by + height + 0.06, bz)),
+        Vector((bx + arm_dir_x * 0.34, by + height - 0.04, bz)),
+    ]
+    faces.extend(add_curved_tube_u(bm, uv_layer, iron_mat_idx, arm_pts, [0.014, 0.012, 0.011, 0.010], segs=8))
+    lx = bx + arm_dir_x * 0.34
+    ly = by + height - 0.22
+    # Hexagonal lantern cap, glowing warm amber globe, and finial
+    faces.extend(add_lathe_u(bm, uv_layer, iron_mat_idx, Vector((lx, ly + 0.14, bz)), [(0.095, 0.0), (0.062, 0.045), (0.012, 0.085)], segs=10))
+    faces.extend(add_lathe_u(bm, uv_layer, glow_mat_idx, Vector((lx, ly, bz)), [(0.044, 0.0), (0.072, 0.06), (0.076, 0.12), (0.056, 0.145)], segs=12))
+    faces.extend(add_lathe_u(bm, uv_layer, iron_mat_idx, Vector((lx, ly - 0.035, bz)), [(0.012, 0.0), (0.048, 0.035)], segs=10))
+    return faces
+
+
+def create_mesh_obj(
+    name: str,
+    bm,
+    materials: Sequence[bpy.types.Material],
+    parent=None,
+    loc_u: Vector = Vector((0, 0, 0)),
+    recalc_normals: bool = True,
+) -> bpy.types.Object:
+    if recalc_normals:
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bmesh.ops.triangulate(bm, faces=bm.faces)
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)

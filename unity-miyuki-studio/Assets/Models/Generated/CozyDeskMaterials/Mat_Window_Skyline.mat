@@ -49,7 +49,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaBlendMap:
-        m_Texture: {fileID: 2800000, guid: e4bde338164e7ef438b8d849b4917f3e, type: 3}
+        m_Texture: {fileID: 2800000, guid: 8f809f64e4e63c5458f4f36fcc9f2c60, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaRefractMap:
@@ -70,13 +70,13 @@ Material:
     - _OutlineWidth: 0
     - _RainGlassIntensity: 0
     - _RainGlassSpeed: 1.15
-    - _RainPhase: 0.0605189
+    - _RainPhase: 0.0017078018
     - _ReceiveShadows: 0
     - _RimIntensity: 0
     - _RimPower: 4.2
     - _SkyGradientMode: 2
-    - _SkyStarIntensity: 0
-    - _SkyWindowLightScale: 0.05
+    - _SkyStarIntensity: 0.31292605
+    - _SkyWindowLightScale: 0.66664845
     - _SoftDecalMode: 0
     - _SpecIntensity: 0.08
     - _SpecSize: 0.9
@@ -85,19 +85,19 @@ Material:
     - _TeaLiquidMode: 0
     - _UseGiLightmap: 0
     - _VelvetSheen: 0
-    - _VistaBlend: 0
+    - _VistaBlend: 0.92037076
     - _WeatherGlowIntensity: 0
     - _ZWrite: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
-    - _EmissionColor: {r: 0.25, g: 0.25, b: 0.25, a: 0.25}
+    - _EmissionColor: {r: 0.10796293, g: 0.10796293, b: 0.10796293, a: 0.10796293}
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}
-    - _SkyBuildingTint: {r: 0.24, g: 0.31, b: 0.44, a: 1}
-    - _SkyHorizonColor: {r: 0.76, g: 0.91, b: 1, a: 1}
-    - _SkySunMoonColor: {r: 1, g: 0.98, b: 0.9, a: 1}
-    - _SkyTopColor: {r: 0.18, g: 0.52, b: 0.92, a: 1}
+    - _SkyBuildingTint: {r: 0.14796293, g: 0.13512956, b: 0.25592583, a: 1}
+    - _SkyHorizonColor: {r: 0.9716853, g: 0.56946284, b: 0.3925553, a: 1}
+    - _SkySunMoonColor: {r: 1, g: 0.77751845, b: 0.45822203, a: 1}
+    - _SkyTopColor: {r: 0.21681483, g: 0.18866652, b: 0.47822204, a: 1}
     - _SpecColor: {r: 1, g: 0.97999996, b: 0.94, a: 1}
     - _WeatherGlowColor: {r: 0, g: 0, b: 0, a: 1}
   m_BuildTextureStacks: []

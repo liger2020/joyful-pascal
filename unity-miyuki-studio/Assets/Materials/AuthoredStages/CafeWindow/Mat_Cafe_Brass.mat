@@ -66,9 +66,12 @@ Material:
     - _Metallic: 0.86
     - _OcclusionStrength: 0.6
     - _RainGlassIntensity: 0
+    - _SheerMode: 0
     - _Smoothness: 0.76
     - _SrcBlend: 1
     - _UseBakedGi: 1
+    - _VistaExposure: 1
+    - _VistaMode: 0
     - _ZWrite: 1
     m_Colors:
     - _BaseColor: {r: 0.9260748, g: 0.83786047, b: 0.6180314, a: 1}

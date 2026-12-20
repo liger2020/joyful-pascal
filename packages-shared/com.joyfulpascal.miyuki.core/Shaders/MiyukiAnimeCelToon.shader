@@ -342,13 +342,17 @@ Shader "JoyfulPascal/AnimeCelToon"
                     return half4(teaCol, saturate(_BaseColor.a + teaSpec * 0.2h));
                 }
 
-                // 1. Frameless Floating Magic-CAD Holograms
+                // 1. Frameless Floating Magic-CAD Holograms (Round L3: ~22% peak attenuation + soft edge falloff for face focal anchor)
                 if (_HoloGlassMode > 0.5h)
                 {
                     half fresnel = pow(saturate(1.0h - abs(dot(N, V))), _RimPower);
                     half scanline = 0.92h + 0.08h * sin(sampleUv.y * 150.0 - _Time.y * 2.4);
-                    half3 holoCol = tex.rgb * (0.86h * scanline) + emTex * (_EmissionColor.rgb * scanline) + _RimColor.rgb * (fresnel * 0.36h);
-                    return half4(holoCol, saturate(tex.a));
+                    half edgeX = smoothstep(0.0h, 0.09h, min((half)input.uv.x, 1.0h - (half)input.uv.x));
+                    half edgeY = smoothstep(0.0h, 0.09h, min((half)input.uv.y, 1.0h - (half)input.uv.y));
+                    half edgeLumFade = lerp(0.54h, 1.0h, edgeX * edgeY);
+                    half borderAlphaFade = smoothstep(0.0h, 0.035h, min(min((half)input.uv.x, 1.0h - (half)input.uv.x), min((half)input.uv.y, 1.0h - (half)input.uv.y)));
+                    half3 holoCol = (tex.rgb * (0.70h * scanline) + emTex * (_EmissionColor.rgb * (0.78h * scanline)) + _RimColor.rgb * (fresnel * 0.24h)) * edgeLumFade;
+                    return half4(holoCol, saturate(tex.a * lerp(0.45h, 1.0h, borderAlphaFade)));
                 }
 
                 // 2. Painted 2K Anime Skyline Vista Cross-Fade Mode
@@ -357,7 +361,9 @@ Shader "JoyfulPascal/AnimeCelToon"
                     half3 vistaCol = SampleVistaBlended(input.uv);
                     half skyV = saturate(input.uv.y);
 
-                    vistaCol += vistaCol * _EmissionColor.rgb * 0.25h;
+                    // Soft figure-ground value-hierarchy composure in Sunset/Night so Miyuki's lit face remains focal anchor
+                    half hierarchyDim = lerp(0.96h, 0.84h, saturate(_MiyukiGiWeights.y * 0.85h + _MiyukiGiWeights.z * 0.72h));
+                    vistaCol = (vistaCol + vistaCol * _EmissionColor.rgb * 0.20h) * hierarchyDim;
 
                     if (_SkyStarIntensity > 0.45h && skyV > 0.46h)
                     {

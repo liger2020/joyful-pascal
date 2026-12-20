@@ -72,7 +72,7 @@ Material:
     - _RainGlassSpeed: 1.15
     - _RainPhase: 0
     - _ReceiveShadows: 0
-    - _RimIntensity: 0.55
+    - _RimIntensity: 0.38
     - _RimPower: 4.2
     - _SkyGradientMode: 0
     - _SkyStarIntensity: 0.85
@@ -89,8 +89,8 @@ Material:
     - _WeatherGlowIntensity: 0
     - _ZWrite: 0
     m_Colors:
-    - _BaseColor: {r: 0.68, g: 0.84, b: 0.86, a: 1}
-    - _EmissionColor: {r: 0.24, g: 0.56, b: 0.54, a: 1}
+    - _BaseColor: {r: 0.62, g: 0.78, b: 0.8, a: 1}
+    - _EmissionColor: {r: 0.19, g: 0.44, b: 0.42, a: 1}
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.28, g: 0.36, b: 0.48, a: 1}

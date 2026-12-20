@@ -25,6 +25,9 @@ Shader "JoyfulPascal/MiyukiArchitecturalStage"
         _GlassOpacity ("Glass Base Opacity", Range(0, 1)) = 0.24
         _RainGlassIntensity ("Rain Streaks Override", Range(0, 1)) = 0.0
         _FogInfluence ("Atmospheric Fog Influence", Range(0, 1)) = 1.0
+        _VistaMode ("Vista Mode (0=Arch, 1=Painted3Time, 2=BloomVeil)", Range(0, 2)) = 0.0
+        _VistaExposure ("Vista Exposure", Range(0.2, 2.5)) = 1.0
+        _SheerMode ("Sheer Curtain Translucency", Range(0, 1)) = 0.0
 
         _SrcBlend ("SrcBlend", Float) = 1.0
         _DstBlend ("DstBlend", Float) = 0.0
@@ -106,6 +109,9 @@ Shader "JoyfulPascal/MiyukiArchitecturalStage"
                 half _GlassOpacity;
                 half _RainGlassIntensity;
                 half _FogInfluence;
+                half _VistaMode;
+                half _VistaExposure;
+                half _SheerMode;
             CBUFFER_END
 
             struct Attributes
@@ -213,6 +219,82 @@ Shader "JoyfulPascal/MiyukiArchitecturalStage"
                 half ssao = SampleMiyukiSsao(screenUV, lerp(0.32h, 0.65h, realism));
                 half occ = texAo * ssao;
                 float roughness = clamp(1.0 - (float)smoothness, 0.06, 0.96);
+
+                // Soft exterior bloom-coupled window/horizon atmospheric veil (_VistaMode == 2)
+                if (_VistaMode > 1.5h)
+                {
+                    float3 w = _MiyukiGiWeights.xyz;
+                    float wSum = w.x + w.y + w.z;
+                    w = wSum > 0.001 ? (w / wSum) : float3(0.0, 0.0, 1.0);
+                    // Linear HDR veil tints (keep Night deep cobalt so dark skylines stay crisp, never milky!)
+                    half3 dayVeil = half3(0.74h, 0.82h, 0.94h);
+                    half3 sunsetVeil = half3(0.95h, 0.46h, 0.18h);
+                    half3 nightVeil = half3(0.05h, 0.09h, 0.22h);
+                    half3 veilTint = (dayVeil * (half)w.x + sunsetVeil * (half)w.y + nightVeil * (half)w.z) * _BaseColor.rgb;
+                    half edgeX = smoothstep(0.0h, 0.22h, min((half)input.uv0.x, 1.0h - (half)input.uv0.x));
+                    half edgeY = smoothstep(0.0h, 0.24h, (half)input.uv0.y) * smoothstep(1.0h, 0.34h, (half)input.uv0.y);
+                    half horizonBand = smoothstep(0.0h, 0.40h, (half)input.uv0.y) * smoothstep(0.96h, 0.18h, (half)input.uv0.y);
+                    half veilMask = saturate((edgeY * 0.40h + horizonBand * 0.60h) * edgeX);
+                    half nightDamp = lerp(1.0h, 0.72h, (half)w.z);
+                    half veilAlpha = saturate(_GlassOpacity * veilMask * nightDamp);
+                    return half4(veilTint * (_VistaExposure * 1.05h), veilAlpha);
+                }
+
+                // Painted 3-time-of-day anime city panorama (_VistaMode == 1; reuses _Gi* samplers with zero extra slots)
+                if (_VistaMode > 0.5h)
+                {
+                    float2 vistaUv = clamp(input.uv0, float2(0.001, 0.001), float2(0.999, 0.999));
+                    float3 w = _MiyukiGiWeights.xyz;
+                    float wSum = w.x + w.y + w.z;
+                    w = wSum > 0.001 ? (w / wSum) : float3(0.0, 0.0, 1.0);
+                    half3 vDay = SAMPLE_TEXTURE2D(_GiDayMap, sampler_GiDayMap, vistaUv).rgb;
+                    half3 vSunset = SAMPLE_TEXTURE2D(_GiSunsetMap, sampler_GiSunsetMap, vistaUv).rgb;
+                    half3 vNight = SAMPLE_TEXTURE2D(_GiNightMap, sampler_GiNightMap, vistaUv).rgb;
+                    half3 vistaCol = (vDay * (half)w.x + vSunset * (half)w.y + vNight * (half)w.z) * _VistaExposure;
+
+                    if (w.z > 0.25 && vistaUv.y > 0.56)
+                    {
+                        float2 starGrid = floor(float2(vistaUv.x * 220.0, vistaUv.y * 110.0));
+                        float starHash = frac(sin(dot(starGrid, float2(127.1, 311.7))) * 43758.5453);
+                        float2 starLocal = frac(float2(vistaUv.x * 220.0, vistaUv.y * 110.0)) - 0.5;
+                        float twinkle = 0.55 + 0.45 * sin(_Time.y * 2.2 + starHash * 42.0);
+                        float starMask = step(0.992, starHash) * smoothstep(0.36, 0.08, length(starLocal));
+                        vistaCol += half3(0.92h, 0.96h, 1.0h) * (half)(starMask * twinkle * w.z * 0.42);
+                    }
+
+                    // Linear-calibrated atmospheric perspective horizon mist (keeps Night deep indigo, never washing out to grey!)
+                    half horizonMist = smoothstep(0.50h, 0.20h, (half)vistaUv.y) * smoothstep(0.02h, 0.26h, (half)vistaUv.y);
+                    half3 periodMist = half3(0.55h, 0.68h, 0.86h) * (half)w.x
+                        + half3(0.76h, 0.40h, 0.22h) * (half)w.y
+                        + half3(0.03h, 0.05h, 0.13h) * (half)w.z;
+                    half3 mistTint = lerp(periodMist, (half3)_MiyukiFogColor.rgb, _MiyukiFogDensity > 0.001 ? 0.55h : 0.0h);
+                    half mistAmount = horizonMist * lerp(0.08h, 0.035h, (half)w.z);
+                    vistaCol = lerp(vistaCol, max(vistaCol, mistTint * 0.65h), mistAmount);
+                    vistaCol = ApplyArchitecturalFog(vistaCol, input.positionWS, _FogInfluence * 0.16);
+                    vistaCol = MixFog(vistaCol, input.fogCoord);
+                    return half4(vistaCol, 1.0h);
+                }
+
+                // Backlit sheer pleated window curtains (_SheerMode == 1)
+                if (_SheerMode > 0.5h)
+                {
+                    float3 w = _MiyukiGiWeights.xyz;
+                    float wSum = w.x + w.y + w.z;
+                    w = wSum > 0.001 ? (w / wSum) : float3(0.0, 0.0, 1.0);
+                    half3 backTint = half3(0.84h, 0.89h, 0.96h) * (half)w.x
+                        + half3(0.98h, 0.54h, 0.26h) * (half)w.y
+                        + half3(0.14h, 0.20h, 0.38h) * (half)w.z;
+                    half ndotvSheer = saturate(abs(dot(N, V)));
+                    half pleatRim = pow(1.0h - ndotvSheer, 1.6h);
+                    half voileWeave = 0.90h + 0.10h * (half)sin(input.uv0.x * 38.0);
+                    half sideFeather = smoothstep(0.0h, 0.12h, min((half)input.uv0.x, 1.0h - (half)input.uv0.x));
+                    half hemFeather = smoothstep(0.0h, 0.05h, (half)input.uv0.y);
+                    half3 shSheer = max(SampleSH(N), half3(0.10h, 0.10h, 0.14h));
+                    half3 sheerCol = albedo * voileWeave * (shSheer * 0.80h + backTint * (0.62h + 0.38h * pleatRim));
+                    half sheerAlpha = saturate((_GlassOpacity + pleatRim * 0.18h) * lerp(0.28h, 1.0h, sideFeather) * lerp(0.60h, 1.0h, hemFeather));
+                    sheerCol = MixFog(sheerCol, input.fogCoord);
+                    return half4(sheerCol, sheerAlpha);
+                }
 
                 // Rain-streaked glass mode (used on Modern Loft & Cafe Window glazing)
                 if (_GlassMode > 0.5h)

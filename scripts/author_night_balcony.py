@@ -39,7 +39,7 @@ def build_night_balcony() -> None:
     tex_concrete = sau.gen_plaster_pbr(STAGE_NAME, "Balcony_Concrete", tint=(0.48, 0.50, 0.55), size=512)
     tex_cedar = sau.gen_parquet_pbr(STAGE_NAME, "Balcony_CedarWood", tint=(0.44, 0.28, 0.18), size=256)
     tex_cushion = sau.gen_fabric_pbr(STAGE_NAME, "Balcony_BenchCushion", tint=(0.26, 0.32, 0.44), size=256)
-    sau.gen_skyline_emission_tex(STAGE_NAME, "Balcony_Skyline_Emissive.png", theme="night", size=512)
+    sau.ensure_stage_vista_panoramas(STAGE_NAME, "Balcony", "Balcony_Skyline_Emissive.png", stage_theme="balcony", compat_mode="Night")
 
     mat_deck = sau.make_pbr_mat("Mat_Balcony_SlateDeck", (0.24, 0.27, 0.34, 1.0), metallic=0.05, roughness=0.42)
     mat_concrete = sau.make_pbr_mat("Mat_Balcony_Concrete", (0.48, 0.50, 0.55, 1.0), metallic=0.0, roughness=0.72)
@@ -50,8 +50,12 @@ def build_night_balcony() -> None:
     mat_glass = sau.make_pbr_mat("Mat_Balcony_GlassRail", (0.58, 0.74, 0.92, 0.26), metallic=0.0, roughness=0.10)
     mat_fairy_glow = sau.make_pbr_mat("Mat_Balcony_FairyGlow", (1.0, 0.90, 0.66, 1.0), metallic=0.0, roughness=0.22, emission=(1.0, 0.80, 0.46), emission_strength=3.2)
     mat_deck_led = sau.make_pbr_mat("Mat_Balcony_DeckLed", (0.45, 0.82, 1.0, 1.0), metallic=0.0, roughness=0.25, emission=(0.45, 0.78, 1.0), emission_strength=1.8)
+    mat_cove_glow = sau.make_pbr_mat("Mat_Balcony_CoveGlow", (1.0, 0.84, 0.54, 1.0), metallic=0.0, roughness=0.30, emission=(1.0, 0.76, 0.42), emission_strength=2.0)
     mat_lantern_glow = sau.make_pbr_mat("Mat_Balcony_LanternGlow", (1.0, 0.82, 0.48, 1.0), metallic=0.0, roughness=0.25, emission=(1.0, 0.72, 0.34), emission_strength=2.8)
-    mat_skyline = sau.make_pbr_mat("Mat_Balcony_Skyline", (0.09, 0.11, 0.20, 1.0), metallic=0.10, roughness=0.82, emission=(0.92, 0.86, 0.74), emission_strength=0.95)
+    mat_veil = sau.make_pbr_mat("Mat_Balcony_HorizonVeil", (0.76, 0.84, 1.0, 0.07), metallic=0.0, roughness=0.90)
+    mat_ext_sil = sau.make_pbr_mat("Mat_Balcony_ExteriorSilhouette", (0.014, 0.018, 0.030, 1.0), metallic=0.08, roughness=0.86)
+    mat_ext_glow = sau.make_pbr_mat("Mat_Balcony_ExteriorWarmGlow", (1.0, 0.80, 0.46, 1.0), metallic=0.0, roughness=0.32, emission=(1.0, 0.74, 0.38), emission_strength=1.5)
+    mat_skyline = sau.make_pbr_mat("Mat_Balcony_Skyline", (0.94, 0.96, 1.0, 1.0), metallic=0.0, roughness=0.92, emission=(0.90, 0.90, 0.96), emission_strength=0.45)
     mat_beacon = sau.make_pbr_mat("Mat_Balcony_RedBeacon", (1.0, 0.22, 0.32, 1.0), metallic=0.0, roughness=0.20, emission=(1.0, 0.22, 0.32), emission_strength=3.5)
 
     stage_root = bpy.data.objects.new("NightBalconyStageAsset", None)
@@ -77,26 +81,31 @@ def build_night_balcony() -> None:
     sau.add_beveled_box_u(bm, uv, 0, Vector((-2.60, 0.20, -2.39)), Vector((2.60, 0.24, -2.33)), bevel=0.005)
     for px in (-2.58, -1.72, -0.86, 0.0, 0.86, 1.72, 2.58):
         sau.add_beveled_box_u(bm, uv, 0, Vector((px - 0.028, 0.14, -2.39)), Vector((px + 0.028, 1.04, -2.33)), bevel=0.005)
+        # Architectural brushed-steel glass-rail clamp clips on each post
+        for cy in (0.36, 0.88):
+            sau.add_beveled_box_u(bm, uv, 0, Vector((px - 0.052, cy - 0.024, -2.385)), Vector((px + 0.052, cy + 0.024, -2.335)), bevel=0.004)
     # Side balustrade handrails (|x| = 2.60)
     for sx in (-2.60, 2.60):
         sau.add_beveled_box_u(bm, uv, 0, Vector((sx - 0.035, 1.02, -2.38)), Vector((sx + 0.035, 1.08, 1.65)), bevel=0.007)
         for pz in (-1.50, -0.50, 0.50, 1.50):
             sau.add_beveled_box_u(bm, uv, 0, Vector((sx - 0.028, 0.14, pz - 0.028)), Vector((sx + 0.028, 1.04, pz + 0.028)), bevel=0.005)
 
-    # Cedar rooftop pergola corner columns & open overhead framing beams (keeps central sky wide open!)
+    # Cedar rooftop pergola corner columns + steel corner gussets + open overhead framing beams
     for sx in (-2.58, 2.58):
         for pz in (-2.34, 0.85):
             sau.add_beveled_box_u(bm, uv, 1, Vector((sx - 0.075, 0.12, pz - 0.075)), Vector((sx + 0.075, 2.98, pz + 0.075)), bevel=0.010, uv_scale=0.8)
+            sau.add_beveled_box_u(bm, uv, 0, Vector((sx - 0.088, 2.82, pz - 0.088)), Vector((sx + 0.088, 2.94, pz + 0.088)), bevel=0.006)
         sau.add_beveled_box_u(bm, uv, 1, Vector((sx - 0.085, 2.86, -2.46)), Vector((sx + 0.085, 3.04, 1.05)), bevel=0.010, uv_scale=0.8)
-    # Back header pergola beam & accent side louvers (high at y = 2.96 so sightlines stay sweeping)
+    # Back header pergola beam + recessed warm-amber under-beam LED cove strip
     sau.add_beveled_box_u(bm, uv, 1, Vector((-2.72, 2.88, -2.42)), Vector((2.72, 3.06, -2.26)), bevel=0.010, uv_scale=0.8)
-    railing_obj = sau.create_mesh_obj("Balcony_RailingAndPergola", bm, [mat_steel, mat_cedar], stage_root)
+    sau.add_beveled_box_u(bm, uv, 2, Vector((-2.48, 2.865, -2.36)), Vector((2.48, 2.885, -2.32)), bevel=0.002)
+    railing_obj = sau.create_mesh_obj("Balcony_RailingAndPergola", bm, [mat_steel, mat_cedar, mat_cove_glow], stage_root)
 
     # Smoked glass balustrade panels (separate object for clean alpha blending)
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
     sau.add_quad_u(bm, uv, 0, Vector((-2.56, 0.24, -2.36)), Vector((2.56, 0.24, -2.36)), Vector((2.56, 1.02, -2.36)), Vector((-2.56, 1.02, -2.36)), Vector((0, 0, 1)))
-    glass_obj = sau.create_mesh_obj("Balcony_GlassRail", bm, [mat_glass], stage_root)
+    glass_obj = sau.create_mesh_obj("Balcony_GlassRail", bm, [mat_glass], stage_root, recalc_normals=False)
 
     # 3. Draped Catenary Festoon Fairy String Lights (15 warm glowing Edison bulbs cleanly framing upper sky!)
     bm = bmesh.new()
@@ -162,23 +171,36 @@ def build_night_balcony() -> None:
         stage_root,
     )
 
-    # 5. Layered 3D Tokyo-Inspired Distant Skyline Silhouette (horizon below upper HDRI starry sky!)
+    # 5A. Layer 1 Foreground Exterior Rooftop Architectural Silhouettes (neighboring parapet ledges, gables, HVAC & outer beacons)
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
-    # Lower horizon base skirt so camera never sees void under railing
-    sau.add_beveled_box_u(bm, uv, 0, Vector((-14.0, -4.2, -9.8)), Vector((14.0, -0.15, -4.6)), bevel=0.02, uv_scale=0.25)
-    towers = [
-        (-6.2, -7.2, 1.35, 2.35, False), (-4.6, -6.5, 1.15, 2.95, True), (-3.1, -7.8, 1.45, 2.15, False),
-        (-1.8, -6.9, 1.05, 3.25, True), (-0.4, -8.2, 1.50, 2.40, False), (0.9, -6.7, 1.10, 3.10, True),
-        (2.3, -7.5, 1.35, 2.55, False), (3.8, -6.6, 1.20, 3.35, True), (5.3, -7.4, 1.40, 2.25, False),
-        (6.8, -7.0, 1.30, 2.75, False),
-    ]
-    for tx, tz, tw, th, has_beacon in towers:
-        sau.add_beveled_box_u(bm, uv, 0, Vector((tx - tw * 0.5, -2.5, tz - 0.55)), Vector((tx + tw * 0.5, th, tz + 0.55)), bevel=0.02, uv_scale=0.45)
-        if has_beacon:
-            sau.add_cylinder_u(bm, uv, 0, Vector((tx, th, tz)), 0.03, 0.015, 0.45, segs=8)
-            sau.add_uv_sphere_u(bm, uv, 1, Vector((tx, th + 0.46, tz)), 0.055, segs=10, rings=8)
-    skyline_obj = sau.create_mesh_obj("Balcony_Skyline", bm, [mat_skyline, mat_beacon], stage_root)
+    # Flanking neighboring rooftop parapets & penthouse mechanical gables (kept low & outer so Tokyo Bay horizon stays sweeping!)
+    sau.add_gable_roof_silhouette_u(bm, uv, 0, -6.80, -3.25, -2.40, 0.24, 0.56, -5.40, -3.70)
+    sau.add_gable_roof_silhouette_u(bm, uv, 0, 3.25, 6.80, -2.40, 0.22, 0.54, -5.40, -3.70)
+    # Flat stepped rooftop parapet coping decks holding AC condenser units cleanly (dark silhouette grilles, never emissive!)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-4.25, -2.20, -3.70)), Vector((-2.90, 0.24, -3.25)), bevel=0.012)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((2.90, -2.20, -3.70)), Vector((4.25, 0.22, -3.25)), bevel=0.012)
+    sau.add_rooftop_ac_unit_u(bm, uv, 0, 0, Vector((-3.55, 0.24, -3.48)), width=0.52, height=0.34, depth=0.28)
+    sau.add_rooftop_ac_unit_u(bm, uv, 0, 0, Vector((3.60, 0.22, -3.48)), width=0.48, height=0.32, depth=0.26)
+    sau.add_beveled_box_u(bm, uv, 1, Vector((-3.32, -0.06, -3.24)), Vector((-3.08, 0.14, -3.22)), bevel=0.002)
+    sau.add_beveled_box_u(bm, uv, 1, Vector((3.12, -0.08, -3.24)), Vector((3.36, 0.12, -3.22)), bevel=0.002)
+    # Slender outer rooftop radio mast + red aviation beacons flanking distant skyline
+    for bx, bz, bh in ((-4.35, -4.6, 1.85), (4.45, -4.7, 1.75)):
+        sau.add_cylinder_u(bm, uv, 0, Vector((bx, 0.35, bz)), 0.028, 0.012, bh, segs=8)
+        sau.add_uv_sphere_u(bm, uv, 2, Vector((bx, 0.35 + bh + 0.03, bz)), 0.046, segs=10, rings=8)
+    fg_ext_obj = sau.create_mesh_obj("Balcony_Exterior_Foreground", bm, [mat_ext_sil, mat_ext_glow, mat_beacon], stage_root)
+
+    # 5B. Layer 2 Midground High-Res Painted Day/Sunset/Night Tokyo Bay Panorama Arc (zero flat dot-grid boxes, wide orbit coverage!)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_curved_vista_arc_u(bm, uv, 0, Vector((0.0, 0.0, 0.25)), radius=8.8, y_min=-2.60, y_max=6.40, half_angle_deg=88.0, segs_u=48, segs_v=8)
+    skyline_obj = sau.create_mesh_obj("Balcony_Skyline", bm, [mat_skyline], stage_root, recalc_normals=False)
+
+    # 5C. Layer 3 Soft Exterior Horizon Bloom Veil positioned cleanly BETWEEN foreground silhouettes and distant bay skyline
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_curved_vista_arc_u(bm, uv, 0, Vector((0.0, 0.0, 0.10)), radius=6.6, y_min=0.15, y_max=2.35, half_angle_deg=76.0, segs_u=28, segs_v=4)
+    veil_obj = sau.create_mesh_obj("Balcony_Horizon_Veil", bm, [mat_veil], stage_root, recalc_normals=False)
 
     # 6. Bake Cycles OIDN Day / Sunset / Night GI Lightmaps
     def setup_balcony_lights(mode: str, w_bg, add_area, add_point):
@@ -213,7 +235,7 @@ def build_night_balcony() -> None:
             (railing_obj, (0.52, 0.02, 0.98, 0.48)),
             (furn_obj, (0.02, 0.52, 0.98, 0.98)),
         ],
-        [glass_obj, fairy_obj, skyline_obj],
+        [glass_obj, fairy_obj, veil_obj, fg_ext_obj, skyline_obj],
         setup_balcony_lights,
         gi_size=1024,
         samples=96,

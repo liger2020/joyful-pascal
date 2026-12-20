@@ -25,7 +25,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: 7e78e545fe92d6041b351fb59f5da241, type: 3}
+        m_Texture: {fileID: 2800000, guid: d769dd995ac4f4e41947d2ac2c25496c, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
@@ -33,7 +33,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _EmissionMap:
-        m_Texture: {fileID: 2800000, guid: 7e78e545fe92d6041b351fb59f5da241, type: 3}
+        m_Texture: {fileID: 2800000, guid: d769dd995ac4f4e41947d2ac2c25496c, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _GiDayMap:
@@ -49,7 +49,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaBlendMap:
-        m_Texture: {fileID: 2800000, guid: d769dd995ac4f4e41947d2ac2c25496c, type: 3}
+        m_Texture: {fileID: 2800000, guid: ec3bc1be7fa3f8b4f8a5699aae374e0e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _VistaRefractMap:
@@ -75,8 +75,8 @@ Material:
     - _RimIntensity: 0
     - _RimPower: 4.2
     - _SkyGradientMode: 2
-    - _SkyStarIntensity: 0
-    - _SkyWindowLightScale: 0.047424074
+    - _SkyStarIntensity: 0.2895036
+    - _SkyWindowLightScale: 0.6204924
     - _SoftDecalMode: 0
     - _SpecIntensity: 0.08
     - _SpecSize: 0.9
@@ -85,19 +85,19 @@ Material:
     - _TeaLiquidMode: 0
     - _UseGiLightmap: 0
     - _VelvetSheen: 0
-    - _VistaBlend: 0.7424075
+    - _VistaBlend: 0.85148114
     - _WeatherGlowIntensity: 0
     - _ZWrite: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
-    - _EmissionColor: {r: 0.25, g: 0.25, b: 0.25, a: 0.25}
+    - _EmissionColor: {r: 0.114851885, g: 0.114851885, b: 0.114851885, a: 0.114851885}
     - _OutlineColor: {r: 0.08, g: 0.11, b: 0.18, a: 1}
     - _RimColor: {r: 0.45, g: 0.85, b: 0.95, a: 1}
     - _ShadeColor: {r: 0.64, g: 0.68, b: 0.8, a: 1}
-    - _SkyBuildingTint: {r: 0.24, g: 0.30742407, b: 0.43484816, a: 1}
-    - _SkyHorizonColor: {r: 0.82182217, g: 0.90484816, b: 0.93302596, a: 1}
-    - _SkySunMoonColor: {r: 1, g: 0.9722722, b: 0.8690889, a: 1}
-    - _SkyTopColor: {r: 0.21606295, g: 0.55606294, b: 0.93545556, a: 1}
+    - _SkyBuildingTint: {r: 0.15485188, g: 0.14821859, b: 0.26970378, a: 1}
+    - _SkyHorizonColor: {r: 0.95584065, g: 0.594952, b: 0.43802246, a: 1}
+    - _SkySunMoonColor: {r: 1, g: 0.7926741, b: 0.49128905, a: 1}
+    - _SkyTopColor: {r: 0.21405925, g: 0.21346678, b: 0.51128906, a: 1}
     - _SpecColor: {r: 1, g: 0.97999996, b: 0.94, a: 1}
     - _WeatherGlowColor: {r: 0, g: 0, b: 0, a: 1}
   m_BuildTextureStacks: []

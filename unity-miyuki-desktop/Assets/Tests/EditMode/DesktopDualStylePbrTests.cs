@@ -1201,6 +1201,231 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 "Skin material with allowGenericFallback=false must not silently inherit a generic character ILM.");
         }
 
+        [Test]
+        public void RoundL3_StageDirectionalBounceSh_LayeredVistas_AndCozyDeskValueHierarchy()
+        {
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var backdrop = UnityEngine.Object.FindAnyObjectByType<MiyukiBackdropController>();
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            Assert.That(backdrop, Is.Not.Null);
+            Assert.That(envDir, Is.Not.Null);
+
+            // 1. CozyStudyDesk remains 100% JoyfulPascal/AnimeCelToon with attenuated holo emission & soft window frame rim
+            Transform cozyRoot = backdrop.transform.Find("CozyStudyDeskRoot");
+            Assert.That(cozyRoot, Is.Not.Null);
+            bool foundAttenuatedHolo = false;
+            bool foundSoftWinFrame = false;
+            foreach (MeshRenderer mr in cozyRoot.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                foreach (Material m in mr.sharedMaterials)
+                {
+                    if (m == null || m.shader == null) continue;
+                    Assert.That(m.shader.name, Is.EqualTo("JoyfulPascal/AnimeCelToon"),
+                        $"CozyStudyDesk lock violated on '{mr.name}': found '{m.shader.name}'.");
+                    string lower = m.name.ToLowerInvariant();
+                    if (lower.Contains("holo_cad") || lower.Contains("holo_subscreen"))
+                    {
+                        Color em = m.GetColor("_EmissionColor");
+                        Assert.That(em.g, Is.LessThan(0.50f), $"Expected attenuated holo emission on {m.name}, got {em}");
+                        foundAttenuatedHolo = true;
+                    }
+                    if (lower.Contains("window_creamframe"))
+                    {
+                        Assert.That(m.GetFloat("_RimIntensity"), Is.LessThanOrEqualTo(0.06f),
+                            $"Window muntin frame {m.name} must keep low rim to avoid bright halo behind silhouette.");
+                        foundSoftWinFrame = true;
+                    }
+                }
+            }
+            Assert.That(foundAttenuatedHolo, Is.True, "Missing CozyStudyDesk holographic monitor material.");
+            Assert.That(foundSoftWinFrame, Is.True, "Missing CozyStudyDesk window muntin frame material.");
+
+            // 2. All 3 authored stages have 3-depth layered vistas (_VistaMode=1 w/ Day/Sunset/Night + _VistaMode=2 veil + foreground silhouettes)
+            (string rootName, string vistaObj, string fgObj, string veilObj)[] vistaStages =
+            {
+                ("ModernLoftRoot", "Loft_Exterior_Skyline", "Loft_Exterior_Foreground", "Loft_Window_BloomVeil"),
+                ("CafeWindowRoot", "Cafe_Exterior_Street", "Cafe_Exterior_Foreground", "Cafe_Window_BloomVeil"),
+                ("NightBalconyRoot", "Balcony_Skyline", "Balcony_Exterior_Foreground", "Balcony_Horizon_Veil")
+            };
+            foreach (var (rootName, vistaObj, fgObj, veilObj) in vistaStages)
+            {
+                Transform stageTf = backdrop.transform.Find(rootName);
+                Assert.That(stageTf, Is.Not.Null, $"Missing authored stage root {rootName}");
+                MeshRenderer vistaMr = FindDescendantMr(stageTf, vistaObj);
+                MeshRenderer fgMr = FindDescendantMr(stageTf, fgObj);
+                MeshRenderer veilMr = FindDescendantMr(stageTf, veilObj);
+                Assert.That(vistaMr, Is.Not.Null, $"{rootName} missing midground panorama '{vistaObj}'");
+                Assert.That(fgMr, Is.Not.Null, $"{rootName} missing foreground silhouettes '{fgObj}'");
+                Assert.That(veilMr, Is.Not.Null, $"{rootName} missing bloom veil '{veilObj}'");
+
+                Material vMat = vistaMr.sharedMaterial;
+                Assert.That(vMat, Is.Not.Null);
+                Assert.That(vMat.shader.name, Is.EqualTo("JoyfulPascal/MiyukiArchitecturalStage"));
+                Assert.That(vMat.GetFloat("_VistaMode"), Is.EqualTo(1f).Within(0.01f), $"{rootName} vista must enable _VistaMode=1.");
+                Texture tDay = vMat.GetTexture("_GiDayMap");
+                Texture tSun = vMat.GetTexture("_GiSunsetMap");
+                Texture tNgt = vMat.GetTexture("_GiNightMap");
+                Assert.That(tDay, Is.Not.Null, $"{rootName} missing Day vista texture.");
+                Assert.That(tSun, Is.Not.Null, $"{rootName} missing Sunset vista texture.");
+                Assert.That(tNgt, Is.Not.Null, $"{rootName} missing Night vista texture.");
+                Assert.That(tDay.width, Is.EqualTo(1536));
+                Assert.That(tDay.height, Is.EqualTo(864));
+
+                Material veilMat = veilMr.sharedMaterial;
+                Assert.That(veilMat, Is.Not.Null);
+                Assert.That(veilMat.GetFloat("_VistaMode"), Is.EqualTo(2f).Within(0.01f), $"{rootName} veil must enable _VistaMode=2.");
+
+                Material silMat = fgMr.sharedMaterial;
+                Assert.That(silMat, Is.Not.Null);
+                Assert.That(silMat.GetColor("_BaseColor").maxColorComponent, Is.LessThanOrEqualTo(0.28f),
+                    $"{rootName} exterior silhouette must stay dark calibrated, got {silMat.GetColor("_BaseColor")}");
+                Assert.That(silMat.GetFloat("_IblIntensity"), Is.LessThanOrEqualTo(0.25f),
+                    $"{rootName} exterior silhouette IBL must stay matte to prevent washed-out grey triangles.");
+            }
+
+            // 3. Per-stage x per-WorkPeriod tri-band directional bounce SH: 4 stages x 4 periods = 16 finite distinct palettes
+            StudioBackdropPreset[] stages =
+            {
+                StudioBackdropPreset.CozyStudyDesk,
+                StudioBackdropPreset.ModernLoft,
+                StudioBackdropPreset.CafeWindow,
+                StudioBackdropPreset.NightBalcony
+            };
+            WorkPeriod[] periods = { WorkPeriod.Morning, WorkPeriod.Noon, WorkPeriod.Sunset, WorkPeriod.Night };
+            var palettes = new Dictionary<(StudioBackdropPreset, WorkPeriod), MiyukiEnvironmentDirector.StageDirectionalBounceSh>();
+
+            try
+            {
+                foreach (StudioBackdropPreset st in stages)
+                {
+                    backdrop.SetPreset(st);
+                    foreach (WorkPeriod wp in periods)
+                    {
+                        envDir.SetWorkPeriod(wp, immediate: true);
+                        var sh = envDir.LastAppliedStageBounceSh;
+                        Assert.That(envDir.LastAppliedBounceStage, Is.EqualTo(st));
+                        Assert.That(sh.IsFinite(), Is.True, $"Non-finite bounce SH for {st}/{wp}");
+                        Assert.That(sh.dominantBounceDir.magnitude, Is.EqualTo(1f).Within(0.01f));
+                        Assert.That(RenderSettings.ambientMode, Is.EqualTo(AmbientMode.Trilight));
+                        AssertColorFiniteBounded(RenderSettings.ambientSkyColor, $"{st}/{wp} ambientSky");
+                        AssertColorFiniteBounded(RenderSettings.ambientEquatorColor, $"{st}/{wp} ambientEquator");
+                        AssertColorFiniteBounded(RenderSettings.ambientGroundColor, $"{st}/{wp} ambientGround");
+                        Assert.That(Shader.GetGlobalColor("_MiyukiStageBounceSky").maxColorComponent, Is.GreaterThan(0.05f));
+                        Assert.That(Shader.GetGlobalColor("_MiyukiStageBounceGround").maxColorComponent, Is.GreaterThan(0.05f));
+                        palettes[(st, wp)] = sh;
+                    }
+                }
+
+                // Distinctness across stages for every period
+                foreach (WorkPeriod wp in periods)
+                {
+                    for (int a = 0; a < stages.Length; a++)
+                    {
+                        for (int b = a + 1; b < stages.Length; b++)
+                        {
+                            float dist = BouncePaletteDistance(palettes[(stages[a], wp)], palettes[(stages[b], wp)]);
+                            Assert.That(dist, Is.GreaterThan(0.08f),
+                                $"Bounce SH too similar between {stages[a]} and {stages[b]} at {wp} (dist={dist:F4}).");
+                        }
+                    }
+                }
+
+                // Distinctness across periods for every stage
+                foreach (StudioBackdropPreset st in stages)
+                {
+                    for (int a = 0; a < periods.Length; a++)
+                    {
+                        for (int b = a + 1; b < periods.Length; b++)
+                        {
+                            float dist = BouncePaletteDistance(palettes[(st, periods[a])], palettes[(st, periods[b])]);
+                            Assert.That(dist, Is.GreaterThan(0.08f),
+                                $"Bounce SH too similar between {periods[a]} and {periods[b]} on {st} (dist={dist:F4}).");
+                        }
+                    }
+                }
+
+                // 4. Smooth continuous hour interpolation & daylight emissive dimming on DeckLed / StreetLampGlow / CoveGlow
+                var noonState = MiyukiEnvironmentDirector.GetPaletteForPeriod(WorkPeriod.Noon);
+                var twilightSh = MiyukiEnvironmentDirector.EvaluateStageDirectionalBounceShForHour(
+                    StudioBackdropPreset.NightBalcony, 16.75f, noonState);
+                var balcNoon = palettes[(StudioBackdropPreset.NightBalcony, WorkPeriod.Noon)];
+                var balcSunset = palettes[(StudioBackdropPreset.NightBalcony, WorkPeriod.Sunset)];
+                Assert.That(twilightSh.IsFinite(), Is.True);
+                Assert.That(BouncePaletteDistance(twilightSh, balcNoon), Is.GreaterThan(0.04f));
+                Assert.That(BouncePaletteDistance(twilightSh, balcSunset), Is.GreaterThan(0.04f));
+
+                backdrop.SetPreset(StudioBackdropPreset.NightBalcony);
+                envDir.SetWorkPeriod(WorkPeriod.Noon, immediate: true);
+                Material deckLed = FindStageMaterialByName(backdrop.transform.Find("NightBalconyRoot"), "DeckLed");
+                Assert.That(deckLed, Is.Not.Null, "Missing Mat_Balcony_DeckLed.");
+                float noonDeckEm = deckLed.GetColor("_EmissionColor").maxColorComponent;
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                float nightDeckEm = deckLed.GetColor("_EmissionColor").maxColorComponent;
+                Assert.That(noonDeckEm, Is.LessThan(nightDeckEm * 0.35f),
+                    $"NightBalcony DeckLed must dim in Daylight (Noon={noonDeckEm:F3}, Night={nightDeckEm:F3}).");
+
+                backdrop.SetPreset(StudioBackdropPreset.CafeWindow);
+                envDir.SetWorkPeriod(WorkPeriod.Noon, immediate: true);
+                Material streetLamp = FindStageMaterialByName(backdrop.transform.Find("CafeWindowRoot"), "StreetLampGlow");
+                Assert.That(streetLamp, Is.Not.Null, "Missing Mat_Cafe_StreetLampGlow.");
+                float noonLampEm = streetLamp.GetColor("_EmissionColor").maxColorComponent;
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                float nightLampEm = streetLamp.GetColor("_EmissionColor").maxColorComponent;
+                Assert.That(noonLampEm, Is.LessThan(nightLampEm * 0.35f),
+                    $"Cafe StreetLampGlow must dim in Daylight (Noon={noonLampEm:F3}, Night={nightLampEm:F3}).");
+            }
+            finally
+            {
+                backdrop.SetPreset(StudioBackdropPreset.CozyStudyDesk);
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+        }
+
+        private static Material FindStageMaterialByName(Transform root, string contains)
+        {
+            if (root == null) return null;
+            foreach (MeshRenderer mr in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr == null || mr.sharedMaterials == null) continue;
+                foreach (Material m in mr.sharedMaterials)
+                {
+                    if (m != null && m.name.IndexOf(contains, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return m;
+                }
+            }
+            return null;
+        }
+
+        private static MeshRenderer FindDescendantMr(Transform root, string name)
+        {
+            foreach (MeshRenderer mr in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr != null && string.Equals(mr.gameObject.name, name, StringComparison.OrdinalIgnoreCase))
+                    return mr;
+            }
+            return null;
+        }
+
+        private static void AssertColorFiniteBounded(Color c, string label)
+        {
+            Assert.That(float.IsNaN(c.r) || float.IsInfinity(c.r), Is.False, $"{label}.r non-finite");
+            Assert.That(float.IsNaN(c.g) || float.IsInfinity(c.g), Is.False, $"{label}.g non-finite");
+            Assert.That(float.IsNaN(c.b) || float.IsInfinity(c.b), Is.False, $"{label}.b non-finite");
+            Assert.That(c.r, Is.InRange(0.01f, 1.5f), $"{label}.r out of bounds");
+            Assert.That(c.g, Is.InRange(0.01f, 1.5f), $"{label}.g out of bounds");
+            Assert.That(c.b, Is.InRange(0.01f, 1.5f), $"{label}.b out of bounds");
+        }
+
+        private static float BouncePaletteDistance(
+            in MiyukiEnvironmentDirector.StageDirectionalBounceSh a,
+            in MiyukiEnvironmentDirector.StageDirectionalBounceSh b)
+        {
+            return Vector4.Distance((Vector4)a.skyTopBounce, (Vector4)b.skyTopBounce)
+                + Vector4.Distance((Vector4)a.windowHorizonBounce, (Vector4)b.windowHorizonBounce)
+                + Vector4.Distance((Vector4)a.warmFloorBounce, (Vector4)b.warmFloorBounce)
+                + Vector4.Distance((Vector4)a.characterRimTint, (Vector4)b.characterRimTint);
+        }
+
         private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)
         {
             var go = Track(new GameObject(goName));

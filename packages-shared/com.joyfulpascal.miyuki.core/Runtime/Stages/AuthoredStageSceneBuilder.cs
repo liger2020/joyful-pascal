@@ -69,6 +69,7 @@ namespace JoyfulPascal.Miyuki.Core
                 bool isNormal = assetPath.EndsWith("_Normal.png", StringComparison.OrdinalIgnoreCase);
                 bool isMas = assetPath.EndsWith("_MAS.png", StringComparison.OrdinalIgnoreCase);
                 bool isGi = assetPath.IndexOf("GI_Lightmap_", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isVista = assetPath.IndexOf("_Vista_", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool dirty = false;
 
                 if (isNormal)
@@ -83,9 +84,16 @@ namespace JoyfulPascal.Miyuki.Core
                     if (imp.sRGBTexture != wantSrgb) { imp.sRGBTexture = wantSrgb; dirty = true; }
                 }
 
-                TextureWrapMode wantWrap = isGi ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+                TextureWrapMode wantWrap = (isGi || isVista) ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
                 if (imp.wrapMode != wantWrap) { imp.wrapMode = wantWrap; dirty = true; }
-                if (imp.maxTextureSize < 1024) { imp.maxTextureSize = 1024; dirty = true; }
+                int wantMaxSize = isVista ? 2048 : 1024;
+                if (imp.maxTextureSize < wantMaxSize) { imp.maxTextureSize = wantMaxSize; dirty = true; }
+                if (isVista)
+                {
+                    if (imp.npotScale != TextureImporterNPOTScale.None) { imp.npotScale = TextureImporterNPOTScale.None; dirty = true; }
+                    if (imp.filterMode != FilterMode.Trilinear) { imp.filterMode = FilterMode.Trilinear; dirty = true; }
+                    if (imp.anisoLevel < 4) { imp.anisoLevel = 4; dirty = true; }
+                }
 
                 TextureImporterCompression wantComp = isGi ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
                 if (imp.textureCompression != wantComp) { imp.textureCompression = wantComp; dirty = true; }
@@ -177,6 +185,8 @@ namespace JoyfulPascal.Miyuki.Core
                 bool isExterior = mr.gameObject.name.IndexOf("Skyline", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                   mr.gameObject.name.IndexOf("Exterior", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool isGlassObj = mr.gameObject.name.IndexOf("Glass", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isVeilObj = mr.gameObject.name.IndexOf("Veil", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isSheerObj = mr.gameObject.name.IndexOf("Sheer", StringComparison.OrdinalIgnoreCase) >= 0;
 
                 Material[] origMats = mr.sharedMaterials;
                 if (origMats == null || origMats.Length == 0) continue;
@@ -198,13 +208,15 @@ namespace JoyfulPascal.Miyuki.Core
                             useGi ? giSunset : null,
                             useGi ? giNight : null,
                             isExterior,
-                            isGlassObj);
+                            isGlassObj,
+                            isVeilObj,
+                            isSheerObj);
                         matCache[cacheKey] = targetMat;
                     }
                     newMats[i] = targetMat;
                 }
                 mr.sharedMaterials = newMats;
-                if (isGlassObj || isExterior)
+                if (isGlassObj || isExterior || isVeilObj || isSheerObj)
                 {
                     mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     mr.receiveShadows = false;
@@ -225,7 +237,9 @@ namespace JoyfulPascal.Miyuki.Core
             Texture2D giSunset,
             Texture2D giNight,
             bool isExterior,
-            bool isGlassObj)
+            bool isGlassObj,
+            bool isVeilObj = false,
+            bool isSheerObj = false)
         {
             string safeName = rawMatName.Replace(" (Instance)", string.Empty).Replace("/", "_").Trim();
             string matPath = $"Assets/Materials/AuthoredStages/{stageFolder}/{safeName}.mat";
@@ -251,11 +265,16 @@ namespace JoyfulPascal.Miyuki.Core
             Color emissionCol = (srcMat != null && srcMat.HasProperty("_EmissionColor")) ? srcMat.GetColor("_EmissionColor") : Color.black;
 
             string lower = safeName.ToLowerInvariant();
+            bool isVistaPanorama = lower.Contains("skyline") || lower.Contains("exteriorstreet") || lower.Contains("vistapanorama");
+            bool isBloomVeil = isVeilObj || lower.Contains("windowveil") || lower.Contains("horizonveil");
+            bool isSheerCurtain = isSheerObj || lower.Contains("sheercurtain");
+            bool isExteriorSil = lower.Contains("exteriorsilhouette");
+
             string texStem = ResolvePbrTextureStem(stageFolder, lower);
             Texture2D albedoTex = !string.IsNullOrEmpty(texStem) ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{artPrefix}/{texStem}_Albedo.png") : null;
             Texture2D normalTex = !string.IsNullOrEmpty(texStem) ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{artPrefix}/{texStem}_Normal.png") : null;
             Texture2D masTex = !string.IsNullOrEmpty(texStem) ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{artPrefix}/{texStem}_MAS.png") : null;
-            Texture2D emissiveTex = ResolveEmissiveTexture(stageFolder, lower, artPrefix);
+            Texture2D emissiveTex = isVistaPanorama ? null : ResolveEmissiveTexture(stageFolder, lower, artPrefix);
 
             if (albedoTex != null)
             {
@@ -265,7 +284,26 @@ namespace JoyfulPascal.Miyuki.Core
             else
             {
                 mat.SetTexture("_BaseMap", null);
-                mat.SetColor("_BaseColor", baseCol);
+                Color resolvedBase = baseCol;
+                if (isVistaPanorama)
+                {
+                    resolvedBase = Color.white;
+                }
+                else if (isExteriorSil)
+                {
+                    // Calibrated deep architectural silhouette tone (prevents flat washed-out grey against painted panoramas)
+                    resolvedBase = stageFolder switch
+                    {
+                        "NightBalcony" => new Color(0.11f, 0.13f, 0.20f, 1f),
+                        "CafeWindow" => new Color(0.18f, 0.15f, 0.19f, 1f),
+                        _ => new Color(0.16f, 0.18f, 0.23f, 1f)
+                    };
+                }
+                else if (lower.Contains("glassrail"))
+                {
+                    resolvedBase = new Color(0.24f, 0.34f, 0.48f, 1f);
+                }
+                mat.SetColor("_BaseColor", resolvedBase);
             }
 
             if (normalTex != null)
@@ -308,8 +346,40 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 mat.SetTexture("_EmissionMap", null);
                 mat.DisableKeyword("_EMISSION");
-                Color resolvedEm = ResolveMaterialEmission(lower, emissionCol);
+                Color resolvedEm = isVistaPanorama ? Color.black : ResolveMaterialEmission(lower, emissionCol);
                 mat.SetColor("_EmissionColor", resolvedEm);
+            }
+
+            if (isVistaPanorama)
+            {
+                string vistaPrefix = stageFolder switch
+                {
+                    "ModernLoft" => "Loft",
+                    "CafeWindow" => "Cafe",
+                    _ => "Balcony"
+                };
+                Texture2D vistaDay = AssetDatabase.LoadAssetAtPath<Texture2D>($"{artPrefix}/{vistaPrefix}_Vista_Day.png");
+                Texture2D vistaSunset = AssetDatabase.LoadAssetAtPath<Texture2D>($"{artPrefix}/{vistaPrefix}_Vista_Sunset.png");
+                Texture2D vistaNight = AssetDatabase.LoadAssetAtPath<Texture2D>($"{artPrefix}/{vistaPrefix}_Vista_Night.png");
+                bool hasVistas = vistaDay != null && vistaSunset != null && vistaNight != null;
+
+                mat.SetTexture("_GiDayMap", vistaDay);
+                mat.SetTexture("_GiSunsetMap", vistaSunset);
+                mat.SetTexture("_GiNightMap", vistaNight);
+                mat.SetFloat("_UseBakedGi", 0f);
+                mat.SetFloat("_VistaMode", hasVistas ? 1f : 0f);
+                mat.SetFloat("_VistaExposure", stageFolder == "NightBalcony" ? 1.00f : (stageFolder == "CafeWindow" ? 0.94f : 0.96f));
+                mat.SetFloat("_SheerMode", 0f);
+                mat.SetFloat("_GlassMode", 0f);
+                mat.SetFloat("_FogInfluence", 0.28f);
+                mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+                mat.SetFloat("_ZWrite", 1f);
+                mat.SetFloat("_Cull", 0f);
+                mat.SetOverrideTag("RenderType", "Opaque");
+                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry;
+                EditorUtility.SetDirty(mat);
+                return mat;
             }
 
             bool hasGi = giDay != null && giSunset != null && giNight != null;
@@ -318,14 +388,44 @@ namespace JoyfulPascal.Miyuki.Core
             mat.SetTexture("_GiNightMap", giNight);
             mat.SetFloat("_UseBakedGi", hasGi ? 1f : 0f);
             mat.SetFloat("_GiStrength", 0.95f);
-            mat.SetFloat("_IblIntensity", lower.Contains("brass") || lower.Contains("steel") ? 1.15f : 0.78f);
-            mat.SetFloat("_FogInfluence", isExterior ? 1.0f : (isGlassObj ? 0.40f : 0.12f));
+            mat.SetFloat("_IblIntensity", isExteriorSil ? 0.20f : (lower.Contains("brass") || lower.Contains("steel") ? 1.15f : 0.78f));
+            if (isExteriorSil)
+            {
+                mat.SetFloat("_Metallic", 0.08f);
+                mat.SetFloat("_Smoothness", 0.14f);
+            }
+            mat.SetFloat("_FogInfluence", isExteriorSil ? 0.24f : (isExterior ? 0.85f : (isGlassObj ? 0.40f : 0.12f)));
+            mat.SetFloat("_VistaMode", isBloomVeil ? 2f : 0f);
+            mat.SetFloat("_VistaExposure", 1.0f);
+            mat.SetFloat("_SheerMode", isSheerCurtain ? 1f : 0f);
 
             bool isGlass = isGlassObj || lower.Contains("glass");
-            if (isGlass)
+            if (isBloomVeil)
+            {
+                mat.SetFloat("_GlassMode", 0f);
+                mat.SetFloat("_GlassOpacity", stageFolder == "NightBalcony" ? 0.07f : 0.09f);
+                mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                mat.SetFloat("_ZWrite", 0f);
+                mat.SetFloat("_Cull", 0f);
+                mat.SetOverrideTag("RenderType", "Transparent");
+                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 10;
+            }
+            else if (isSheerCurtain)
+            {
+                mat.SetFloat("_GlassMode", 0f);
+                mat.SetFloat("_GlassOpacity", 0.26f);
+                mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                mat.SetFloat("_ZWrite", 0f);
+                mat.SetFloat("_Cull", 0f);
+                mat.SetOverrideTag("RenderType", "Transparent");
+                mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 5;
+            }
+            else if (isGlass)
             {
                 mat.SetFloat("_GlassMode", 1f);
-                mat.SetFloat("_GlassOpacity", lower.Contains("rail") ? 0.28f : 0.18f);
+                mat.SetFloat("_GlassOpacity", lower.Contains("rail") ? 0.18f : 0.15f);
                 mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
                 mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
                 mat.SetFloat("_ZWrite", 0f);
@@ -414,6 +514,9 @@ namespace JoyfulPascal.Miyuki.Core
             if (lower.Contains("pendantglow")) return new Color(1.0f, 0.78f, 0.44f, 1f) * 2.4f;
             if (lower.Contains("fairyglow")) return new Color(1.0f, 0.82f, 0.48f, 1f) * 2.8f;
             if (lower.Contains("lanternglow")) return new Color(1.0f, 0.74f, 0.36f, 1f) * 2.5f;
+            if (lower.Contains("coveglow")) return new Color(1.0f, 0.82f, 0.48f, 1f) * 1.85f;
+            if (lower.Contains("streetlampglow")) return new Color(1.0f, 0.80f, 0.42f, 1f) * 2.35f;
+            if (lower.Contains("exteriorwarmglow")) return new Color(1.0f, 0.80f, 0.44f, 1f) * 1.45f;
             if (lower.Contains("deckled")) return new Color(0.45f, 0.82f, 1.0f, 1f) * 1.6f;
             if (lower.Contains("beacon")) return new Color(1.0f, 0.22f, 0.32f, 1f) * 3.0f;
             return srcEmission;

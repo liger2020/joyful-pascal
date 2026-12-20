@@ -40,7 +40,7 @@ def build_cafe_window() -> None:
     tex_wall = sau.gen_plaster_pbr(STAGE_NAME, "Cafe_CreamWall", tint=(0.90, 0.84, 0.74), size=512)
     tex_wainscot = sau.gen_parquet_pbr(STAGE_NAME, "Cafe_EspressoWood", tint=(0.28, 0.18, 0.12), size=256)
     tex_cushion = sau.gen_fabric_pbr(STAGE_NAME, "Cafe_CushionFabric", tint=(0.58, 0.34, 0.24), size=256)
-    sau.gen_skyline_emission_tex(STAGE_NAME, "Cafe_Street_Emissive.png", theme="sunset", size=512)
+    sau.ensure_stage_vista_panoramas(STAGE_NAME, "Cafe", "Cafe_Street_Emissive.png", stage_theme="cafe", compat_mode="Sunset")
 
     mat_floor = sau.make_pbr_mat("Mat_Cafe_WoodFloor", (0.50, 0.34, 0.22, 1.0), metallic=0.0, roughness=0.46)
     mat_wall = sau.make_pbr_mat("Mat_Cafe_CreamWall", (0.90, 0.84, 0.74, 1.0), metallic=0.0, roughness=0.76)
@@ -54,8 +54,13 @@ def build_cafe_window() -> None:
     mat_chalkboard = sau.make_pbr_mat("Mat_Cafe_Chalkboard", (0.14, 0.17, 0.16, 1.0), metallic=0.0, roughness=0.88)
     mat_foliage = sau.make_pbr_mat("Mat_Cafe_HerbFoliage", (0.24, 0.48, 0.24, 1.0), metallic=0.0, roughness=0.55)
     mat_pendant_glow = sau.make_pbr_mat("Mat_Cafe_PendantGlow", (1.0, 0.86, 0.58, 1.0), metallic=0.0, roughness=0.24, emission=(1.0, 0.76, 0.42), emission_strength=2.6)
+    mat_cove_glow = sau.make_pbr_mat("Mat_Cafe_CoveGlow", (1.0, 0.86, 0.56, 1.0), metallic=0.0, roughness=0.30, emission=(1.0, 0.78, 0.42), emission_strength=2.0)
+    mat_sheer = sau.make_pbr_mat("Mat_Cafe_SheerCurtain", (0.96, 0.93, 0.86, 0.44), metallic=0.0, roughness=0.88)
     mat_glass = sau.make_pbr_mat("Mat_Cafe_WindowGlass", (0.74, 0.82, 0.88, 0.22), metallic=0.0, roughness=0.08)
-    mat_street = sau.make_pbr_mat("Mat_Cafe_ExteriorStreet", (0.22, 0.19, 0.24, 1.0), metallic=0.0, roughness=0.88, emission=(1.0, 0.72, 0.44), emission_strength=0.72)
+    mat_veil = sau.make_pbr_mat("Mat_Cafe_WindowVeil", (1.0, 0.90, 0.74, 0.09), metallic=0.0, roughness=0.90)
+    mat_ext_sil = sau.make_pbr_mat("Mat_Cafe_ExteriorSilhouette", (0.036, 0.030, 0.038, 1.0), metallic=0.10, roughness=0.84)
+    mat_lamp_ext = sau.make_pbr_mat("Mat_Cafe_StreetLampGlow", (1.0, 0.86, 0.52, 1.0), metallic=0.0, roughness=0.25, emission=(1.0, 0.78, 0.40), emission_strength=2.3)
+    mat_street = sau.make_pbr_mat("Mat_Cafe_ExteriorStreet", (0.96, 0.94, 0.92, 1.0), metallic=0.0, roughness=0.90, emission=(0.98, 0.86, 0.72), emission_strength=0.45)
 
     stage_root = bpy.data.objects.new("CafeWindowStageAsset", None)
     bpy.context.collection.objects.link(stage_root)
@@ -90,25 +95,29 @@ def build_cafe_window() -> None:
     for rz in (-1.55, -0.45, 0.65):
         sau.add_beveled_box_u(bm, uv, 0, Vector((-2.70, 3.04, rz - 0.065)), Vector((2.70, 3.22, rz + 0.065)), bevel=0.008)
 
-    # Timber window mullions + classic European transom bar
+    # Timber window mullions + classic European transom bar + recessed warm brass cove & curtain rod
     for mx in (-1.92, -0.96, 0.0, 0.96, 1.92):
-        sau.add_beveled_box_u(bm, uv, 0, Vector((mx - 0.036, 0.86, -2.14)), Vector((mx + 0.036, 2.76, -2.02)), bevel=0.006)
-    sau.add_beveled_box_u(bm, uv, 0, Vector((-1.95, 2.24, -2.14)), Vector((1.95, 2.31, -2.02)), bevel=0.006)
-    sau.add_beveled_box_u(bm, uv, 0, Vector((-1.95, 2.71, -2.14)), Vector((1.95, 2.78, -2.00)), bevel=0.006)
+        sau.add_beveled_box_u(bm, uv, 0, Vector((mx - 0.036, 0.86, -2.14)), Vector((mx + 0.036, 2.76, -2.01)), bevel=0.007)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-1.95, 2.24, -2.14)), Vector((1.95, 2.31, -2.01)), bevel=0.007)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-1.95, 2.71, -2.14)), Vector((1.95, 2.78, -1.99)), bevel=0.007)
+    # Warm architectural LED cove strip tucked under upper transom & window header
+    sau.add_beveled_box_u(bm, uv, 4, Vector((-1.88, 2.22, -2.03)), Vector((1.88, 2.245, -1.99)), bevel=0.002)
+    sau.add_curved_tube_u(bm, uv, 5, [Vector((-2.02, 2.74, -1.96)), Vector((2.02, 2.74, -1.96))], [0.010, 0.010], segs=12)
 
-    # Exterior cafe striped green-and-cream awning visible outside upper window
+    # Exterior cafe striped green-and-cream awning + scalloped front valance visible outside upper window
     for ai in range(9):
         ax0 = -2.05 + ai * (4.10 / 9.0)
         ax1 = ax0 + (4.10 / 9.0)
         m_idx = 2 if (ai % 2 == 0) else 1
         sau.add_beveled_box_u(bm, uv, m_idx, Vector((ax0, 2.52, -2.72)), Vector((ax1, 2.66, -2.20)), bevel=0.004)
+        sau.add_beveled_box_u(bm, uv, m_idx, Vector((ax0 + 0.01, 2.44, -2.73)), Vector((ax1 - 0.01, 2.54, -2.69)), bevel=0.004)
 
     # Framed cafe chalkboard menu on left wall + floating espresso shelf on right wall
     sau.add_beveled_box_u(bm, uv, 0, Vector((-2.63, 1.32, -1.55)), Vector((-2.56, 2.26, -0.48)), bevel=0.008)
     sau.add_beveled_box_u(bm, uv, 3, Vector((-2.57, 1.38, -1.49)), Vector((-2.54, 2.20, -0.54)), bevel=0.003)
     sau.add_beveled_box_u(bm, uv, 0, Vector((2.38, 1.52, -1.55)), Vector((2.63, 1.56, -0.55)), bevel=0.006)
     sau.add_beveled_box_u(bm, uv, 0, Vector((2.38, 1.94, -1.55)), Vector((2.63, 1.98, -0.55)), bevel=0.006)
-    arch_obj = sau.create_mesh_obj("Cafe_Architecture", bm, [mat_wainscot, mat_wall, mat_awning, mat_chalkboard], stage_root)
+    arch_obj = sau.create_mesh_obj("Cafe_Architecture", bm, [mat_wainscot, mat_wall, mat_awning, mat_chalkboard, mat_cove_glow, mat_brass], stage_root)
 
     # 3. Cafe Furniture & Props (Bistro tables & chairs strictly behind z <= -0.78m!)
     bm = bmesh.new()
@@ -120,12 +129,25 @@ def build_cafe_window() -> None:
         sau.add_lathe_u(bm, uv, 1, Vector((tx, 0.718, tz)), [(0.372, 0.002), (0.378, 0.018), (0.372, 0.032)], segs=32, cap_bottom=False, cap_top=False)
         sau.add_lathe_u(bm, uv, 1, Vector((tx, 0.0, tz)), [(0.23, 0.0), (0.21, 0.03), (0.06, 0.10), (0.036, 0.36), (0.048, 0.44), (0.032, 0.68), (0.14, 0.72)], segs=24)
 
-        # Porcelain latte cup & saucer + butter croissant plate + tiny glass flower bud vase
-        sau.add_lathe_u(bm, uv, 4, Vector((tx - side * 0.11, 0.756, tz + 0.08)), [(0.044, 0.0), (0.066, 0.010), (0.062, 0.013)], segs=22)
-        sau.add_lathe_u(bm, uv, 4, Vector((tx - side * 0.11, 0.766, tz + 0.08)), [(0.030, 0.0), (0.042, 0.038), (0.046, 0.062), (0.041, 0.064)], segs=22, cap_top=False)
+        # Porcelain latte cup & saucer with sculpted handle + brass spoon + croissant plate + sugar jar + bud vase
+        cup_x, cup_z = tx - side * 0.11, tz + 0.08
+        sau.add_lathe_u(bm, uv, 4, Vector((cup_x, 0.756, cup_z)), [(0.044, 0.0), (0.066, 0.010), (0.062, 0.013)], segs=22)
+        sau.add_lathe_u(bm, uv, 4, Vector((cup_x, 0.766, cup_z)), [(0.030, 0.0), (0.042, 0.038), (0.046, 0.062), (0.041, 0.064)], segs=22, cap_top=False)
+        sau.add_curved_tube_u(bm, uv, 4, [
+            Vector((cup_x - side * 0.042, 0.818, cup_z)),
+            Vector((cup_x - side * 0.066, 0.812, cup_z)),
+            Vector((cup_x - side * 0.064, 0.788, cup_z)),
+            Vector((cup_x - side * 0.038, 0.782, cup_z)),
+        ], [0.0045, 0.0045, 0.0045, 0.0045], segs=8)
+        sau.add_beveled_box_u(bm, uv, 1, Vector((cup_x + side * 0.038, 0.766, cup_z + 0.018)), Vector((cup_x + side * 0.112, 0.771, cup_z + 0.028)), bevel=0.001)
         sau.add_lathe_u(bm, uv, 4, Vector((tx + side * 0.12, 0.756, tz - 0.04)), [(0.062, 0.0), (0.088, 0.010), (0.084, 0.014)], segs=22)
         sau.add_uv_sphere_u(bm, uv, 5, Vector((tx + side * 0.12, 0.785, tz - 0.04)), 0.042, Vector((1.45, 0.65, 0.85)), segs=14, rings=8)
+        # Brass-lidded cafe sugar jar + bud vase with leafy stem
+        sau.add_lathe_u(bm, uv, 4, Vector((tx - side * 0.16, 0.756, tz - 0.10)), [(0.028, 0.0), (0.034, 0.030), (0.030, 0.056)], segs=18)
+        sau.add_lathe_u(bm, uv, 1, Vector((tx - side * 0.16, 0.812, tz - 0.10)), [(0.031, 0.0), (0.020, 0.014), (0.008, 0.024)], segs=16)
         sau.add_lathe_u(bm, uv, 1, Vector((tx, 0.756, tz - 0.14)), [(0.024, 0.0), (0.036, 0.045), (0.016, 0.115), (0.022, 0.135)], segs=18)
+        sau.add_arched_leaf_u(bm, uv, 7, Vector((tx, 0.885, tz - 0.14)), yaw_deg=side * 42.0, pitch_deg=64.0, length=0.11, max_width=0.038)
+        sau.add_arched_leaf_u(bm, uv, 7, Vector((tx, 0.885, tz - 0.14)), yaw_deg=-side * 120.0, pitch_deg=58.0, length=0.10, max_width=0.034)
 
         # Two sculpted bentwood cafe chairs tucked neatly beside each table (all z <= -0.96)
         for ch_dir in (-1.0, 1.0):
@@ -173,18 +195,48 @@ def build_cafe_window() -> None:
         stage_root,
     )
 
-    # 4. Cafe Rain-Streaked Window Glass Pane
+    # 4. Cafe Rain-Streaked Window Glass Pane + Soft Sheer Side Curtains + Exterior Bloom Veil
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
     sau.add_quad_u(bm, uv, 0, Vector((-1.92, 0.86, -2.06)), Vector((1.92, 0.86, -2.06)), Vector((1.92, 2.74, -2.06)), Vector((-1.92, 2.74, -2.06)), Vector((0, 0, 1)))
-    glass_obj = sau.create_mesh_obj("Cafe_Window_Glass", bm, [mat_glass], stage_root)
+    glass_obj = sau.create_mesh_obj("Cafe_Window_Glass", bm, [mat_glass], stage_root, recalc_normals=False)
 
-    # 5. Exterior Street Silhouette (warm cafe neighborhood across the street)
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
-    for bx, bz, bw, bh in ((-2.8, -3.8, 1.25, 2.20), (-1.4, -4.1, 1.30, 1.95), (0.1, -4.0, 1.45, 2.35), (1.6, -3.9, 1.35, 2.05), (3.0, -3.8, 1.20, 2.15)):
-        sau.add_beveled_box_u(bm, uv, 0, Vector((bx - bw * 0.5, -0.35, bz - 0.35)), Vector((bx + bw * 0.5, bh, bz + 0.35)), bevel=0.012, uv_scale=0.6)
-    street_obj = sau.create_mesh_obj("Cafe_Exterior_Street", bm, [mat_street], stage_root)
+    sau.add_sheer_curtain_drape_u(bm, uv, 0, -1.92, -1.56, 0.88, 2.73, -1.96, pleats=5, amp=0.024, pinch_side=-1.0)
+    sau.add_sheer_curtain_drape_u(bm, uv, 0, 1.56, 1.92, 0.88, 2.73, -1.96, pleats=5, amp=0.024, pinch_side=1.0)
+    sheer_obj = sau.create_mesh_obj("Cafe_SheerCurtains", bm, [mat_sheer], stage_root, recalc_normals=False)
+
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_quad_u(bm, uv, 0, Vector((3.40, 0.50, -4.35)), Vector((-3.40, 0.50, -4.35)), Vector((-3.40, 3.10, -4.35)), Vector((3.40, 3.10, -4.35)), Vector((0, 0, 1)))
+    veil_obj = sau.create_mesh_obj("Cafe_Window_BloomVeil", bm, [mat_veil], stage_root, recalc_normals=False)
+
+    # 5A. Layer 1 Foreground Exterior Silhouettes (vintage wrought-iron streetlamps, far flanking gables & overhanging street foliage)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_vintage_streetlamp_u(bm, uv, 0, 1, Vector((-2.02, 0.0, -2.92)), height=2.24, arm_dir_x=1.0)
+    sau.add_vintage_streetlamp_u(bm, uv, 0, 1, Vector((2.02, 0.0, -2.92)), height=2.24, arm_dir_x=-1.0)
+    # Exterior wrought-iron window planter balustrade ledge + far flanking neighboring shopfront gables (never blocking window panes!)
+    sau.add_beveled_box_u(bm, uv, 0, Vector((-2.10, 0.78, -2.42)), Vector((2.10, 0.85, -2.18)), bevel=0.006)
+    sau.add_gable_roof_silhouette_u(bm, uv, 0, -4.75, -2.70, -0.30, 1.48, 1.96, -4.25, -3.35)
+    sau.add_gable_roof_silhouette_u(bm, uv, 0, 2.70, 4.75, -0.30, 1.44, 1.92, -4.25, -3.35)
+    # Leafy street-tree branch silhouettes framing upper outer window corners
+    for side in (-1.0, 1.0):
+        for li in range(8):
+            ang = (15.0 + li * 28.0) if side < 0 else (165.0 - li * 28.0)
+            sau.add_arched_leaf_u(
+                bm, uv, 2,
+                Vector((side * (1.88 - (li % 3) * 0.14), 2.32 - (li % 2) * 0.14, -2.84)),
+                yaw_deg=ang, pitch_deg=-8.0 + (li % 3) * 14.0, length=0.28, max_width=0.11,
+            )
+    fg_ext_obj = sau.create_mesh_obj("Cafe_Exterior_Foreground", bm, [mat_ext_sil, mat_lamp_ext, mat_foliage], stage_root)
+
+    # 5B. Layer 2 Midground High-Res Painted Day/Sunset/Night Anime Cafe Street Panorama Arc (zero dot-grid boxes!)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    sau.add_curved_vista_arc_u(bm, uv, 0, Vector((0.0, 0.0, -0.20)), radius=6.1, y_min=-0.10, y_max=4.80, half_angle_deg=64.0, segs_u=36, segs_v=6)
+    street_obj = sau.create_mesh_obj("Cafe_Exterior_Street", bm, [mat_street], stage_root, recalc_normals=False)
 
     # 6. Bake Cycles OIDN GI Lightmaps (Day, Sunset, Night)
     def setup_cafe_lights(mode: str, w_bg, add_area, add_point):
@@ -218,7 +270,7 @@ def build_cafe_window() -> None:
             (arch_obj, (0.52, 0.02, 0.98, 0.98)),
             (furn_obj, (0.02, 0.52, 0.48, 0.98)),
         ],
-        [glass_obj, street_obj],
+        [glass_obj, sheer_obj, veil_obj, fg_ext_obj, street_obj],
         setup_cafe_lights,
         gi_size=1024,
         samples=96,

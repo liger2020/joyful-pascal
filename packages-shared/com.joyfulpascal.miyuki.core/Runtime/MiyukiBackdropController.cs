@@ -249,7 +249,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void SetDanceStage(bool danceActive, DanceStageMode stageMode)
         {
-            bool stageChanged = danceStageMode != stageMode;
+            bool stageChanged = _isDanceMode != danceActive || danceStageMode != stageMode;
             _isDanceMode = danceActive;
             danceStageMode = stageMode;
             ApplyPresetImmediate();
@@ -492,7 +492,11 @@ namespace JoyfulPascal.Miyuki.Core
                     break;
             }
 
-            _modernLoftStage?.UpdateWorkPeriodVisuals(skyCol, lampBoost);
+            if (modernLoftRoot != null) ModernLoftStage.BindExistingIfNeeded(modernLoftRoot);
+            if (cafeWindowRoot != null) CafeWindowStage.BindExistingIfNeeded(cafeWindowRoot);
+            if (nightBalconyRoot != null) NightBalconyStage.BindExistingIfNeeded(nightBalconyRoot);
+
+            _modernLoftStage?.UpdateWorkPeriodVisuals(period, skyCol, lampBoost);
             _cafeWindowStage?.UpdateWorkPeriodVisuals(period, skyCol, lampBoost);
             _nightBalconyStage?.UpdateWorkPeriodVisuals(period, skyCol, lampBoost);
             _gaussianSplatStage?.UpdateWorkPeriodVisuals(period, skyCol, lampBoost);

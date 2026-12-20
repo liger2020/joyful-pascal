@@ -14,6 +14,8 @@ namespace JoyfulPascal.Miyuki.Core
         private Light[] _scenePracticalLights;
         private Material _cafeWindowSkyMat;
         private Material _cafePendantGlowMat;
+        private Material _cafeCoveGlowMat;
+        private Material _cafeStreetLampGlowMat;
         private Material[] _cafeBokehMats;
 
         public CafeWindowStageBuilder(List<UnityEngine.Object> ownedAssets)
@@ -27,6 +29,8 @@ namespace JoyfulPascal.Miyuki.Core
             _scenePracticalLights = null;
             _cafeWindowSkyMat = null;
             _cafePendantGlowMat = null;
+            _cafeCoveGlowMat = null;
+            _cafeStreetLampGlowMat = null;
             _cafeBokehMats = null;
         }
 
@@ -51,6 +55,10 @@ namespace JoyfulPascal.Miyuki.Core
                     string mn = mat.name ?? string.Empty;
                     if (_cafePendantGlowMat == null && mn.IndexOf("PendantGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
                         _cafePendantGlowMat = mat;
+                    else if (_cafeCoveGlowMat == null && mn.IndexOf("CoveGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _cafeCoveGlowMat = mat;
+                    else if (_cafeStreetLampGlowMat == null && mn.IndexOf("StreetLampGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _cafeStreetLampGlowMat = mat;
                     else if (_cafeWindowSkyMat == null && mn.IndexOf("WindowSky", System.StringComparison.OrdinalIgnoreCase) >= 0)
                         _cafeWindowSkyMat = mat;
                 }
@@ -168,6 +176,11 @@ namespace JoyfulPascal.Miyuki.Core
                         : new Color(0.18f, 0.22f, 0.38f, 1f));
                 StageBuilderUtilities.SetMatColor(_cafeWindowSkyMat, cafeSky);
             }
+            bool isDayMood = lowerMood.Contains("daylight");
+            if (_cafeCoveGlowMat != null && _cafeCoveGlowMat.HasProperty("_EmissionColor"))
+                _cafeCoveGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (1.85f * (isDayMood ? 0.28f : 1.0f)));
+            if (_cafeStreetLampGlowMat != null && _cafeStreetLampGlowMat.HasProperty("_EmissionColor"))
+                _cafeStreetLampGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.42f, 1f) * (2.35f * (isDayMood ? 0.14f : 1.0f)));
         }
 
         public void UpdateWorkPeriodVisuals(WorkPeriod period, Color skyCol, float lampBoost)
@@ -201,6 +214,16 @@ namespace JoyfulPascal.Miyuki.Core
             if (_cafePendantGlowMat != null && _cafePendantGlowMat.HasProperty("_EmissionColor"))
             {
                 _cafePendantGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.78f, 0.44f, 1f) * (1.85f * lampBoost));
+            }
+            if (_cafeCoveGlowMat != null && _cafeCoveGlowMat.HasProperty("_EmissionColor"))
+            {
+                float coveScale = period == WorkPeriod.Noon ? 0.24f : (period == WorkPeriod.Morning ? 0.42f : (period == WorkPeriod.Sunset ? 0.92f : 1.0f));
+                _cafeCoveGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (1.85f * coveScale));
+            }
+            if (_cafeStreetLampGlowMat != null && _cafeStreetLampGlowMat.HasProperty("_EmissionColor"))
+            {
+                float lampScale = period == WorkPeriod.Noon ? 0.10f : (period == WorkPeriod.Morning ? 0.22f : (period == WorkPeriod.Sunset ? 0.88f : 1.05f));
+                _cafeStreetLampGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.42f, 1f) * (2.35f * lampScale));
             }
             if (_cafeBokehMats != null)
             {

@@ -58,7 +58,7 @@ Material:
     - _CelBlend: -1
     - _Cull: 2
     - _DstBlend: 0
-    - _FogInfluence: 1
+    - _FogInfluence: 0.85
     - _GiStrength: 0.95
     - _GlassMode: 0
     - _GlassOpacity: 0.24
@@ -66,9 +66,12 @@ Material:
     - _Metallic: 0
     - _OcclusionStrength: 0.6
     - _RainGlassIntensity: 0
+    - _SheerMode: 0
     - _Smoothness: 0.8
     - _SrcBlend: 1
     - _UseBakedGi: 0
+    - _VistaExposure: 1
+    - _VistaMode: 0
     - _ZWrite: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 0.5063863, b: 0.60124326, a: 1}

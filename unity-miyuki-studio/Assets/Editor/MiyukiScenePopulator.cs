@@ -2299,6 +2299,7 @@ namespace JoyfulPascal.Companion.Editor
                     bool isLampGlow = lower.Contains("lamp_warmshade");
                     bool isFairyGlow = lower.Contains("fairylight_glow");
                     bool isCurtain = lower.Contains("curtain");
+                    bool isWinFrame = lower.Contains("window_creamframe");
                     bool isWood = lower.Contains("oak") || lower.Contains("floor") || lower.Contains("trim_cream");
                     bool isBrass = lower.Contains("brass");
                     bool isPorcelain = lower.Contains("porcelain");
@@ -2310,7 +2311,10 @@ namespace JoyfulPascal.Companion.Editor
 
                     bool isTransparent = isHolo || isGlass || isCone || isShaft || isTeaLiquid || isCrystal || baseCol.a < 0.99f;
 
-                    celMat.SetColor("_BaseColor", isHolo ? new Color(0.68f, 0.84f, 0.86f, 1f) : baseCol);
+                    Color resolvedBaseCol = isHolo
+                        ? new Color(0.62f, 0.78f, 0.80f, 1f)
+                        : (isWinFrame ? new Color(0.82f, 0.80f, 0.78f, 1f) : baseCol);
+                    celMat.SetColor("_BaseColor", resolvedBaseCol);
                     if (isGlass) { celMat.SetTexture("_BaseMap", null); celMat.mainTexture = null; }
                     else if (mainTex != null) { celMat.SetTexture("_BaseMap", mainTex); celMat.mainTexture = mainTex; }
                     if (bumpTex != null && !isTransparent && !isSky)
@@ -2352,16 +2356,16 @@ namespace JoyfulPascal.Companion.Editor
                     celMat.SetFloat("_CelThreshold", (isSky || isHolo) ? -0.5f : 0.05f);
                     celMat.SetFloat("_CelSmoothness", (isPlush || isPorcelain || isFoliage || isCurtain) ? 0.08f : 0.04f);
                     celMat.SetFloat("_ReceiveShadows", (isSky || isHolo || isCone || isShaft || isFairyGlow) ? 0f : 0.55f);
-                    celMat.SetFloat("_SpecIntensity", isCadTerminal ? 0.28f : ((isPorcelain || isBrass || isCrystal) ? 0.54f : (isWood ? 0.14f : 0.08f)));
+                    celMat.SetFloat("_SpecIntensity", isWinFrame ? 0.03f : (isCadTerminal ? 0.28f : ((isPorcelain || isBrass || isCrystal) ? 0.54f : (isWood ? 0.14f : 0.08f))));
                     celMat.SetFloat("_SpecSize", isCadTerminal ? 0.95f : ((isPorcelain || isCrystal) ? 0.93f : 0.90f));
                     celMat.SetColor("_RimColor", (isLampGlow || isFairyGlow) ? new Color(1.0f, 0.82f, 0.45f, 1f) : new Color(0.45f, 0.85f, 0.95f, 1f));
-                    celMat.SetFloat("_RimIntensity", (isSky || isGlass || isCone || isShaft || isTeaLiquid) ? 0.0f : (isHolo ? 0.55f : (isCrystal ? 0.60f : (isCadTerminal ? 0.24f : 0.22f))));
+                    celMat.SetFloat("_RimIntensity", (isSky || isGlass || isCone || isShaft || isTeaLiquid) ? 0.0f : (isWinFrame ? 0.04f : (isHolo ? 0.38f : (isCrystal ? 0.60f : (isCadTerminal ? 0.24f : 0.22f)))));
 
                     if (emTex != null) celMat.SetTexture("_EmissionMap", emTex);
                     else if (mainTex != null && (isSky || isHolo)) celMat.SetTexture("_EmissionMap", mainTex);
 
-                    if (isHolo) { celMat.SetColor("_EmissionColor", new Color(0.24f, 0.56f, 0.54f, 1f)); holoMaterials.Add(celMat); }
-                    else if (isCone) { celMat.SetColor("_BaseColor", new Color(0.32f, 0.92f, 0.96f, 0.22f)); celMat.SetColor("_EmissionColor", new Color(0.32f, 0.92f, 0.96f, 1f)); }
+                    if (isHolo) { celMat.SetColor("_EmissionColor", new Color(0.19f, 0.44f, 0.42f, 1f)); holoMaterials.Add(celMat); }
+                    else if (isCone) { celMat.SetColor("_BaseColor", new Color(0.28f, 0.84f, 0.88f, 0.17f)); celMat.SetColor("_EmissionColor", new Color(0.26f, 0.76f, 0.80f, 1f)); }
                     else if (isShaft) { celMat.SetColor("_BaseColor", new Color(1.0f, 0.92f, 0.76f, 0.16f)); celMat.SetColor("_EmissionColor", new Color(1.0f, 0.90f, 0.72f, 1f)); }
                     else if (isLampGlow) { if (mainTex != null) celMat.SetTexture("_EmissionMap", mainTex); celMat.SetColor("_BaseColor", new Color(0.62f, 0.46f, 0.32f, 1f)); celMat.SetColor("_EmissionColor", new Color(0.18f, 0.11f, 0.05f, 1f)); celMat.SetFloat("_RimIntensity", 0.06f); }
                     else if (isFairyGlow) { celMat.SetColor("_EmissionColor", new Color(1.0f, 0.78f, 0.36f, 1f) * 1.9f); }

@@ -16,6 +16,9 @@ namespace JoyfulPascal.Miyuki.Core
         private Material _skyMat;
         private Material _fairyGlowMat;
         private Material _lanternGlowMat;
+        private Material _deckLedMat;
+        private Material _coveGlowMat;
+        private Material _exteriorWarmGlowMat;
         private Material _skylineMat;
         private Material[] _cityWindowMats;
         private Material[] _starMats;
@@ -32,6 +35,9 @@ namespace JoyfulPascal.Miyuki.Core
             _skyMat = null;
             _fairyGlowMat = null;
             _lanternGlowMat = null;
+            _deckLedMat = null;
+            _coveGlowMat = null;
+            _exteriorWarmGlowMat = null;
             _skylineMat = null;
             _cityWindowMats = null;
             _starMats = null;
@@ -60,6 +66,12 @@ namespace JoyfulPascal.Miyuki.Core
                         _fairyGlowMat = mat;
                     else if (_lanternGlowMat == null && mn.IndexOf("LanternGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
                         _lanternGlowMat = mat;
+                    else if (_deckLedMat == null && mn.IndexOf("DeckLed", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _deckLedMat = mat;
+                    else if (_coveGlowMat == null && mn.IndexOf("CoveGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _coveGlowMat = mat;
+                    else if (_exteriorWarmGlowMat == null && mn.IndexOf("ExteriorWarmGlow", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        _exteriorWarmGlowMat = mat;
                     else if (_skylineMat == null && mn.IndexOf("Balcony_Skyline", System.StringComparison.OrdinalIgnoreCase) >= 0)
                         _skylineMat = mat;
                 }
@@ -280,6 +292,13 @@ namespace JoyfulPascal.Miyuki.Core
                 if (_fairyGlowMat.HasProperty("_EmissionColor")) _fairyGlowMat.SetColor("_EmissionColor", fairy * (2.4f * scale));
                 else StageBuilderUtilities.SetMatColor(_fairyGlowMat, fairy * 1.15f);
             }
+            float accentScale = lowerMood.Contains("daylight") ? 0.18f : 1.0f;
+            if (_deckLedMat != null && _deckLedMat.HasProperty("_EmissionColor"))
+                _deckLedMat.SetColor("_EmissionColor", new Color(0.45f, 0.82f, 1.0f, 1f) * (1.6f * accentScale));
+            if (_coveGlowMat != null && _coveGlowMat.HasProperty("_EmissionColor"))
+                _coveGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (1.85f * (lowerMood.Contains("daylight") ? 0.28f : 1.0f)));
+            if (_exteriorWarmGlowMat != null && _exteriorWarmGlowMat.HasProperty("_EmissionColor"))
+                _exteriorWarmGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.44f, 1f) * (1.45f * accentScale));
         }
 
         public void UpdateWorkPeriodVisuals(WorkPeriod period, Color skyCol, float lampBoost)
@@ -321,16 +340,34 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (_lanternGlowMat != null)
             {
-                float lGlow = period == WorkPeriod.Noon ? 0.4f : 1.15f;
+                float lGlow = period == WorkPeriod.Noon ? 0.25f : (period == WorkPeriod.Morning ? 0.45f : 1.15f);
                 if (_lanternGlowMat.HasProperty("_EmissionColor"))
                     _lanternGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.74f, 0.36f, 1f) * (2.0f * lGlow));
                 else
                     StageBuilderUtilities.SetMatColor(_lanternGlowMat, new Color(1.0f, 0.76f, 0.38f, 1f) * lGlow);
             }
+            float nightAccentScale = period == WorkPeriod.Noon ? 0.12f : (period == WorkPeriod.Morning ? 0.24f : (period == WorkPeriod.Sunset ? 0.82f : 1.0f));
+            if (_deckLedMat != null && _deckLedMat.HasProperty("_EmissionColor"))
+            {
+                _deckLedMat.SetColor("_EmissionColor", new Color(0.45f, 0.82f, 1.0f, 1f) * (1.6f * nightAccentScale));
+            }
+            if (_coveGlowMat != null && _coveGlowMat.HasProperty("_EmissionColor"))
+            {
+                float coveScale = period == WorkPeriod.Noon ? 0.22f : (period == WorkPeriod.Morning ? 0.40f : (period == WorkPeriod.Sunset ? 0.90f : 1.0f));
+                _coveGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.82f, 0.48f, 1f) * (1.85f * coveScale));
+            }
+            if (_exteriorWarmGlowMat != null && _exteriorWarmGlowMat.HasProperty("_EmissionColor"))
+            {
+                _exteriorWarmGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.44f, 1f) * (1.45f * nightAccentScale));
+            }
             if (_skylineMat != null && _skylineMat.HasProperty("_EmissionColor"))
             {
-                float winScale = period == WorkPeriod.Noon ? 0.22f : (period == WorkPeriod.Morning ? 0.42f : 1.35f);
-                _skylineMat.SetColor("_EmissionColor", new Color(0.95f, 0.88f, 0.76f, 1f) * winScale);
+                bool isPaintedVista = _skylineMat.HasProperty("_VistaMode") && _skylineMat.GetFloat("_VistaMode") > 0.5f;
+                if (!isPaintedVista)
+                {
+                    float winScale = period == WorkPeriod.Noon ? 0.22f : (period == WorkPeriod.Morning ? 0.42f : 1.35f);
+                    _skylineMat.SetColor("_EmissionColor", new Color(0.95f, 0.88f, 0.76f, 1f) * winScale);
+                }
             }
             if (_cityWindowMats != null)
             {
