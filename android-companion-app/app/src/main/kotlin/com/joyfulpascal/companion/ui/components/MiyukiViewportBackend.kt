@@ -67,6 +67,7 @@ interface MiyukiViewportBackend {
   fun loadGaussianSplat(url: String)
   fun clearGaussianSplat()
   fun setArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float)
+  fun setPerformanceTier(tier: String)
 
   fun onHostPause() {}
   fun onHostResume() {}
@@ -360,5 +361,9 @@ object UnityCommandEnvelopeBuilder {
       f2 = MiyukiBridgeScriptBuilder.sanitizeFloat(g, 0.75f, 1.25f, 1.0f),
       f3 = MiyukiBridgeScriptBuilder.sanitizeFloat(b, 0.75f, 1.25f, 1.0f)
     )
+  }
+
+  fun buildSetPerformanceTier(tier: String): String {
+    return buildEnvelope("setPerformanceTier", strArg = MiyukiBridgeScriptBuilder.normalizePerformanceTier(tier))
   }
 }

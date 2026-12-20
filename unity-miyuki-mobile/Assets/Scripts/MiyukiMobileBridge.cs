@@ -157,11 +157,16 @@ namespace JoyfulPascal.Mobile
                 case "captureSnapshot":
                     _bootstrap.CaptureSnapshot(env.i0 > 0 ? env.i0 : 720, env.f0 > 0f ? env.f0 : 0.86f);
                     break;
+                case "setPerformanceTier":
+                    _bootstrap.SetPerformanceTier(env.strArg);
+                    break;
+                case "setWorkPeriod":
+                    _bootstrap.SetWorkPeriod(env.strArg);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":
                 case "resetBodyMorphs":
-                case "setWorkPeriod":
                 case "setWeatherPreset":
                 case "setActivity":
                 case "setTheme":

@@ -15,12 +15,38 @@ import {
 } from './state.js';
 import { sceneContext } from './scene.js';
 import { ensurePbrEnvironment, updateModelRootOutlines } from './pbrStyle.js';
+import { applyWorkPeriodAnimeShadeTint } from './animePolish.js';
 import { ensureGaussianSplatGroup } from './gaussianSplat.js';
 
 let sharedStageGltfLoader = null;
 let sharedDracoLoader = null;
 let sharedKtx2Loader = null;
+let sharedVeilFeatherAlphaMap = null;
 const authoredStagePromises = {};
+
+function getVeilFeatherAlphaMap() {
+  if (sharedVeilFeatherAlphaMap) return sharedVeilFeatherAlphaMap;
+  const h = 32;
+  const data = new Uint8Array(h * 4);
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) / h;
+    const w = Math.pow(Math.sin(Math.PI * v), 2.0);
+    const byteVal = Math.round(Math.min(255, Math.max(0, w * 255)));
+    data[y * 4] = byteVal;
+    data[y * 4 + 1] = byteVal;
+    data[y * 4 + 2] = byteVal;
+    data[y * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, 1, h, THREE.RGBAFormat);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  sharedVeilFeatherAlphaMap = tex;
+  return tex;
+}
 
 function resolveViewerRelativeUrl(relPath) {
   if (typeof window !== 'undefined' && window.location && window.location.href && window.location.href !== 'about:blank') {
@@ -93,7 +119,20 @@ export function upgradeStageWithAuthoredGlb(slug, parentGroup, proceduralFallbac
         if (!m.roughnessMap) {
           m.roughness = THREE.MathUtils.lerp(Math.min(0.95, baseR + 0.12), baseR * 0.85, blend);
         }
-        m.envMapIntensity = m.transparent ? 1.15 : 0.92;
+        const matNameLower = String(m.name || '').toLowerCase();
+        if (matNameLower.includes('skyline') || matNameLower.includes('exteriorstreet')) {
+          m.envMapIntensity = 0.0;
+        } else if (matNameLower.includes('exteriorsilhouette')) {
+          m.envMapIntensity = 0.22;
+        } else if (matNameLower.includes('veil') || matNameLower.includes('sheer')) {
+          m.envMapIntensity = 0.25;
+          if (matNameLower.includes('veil') && !m.alphaMap) {
+            m.alphaMap = getVeilFeatherAlphaMap();
+            m.opacity = Math.min(m.opacity !== undefined ? m.opacity : 0.08, 0.06);
+          }
+        } else {
+          m.envMapIntensity = m.transparent ? 1.15 : 0.92;
+        }
         if (m.transparent) {
           m.depthWrite = false;
         }
@@ -325,6 +364,28 @@ export function recomputeLightingGoal() {
   viewerState.lightTransitionElapsed = 0;
 }
 
+function syncAnimeWorkPeriodShadeOnActiveModels() {
+  const slot0Profile = viewerState.groupDance?.isActive
+    ? viewerState.groupDance.slot0ResolvedProfile
+    : viewerState.resolvedRenderProfile;
+  if (viewerState.currentModelRoot && slot0Profile !== 'SemiRealisticPBR') {
+    applyWorkPeriodAnimeShadeTint(
+      viewerState.currentModelRoot,
+      viewerState.currentWorkPeriod,
+      viewerState.currentEnvironmentPreset
+    );
+  }
+  for (const backup of viewerState.groupDance?.backupDancers || []) {
+    if (backup && backup.resolvedProfile === 'AnimeToon' && backup.root) {
+      applyWorkPeriodAnimeShadeTint(
+        backup.root,
+        viewerState.currentWorkPeriod,
+        viewerState.currentEnvironmentPreset
+      );
+    }
+  }
+}
+
 /**
  * Updates work period lighting mood.
  * @param {string} period
@@ -333,6 +394,7 @@ export function applyWorkPeriodMood(period) {
   viewerState.currentWorkPeriod = matchBridgeEnum(period, VALID_WORK_PERIODS, 'Auto');
   recomputeLightingGoal();
   ensurePbrEnvironment(false);
+  syncAnimeWorkPeriodShadeOnActiveModels();
 }
 
 /**
@@ -912,4 +974,5 @@ export function applyEnvironmentPreset(preset) {
   }
 
   ensurePbrEnvironment(false);
+  syncAnimeWorkPeriodShadeOnActiveModels();
 }

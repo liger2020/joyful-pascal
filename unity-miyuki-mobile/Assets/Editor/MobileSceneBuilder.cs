@@ -117,25 +117,45 @@ namespace JoyfulPascal.Mobile.Editor
                 Directory.CreateDirectory(settingsDir);
             }
 
-            if (AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath) != null)
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
+            if (profile != null)
             {
-                AssetDatabase.DeleteAsset(profilePath);
+                // Preserve existing asset GUID so URP 17.6 UniversalRenderPipelineGlobalSettings never
+                // loses its reference or spawns a stray duplicate Assets/DefaultVolumeProfile.asset.
+                UnityEngine.Object[] allSubAssets = AssetDatabase.LoadAllAssetsAtPath(profilePath);
+                if (allSubAssets != null)
+                {
+                    foreach (UnityEngine.Object sub in allSubAssets)
+                    {
+                        if (sub != null && sub != profile)
+                        {
+                            UnityEngine.Object.DestroyImmediate(sub, allowDestroyingAssets: true);
+                        }
+                    }
+                }
+                profile.components.Clear();
+            }
+            else
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(profile, profilePath);
             }
 
-            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            AssetDatabase.CreateAsset(profile, profilePath);
-
             var tonemapping = profile.Add<Tonemapping>(overrides: true);
+            tonemapping.hideFlags = HideFlags.HideInHierarchy;
             tonemapping.mode.overrideState = true;
             tonemapping.mode.value = TonemappingMode.ACES;
+            AssetDatabase.AddObjectToAsset(tonemapping, profile);
 
             var bloom = profile.Add<Bloom>(overrides: true);
+            bloom.hideFlags = HideFlags.HideInHierarchy;
             bloom.threshold.overrideState = true;
             bloom.threshold.value = 1.08f;
             bloom.intensity.overrideState = true;
             bloom.intensity.value = 0.28f;
             bloom.scatter.overrideState = true;
             bloom.scatter.value = 0.62f;
+            AssetDatabase.AddObjectToAsset(bloom, profile);
 
             EditorUtility.SetDirty(profile);
             AssetDatabase.SaveAssets();

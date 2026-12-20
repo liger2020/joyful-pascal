@@ -31,6 +31,7 @@ namespace JoyfulPascal.Mobile
         private static readonly int HeadRightWsId = Shader.PropertyToID("_HeadRightWS");
         private static readonly int HeadUpWsId = Shader.PropertyToID("_HeadUpWS");
         private static readonly int RoomRealismBlendId = Shader.PropertyToID("_MiyukiRoomRealismBlend");
+        private static readonly int RampTimeBlendId = Shader.PropertyToID("_MiyukiRampTimeBlend");
 
         private const string BundledVrmRelativePath = "models/shiba_miyuki.vrm";
 
@@ -64,6 +65,7 @@ namespace JoyfulPascal.Mobile
         private CancellationTokenSource _loadCts;
         private CancellationTokenSource _vrmaLoadCts;
         private MiyukiMobileBridge _bridge;
+        private Volume _globalVolume;
         private Material _backdropMat;
         private GameObject _backdropDome;
 
@@ -78,7 +80,11 @@ namespace JoyfulPascal.Mobile
         private bool _outlineEnabled = true;
         private bool _arPassthrough;
         private string _environmentPreset = "Studio Dark";
+        private string _workPeriod = "Auto";
+        private string _performanceTier = "nominal";
         private string _roomStage = "Cozy Study Desk";
+
+        public string ActivePerformanceTier => _performanceTier;
         private string _renderStyle = AvatarStyleProfileHelper.ModeAuto;
         private string _gesture = "Idle";
         private float _gestureRemaining;
@@ -126,6 +132,7 @@ namespace JoyfulPascal.Mobile
             Application.targetFrameRate = 60;
             QualitySettings.vSyncCount = 0;
             _bridge = GetComponent<MiyukiMobileBridge>();
+            _globalVolume = FindAnyObjectByType<Volume>();
             EnsureRigAndCamera();
             ApplyEnvironmentPreset(_environmentPreset);
             SetCameraPreset("upper");
@@ -147,6 +154,10 @@ namespace JoyfulPascal.Mobile
             {
                 Destroy(_backdropMat);
                 _backdropMat = null;
+            }
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
+            {
+                urpAsset.renderScale = 1.0f;
             }
         }
 
@@ -772,6 +783,113 @@ namespace JoyfulPascal.Mobile
         public void SetRoomStage(string stage) => _roomStage = string.IsNullOrWhiteSpace(stage) ? "Cozy Study Desk" : stage.Trim();
         public void SetRoomRealismBlend(float blend01) => Shader.SetGlobalFloat(RoomRealismBlendId, Mathf.Clamp01(blend01));
 
+        public void SetWorkPeriod(string period)
+        {
+            _workPeriod = string.IsNullOrWhiteSpace(period) ? "Auto" : period.Trim();
+            UpdateAnimeRampTimeBlend();
+        }
+
+        public void SetPerformanceTier(string tier)
+        {
+            string norm = (tier ?? "nominal").Trim().ToLowerInvariant().Replace("-", "_").Replace(" ", "_");
+            int targetFps;
+            float renderScale;
+            bool postFxEnabled;
+            float bloomIntensity;
+
+            if (norm == "severe" || norm == "critical" || norm == "emergency" || norm == "shutdown")
+            {
+                _performanceTier = "severe";
+                targetFps = 30;
+                renderScale = 0.65f;
+                postFxEnabled = false;
+                bloomIntensity = 0.0f;
+            }
+            else if (norm == "moderate_30" || norm == "moderate30" || norm == "moderate_streaming")
+            {
+                _performanceTier = "moderate_30";
+                targetFps = 30;
+                renderScale = 0.85f;
+                postFxEnabled = true;
+                bloomIntensity = 0.18f;
+            }
+            else if (norm == "moderate")
+            {
+                _performanceTier = "moderate";
+                targetFps = 45;
+                renderScale = 0.85f;
+                postFxEnabled = true;
+                bloomIntensity = 0.18f;
+            }
+            else
+            {
+                _performanceTier = "nominal";
+                targetFps = 60;
+                renderScale = 1.0f;
+                postFxEnabled = true;
+                bloomIntensity = 0.28f;
+            }
+
+            Application.targetFrameRate = targetFps;
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
+            {
+                urpAsset.renderScale = Mathf.Clamp(renderScale, 0.5f, 1.0f);
+            }
+            if (mainCamera != null)
+            {
+                var camData = mainCamera.GetUniversalAdditionalCameraData();
+                if (camData != null)
+                {
+                    camData.renderPostProcessing = postFxEnabled;
+                }
+            }
+            if (_globalVolume == null)
+            {
+                _globalVolume = FindAnyObjectByType<Volume>();
+            }
+            if (_globalVolume != null && _globalVolume.profile != null && _globalVolume.profile.TryGet(out Bloom bloom))
+            {
+                bloom.active = postFxEnabled;
+                bloom.intensity.overrideState = true;
+                bloom.intensity.value = bloomIntensity;
+            }
+        }
+
+        private void UpdateAnimeRampTimeBlend()
+        {
+            string p = (_workPeriod ?? "Auto").Trim().ToLowerInvariant();
+            Vector4 weights;
+            if (p == "morning" || p == "noon" || p == "day")
+            {
+                weights = new Vector4(1f, 0f, 0f, 0f);
+            }
+            else if (p == "sunset")
+            {
+                weights = new Vector4(0f, 1f, 0f, 0f);
+            }
+            else if (p == "night")
+            {
+                weights = new Vector4(0f, 0f, 1f, 0f);
+            }
+            else
+            {
+                string env = (_environmentPreset ?? "Studio Dark").Trim().ToLowerInvariant();
+                if (env == "daylight sun" || env == "ar desk mode")
+                {
+                    weights = new Vector4(1f, 0f, 0f, 0f);
+                }
+                else if (env == "sunset warmth")
+                {
+                    weights = new Vector4(0f, 1f, 0f, 0f);
+                }
+                else
+                {
+                    weights = new Vector4(0f, 0f, 1f, 0f);
+                }
+            }
+            Shader.SetGlobalVector(RampTimeBlendId, weights);
+        }
+
         public void SetLiveliness(string preset)
         {
             string p = (preset ?? "natural").Trim().ToLowerInvariant();
@@ -838,6 +956,7 @@ namespace JoyfulPascal.Mobile
             if (_environmentPreset.Equals("AR Desk Mode", StringComparison.OrdinalIgnoreCase))
             {
                 SetArPassthrough(true);
+                UpdateAnimeRampTimeBlend();
                 return;
             }
             SetArPassthrough(false);
@@ -848,6 +967,7 @@ namespace JoyfulPascal.Mobile
                 mainCamera.backgroundColor = bg;
             }
             ApplyPresetLighting(_environmentPreset);
+            UpdateAnimeRampTimeBlend();
         }
 
         public void SetArLightEstimate(float luxNorm, float r, float g, float b)

@@ -15,6 +15,7 @@ import com.joyfulpascal.companion.data.ChatMessage
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.data.NanoStatus
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +61,21 @@ class GeminiNanoEngine {
   }
 
   @Volatile private var isNanoHardwareReady: Boolean = false
+  private val activeInferenceOps = AtomicInteger(0)
+  @Volatile var onInferenceActiveChanged: ((Boolean) -> Unit)? = null
+
+  private fun beginInferenceOp() {
+    if (activeInferenceOps.incrementAndGet() == 1) {
+      onInferenceActiveChanged?.invoke(true)
+    }
+  }
+
+  private fun endInferenceOp() {
+    val remaining = activeInferenceOps.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+    if (remaining == 0) {
+      onInferenceActiveChanged?.invoke(false)
+    }
+  }
 
   suspend fun checkAndPrepareModel(onStatusChanged: (NanoStatus) -> Unit) {
     onStatusChanged(NanoStatus.Checking)
@@ -145,6 +161,8 @@ class GeminiNanoEngine {
     var startNs = System.nanoTime()
 
     if (isNanoHardwareReady) {
+      beginInferenceOp()
+      try {
       val systemText = buildSystemInstructionText(settings, pinnedMemories, ragContextChunks)
       val conversationBlock = buildConversationPrompt(recentHistory, userPrompt, settings.characterName)
 
@@ -245,6 +263,9 @@ class GeminiNanoEngine {
         Log.e(TAG, "Unified Gemini Nano inference failed: ${e.message}", e)
       }
       if (accumulated.isNotBlank()) return@flow
+      } finally {
+        endInferenceOp()
+      }
     }
 
     // Fallback when running on an emulator without hardware AICore or if AICore quota is reached
@@ -281,39 +302,44 @@ class GeminiNanoEngine {
     maxOutputTokens: Int = 260
   ): String? {
     if (!isNanoHardwareReady) return null
-    val contextBlock = buildStudyContextBlock(ragContextChunks)
-    val fullSystem = systemInstruction.trim() + contextBlock
+    beginInferenceOp()
     try {
-      val req = generateContentRequest(
-        SystemInstruction(fullSystem),
-        TextPart(userPrompt)
-      ) {
-        this.temperature = temperature
-        this.maxOutputTokens = maxOutputTokens
+      val contextBlock = buildStudyContextBlock(ragContextChunks)
+      val fullSystem = systemInstruction.trim() + contextBlock
+      try {
+        val req = generateContentRequest(
+          SystemInstruction(fullSystem),
+          TextPart(userPrompt)
+        ) {
+          this.temperature = temperature
+          this.maxOutputTokens = maxOutputTokens
+        }
+        val res = generativeModel.generateContent(req)
+        val text = res.candidates.firstOrNull()?.text?.trim()
+        if (!text.isNullOrBlank()) return text
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: GenAiException) {
+        Log.w(TAG, "Study SystemInstruction fallback: ${e.message}")
+      } catch (e: Exception) {
+        Log.w(TAG, "Study inference exception: ${e.message}")
       }
-      val res = generativeModel.generateContent(req)
-      val text = res.candidates.firstOrNull()?.text?.trim()
-      if (!text.isNullOrBlank()) return text
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: GenAiException) {
-      Log.w(TAG, "Study SystemInstruction fallback: ${e.message}")
-    } catch (e: Exception) {
-      Log.w(TAG, "Study inference exception: ${e.message}")
-    }
 
-    return try {
-      val req = generateContentRequest(TextPart("$fullSystem\n\n$userPrompt")) {
-        this.temperature = temperature
-        this.maxOutputTokens = maxOutputTokens
+      return try {
+        val req = generateContentRequest(TextPart("$fullSystem\n\n$userPrompt")) {
+          this.temperature = temperature
+          this.maxOutputTokens = maxOutputTokens
+        }
+        val res = generativeModel.generateContent(req)
+        res.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Study unified inference fallback failed: ${e.message}")
+        null
       }
-      val res = generativeModel.generateContent(req)
-      res.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      Log.w(TAG, "Study unified inference fallback failed: ${e.message}")
-      null
+    } finally {
+      endInferenceOp()
     }
   }
 
@@ -326,6 +352,7 @@ class GeminiNanoEngine {
       "Summarize one concise personal fact or preference about the user in 12 words or fewer from these messages:\n$transcript"
 
     if (isNanoHardwareReady) {
+      beginInferenceOp()
       return try {
         val req = generateContentRequest(TextPart(prompt)) {
           temperature = 0.2f
@@ -338,6 +365,8 @@ class GeminiNanoEngine {
       } catch (e: Exception) {
         Log.w(TAG, "Memory extraction fallback: ${e.message}")
         "User recently discussed: ${userTurns.last().text.take(65)}"
+      } finally {
+        endInferenceOp()
       }
     }
     return "User mentioned: ${userTurns.last().text.take(65)}"

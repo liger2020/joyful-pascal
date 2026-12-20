@@ -178,8 +178,203 @@ function patchOutlineMaterialSmoothNormals(outlineMat) {
 }
 
 /**
- * Applies smooth weld-normal outlines, real `@pixiv/three-vrm` `*Factor` rim parameters (mint scoped
- * strictly to Shiba Miyuki), anime face shadow lift, and subtle hair highlight sheen to a model root.
+ * Resolves the active Day / Sunset / Night anime shading band from work period + environment preset.
+ * @param {string} workPeriod
+ * @param {string} envPreset
+ * @returns {'Day'|'Sunset'|'Night'}
+ */
+export function resolveAnimeTimeOfDayBand(
+  workPeriod = viewerState.currentWorkPeriod,
+  envPreset = viewerState.currentEnvironmentPreset
+) {
+  const period = String(workPeriod || 'Auto').trim().toLowerCase();
+  if (period === 'morning' || period === 'noon' || period === 'day') return 'Day';
+  if (period === 'sunset') return 'Sunset';
+  if (period === 'night') return 'Night';
+
+  const preset = String(envPreset || 'Studio Dark').trim().toLowerCase();
+  if (preset === 'daylight sun' || preset === 'ar desk mode') return 'Day';
+  if (preset === 'sunset warmth') return 'Sunset';
+  return 'Night';
+}
+
+const ANIME_SHADE_BAND_PALETTES = {
+  Day: {
+    skin: { hex: 0xf7cdc4, mix: 0.28 },
+    hair: { hex: 0x9099cc, mix: 0.20 },
+    whiteCloth: { hex: 0xb5c0e3, mix: 0.22 },
+    metal: { hex: 0x96a8be, mix: 0.14 },
+    clothing: { hex: 0x8ea8b8, mix: 0.16 },
+  },
+  Sunset: {
+    skin: { hex: 0xf6bca6, mix: 0.34 },
+    hair: { hex: 0xb084a8, mix: 0.24 },
+    whiteCloth: { hex: 0xd9b3c4, mix: 0.26 },
+    metal: { hex: 0xbca096, mix: 0.18 },
+    clothing: { hex: 0xb59592, mix: 0.22 },
+  },
+  Night: {
+    skin: { hex: 0xc8bede, mix: 0.30 },
+    hair: { hex: 0x7a8ecc, mix: 0.24 },
+    whiteCloth: { hex: 0x9cabdc, mix: 0.26 },
+    metal: { hex: 0x7c90b8, mix: 0.18 },
+    clothing: { hex: 0x7a8eb2, mix: 0.22 },
+  },
+};
+
+const ANIME_OUTLINE_BAND_PALETTES = {
+  Day: {
+    skin: 0x8c6864,
+    hair: 0x465278,
+    whiteCloth: 0x7e88a3,
+    metal: 0x5c6878,
+    clothing: 0x4a6368,
+  },
+  Sunset: {
+    skin: 0x94645c,
+    hair: 0x5c4a6b,
+    whiteCloth: 0x8e7c8c,
+    metal: 0x726460,
+    clothing: 0x5e5c5c,
+  },
+  Night: {
+    skin: 0x6e6480,
+    hair: 0x3a4870,
+    whiteCloth: 0x647498,
+    metal: 0x4c5a74,
+    clothing: 0x42566e,
+  },
+};
+
+function classifyAnimePolishSurface(matName, meshName) {
+  const matLower = String(matName || '').toLowerCase();
+  const meshLower = String(meshName || '').toLowerCase();
+  const combined = `${matLower} ${meshLower}`;
+  // Never tint delicate emissive/facial detail layers (irises, eye highlights, lashes, brows, blush, mouth)
+  const isExcludedFacialDetail =
+    matLower.includes('eyelash') ||
+    matLower.includes('brow') ||
+    matLower.includes('lash') ||
+    matLower.includes('eye_highlight') ||
+    matLower.includes('face_eye') ||
+    matLower.includes('cornea') ||
+    matLower.includes('sclera') ||
+    matLower.includes('blush') ||
+    matLower.includes('mouth') ||
+    (matLower.includes('eye') && !matLower.includes('skin'));
+  if (isExcludedFacialDetail) return null;
+
+  const isFaceOrSkin =
+    matLower.includes('face_skin') ||
+    matLower.includes('body_skin') ||
+    matLower.includes('nail') ||
+    combined.includes('skin') ||
+    combined.includes('face');
+  if (isFaceOrSkin) return 'skin';
+
+  const isMetallicAccessory =
+    !matLower.includes('hair_boots') && (
+      matLower.includes('metal') ||
+      matLower.includes('gold') ||
+      matLower.includes('brass') ||
+      matLower.includes('silver') ||
+      matLower.includes('tassel') ||
+      matLower.includes('hairpin') ||
+      matLower.includes('crest')
+    );
+  if (isMetallicAccessory) return 'metal';
+
+  if (
+    !matLower.includes('boots_leather') &&
+    (combined.includes('hair') || combined.includes('bang') || combined.includes('ahoge'))
+  ) {
+    return 'hair';
+  }
+  if (
+    combined.includes('shirt') ||
+    combined.includes('blouse') ||
+    combined.includes('collar') ||
+    combined.includes('sleeve') ||
+    combined.includes('white') ||
+    combined.includes('ribbon') ||
+    combined.includes('sailor') ||
+    combined.includes('uniform')
+  ) {
+    return 'whiteCloth';
+  }
+  return 'clothing';
+}
+
+/**
+ * Synchronizes MToon shadow shadeColorFactor and native `@pixiv/three-vrm` MToon outline tinting
+ * (`outlineLightingMixFactor = 0.85` + calibrated warm/cool `outlineColorFactor`) with the active
+ * Day / Sunset / Night work period. Idempotent across repeated calls via cached base colors.
+ * Mutates MToon uniform values directly without triggering shader recompilation.
+ * @param {THREE.Object3D|null} root
+ * @param {string} workPeriod
+ * @param {string} envPreset
+ * @returns {'Day'|'Sunset'|'Night'}
+ */
+export function applyWorkPeriodAnimeShadeTint(
+  root,
+  workPeriod = viewerState.currentWorkPeriod,
+  envPreset = viewerState.currentEnvironmentPreset
+) {
+  const band = resolveAnimeTimeOfDayBand(workPeriod, envPreset);
+  if (!root || typeof root.traverse !== 'function') return band;
+
+  const isMiyuki = isShibaMiyukiAvatar(root);
+  const shadePal = ANIME_SHADE_BAND_PALETTES[band] || ANIME_SHADE_BAND_PALETTES.Day;
+  const outlinePal = ANIME_OUTLINE_BAND_PALETTES[band] || ANIME_OUTLINE_BAND_PALETTES.Day;
+
+  root.traverse((obj) => {
+    if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((m) => {
+      if (!m || !m.isMToonMaterial) return;
+      if (!m.userData) m.userData = {};
+      const surf = classifyAnimePolishSurface(m.name, obj.name);
+      if (!surf) return;
+
+      if (m.isOutline) {
+        if (m.outlineLightingMixFactor !== undefined) {
+          m.outlineLightingMixFactor = 0.85;
+        }
+        if (m.outlineColorFactor && typeof m.outlineColorFactor.setHex === 'function') {
+          if (!m.userData._baseOutlineColorFactor && typeof m.outlineColorFactor.clone === 'function') {
+            m.userData._baseOutlineColorFactor = m.outlineColorFactor.clone();
+          }
+          const targetHex = outlinePal[surf] || outlinePal.clothing;
+          const base = m.userData._baseOutlineColorFactor;
+          const baseLum = base ? (base.r * 0.2126 + base.g * 0.7152 + base.b * 0.0722) : 0;
+          if (!isMiyuki && base && baseLum >= 0.25 && typeof m.outlineColorFactor.copy === 'function' && typeof m.outlineColorFactor.lerp === 'function') {
+            m.outlineColorFactor.copy(base).lerp(new THREE.Color(targetHex), 0.55);
+          } else {
+            m.outlineColorFactor.setHex(targetHex);
+          }
+        }
+        return;
+      }
+
+      if (m.shadeColorFactor && typeof m.shadeColorFactor.lerp === 'function' && typeof m.shadeColorFactor.copy === 'function') {
+        if (!m.userData._baseShadeColorFactor && typeof m.shadeColorFactor.clone === 'function') {
+          m.userData._baseShadeColorFactor = m.shadeColorFactor.clone();
+        }
+        if (m.userData._baseShadeColorFactor) {
+          m.shadeColorFactor.copy(m.userData._baseShadeColorFactor);
+        }
+        const entry = shadePal[surf] || shadePal.clothing;
+        m.shadeColorFactor.lerp(new THREE.Color(entry.hex), entry.mix);
+      }
+    });
+  });
+  return band;
+}
+
+/**
+ * Applies smooth weld-normal outlines, native `@pixiv/three-vrm` outline tinting, real `*Factor` rim
+ * parameters (mint scoped strictly to Shiba Miyuki), Day/Sunset/Night shade tinting, and subtle hair
+ * highlight sheen to a model root.
  * @param {THREE.Object3D|null} root
  * @param {string} displayName
  */
@@ -271,4 +466,6 @@ export function applyAnimePolishToRoot(root, displayName = '') {
       m.needsUpdate = true;
     });
   });
+
+  applyWorkPeriodAnimeShadeTint(root, viewerState.currentWorkPeriod, viewerState.currentEnvironmentPreset);
 }

@@ -68,6 +68,7 @@ class MiyukiViewportBackendAndGradleOptInTest {
     override fun loadGaussianSplat(url: String) { calls.add("splat:$url") }
     override fun clearGaussianSplat() { calls.add("clearSplat") }
     override fun setArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float) { calls.add("arLight:$luxNormalized") }
+    override fun setPerformanceTier(tier: String) { calls.add("perf:$tier") }
     override fun onHostWindowFocusChanged(hasFocus: Boolean) { focusEvents++ }
     override fun onHostLowMemory() { lowMemoryEvents++ }
   }
@@ -95,6 +96,7 @@ class MiyukiViewportBackendAndGradleOptInTest {
     controller.setExpression("relaxed")
     controller.setLookAtTarget(0.2f, -0.1f, true)
     controller.setRenderStyle("SemiRealisticPBR")
+    controller.setPerformanceTier("moderate_30")
     // Invalid external URLs must still be rejected BEFORE reaching the backend
     controller.loadModelUrl("https://evil.example/a.vrm", "Evil")
     controller.loadVrmaDance("file:///sdcard/bad.vrma", "Bad")
@@ -107,6 +109,7 @@ class MiyukiViewportBackendAndGradleOptInTest {
     assertTrue(fake.calls.contains("expr:relaxed"))
     assertTrue(fake.calls.contains("look:0.2,-0.1,true"))
     assertTrue(fake.calls.contains("style:SemiRealisticPBR"))
+    assertTrue(fake.calls.contains("perf:moderate_30"))
     assertTrue(fake.calls.contains("model:$validModel:Shiba Miyuki"))
     assertFalse(fake.calls.any { it.contains("evil.example") || it.contains("sdcard") })
 
@@ -134,6 +137,12 @@ class MiyukiViewportBackendAndGradleOptInTest {
     val snapEnv = json.parseToJsonElement(UnityCommandEnvelopeBuilder.buildCaptureSnapshot(9999, 2.5f)).jsonObject
     assertEquals(1920, snapEnv["i0"]!!.jsonPrimitive.int)
     assertEquals(0.98f, snapEnv["f0"]!!.jsonPrimitive.float, 0.001f)
+
+    val perfEnv = json.parseToJsonElement(UnityCommandEnvelopeBuilder.buildSetPerformanceTier("CRITICAL")).jsonObject
+    assertEquals("setPerformanceTier", perfEnv["cmd"]!!.jsonPrimitive.content)
+    assertEquals("severe", perfEnv["strArg"]!!.jsonPrimitive.content)
+    val badPerfEnv = json.parseToJsonElement(UnityCommandEnvelopeBuilder.buildSetPerformanceTier("<script>")).jsonObject
+    assertEquals("nominal", badPerfEnv["strArg"]!!.jsonPrimitive.content)
 
     val fakeFilesDir = File("/tmp/miyuki_test_files")
     assertEquals(

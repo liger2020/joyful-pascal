@@ -693,11 +693,39 @@ export function updateProceduralAnimation(dt) {
   }
 }
 
+let lastRenderTimestampMs = 0;
+
 /**
- * Starts the 60-120Hz `requestAnimationFrame` render loop.
+ * Pure frame-pacing predicate used by the adaptive thermal governor (30 / 45 / 60 FPS).
+ * Uses a 1.5ms VSync jitter tolerance so 30/45 FPS cadence aligns cleanly on 60/120Hz OLED displays.
+ * @param {number} nowMs
+ * @param {number} lastMs
+ * @param {number} targetFps
+ * @returns {boolean}
  */
-export function animate() {
+export function shouldRenderFrameForBudget(nowMs, lastMs, targetFps) {
+  const fps = Number.isFinite(targetFps) && targetFps > 0 ? targetFps : 60;
+  if (fps >= 120) return true;
+  if (!Number.isFinite(nowMs) || !Number.isFinite(lastMs) || lastMs <= 0) return true;
+  if (nowMs < lastMs) return true;
+  const minIntervalMs = (1000.0 / fps) - 1.5;
+  return (nowMs - lastMs) >= minIntervalMs;
+}
+
+/**
+ * Starts the adaptive 30/45/60Hz `requestAnimationFrame` render loop.
+ * Skipped ticks return before `clock.getDelta()` so skeletal/dance speed stays 1:1 with real time.
+ * @param {number} [nowMs]
+ */
+export function animate(nowMs) {
   requestAnimationFrame(animate);
+  const ts = typeof nowMs === 'number' && Number.isFinite(nowMs)
+    ? nowMs
+    : (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  if (!shouldRenderFrameForBudget(ts, lastRenderTimestampMs, viewerState.targetFps)) {
+    return;
+  }
+  lastRenderTimestampMs = ts;
   const dt = Math.min(clock.getDelta(), 0.1);
   updateProceduralAnimation(dt);
   updateContactShadows();

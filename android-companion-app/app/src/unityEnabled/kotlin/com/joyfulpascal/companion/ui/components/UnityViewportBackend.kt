@@ -267,6 +267,9 @@ class UnityViewportBackend(
     sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetArLightEstimate(luxNormalized, r, g, b))
   }
 
+  override fun setPerformanceTier(tier: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetPerformanceTier(tier))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

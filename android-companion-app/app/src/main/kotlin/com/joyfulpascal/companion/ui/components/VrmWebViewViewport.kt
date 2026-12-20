@@ -90,6 +90,7 @@ object MiyukiBridgeScriptBuilder {
   )
   val VALID_GROUP_FORMATIONS = setOf("Duo", "Triangle", "VShape")
   val VALID_GROUP_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
+  val VALID_PERFORMANCE_TIERS = setOf("nominal", "moderate", "moderate_30", "severe")
   const val BUNDLED_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/assets/models/"
   const val CUSTOM_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/custom-models/"
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
@@ -428,6 +429,21 @@ object MiyukiBridgeScriptBuilder {
     val safeQuality = sanitizeFloat(quality, 0.3f, 0.98f, 0.86f)
     return "window.CompanionBridge && window.CompanionBridge.captureSnapshot($safeMaxDim, $safeQuality);"
   }
+
+  fun normalizePerformanceTier(tier: String?): String {
+    return when (normalizeEnumToken(tier ?: "")) {
+      "severe", "critical", "emergency", "shutdown" -> "severe"
+      "moderate30", "moderatestreaming" -> "moderate_30"
+      "moderate" -> "moderate"
+      else -> "nominal"
+    }
+  }
+
+  fun buildSetPerformanceTier(tier: String): String {
+    val matched = normalizePerformanceTier(tier)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setPerformanceTier($quoted);"
+  }
 }
 
 @Serializable
@@ -576,6 +592,7 @@ class VrmViewportController {
   }
 
   private var activeBackend: MiyukiViewportBackend? = null
+  private var lastPerformanceTier: String? = null
 
   val activeBackendKind: MiyukiViewportKind
     get() = synchronized(lock) { activeBackend?.kind ?: MiyukiViewportKind.THREE_JS_WEBVIEW }
@@ -584,8 +601,17 @@ class VrmViewportController {
     get() = UnityViewportBackendFactory.IS_UNITY_COMPILED_IN
 
   fun setBackend(backend: MiyukiViewportBackend?) {
-    synchronized(lock) {
+    val tierToReplay = synchronized(lock) {
+      val changed = activeBackend !== backend
       activeBackend = backend
+      if (changed) lastPerformanceTier else null
+    }
+    if (tierToReplay != null) {
+      if (backend != null) {
+        backend.setPerformanceTier(tierToReplay)
+      } else {
+        evalJs(MiyukiBridgeScriptBuilder.buildSetPerformanceTier(tierToReplay))
+      }
     }
   }
 
@@ -810,6 +836,15 @@ class VrmViewportController {
     currentBackend()?.let { it.setArLightEstimate(luxNormalized, r, g, b); return }
     // Drop high-frequency sensor updates while page is not loaded so pendingScripts never floods
     evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetArLightEstimate(luxNormalized, r, g, b))
+  }
+
+  fun setPerformanceTier(tier: String) {
+    val normalized = MiyukiBridgeScriptBuilder.normalizePerformanceTier(tier)
+    synchronized(lock) {
+      lastPerformanceTier = normalized
+    }
+    currentBackend()?.let { it.setPerformanceTier(normalized); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetPerformanceTier(normalized))
   }
 }
 

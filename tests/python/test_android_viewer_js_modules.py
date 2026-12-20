@@ -68,6 +68,7 @@ EXPECTED_BRIDGE_METHODS = [
     "setArLightEstimate",
     "loadGaussianSplat",
     "clearGaussianSplat",
+    "setPerformanceTier",
 ]
 
 IMPORT_RE = re.compile(
@@ -390,7 +391,8 @@ def test_v8_es_module_unit_contracts() -> None:
     import * as THREE from 'three';
     import { viewerState, morphTargetsGoal, morphTargetsCurrent, skinnedMeshes } from './src/state.js';
     import { sceneContext } from './src/scene.js';
-    import { classifyPbrSurface, detectRenderProfile, normalizeRenderStyleMode } from './src/pbrStyle.js';
+    import { classifyPbrSurface, createPhysicalMaterialFromSource, detectRenderProfile, normalizeRenderStyleMode } from './src/pbrStyle.js';
+    import { applyAnimePolishToRoot, applyWorkPeriodAnimeShadeTint } from './src/animePolish.js';
     import {
       ARKIT52_CANONICAL_NAMES,
       ARKIT52_TOKEN_TO_CANONICAL,
@@ -417,7 +419,7 @@ def test_v8_es_module_unit_contracts() -> None:
       stopGroupDance,
     } from './src/groupDance.js';
     import { createCompanionBridge } from './src/bridge.js';
-    import { updateProceduralAnimation } from './src/animationLoop.js';
+    import { updateProceduralAnimation, shouldRenderFrameForBudget } from './src/animationLoop.js';
     import { updateGaussianSplatSort, parsePlyBuffer, parseSplatBuffer, MAX_MOBILE_SPLATS } from './src/gaussianSplat.js';
 
     const results = { passed: 0, total: 0, failures: [] };
@@ -474,10 +476,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (39 methods + sanitization/clamping)
+      // 5. bridge.js (40 methods + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 39);
+      check('bridge_method_count', expectedMethods.length === 40);
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -996,6 +998,166 @@ def test_v8_es_module_unit_contracts() -> None:
       );
       bridge.setPoseFrozen(false);
       bridge.setArPassthrough(false);
+
+      // 13. Round L4: setPerformanceTier (30/45/60 FPS, DPR scale, PostFX), native MToon outline tinting,
+      //     idempotent Day/Sunset/Night shade sync, and Round L1 PBR bright-cloth calibration
+      let lastAppliedRatio = -1;
+      let postFxResized = 0;
+      const prevResizeFn = viewerState.onResizePostFxFn;
+      viewerState.onResizePostFxFn = () => { postFxResized++; };
+      sceneContext.renderer = {
+        setPixelRatio(r) { lastAppliedRatio = r; },
+        setClearColor() {},
+        render() {},
+      };
+      const baseClampedDpr = Math.min(window.devicePixelRatio || 1, 2.0);
+
+      bridge.setPerformanceTier('moderate');
+      check(
+        'perf_tier_moderate',
+        viewerState.performanceTier === 'moderate' &&
+          viewerState.targetFps === 45 &&
+          Math.abs(viewerState.thermalDprScale - 0.85) < 1e-5 &&
+          viewerState.postFxEnabled === true &&
+          viewerState.postFxIntensityScale < 0.85 &&
+          Math.abs(lastAppliedRatio - baseClampedDpr * 0.85) < 1e-4 &&
+          postFxResized >= 1,
+        `tier=${viewerState.performanceTier}, fps=${viewerState.targetFps}, ratio=${lastAppliedRatio}`
+      );
+
+      bridge.setPerformanceTier('moderate-30');
+      check(
+        'perf_tier_moderate_30',
+        viewerState.performanceTier === 'moderate_30' &&
+          viewerState.targetFps === 30 &&
+          Math.abs(viewerState.thermalDprScale - 0.85) < 1e-5 &&
+          viewerState.postFxEnabled === true
+      );
+
+      bridge.setPerformanceTier('CRITICAL');
+      check(
+        'perf_tier_severe',
+        viewerState.performanceTier === 'severe' &&
+          viewerState.targetFps === 30 &&
+          Math.abs(viewerState.thermalDprScale - 0.65) < 1e-5 &&
+          viewerState.postFxEnabled === false &&
+          Math.abs(lastAppliedRatio - baseClampedDpr * 0.65) < 1e-4
+      );
+
+      bridge.setPerformanceTier('\\x3cscript>alert(1)\\x3c/script>');
+      check(
+        'perf_tier_xss_fallback_nominal',
+        viewerState.performanceTier === 'nominal' &&
+          viewerState.targetFps === 60 &&
+          Math.abs(viewerState.thermalDprScale - 1.0) < 1e-5 &&
+          viewerState.postFxEnabled === true
+      );
+      viewerState.onResizePostFxFn = prevResizeFn;
+
+      check('fps_budget_60_caps_120hz_tick', shouldRenderFrameForBudget(1008, 1000, 60) === false);
+      check('fps_budget_60_renders_16ms', shouldRenderFrameForBudget(1016, 1000, 60) === true);
+      check('fps_budget_backwards_clock_recovers', shouldRenderFrameForBudget(500, 1000, 30) === true);
+      check('fps_budget_30_skips_16ms', shouldRenderFrameForBudget(1016, 1000, 30) === false);
+      check('fps_budget_30_renders_33ms', shouldRenderFrameForBudget(1033, 1000, 30) === true);
+      check('fps_budget_45_skips_16ms', shouldRenderFrameForBudget(1016, 1000, 45) === false);
+      check('fps_budget_45_renders_22ms', shouldRenderFrameForBudget(1022, 1000, 45) === true);
+
+      // Native MToon outline tinting + Day/Sunset/Night shade sync (idempotent, zero drift, preserves facial details)
+      const mockSkinMat = {
+        name: 'Face_skin',
+        isMToonMaterial: true,
+        isOutline: false,
+        shadeColorFactor: new THREE.Color(0xc8a4a0),
+        parametricRimColorFactor: new THREE.Color(0x000000),
+        parametricRimFresnelPowerFactor: 1.0,
+        parametricRimLiftFactor: 0.0,
+        rimLightingMixFactor: 0.0,
+        giEqualizationFactor: 0.2,
+        userData: {},
+        needsUpdate: false,
+      };
+      const mockEyeHighlightMat = {
+        name: 'miyuki.eye_highlight',
+        isMToonMaterial: true,
+        isOutline: false,
+        shadeColorFactor: new THREE.Color(0xffffff),
+        userData: {},
+        needsUpdate: false,
+      };
+      const mockBlushMat = {
+        name: 'miyuki.cheek_blush',
+        isMToonMaterial: true,
+        isOutline: false,
+        shadeColorFactor: new THREE.Color(0xffdde2),
+        userData: {},
+        needsUpdate: false,
+      };
+      const mockSleeveOutline = {
+        name: 'Uniform_sleeve_outline',
+        isMToonMaterial: true,
+        isOutline: true,
+        outlineLightingMixFactor: 0.0,
+        outlineColorFactor: new THREE.Color(0x111111),
+        userData: {},
+        needsUpdate: false,
+      };
+      const mockPolishRoot = {
+        name: 'shiba_miyuki',
+        traverse(fn) {
+          fn({ isMesh: true, name: 'Face', material: mockSkinMat, geometry: null });
+          fn({ isMesh: true, name: 'Face_EyeHighlight', material: mockEyeHighlightMat, geometry: null });
+          fn({ isMesh: true, name: 'Miyuki_CheekBlush', material: mockBlushMat, geometry: null });
+          fn({ isMesh: true, name: 'Uniform_sleeve', material: mockSleeveOutline, geometry: null });
+        },
+      };
+      viewerState.currentWorkPeriod = 'Noon';
+      applyAnimePolishToRoot(mockPolishRoot, 'shiba_miyuki.vrm');
+      const daySkinHex = mockSkinMat.shadeColorFactor.getHex();
+      const dayOutlineHex = mockSleeveOutline.outlineColorFactor.getHex();
+      check('anime_outline_native_lighting_mix', Math.abs(mockSleeveOutline.outlineLightingMixFactor - 0.85) < 1e-5);
+      mockSkinMat.needsUpdate = false;
+      mockSleeveOutline.needsUpdate = false;
+      applyWorkPeriodAnimeShadeTint(mockPolishRoot, 'Sunset', 'Sunset Warmth');
+      const sunsetSkinHex = mockSkinMat.shadeColorFactor.getHex();
+      const sunsetOutlineHex = mockSleeveOutline.outlineColorFactor.getHex();
+      check('anime_shade_tint_no_recompile_churn', mockSkinMat.needsUpdate === false && mockSleeveOutline.needsUpdate === false);
+      applyWorkPeriodAnimeShadeTint(mockPolishRoot, 'Night', 'Studio Dark');
+      const nightSkinHex = mockSkinMat.shadeColorFactor.getHex();
+      applyWorkPeriodAnimeShadeTint(mockPolishRoot, 'Noon', 'Daylight Sun');
+      const restoredDaySkinHex = mockSkinMat.shadeColorFactor.getHex();
+      check(
+        'anime_work_period_shade_distinct_and_idempotent',
+        daySkinHex !== sunsetSkinHex &&
+          sunsetSkinHex !== nightSkinHex &&
+          dayOutlineHex !== sunsetOutlineHex &&
+          restoredDaySkinHex === daySkinHex &&
+          mockEyeHighlightMat.shadeColorFactor.getHex() === 0xffffff &&
+          mockBlushMat.shadeColorFactor.getHex() === 0xffdde2,
+        `day=${daySkinHex.toString(16)}, sunset=${sunsetSkinHex.toString(16)}, night=${nightSkinHex.toString(16)}, restored=${restoredDaySkinHex.toString(16)}, eyeHi=${mockEyeHighlightMat.shadeColorFactor.getHexString()}, blush=${mockBlushMat.shadeColorFactor.getHexString()}`
+      );
+
+      // Round L1 PBR bright-cloth calibration (including real three-vrm emissive=#fff / intensity=0!) + hair metallic accessories
+      const pbrUniformMtoon = createPhysicalMaterialFromSource(
+        { name: 'miyuki.uniform', color: new THREE.Color(0xffffff), emissive: new THREE.Color(0xffffff), emissiveIntensity: 0 },
+        'Miyuki_Uniform'
+      );
+      const pbrTassel = createPhysicalMaterialFromSource(
+        { name: 'miyuki.tassel_metallic', color: new THREE.Color(0xd4af37), emissive: new THREE.Color(0xffffff), emissiveIntensity: 0 },
+        'Miyuki_HairBoots_2'
+      );
+      const pbrHairBootsV1 = createPhysicalMaterialFromSource(
+        { name: 'miyuki.hair_boots', color: new THREE.Color(0x1b2440), emissive: new THREE.Color(0xffffff), emissiveIntensity: 0 },
+        'Hair'
+      );
+      check(
+        'pbr_cloth_aces_calibration',
+        pbrUniformMtoon.metalness === 0.0 &&
+          pbrUniformMtoon.emissiveIntensity >= 0.24 &&
+          pbrUniformMtoon.sheen >= 0.30 &&
+          pbrTassel.metalness >= 0.78 &&
+          pbrHairBootsV1.sheen >= 0.80,
+        `clothM=${pbrUniformMtoon.metalness}, clothEm=${pbrUniformMtoon.emissiveIntensity}, tasselM=${pbrTassel.metalness}, hairV1Sheen=${pbrHairBootsV1.sheen}`
+      );
 
       sceneContext.scene = prevScene;
       sceneContext.camera = prevCam;

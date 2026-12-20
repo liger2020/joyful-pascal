@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (39 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (40 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -11,7 +11,7 @@ import {
   mtoonOutlineMaterials,
   animationActions,
 } from './state.js';
-import { sceneContext } from './scene.js';
+import { sceneContext, applyEffectivePixelRatio } from './scene.js';
 import { renderSceneWithPostFx } from './postfx.js';
 import { updateContactShadows } from './contactShadow.js';
 import { applyRenderStyleProfile, ensurePbrEnvironment, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
@@ -55,6 +55,33 @@ import {
 
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'Headpat_React'];
 export const VALID_THEMES = ['magic-academy', 'twilight-shrine', 'pure-dark'];
+export const VALID_PERFORMANCE_TIERS = ['nominal', 'moderate', 'moderate_30', 'severe'];
+
+const PERFORMANCE_TIER_PROFILES = {
+  nominal: { targetFps: 60, thermalDprScale: 1.0, postFxEnabled: true, postFxIntensityScale: 1.0 },
+  moderate: { targetFps: 45, thermalDprScale: 0.85, postFxEnabled: true, postFxIntensityScale: 0.70 },
+  moderate_30: { targetFps: 30, thermalDprScale: 0.85, postFxEnabled: true, postFxIntensityScale: 0.70 },
+  severe: { targetFps: 30, thermalDprScale: 0.65, postFxEnabled: false, postFxIntensityScale: 0.0 },
+};
+
+/**
+ * Sanitizes a thermal performance tier token to one of the 4 canonical tiers.
+ * @param {string} tier
+ * @returns {'nominal'|'moderate'|'moderate_30'|'severe'}
+ */
+export function sanitizePerformanceTier(tier) {
+  const clean = String(tier || 'nominal').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (clean === 'severe' || clean === 'critical' || clean === 'emergency' || clean === 'shutdown') {
+    return 'severe';
+  }
+  if (clean === 'moderate_30' || clean === 'moderate30' || clean === 'moderate_streaming') {
+    return 'moderate_30';
+  }
+  if (clean === 'moderate') {
+    return 'moderate';
+  }
+  return 'nominal';
+}
 
 /**
  * Sanitizes an emotion token to a supported VRM emotion preset.
@@ -134,7 +161,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 39-method `CompanionBridge` API object.
+ * Creates the 40-method `CompanionBridge` API object.
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -518,6 +545,17 @@ export function createCompanionBridge() {
       clearGaussianSplat();
       recomputeLightingGoal();
       ensurePbrEnvironment(false);
+    },
+
+    setPerformanceTier(tier) {
+      const clean = sanitizePerformanceTier(tier);
+      const profile = PERFORMANCE_TIER_PROFILES[clean] || PERFORMANCE_TIER_PROFILES.nominal;
+      viewerState.performanceTier = clean;
+      viewerState.targetFps = profile.targetFps;
+      viewerState.thermalDprScale = profile.thermalDprScale;
+      viewerState.postFxEnabled = profile.postFxEnabled;
+      viewerState.postFxIntensityScale = profile.postFxIntensityScale;
+      applyEffectivePixelRatio();
     },
   };
 }

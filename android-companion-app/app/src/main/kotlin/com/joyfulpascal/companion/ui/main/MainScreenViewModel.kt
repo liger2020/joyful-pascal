@@ -37,6 +37,7 @@ import com.joyfulpascal.companion.sync.LanSyncClient
 import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import com.joyfulpascal.companion.ui.components.SnapshotCapturedPayload
+import com.joyfulpascal.companion.ui.components.ThermalPerformanceMonitor
 import com.joyfulpascal.companion.ui.components.VrmViewportController
 import com.joyfulpascal.companion.voice.MiyukiSingingController
 import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
@@ -126,7 +127,8 @@ data class CompanionUiState(
   val singingState: SingingUiState = SingingUiState(),
   val activeVoicePackId: String = "miyuki_graceful",
   val installedModPacks: List<ModPackSummary> = emptyList(),
-  val syncedRemoteModPacks: List<ModPackSummary> = emptyList()
+  val syncedRemoteModPacks: List<ModPackSummary> = emptyList(),
+  val performanceTier: String = "nominal"
 )
 
 class MainScreenViewModel(
@@ -267,7 +269,18 @@ class MainScreenViewModel(
     onSetEmotion = ::setEmotion
   )
 
+  private val thermalMonitor = ThermalPerformanceMonitor(
+    context = application.applicationContext,
+    scope = viewModelScope,
+    onTierChanged = { tier ->
+      _uiState.update { it.copy(performanceTier = tier.wireToken) }
+      viewportController.setPerformanceTier(tier.wireToken)
+    }
+  )
+
   init {
+    geminiNanoEngine.onInferenceActiveChanged = { active -> thermalMonitor.setGeminiNanoStreaming(active) }
+    thermalMonitor.start()
     viewportController.onVrmaDanceStateChangedListener = { playing, name ->
       _uiState.update { state ->
         val resolvedName = if (playing) {
@@ -445,6 +458,7 @@ class MainScreenViewModel(
     viewportController.setRenderStyle(currentSettings.avatarRenderStyle)
     viewportController.setRoomStage(currentSettings.backdropPreset)
     viewportController.setRoomRealismBlend(currentSettings.roomRealismBlend)
+    viewportController.setPerformanceTier(state.performanceTier)
     viewportController.setCameraView(state.activeCameraPreset)
     viewportController.setExpression(state.activeEmotion)
     if (hasExplicitActivity) {
@@ -1445,6 +1459,8 @@ class MainScreenViewModel(
     singingController.shutdown()
     soundscapeEngine.shutdown()
     voiceManager.shutdown()
+    geminiNanoEngine.onInferenceActiveChanged = null
+    thermalMonitor.stop()
     geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null
     viewportController.onVrmaDanceErrorListener = null

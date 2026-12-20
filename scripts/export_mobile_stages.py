@@ -34,6 +34,7 @@ STAGES_ART_DIR = REPO_ROOT / "unity-miyuki-desktop" / "Assets" / "Art" / "Stages
 ANDROID_STAGES_DIR = REPO_ROOT / "android-companion-app" / "app" / "src" / "main" / "assets" / "stages"
 
 MOBILE_TEX_SIZE = 512
+MOBILE_VISTA_TEX_SIZE = 1024
 MAX_MOBILE_GLB_BYTES = 3 * 1024 * 1024
 
 STAGE_SPECS = [
@@ -49,13 +50,23 @@ STAGE_SPECS = [
             "Mat_Loft_Rug": {"stem": "Loft_RugFabric", "roughness": 0.92, "metalness": 0.0},
             "Mat_Loft_SofaFabric": {"stem": "Loft_SofaFabric", "roughness": 0.86, "metalness": 0.0},
             "Mat_Loft_AccentPillow": {"stem": "Loft_SofaFabric", "roughness": 0.84, "metalness": 0.0, "tint_albedo": True},
-            "Mat_Loft_Skyline": {"emissive": "Loft_Skyline_Emissive.png", "emissive_strength": 1.55, "roughness": 0.95},
+            "Mat_Loft_Skyline": {
+                "vista": "Loft_Vista_Day.png",
+                "emissive_strength": 1.02,
+                "roughness": 0.95,
+                "double_sided": True,
+            },
+            "Mat_Loft_ExteriorSilhouette": {"roughness": 0.86, "metalness": 0.08, "base_color": [0.14, 0.16, 0.21, 1.0]},
+            "Mat_Loft_ExteriorWarmGlow": {"emissive_strength": 1.45, "roughness": 0.35},
             "Mat_Loft_Brass": {"roughness": 0.24, "metalness": 0.88},
             "Mat_Loft_BlackSteel": {"roughness": 0.38, "metalness": 0.72},
             "Mat_Loft_Walnut": {"roughness": 0.48, "metalness": 0.04},
             "Mat_Loft_Ceramic": {"roughness": 0.22, "metalness": 0.02},
             "Mat_Loft_LampGlow": {"emissive_strength": 2.4, "roughness": 0.35},
-            "Mat_Loft_WindowGlass": {"alpha": 0.22, "roughness": 0.08, "metalness": 0.12},
+            "Mat_Loft_CoveGlow": {"emissive_strength": 1.85, "roughness": 0.35},
+            "Mat_Loft_SheerCurtain": {"alpha": 0.26, "roughness": 0.88, "metalness": 0.0},
+            "Mat_Loft_WindowVeil": {"alpha": 0.08, "roughness": 0.90, "metalness": 0.0},
+            "Mat_Loft_WindowGlass": {"alpha": 0.16, "roughness": 0.08, "metalness": 0.12},
         },
     },
     {
@@ -68,12 +79,22 @@ STAGE_SPECS = [
             "Mat_Cafe_EspressoWood": {"stem": "Cafe_EspressoWood", "roughness": 0.44, "metalness": 0.04},
             "Mat_Cafe_CreamWall": {"stem": "Cafe_CreamWall", "roughness": 0.84, "metalness": 0.0},
             "Mat_Cafe_Cushion": {"stem": "Cafe_CushionFabric", "roughness": 0.88, "metalness": 0.0},
-            "Mat_Cafe_ExteriorStreet": {"emissive": "Cafe_Street_Emissive.png", "emissive_strength": 1.65, "roughness": 0.95},
+            "Mat_Cafe_ExteriorStreet": {
+                "vista": "Cafe_Vista_Sunset.png",
+                "emissive_strength": 1.02,
+                "roughness": 0.95,
+                "double_sided": True,
+            },
+            "Mat_Cafe_ExteriorSilhouette": {"roughness": 0.84, "metalness": 0.08, "base_color": [0.16, 0.13, 0.17, 1.0]},
+            "Mat_Cafe_StreetLampGlow": {"emissive_strength": 2.35, "roughness": 0.25},
             "Mat_Cafe_Brass": {"roughness": 0.22, "metalness": 0.88},
             "Mat_Cafe_Marble": {"roughness": 0.20, "metalness": 0.02},
             "Mat_Cafe_Porcelain": {"roughness": 0.18, "metalness": 0.02},
             "Mat_Cafe_PendantGlow": {"emissive_strength": 2.5, "roughness": 0.30},
-            "Mat_Cafe_WindowGlass": {"alpha": 0.24, "roughness": 0.08, "metalness": 0.10},
+            "Mat_Cafe_CoveGlow": {"emissive_strength": 1.85, "roughness": 0.30},
+            "Mat_Cafe_SheerCurtain": {"alpha": 0.26, "roughness": 0.88, "metalness": 0.0},
+            "Mat_Cafe_WindowVeil": {"alpha": 0.08, "roughness": 0.90, "metalness": 0.0},
+            "Mat_Cafe_WindowGlass": {"alpha": 0.16, "roughness": 0.08, "metalness": 0.10},
         },
     },
     {
@@ -86,13 +107,22 @@ STAGE_SPECS = [
             "Mat_Balcony_Concrete": {"stem": "Balcony_Concrete", "roughness": 0.82, "metalness": 0.02},
             "Mat_Balcony_Cedar": {"stem": "Balcony_CedarWood", "roughness": 0.54, "metalness": 0.02},
             "Mat_Balcony_Cushion": {"stem": "Balcony_BenchCushion", "roughness": 0.88, "metalness": 0.0},
-            "Mat_Balcony_Skyline": {"emissive": "Balcony_Skyline_Emissive.png", "emissive_strength": 1.75, "roughness": 0.95},
+            "Mat_Balcony_Skyline": {
+                "vista": "Balcony_Vista_Night.png",
+                "emissive_strength": 1.08,
+                "roughness": 0.95,
+                "double_sided": True,
+            },
+            "Mat_Balcony_ExteriorSilhouette": {"roughness": 0.86, "metalness": 0.08, "base_color": [0.09, 0.11, 0.18, 1.0]},
+            "Mat_Balcony_ExteriorWarmGlow": {"emissive_strength": 1.45, "roughness": 0.32},
             "Mat_Balcony_BrushedSteel": {"roughness": 0.34, "metalness": 0.78},
             "Mat_Balcony_FairyGlow": {"emissive_strength": 2.8, "roughness": 0.20},
             "Mat_Balcony_LanternGlow": {"emissive_strength": 2.5, "roughness": 0.35},
+            "Mat_Balcony_CoveGlow": {"emissive_strength": 1.85, "roughness": 0.30},
             "Mat_Balcony_DeckLed": {"emissive_strength": 2.3, "roughness": 0.25},
             "Mat_Balcony_RedBeacon": {"emissive_strength": 2.6, "roughness": 0.25},
-            "Mat_Balcony_GlassRail": {"alpha": 0.26, "roughness": 0.08, "metalness": 0.14},
+            "Mat_Balcony_HorizonVeil": {"alpha": 0.07, "roughness": 0.90, "metalness": 0.0},
+            "Mat_Balcony_GlassRail": {"alpha": 0.20, "roughness": 0.08, "metalness": 0.14},
         },
     },
 ]
@@ -102,13 +132,22 @@ def _clear_scene() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def _load_rgba_resized(png_path: Path, size: int = MOBILE_TEX_SIZE) -> tuple[np.ndarray, int, int]:
+def _load_rgba_resized(
+    png_path: Path,
+    size: int = MOBILE_TEX_SIZE,
+    preserve_aspect: bool = False,
+) -> tuple[np.ndarray, int, int]:
     """Load PNG via Blender and resize cleanly to multiple-of-4 dimensions, returning float32 (H, W, 4) bottom-to-top."""
     img = bpy.data.images.load(str(png_path), check_existing=False)
     try:
         w, h = int(img.size[0]), int(img.size[1])
-        target_w = max(4, min(size, (w // 4) * 4))
-        target_h = max(4, min(size, (h // 4) * 4))
+        if preserve_aspect and max(w, h) > size:
+            scale = size / float(max(w, h))
+            target_w = max(4, (int(round(w * scale)) // 4) * 4)
+            target_h = max(4, (int(round(h * scale)) // 4) * 4)
+        else:
+            target_w = max(4, min(size, (w // 4) * 4))
+            target_h = max(4, min(size, (h // 4) * 4))
         if w != target_w or h != target_h:
             img.scale(target_w, target_h)
         buf = np.empty(target_w * target_h * 4, dtype=np.float32)
@@ -221,7 +260,7 @@ def _patch_glb_with_ktx2(
     doc.setdefault("extensionsUsed", [])
     doc.setdefault("extensionsRequired", [])
 
-    # Default linear-mipmap repeat sampler
+    # Default linear-mipmap repeat sampler + clamp-to-edge sampler for painted city panoramas & GI
     sampler_idx = len(doc["samplers"])
     doc["samplers"].append(
         {
@@ -231,10 +270,19 @@ def _patch_glb_with_ktx2(
             "wrapT": 10497,     # REPEAT
         }
     )
+    clamp_sampler_idx = len(doc["samplers"])
+    doc["samplers"].append(
+        {
+            "magFilter": 9729,  # LINEAR
+            "minFilter": 9987,  # LINEAR_MIPMAP_LINEAR
+            "wrapS": 33071,     # CLAMP_TO_EDGE
+            "wrapT": 33071,     # CLAMP_TO_EDGE
+        }
+    )
 
     tex_cache: dict[str, int] = {}
 
-    def add_ktx2_texture(cache_key: str, ktx_bytes: bytes) -> int:
+    def add_ktx2_texture(cache_key: str, ktx_bytes: bytes, clamp: bool = False) -> int:
         if cache_key in tex_cache:
             return tex_cache[cache_key]
         pad4(bin_buf)
@@ -247,7 +295,7 @@ def _patch_glb_with_ktx2(
         tex_idx = len(doc["textures"])
         doc["textures"].append(
             {
-                "sampler": sampler_idx,
+                "sampler": clamp_sampler_idx if clamp else sampler_idx,
                 "extensions": {"KHR_texture_basisu": {"source": img_idx}},
             }
         )
@@ -261,7 +309,7 @@ def _patch_glb_with_ktx2(
         gi_rgba, _, _ = _load_rgba_resized(gi_path, MOBILE_TEX_SIZE)
         ao_rgba = _gi_to_ao_rgb(gi_rgba)
         gi_bytes = _encode_ktx2(export_settings, ao_rgba, tmp_dir / f"{gi_path.stem}_ao.ktx2", is_data=True)
-        gi_tex_idx = add_ktx2_texture(f"{gi_path.stem}_ao", gi_bytes)
+        gi_tex_idx = add_ktx2_texture(f"{gi_path.stem}_ao", gi_bytes, clamp=True)
 
     # Check whether meshes carry TEXCOORD_1
     has_uv1 = any(
@@ -310,10 +358,27 @@ def _patch_glb_with_ktx2(
                 pbr["roughnessFactor"] = 1.0
                 pbr["metallicFactor"] = 1.0
 
+        if "base_color" in cfg:
+            pbr["baseColorFactor"] = list(cfg["base_color"])
+
         if "roughness" in cfg and "metallicRoughnessTexture" not in pbr:
             pbr["roughnessFactor"] = float(cfg["roughness"])
         if "metalness" in cfg and "metallicRoughnessTexture" not in pbr:
             pbr["metallicFactor"] = float(cfg["metalness"])
+
+        vista_file = cfg.get("vista")
+        if vista_file:
+            v_path = art_dir / vista_file
+            if v_path.is_file():
+                key = v_path.stem.lower()
+                if key not in tex_cache:
+                    rgba, _, _ = _load_rgba_resized(v_path, MOBILE_VISTA_TEX_SIZE, preserve_aspect=True)
+                    kb = _encode_ktx2(export_settings, rgba, tmp_dir / f"{key}.ktx2", is_data=False)
+                    add_ktx2_texture(key, kb, clamp=True)
+                pbr["baseColorTexture"] = {"index": tex_cache[key], "texCoord": 0}
+                pbr["baseColorFactor"] = [0.15, 0.15, 0.15, 1.0]
+                mat["emissiveTexture"] = {"index": tex_cache[key], "texCoord": 0}
+                mat["emissiveFactor"] = [1.0, 1.0, 1.0]
 
         emissive_file = cfg.get("emissive")
         if emissive_file:
@@ -326,6 +391,9 @@ def _patch_glb_with_ktx2(
                     add_ktx2_texture(key, kb)
                 mat["emissiveTexture"] = {"index": tex_cache[key], "texCoord": 0}
                 mat["emissiveFactor"] = [1.0, 1.0, 1.0]
+
+        if cfg.get("double_sided"):
+            mat["doubleSided"] = True
 
         if "emissive_strength" in cfg:
             mat.setdefault("emissiveFactor", [1.0, 0.9, 0.72])
@@ -341,7 +409,7 @@ def _patch_glb_with_ktx2(
             pbr["baseColorFactor"] = bcf
             mat["alphaMode"] = "BLEND"
             mat["doubleSided"] = True
-        elif gi_tex_idx is not None and has_uv1 and "emissive_strength" not in cfg:
+        elif gi_tex_idx is not None and has_uv1 and "emissive_strength" not in cfg and "vista" not in cfg and "ExteriorSilhouette" not in name:
             # Apply baked Cycles OIDN GI ambient occlusion on TEXCOORD_1 (UVLightmap)
             mat["occlusionTexture"] = {"index": gi_tex_idx, "texCoord": 1, "strength": 0.55}
 

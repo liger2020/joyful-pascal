@@ -379,6 +379,22 @@ export function classifyPbrSurface(matName, meshName) {
   if (matLower.includes('eyelash') || matLower.includes('brow') || matLower.includes('lash')) return 'lash';
   if (matLower.includes('face_skin') || matLower.includes('body_skin') || (matLower.includes('skin') && !matLower.includes('face_eye'))) return 'skin';
   if (matLower.includes('face_eye') || matLower.includes('cornea') || matLower.includes('sclera') || (combined.includes('eye') && !matLower.includes('skin'))) return 'eye';
+  const isMaterialMetalOrFootwear =
+    !matLower.includes('hair_boots') && (
+      matLower.includes('metal') ||
+      matLower.includes('gold') ||
+      matLower.includes('brass') ||
+      matLower.includes('silver') ||
+      matLower.includes('buckle') ||
+      matLower.includes('zipper') ||
+      matLower.includes('tassel') ||
+      matLower.includes('hairpin') ||
+      matLower.includes('crest') ||
+      matLower.includes('boot') ||
+      matLower.includes('shoe') ||
+      matLower.includes('leather')
+    );
+  if (isMaterialMetalOrFootwear) return 'clothing';
   if (combined.includes('hair') || combined.includes('bang') || combined.includes('ahoge') || combined.includes('twin')) return 'hair';
   if (combined.includes('skin') || combined.includes('face') || combined.includes('body') || combined.includes('hand') || combined.includes('leg')) return 'skin';
   return 'clothing';
@@ -454,11 +470,62 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
     params.clearcoat = 0.0;
     params.envMapIntensity = 0.45;
   } else {
-    params.roughness = srcMat.roughness !== undefined ? srcMat.roughness : 0.58;
-    params.metalness = srcMat.metalness !== undefined ? srcMat.metalness : 0.08;
-    params.sheen = 0.24;
-    params.sheenRoughness = 0.68;
-    params.envMapIntensity = 0.95;
+    const combinedLower = `${String(srcMat.name || '').toLowerCase()} ${String(meshName || '').toLowerCase()}`;
+    const isMetal =
+      combinedLower.includes('metal') ||
+      combinedLower.includes('gold') ||
+      combinedLower.includes('brass') ||
+      combinedLower.includes('silver') ||
+      combinedLower.includes('buckle') ||
+      combinedLower.includes('zipper');
+    const isLeatherOrTech =
+      combinedLower.includes('boot') ||
+      combinedLower.includes('shoe') ||
+      combinedLower.includes('leather') ||
+      combinedLower.includes('headphone');
+    const isUniformOrShirt =
+      combinedLower.includes('uniform') ||
+      combinedLower.includes('dress_shirt') ||
+      combinedLower.includes('shirt') ||
+      combinedLower.includes('blouse') ||
+      combinedLower.includes('collar') ||
+      combinedLower.includes('sleeve') ||
+      combinedLower.includes('skirt') ||
+      combinedLower.includes('ribbon');
+
+    if (isMetal) {
+      params.roughness = srcMat.roughness !== undefined ? Math.min(srcMat.roughness, 0.30) : 0.22;
+      params.metalness = srcMat.metalness !== undefined ? Math.max(srcMat.metalness, 0.78) : 0.82;
+      params.sheen = 0.0;
+      params.envMapIntensity = 1.25;
+    } else if (isLeatherOrTech) {
+      params.roughness = srcMat.roughness !== undefined ? srcMat.roughness : 0.44;
+      params.metalness = srcMat.metalness !== undefined ? srcMat.metalness : 0.12;
+      params.sheen = 0.08;
+      params.sheenRoughness = 0.52;
+      params.envMapIntensity = 0.96;
+    } else {
+      // Round L1 bright-cloth ACES calibration: zero unintended metalness darkening + gentle hemisphere
+      // bounce floor matching MiyukiPbrMaterialUtility so white blouses stay pearl-white under ACES.
+      params.roughness = srcMat.roughness !== undefined
+        ? srcMat.roughness
+        : (combinedLower.includes('knit') ? 0.82 : (combinedLower.includes('crystal') ? 0.66 : 0.78));
+      params.metalness = 0.0;
+      params.sheen = 0.34;
+      params.sheenRoughness = 0.62;
+      params.sheenColor = new THREE.Color(0xf8fafc);
+      params.envMapIntensity = 1.08;
+      const srcEmissiveInt = srcMat.emissiveIntensity !== undefined ? srcMat.emissiveIntensity : 1.0;
+      const hasCustomEmissive = Boolean(srcMat.emissiveMap) ||
+        (srcEmissiveInt > 0.01 &&
+          srcMat.emissive &&
+          (srcMat.emissive.r > 0.02 || srcMat.emissive.g > 0.02 || srcMat.emissive.b > 0.02));
+      if (!hasCustomEmissive && !params.transparent) {
+        params.emissiveMap = srcMat.map || null;
+        params.emissive = new THREE.Color(isUniformOrShirt ? 0x4e525a : 0x3b3d42);
+        params.emissiveIntensity = isUniformOrShirt ? 0.28 : 0.20;
+      }
+    }
   }
 
   const physMat = new THREE.MeshPhysicalMaterial(params);
@@ -635,7 +702,7 @@ export function applyRenderStyleProfile(mode) {
     });
     if (renderer) {
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.02;
+      renderer.toneMappingExposure = 1.08;
     }
     ensurePbrEnvironment(true);
   } else {

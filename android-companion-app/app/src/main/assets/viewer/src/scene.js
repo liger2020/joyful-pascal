@@ -46,8 +46,11 @@ export function initScene() {
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setSize(width, height);
-  // Clamp DPR to 2.0 (~21% fillrate savings on 6.8" OLED to offset Dual-Kawase bloom)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+  // Clamp DPR to 2.0 (~21% fillrate savings on 6.8" OLED) modulated by thermal governor scale
+  const thermalDprScale = Number.isFinite(viewerState.thermalDprScale)
+    ? THREE.MathUtils.clamp(viewerState.thermalDprScale, 0.5, 1.0)
+    : 1.0;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0) * thermalDprScale);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -134,6 +137,22 @@ export function initScene() {
 }
 
 /**
+ * Re-applies clamped device pixel ratio multiplied by the active thermal governor scale
+ * and resizes HalfFloat PostFX targets if present.
+ */
+export function applyEffectivePixelRatio() {
+  const { renderer } = sceneContext;
+  if (!renderer || typeof renderer.setPixelRatio !== 'function') return;
+  const thermalDprScale = Number.isFinite(viewerState.thermalDprScale)
+    ? THREE.MathUtils.clamp(viewerState.thermalDprScale, 0.5, 1.0)
+    : 1.0;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0) * thermalDprScale);
+  if (typeof viewerState.onResizePostFxFn === 'function') {
+    viewerState.onResizePostFxFn();
+  }
+}
+
+/**
  * Updates camera aspect and renderer dimensions on window resize.
  */
 export function updateRendererSize() {
@@ -143,6 +162,7 @@ export function updateRendererSize() {
   const height = window.innerHeight || 720;
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
+  applyEffectivePixelRatio();
   renderer.setSize(width, height);
   if (typeof viewerState.onResizePostFxFn === 'function') {
     viewerState.onResizePostFxFn();

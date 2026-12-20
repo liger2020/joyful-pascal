@@ -374,21 +374,31 @@ export function resizePostFx() {
 
 function getActiveBloomTuning() {
   const isAr = Boolean(viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode');
+  const scale = Number.isFinite(viewerState.postFxIntensityScale)
+    ? THREE.MathUtils.clamp(viewerState.postFxIntensityScale, 0.0, 1.0)
+    : 1.0;
+  let base;
   if (isAr) {
-    return { threshold: 1.18, intensity: 0.12, vignette: 0.0, contrast: 0.02 };
+    base = { threshold: 1.18, intensity: 0.12, vignette: 0.0, contrast: 0.02 };
+  } else {
+    const stage = viewerState.currentRoomStage || 'Cozy Study Desk';
+    const env = viewerState.currentEnvironmentPreset || 'Studio Dark';
+    if (stage === 'Night Balcony' || env === 'Midnight Neon') {
+      base = { threshold: 1.02, intensity: 0.26, vignette: 0.18, contrast: 0.035 };
+    } else if (stage === 'Cafe Window' || env === 'Sunset Warmth') {
+      base = { threshold: 1.04, intensity: 0.22, vignette: 0.14, contrast: 0.03 };
+    } else if (stage === 'Gaussian Splat Room') {
+      base = { threshold: 1.08, intensity: 0.16, vignette: 0.12, contrast: 0.025 };
+    } else {
+      base = { threshold: 1.12, intensity: 0.18, vignette: 0.12, contrast: 0.025 };
+    }
   }
-  const stage = viewerState.currentRoomStage || 'Cozy Study Desk';
-  const env = viewerState.currentEnvironmentPreset || 'Studio Dark';
-  if (stage === 'Night Balcony' || env === 'Midnight Neon') {
-    return { threshold: 1.02, intensity: 0.26, vignette: 0.18, contrast: 0.035 };
-  }
-  if (stage === 'Cafe Window' || env === 'Sunset Warmth') {
-    return { threshold: 1.04, intensity: 0.22, vignette: 0.14, contrast: 0.03 };
-  }
-  if (stage === 'Gaussian Splat Room') {
-    return { threshold: 1.08, intensity: 0.16, vignette: 0.12, contrast: 0.025 };
-  }
-  return { threshold: 1.12, intensity: 0.18, vignette: 0.12, contrast: 0.025 };
+  return {
+    threshold: base.threshold,
+    intensity: base.intensity * scale,
+    vignette: base.vignette,
+    contrast: base.contrast,
+  };
 }
 
 /**

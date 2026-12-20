@@ -233,6 +233,26 @@ class MiyukiBridgeContractAndSanitizationTest {
       "window.CompanionBridge && window.CompanionBridge.setActivity(\"SeatedIdle\");",
       MiyukiBridgeScriptBuilder.buildSetActivity("""<script>alert(1)</script>""")
     )
+
+    val perfAliases = mapOf(
+      "nominal" to "nominal",
+      "moderate" to "moderate",
+      "moderate_30" to "moderate_30",
+      "moderate-30" to "moderate_30",
+      "moderate_streaming" to "moderate_30",
+      "severe" to "severe",
+      "CRITICAL" to "severe"
+    )
+    for ((input, expected) in perfAliases) {
+      assertEquals(
+        "window.CompanionBridge && window.CompanionBridge.setPerformanceTier(\"$expected\");",
+        MiyukiBridgeScriptBuilder.buildSetPerformanceTier(input)
+      )
+    }
+    assertEquals(
+      "window.CompanionBridge && window.CompanionBridge.setPerformanceTier(\"nominal\");",
+      MiyukiBridgeScriptBuilder.buildSetPerformanceTier("""severe"); alert(1); //""")
+    )
   }
 
   // =========================================================================
@@ -470,7 +490,8 @@ class MiyukiBridgeContractAndSanitizationTest {
       "setThinking(",
       "setWorkPeriod(",
       "setWeatherPreset(",
-      "setActivity("
+      "setActivity(",
+      "setPerformanceTier("
     )
     for (method in requiredBridgeMethods) {
       assertTrue("window.CompanionBridge must implement $method", content.contains(method))
