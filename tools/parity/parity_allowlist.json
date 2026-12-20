@@ -50,11 +50,11 @@
         ]
       },
       {
-        "sig": "04a683b5899f7c3b",
+        "sig": "3e21e416ba5e3c64",
         "reason": "Known intentional Desktop vs Studio architectural difference",
         "desktop": [
-          "public float colorContrast = 34.0f;",
-          "public float colorSaturation = 13.0f;"
+          "public float colorContrast = 14.0f;",
+          "public float colorSaturation = 9.0f;"
         ],
         "studio": [
           "public float colorContrast = 6.0f;",

@@ -35,11 +35,11 @@ def build_modern_loft() -> None:
     sau.clear_scene()
 
     # 1. Synthesize tactile PBR texture maps (saved identically to Desktop & Studio)
-    sau.gen_parquet_pbr(STAGE_NAME, "Loft_Parquet", tint=(0.62, 0.43, 0.27), size=512)
-    sau.gen_brick_pbr(STAGE_NAME, "Loft_Brick", size=512)
-    sau.gen_plaster_pbr(STAGE_NAME, "Loft_Plaster", tint=(0.82, 0.79, 0.74), size=512)
-    sau.gen_fabric_pbr(STAGE_NAME, "Loft_RugFabric", tint=(0.84, 0.79, 0.71), size=256)
-    sau.gen_fabric_pbr(STAGE_NAME, "Loft_SofaFabric", tint=(0.30, 0.34, 0.40), size=256)
+    tex_parquet = sau.gen_parquet_pbr(STAGE_NAME, "Loft_Parquet", tint=(0.62, 0.43, 0.27), size=512)
+    tex_brick = sau.gen_brick_pbr(STAGE_NAME, "Loft_Brick", size=512)
+    tex_plaster = sau.gen_plaster_pbr(STAGE_NAME, "Loft_Plaster", tint=(0.82, 0.79, 0.74), size=512)
+    tex_rug = sau.gen_fabric_pbr(STAGE_NAME, "Loft_RugFabric", tint=(0.84, 0.79, 0.71), size=256)
+    tex_sofa = sau.gen_fabric_pbr(STAGE_NAME, "Loft_SofaFabric", tint=(0.30, 0.34, 0.40), size=256)
     sau.gen_skyline_emission_tex(STAGE_NAME, "Loft_Skyline_Emissive.png", theme="night", size=512)
 
     # 2. Define cleanly named PBR materials (wired in Unity to MiyukiArchitecturalStage)
@@ -239,8 +239,15 @@ def build_modern_loft() -> None:
         ],
         [glass_obj, skyline_obj],
         setup_loft_lights,
-        gi_size=512,
-        samples=32,
+        gi_size=1024,
+        samples=96,
+        material_albedo_paths={
+            mat_parquet: tex_parquet["albedo"],
+            mat_brick: tex_brick["albedo"],
+            mat_plaster: tex_plaster["albedo"],
+            mat_rug: tex_rug["albedo"],
+            mat_sofa: tex_sofa["albedo"],
+        },
     )
 
     sau.export_stage_glb_dual("miyuki_modern_loft.glb", STAGE_NAME)

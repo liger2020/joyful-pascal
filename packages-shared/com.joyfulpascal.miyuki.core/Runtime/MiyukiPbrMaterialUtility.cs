@@ -72,7 +72,8 @@ namespace JoyfulPascal.Miyuki.Core
             "_AlphaToMask",
             "_AlphaMode",
             "_Metallic",
-            "_Smoothness"
+            "_Smoothness",
+            "_OcclusionStrength"
         };
 
         private readonly Dictionary<Renderer, RendererEntry> _renderers = new Dictionary<Renderer, RendererEntry>();
@@ -189,6 +190,9 @@ namespace JoyfulPascal.Miyuki.Core
                 MaterialEntry entry = kvp.Value;
                 Material mat = entry?.material;
                 if (mat == null || entry.shader == null) continue;
+
+                if (!entry.hasEmissionMap && mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", null);
+                if (!entry.hasEmissionColor && mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", Color.black);
 
                 mat.shader = entry.shader;
                 mat.shaderKeywords = entry.keywords ?? Array.Empty<string>();
@@ -462,14 +466,18 @@ namespace JoyfulPascal.Miyuki.Core
                 }
                 else
                 {
+                    bool isCloth = isUniform || isDressShirt || isCozyKnit || isCrystalIdol;
                     float metallic = isMetal ? 0.82f : (isHeadphonesBody ? 0.25f : (isNails ? 0.05f : (isBoots ? 0.05f : 0.0f)));
                     float smoothness = isMetal ? 0.78f
                         : (isNails ? 0.85f
                         : (isHeadphonesBody ? 0.65f
                         : (isBoots ? 0.55f
-                        : (isCozyKnit ? 0.18f
-                        : (isMouth ? 0.25f : 0.36f)))));
-                    bool doubleSided = isMetal || isHeadphonesBody || isCozyKnit || isCrystalIdol || isDressShirt || isUniform || isBoots;
+                        : (isCozyKnit ? 0.16f
+                        : (isUniform ? 0.20f
+                        : (isDressShirt ? 0.22f
+                        : (isCrystalIdol ? 0.34f
+                        : (isMouth ? 0.25f : 0.36f))))))));
+                    bool doubleSided = isMetal || isHeadphonesBody || isCloth || isBoots;
 
                     ConfigureUrpLitSurface(
                         mat,
@@ -481,6 +489,11 @@ namespace JoyfulPascal.Miyuki.Core
                         smoothness: smoothness,
                         baseColor: baseColor);
 
+                    if (mat.HasProperty("_OcclusionStrength"))
+                    {
+                        mat.SetFloat("_OcclusionStrength", isCloth ? 0.45f : 1.0f);
+                    }
+
                     if (isEmissiveCrystal && mat.HasProperty("_EmissionColor"))
                     {
                         mat.EnableKeyword("_EMISSION");
@@ -489,6 +502,24 @@ namespace JoyfulPascal.Miyuki.Core
                     else if (emissionMap != null && emissionColor.maxColorComponent > 0.01f)
                     {
                         mat.EnableKeyword("_EMISSION");
+                    }
+                    else if (isCloth)
+                    {
+                        // Match MiyukiPbrCommon's calibrated hemisphere bounce floor on URP/Lit cloth so backlit
+                        // white blouses render clean sunlit pearl-white under ACES while dark ties/jackets stay rich.
+                        Color clothBounce = (isUniform || isDressShirt)
+                            ? new Color(0.38f, 0.39f, 0.41f, 1f)
+                            : (isCozyKnit
+                                ? new Color(0.28f, 0.27f, 0.26f, 1f)
+                                : new Color(0.24f, 0.26f, 0.30f, 1f));
+                        mat.EnableKeyword("_EMISSION");
+                        if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", baseTex);
+                        if (mat.HasProperty("_EmissionColor"))
+                        {
+                            Color effectiveBounce = clothBounce * baseColor.linear;
+                            effectiveBounce.a = 1f;
+                            mat.SetColor("_EmissionColor", effectiveBounce);
+                        }
                     }
                     else
                     {

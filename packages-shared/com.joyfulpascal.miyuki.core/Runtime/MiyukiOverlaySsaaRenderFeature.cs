@@ -19,6 +19,8 @@ namespace JoyfulPascal.Miyuki.Core
             private static readonly int UseGlobalTexId = Shader.PropertyToID("_UseGlobalOverlaySsaaTex");
             private static readonly int PremulId = Shader.PropertyToID("_PremultiplyOutput");
             private static readonly int OverlayColorParamsId = Shader.PropertyToID("_OverlayColorParams");
+            private static readonly int OverlaySplitShadowsId = Shader.PropertyToID("_OverlaySplitShadows");
+            private static readonly int OverlaySplitHighlightsId = Shader.PropertyToID("_OverlaySplitHighlights");
 
             private Material _material;
 
@@ -72,6 +74,7 @@ namespace JoyfulPascal.Miyuki.Core
                 float postExp = 0f;
                 float contrastScale = 1f;
                 float saturationScale = 1f;
+                float tonemapMode = 0f; // 0 = Neutral (default), 1 = ACES, -1 = None
                 VolumeStack stack = VolumeManager.instance.stack;
                 ColorAdjustments colorAdj = stack != null ? stack.GetComponent<ColorAdjustments>() : null;
                 if (colorAdj != null && colorAdj.active)
@@ -81,9 +84,33 @@ namespace JoyfulPascal.Miyuki.Core
                     if (colorAdj.saturation.overrideState) saturationScale = 1f + colorAdj.saturation.value * 0.01f;
                 }
 
+                Tonemapping tonemapping = stack != null ? stack.GetComponent<Tonemapping>() : null;
+                if (tonemapping != null && tonemapping.active && tonemapping.mode.overrideState)
+                {
+                    tonemapMode = tonemapping.mode.value switch
+                    {
+                        TonemappingMode.ACES => 1f,
+                        TonemappingMode.None => -1f,
+                        _ => 0f
+                    };
+                }
+
+                Vector4 splitShadows = new Vector4(0.5f, 0.5f, 0.5f, 0f);
+                Vector4 splitHighlights = new Vector4(0.5f, 0.5f, 0.5f, 0f);
+                SplitToning splitToning = stack != null ? stack.GetComponent<SplitToning>() : null;
+                if (splitToning != null && splitToning.active)
+                {
+                    Color sh = splitToning.shadows.overrideState ? splitToning.shadows.value : Color.grey;
+                    Color hi = splitToning.highlights.overrideState ? splitToning.highlights.value : Color.grey;
+                    float bal = splitToning.balance.overrideState ? splitToning.balance.value : 0f;
+                    (splitShadows, splitHighlights) = ColorUtils.PrepareSplitToning(sh, hi, bal);
+                }
+
                 _material.SetFloat(UseGlobalTexId, 1f);
                 _material.SetFloat(PremulId, 1f);
-                _material.SetVector(OverlayColorParamsId, new Vector4(postExp, contrastScale, saturationScale, 0f));
+                _material.SetVector(OverlayColorParamsId, new Vector4(postExp, contrastScale, saturationScale, tonemapMode));
+                _material.SetVector(OverlaySplitShadowsId, splitShadows);
+                _material.SetVector(OverlaySplitHighlightsId, splitHighlights);
 
                 using (var builder = renderGraph.AddRasterRenderPass<PassData>("MiyukiOverlaySsaaBlit", out var passData, profilingSampler))
                 {

@@ -37,10 +37,18 @@ namespace JoyfulPascal.Miyuki.Core
                 bool dirty = false;
                 if (imp.textureShape != TextureImporterShape.TextureCube) { imp.textureShape = TextureImporterShape.TextureCube; dirty = true; }
                 if (imp.generateCubemap != TextureImporterGenerateCubemap.AutoCubemap) { imp.generateCubemap = TextureImporterGenerateCubemap.AutoCubemap; dirty = true; }
+                var texSettings = new TextureImporterSettings();
+                imp.ReadTextureSettings(texSettings);
+                if (texSettings.cubemapConvolution != TextureImporterCubemapConvolution.Specular)
+                {
+                    texSettings.cubemapConvolution = TextureImporterCubemapConvolution.Specular;
+                    imp.SetTextureSettings(texSettings);
+                    dirty = true;
+                }
                 if (imp.sRGBTexture) { imp.sRGBTexture = false; dirty = true; }
                 if (!imp.mipmapEnabled) { imp.mipmapEnabled = true; dirty = true; }
                 if (imp.filterMode != FilterMode.Trilinear) { imp.filterMode = FilterMode.Trilinear; dirty = true; }
-                if (imp.maxTextureSize != 256) { imp.maxTextureSize = 256; dirty = true; }
+                if (imp.maxTextureSize != 512) { imp.maxTextureSize = 512; dirty = true; }
                 if (imp.textureCompression != TextureImporterCompression.CompressedHQ) { imp.textureCompression = TextureImporterCompression.CompressedHQ; dirty = true; }
                 if (dirty) imp.SaveAndReimport();
             }

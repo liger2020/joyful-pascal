@@ -551430,8 +551430,8 @@ MonoBehaviour:
   bloomIntensity: 0.08
   bloomScatter: 0.36
   bloomTint: {r: 0.95, g: 0.96, b: 1, a: 1}
-  colorContrast: 34
-  colorSaturation: 13
+  colorContrast: 14
+  colorSaturation: 9
   vignetteIntensity: 0.16
   vignetteColor: {r: 0.04, g: 0.06, b: 0.12, a: 1}
   dofMode: 0

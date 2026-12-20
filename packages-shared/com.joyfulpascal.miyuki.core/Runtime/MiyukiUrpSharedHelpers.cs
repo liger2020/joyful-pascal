@@ -40,6 +40,10 @@ namespace JoyfulPascal.Miyuki.Core
     /// </summary>
     public static class MiyukiUrpSharedHelpers
     {
+        public static readonly Color DefaultSplitToningShadows = new Color(0.46f, 0.49f, 0.56f, 1f);
+        public static readonly Color DefaultSplitToningHighlights = new Color(0.54f, 0.51f, 0.47f, 1f);
+        public const float DefaultSplitToningBalance = 0f;
+
         public static void EnsureGlobalVolumeAndProfile(
             GameObject hostGo,
             ref Volume globalVolume,
@@ -137,6 +141,19 @@ namespace JoyfulPascal.Miyuki.Core
                 profileModified = true;
             }
 
+            var splitToning = GetOrAddVolumeComponent<SplitToning>(profile, ref profileModified);
+            if (!settings.ColorAdjustmentsActive)
+            {
+                if (splitToning.active) { splitToning.active = false; profileModified = true; }
+            }
+            else
+            {
+                if (!splitToning.active) { splitToning.active = true; profileModified = true; }
+                if (!splitToning.shadows.overrideState) { splitToning.shadows.Override(DefaultSplitToningShadows); profileModified = true; }
+                if (!splitToning.highlights.overrideState) { splitToning.highlights.Override(DefaultSplitToningHighlights); profileModified = true; }
+                if (!splitToning.balance.overrideState) { splitToning.balance.Override(DefaultSplitToningBalance); profileModified = true; }
+            }
+
 #if UNITY_EDITOR
             if (profileModified && !Application.isPlaying && AssetDatabase.Contains(profile))
             {
@@ -206,6 +223,27 @@ namespace JoyfulPascal.Miyuki.Core
             flare.streaksThreshold.Override(0.45f);
             flare.resolution.Override(ScreenSpaceLensFlareResolution.Quarter);
             flare.chromaticAbberationIntensity.Override(0.25f);
+        }
+
+        /// <summary>
+        /// Updates filmic URP SplitToning shadow/highlight tints and balance on the active VolumeProfile.
+        /// Mirrored identically inside MiyukiOverlaySsaaRenderFeature / MiyukiOverlaySsaaDownsample.
+        /// </summary>
+        public static void ApplySplitToning(
+            VolumeProfile profile,
+            Color shadows,
+            Color highlights,
+            float balance,
+            bool active = true)
+        {
+            if (profile == null) return;
+            bool ignoredModified = false;
+            var st = GetOrAddVolumeComponent<SplitToning>(profile, ref ignoredModified);
+            if (st == null) return;
+            st.active = active;
+            st.shadows.Override(new Color(Mathf.Clamp01(shadows.r), Mathf.Clamp01(shadows.g), Mathf.Clamp01(shadows.b), 1f));
+            st.highlights.Override(new Color(Mathf.Clamp01(highlights.r), Mathf.Clamp01(highlights.g), Mathf.Clamp01(highlights.b), 1f));
+            st.balance.Override(Mathf.Clamp(balance, -100f, 100f));
         }
 
         public static void ApplyLightingRigSettings(

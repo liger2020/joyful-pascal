@@ -15,10 +15,16 @@ import struct
 import zlib
 from typing import Iterable, Sequence
 
-import bmesh
-import bpy
+try:
+    import bmesh
+    import bpy
+    from mathutils import Matrix, Vector
+except ImportError:  # Allow importing pure-numpy GI math helpers outside Blender (e.g. pytest)
+    bmesh = None  # type: ignore[assignment]
+    bpy = None  # type: ignore[assignment]
+    Matrix = None  # type: ignore[assignment]
+    Vector = lambda *args, **kwargs: args  # type: ignore[assignment,misc]
 import numpy as np
-from mathutils import Matrix, Vector
 
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -627,18 +633,85 @@ def create_mesh_obj(name: str, bm, materials: Sequence[bpy.types.Material], pare
     return obj
 
 
-def bake_stage_gi_lightmaps(
-    stage_name: str,
-    objs_with_tiles: Sequence[tuple[bpy.types.Object, tuple[float, float, float, float]]],
-    hidden_objs: Sequence[bpy.types.Object],
-    light_builder_fn,
-    gi_size: int = 512,
-    samples: int = 32,
-) -> None:
-    """Bakes Day, Sunset, and Night Cycles OIDN GI lightmaps onto UVLightmap (TEXCOORD_1)."""
-    scene = bpy.context.scene
+def linear_to_srgb(lin: np.ndarray) -> np.ndarray:
+    """Exact IEC 61966-2-1 piecewise linear-to-sRGB transfer function."""
+    lin_c = np.clip(np.asarray(lin, dtype=np.float32), 0.0, 1.0)
+    return np.where(
+        lin_c <= 0.0031308,
+        lin_c * 12.92,
+        1.055 * np.power(np.maximum(lin_c, 1e-12), 1.0 / 2.4) - 0.055,
+    ).astype(np.float32)
+
+
+def encode_linear_gi_to_srgb_u8(lin_rgb: np.ndarray, mode: str) -> np.ndarray:
+    """Applies mode exposure trim, linear-HDR shoulder rolloff, dead-gutter fill,
+    3x3 edge-preserving bilateral denoise in linear space, floor lift, and exact IEC sRGB OETF."""
+    lin = np.nan_to_num(np.asarray(lin_rgb, dtype=np.float32), nan=0.0, posinf=100.0, neginf=0.0)
+    h, w = lin.shape[:2]
+    valid = np.max(lin, axis=2) > 1e-5
+
+    gain = 1.00 if mode == "Day" else (1.15 if mode == "Sunset" else 1.45)
+    rgb = np.maximum(lin, 0.0) * gain
+
+    # Linear-HDR soft rolloff + peak-preserving shoulder (bounded < 1.0, preserves warm chroma ratios)
+    rgb = rgb / (1.0 + rgb * 0.35)
+    peak = np.max(rgb, axis=2, keepdims=True)
+    rgb = rgb / (1.0 + peak * 0.65)
+
+    # Fill dead UV atlas gutters with valid median so mipmaps never bleed black seams
+    if np.any(valid):
+        rgb = rgb.copy()
+        rgb[~valid] = np.median(rgb[valid], axis=0)
+
+    # Edge-preserving 3x3 cross-bilateral smoothing pass in linear HDR-rolled space
+    pad = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    acc = np.zeros_like(rgb)
+    wsum = np.zeros((h, w, 1), dtype=np.float32)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            nbr = pad[1 + dy:1 + dy + h, 1 + dx:1 + dx + w]
+            diff = np.sum((nbr - rgb) ** 2, axis=2, keepdims=True)
+            wt = np.exp(-diff * 28.0) * (1.0 if (dx == 0 and dy == 0) else 0.7)
+            acc += nbr * wt
+            wsum += wt
+    rgb = acc / np.maximum(1e-5, wsum)
+
+    # Gentle linear floor lift + exact IEC 61966-2-1 sRGB encode (Unity imports GI maps with sRGBTexture=true)
+    lin_floor = 0.06 if mode == "Day" else (0.06 if mode == "Sunset" else 0.09)
+    rgb_lin = rgb * (0.94 - lin_floor) + lin_floor
+    rgb_srgb = linear_to_srgb(rgb_lin)
+    return np.clip(np.round(rgb_srgb * 255.0), 0, 255).astype(np.uint8)
+
+
+def configure_cycles_gpu_optix(scene: bpy.types.Scene, stage_name: str, samples: int) -> str:
+    """Activates Cycles GPU OPTIX with CUDA -> CPU fallback and OpenImageDenoise."""
     scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
+    active_backend = "CPU"
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        for backend in ("OPTIX", "CUDA"):
+            try:
+                prefs.compute_device_type = backend
+                prefs.get_devices()
+                matched = [d for d in prefs.devices if d.type == backend]
+                if matched:
+                    for d in prefs.devices:
+                        d.use = (d.type == backend)
+                    scene.cycles.device = "GPU"
+                    active_backend = backend
+                    break
+            except Exception as exc:
+                print(f"[{stage_name}] Cycles {backend} unavailable: {exc}")
+        if active_backend == "CPU":
+            try:
+                prefs.compute_device_type = "NONE"
+            except Exception:
+                pass
+            scene.cycles.device = "CPU"
+    except Exception as exc:
+        print(f"[{stage_name}] Cycles preferences fallback to CPU: {exc}")
+        scene.cycles.device = "CPU"
+
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.use_denoising = True
@@ -646,18 +719,39 @@ def bake_stage_gi_lightmaps(
         scene.cycles.denoiser = "OPENIMAGEDENOISE"
     except Exception as exc:
         print(f"[{stage_name}] OPENIMAGEDENOISE fallback: {exc}")
-    scene.cycles.max_bounces = 3
-    scene.cycles.diffuse_bounces = 2
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 3
     scene.cycles.glossy_bounces = 1
     scene.cycles.transmission_bounces = 0
     scene.cycles.transparent_max_bounces = 1
+    print(f"[{stage_name}] Cycles backend={active_backend}, device={scene.cycles.device}, samples={samples}, denoiser={scene.cycles.denoiser}")
+    return active_backend
 
-    # Assign disjoint UVLightmap (TEXCOORD_1) atlas tiles
+
+def bake_stage_gi_lightmaps(
+    stage_name: str,
+    objs_with_tiles: Sequence[tuple[bpy.types.Object, tuple[float, float, float, float]]],
+    hidden_objs: Sequence[bpy.types.Object],
+    light_builder_fn,
+    gi_size: int = 1024,
+    samples: int = 96,
+    material_albedo_paths: dict[bpy.types.Material, str] | None = None,
+) -> None:
+    """Bakes Day, Sunset, and Night linear-HDR Cycles OptiX OIDN GI lightmaps onto UVLightmap (TEXCOORD_1)."""
+    scene = bpy.context.scene
+    configure_cycles_gpu_optix(scene, stage_name, samples)
+
+    # Assign disjoint UVLightmap (TEXCOORD_1) atlas tiles while keeping UV0 active_render for albedo sampling
+    uv0_names: dict[bpy.types.Material, str] = {}
     for obj, (u0, v0, u1, v1) in objs_with_tiles:
         me = obj.data
+        uv0_name = me.uv_layers[0].name if len(me.uv_layers) > 0 else "UVMap"
+        for mat in me.materials:
+            if mat is not None and mat not in uv0_names:
+                uv0_names[mat] = uv0_name
+
         uv_lm = me.uv_layers.get("UVLightmap") or me.uv_layers.new(name="UVLightmap")
         me.uv_layers.active = uv_lm
-        uv_lm.active_render = True
 
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
@@ -674,6 +768,9 @@ def bake_stage_gi_lightmaps(
                 uv = uv_lm.data[li].uv
                 uv_lm.data[li].uv = (u0 + uv.x * su, v0 + uv.y * sv)
 
+        if len(me.uv_layers) > 0:
+            me.uv_layers[0].active_render = True
+
     saved_hide = []
     for o in hidden_objs:
         if o is not None:
@@ -684,6 +781,29 @@ def bake_stage_gi_lightmaps(
         scene.world = bpy.data.worlds.new(f"{stage_name}_World")
     scene.world.use_nodes = True
     w_bg = scene.world.node_tree.nodes.get("Background")
+
+    # Temporarily wire procedural sRGB albedo PNGs into Principled BSDF Base Color for true bounce chroma
+    wired_albedos: list[tuple[bpy.types.NodeTree, list[bpy.types.Node], bpy.types.Image]] = []
+    if material_albedo_paths:
+        for mat, albedo_path in material_albedo_paths.items():
+            if mat is None or not mat.use_nodes or not albedo_path or not os.path.isfile(albedo_path):
+                continue
+            nt = mat.node_tree
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf is None:
+                continue
+            img = bpy.data.images.load(albedo_path, check_existing=True)
+            try:
+                img.colorspace_settings.name = "sRGB"
+            except Exception:
+                pass
+            uv_node = nt.nodes.new("ShaderNodeUVMap")
+            uv_node.uv_map = uv0_names.get(mat, "Float2")
+            tex_node = nt.nodes.new("ShaderNodeTexImage")
+            tex_node.image = img
+            nt.links.new(uv_node.outputs["UV"], tex_node.inputs["Vector"])
+            nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+            wired_albedos.append((nt, [uv_node, tex_node], img))
 
     temp_lights: list[tuple[bpy.types.Object, bpy.types.Light]] = []
 
@@ -715,70 +835,86 @@ def bake_stage_gi_lightmaps(
             bpy.data.lights.remove(ld)
         temp_lights.clear()
 
-    for mode, fname in (
-        ("Day", "GI_Lightmap_Day.png"),
-        ("Sunset", "GI_Lightmap_Sunset.png"),
-        ("Night", "GI_Lightmap_Night.png"),
-    ):
-        clear_lights()
-        light_builder_fn(mode, w_bg, add_area, add_point)
+    bake_margin = max(4, gi_size // 64)
+    try:
+        for mode, fname in (
+            ("Day", "GI_Lightmap_Day.png"),
+            ("Sunset", "GI_Lightmap_Sunset.png"),
+            ("Night", "GI_Lightmap_Night.png"),
+        ):
+            clear_lights()
+            light_builder_fn(mode, w_bg, add_area, add_point)
 
-        gi_img = bpy.data.images.new(f"{stage_name}_GI_{mode}", width=gi_size, height=gi_size, alpha=False)
-        for idx, (obj, _) in enumerate(objs_with_tiles):
-            me = obj.data
-            temp_nodes = []
-            for mat in me.materials:
-                if mat is None or not mat.use_nodes:
-                    continue
-                nt = mat.node_tree
-                node = nt.nodes.new("ShaderNodeTexImage")
-                node.image = gi_img
-                node.select = True
-                nt.nodes.active = node
-                temp_nodes.append((nt, node))
-
-            bpy.ops.object.select_all(action="DESELECT")
-            obj.select_set(True)
-            bpy.context.view_layer.objects.active = obj
-            bpy.ops.object.bake(
-                type="DIFFUSE",
-                pass_filter={"DIRECT", "INDIRECT"},
-                uv_layer="UVLightmap",
-                margin=4,
-                use_clear=(idx == 0),
+            gi_img = bpy.data.images.new(
+                f"{stage_name}_GI_{mode}",
+                width=gi_size,
+                height=gi_size,
+                alpha=False,
+                float_buffer=True,
             )
-            for nt, node in temp_nodes:
-                nt.nodes.remove(node)
+            for cs_name in ("Linear Rec.709", "Linear", "Non-Color"):
+                try:
+                    gi_img.colorspace_settings.name = cs_name
+                    break
+                except Exception:
+                    continue
 
-        raw = np.array(gi_img.pixels[:], dtype=np.float32).reshape(gi_size, gi_size, 4)
-        rgb = np.flipud(raw[:, :, :3])
-        rgb = rgb / (1.0 + rgb * 0.50)
-        # Edge-preserving 3x3 cross-bilateral smoothing pass
-        pad = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode="edge")
-        acc = np.zeros_like(rgb)
-        wsum = np.zeros((gi_size, gi_size, 1), dtype=np.float32)
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                nbr = pad[1 + dy:1 + dy + gi_size, 1 + dx:1 + dx + gi_size]
-                diff = np.sum((nbr - rgb) ** 2, axis=2, keepdims=True)
-                wt = np.exp(-diff * 28.0) * (1.0 if (dx == 0 and dy == 0) else 0.7)
-                acc += nbr * wt
-                wsum += wt
-        rgb = acc / np.maximum(1e-5, wsum)
-        floor_lift = 0.24 if mode == "Day" else (0.18 if mode == "Sunset" else 0.14)
-        rgb_u8 = np.clip((rgb * 0.88 + floor_lift) * 255.0, 0, 255).astype(np.uint8)
-        save_stage_texture_dual(stage_name, fname, rgb_u8)
-        bpy.data.images.remove(gi_img)
-        print(f"[{stage_name}] Baked Cycles OIDN GI Lightmap: {fname}")
+            try:
+                for idx, (obj, _) in enumerate(objs_with_tiles):
+                    me = obj.data
+                    temp_nodes = []
+                    for mat in me.materials:
+                        if mat is None or not mat.use_nodes:
+                            continue
+                        nt = mat.node_tree
+                        node = nt.nodes.new("ShaderNodeTexImage")
+                        node.image = gi_img
+                        node.select = True
+                        nt.nodes.active = node
+                        temp_nodes.append((nt, node))
 
-    clear_lights()
-    for obj, _ in objs_with_tiles:
-        me = obj.data
-        if len(me.uv_layers) > 0:
-            me.uv_layers.active = me.uv_layers[0]
-            me.uv_layers[0].active_render = True
-    for o, was_hidden in saved_hide:
-        o.hide_render = was_hidden
+                    bpy.ops.object.select_all(action="DESELECT")
+                    obj.select_set(True)
+                    bpy.context.view_layer.objects.active = obj
+                    bpy.ops.object.bake(
+                        type="DIFFUSE",
+                        pass_filter={"DIRECT", "INDIRECT"},
+                        uv_layer="UVLightmap",
+                        margin=bake_margin,
+                        use_clear=(idx == 0),
+                    )
+                    for nt, node in temp_nodes:
+                        nt.nodes.remove(node)
+
+                buf = np.empty(gi_size * gi_size * 4, dtype=np.float32)
+                gi_img.pixels.foreach_get(buf)
+                lin = np.flipud(buf.reshape(gi_size, gi_size, 4)[:, :, :3])
+                rgb_u8 = encode_linear_gi_to_srgb_u8(lin, mode)
+                save_stage_texture_dual(stage_name, fname, rgb_u8)
+                med = float(np.median(rgb_u8) / 255.0)
+                print(f"[{stage_name}] Baked Linear-HDR Cycles OIDN GI Lightmap ({gi_size}px, {samples}spp, med={med:.3f}): {fname}")
+            finally:
+                bpy.data.images.remove(gi_img)
+    finally:
+        clear_lights()
+        for nt, nodes, img in wired_albedos:
+            for n in nodes:
+                try:
+                    nt.nodes.remove(n)
+                except Exception:
+                    pass
+            try:
+                if img.users == 0:
+                    bpy.data.images.remove(img)
+            except Exception:
+                pass
+        for obj, _ in objs_with_tiles:
+            me = obj.data
+            if len(me.uv_layers) > 0:
+                me.uv_layers.active = me.uv_layers[0]
+                me.uv_layers[0].active_render = True
+        for o, was_hidden in saved_hide:
+            o.hide_render = was_hidden
 
 
 def export_stage_glb_dual(glb_filename: str, stage_label: str) -> None:

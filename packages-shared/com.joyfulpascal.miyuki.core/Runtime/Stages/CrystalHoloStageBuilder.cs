@@ -26,7 +26,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private T TrackAsset<T>(T asset) where T : UnityEngine.Object
         {
-            if (asset != null)
+            if (asset != null && Application.isPlaying)
             {
                 asset.hideFlags = HideFlags.HideAndDontSave;
                 _ownedAssets?.Add(asset);
@@ -52,20 +52,41 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private static bool HasIntactStageMaterials(GameObject root)
+        {
+            if (root == null) return false;
+            Transform floor = root.transform.Find("CrystalHoloFloor");
+            Transform bg = root.transform.Find("CrystalHoloBackdrop");
+            MeshRenderer floorMr = floor != null ? floor.GetComponent<MeshRenderer>() : null;
+            MeshRenderer bgMr = bg != null ? bg.GetComponent<MeshRenderer>() : null;
+            return floorMr != null && floorMr.sharedMaterial != null && bgMr != null && bgMr.sharedMaterial != null;
+        }
+
         public GameObject EnsureBuilt(Transform parent, ref GameObject crystalHoloStageRoot, bool active)
         {
             if (crystalHoloStageRoot != null)
             {
-                CacheChildren(crystalHoloStageRoot);
-                return crystalHoloStageRoot;
+                if (HasIntactStageMaterials(crystalHoloStageRoot))
+                {
+                    CacheChildren(crystalHoloStageRoot);
+                    return crystalHoloStageRoot;
+                }
+                if (Application.isPlaying) UnityEngine.Object.Destroy(crystalHoloStageRoot);
+                else UnityEngine.Object.DestroyImmediate(crystalHoloStageRoot);
+                crystalHoloStageRoot = null;
             }
 
             Transform existing = parent.Find("Stage_Crystal_Holo");
             if (existing != null)
             {
-                crystalHoloStageRoot = existing.gameObject;
-                CacheChildren(crystalHoloStageRoot);
-                return crystalHoloStageRoot;
+                if (HasIntactStageMaterials(existing.gameObject))
+                {
+                    crystalHoloStageRoot = existing.gameObject;
+                    CacheChildren(crystalHoloStageRoot);
+                    return crystalHoloStageRoot;
+                }
+                if (Application.isPlaying) UnityEngine.Object.Destroy(existing.gameObject);
+                else UnityEngine.Object.DestroyImmediate(existing.gameObject);
             }
 
             var root = new GameObject("Stage_Crystal_Holo");
@@ -254,7 +275,7 @@ namespace JoyfulPascal.Miyuki.Core
         public static Texture2D CreateSoftStarBokehTexture()
         {
             const int size = 64;
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
             float half = (size - 1) * 0.5f;
             for (int y = 0; y < size; y++)
             {

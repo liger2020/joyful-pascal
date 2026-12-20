@@ -33,8 +33,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public Color bloomTint = new Color(0.95f, 0.96f, 1.0f);
 
         [Header("Color Adjustments")]
-        public float colorContrast = 34.0f;
-        public float colorSaturation = 13.0f;
+        public float colorContrast = 14.0f;
+        public float colorSaturation = 9.0f;
 
         [Header("Vignette Settings")]
         public float vignetteIntensity = 0.16f;

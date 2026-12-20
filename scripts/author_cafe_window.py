@@ -36,10 +36,10 @@ STAGE_NAME = "CafeWindow"
 def build_cafe_window() -> None:
     sau.clear_scene()
 
-    sau.gen_parquet_pbr(STAGE_NAME, "Cafe_WoodFloor", tint=(0.50, 0.34, 0.22), size=512)
-    sau.gen_plaster_pbr(STAGE_NAME, "Cafe_CreamWall", tint=(0.90, 0.84, 0.74), size=512)
-    sau.gen_parquet_pbr(STAGE_NAME, "Cafe_EspressoWood", tint=(0.28, 0.18, 0.12), size=256)
-    sau.gen_fabric_pbr(STAGE_NAME, "Cafe_CushionFabric", tint=(0.58, 0.34, 0.24), size=256)
+    tex_floor = sau.gen_parquet_pbr(STAGE_NAME, "Cafe_WoodFloor", tint=(0.50, 0.34, 0.22), size=512)
+    tex_wall = sau.gen_plaster_pbr(STAGE_NAME, "Cafe_CreamWall", tint=(0.90, 0.84, 0.74), size=512)
+    tex_wainscot = sau.gen_parquet_pbr(STAGE_NAME, "Cafe_EspressoWood", tint=(0.28, 0.18, 0.12), size=256)
+    tex_cushion = sau.gen_fabric_pbr(STAGE_NAME, "Cafe_CushionFabric", tint=(0.58, 0.34, 0.24), size=256)
     sau.gen_skyline_emission_tex(STAGE_NAME, "Cafe_Street_Emissive.png", theme="sunset", size=512)
 
     mat_floor = sau.make_pbr_mat("Mat_Cafe_WoodFloor", (0.50, 0.34, 0.22, 1.0), metallic=0.0, roughness=0.46)
@@ -220,8 +220,14 @@ def build_cafe_window() -> None:
         ],
         [glass_obj, street_obj],
         setup_cafe_lights,
-        gi_size=512,
-        samples=32,
+        gi_size=1024,
+        samples=96,
+        material_albedo_paths={
+            mat_floor: tex_floor["albedo"],
+            mat_wall: tex_wall["albedo"],
+            mat_wainscot: tex_wainscot["albedo"],
+            mat_cushion: tex_cushion["albedo"],
+        },
     )
 
     sau.export_stage_glb_dual("miyuki_cafe_window.glb", STAGE_NAME)

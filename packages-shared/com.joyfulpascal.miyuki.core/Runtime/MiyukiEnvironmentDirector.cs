@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 namespace JoyfulPascal.Miyuki.Core
 {
     public enum WorkPeriod
@@ -62,6 +63,9 @@ namespace JoyfulPascal.Miyuki.Core
             public Color backdropRoomTint;
             public float backdropRoomExposure;
             public Vector3 giWeights;
+            public Color splitToningShadows;
+            public Color splitToningHighlights;
+            public float splitToningBalance;
 
             public static EnvironmentLookState Lerp(in EnvironmentLookState a, in EnvironmentLookState b, float t)
             {
@@ -91,7 +95,10 @@ namespace JoyfulPascal.Miyuki.Core
                     mtoonGlobalRimTint = Color.Lerp(a.mtoonGlobalRimTint, b.mtoonGlobalRimTint, u),
                     backdropRoomTint = Color.Lerp(a.backdropRoomTint, b.backdropRoomTint, u),
                     backdropRoomExposure = Mathf.Lerp(a.backdropRoomExposure, b.backdropRoomExposure, u),
-                    giWeights = Vector3.Lerp(a.giWeights, b.giWeights, u)
+                    giWeights = Vector3.Lerp(a.giWeights, b.giWeights, u),
+                    splitToningShadows = Color.Lerp(a.splitToningShadows, b.splitToningShadows, u),
+                    splitToningHighlights = Color.Lerp(a.splitToningHighlights, b.splitToningHighlights, u),
+                    splitToningBalance = Mathf.Lerp(a.splitToningBalance, b.splitToningBalance, u)
                 };
             }
         }
@@ -174,6 +181,7 @@ namespace JoyfulPascal.Miyuki.Core
         private GameObject _lastRimTintAvatarRoot;
         private Color _lastAppliedRimTint;
         private bool _hasAppliedRimTint;
+        private Volume _cachedGlobalVolume;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
@@ -667,7 +675,10 @@ namespace JoyfulPascal.Miyuki.Core
                     mtoonGlobalRimTint = new Color(0.42f, 0.58f, 0.68f, 1f),
                     backdropRoomTint = new Color(1.04f, 0.98f, 0.92f, 1f),
                     backdropRoomExposure = 0.94f,
-                    giWeights = new Vector3(1f, 0f, 0f)
+                    giWeights = new Vector3(1f, 0f, 0f),
+                    splitToningShadows = new Color(0.45f, 0.49f, 0.56f, 1f),
+                    splitToningHighlights = new Color(0.55f, 0.52f, 0.46f, 1f),
+                    splitToningBalance = 6f
                 },
                 WorkPeriod.Noon => new EnvironmentLookState
                 {
@@ -694,7 +705,10 @@ namespace JoyfulPascal.Miyuki.Core
                     mtoonGlobalRimTint = new Color(0.30f, 0.58f, 0.74f, 1f),
                     backdropRoomTint = new Color(1.05f, 1.02f, 0.98f, 1f),
                     backdropRoomExposure = 1.06f,
-                    giWeights = new Vector3(1f, 0f, 0f)
+                    giWeights = new Vector3(1f, 0f, 0f),
+                    splitToningShadows = new Color(0.47f, 0.50f, 0.54f, 1f),
+                    splitToningHighlights = new Color(0.52f, 0.51f, 0.49f, 1f),
+                    splitToningBalance = 0f
                 },
                 WorkPeriod.Sunset => new EnvironmentLookState
                 {
@@ -721,7 +735,10 @@ namespace JoyfulPascal.Miyuki.Core
                     mtoonGlobalRimTint = new Color(0.68f, 0.42f, 0.32f, 1f),
                     backdropRoomTint = new Color(1.06f, 0.88f, 0.76f, 1f),
                     backdropRoomExposure = 0.96f,
-                    giWeights = new Vector3(0f, 1f, 0f)
+                    giWeights = new Vector3(0f, 1f, 0f),
+                    splitToningShadows = new Color(0.48f, 0.45f, 0.56f, 1f),
+                    splitToningHighlights = new Color(0.58f, 0.50f, 0.43f, 1f),
+                    splitToningBalance = 12f
                 },
                 _ => new EnvironmentLookState
                 {
@@ -748,7 +765,10 @@ namespace JoyfulPascal.Miyuki.Core
                     mtoonGlobalRimTint = new Color(0.36f, 0.68f, 0.96f, 1f),
                     backdropRoomTint = new Color(0.92f, 0.95f, 1.02f, 1f),
                     backdropRoomExposure = 0.92f,
-                    giWeights = new Vector3(0f, 0f, 1f)
+                    giWeights = new Vector3(0f, 0f, 1f),
+                    splitToningShadows = new Color(0.43f, 0.47f, 0.57f, 1f),
+                    splitToningHighlights = new Color(0.55f, 0.51f, 0.45f, 1f),
+                    splitToningBalance = -10f
                 }
             };
         }
@@ -865,6 +885,8 @@ namespace JoyfulPascal.Miyuki.Core
                 s.ambientSky = Color.Lerp(s.ambientSky, new Color(0.42f, 0.36f, 0.32f, 1f), 0.18f);
                 s.ambientEquator = Color.Lerp(s.ambientEquator, new Color(0.32f, 0.28f, 0.28f, 1f), 0.18f);
                 s.mtoonGlobalRimTint = Color.Lerp(s.mtoonGlobalRimTint, new Color(0.76f, 0.64f, 0.52f, 1f), 0.22f);
+                s.splitToningHighlights = Color.Lerp(s.splitToningHighlights, new Color(0.57f, 0.51f, 0.43f, 1f), 0.35f);
+                s.splitToningBalance = Mathf.Lerp(s.splitToningBalance, 4f, 0.35f);
             }
             _lastAppliedLookState = s;
 
@@ -961,6 +983,39 @@ namespace JoyfulPascal.Miyuki.Core
             else if (!ExternalLightingOverrideActive && MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
+            }
+
+            if (MiyukiAvatarContext.CanWriteGlobals(_context) && !ExternalLightingOverrideActive)
+            {
+                VolumeProfile activeProfile = ResolveGlobalVolumeProfile();
+                if (activeProfile != null)
+                {
+                    bool allowSplitToning = !activeProfile.TryGet<ColorAdjustments>(out var ca) || ca == null || ca.active;
+                    if (!allowSplitToning)
+                    {
+                        MiyukiUrpSharedHelpers.ApplySplitToning(
+                            activeProfile,
+                            MiyukiUrpSharedHelpers.DefaultSplitToningShadows,
+                            MiyukiUrpSharedHelpers.DefaultSplitToningHighlights,
+                            MiyukiUrpSharedHelpers.DefaultSplitToningBalance,
+                            active: false);
+                    }
+                    else if (driveSceneLights)
+                    {
+                        Color stShadows = s.splitToningShadows.a > 0.01f ? s.splitToningShadows : MiyukiUrpSharedHelpers.DefaultSplitToningShadows;
+                        Color stHighlights = s.splitToningHighlights.a > 0.01f ? s.splitToningHighlights : MiyukiUrpSharedHelpers.DefaultSplitToningHighlights;
+                        MiyukiUrpSharedHelpers.ApplySplitToning(activeProfile, stShadows, stHighlights, s.splitToningBalance, active: true);
+                    }
+                    else
+                    {
+                        MiyukiUrpSharedHelpers.ApplySplitToning(
+                            activeProfile,
+                            MiyukiUrpSharedHelpers.DefaultSplitToningShadows,
+                            MiyukiUrpSharedHelpers.DefaultSplitToningHighlights,
+                            MiyukiUrpSharedHelpers.DefaultSplitToningBalance,
+                            active: true);
+                    }
+                }
             }
 
             if (deskLampLight != null)
@@ -1890,7 +1945,8 @@ namespace JoyfulPascal.Miyuki.Core
                 ?? Shader.Find("Particles/Standard Unlit")
                 ?? Shader.Find("Universal Render Pipeline/Unlit");
             if (sh == null) return null;
-            _runtimeParticleMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+            _runtimeParticleMat = new Material(sh);
+            if (Application.isPlaying) _runtimeParticleMat.hideFlags = HideFlags.HideAndDontSave;
             Texture2D atlas = EnsureSdfWeatherAtlas();
             if (_runtimeParticleMat.HasProperty("_BaseMap")) _runtimeParticleMat.SetTexture("_BaseMap", atlas);
             if (_runtimeParticleMat.HasProperty("_MainTex")) _runtimeParticleMat.SetTexture("_MainTex", atlas);
@@ -1911,7 +1967,8 @@ namespace JoyfulPascal.Miyuki.Core
                 ?? Shader.Find("Particles/Standard Unlit")
                 ?? Shader.Find("Universal Render Pipeline/Unlit");
             if (sh == null) return null;
-            _runtimeAlphaParticleMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+            _runtimeAlphaParticleMat = new Material(sh);
+            if (Application.isPlaying) _runtimeAlphaParticleMat.hideFlags = HideFlags.HideAndDontSave;
             Texture2D atlas = EnsureSdfWeatherAtlas();
             if (_runtimeAlphaParticleMat.HasProperty("_BaseMap")) _runtimeAlphaParticleMat.SetTexture("_BaseMap", atlas);
             if (_runtimeAlphaParticleMat.HasProperty("_MainTex")) _runtimeAlphaParticleMat.SetTexture("_MainTex", atlas);
@@ -1923,6 +1980,27 @@ namespace JoyfulPascal.Miyuki.Core
             _runtimeAlphaParticleMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             _runtimeAlphaParticleMat.renderQueue = (int)RenderQueue.Transparent;
             return _runtimeAlphaParticleMat;
+        }
+
+        private VolumeProfile ResolveGlobalVolumeProfile()
+        {
+            if (_context != null && _context.StudioVolume != null)
+            {
+                return _context.StudioVolume.sharedProfile != null ? _context.StudioVolume.sharedProfile : _context.StudioVolume.profile;
+            }
+            if (_cachedGlobalVolume == null)
+            {
+                if (urpSetup != null)
+                {
+                    _cachedGlobalVolume = urpSetup.GetComponent<Volume>();
+                }
+                if (_cachedGlobalVolume == null)
+                {
+                    _cachedGlobalVolume = FindAnyObjectByType<Volume>();
+                }
+            }
+            if (_cachedGlobalVolume == null) return null;
+            return _cachedGlobalVolume.sharedProfile != null ? _cachedGlobalVolume.sharedProfile : _cachedGlobalVolume.profile;
         }
 
         private static Transform FindChildByName(Transform root, string targetName)

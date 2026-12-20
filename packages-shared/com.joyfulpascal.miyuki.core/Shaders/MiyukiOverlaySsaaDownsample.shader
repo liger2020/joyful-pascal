@@ -5,6 +5,8 @@ Shader "JoyfulPascal/OverlaySsaaDownsample"
         _MainTex ("Source HDR Texture", 2D) = "black" {}
         _PremultiplyOutput ("Premultiply Output", Float) = 1.0
         _OverlayColorParams ("Overlay Color Params", Vector) = (0, 1, 1, 0)
+        _OverlaySplitShadows ("Overlay Split Shadows (RGB + Balance)", Vector) = (0.5, 0.5, 0.5, 0)
+        _OverlaySplitHighlights ("Overlay Split Highlights (RGB)", Vector) = (0.5, 0.5, 0.5, 0)
     }
 
     SubShader
@@ -44,6 +46,8 @@ Shader "JoyfulPascal/OverlaySsaaDownsample"
                 float _UseGlobalOverlaySsaaTex;
                 float _PremultiplyOutput;
                 float4 _OverlayColorParams;
+                float4 _OverlaySplitShadows;
+                float4 _OverlaySplitHighlights;
             CBUFFER_END
 
             struct Attributes
@@ -103,19 +107,59 @@ Shader "JoyfulPascal/OverlaySsaaDownsample"
                     max(0.0, s3.rgb) * a3;
                 float3 straightHdr = premulHdr / max((float)(a0 + a1 + a2 + a3), 1e-4);
 
-                // Match opaque URP ColorAdjustments (exposure/LogC contrast/saturation) + NeutralTonemap
+                // Match opaque URP 17.6 HDR LUT pipeline (LutBuilderHdr.shader):
+                // PostExposure -> LogC/ACEScc Contrast -> SplitToning (gamma-2.2 SoftLight) -> Saturation -> Tonemap
                 float postExposureMul = exp2(_OverlayColorParams.x);
                 float contrastScale = _OverlayColorParams.y > 0.01 ? _OverlayColorParams.y : 1.0;
                 float saturationScale = _OverlayColorParams.z > 0.01 ? _OverlayColorParams.z : 1.0;
+                bool useAces = _OverlayColorParams.w > 0.5;
+                bool useNeutral = !useAces && _OverlayColorParams.w > -0.5;
 
-                float3 graded = straightHdr * postExposureMul;
-                float3 colorLog = LinearToLogC(max(graded, 0.0));
-                colorLog = (colorLog - 0.4135884) * contrastScale + 0.4135884;
-                graded = max(LogCToLinear(colorLog), 0.0);
-                float luma = Luminance(graded);
+                float3 graded = max(straightHdr * postExposureMul, 0.0);
+
+                if (useAces)
+                {
+                    float3 colorLog = ACES_to_ACEScc(unity_to_ACES(graded));
+                    colorLog = (colorLog - ACEScc_MIDGRAY) * contrastScale + ACEScc_MIDGRAY;
+                    graded = max(ACES_to_ACEScg(ACEScc_to_ACES(colorLog)), 0.0);
+                }
+                else
+                {
+                    float3 colorLog = LinearToLogC(graded);
+                    colorLog = (colorLog - ACEScc_MIDGRAY) * contrastScale + ACEScc_MIDGRAY;
+                    graded = max(LogCToLinear(colorLog), 0.0);
+                }
+
+                // URP SplitToning (bit-exact LutBuilderHdr.shader mirror)
+                float balance = _OverlaySplitShadows.w;
+                float3 colorGamma = PositivePow(graded, 1.0 / 2.2);
+                float splitLuma = useAces
+                    ? saturate(AcesLuminance(saturate(colorGamma)) + balance)
+                    : saturate(Luminance(saturate(colorGamma)) + balance);
+                float3 splitShadows = lerp((0.5).xxx, _OverlaySplitShadows.xyz, 1.0 - splitLuma);
+                float3 splitHighlights = lerp((0.5).xxx, _OverlaySplitHighlights.xyz, splitLuma);
+                colorGamma = SoftLight(colorGamma, splitShadows);
+                colorGamma = SoftLight(colorGamma, splitHighlights);
+                graded = max(PositivePow(colorGamma, 2.2), 0.0);
+
+                // Global saturation
+                float luma = useAces ? AcesLuminance(graded) : Luminance(graded);
                 graded = max(luma.xxx + saturationScale * (graded - luma.xxx), 0.0);
 
-                float3 tonemapped = saturate(NeutralTonemap(graded));
+                // Tonemapping
+                float3 tonemapped;
+                if (useAces)
+                {
+                    tonemapped = saturate(AcesTonemap(ACEScg_to_ACES(graded)));
+                }
+                else if (useNeutral)
+                {
+                    tonemapped = saturate(NeutralTonemap(graded));
+                }
+                else
+                {
+                    tonemapped = saturate(graded);
+                }
 
                 // Premultiply in sRGB space and invert sRGB gamma before GPU sRGB target write
                 // so semi-transparent pixels/sheer edges match sRGB premultiplication without milky gamma lifting.

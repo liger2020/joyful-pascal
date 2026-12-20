@@ -472,7 +472,9 @@ namespace JoyfulPascal.Miyuki.Core
 
             IblPalette pal = BuildPalette(period, envPreset);
             Color fillCol = Color.Lerp(Color.white, pal.keyLobeColor, 0.45f);
-            float fillInt = period == WorkPeriod.Night ? 0.65f : (period == WorkPeriod.Sunset ? 0.80f : (period == WorkPeriod.Morning ? 0.85f : 0.90f));
+            // Spot light at d ~= 2.52m incurs 1/d^2 ~= 0.157 attenuation; calibrated to deliver ~0.25-0.36 linear
+            // front-fill for 3D PBR cloth modeling on backlit stages while SkinSSS soft-compresses additional lights safely.
+            float fillInt = period == WorkPeriod.Night ? 1.75f : (period == WorkPeriod.Sunset ? 2.20f : (period == WorkPeriod.Morning ? 2.30f : 2.45f));
             _frontFillLight.color = fillCol;
             _frontFillLight.intensity = fillInt;
             _frontFillLight.enabled = true;

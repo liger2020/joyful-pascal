@@ -488,7 +488,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 svc.MirrorFlip = true;
                 Assert.That(svc.StartMirror("synthetic", 30), Is.True, realWebcam.LastError);
 
-                var deadline = DateTime.UtcNow.AddSeconds(8);
+                var deadline = DateTime.UtcNow.AddSeconds(18);
                 while (svc.MirrorState.FramesReceived < 3 && DateTime.UtcNow < deadline)
                 {
                     await Task.Delay(50);

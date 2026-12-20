@@ -161,7 +161,13 @@ namespace JoyfulPascal.Companion.Tests.EditMode
             {
                 Cubemap cm = Resources.Load<Cubemap>(path);
                 Assert.That(cm, Is.Not.Null, $"Studio failed to load Cubemap at Resources/{path}");
-                Assert.That(cm.width, Is.EqualTo(256), $"Expected 256x256 HDRI cubemap at {path}");
+                Assert.That(cm.width, Is.EqualTo(512), $"Expected 512x512 HDRI cubemap at {path}");
+                var imp = AssetImporter.GetAtPath($"Assets/Resources/{path}.exr") as TextureImporter;
+                Assert.That(imp, Is.Not.Null);
+                var texSettings = new TextureImporterSettings();
+                imp.ReadTextureSettings(texSettings);
+                Assert.That(texSettings.cubemapConvolution, Is.EqualTo(TextureImporterCubemapConvolution.Specular),
+                    $"Studio {path}.exr must use GGX Specular cubemap convolution.");
             }
 
             EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
@@ -196,6 +202,65 @@ namespace JoyfulPascal.Companion.Tests.EditMode
                 Assert.That(triCount, Is.GreaterThan(2500), $"Studio {rootName} triangle count too low ({triCount}).");
                 Assert.That(giCount, Is.GreaterThanOrEqualTo(3), $"Studio {rootName} missing Cycles GI lightmaps.");
                 Assert.That(stageTf.GetComponentsInChildren<Light>(true).Length, Is.GreaterThanOrEqualTo(3));
+            }
+        }
+
+        [Test]
+        public void RoundL1_StudioHdrGrading_SplitToning_PbrCloth_AndBaselineContractPreserved()
+        {
+            var rpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
+            Assert.That(rpAsset, Is.Not.Null);
+            Assert.That(rpAsset.supportsHDR, Is.True);
+            Assert.That(rpAsset.colorGradingMode, Is.EqualTo(ColorGradingMode.HighDynamicRange));
+            Assert.That(rpAsset.colorGradingLutSize, Is.EqualTo(32));
+
+            // Verify Studio Baseline* contract remains intact and Baseline mode disables SplitToning
+            Assert.That(MiyukiUrpSetup.BaselineTonemappingMode, Is.EqualTo(TonemappingMode.Neutral));
+            Assert.That(MiyukiUrpSetup.BaselineRimIntensity, Is.EqualTo(0.85f).Within(0.001f));
+
+            EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
+            var urpSetup = UnityEngine.Object.FindAnyObjectByType<MiyukiUrpSetup>();
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            var volume = UnityEngine.Object.FindAnyObjectByType<Volume>();
+            Assert.That(urpSetup, Is.Not.Null);
+            Assert.That(envDir, Is.Not.Null);
+            Assert.That(volume, Is.Not.Null);
+
+            bool origCalibrated = urpSetup.useCalibratedStudioLook;
+            try
+            {
+                urpSetup.useCalibratedStudioLook = false;
+                urpSetup.SetupVolumeProfile();
+                Assert.That(volume.sharedProfile.TryGet<SplitToning>(out var st), Is.True);
+                Assert.That(st.active, Is.False, "Studio Baseline mode must keep SplitToning inactive.");
+                envDir.SetWorkPeriod(WorkPeriod.Sunset, immediate: true);
+                Assert.That(st.active, Is.False, "MiyukiEnvironmentDirector must NOT re-enable SplitToning in Studio Baseline mode.");
+
+                urpSetup.useCalibratedStudioLook = true;
+                urpSetup.SetupVolumeProfile();
+                Assert.That(st.active, Is.True, "Studio calibrated look must enable SplitToning.");
+
+                envDir.SetWorkPeriod(WorkPeriod.Sunset, immediate: true);
+                Assert.That(st.highlights.value.r, Is.GreaterThan(st.highlights.value.b));
+            }
+            finally
+            {
+                urpSetup.useCalibratedStudioLook = origCalibrated;
+                urpSetup.SetupVolumeProfile();
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+
+            Shader overlayShader = Shader.Find("JoyfulPascal/OverlaySsaaDownsample");
+            Assert.That(overlayShader, Is.Not.Null);
+            var overlayMat = new Material(overlayShader);
+            try
+            {
+                Assert.That(overlayMat.HasProperty("_OverlaySplitShadows"), Is.True);
+                Assert.That(overlayMat.HasProperty("_OverlaySplitHighlights"), Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(overlayMat);
             }
         }
     }

@@ -35,10 +35,10 @@ STAGE_NAME = "NightBalcony"
 def build_night_balcony() -> None:
     sau.clear_scene()
 
-    sau.gen_slate_paver_pbr(STAGE_NAME, "Balcony_SlateDeck", tint=(0.24, 0.27, 0.34), size=512)
-    sau.gen_plaster_pbr(STAGE_NAME, "Balcony_Concrete", tint=(0.48, 0.50, 0.55), size=512)
-    sau.gen_parquet_pbr(STAGE_NAME, "Balcony_CedarWood", tint=(0.44, 0.28, 0.18), size=256)
-    sau.gen_fabric_pbr(STAGE_NAME, "Balcony_BenchCushion", tint=(0.26, 0.32, 0.44), size=256)
+    tex_deck = sau.gen_slate_paver_pbr(STAGE_NAME, "Balcony_SlateDeck", tint=(0.24, 0.27, 0.34), size=512)
+    tex_concrete = sau.gen_plaster_pbr(STAGE_NAME, "Balcony_Concrete", tint=(0.48, 0.50, 0.55), size=512)
+    tex_cedar = sau.gen_parquet_pbr(STAGE_NAME, "Balcony_CedarWood", tint=(0.44, 0.28, 0.18), size=256)
+    tex_cushion = sau.gen_fabric_pbr(STAGE_NAME, "Balcony_BenchCushion", tint=(0.26, 0.32, 0.44), size=256)
     sau.gen_skyline_emission_tex(STAGE_NAME, "Balcony_Skyline_Emissive.png", theme="night", size=512)
 
     mat_deck = sau.make_pbr_mat("Mat_Balcony_SlateDeck", (0.24, 0.27, 0.34, 1.0), metallic=0.05, roughness=0.42)
@@ -215,8 +215,14 @@ def build_night_balcony() -> None:
         ],
         [glass_obj, fairy_obj, skyline_obj],
         setup_balcony_lights,
-        gi_size=512,
-        samples=32,
+        gi_size=1024,
+        samples=96,
+        material_albedo_paths={
+            mat_deck: tex_deck["albedo"],
+            mat_concrete: tex_concrete["albedo"],
+            mat_cedar: tex_cedar["albedo"],
+            mat_cushion: tex_cushion["albedo"],
+        },
     )
 
     sau.export_stage_glb_dual("miyuki_night_balcony.glb", STAGE_NAME)

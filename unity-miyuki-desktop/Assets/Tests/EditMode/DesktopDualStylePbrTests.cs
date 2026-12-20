@@ -690,15 +690,15 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(avatar);
             Assert.That(skinR.renderingLayerMask, Is.EqualTo(origMask), "Restoring AnimeToon must restore exact renderingLayerMask.");
 
-            // 2. 256x256 HDRI probe + 64x64 ActiveCubemap identity + FrontFillLight Layer 2 isolation
+            // 2. 512x512 GGX HDRI probe + 64x64 ActiveCubemap identity + FrontFillLight Layer 2 isolation
             var iblHost = Track(new GameObject("TestRound2IblHost"));
             var ibl = iblHost.AddComponent<MiyukiIblProbeController>();
             ibl.SetPbrIblActive(true, WorkPeriod.Night, "Studio Dark", enableFrontFill: true, tonemapComp: 1.14f);
             Assert.That(ibl.ActiveCubemap, Is.Not.Null);
             Assert.That(ibl.ActiveCubemap.width, Is.EqualTo(64));
             Assert.That(RenderSettings.customReflectionTexture, Is.SameAs(ibl.ActiveCubemap));
-            Assert.That(ibl.ActiveHdriCubemap, Is.Not.Null, "Bundled 256x256 HDRI cubemap must load from Resources/HDRI.");
-            Assert.That(ibl.ActiveHdriCubemap.width, Is.EqualTo(256));
+            Assert.That(ibl.ActiveHdriCubemap, Is.Not.Null, "Bundled 512x512 HDRI cubemap must load from Resources/HDRI.");
+            Assert.That(ibl.ActiveHdriCubemap.width, Is.EqualTo(512));
             Assert.That(ibl.Probe.customBakedTexture, Is.SameAs(ibl.ActiveHdriCubemap));
             Assert.That(ibl.FrontFillLight, Is.Not.Null);
             Assert.That(ibl.FrontFillLight.enabled, Is.True);
@@ -730,10 +730,12 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 bridge.SetAvatarRenderStyle("SemiRealisticPBR");
                 Assert.That(volume.sharedProfile.TryGet<ColorAdjustments>(out var colorAdj), Is.True);
                 Assert.That(colorAdj.contrast.value, Is.LessThanOrEqualTo(8.0f),
-                    "Desktop +34 anime contrast must clamp under ACES PBR to prevent muddy crushed skin.");
+                    "Desktop anime contrast must clamp under ACES PBR to prevent muddy crushed skin.");
                 bridge.SetAvatarRenderStyle("Auto");
-                Assert.That(colorAdj.contrast.value, Is.GreaterThan(20.0f),
-                    "Returning to AnimeToon must restore Desktop anime contrast.");
+                Assert.That(colorAdj.contrast.value, Is.EqualTo(14.0f).Within(0.5f),
+                    "Returning to AnimeToon must restore calibrated Desktop HDR anime contrast (14.0).");
+                Assert.That(colorAdj.saturation.value, Is.EqualTo(9.0f).Within(0.5f),
+                    "Returning to AnimeToon must restore calibrated Desktop HDR anime saturation (9.0).");
             }
             finally
             {
@@ -831,6 +833,111 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                 envDir.SetWeatherPreset(WeatherPreset.Clear, immediate: true);
                 envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
             }
+        }
+
+        [Test]
+        public void RoundL1_HdrColorGrading_GgxHdri_SplitToningOverlayMirror_AndPbrWhiteClothCalibration()
+        {
+            // 1. URP 17.6 HDR Color Grading enabled on Desktop PC_RPAsset
+            var rpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
+            Assert.That(rpAsset, Is.Not.Null, "Desktop PC_RPAsset.asset must load.");
+            Assert.That(rpAsset.supportsHDR, Is.True);
+            Assert.That(rpAsset.colorGradingMode, Is.EqualTo(ColorGradingMode.HighDynamicRange));
+            Assert.That(rpAsset.colorGradingLutSize, Is.EqualTo(32));
+
+            // 2. All 5 bundled HDRIs are 512x512 GGX Specular convolved
+            string[] hdriFiles =
+            {
+                "Assets/Resources/HDRI/HDRI_Morning_Clear.exr",
+                "Assets/Resources/HDRI/HDRI_Noon_Daylight.exr",
+                "Assets/Resources/HDRI/HDRI_Sunset_Golden.exr",
+                "Assets/Resources/HDRI/HDRI_Night_CitySky.exr",
+                "Assets/Resources/HDRI/HDRI_Midnight_Neon.exr"
+            };
+            foreach (string assetPath in hdriFiles)
+            {
+                var imp = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+                Assert.That(imp, Is.Not.Null, $"Missing TextureImporter for {assetPath}");
+                Assert.That(imp.maxTextureSize, Is.EqualTo(512), $"{assetPath} must import at 512px.");
+                var texSettings = new TextureImporterSettings();
+                imp.ReadTextureSettings(texSettings);
+                Assert.That(texSettings.cubemapConvolution, Is.EqualTo(TextureImporterCubemapConvolution.Specular),
+                    $"{assetPath} must use GGX Specular cubemap convolution.");
+            }
+
+            // 3. Desktop serialized contrast/saturation + SplitToning per WorkPeriod + zero null Volume slots
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var urpSetup = UnityEngine.Object.FindAnyObjectByType<MiyukiUrpSetup>();
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            var volume = UnityEngine.Object.FindAnyObjectByType<Volume>();
+            Assert.That(urpSetup, Is.Not.Null);
+            Assert.That(envDir, Is.Not.Null);
+            Assert.That(volume, Is.Not.Null);
+            Assert.That(urpSetup.colorContrast, Is.EqualTo(14.0f).Within(0.1f));
+            Assert.That(urpSetup.colorSaturation, Is.EqualTo(9.0f).Within(0.1f));
+            foreach (var comp in volume.sharedProfile.components)
+            {
+                Assert.That(comp, Is.Not.Null, "Desktop MiyukiStudioProfile must contain zero null component slots.");
+            }
+
+            try
+            {
+                envDir.SetWorkPeriod(WorkPeriod.Sunset, immediate: true);
+                Assert.That(volume.sharedProfile.TryGet<SplitToning>(out var st), Is.True);
+                Assert.That(st.active, Is.True);
+                Color sunsetHi = st.highlights.value;
+                float sunsetBal = st.balance.value;
+
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                Color nightHi = st.highlights.value;
+                float nightBal = st.balance.value;
+                Assert.That(sunsetBal, Is.GreaterThan(nightBal), "Sunset SplitToning balance should skew warmer than Night.");
+                Assert.That(sunsetHi.r, Is.GreaterThan(sunsetHi.b), "Sunset SplitToning highlights should skew warm.");
+                Assert.That(st.shadows.value.b, Is.GreaterThan(st.shadows.value.r), "Night SplitToning shadows should skew cool.");
+                Assert.That(Mathf.Abs(nightBal), Is.LessThanOrEqualTo(20f));
+                Assert.That(nightHi.r, Is.InRange(0.40f, 0.62f));
+            }
+            finally
+            {
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+
+            // 4. Overlay SSAA downsample shader exposes bit-exact URP SplitToning mirror uniforms
+            Shader overlayShader = Shader.Find("JoyfulPascal/OverlaySsaaDownsample");
+            Assert.That(overlayShader, Is.Not.Null);
+            var overlayMat = Track(new Material(overlayShader));
+            Assert.That(overlayMat.HasProperty("_OverlaySplitShadows"), Is.True);
+            Assert.That(overlayMat.HasProperty("_OverlaySplitHighlights"), Is.True);
+
+            // 5. Calibrated PBR URP/Lit white cloth bounce + matte roughness + Layer-2 FrontFill + lossless restore
+            var avatar = Track(new GameObject("TestRoundL1ClothAvatar"));
+            Shader mtoon = Shader.Find("VRM10/Universal Render Pipeline/MToon10") ?? Shader.Find("Universal Render Pipeline/Lit");
+            var whiteTex = Track(new Texture2D(4, 4));
+            CreateSubRenderer(avatar, "UniformMesh", mtoon, "miyuki_uniform", whiteTex, out Material uniMat);
+            CreateSubRenderer(avatar, "ShirtMesh", mtoon, "miyuki_outfit_dress_shirt", whiteTex, out Material shirtMat);
+            CreateSubRenderer(avatar, "SkinMesh", mtoon, "miyuki_face_skin", whiteTex, out _);
+
+            MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(avatar);
+            Assert.That(uniMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(uniMat.GetFloat("_Smoothness"), Is.LessThanOrEqualTo(0.25f));
+            Assert.That(uniMat.GetFloat("_OcclusionStrength"), Is.LessThanOrEqualTo(0.50f));
+            Assert.That(uniMat.IsKeywordEnabled("_EMISSION"), Is.True);
+            Assert.That(uniMat.GetTexture("_EmissionMap"), Is.SameAs(whiteTex));
+            Assert.That(uniMat.GetColor("_EmissionColor").maxColorComponent, Is.InRange(0.30f, 0.45f));
+            Assert.That(shirtMat.GetFloat("_Smoothness"), Is.LessThanOrEqualTo(0.25f));
+
+            MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(avatar);
+            Assert.That(uniMat.shader.name, Is.EqualTo("JoyfulPascal/AAAAnimeToon"));
+            Assert.That(uniMat.IsKeywordEnabled("_EMISSION"), Is.False);
+            Assert.That(uniMat.GetColor("_EmissionColor"), Is.EqualTo(Color.black));
+
+            var iblHost = Track(new GameObject("TestRoundL1IblFill"));
+            var ibl = iblHost.AddComponent<MiyukiIblProbeController>();
+            ibl.SetPbrIblActive(true, WorkPeriod.Noon, "Daylight Sun", enableFrontFill: true);
+            Assert.That(ibl.FrontFillLight.intensity, Is.InRange(1.5f, 2.6f));
+            var urpLightData = ibl.FrontFillLight.GetComponent<UniversalAdditionalLightData>();
+            Assert.That((uint)urpLightData.renderingLayers, Is.EqualTo(MiyukiPbrMaterialUtility.PbrCharacterLightLayerBit));
+            ibl.SetPbrIblActive(false, WorkPeriod.Noon, "Daylight Sun");
         }
 
         private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)
