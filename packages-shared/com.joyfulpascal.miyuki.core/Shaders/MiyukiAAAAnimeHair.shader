@@ -8,6 +8,9 @@ Shader "JoyfulPascal/AAAAnimeHair"
         _ShadeTex ("Shade Map", 2D) = "white" {}
         [Normal] _BumpMap ("Hair Strand Normal Map (2K)", 2D) = "bump" {}
         _BumpScale ("Strand Normal Scale", Range(0, 2.0)) = 0.68
+        [NoScaleOffset] _RampLutTex ("Anime Shadow Ramp LUT (256x32)", 2D) = "white" {}
+        _UseRampLut ("Use Shadow Ramp LUT", Range(0, 1)) = 0.0
+        _RampRowId ("Ramp Material Row (0-7)", Range(0, 7)) = 1.0
 
         _ShadingShiftFactor ("Shading Shift", Range(-1, 1)) = -0.04
         _ShadingToonyFactor ("Shading Toony", Range(0, 1)) = 0.85
@@ -27,6 +30,8 @@ Shader "JoyfulPascal/AAAAnimeHair"
 
         _OutlineWidth ("Outline Width", Range(0, 0.02)) = 0.00055
         _OutlineColor ("Outline Color", Color) = (0.04, 0.05, 0.14, 1)
+        _OutlineAlbedoTint ("Outline Albedo Tint", Range(0, 1)) = 0.72
+        _OutlineTintPower ("Outline Albedo Tint Power", Range(0.25, 3.0)) = 0.90
     }
 
     SubShader
@@ -73,6 +78,8 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 half4 _Color;
                 half4 _ShadeColor;
                 half _BumpScale;
+                half _UseRampLut;
+                half _RampRowId;
                 half _ShadingShiftFactor;
                 half _ShadingToonyFactor;
                 half _GiEqualization;
@@ -88,6 +95,8 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 half _RimLift;
                 float _OutlineWidth;
                 half4 _OutlineColor;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
             CBUFFER_END
 
             struct Attributes
@@ -171,7 +180,16 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 half dotNL = dot(N, L);
                 half toony = min(_ShadingToonyFactor, 0.995h);
                 half shadeStep = smoothstep(-1.0h + toony, 1.0h - toony, dotNL + _ShadingShiftFactor);
-                half3 surfaceCol = lerp(shadeCol, litCol, shadeStep);
+                half3 legacySurface = lerp(shadeCol, litCol, shadeStep);
+                half3 surfaceCol = legacySurface;
+                if (_UseRampLut > 0.005h)
+                {
+                    half hairRampU = saturate(lerp(dotNL * 0.5h + 0.5h + _ShadingShiftFactor * 0.5h, shadeStep, 0.50h));
+                    half3 rampTint = EvaluateMiyukiAnimeRamp(hairRampU, _RampRowId);
+                    half3 rampShadeDetail = min(litCol, litCol * rampTint * 0.78h + shadeTex * 0.22h);
+                    half3 rampSurface = lerp(rampShadeDetail, litCol * rampTint, shadeStep);
+                    surfaceCol = lerp(legacySurface, rampSurface, saturate(_UseRampLut));
+                }
 
                 // Dual-lobe silky HSR Kajiya-Kay anisotropic angel-ring (evaluated on smooth N_geo + 2K strand normal breakup)
                 half3 hairSpecAdd = half3(0.0h, 0.0h, 0.0h);
@@ -208,7 +226,10 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 }
                 else
                 {
-                    surfaceCol = shadeCol * _BackfaceDarken;
+                    half3 backfaceBase = (_UseRampLut > 0.005h)
+                        ? lerp(shadeCol, litCol * EvaluateMiyukiAnimeRamp(0.0h, _RampRowId), saturate(_UseRampLut))
+                        : shadeCol;
+                    surfaceCol = backfaceBase * _BackfaceDarken;
                 }
 
                 half3 sh = SampleSH(N);
@@ -307,11 +328,16 @@ Shader "JoyfulPascal/AAAAnimeHair"
 
             #include "./MiyukiCharacterCommon.hlsl"
 
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4 _Color;
                 half4 _ShadeColor;
                 half _BumpScale;
+                half _UseRampLut;
+                half _RampRowId;
                 half _ShadingShiftFactor;
                 half _ShadingToonyFactor;
                 half _GiEqualization;
@@ -327,6 +353,8 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 half _RimLift;
                 float _OutlineWidth;
                 half4 _OutlineColor;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
             CBUFFER_END
 
             struct Attributes
@@ -335,13 +363,15 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float4 color0 : COLOR;
+                float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
-            struct Varyings { float4 pos : SV_POSITION; float widthWeight : TEXCOORD0; float fogCoord : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
+            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float widthWeight : TEXCOORD1; float fogCoord : TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
 
             Varyings vertOutline(Attributes input)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(input); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.uv = TRANSFORM_TEX(input.uv, _MainTex);
                 o.widthWeight = input.color0.a;
                 o.pos = ComputeMiyukiOutlinePositionCS(input.positionOS.xyz, input.normalOS, input.tangentOS, input.color0, _OutlineWidth);
                 o.fogCoord = ComputeFogFactor(o.pos.z);
@@ -350,7 +380,9 @@ Shader "JoyfulPascal/AAAAnimeHair"
             half4 fragOutline(Varyings input) : SV_Target
             {
                 if (input.widthWeight <= 0.02) discard;
-                return half4(MixFog(_OutlineColor.rgb, input.fogCoord), 1.0h);
+                half3 baseAlbedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).rgb * _Color.rgb;
+                half3 outlineCol = ComputeTintedMiyukiOutlineColor(baseAlbedo, _OutlineColor.rgb, _OutlineAlbedoTint, _OutlineTintPower);
+                return half4(MixFog(outlineCol, input.fogCoord), 1.0h);
             }
             ENDHLSL
         }

@@ -233,9 +233,54 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             string asmrPath = Path.Combine(rendersDir, "phase6_story_asmr_closeup.png");
             yield return CaptureAndSave(mainCam, 1280, 720, asmrPath);
 
-            // 6. 460x640 Transparent Overlay Mode
+            // 5b. Round L2 Day / Sunset / Night Multi-Row Ramp LUT 3-Panel Comparison Render (1920x720)
             app.StoryController.DismissStory();
             app.CompanionUi.ShowAsmrHeadphonesToast(false);
+            bool prevUiCamEnabled = uiCam != null && uiCam.enabled;
+            if (uiCam != null) uiCam.enabled = false;
+            bridge.ActivityController?.SetActivity(MiyukiActivityState.SeatedIdle, syncCamera: false);
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            bridge.SetCameraPreset("Front Seated");
+            bridge.SetExpression("neutral");
+            bridge.SetMicroExpression("softCatSmile", 0.45f);
+            bridge.SetMicroExpression("cheekBlush", 0.30f);
+            yield return new WaitForSeconds(0.55f);
+
+            const int panelW = 640;
+            const int panelH = 720;
+            var triptych = new Texture2D(panelW * 3, panelH, TextureFormat.RGBA32, mipChain: false, linear: false);
+            string[] periods = { "Noon", "Sunset", "Night" };
+            try
+            {
+                for (int pi = 0; pi < periods.Length; pi++)
+                {
+                    bridge.SetWorkPeriod(periods[pi], immediate: true);
+                    yield return new WaitForSeconds(0.18f);
+                    string panelTmp = Path.Combine(Path.GetTempPath(), $"round_l2_panel_{pi}.png");
+                    yield return CaptureAndSave(mainCam, panelW, panelH, panelTmp);
+                    var panelTex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: false);
+                    try
+                    {
+                        panelTex.LoadImage(File.ReadAllBytes(panelTmp));
+                        triptych.SetPixels(pi * panelW, 0, panelW, panelH, panelTex.GetPixels());
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(panelTex);
+                        if (File.Exists(panelTmp)) File.Delete(panelTmp);
+                    }
+                }
+                triptych.Apply(false, false);
+                File.WriteAllBytes(Path.Combine(rendersDir, "round_l2_ramp_day_sunset_night.png"), triptych.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(triptych);
+                if (uiCam != null) uiCam.enabled = prevUiCamEnabled;
+            }
+
+            // 6. 460x640 Transparent Overlay Mode
             app.WindowController.SetMode(DesktopWindowMode.Overlay);
             app.CompanionUi.SetHoverDockPinned(true);
             bridge.SetCameraPreset("upper");

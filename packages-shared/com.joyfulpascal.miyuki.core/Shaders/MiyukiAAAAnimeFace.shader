@@ -7,6 +7,10 @@ Shader "JoyfulPascal/AAAAnimeFace"
         _ShadeColor ("Shade Color", Color) = (0.94, 0.74, 0.72, 1)
         _ShadeTex ("Shade Map", 2D) = "white" {}
         _FaceSdfMap ("Face SDF & Blush Mask (1K)", 2D) = "gray" {}
+        _FaceUvScaleOffset ("Face SDF UV ScaleOffset", Vector) = (2.0, 2.0, 0.0, -1.0)
+        [NoScaleOffset] _RampLutTex ("Anime Shadow Ramp LUT (256x32)", 2D) = "white" {}
+        _UseRampLut ("Use Shadow Ramp LUT", Range(0, 1)) = 0.0
+        _RampRowId ("Ramp Material Row (0-7)", Range(0, 7)) = 0.0
 
         _SdfSoftness ("SDF Shadow Softness", Range(0.005, 0.15)) = 0.030
         _CoralSssColor ("Coral SSS Terminator Color", Color) = (1.0, 0.50, 0.44, 1)
@@ -24,6 +28,8 @@ Shader "JoyfulPascal/AAAAnimeFace"
 
         _OutlineWidth ("Outline Width", Range(0, 0.02)) = 0.0034
         _OutlineColor ("Outline Color", Color) = (0.28, 0.13, 0.12, 1)
+        _OutlineAlbedoTint ("Outline Albedo Tint", Range(0, 1)) = 0.72
+        _OutlineTintPower ("Outline Albedo Tint Power", Range(0.25, 3.0)) = 1.10
     }
 
     SubShader
@@ -71,6 +77,9 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 float4 _MainTex_ST;
                 half4 _Color;
                 half4 _ShadeColor;
+                float4 _FaceUvScaleOffset;
+                half _UseRampLut;
+                half _RampRowId;
                 half _SdfSoftness;
                 half4 _CoralSssColor;
                 half _CoralSssStrength;
@@ -85,6 +94,8 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 half _RimLift;
                 float _OutlineWidth;
                 half4 _OutlineColor;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
             CBUFFER_END
 
             struct Attributes
@@ -145,8 +156,11 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 float dotRight = dot(L, headRight);
                 float dotUp = clamp(dot(L, headUp), -0.22, 0.32);
 
-                // Map Face top-left quadrant uv [0..0.5, 0.5..1.0] -> [0..1, 0..1]
-                float2 faceUv = saturate(float2(input.uv.x * 2.0, (input.uv.y - 0.5) * 2.0));
+                // Configurable Face SDF UV mapping: default (2,2,0,-1) for VRoid top-left quadrant, (1,1,0,0) for full-UV v7 VRMs
+                float4 faceUvSO = (abs(_FaceUvScaleOffset.x) > 0.01 && abs(_FaceUvScaleOffset.y) > 0.01)
+                    ? _FaceUvScaleOffset
+                    : float4(2.0, 2.0, 0.0, -1.0);
+                float2 faceUv = saturate(input.uv * faceUvSO.xy + faceUvSO.zw);
                 float2 sdfUv = float2(dotRight >= 0.0 ? faceUv.x : (1.0 - faceUv.x), faceUv.y);
                 half3 sdfData = SAMPLE_TEXTURE2D(_FaceSdfMap, sampler_FaceSdfMap, sdfUv).rgb;
 
@@ -188,8 +202,16 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 float lipZone = exp(-0.5 * dot(lipDelta, lipDelta));
                 float lipSpec = smoothstep(0.45, 0.82, lipZone * viewAlign) * (0.45 + 0.55 * litMask) * _LipGlossStrength * 0.24;
 
-                half3 surfaceCol = lerp(warmBlushShade, warmBlushLit, litMask);
-                surfaceCol = lerp(surfaceCol, surfaceCol * _CoralSssColor.rgb * 1.18h, coralBand * _CoralSssStrength);
+                half3 legacySurface = lerp(warmBlushShade, warmBlushLit, litMask);
+                half3 surfaceCol = legacySurface;
+                if (_UseRampLut > 0.005h)
+                {
+                    half3 rampTint = EvaluateMiyukiAnimeRamp(litMask, _RampRowId);
+                    half3 rampSurface = warmBlushLit * rampTint;
+                    surfaceCol = lerp(legacySurface, rampSurface, saturate(_UseRampLut));
+                }
+                half coralWeight = coralBand * _CoralSssStrength * lerp(1.0h, 0.42h, saturate(_UseRampLut));
+                surfaceCol = lerp(surfaceCol, surfaceCol * _CoralSssColor.rgb * 1.18h, coralWeight);
                 surfaceCol = lerp(surfaceCol, surfaceCol * _HairShadowColor.rgb, hairShadowMask);
                 surfaceCol += half3(1.0h, 0.96h, 0.95h) * noseSpec;
                 surfaceCol += half3(1.0h, 0.93h, 0.94h) * lipSpec;
@@ -249,10 +271,16 @@ Shader "JoyfulPascal/AAAAnimeFace"
 
             #include "./MiyukiCharacterCommon.hlsl"
 
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4 _Color;
                 half4 _ShadeColor;
+                float4 _FaceUvScaleOffset;
+                half _UseRampLut;
+                half _RampRowId;
                 half _SdfSoftness;
                 half4 _CoralSssColor;
                 half _CoralSssStrength;
@@ -267,6 +295,8 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 half _RimLift;
                 float _OutlineWidth;
                 half4 _OutlineColor;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
             CBUFFER_END
 
             struct Attributes
@@ -275,14 +305,16 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float4 color0 : COLOR;
+                float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
             {
                 float4 pos : SV_POSITION;
-                float widthWeight : TEXCOORD0;
-                float fogCoord : TEXCOORD1;
+                float2 uv : TEXCOORD0;
+                float widthWeight : TEXCOORD1;
+                float fogCoord : TEXCOORD2;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -291,6 +323,7 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 Varyings o;
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.uv = TRANSFORM_TEX(input.uv, _MainTex);
                 o.widthWeight = input.color0.a;
                 o.pos = ComputeMiyukiOutlinePositionCS(input.positionOS.xyz, input.normalOS, input.tangentOS, input.color0, _OutlineWidth);
                 o.fogCoord = ComputeFogFactor(o.pos.z);
@@ -300,7 +333,9 @@ Shader "JoyfulPascal/AAAAnimeFace"
             half4 fragOutline(Varyings input) : SV_Target
             {
                 if (input.widthWeight <= 0.02) discard;
-                half3 col = MixFog(_OutlineColor.rgb, input.fogCoord);
+                half3 baseAlbedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).rgb * _Color.rgb;
+                half3 outlineCol = ComputeTintedMiyukiOutlineColor(baseAlbedo, _OutlineColor.rgb, _OutlineAlbedoTint, _OutlineTintPower);
+                half3 col = MixFog(outlineCol, input.fogCoord);
                 return half4(col, 1.0h);
             }
             ENDHLSL

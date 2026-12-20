@@ -87,8 +87,10 @@ namespace JoyfulPascal.Desktop.UI
                     string heightStr = live.detectedHeightMeters > 0.05f
                         ? $"{live.detectedHeightMeters:0.00}m"
                         : "1.65m";
+                    string craftBadge = live.FormatV7CraftBadge();
+                    string craftSuffix = string.IsNullOrEmpty(craftBadge) ? string.Empty : $" • {craftBadge}";
                     view.ImportCalibSummaryText.text =
-                        $"Detected: {styleLabel} • Height {heightStr} • ARKit52: {live.detectedArkit52Count}/52";
+                        $"Detected: {styleLabel} • Height {heightStr} • ARKit52: {live.detectedArkit52Count}/52{craftSuffix}";
                 }
 
                 _ctx.OnUpdateRenderStyleButtonLabel?.Invoke();

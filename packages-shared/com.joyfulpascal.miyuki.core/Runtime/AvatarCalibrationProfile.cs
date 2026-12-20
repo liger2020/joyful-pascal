@@ -31,6 +31,19 @@ namespace JoyfulPascal.Miyuki.Core
         public float detectedHeightMeters;
         public int detectedArkit52Count;
         public string recommendedRenderStyle = "Auto";
+        public bool detectedV7FaceSdf;
+        public bool detectedV7Ilm;
+        public bool detectedV7Color0;
+        public bool detectedFullFaceUv;
+
+        public string FormatV7CraftBadge()
+        {
+            return new V7CraftDetectionReport(
+                detectedV7FaceSdf,
+                detectedV7Ilm,
+                detectedV7Color0,
+                detectedFullFaceUv).FormatBadge();
+        }
 
         public AvatarCalibrationProfile Clone()
         {
@@ -42,7 +55,11 @@ namespace JoyfulPascal.Miyuki.Core
                 chairForwardOffsetMeters = chairForwardOffsetMeters,
                 detectedHeightMeters = detectedHeightMeters,
                 detectedArkit52Count = detectedArkit52Count,
-                recommendedRenderStyle = recommendedRenderStyle ?? "Auto"
+                recommendedRenderStyle = recommendedRenderStyle ?? "Auto",
+                detectedV7FaceSdf = detectedV7FaceSdf,
+                detectedV7Ilm = detectedV7Ilm,
+                detectedV7Color0 = detectedV7Color0,
+                detectedFullFaceUv = detectedFullFaceUv
             }.Clamp();
         }
 
@@ -183,6 +200,11 @@ namespace JoyfulPascal.Miyuki.Core
 
                 profile.chairForwardOffsetMeters = EstimateBackAccessoryChairClearance(avatarRoot, rootTf, upperChest ?? hips);
                 profile.detectedArkit52Count = Arkit52BlendShapeRemapper.DetectArkit52Count(avatarRoot);
+                V7CraftDetectionReport v7Craft = MiyukiMToonPolishUtility.DetectV7Craft(avatarRoot);
+                profile.detectedV7FaceSdf = v7Craft.HasEmbeddedFaceSdf;
+                profile.detectedV7Ilm = v7Craft.HasEmbeddedIlm;
+                profile.detectedV7Color0 = v7Craft.HasPreAuthoredColor0;
+                profile.detectedFullFaceUv = v7Craft.UsesFullFaceUv;
                 AvatarStyleDetectionReport styleReport = AvatarStyleDetector.DetectRenderProfile(avatarRoot, AvatarRenderStyleMode.Auto);
                 profile.recommendedRenderStyle = styleReport.ResolvedProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr
                     ? AvatarStyleProfileHelper.ModeSemiRealisticPbr

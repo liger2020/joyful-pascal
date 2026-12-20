@@ -9,8 +9,13 @@ Shader "JoyfulPascal/AAAAnimeToon"
         [Normal] _BumpMap ("Normal Map", 2D) = "bump" {}
         _BumpScale ("Normal Scale", Float) = 1.0
 
-        _SpecMaskMap ("ZZZ Spec/Metal/AO Mask (R=Metal, G=Gloss, B=AO)", 2D) = "white" {}
+        _SpecMaskMap ("ZZZ Spec/Metal/AO/RampRow Mask (R=Metal, G=Gloss, B=AO, A=Row)", 2D) = "white" {}
         _SpecMaskStrength ("ZZZ SpecMask Influence", Range(0, 1)) = 0.0
+        [Enum(Miyuki ZZZ RGBA,0,Genshin v7 ILM,1)] _SpecMaskLayout ("SpecMask / ILM Channel Layout", Float) = 0.0
+        [NoScaleOffset] _RampLutTex ("Anime Shadow Ramp LUT (256x32)", 2D) = "white" {}
+        _UseRampLut ("Use Shadow Ramp LUT", Range(0, 1)) = 0.0
+        _RampRowId ("Ramp Material Row (0-7)", Range(0, 7)) = 3.0
+        _ReceiveShadowStrength ("Soft Received Shadow Strength", Range(0, 1)) = 0.32
 
         _ShadingShiftFactor ("Shading Shift", Range(-1, 1)) = -0.05
         _ShadingToonyFactor ("Shading Toony", Range(0, 1)) = 0.88
@@ -30,6 +35,8 @@ Shader "JoyfulPascal/AAAAnimeToon"
 
         _OutlineWidth ("Outline Width", Range(0, 0.02)) = 0.00090
         _OutlineColor ("Outline Color", Color) = (0.08, 0.20, 0.22, 1)
+        _OutlineAlbedoTint ("Outline Albedo Tint", Range(0, 1)) = 0.78
+        _OutlineTintPower ("Outline Albedo Tint Power", Range(0.25, 3.0)) = 1.15
     }
 
     SubShader
@@ -55,6 +62,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _LIGHT_LAYERS
@@ -78,6 +86,10 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 half4 _ShadeColor;
                 half _BumpScale;
                 half _SpecMaskStrength;
+                half _SpecMaskLayout;
+                half _UseRampLut;
+                half _RampRowId;
+                half _ReceiveShadowStrength;
                 half _ShadingShiftFactor;
                 half _ShadingToonyFactor;
                 half _GiEqualization;
@@ -92,6 +104,8 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 float _Cull;
                 float _OutlineWidth;
                 half4 _OutlineColor;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
             CBUFFER_END
 
             struct Attributes
@@ -154,36 +168,69 @@ Shader "JoyfulPascal/AAAAnimeToon"
                     }
                 }
                 float3 V = normalize(input.viewDirWS);
-                Light mainLight = GetMainLight();
+                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+                Light mainLight = GetMainLight(shadowCoord);
                 float3 L_raw = normalize(mainLight.direction);
                 float3 L = GetCharacterKeyDirection(L_raw);
 
-                // Backward-compatible ZZZ SpecMask (R=Metal, G=Gloss, B=Crease AO)
+                // Backward-compatible 4-channel ZZZ SpecMask (Layout 0: R=Metal, G=Gloss, B=AO, A=RampRow)
+                // and native Genshin/v7 ILM (Layout 1: R=Metal, G=ShadowLock/AO, B=Gloss, A=RampRow)
                 half maskInfluence = saturate(_SpecMaskStrength);
-                half3 specMask = half3(1.0h, 0.5h, 1.0h);
+                half4 rawSpecMask = half4(1.0h, 0.5h, 1.0h, 1.0h);
+                half rowAlpha = 1.0h;
                 if (maskInfluence > 0.005h)
                 {
-                    specMask = SAMPLE_TEXTURE2D(_SpecMaskMap, sampler_SpecMaskMap, input.uv).rgb;
+                    rawSpecMask = SAMPLE_TEXTURE2D(_SpecMaskMap, sampler_SpecMaskMap, input.uv);
+                    // Sample Ramp Row ID at mip 0 to prevent mipmap averaging across adjacent material row boundaries
+                    rowAlpha = SAMPLE_TEXTURE2D_LOD(_SpecMaskMap, sampler_SpecMaskMap, input.uv, 0).a;
                 }
-                half creaseAo = lerp(1.0h, saturate(specMask.b), maskInfluence * 0.60h);
+                half maskMetal = rawSpecMask.r;
+                half maskGloss = (_SpecMaskLayout > 0.5h) ? rawSpecMask.b : rawSpecMask.g;
+                half maskAo = (_SpecMaskLayout > 0.5h) ? rawSpecMask.g : rawSpecMask.b;
+                half effectiveRampRow = _RampRowId;
+                if (maskInfluence > 0.005h && rowAlpha < 0.95h)
+                {
+                    effectiveRampRow = (_SpecMaskLayout > 0.5h)
+                        ? clamp(floor(rowAlpha * 8.0h), 0.0h, 7.0h)
+                        : clamp(floor(rowAlpha * 9.0h), 0.0h, 7.0h);
+                }
+                half creaseAo = lerp(1.0h, saturate(maskAo), maskInfluence * 0.60h);
 
+                // Soft received shadow attenuation (default 0.32 -> lerp(0.68, 1.0, shadowAtten)) folded cleanly into cel ramp
+                half castShadowMask = saturate(mainLight.shadowAttenuation);
+                half receivedShadow = lerp(1.0h - saturate(_ReceiveShadowStrength), 1.0h, castShadowMask);
+                half ndotl = dot(N, L);
                 half toony = min(_ShadingToonyFactor, 0.995h);
-                half shadeStep = smoothstep(-1.0h + toony, 1.0h - toony, dot(N, L) + _ShadingShiftFactor - (1.0h - creaseAo) * 0.18h);
-                half3 surfaceCol = lerp(shadeCol, litCol, shadeStep) * lerp(1.0h, creaseAo, 0.45h);
+                half rawShadeStep = smoothstep(-1.0h + toony, 1.0h - toony, ndotl + _ShadingShiftFactor - (1.0h - creaseAo) * 0.18h);
+                half shadeStep = rawShadeStep * receivedShadow;
+                half3 legacySurface = lerp(shadeCol, litCol, shadeStep);
+                half3 surfaceCol = legacySurface;
+                if (_UseRampLut > 0.005h)
+                {
+                    half halfLambert = saturate((ndotl * 0.5h + 0.5h + _ShadingShiftFactor * 0.5h) * receivedShadow - (1.0h - creaseAo) * 0.18h);
+                    half castShadowPull = (1.0h - castShadowMask) * saturate(_ReceiveShadowStrength) * lerp(1.25h, 0.85h, creaseAo);
+                    half rampU = saturate(lerp(halfLambert, rawShadeStep, 0.45h) - castShadowPull);
+                    half3 rampTint = EvaluateMiyukiAnimeRamp(rampU, effectiveRampRow);
+                    half3 rampShadowTint = EvaluateMiyukiAnimeRamp(min(rampU, 0.22h), effectiveRampRow);
+                    half3 rampShadeDetail = min(litCol, litCol * rampShadowTint * 0.82h + shadeTex * 0.18h);
+                    half3 rampSurface = lerp(rampShadeDetail, litCol * rampTint, shadeStep);
+                    surfaceCol = lerp(legacySurface, rampSurface, saturate(_UseRampLut));
+                }
+                surfaceCol *= lerp(1.0h, creaseAo, 0.45h);
 
                 // Optional pearl-pink clearcoat (3D fingernails) or ZZZ crisp metallic/enamel/crystal specular
-                half effMetal = lerp(_MetallicSpecStrength, max(_MetallicSpecStrength, specMask.r * 1.15h), maskInfluence);
-                half effCoat = lerp(_ClearCoatStrength, max(_ClearCoatStrength, specMask.g * 0.72h), maskInfluence);
+                half effMetal = lerp(_MetallicSpecStrength, max(_MetallicSpecStrength, maskMetal * 1.15h), maskInfluence);
+                half effCoat = lerp(_ClearCoatStrength, max(_ClearCoatStrength, maskGloss * 0.72h), maskInfluence);
                 if (effCoat > 0.01h || effMetal > 0.01h)
                 {
                     float3 H = SafeNormalize(L + V);
                     half ndoth = saturate(dot(N, H));
-                    half glossExp = lerp(18.0h, 42.0h, lerp(0.35h, specMask.g, maskInfluence));
+                    half glossExp = lerp(18.0h, 42.0h, lerp(0.35h, maskGloss, maskInfluence));
                     half coat = smoothstep(0.88h, 0.96h, ndoth) * effCoat * 0.65h;
                     // ZZZ-style crisp cel-stepped metallic highlight + tight Blinn-Phong sheen + grazing reflection
                     half metalBand = smoothstep(0.84h, 0.93h, ndoth) * 0.55h + pow(ndoth, glossExp) * 0.55h;
                     half metalFres = pow(saturate(1.0h - saturate(dot(N, V))), 3.5h) * 0.28h;
-                    half3 metalTint = lerp(_SpecColor.rgb, max(_SpecColor.rgb, litCol * 1.25h), maskInfluence * specMask.r * 0.65h);
+                    half3 metalTint = lerp(_SpecColor.rgb, max(_SpecColor.rgb, litCol * 1.25h), maskInfluence * maskMetal * 0.65h);
                     surfaceCol += _SpecColor.rgb * (coat * mainLight.color);
                     surfaceCol += metalTint * ((metalBand + metalFres) * effMetal) * mainLight.color;
                 }
@@ -246,12 +293,19 @@ Shader "JoyfulPascal/AAAAnimeToon"
             #pragma multi_compile_instancing
             #include "./MiyukiCharacterCommon.hlsl"
 
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4 _Color;
                 half4 _ShadeColor;
                 half _BumpScale;
                 half _SpecMaskStrength;
+                half _SpecMaskLayout;
+                half _UseRampLut;
+                half _RampRowId;
+                half _ReceiveShadowStrength;
                 half _ShadingShiftFactor;
                 half _ShadingToonyFactor;
                 half _GiEqualization;
@@ -266,6 +320,8 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 float _Cull;
                 float _OutlineWidth;
                 half4 _OutlineColor;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
             CBUFFER_END
 
             struct Attributes
@@ -274,13 +330,15 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float4 color0 : COLOR;
+                float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
-            struct Varyings { float4 pos : SV_POSITION; float widthWeight : TEXCOORD0; float fogCoord : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
+            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float widthWeight : TEXCOORD1; float fogCoord : TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
 
             Varyings vertOutline(Attributes input)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(input); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.uv = TRANSFORM_TEX(input.uv, _MainTex);
                 o.widthWeight = input.color0.a;
                 o.pos = ComputeMiyukiOutlinePositionCS(input.positionOS.xyz, input.normalOS, input.tangentOS, input.color0, _OutlineWidth);
                 o.fogCoord = ComputeFogFactor(o.pos.z);
@@ -289,7 +347,9 @@ Shader "JoyfulPascal/AAAAnimeToon"
             half4 fragOutline(Varyings input) : SV_Target
             {
                 if (input.widthWeight <= 0.02) discard;
-                return half4(MixFog(_OutlineColor.rgb, input.fogCoord), 1.0h);
+                half3 baseAlbedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).rgb * _Color.rgb;
+                half3 outlineCol = ComputeTintedMiyukiOutlineColor(baseAlbedo, _OutlineColor.rgb, _OutlineAlbedoTint, _OutlineTintPower);
+                return half4(MixFog(outlineCol, input.fogCoord), 1.0h);
             }
             ENDHLSL
         }

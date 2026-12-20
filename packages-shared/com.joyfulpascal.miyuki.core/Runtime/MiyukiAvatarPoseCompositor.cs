@@ -72,6 +72,7 @@ namespace JoyfulPascal.Miyuki.Core
             new Dictionary<string, MiyukiRuntimeGestureClip>(StringComparer.OrdinalIgnoreCase);
         private MiyukiRuntimeGestureClip _activeGestureClip;
         private MiyukiRuntimeGestureClip _previousGestureClip;
+        private string _lastImmediateEvaluatedClipName;
         private float _gesturePlaybackTime;
         private float _previousPlaybackTime;
         private float _gestureBlendWeight = 1f;
@@ -126,6 +127,8 @@ namespace JoyfulPascal.Miyuki.Core
         private Transform _deskSpringColliderTransform;
         private Transform _deskTopPlaneColliderTransform;
         private Transform _chairBackSpringColliderTransform;
+        private Transform _asmrArmBolsterColliderTransform;
+        private Transform _asmrWristCuffGuardTransform;
         private Transform _touchSpringColliderTransform;
         private VRM10SpringBoneCollider _touchSpringCollider;
         private VRM10SpringBoneColliderGroup _touchSpringColliderGroup;
@@ -239,6 +242,9 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsVrmaTPoseCacheBuilt => _vrmaTPoseCacheBuilt;
         public int GestureLookupCount => _gestureLookup.Count;
         public string ActiveGestureClipName => _activeGestureClip?.name;
+        public bool IsAsmrHeadRestPoseActive =>
+            string.Equals(_activeGestureClip?.name, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(_lastImmediateEvaluatedClipName, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
         public bool ActiveClipIncludesLowerBodyPose => _activeGestureClip != null && _activeGestureClip.includesLowerBodyPose;
 
         public bool TryGetRestPose(Transform tf, out MiyukiBoneRestPose pose)
@@ -281,6 +287,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             _activeGestureClip = null;
             _previousGestureClip = null;
+            _lastImmediateEvaluatedClipName = null;
             _gesturePlaybackTime = 0f;
             _previousPlaybackTime = 0f;
             _gestureBlendWeight = 1f;
@@ -720,6 +727,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             _activeGestureClip = nextClip;
+            _lastImmediateEvaluatedClipName = null;
             _gesturePlaybackTime = 0f;
         }
 
@@ -1085,6 +1093,7 @@ namespace JoyfulPascal.Miyuki.Core
             string currentGesture)
         {
             RestoreRestPoses();
+            _lastImmediateEvaluatedClipName = clipName;
 
             if (string.IsNullOrWhiteSpace(clipName) ||
                 !_gestureLookup.TryGetValue(clipName.Trim(), out MiyukiRuntimeGestureClip clip) ||
@@ -1896,6 +1905,30 @@ namespace JoyfulPascal.Miyuki.Core
             VRM10SpringBoneColliderGroup chairGrp = CreateStageCollider(
                 "MiyukiChairBackCollider", "CG_StageChairBack",
                 VRM10SpringBoneColliderTypes.Sphere, 0.16f, new Vector3(0f, 12f, 0f), Vector3.zero, out _chairBackSpringColliderTransform);
+            VRM10SpringBoneColliderGroup asmrArmBolsterGrp = CreateStageCollider(
+                "MiyukiAsmrArmBolsterCollider", "CG_StageAsmrArmBolster",
+                VRM10SpringBoneColliderTypes.Capsule, 0.072f, new Vector3(0f, 12f, 0f), new Vector3(0.28f, 0f, 0f), out _asmrArmBolsterColliderTransform);
+            if (_asmrArmBolsterColliderTransform != null)
+            {
+                var bolsterCol = _asmrArmBolsterColliderTransform.GetComponent<VRM10SpringBoneCollider>();
+                if (bolsterCol != null)
+                {
+                    bolsterCol.Offset = new Vector3(-0.28f, 0f, 0f);
+                    bolsterCol.Tail = new Vector3(0.28f, 0f, 0f);
+                }
+            }
+            VRM10SpringBoneColliderGroup asmrWristCuffGuardGrp = CreateStageCollider(
+                "MiyukiAsmrWristCuffGuardCollider", "CG_StageAsmrWristCuffGuard",
+                VRM10SpringBoneColliderTypes.Capsule, 0.098f, new Vector3(0f, 12f, 0f), new Vector3(0.08f, 0f, 0f), out _asmrWristCuffGuardTransform);
+            if (_asmrWristCuffGuardTransform != null)
+            {
+                var cuffCol = _asmrWristCuffGuardTransform.GetComponent<VRM10SpringBoneCollider>();
+                if (cuffCol != null)
+                {
+                    cuffCol.Offset = new Vector3(-0.22f, 0f, 0f);
+                    cuffCol.Tail = new Vector3(0.08f, 0f, 0f);
+                }
+            }
 
             _bodyHairGroupsScratch.Clear();
             void AddBodyChain(VRM10SpringBoneColliderGroup g) { if (g != null) _bodyHairGroupsScratch.Add(g); }
@@ -2011,7 +2044,8 @@ namespace JoyfulPascal.Miyuki.Core
                     sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     sName.IndexOf("HairBang", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("Cord", StringComparison.OrdinalIgnoreCase) >= 0;
+                    sName.IndexOf("Cord", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("IdolRibbon", StringComparison.OrdinalIgnoreCase) >= 0;
 
                 if (isHairOrCord)
                 {
@@ -2023,6 +2057,13 @@ namespace JoyfulPascal.Miyuki.Core
                         }
                     }
                     if (!spring.ColliderGroups.Contains(deskPlaneGrp)) spring.ColliderGroups.Add(deskPlaneGrp);
+                    if (asmrArmBolsterGrp != null && !spring.ColliderGroups.Contains(asmrArmBolsterGrp)) spring.ColliderGroups.Add(asmrArmBolsterGrp);
+                    if (asmrWristCuffGuardGrp != null &&
+                        sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        !spring.ColliderGroups.Contains(asmrWristCuffGuardGrp))
+                    {
+                        spring.ColliderGroups.Add(asmrWristCuffGuardGrp);
+                    }
                 }
 
                 if (sName.IndexOf("Skirt", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -2064,6 +2105,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void StepSeatedStageColliders(Transform rootTf, bool isSeatedMode)
         {
             if (rootTf == null) return;
+            bool isAsmrHeadRest = isSeatedMode && IsAsmrHeadRestPoseActive;
             if (_deskSpringColliderTransform != null)
             {
                 _deskSpringColliderTransform.position = isSeatedMode
@@ -2072,10 +2114,25 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (_deskTopPlaneColliderTransform != null)
             {
+                // Keep desk-top plane at true desk surface (0.715m) so back hair drapes naturally behind chair/shoulders.
                 _deskTopPlaneColliderTransform.position = isSeatedMode
                     ? rootTf.TransformPoint(new Vector3(0f, 0.715f, 0.36f))
                     : rootTf.position + new Vector3(0f, -10f, 0f);
                 _deskTopPlaneColliderTransform.rotation = Quaternion.identity;
+            }
+            if (_asmrArmBolsterColliderTransform != null)
+            {
+                _asmrArmBolsterColliderTransform.position = isAsmrHeadRest
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.745f, 0.30f))
+                    : rootTf.position + new Vector3(0f, 12f, 0f);
+                _asmrArmBolsterColliderTransform.rotation = rootTf.rotation;
+            }
+            if (_asmrWristCuffGuardTransform != null)
+            {
+                _asmrWristCuffGuardTransform.position = isAsmrHeadRest
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.780f, 0.39f))
+                    : rootTf.position + new Vector3(0f, 12f, 0f);
+                _asmrWristCuffGuardTransform.rotation = rootTf.rotation;
             }
             if (_chairBackSpringColliderTransform != null)
             {

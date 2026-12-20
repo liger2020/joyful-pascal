@@ -11,6 +11,7 @@ namespace JoyfulPascal.Miyuki.Core
     public static class MiyukiOutlineNormalUtility
     {
         private static readonly ConditionalWeakTable<Mesh, object> ProcessedMeshes = new ConditionalWeakTable<Mesh, object>();
+        private static readonly ConditionalWeakTable<Mesh, object> PreservedAuthoredMeshes = new ConditionalWeakTable<Mesh, object>();
         private static readonly object Marker = new object();
 
         private readonly struct WeldKey : System.IEquatable<WeldKey>
@@ -31,6 +32,73 @@ namespace JoyfulPascal.Miyuki.Core
             public override int GetHashCode() => (_x * 73856093) ^ (_y * 19349663) ^ (_z * 83492791);
         }
 
+        /// <summary>
+        /// Returns true when <paramref name="mesh"/> already carries pre-authored tangent-space smooth
+        /// outline normals in COLOR_0.rgb (non-uniform near-unit positive-Z tangent vectors) alongside
+        /// COLOR_0.a width weights (e.g. local-3d-studio v7 VRMs or pre-baked character meshes).
+        /// </summary>
+        public static bool HasPreAuthoredSmoothOutlineNormals(Mesh mesh)
+        {
+            if (mesh == null) return false;
+            if (ProcessedMeshes.TryGetValue(mesh, out _))
+            {
+                return PreservedAuthoredMeshes.TryGetValue(mesh, out _);
+            }
+            if (!mesh.isReadable) return false;
+            int n = mesh.vertexCount;
+            if (n <= 0) return false;
+
+            Color[] cols = mesh.colors;
+            if (cols == null || cols.Length != n) return false;
+
+            int maxSamples = Mathf.Min(n, 512);
+            int step = Mathf.Max(1, n / maxSamples);
+            int sampled = 0;
+            int unitCount = 0;
+            int posZCount = 0;
+            int nonUniformRgb = 0;
+            int nonGreyscaleRgb = 0;
+            float sumTz = 0f;
+            Color first = cols[0];
+
+            for (int i = 0; i < n && sampled < maxSamples; i += step)
+            {
+                Color c = cols[i];
+                float tx = c.r * 2f - 1f;
+                float ty = c.g * 2f - 1f;
+                float tz = c.b * 2f - 1f;
+                float len = Mathf.Sqrt(tx * tx + ty * ty + tz * tz);
+                if (len >= 0.78f && len <= 1.22f) unitCount++;
+                if (tz > 0.05f) posZCount++;
+                sumTz += tz;
+                if (Mathf.Abs(c.r - first.r) > 0.025f ||
+                    Mathf.Abs(c.g - first.g) > 0.025f ||
+                    Mathf.Abs(c.b - first.b) > 0.025f)
+                {
+                    nonUniformRgb++;
+                }
+                if (Mathf.Abs(c.r - c.b) > 0.05f || Mathf.Abs(c.g - c.b) > 0.05f)
+                {
+                    nonGreyscaleRgb++;
+                }
+                sampled++;
+            }
+
+            if (sampled == 0) return false;
+            int minNonUniform = sampled < 16 ? 1 : Mathf.CeilToInt(sampled * 0.08f);
+            float meanTz = sumTz / sampled;
+            return unitCount >= sampled * 0.80f &&
+                   posZCount >= sampled * 0.60f &&
+                   meanTz >= 0.35f &&
+                   nonUniformRgb >= minNonUniform &&
+                   nonGreyscaleRgb >= minNonUniform;
+        }
+
+        public static bool WasPreservedAsAuthored(Mesh mesh)
+        {
+            return mesh != null && PreservedAuthoredMeshes.TryGetValue(mesh, out _);
+        }
+
         public static void EnsureTangentSpaceSmoothNormals(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return;
@@ -47,6 +115,14 @@ namespace JoyfulPascal.Miyuki.Core
                 mesh.RecalculateTangents();
                 tans = mesh.tangents;
                 if (tans == null || tans.Length != n) return;
+            }
+
+            // Preserve pre-authored smooth normals (COLOR_0.rgb) and width weights (COLOR_0.a) on v7 VRMs
+            if (HasPreAuthoredSmoothOutlineNormals(mesh))
+            {
+                PreservedAuthoredMeshes.Add(mesh, Marker);
+                ProcessedMeshes.Add(mesh, Marker);
+                return;
             }
 
             Color[] existingCols = mesh.colors;

@@ -17,6 +17,39 @@ half _EyeSparklePulse;
 half2 _EyeMicroJiggle;
 half _EyeDilation;
 half _MiyukiWardrobeShimmerPulse;
+float4 _MiyukiRampTimeBlend;
+
+TEXTURE2D(_RampLutTex);
+SAMPLER(sampler_RampLutTex);
+
+// Evaluates 256x32 Multi-Row Day/Sunset/Night Anime Shadow Ramp LUT (8 material rows x 3 time-of-day bands)
+inline half3 EvaluateMiyukiAnimeRamp(half shadowFactor, half materialRowId)
+{
+    half u = clamp(shadowFactor, 0.002h, 0.998h);
+    half row = clamp(floor(materialRowId + 0.5h), 0.0h, 7.0h);
+
+    half3 weights = max((half3)_MiyukiRampTimeBlend.xyz, half3(0.0h, 0.0h, 0.0h));
+    half weightSum = weights.x + weights.y + weights.z;
+    weights = (weightSum > 0.001h) ? (weights / weightSum) : half3(1.0h, 0.0h, 0.0h);
+
+    half vDay = (row + 0.5h) * (1.0h / 32.0h);
+    half vSunset = (row + 8.5h) * (1.0h / 32.0h);
+    half vNight = (row + 16.5h) * (1.0h / 32.0h);
+
+    half3 cDay = SAMPLE_TEXTURE2D_LOD(_RampLutTex, sampler_RampLutTex, float2(u, vDay), 0).rgb;
+    half3 cSunset = SAMPLE_TEXTURE2D_LOD(_RampLutTex, sampler_RampLutTex, float2(u, vSunset), 0).rgb;
+    half3 cNight = SAMPLE_TEXTURE2D_LOD(_RampLutTex, sampler_RampLutTex, float2(u, vNight), 0).rgb;
+
+    return cDay * weights.x + cSunset * weights.y + cNight * weights.z;
+}
+
+// Material-tinted variable-width anime outline color harmonizing linework with underlying albedo
+inline half3 ComputeTintedMiyukiOutlineColor(half3 baseAlbedo, half3 outlineColor, half albedoTint, half tintPower)
+{
+    half3 safeAlbedo = max(baseAlbedo, half3(0.004h, 0.004h, 0.004h));
+    half3 tinted = pow(safeAlbedo, max(tintPower, 0.1h)) * outlineColor;
+    return lerp(outlineColor, tinted, saturate(albedoTint));
+}
 
 inline float3 GetCharacterKeyDirection(float3 mainLightDirWS)
 {

@@ -14,6 +14,9 @@ Shader "JoyfulPascal/MToon10Bangs"
         _ShadeTex ("mtoon.shadeMultiplyTexture", 2D) = "white" {}
         [Normal] _BumpMap ("normalTexture", 2D) = "bump" {}
         _BumpScale ("normalTexture.scale", Range(0, 2.0)) = 0.68
+        [NoScaleOffset] _RampLutTex ("Anime Shadow Ramp LUT (256x32)", 2D) = "white" {}
+        _UseRampLut ("Use Shadow Ramp LUT", Range(0, 1)) = 0.0
+        _RampRowId ("Ramp Material Row (0-7)", Range(0, 7)) = 1.0
         _ShadingShiftFactor ("mtoon.shadingShiftFactor", Range(-1, 1)) = -0.04
         _ShadingShiftTex ("mtoon.shadingShiftTexture", 2D) = "black" {}
         _ShadingShiftTexScale ("mtoon.shadingShiftTexture.scale", Float) = 1
@@ -45,6 +48,8 @@ Shader "JoyfulPascal/MToon10Bangs"
         _OutlineWidthTex ("mtoon.outlineWidthMultiplyTexture", 2D) = "white" {}
         _OutlineColor ("mtoon.outlineColorFactor", Color) = (0.04, 0.05, 0.14, 1)
         _OutlineLightingMix ("mtoon.outlineLightingMixFactor", Range(0, 1)) = 1
+        _OutlineAlbedoTint ("Outline Albedo Tint", Range(0, 1)) = 0.72
+        _OutlineTintPower ("Outline Albedo Tint Power", Range(0.25, 3.0)) = 0.90
 
         _UvAnimMaskTex ("mtoon.uvAnimationMaskTexture", 2D) = "white" {}
         _UvAnimScrollXSpeed ("mtoon.uvAnimationScrollXSpeedFactor", Float) = 0
@@ -115,6 +120,8 @@ Shader "JoyfulPascal/MToon10Bangs"
                 half4 _Color;
                 half4 _ShadeColor;
                 half _BumpScale;
+                half _UseRampLut;
+                half _RampRowId;
                 half _ShadingShiftFactor;
                 half _ShadingShiftTexScale;
                 half _ShadingToonyFactor;
@@ -135,6 +142,8 @@ Shader "JoyfulPascal/MToon10Bangs"
                 half _OutlineWidth;
                 half4 _OutlineColor;
                 half _OutlineLightingMix;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
                 half _Cutoff;
                 float _UvAnimScrollXSpeed;
                 float _UvAnimScrollYSpeed;
@@ -220,7 +229,16 @@ Shader "JoyfulPascal/MToon10Bangs"
                 half dotNL = dot(N, L);
                 half toony = min(_ShadingToonyFactor, 0.995h);
                 half shadeStep = smoothstep(-1.0h + toony, 1.0h - toony, dotNL + _ShadingShiftFactor);
-                half3 surfaceCol = lerp(shadeCol, litCol, shadeStep);
+                half3 legacySurface = lerp(shadeCol, litCol, shadeStep);
+                half3 surfaceCol = legacySurface;
+                if (_UseRampLut > 0.005h)
+                {
+                    half hairRampU = saturate(lerp(dotNL * 0.5h + 0.5h + _ShadingShiftFactor * 0.5h, shadeStep, 0.50h));
+                    half3 rampTint = EvaluateMiyukiAnimeRamp(hairRampU, _RampRowId);
+                    half3 rampShadeDetail = min(litCol, litCol * rampTint * 0.78h + shadeTex * 0.22h);
+                    half3 rampSurface = lerp(rampShadeDetail, litCol * rampTint, shadeStep);
+                    surfaceCol = lerp(legacySurface, rampSurface, saturate(_UseRampLut));
+                }
 
                 half3 hairSpecAdd = half3(0.0h, 0.0h, 0.0h);
                 if (!isBackface)
@@ -253,7 +271,10 @@ Shader "JoyfulPascal/MToon10Bangs"
                 }
                 else
                 {
-                    surfaceCol = shadeCol * _BackfaceDarken;
+                    half3 backfaceBase = (_UseRampLut > 0.005h)
+                        ? lerp(shadeCol, litCol * EvaluateMiyukiAnimeRamp(0.0h, _RampRowId), saturate(_UseRampLut))
+                        : shadeCol;
+                    surfaceCol = backfaceBase * _BackfaceDarken;
                 }
 
                 half3 sh = SampleSH(N);
@@ -350,11 +371,16 @@ Shader "JoyfulPascal/MToon10Bangs"
 
             #include "./MiyukiCharacterCommon.hlsl"
 
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4 _Color;
                 half4 _ShadeColor;
                 half _BumpScale;
+                half _UseRampLut;
+                half _RampRowId;
                 half _ShadingShiftFactor;
                 half _ShadingShiftTexScale;
                 half _ShadingToonyFactor;
@@ -375,6 +401,8 @@ Shader "JoyfulPascal/MToon10Bangs"
                 half _OutlineWidth;
                 half4 _OutlineColor;
                 half _OutlineLightingMix;
+                half _OutlineAlbedoTint;
+                half _OutlineTintPower;
                 half _Cutoff;
                 float _UvAnimScrollXSpeed;
                 float _UvAnimScrollYSpeed;
@@ -387,13 +415,15 @@ Shader "JoyfulPascal/MToon10Bangs"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float4 color0 : COLOR;
+                float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
-            struct Varyings { float4 pos : SV_POSITION; float widthWeight : TEXCOORD0; float fogCoord : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
+            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float widthWeight : TEXCOORD1; float fogCoord : TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
 
             Varyings vertOutline(Attributes input)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(input); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                o.uv = TRANSFORM_TEX(input.uv, _MainTex);
                 o.widthWeight = input.color0.a;
                 o.pos = ComputeMiyukiOutlinePositionCS(input.positionOS.xyz, input.normalOS, input.tangentOS, input.color0, _OutlineWidth);
                 o.fogCoord = ComputeFogFactor(o.pos.z);
@@ -402,7 +432,9 @@ Shader "JoyfulPascal/MToon10Bangs"
             half4 fragOutline(Varyings input) : SV_Target
             {
                 if (input.widthWeight <= 0.02) discard;
-                return half4(MixFog(_OutlineColor.rgb, input.fogCoord), 1.0h);
+                half3 baseAlbedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).rgb * _Color.rgb;
+                half3 outlineCol = ComputeTintedMiyukiOutlineColor(baseAlbedo, _OutlineColor.rgb, _OutlineAlbedoTint, _OutlineTintPower);
+                return half4(MixFog(outlineCol, input.fogCoord), 1.0h);
             }
             ENDHLSL
         }

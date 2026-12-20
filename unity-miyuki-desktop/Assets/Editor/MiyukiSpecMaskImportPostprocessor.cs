@@ -3,8 +3,10 @@ using UnityEditor;
 namespace JoyfulPascal.Desktop.Editor
 {
     /// <summary>
-    /// Ensures all ZZZ SpecMask textures (R=Metallic, G=Gloss, B=AO) under Resources/Textures/SpecMasks/
-    /// are imported in Linear color space (sRGBTexture = false) so gamma 2.2 never distorts mask channels.
+    /// Ensures all ZZZ SpecMask / ILM textures (R=Metallic, G=Gloss, B=AO, A=Ramp Row ID) under
+    /// Resources/Textures/SpecMasks/ are imported in Linear color space (sRGBTexture = false)
+    /// preserving linear alpha (FromInput) for 4-channel Ramp Row ID masks while keeping RGB-only
+    /// masks backward-compatible (A = 1.0).
     /// </summary>
     public sealed class MiyukiSpecMaskImportPostprocessor : AssetPostprocessor
     {
@@ -20,7 +22,8 @@ namespace JoyfulPascal.Desktop.Editor
             if (assetImporter is TextureImporter importer)
             {
                 importer.sRGBTexture = false;
-                importer.alphaSource = TextureImporterAlphaSource.None;
+                importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                importer.alphaIsTransparency = false;
                 importer.mipmapEnabled = true;
                 importer.textureCompression = TextureImporterCompression.CompressedHQ;
             }

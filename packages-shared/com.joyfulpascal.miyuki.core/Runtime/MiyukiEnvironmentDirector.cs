@@ -182,6 +182,7 @@ namespace JoyfulPascal.Miyuki.Core
         private Color _lastAppliedRimTint;
         private bool _hasAppliedRimTint;
         private Volume _cachedGlobalVolume;
+        private Texture2D _cachedAnimeRampLut;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
@@ -983,6 +984,24 @@ namespace JoyfulPascal.Miyuki.Core
             else if (!ExternalLightingOverrideActive && MiyukiAvatarContext.CanWriteGlobals(_context))
             {
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
+            }
+
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Vector3 rampWeights = s.giWeights;
+                float rampWeightSum = rampWeights.x + rampWeights.y + rampWeights.z;
+                rampWeights = rampWeightSum > 0.001f ? (rampWeights / rampWeightSum) : new Vector3(1f, 0f, 0f);
+                Shader.SetGlobalVector(
+                    MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend,
+                    new Vector4(rampWeights.x, rampWeights.y, rampWeights.z, 1f));
+                if (_cachedAnimeRampLut == null)
+                {
+                    _cachedAnimeRampLut = Resources.Load<Texture2D>(MiyukiMToonPolishUtility.AnimeRampLutResourcePath);
+                }
+                if (_cachedAnimeRampLut != null)
+                {
+                    Shader.SetGlobalTexture(MiyukiCharacterShaderGlobals.ShaderIdRampLutTex, _cachedAnimeRampLut);
+                }
             }
 
             if (MiyukiAvatarContext.CanWriteGlobals(_context) && !ExternalLightingOverrideActive)

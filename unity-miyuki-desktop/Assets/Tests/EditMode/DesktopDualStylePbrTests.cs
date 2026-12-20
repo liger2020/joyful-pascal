@@ -296,7 +296,8 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(skinR.receiveShadows, Is.False);
             Assert.That(hairR.receiveShadows, Is.False);
             Assert.That(eyeR.receiveShadows, Is.False);
-            Assert.That(uniR.receiveShadows, Is.False);
+            // Round L2: dedicated Body/Clothing renderers (Uniform, DressShirt, CozyKnit, CrystalIdol) receive soft shadows
+            Assert.That(uniR.receiveShadows, Is.True);
             Assert.That(capeR.receiveShadows, Is.False);
         }
 
@@ -938,6 +939,266 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             var urpLightData = ibl.FrontFillLight.GetComponent<UniversalAdditionalLightData>();
             Assert.That((uint)urpLightData.renderingLayers, Is.EqualTo(MiyukiPbrMaterialUtility.PbrCharacterLightLayerBit));
             ibl.SetPbrIblActive(false, WorkPeriod.Noon, "Daylight Sun");
+        }
+
+        [Test]
+        public void RoundL2_RampLut_FaceUvAutoDetect_CbufferParity_SpecMaskAndV7CraftAutoIngestion()
+        {
+            // 1. Multi-Row Shadow Ramp LUT loads cleanly (256x32, Clamp, no mipmaps) and EnvironmentDirector drives Day/Sunset/Night
+            Texture2D rampLut = Resources.Load<Texture2D>(MiyukiMToonPolishUtility.AnimeRampLutResourcePath);
+            Assert.That(rampLut, Is.Not.Null, "Expected MiyukiAnimeRampLut in com.joyfulpascal.miyuki.core Resources/Textures/");
+            Assert.That(rampLut.width, Is.EqualTo(256));
+            Assert.That(rampLut.height, Is.EqualTo(32));
+            Assert.That(rampLut.wrapMode, Is.EqualTo(TextureWrapMode.Clamp));
+            Assert.That(rampLut.mipmapCount, Is.EqualTo(1), "Ramp LUT must disable mipmaps to prevent cross-row color bleed.");
+
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            Assert.That(envDir, Is.Not.Null);
+            try
+            {
+                envDir.SetWorkPeriod(WorkPeriod.Noon, immediate: true);
+                Vector4 dayWeights = Shader.GetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend);
+                Assert.That(dayWeights.x, Is.GreaterThan(0.95f));
+                Assert.That(dayWeights.y, Is.LessThan(0.05f));
+                Assert.That(dayWeights.z, Is.LessThan(0.05f));
+
+                envDir.SetWorkPeriod(WorkPeriod.Sunset, immediate: true);
+                Vector4 sunsetWeights = Shader.GetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend);
+                Assert.That(sunsetWeights.y, Is.GreaterThan(0.95f));
+
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                Vector4 nightWeights = Shader.GetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend);
+                Assert.That(nightWeights.z, Is.GreaterThan(0.95f));
+            }
+            finally
+            {
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+
+            // 2. All 4 real outline shaders compile cleanly with byte-identical UnityPerMaterial CBUFFERs
+            string repoRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string coreShadersDir = Path.Combine(repoRoot, "packages-shared", "com.joyfulpascal.miyuki.core", "Shaders");
+            (string shaderName, string fileName)[] outlineShaders =
+            {
+                ("JoyfulPascal/AAAAnimeFace", "MiyukiAAAAnimeFace.shader"),
+                ("JoyfulPascal/AAAAnimeToon", "MiyukiAAAAnimeToon.shader"),
+                ("JoyfulPascal/AAAAnimeHair", "MiyukiAAAAnimeHair.shader"),
+                ("JoyfulPascal/MToon10Bangs", "MiyukiMToonBangs.shader")
+            };
+            foreach (var (sName, fName) in outlineShaders)
+            {
+                Shader sh = Shader.Find(sName);
+                Assert.That(sh, Is.Not.Null, $"Missing shader {sName}");
+                Assert.That(sh.isSupported, Is.True, $"Unsupported shader {sName}");
+                Assert.That(ShaderUtil.ShaderHasError(sh), Is.False, $"Shader compilation error in {sName}");
+
+                var matCheck = Track(new Material(sh));
+                Assert.That(matCheck.HasProperty("_RampLutTex"), Is.True, $"{sName} missing _RampLutTex");
+                Assert.That(matCheck.HasProperty("_UseRampLut"), Is.True, $"{sName} missing _UseRampLut");
+                Assert.That(matCheck.HasProperty("_RampRowId"), Is.True, $"{sName} missing _RampRowId");
+                Assert.That(matCheck.HasProperty("_OutlineAlbedoTint"), Is.True, $"{sName} missing _OutlineAlbedoTint");
+                Assert.That(matCheck.HasProperty("_OutlineTintPower"), Is.True, $"{sName} missing _OutlineTintPower");
+
+                string src = File.ReadAllText(Path.Combine(coreShadersDir, fName));
+                var matches = System.Text.RegularExpressions.Regex.Matches(
+                    src,
+                    @"CBUFFER_START\(UnityPerMaterial\)(.*?)CBUFFER_END",
+                    System.Text.RegularExpressions.RegexOptions.Singleline);
+                Assert.That(matches.Count, Is.EqualTo(2), $"{fName} must declare UnityPerMaterial in both UniversalForward and MToonOutline.");
+                Assert.That(matches[0].Groups[1].Value, Is.EqualTo(matches[1].Groups[1].Value),
+                    $"{fName} UniversalForward and MToonOutline UnityPerMaterial CBUFFERs must be byte-for-byte identical for SRP Batcher.");
+            }
+
+            // 3. _FaceUvScaleOffset auto-detection: VRoid top-left submesh vs full-UV v7 submesh
+            Mesh vroidFaceMesh = Track(new Mesh());
+            vroidFaceMesh.vertices = new[]
+            {
+                Vector3.zero, Vector3.up, Vector3.right,
+                Vector3.forward, Vector3.forward + Vector3.up, Vector3.forward + Vector3.right
+            };
+            vroidFaceMesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back, Vector3.back, Vector3.back };
+            vroidFaceMesh.uv = new[]
+            {
+                // Submesh 0: VRoid top-left quadrant [0..0.5, 0.5..1.0]
+                new Vector2(0.05f, 0.55f), new Vector2(0.25f, 0.95f), new Vector2(0.48f, 0.60f),
+                // Submesh 1: Eye/lash submesh spanning full UV (must NOT pollute submesh 0 detection!)
+                new Vector2(0.02f, 0.05f), new Vector2(0.95f, 0.45f), new Vector2(0.85f, 0.10f)
+            };
+            vroidFaceMesh.subMeshCount = 2;
+            vroidFaceMesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            vroidFaceMesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+            Assert.That(MiyukiMToonPolishUtility.DetectFaceUvScaleOffset(vroidFaceMesh, 0),
+                Is.EqualTo(MiyukiMToonPolishUtility.VroidTopLeftFaceUvScaleOffset));
+
+            Mesh v7FullUvFaceMesh = Track(new Mesh());
+            v7FullUvFaceMesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right };
+            v7FullUvFaceMesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+            v7FullUvFaceMesh.uv = new[] { new Vector2(0.08f, 0.12f), new Vector2(0.50f, 0.92f), new Vector2(0.90f, 0.18f) };
+            v7FullUvFaceMesh.triangles = new[] { 0, 1, 2 };
+            // Pre-author non-uniform smooth tangent-space normals in COLOR_0.rgb + custom weights in COLOR_0.a
+            Color[] authoredColors =
+            {
+                new Color(0.50f, 0.50f, 1.00f, 0.25f),
+                new Color(0.70f, 0.50f, 0.958f, 0.40f),
+                new Color(0.32f, 0.62f, 0.942f, 0.15f)
+            };
+            v7FullUvFaceMesh.colors = authoredColors;
+            Assert.That(MiyukiMToonPolishUtility.DetectFaceUvScaleOffset(v7FullUvFaceMesh, 0),
+                Is.EqualTo(MiyukiMToonPolishUtility.FullUvFaceScaleOffset));
+            Assert.That(MiyukiOutlineNormalUtility.HasPreAuthoredSmoothOutlineNormals(v7FullUvFaceMesh), Is.True);
+
+            // 4. v7 VRM Auto-Ingestion: embedded Face SDF + embedded ILM (_SpecMaskLayout=1) + preserved COLOR_0 + badge
+            Shader mtoonShader = Shader.Find("VRM10/Universal Render Pipeline/MToon10") ?? Shader.Find("JoyfulPascal/AAAAnimeToon");
+            var v7Root = Track(new GameObject("SyntheticV7AvatarRoot"));
+            var v7FaceGo = Track(new GameObject("Face"));
+            v7FaceGo.transform.SetParent(v7Root.transform, false);
+            v7FaceGo.AddComponent<MeshFilter>().sharedMesh = v7FullUvFaceMesh;
+            var v7FaceMr = v7FaceGo.AddComponent<MeshRenderer>();
+            Texture2D embeddedSdf = Track(new Texture2D(4, 4) { name = "v7_character_face_sdf" });
+            var v7FaceMat = Track(new Material(mtoonShader) { name = "v7_face_skin" });
+            if (v7FaceMat.HasProperty("_ShadingShiftTex")) v7FaceMat.SetTexture("_ShadingShiftTex", embeddedSdf);
+            v7FaceMr.sharedMaterial = v7FaceMat;
+
+            var v7ClothGo = Track(new GameObject("OutfitUniform"));
+            v7ClothGo.transform.SetParent(v7Root.transform, false);
+            Mesh unAuthoredClothMesh = Track(new Mesh());
+            unAuthoredClothMesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right };
+            unAuthoredClothMesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+            unAuthoredClothMesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.right };
+            unAuthoredClothMesh.triangles = new[] { 0, 1, 2 };
+            v7ClothGo.AddComponent<MeshFilter>().sharedMesh = unAuthoredClothMesh;
+            var v7ClothMr = v7ClothGo.AddComponent<MeshRenderer>();
+            Texture2D embeddedIlm = Track(new Texture2D(4, 4) { name = "v7_outfit_ilm" });
+            var v7ClothMat = Track(new Material(mtoonShader) { name = "v7_uniform_jacket" });
+            if (v7ClothMat.HasProperty("_RimTex")) v7ClothMat.SetTexture("_RimTex", embeddedIlm);
+            v7ClothMr.sharedMaterial = v7ClothMat;
+
+            MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(v7Root, useSharedMaterials: true);
+
+            // Pre-authored COLOR_0.rgb & COLOR_0.a must be preserved verbatim on v7FaceMesh
+            Assert.That(MiyukiOutlineNormalUtility.WasPreservedAsAuthored(v7FullUvFaceMesh), Is.True);
+            Assert.That(v7FullUvFaceMesh.colors[1].r, Is.EqualTo(authoredColors[1].r).Within(1e-4f));
+            Assert.That(v7FullUvFaceMesh.colors[1].a, Is.EqualTo(authoredColors[1].a).Within(1e-4f));
+            // Un-authored cloth mesh must have smooth normals generated
+            Assert.That(MiyukiOutlineNormalUtility.WasPreservedAsAuthored(unAuthoredClothMesh), Is.False);
+            Assert.That(unAuthoredClothMesh.colors.Length, Is.EqualTo(3));
+
+            Assert.That(v7FaceMat.shader.name, Is.EqualTo("JoyfulPascal/AAAAnimeFace"));
+            Assert.That(v7FaceMat.GetTexture("_FaceSdfMap"), Is.SameAs(embeddedSdf), "Embedded v7 Face SDF must not be overwritten.");
+            Assert.That(v7FaceMat.GetVector("_FaceUvScaleOffset"), Is.EqualTo(MiyukiMToonPolishUtility.FullUvFaceScaleOffset));
+            Assert.That(v7FaceMat.GetFloat("_UseRampLut"), Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(v7FaceMr.receiveShadows, Is.False, "Face renderer must stay receiveShadows=false.");
+
+            Assert.That(v7ClothMat.shader.name, Is.EqualTo("JoyfulPascal/AAAAnimeToon"));
+            Assert.That(v7ClothMat.GetTexture("_SpecMaskMap"), Is.SameAs(embeddedIlm));
+            Assert.That(v7ClothMat.GetFloat("_SpecMaskLayout"), Is.EqualTo(1f).Within(1e-4f), "v7 ILM must select _SpecMaskLayout=1.");
+            Assert.That(v7ClothMat.GetFloat("_UseRampLut"), Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(v7ClothMr.receiveShadows, Is.True, "Dedicated clothing renderer must enable selective receiveShadows=true.");
+
+            AvatarCalibrationProfile v7Profile = AvatarCalibrationProfile.AutoCalibrateFromAvatar(v7Root, null);
+            Assert.That(v7Profile.FormatV7CraftBadge(), Is.EqualTo("v7 Craft: SDF + ILM + COLOR_0"));
+
+            // 5. Legacy Miyuki ZZZ SpecMask backward compatibility (_SpecMaskLayout == 0) + non-v7 badge on Miyuki
+            var miyukiClothGo = Track(new GameObject("MiyukiUniformCheck"));
+            var miyukiClothMr = miyukiClothGo.AddComponent<MeshRenderer>();
+            var miyukiUniMat = Track(new Material(mtoonShader) { name = "miyuki.uniform" });
+            miyukiClothMr.sharedMaterial = miyukiUniMat;
+            MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(miyukiClothGo, useSharedMaterials: true);
+            Assert.That(miyukiUniMat.GetTexture("_SpecMaskMap"), Is.Not.Null);
+            Assert.That(miyukiUniMat.GetFloat("_SpecMaskLayout"), Is.EqualTo(0f).Within(1e-4f), "Miyuki ZZZ SpecMask must use _SpecMaskLayout=0.");
+            Assert.That(miyukiUniMat.GetFloat("_ReceiveShadowStrength"), Is.EqualTo(0.32f).Within(1e-4f));
+            Assert.That(miyukiClothMr.receiveShadows, Is.True);
+
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Assert.That(bridge, Is.Not.Null);
+            AvatarCalibrationProfile miyukiProfile = bridge.DetectActiveAvatarCalibrationMetrics();
+            Assert.That(miyukiProfile.FormatV7CraftBadge(), Is.EqualTo(string.Empty),
+                "Default VRoid-layout shiba_miyuki.vrm must not falsely display v7 Craft badge.");
+
+            // 6. Regression guards:
+            // (a) Post-polish non-v7 curved full-UV mesh without pre-authored COLOR_0 must NOT falsely report v7 COLOR_0
+            // (b) Greyscale vertex AO in [0.74..0.84] must NOT be misclassified as tangent-space smooth outline normals
+            // (c) Non-v7 full-UV face with standard MToon _ShadingShiftTex ('face_shading_shift') must NOT falsely trigger v7 SDF
+            // (d) Unmatched clothing ILM in RuntimeGltfInstance must NOT cross-contaminate body_skin material
+            // (e) Generic clothing materials ('v7_cloth_coat') must enable selective soft shadow receiving
+            var nonV7Root = Track(new GameObject("NonV7FullUvRegressionRoot"));
+            var nonV7FaceGo = Track(new GameObject("Face"));
+            nonV7FaceGo.transform.SetParent(nonV7Root.transform, false);
+            Mesh curvedUnAuthoredMesh = Track(new Mesh());
+            // Build a 4-vertex creased corner mesh with distinct face normals so EnsureTangentSpaceSmoothNormals writes non-uniform RGB
+            curvedUnAuthoredMesh.vertices = new[]
+            {
+                new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 1f, 0f),
+                new Vector3(0f, 0f, 0f), new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f)
+            };
+            curvedUnAuthoredMesh.normals = new[]
+            {
+                Vector3.back, Vector3.back, Vector3.back,
+                Vector3.left, Vector3.left, Vector3.left
+            };
+            curvedUnAuthoredMesh.uv = new[]
+            {
+                new Vector2(0.05f, 0.05f), new Vector2(0.95f, 0.05f), new Vector2(0.05f, 0.95f),
+                new Vector2(0.05f, 0.05f), new Vector2(0.05f, 0.95f), new Vector2(0.95f, 0.95f)
+            };
+            curvedUnAuthoredMesh.triangles = new[] { 0, 1, 2, 3, 4, 5 };
+            nonV7FaceGo.AddComponent<MeshFilter>().sharedMesh = curvedUnAuthoredMesh;
+            var nonV7FaceMr = nonV7FaceGo.AddComponent<MeshRenderer>();
+            Texture2D regularShiftTex = Track(new Texture2D(4, 4) { name = "face_shading_shift" });
+            var nonV7FaceMat = Track(new Material(mtoonShader) { name = "custom_face_skin" });
+            if (nonV7FaceMat.HasProperty("_ShadingShiftTex")) nonV7FaceMat.SetTexture("_ShadingShiftTex", regularShiftTex);
+            nonV7FaceMr.sharedMaterial = nonV7FaceMat;
+
+            var genericCoatGo = Track(new GameObject("Coat"));
+            genericCoatGo.transform.SetParent(nonV7Root.transform, false);
+            var genericCoatMr = genericCoatGo.AddComponent<MeshRenderer>();
+            var genericCoatMat = Track(new Material(mtoonShader) { name = "custom_cloth_coat" });
+            genericCoatMr.sharedMaterial = genericCoatMat;
+
+            MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(nonV7Root, useSharedMaterials: true);
+            Assert.That(MiyukiOutlineNormalUtility.WasPreservedAsAuthored(curvedUnAuthoredMesh), Is.False);
+            Assert.That(MiyukiOutlineNormalUtility.HasPreAuthoredSmoothOutlineNormals(curvedUnAuthoredMesh), Is.False,
+                "Post-polish synthesized COLOR_0 normals must NOT falsely trigger HasPreAuthoredSmoothOutlineNormals.");
+            Assert.That(nonV7FaceMat.GetTexture("_FaceSdfMap"), Is.Not.SameAs(regularShiftTex),
+                "Standard MToon _ShadingShiftTex must not be mistaken for a v7 Face SDF.");
+            Assert.That(genericCoatMr.receiveShadows, Is.True, "Generic opaque clothing renderer must enable selective receiveShadows.");
+            Assert.That(genericCoatMat.GetFloat("_ReceiveShadowStrength"), Is.EqualTo(0.32f).Within(1e-4f));
+            AvatarCalibrationProfile nonV7Profile = AvatarCalibrationProfile.AutoCalibrateFromAvatar(nonV7Root, null);
+            Assert.That(nonV7Profile.FormatV7CraftBadge(), Is.EqualTo(string.Empty),
+                "Non-v7 full-UV custom avatar must not falsely report v7 Craft badge after polish.");
+
+            // Greyscale vertex AO rejection check
+            Mesh greyscaleAoMesh = Track(new Mesh());
+            greyscaleAoMesh.vertices = new[] { Vector3.zero, Vector3.up, Vector3.right };
+            greyscaleAoMesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+            greyscaleAoMesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.right };
+            greyscaleAoMesh.triangles = new[] { 0, 1, 2 };
+            greyscaleAoMesh.colors = new[]
+            {
+                new Color(0.75f, 0.75f, 0.75f, 1f),
+                new Color(0.80f, 0.80f, 0.80f, 1f),
+                new Color(0.84f, 0.84f, 0.84f, 1f)
+            };
+            Assert.That(MiyukiOutlineNormalUtility.HasPreAuthoredSmoothOutlineNormals(greyscaleAoMesh), Is.False,
+                "Greyscale vertex AO (R==G==B) must not be misclassified as tangent-space smooth normals.");
+
+            // Cross-material ILM isolation check: body_skin & unrelated boots must NOT inherit outfit_jacket_ilm from glTF textures
+            Texture2D jacketOnlyIlm = Track(new Texture2D(4, 4) { name = "outfit_jacket_ilm" });
+            Texture2D sharedAtlasIlm = Track(new Texture2D(4, 4) { name = "character_ilm" });
+            var skinIsolationMat = Track(new Material(mtoonShader) { name = "v7_body_skin" });
+            var jacketMatchMat = Track(new Material(mtoonShader) { name = "v7_outfit_jacket" });
+            var bootsOtherMat = Track(new Material(mtoonShader) { name = "v7_boots_leather" });
+            Assert.That(MiyukiMToonPolishUtility.FindEmbeddedIlmTexture(skinIsolationMat, new Texture[] { jacketOnlyIlm }, allowGenericFallback: false), Is.Null,
+                "Body skin must never inherit an unrelated jacket ILM texture.");
+            Assert.That(MiyukiMToonPolishUtility.FindEmbeddedIlmTexture(bootsOtherMat, new Texture[] { jacketOnlyIlm }, allowGenericFallback: true), Is.Null,
+                "Unrelated boots material must not inherit jacket-specific ILM texture.");
+            Assert.That(MiyukiMToonPolishUtility.FindEmbeddedIlmTexture(jacketMatchMat, new Texture[] { jacketOnlyIlm }, allowGenericFallback: true), Is.SameAs(jacketOnlyIlm),
+                "Matching jacket material must resolve outfit_jacket_ilm.");
+            Assert.That(MiyukiMToonPolishUtility.FindEmbeddedIlmTexture(bootsOtherMat, new Texture[] { sharedAtlasIlm }, allowGenericFallback: true), Is.SameAs(sharedAtlasIlm),
+                "Single shared atlas ILM ('character_ilm') should resolve for clothing when generic fallback is allowed.");
+            Assert.That(MiyukiMToonPolishUtility.FindEmbeddedIlmTexture(skinIsolationMat, new Texture[] { sharedAtlasIlm }, allowGenericFallback: false), Is.Null,
+                "Skin material with allowGenericFallback=false must not silently inherit a generic character ILM.");
         }
 
         private Renderer CreateSubRenderer(GameObject parent, string goName, Shader shader, string matName, Texture tex, out Material mat)

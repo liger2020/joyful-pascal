@@ -263,5 +263,75 @@ namespace JoyfulPascal.Companion.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(overlayMat);
             }
         }
+
+        [Test]
+        public void RoundL2_StudioRampLut_OutlineCbufferParity_AndSelectiveReceiveShadows()
+        {
+            Texture2D rampLut = Resources.Load<Texture2D>(MiyukiMToonPolishUtility.AnimeRampLutResourcePath);
+            Assert.That(rampLut, Is.Not.Null, "Studio must resolve MiyukiAnimeRampLut from shared core package Resources.");
+            Assert.That(rampLut.width, Is.EqualTo(256));
+            Assert.That(rampLut.height, Is.EqualTo(32));
+            Assert.That(rampLut.wrapMode, Is.EqualTo(TextureWrapMode.Clamp));
+            Assert.That(rampLut.mipmapCount, Is.EqualTo(1));
+
+            EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
+            var envDir = UnityEngine.Object.FindAnyObjectByType<MiyukiEnvironmentDirector>();
+            Assert.That(envDir, Is.Not.Null);
+            try
+            {
+                envDir.SetWorkPeriod(WorkPeriod.Noon, immediate: true);
+                Assert.That(Shader.GetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend).x, Is.GreaterThan(0.95f));
+                envDir.SetWorkPeriod(WorkPeriod.Sunset, immediate: true);
+                Assert.That(Shader.GetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend).y, Is.GreaterThan(0.95f));
+                envDir.SetWorkPeriod(WorkPeriod.Night, immediate: true);
+                Assert.That(Shader.GetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdRampTimeBlend).z, Is.GreaterThan(0.95f));
+            }
+            finally
+            {
+                envDir.SetWorkPeriod(WorkPeriod.Auto, immediate: true);
+            }
+
+            foreach (string sName in new[]
+            {
+                "JoyfulPascal/AAAAnimeFace",
+                "JoyfulPascal/AAAAnimeToon",
+                "JoyfulPascal/AAAAnimeHair",
+                "JoyfulPascal/MToon10Bangs"
+            })
+            {
+                Shader sh = Shader.Find(sName);
+                Assert.That(sh, Is.Not.Null, $"Studio missing shader {sName}");
+                Assert.That(sh.isSupported, Is.True, $"Studio unsupported shader {sName}");
+                Assert.That(ShaderUtil.ShaderHasError(sh), Is.False, $"Studio shader compile error in {sName}");
+            }
+
+            Shader mtoon = Shader.Find("VRM10/Universal Render Pipeline/MToon10") ?? Shader.Find("JoyfulPascal/AAAAnimeToon");
+            var root = new GameObject("StudioRoundL2ShadowCheck");
+            var faceGo = new GameObject("Face");
+            faceGo.transform.SetParent(root.transform, false);
+            var faceMr = faceGo.AddComponent<MeshRenderer>();
+            var faceMat = new Material(mtoon) { name = "miyuki.face_skin_iris" };
+            faceMr.sharedMaterial = faceMat;
+
+            var uniGo = new GameObject("Uniform");
+            uniGo.transform.SetParent(root.transform, false);
+            var uniMr = uniGo.AddComponent<MeshRenderer>();
+            var uniMat = new Material(mtoon) { name = "miyuki.uniform" };
+            uniMr.sharedMaterial = uniMat;
+            try
+            {
+                MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(root, useSharedMaterials: true);
+                Assert.That(faceMr.receiveShadows, Is.False);
+                Assert.That(uniMr.receiveShadows, Is.True);
+                Assert.That(uniMat.GetFloat("_UseRampLut"), Is.EqualTo(1f).Within(1e-4f));
+                Assert.That(uniMat.GetFloat("_SpecMaskLayout"), Is.EqualTo(0f).Within(1e-4f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(faceMat);
+                UnityEngine.Object.DestroyImmediate(uniMat);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
     }
 }
