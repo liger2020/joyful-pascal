@@ -39,10 +39,17 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiControllerContext.BindButtonDictionary(view.DanceRoutineButtons, routineId =>
             {
                 _ctx.ResetPointerIdle();
-                _ctx.Bridge?.DanceController?.SelectBuiltInRoutine(routineId, autoPlayMusic: true);
-                if (_ctx.Bridge?.DanceController != null && !_ctx.Bridge.DanceController.IsDanceActive)
+                MiyukiDanceController dance = _ctx.Bridge?.DanceController;
+                if (dance != null)
                 {
-                    _ctx.Bridge.DanceController.EnterDanceMode(routineId);
+                    if (!dance.IsDanceActive)
+                    {
+                        dance.EnterDanceMode(routineId);
+                    }
+                    else
+                    {
+                        dance.SelectBuiltInRoutine(routineId, autoPlayMusic: true);
+                    }
                 }
                 UpdateDanceUiControls();
             });

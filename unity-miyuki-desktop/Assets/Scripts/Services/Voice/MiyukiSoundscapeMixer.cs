@@ -108,11 +108,13 @@ namespace JoyfulPascal.Desktop.Voice
     /// %USERPROFILE%/Music/MiyukiPlaylist local track loading (.wav/.ogg/.mp3), shuffle/loop/favorites,
     /// 4 independent ambient layers (Rain, SnowWind, WindChimes, NightAmbience), and automatic TTS ducking.
     /// </summary>
-    public sealed class MiyukiSoundscapeMixer : ICompanionModule, IDisposable, IMiyukiDanceAudioSource
+    public sealed class MiyukiSoundscapeMixer : ICompanionModule, IDisposable, IMiyukiDanceAudioSource, IMiyukiBuiltInDanceSyncAudioSource
     {
         public const int ProceduralSampleRate = 44100;
         public const float DuckGainDuringSpeech = 0.30f;
         public const string DanceIdolTrackId = "idol_crystal_groove";
+        public const string DanceCozyPopTrackId = "dance_cozy_pop_groove";
+        public const string DanceMellowSwayTrackId = "dance_mellow_sway";
         public const int FftSpectrumSize = 1024;
         public const float BaseDanceBpm = 120.0f;
         public const float MinDanceTempoScale = 0.75f;
@@ -127,7 +129,20 @@ namespace JoyfulPascal.Desktop.Voice
                 { "proc_lofi_rhodes", "Audio/Music/track_01_moonlit_study_rhodes" },
                 { "proc_music_box", "Audio/Music/track_02_first_high_music_box" },
                 { "proc_midnight_keys", "Audio/Music/track_03_snowfall_warm_keys" },
-                { DanceIdolTrackId, "Audio/Music/track_04_crystal_idol_groove" }
+                { DanceIdolTrackId, "Audio/Music/track_04_crystal_idol_groove" },
+                { DanceCozyPopTrackId, "Audio/Music/track_05_cozy_pop_groove" },
+                { DanceMellowSwayTrackId, "Audio/Music/track_06_mellow_sway_groove" }
+            };
+
+        private static readonly Dictionary<string, float> BundledMusicKnownBpm =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "proc_lofi_rhodes", 75.0f },
+                { "proc_music_box", 90.0f },
+                { "proc_midnight_keys", 75.0f },
+                { DanceIdolTrackId, 120.0f },
+                { DanceCozyPopTrackId, 120.0f },
+                { DanceMellowSwayTrackId, 120.0f }
             };
 
         private static readonly Dictionary<AmbientLayerKind, string> BundledAmbienceResources =
@@ -219,7 +234,11 @@ namespace JoyfulPascal.Desktop.Voice
         private int _foleyPoolCursor;
         private bool _isAsmrMufflingActive;
         private bool _danceIdolTrackIncluded;
+        private bool _danceCozyPopTrackIncluded;
+        private bool _danceMellowSwayTrackIncluded;
         private bool _loopActiveTrackOverride;
+        private bool _isExplicitlyPaused;
+        private string _lastStartedTrackId;
         private float _foleyMasterVolume = 0.68f;
         private FoleyCategory _lastPlayedFoleyCategory;
         private int _lastPlayedFoleyIndex = -1;
@@ -281,6 +300,19 @@ namespace JoyfulPascal.Desktop.Voice
         public IReadOnlyList<float> EqBands01 => _eqBands;
         public float MusicPlaybackTimeSeconds => _musicSource != null && _musicSource.clip != null ? _musicSource.time : 0f;
         public bool IsExternallyPaused => _isExternallyPaused;
+        public bool IsMusicExplicitlyPaused => _isExplicitlyPaused && !_isPlaying;
+        public float ActiveTrackKnownBpm
+        {
+            get
+            {
+                SoundscapeTrackInfo track = ActiveTrack;
+                if (track != null && BundledMusicKnownBpm.TryGetValue(track.Id, out float bpm))
+                {
+                    return bpm;
+                }
+                return 0f;
+            }
+        }
 
         public MiyukiSoundscapeMixer(string playlistFolderOverride = null, Func<bool> voiceSpeakingProbe = null)
         {
@@ -521,6 +553,7 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _isPlaying = true;
+            _isExplicitlyPaused = false;
             _isExternallyPaused = false;
             StartActiveTrackPlayback();
             PublishStateChanged();
@@ -530,6 +563,7 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_disposed) return;
             _isPlaying = false;
+            _isExplicitlyPaused = true;
             _isExternallyPaused = false;
             if (_musicSource != null && _musicSource.isPlaying)
             {
@@ -573,6 +607,7 @@ namespace JoyfulPascal.Desktop.Voice
             if (autoPlay)
             {
                 _isPlaying = true;
+                _isExplicitlyPaused = false;
                 StartActiveTrackPlayback();
             }
             PublishStateChanged();
@@ -736,6 +771,7 @@ namespace JoyfulPascal.Desktop.Voice
             if (autoPlay)
             {
                 _isPlaying = true;
+                _isExplicitlyPaused = false;
                 StartActiveTrackPlayback(forceRestart: startTimeSec >= 0f);
                 if (startTimeSec >= 0f)
                 {
@@ -748,7 +784,100 @@ namespace JoyfulPascal.Desktop.Voice
 
         public bool SelectDanceIdolTrack(bool autoPlay, float startSeconds)
         {
-            return SelectTrackById(DanceIdolTrackId, autoPlay, startSeconds);
+            return SelectDanceTrackByIdWithLoop(DanceIdolTrackId, autoPlay, startSeconds);
+        }
+
+        public static string ResolveTrackIdForBuiltInRoutine(string builtInRoutineId)
+        {
+            string norm = MiyukiDanceController.NormalizeBuiltInId(builtInRoutineId);
+            if (string.Equals(norm, MiyukiDanceController.CozyPopGrooveId, StringComparison.OrdinalIgnoreCase))
+            {
+                return DanceCozyPopTrackId;
+            }
+            if (string.Equals(norm, MiyukiDanceController.MellowSwayId, StringComparison.OrdinalIgnoreCase))
+            {
+                return DanceMellowSwayTrackId;
+            }
+            return DanceIdolTrackId;
+        }
+
+        public void EnsureDanceTrackForRoutineInPlaylist(string builtInRoutineId)
+        {
+            string trackId = ResolveTrackIdForBuiltInRoutine(builtInRoutineId);
+            if (string.Equals(trackId, DanceIdolTrackId, StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureDanceIdolTrackInPlaylist();
+                return;
+            }
+            if (string.Equals(trackId, DanceCozyPopTrackId, StringComparison.OrdinalIgnoreCase))
+            {
+                _danceCozyPopTrackIncluded = true;
+                if (FindTrackIndexById(DanceCozyPopTrackId) >= 0) return;
+                _tracks.Add(new SoundscapeTrackInfo(
+                    DanceCozyPopTrackId,
+                    "Cozy Pop Groove",
+                    "Miyuki Dance",
+                    string.Empty,
+                    isProcedural: false,
+                    durationSeconds: 48.0f,
+                    isFavorite: _favorites.Contains(DanceCozyPopTrackId)));
+                PublishStateChanged();
+                return;
+            }
+            if (string.Equals(trackId, DanceMellowSwayTrackId, StringComparison.OrdinalIgnoreCase))
+            {
+                _danceMellowSwayTrackIncluded = true;
+                if (FindTrackIndexById(DanceMellowSwayTrackId) >= 0) return;
+                _tracks.Add(new SoundscapeTrackInfo(
+                    DanceMellowSwayTrackId,
+                    "Mellow Sway Groove",
+                    "Miyuki Dance",
+                    string.Empty,
+                    isProcedural: false,
+                    durationSeconds: 48.0f,
+                    isFavorite: _favorites.Contains(DanceMellowSwayTrackId)));
+                PublishStateChanged();
+            }
+        }
+
+        public bool SelectDanceTrackForRoutine(string builtInRoutineId, bool autoPlay, float startSeconds)
+        {
+            EnsureDanceTrackForRoutineInPlaylist(builtInRoutineId);
+            string trackId = ResolveTrackIdForBuiltInRoutine(builtInRoutineId);
+            return SelectDanceTrackByIdWithLoop(trackId, autoPlay, startSeconds);
+        }
+
+        public void ClearDanceTrackLoopOverride()
+        {
+            _loopActiveTrackOverride = false;
+            if (_musicSource != null)
+            {
+                _musicSource.loop = (_loopMode == SoundscapeLoopMode.Single) ||
+                                    (_loopMode == SoundscapeLoopMode.Playlist && _tracks.Count <= 1);
+            }
+        }
+
+        private bool SelectDanceTrackByIdWithLoop(string trackId, bool autoPlay, float startSeconds)
+        {
+            if (_disposed || string.IsNullOrWhiteSpace(trackId)) return false;
+            int idx = FindTrackIndexById(trackId);
+            if (idx < 0) return false;
+
+            _loopActiveTrackOverride = true;
+            _activeTrackIndex = idx;
+            _pendingStartTimeSeconds = startSeconds >= 0f ? startSeconds : 0f;
+            if (autoPlay)
+            {
+                _isPlaying = true;
+                _isExplicitlyPaused = false;
+                StartActiveTrackPlayback(forceRestart: startSeconds >= 0f);
+                if (startSeconds >= 0f)
+                {
+                    SeekMusicSeconds(startSeconds);
+                }
+            }
+            PublishStateChanged();
+            return true;
         }
 
         public bool PlayExternalDanceAudio(string audioFilePath, bool loop)
@@ -787,6 +916,7 @@ namespace JoyfulPascal.Desktop.Voice
             _activeTrackIndex = existing;
             _pendingStartTimeSeconds = Mathf.Max(0f, startTimeSec);
             _isPlaying = true;
+            _isExplicitlyPaused = false;
             ResetBeatTracker(BaseDanceBpm);
             StartActiveTrackPlayback(forceRestart: true);
             SeekMusicSeconds(_pendingStartTimeSeconds);
@@ -866,6 +996,11 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             // Vocal-band 300-2500 Hz energy for tracks without .vmd facial keyframes
+            UpdateVocalAndEqBands(spectrum, hzPerBin, safeDt);
+        }
+
+        private void UpdateVocalAndEqBands(float[] spectrum, float hzPerBin, float safeDt)
+        {
             int vStart = Mathf.Clamp(Mathf.FloorToInt(300f / hzPerBin), 1, spectrum.Length - 1);
             int vEnd = Mathf.Clamp(Mathf.CeilToInt(2500f / hzPerBin), vStart, spectrum.Length - 1);
             float vocalEnergy = 0f;
@@ -907,7 +1042,26 @@ namespace JoyfulPascal.Desktop.Voice
             if (_isPlaying && _musicSource != null && _musicSource.isPlaying)
             {
                 _musicSource.GetSpectrumData(_fftSpectrum, 0, FFTWindow.BlackmanHarris);
-                AnalyzeSpectrumFrame(_fftSpectrum, AudioSettings.outputSampleRate, dt);
+                float knownBpm = ActiveTrackKnownBpm;
+                if (knownBpm > 10f)
+                {
+                    // Sample-accurate beat grid for bundled tracks with exact known BPM (zero FFT jitter/drift)
+                    float safeDt = Mathf.Clamp(dt, 0f, 0.25f);
+                    float musicTime = Mathf.Max(0f, _musicSource.time);
+                    float beats = musicTime * (knownBpm / 60f);
+                    _estimatedBpm = knownBpm;
+                    _beatCount = Mathf.FloorToInt(beats);
+                    _beatPulse01 = Mathf.Exp(-Mathf.Repeat(beats, 1.0f) * 5.2f);
+                    int sr = AudioSettings.outputSampleRate;
+                    if (sr > 0 && _fftSpectrum.Length >= 16)
+                    {
+                        UpdateVocalAndEqBands(_fftSpectrum, (sr * 0.5f) / _fftSpectrum.Length, safeDt);
+                    }
+                }
+                else
+                {
+                    AnalyzeSpectrumFrame(_fftSpectrum, AudioSettings.outputSampleRate, dt);
+                }
             }
             else
             {
@@ -1201,6 +1355,14 @@ namespace JoyfulPascal.Desktop.Voice
             SoundscapeTrackInfo track = ActiveTrack;
             if (track == null) return;
 
+            bool trackChanged = !string.Equals(_lastStartedTrackId, track.Id, StringComparison.OrdinalIgnoreCase);
+            if (trackChanged || forceRestart)
+            {
+                float initialBpm = BundledMusicKnownBpm.TryGetValue(track.Id, out float knownBpm) ? knownBpm : BaseDanceBpm;
+                ResetBeatTracker(initialBpm);
+                _lastStartedTrackId = track.Id;
+            }
+
             bool shouldLoopClip = _loopActiveTrackOverride ||
                                   _loopMode == SoundscapeLoopMode.Single ||
                                   (_loopMode == SoundscapeLoopMode.Playlist && _tracks.Count <= 1);
@@ -1292,9 +1454,9 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void HandleTrackEndedNaturally()
         {
-            if (_loopMode == SoundscapeLoopMode.Single)
+            if (_loopActiveTrackOverride || _loopMode == SoundscapeLoopMode.Single)
             {
-                StartActiveTrackPlayback();
+                StartActiveTrackPlayback(forceRestart: true);
                 return;
             }
 
@@ -1352,6 +1514,28 @@ namespace JoyfulPascal.Desktop.Voice
                     isProcedural: false,
                     durationSeconds: 64.0f,
                     isFavorite: _favorites.Contains(DanceIdolTrackId)));
+            }
+            if (_danceCozyPopTrackIncluded)
+            {
+                _tracks.Add(new SoundscapeTrackInfo(
+                    DanceCozyPopTrackId,
+                    "Cozy Pop Groove",
+                    "Miyuki Dance",
+                    string.Empty,
+                    isProcedural: false,
+                    durationSeconds: 48.0f,
+                    isFavorite: _favorites.Contains(DanceCozyPopTrackId)));
+            }
+            if (_danceMellowSwayTrackIncluded)
+            {
+                _tracks.Add(new SoundscapeTrackInfo(
+                    DanceMellowSwayTrackId,
+                    "Mellow Sway Groove",
+                    "Miyuki Dance",
+                    string.Empty,
+                    isProcedural: false,
+                    durationSeconds: 48.0f,
+                    isFavorite: _favorites.Contains(DanceMellowSwayTrackId)));
             }
         }
 

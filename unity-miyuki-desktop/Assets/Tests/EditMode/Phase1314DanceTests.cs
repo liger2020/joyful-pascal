@@ -2116,5 +2116,122 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
 
             return glb.ToArray();
         }
+
+        private sealed class FakeBuiltInSyncAudioSource : IMiyukiDanceAudioSource, IMiyukiBuiltInDanceSyncAudioSource
+        {
+            public bool IsMusicPlaying { get; set; } = true;
+            public float EstimatedBpm { get; set; } = 120f;
+            public float DanceTempoScale => Mathf.Clamp(EstimatedBpm / 120f, 0.75f, 1.35f);
+            public float BeatPulse01 { get; set; } = 0.85f;
+            public float VocalBandEnergy01 { get; set; } = 0.30f;
+            public int BeatCount { get; set; }
+            public IReadOnlyList<float> EqBands01 { get; set; } = new[] { 0.8f, 0.7f, 0.6f, 0.5f, 0.4f, 0.5f, 0.6f, 0.7f };
+            public float MusicPlaybackTimeSeconds { get; set; }
+            public float ActiveTrackKnownBpm { get; set; } = 120f;
+            public bool IsMusicExplicitlyPaused { get; set; }
+            public string LastSelectedRoutineId { get; private set; }
+            public int LoopOverrideClearCount { get; private set; }
+
+            public void EnsureDanceIdolTrackInPlaylist() { }
+            public bool SelectDanceIdolTrack(bool autoPlay, float startSeconds) => true;
+            public bool PlayExternalDanceAudio(string audioPath, bool loop = true) => true;
+            public void SeekMusicSeconds(float seconds) => MusicPlaybackTimeSeconds = seconds;
+
+            public bool SelectDanceTrackForRoutine(string builtInRoutineId, bool autoPlay, float startSeconds)
+            {
+                LastSelectedRoutineId = builtInRoutineId;
+                MusicPlaybackTimeSeconds = startSeconds;
+                ActiveTrackKnownBpm = 120f;
+                EstimatedBpm = 120f;
+                IsMusicPlaying = autoPlay;
+                IsMusicExplicitlyPaused = false;
+                return true;
+            }
+
+            public void ClearDanceTrackLoopOverride() => LoopOverrideClearCount++;
+        }
+
+        [Test]
+        public void BuiltInDanceAudioSync_PairsPerRoutine120BpmTracks_PhaseLocksZeroDrift_AndRespectsPause()
+        {
+            // 1. Verify all 3 phrase-matched 120 BPM bundled dance tracks load with exact harmonic durations
+            AudioClip clipCrystal = Resources.Load<AudioClip>("Audio/Music/track_04_crystal_idol_groove");
+            AudioClip clipCozy = Resources.Load<AudioClip>("Audio/Music/track_05_cozy_pop_groove");
+            AudioClip clipMellow = Resources.Load<AudioClip>("Audio/Music/track_06_mellow_sway_groove");
+            Assert.That(clipCrystal, Is.Not.Null, "Missing track_04_crystal_idol_groove");
+            Assert.That(clipCozy, Is.Not.Null, "Missing track_05_cozy_pop_groove");
+            Assert.That(clipMellow, Is.Not.Null, "Missing track_06_mellow_sway_groove");
+            Assert.That(clipCrystal.length, Is.EqualTo(64.0f).Within(0.15f), "Crystal Idol track should be 64s = 2x32s");
+            Assert.That(clipCozy.length, Is.EqualTo(48.0f).Within(0.15f), "Cozy Pop track should be 48s = 2x24s");
+            Assert.That(clipMellow.length, Is.EqualTo(48.0f).Within(0.15f), "Mellow Sway track should be 48s = 2x24s");
+
+            // 2. Verify MiyukiSoundscapeMixer maps each routine to its dedicated looping 120 BPM track without breaking base count
+            var mixer = new MiyukiSoundscapeMixer(_tempDir);
+            try
+            {
+                Assert.That(mixer.Tracks.Count, Is.EqualTo(3));
+                Assert.That(mixer.ActiveTrackKnownBpm, Is.EqualTo(75.0f).Within(0.01f), "Moonlit Study Rhodes must carry exact 75 BPM metadata");
+
+                Assert.That(mixer.SelectDanceTrackForRoutine(MiyukiDanceController.CozyPopGrooveId, autoPlay: true, startSeconds: 0f), Is.True);
+                Assert.That(mixer.ActiveTrack?.Id, Is.EqualTo(MiyukiSoundscapeMixer.DanceCozyPopTrackId));
+                Assert.That(mixer.ActiveTrackKnownBpm, Is.EqualTo(120.0f).Within(0.01f));
+                Assert.That(mixer.MusicAudioSource?.loop, Is.True, "Dance track must loop continuously while dancing");
+
+                Assert.That(mixer.SelectDanceTrackForRoutine(MiyukiDanceController.MellowSwayId, autoPlay: true, startSeconds: 0f), Is.True);
+                Assert.That(mixer.ActiveTrack?.Id, Is.EqualTo(MiyukiSoundscapeMixer.DanceMellowSwayTrackId));
+                Assert.That(mixer.ActiveTrackKnownBpm, Is.EqualTo(120.0f).Within(0.01f));
+
+                Assert.That(mixer.SelectDanceTrackForRoutine(MiyukiDanceController.CrystalIdolStepId, autoPlay: true, startSeconds: 0f), Is.True);
+                Assert.That(mixer.ActiveTrack?.Id, Is.EqualTo(MiyukiSoundscapeMixer.DanceIdolTrackId));
+                Assert.That(mixer.ActiveTrackKnownBpm, Is.EqualTo(120.0f).Within(0.01f));
+
+                mixer.Pause();
+                Assert.That(mixer.IsMusicExplicitlyPaused, Is.True);
+                mixer.Play();
+                Assert.That(mixer.IsMusicExplicitlyPaused, Is.False);
+                mixer.ClearDanceTrackLoopOverride();
+            }
+            finally
+            {
+                mixer.Dispose();
+            }
+
+            // 3. Verify MiyukiDanceController locks 1:1 to audio clock (0ms drift), scales exact 75/120 ratio, avoids CurrentBeatFloat triple-scaling, and freezes on pause
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var dance = UnityEngine.Object.FindAnyObjectByType<MiyukiDanceController>();
+            Assert.That(dance, Is.Not.Null);
+            var fakeSync = new FakeBuiltInSyncAudioSource();
+            dance.BindAudioSource(fakeSync);
+
+            dance.EnterDanceMode(MiyukiDanceController.CozyPopGrooveId, DanceStageMode.CozyRoomOpenFloor, autoPlayMusic: true);
+            Assert.That(fakeSync.LastSelectedRoutineId, Is.EqualTo(MiyukiDanceController.CozyPopGrooveId));
+
+            // Advance 60 frames @ 60Hz with exact 120 BPM audio playback (0..1.0s)
+            for (int f = 1; f <= 60; f++)
+            {
+                fakeSync.MusicPlaybackTimeSeconds = f / 60f;
+                dance.StepDancePose(1f / 60f);
+            }
+            Assert.That(dance.DanceTimeSeconds, Is.EqualTo(1.0f).Within(0.015f), "Built-in dance must phase-lock 1:1 to 120 BPM track");
+            Assert.That(dance.CurrentBeatFloat, Is.EqualTo(2.0f).Within(0.03f), "1.0s @ 120 BPM must equal exact beat 2.0");
+
+            // Switch to 75 BPM bundled study track: at t=3.2s (bar 1 = beat 4 @ 75 BPM), dance clip-time must equal 2.0s (beat 4 @ 120 BPM)
+            fakeSync.ActiveTrackKnownBpm = 75f;
+            fakeSync.EstimatedBpm = 75f;
+            fakeSync.MusicPlaybackTimeSeconds = 3.2f;
+            dance.StepDancePose(1f / 60f);
+            Assert.That(dance.DanceTimeSeconds, Is.EqualTo(2.0f).Within(0.02f), "Built-in dance must lock exact 75/120 beat ratio on 75 BPM track");
+            Assert.That(dance.CurrentBeatFloat, Is.EqualTo(4.0f).Within(0.04f), "CurrentBeatFloat must NOT double/triple-multiply ActiveTempoScale");
+
+            // Explicit pause freezes dance clock in phase until unpaused
+            float pausedTime = dance.DanceTimeSeconds;
+            fakeSync.IsMusicPlaying = false;
+            fakeSync.IsMusicExplicitlyPaused = true;
+            for (int f = 0; f < 10; f++) dance.StepDancePose(1f / 60f);
+            Assert.That(dance.DanceTimeSeconds, Is.EqualTo(pausedTime).Within(0.001f), "Dance clock must hold steady while music is explicitly paused");
+
+            dance.ExitDanceMode();
+            Assert.That(fakeSync.LoopOverrideClearCount, Is.GreaterThanOrEqualTo(1), "ExitDanceMode must clear dance track loop override");
+        }
     }
 }

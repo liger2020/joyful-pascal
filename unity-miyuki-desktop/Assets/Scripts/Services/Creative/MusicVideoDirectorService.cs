@@ -1085,11 +1085,19 @@ namespace JoyfulPascal.Desktop.Creative
 
         private void EvaluateShotAtCurrentClock(bool immediate)
         {
-            float bpm = ResolveActiveBpm();
             GroupDanceDirector groupDir = ResolveGroupDirector();
-            float elapsed = (groupDir != null && groupDir.IsGroupDanceActive)
-                ? groupDir.MasterElapsedSeconds
-                : (_danceController != null ? _danceController.TrackElapsedSeconds : Time.time);
+            if (groupDir != null && groupDir.IsGroupDanceActive)
+            {
+                EvaluateShotAtTime(groupDir.MasterElapsedSeconds, groupDir.EffectiveBpm, immediate);
+                return;
+            }
+            if (_danceController != null && _danceController.IsDanceActive)
+            {
+                EvaluateShotAtBeat(_danceController.CurrentBeatFloat, immediate);
+                return;
+            }
+            float bpm = ResolveActiveBpm();
+            float elapsed = _danceController != null ? _danceController.TrackElapsedSeconds : Time.time;
             EvaluateShotAtTime(elapsed, bpm, immediate);
         }
 

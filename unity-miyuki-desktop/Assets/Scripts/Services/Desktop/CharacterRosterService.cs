@@ -396,8 +396,15 @@ namespace JoyfulPascal.Desktop.Desktop
             bool ok = await _director.StartGroupDanceAsync(opts, slots, ct);
             if (ok && _audioSource != null)
             {
-                _audioSource.EnsureDanceIdolTrackInPlaylist();
-                _audioSource.SelectDanceIdolTrack(autoPlay: true, startSeconds: 0f);
+                if (_audioSource is IMiyukiBuiltInDanceSyncAudioSource syncAudio)
+                {
+                    syncAudio.SelectDanceTrackForRoutine(opts.RoutineId, autoPlay: true, startSeconds: 0f);
+                }
+                else
+                {
+                    _audioSource.EnsureDanceIdolTrackInPlaylist();
+                    _audioSource.SelectDanceIdolTrack(autoPlay: true, startSeconds: 0f);
+                }
             }
             PublishRoomStateChanged();
             return ok;
@@ -406,6 +413,7 @@ namespace JoyfulPascal.Desktop.Desktop
         public void StopGroupDance()
         {
             _director?.StopGroupDance();
+            (_audioSource as IMiyukiBuiltInDanceSyncAudioSource)?.ClearDanceTrackLoopOverride();
             PublishRoomStateChanged();
         }
 

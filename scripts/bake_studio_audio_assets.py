@@ -2,22 +2,28 @@
 """
 Synthesizes and exports studio-grade 44.1 kHz Ogg Vorbis (.ogg) audio assets into
 Assets/Resources/Audio/{Music,Ambience,Foley}/ for both Desktop and Studio projects:
-  - 4 seamless 64s 44.1 kHz stereo music tracks (Cozy Study + Upbeat Idol Groove)
+  - 6 seamless 44.1 kHz stereo music tracks (3 Cozy Study + 3 phrase-matched 120 BPM Dance tracks)
   - 4 seamless 32-36s 44.1 kHz stereo field ambience loops
   - 21 close-mic 44.1 kHz round-robin foley micro-clips (sleeve, teacup, keystrokes, UI ticks, wardrobe chimes)
 
 Usage:
-    <kokoro_venv>/python.exe scripts/bake_studio_audio_assets.py
+    <python_with_soundfile_or_pyav> scripts/bake_studio_audio_assets.py
+    <python_with_soundfile_or_pyav> scripts/bake_studio_audio_assets.py --dance-only
 """
 
 from __future__ import annotations
 
+import argparse
 import math
 import os
 import shutil
 
 import numpy as np
-import soundfile as sf
+
+try:
+    import soundfile as sf
+except ImportError:
+    sf = None  # type: ignore[assignment]
 
 
 SR = 44100
@@ -25,10 +31,41 @@ SR = 44100
 
 def write_ogg_vorbis(path: str, samples: np.ndarray, sr: int = SR) -> None:
     arr = np.asarray(samples, dtype=np.float32)
-    channels = 1 if arr.ndim == 1 else arr.shape[1]
-    with sf.SoundFile(path, mode="w", samplerate=sr, channels=channels, format="OGG", subtype="VORBIS") as f:
-        for i in range(0, arr.shape[0], 4096):
-            f.write(arr[i : i + 4096])
+    if arr.ndim == 1:
+        arr = arr[:, None]
+    channels = arr.shape[1]
+    if sf is not None:
+        with sf.SoundFile(path, mode="w", samplerate=sr, channels=channels, format="OGG", subtype="VORBIS") as f:
+            for i in range(0, arr.shape[0], 4096):
+                f.write(arr[i : i + 4096])
+        return
+
+    import av
+    from fractions import Fraction
+
+    layout = "mono" if channels == 1 else "stereo"
+    codec_name = "libvorbis" if "libvorbis" in av.codecs_available else "vorbis"
+    with av.open(path, mode="w", format="ogg") as container:
+        opts = {"strict": "experimental"} if codec_name == "vorbis" else {}
+        stream = container.add_stream(codec_name, rate=sr, options=opts)
+        stream.layout = layout
+        stream.bit_rate = 160000
+        planar = np.ascontiguousarray(arr.T, dtype=np.float32)
+        frame_size = int(stream.codec_context.frame_size or 1024)
+        if frame_size <= 0:
+            frame_size = 1024
+        pts = 0
+        for start in range(0, planar.shape[1], frame_size):
+            block = np.ascontiguousarray(planar[:, start : start + frame_size], dtype=np.float32)
+            frame = av.AudioFrame.from_ndarray(block, format="fltp", layout=layout)
+            frame.sample_rate = sr
+            frame.time_base = Fraction(1, sr)
+            frame.pts = pts
+            pts += block.shape[1]
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode(None):
+            container.mux(packet)
 
 
 def biquad_lowpass(x: np.ndarray, cutoff_hz: float, q: float = 0.707) -> np.ndarray:
@@ -166,6 +203,66 @@ def add_note_stereo(
             0.82 * np.sin(2.0 * math.pi * freq * t)
             + 0.18 * np.sin(2.0 * math.pi * freq * 2.0 * t) * np.exp(-t * 5.0)
         ) * env
+    elif timbre == "funk_bass":
+        atk = np.minimum(1.0, t / 0.006)
+        env = atk * np.exp(-t * 4.8)
+        bright = np.exp(-t * 14.0)
+        sig = (
+            0.66 * np.sin(2.0 * math.pi * freq * t)
+            + 0.24 * np.sin(2.0 * math.pi * freq * 2.0 * t) * (0.45 + 0.55 * bright)
+            + 0.14 * np.sin(2.0 * math.pi * freq * 3.0 * t) * bright
+            + 0.08 * np.sin(2.0 * math.pi * freq * 4.0 * t) * bright
+        ) * env
+    elif timbre == "sub_bass":
+        atk = np.minimum(1.0, t / 0.010)
+        env = atk * np.exp(-t * 2.6)
+        sig = (
+            0.88 * np.sin(2.0 * math.pi * freq * t)
+            + 0.14 * np.sin(2.0 * math.pi * freq * 2.0 * t) * np.exp(-t * 6.5)
+        ) * env
+    elif timbre == "supersaw":
+        atk = np.minimum(1.0, t / 0.014)
+        env = atk * np.exp(-t * 1.9)
+        sig = np.zeros_like(t)
+        for det in (0.994, 0.9985, 1.0, 1.0015, 1.006):
+            f_d = freq * det
+            sig += (
+                0.56 * np.sin(2.0 * math.pi * f_d * t)
+                + 0.26 * np.sin(2.0 * math.pi * f_d * 2.0 * t)
+                + 0.14 * np.sin(2.0 * math.pi * f_d * 3.0 * t)
+                + 0.08 * np.sin(2.0 * math.pi * f_d * 4.0 * t) * np.exp(-t * 3.5)
+            ) * 0.22
+        sig = sig * env
+    elif timbre == "lead_synth":
+        atk = np.minimum(1.0, t / 0.008)
+        env = atk * np.exp(-t * 3.1)
+        vib = 1.0 + 0.0035 * np.sin(2.0 * math.pi * 5.6 * t) * np.minimum(1.0, t / 0.12)
+        ph = np.cumsum(2.0 * math.pi * (freq * vib) / float(SR))
+        sig = (
+            0.62 * np.sin(ph)
+            + 0.26 * np.sin(2.0 * ph) * np.exp(-t * 2.2)
+            + 0.14 * np.sin(3.0 * ph) * np.exp(-t * 4.5)
+            + 0.07 * np.sin(4.0 * ph) * np.exp(-t * 7.5)
+        ) * env
+    elif timbre == "pluck":
+        atk = np.minimum(1.0, t / 0.003)
+        env = atk * np.exp(-t * 9.5)
+        sig = (
+            0.55 * np.sin(2.0 * math.pi * freq * t)
+            + 0.30 * np.sin(2.0 * math.pi * freq * 2.0 * t) * np.exp(-t * 12.0)
+            + 0.18 * np.sin(2.0 * math.pi * freq * 3.0 * t) * np.exp(-t * 18.0)
+            + 0.10 * np.sin(2.0 * math.pi * freq * 5.0 * t) * np.exp(-t * 26.0)
+        ) * env
+    elif timbre == "flute_lead":
+        atk = np.minimum(1.0, t / 0.032)
+        env = atk * np.exp(-t * 1.55)
+        vib = 1.0 + 0.004 * np.sin(2.0 * math.pi * 5.0 * t) * np.minimum(1.0, t / 0.18)
+        ph = np.cumsum(2.0 * math.pi * (freq * vib) / float(SR))
+        sig = (
+            0.80 * np.sin(ph)
+            + 0.18 * np.sin(2.0 * ph) * np.exp(-t * 1.8)
+            + 0.05 * np.sin(3.0 * ph) * np.exp(-t * 3.5)
+        ) * env
     else:  # bell_synth
         atk = np.minimum(1.0, t / 0.006)
         env = atk * np.exp(-t * 4.2)
@@ -199,6 +296,48 @@ def add_drum_hit(buf: np.ndarray, start_sec: float, kind: str, amp: float, rng: 
         phase = np.cumsum(2.0 * math.pi * f_inst / float(SR))
         sig = np.sin(phase) * np.exp(-t * 11.5) * np.minimum(1.0, t / 0.003)
         pan_l = pan_r = amp * 0.72
+    elif kind == "punch_kick":
+        n_len = int(0.30 * SR)
+        t = np.arange(n_len, dtype=np.float32) / float(SR)
+        f_inst = 46.0 + 150.0 * np.exp(-t * 44.0)
+        phase = np.cumsum(2.0 * math.pi * f_inst / float(SR))
+        click = onepole_hp(rng.uniform(-1.0, 1.0, n_len).astype(np.float32), 1800.0) * np.exp(-t * 260.0) * 0.24
+        sig = (np.sin(phase) * np.exp(-t * 10.0) + click) * np.minimum(1.0, t / 0.0015)
+        pan_l = pan_r = amp * 0.78
+    elif kind == "clap":
+        n_len = int(0.24 * SR)
+        t = np.arange(n_len, dtype=np.float32) / float(SR)
+        noise = onepole_hp(rng.uniform(-1.0, 1.0, n_len).astype(np.float32), 1050.0)
+        bursts = (
+            np.exp(-np.maximum(0.0, t) * 140.0)
+            + 0.85 * (t >= 0.011) * np.exp(-np.maximum(0.0, t - 0.011) * 130.0)
+            + 0.90 * (t >= 0.022) * np.exp(-np.maximum(0.0, t - 0.022) * 19.0)
+        ).astype(np.float32)
+        sig = noise * bursts * 0.55
+        pan_l = amp * 0.74
+        pan_r = amp * 0.70
+    elif kind == "snap":
+        n_len = int(0.11 * SR)
+        t = np.arange(n_len, dtype=np.float32) / float(SR)
+        body = np.sin(2.0 * math.pi * 1650.0 * t) * np.exp(-t * 68.0) * 0.42
+        noise = onepole_hp(rng.uniform(-1.0, 1.0, n_len).astype(np.float32), 2200.0) * np.exp(-t * 48.0) * 0.58
+        sig = (body + noise) * np.minimum(1.0, t / 0.001)
+        pan_l = amp * 0.64
+        pan_r = amp * 0.76
+    elif kind == "open_hat":
+        n_len = int(0.24 * SR)
+        t = np.arange(n_len, dtype=np.float32) / float(SR)
+        noise = onepole_hp(rng.uniform(-1.0, 1.0, n_len).astype(np.float32), 5400.0)
+        sig = noise * np.exp(-t * 13.5) * np.minimum(1.0, t / 0.002)
+        pan_l = amp * 0.76
+        pan_r = amp * 0.64
+    elif kind == "crash":
+        n_len = int(0.95 * SR)
+        t = np.arange(n_len, dtype=np.float32) / float(SR)
+        noise = onepole_hp(rng.uniform(-1.0, 1.0, n_len).astype(np.float32), 3600.0)
+        sig = noise * np.exp(-t * 3.8) * np.minimum(1.0, t / 0.004)
+        pan_l = amp * 0.72
+        pan_r = amp * 0.72
     elif kind == "snare":
         n_len = int(0.20 * SR)
         t = np.arange(n_len, dtype=np.float32) / float(SR)
@@ -324,44 +463,315 @@ def generate_music_tracks(music_dir: str) -> list[str]:
     write_ogg_vorbis(p3, buf3, SR)
     paths.append(p3)
 
-    # --- Track 4: Crystal Idol Groove (64.0s, 120 BPM, 32 bars, upbeat Dance Mode idol groove) ---
-    dur4 = 64.0
-    beat4 = 60.0 / 120.0  # 0.5s beat, 2.0s bar -> 32 bars = 64.0s exact!
-    buf4 = np.zeros((int(dur4 * SR), 2), dtype=np.float32)
-    chords4 = [
-        ([261.63, 329.63, 392.00, 493.88], 130.81),  # Cmaj7
-        ([293.66, 349.23, 440.00, 523.25], 146.83),  # Dm7
-        ([246.94, 293.66, 392.00, 493.88], 123.47),  # G/B
-        ([220.00, 261.63, 329.63, 392.00], 110.00),  # Am7
-    ]
-    arp4 = [523.25, 659.25, 783.99, 987.77, 1046.50, 987.77, 783.99, 659.25]
-    for bar in range(32):
-        t0 = bar * 4.0 * beat4
-        voic, bass_f = chords4[bar % 4]
-        # Punchy 4-on-the-floor kick for strong 40-140 Hz beat detection
-        for b in range(4):
-            add_drum_hit(buf4, t0 + b * beat4, "kick", 0.34, rng)
-            add_drum_hit(buf4, t0 + (b + 0.5) * beat4, "hat", 0.08, rng)
-        add_drum_hit(buf4, t0 + 1.0 * beat4, "snare", 0.22, rng)
-        add_drum_hit(buf4, t0 + 3.0 * beat4, "snare", 0.23, rng)
-        # Groovy octave bass
-        for step in range(4):
-            bf = bass_f if step % 2 == 0 else bass_f * 2.0
-            add_note_stereo(buf4, t0 + (step + 0.5 if step % 2 else step) * beat4, 0.38, bf, 0.23, 0.0, "bass")
-        # Rhodes chord stabs
-        for stab_b in (0.0, 1.5, 2.5):
-            for k, f in enumerate(voic):
-                add_note_stereo(buf4, t0 + stab_b * beat4, 0.42, f, 0.11, -0.25 + k * 0.16, "rhodes")
-        # Sparkling idol bell arpeggio
-        for s in range(8):
-            af = arp4[(bar * 2 + s) % len(arp4)]
-            add_note_stereo(buf4, t0 + s * 0.5 * beat4, 0.28, af, 0.075, -0.32 + (s % 4) * 0.21, "bell_synth")
+    # --- Phrase-matched 120.00 BPM Dance Tracks (Tracks 4, 5, 6) ---
+    paths.extend(generate_dance_music_tracks(music_dir))
+    return paths
 
-    buf4 = apply_stereo_room_reverb(buf4, wet=0.18)
-    buf4 = crossfade_loop_stereo(normalize_stereo(buf4, 0.78), 0.06)
+
+def _apply_beat_sidechain(buf: np.ndarray, beat_sec: float, depth: float = 0.28) -> np.ndarray:
+    """Subtle 4-on-the-floor kick pump ducking on synth beds so the 120 BPM downbeat hits cleanly."""
+    n = buf.shape[0]
+    t = np.arange(n, dtype=np.float32) / float(SR)
+    phase = np.mod(t, beat_sec) / beat_sec
+    duck = 1.0 - depth * np.exp(-phase * 11.0)
+    return buf * duck[:, None]
+
+
+def _add_noise_riser(buf: np.ndarray, start_sec: float, dur_sec: float, amp: float, rng: np.random.Generator) -> None:
+    n_total = buf.shape[0]
+    i0 = int(round(start_sec * SR))
+    n_len = int(round(dur_sec * SR))
+    if n_len <= 16:
+        return
+    t = np.linspace(0.0, 1.0, n_len, dtype=np.float32)
+    raw = onepole_hp(rng.uniform(-1.0, 1.0, n_len).astype(np.float32), 1200.0)
+    env = (t ** 2.1) * np.minimum(1.0, (1.0 - t) / 0.03)
+    sig = raw * env * amp
+    idx = (np.arange(n_len) + i0) % n_total
+    buf[idx, 0] += sig * 0.72
+    buf[idx, 1] += sig * 0.68
+
+
+def generate_dance_music_tracks(music_dir: str) -> list[str]:
+    """Generates 3 distinct, phrase-matched 120.00 BPM dance tracks aligned to Miyuki's AIST++ routines."""
+    rng = np.random.default_rng(20261221)
+    beat = 60.0 / 120.0  # Exact 0.5000s per beat, 2.0000s per bar
+    paths: list[str] = []
+
+    # ------------------------------------------------------------------
+    # Track 4: Crystal Idol Groove (64.0s = 2 x 32.0s @ 120.00 BPM)
+    # Aligned to Dance_Crystal_Idol_Step (32.0s = 5 Waacking segments):
+    #   Beats  0- 6 ( 0- 3s): Waack Idol Opener
+    #   Beats  6-20 ( 3-10s): 360 Waack Runway Turn (spin peak t=5.45s, crash t=6s, riser -> t=10s)
+    #   Beats 20-32 (10-16s): Idol Waack Chorus A (euphoric K-pop supersaw drop)
+    #   Beats 32-48 (16-24s): Waack Dance Break (percussive slap bass + staccato hits)
+    #   Beats 48-64 (24-32s): Starlight Idol Finale (full-energy chorus + octave harmony)
+    # ------------------------------------------------------------------
+    dur4 = 64.0
+    n4 = int(round(dur4 * SR))
+    drums4 = np.zeros((n4, 2), dtype=np.float32)
+    music4 = np.zeros((n4, 2), dtype=np.float32)
+
+    # Key: D major / B minor bright K-pop idol progression (Gmaj7 -> A -> F#m7 -> Bm7)
+    chords4 = [
+        ([392.00, 493.88, 587.33, 739.99], 98.00),   # Gmaj7
+        ([440.00, 554.37, 659.25, 783.99], 110.00),  # A7/add6
+        ([369.99, 440.00, 554.37, 659.25], 92.50),   # F#m7
+        ([493.88, 587.33, 739.99, 880.00], 123.47),  # Bm7
+    ]
+    hook4 = [
+        1174.66, 1108.73, 987.77, 739.99, 880.00, 987.77, 1174.66, 1318.51,
+        1479.98, 1318.51, 1174.66, 987.77, 880.00, 987.77, 1108.73, 1174.66,
+    ]
+    break_riff4 = [587.33, 0.0, 739.99, 880.00, 987.77, 0.0, 880.00, 739.99]
+
+    for cycle in range(2):
+        cyc_t = cycle * 32.0
+        # Transition accents aligned to exact choreography segment boundaries
+        add_drum_hit(drums4, cyc_t + 0.0, "crash", 0.24, rng)
+        _add_noise_riser(drums4, cyc_t + 3.0, 3.0, 0.11, rng)   # Build into 360 spin
+        add_drum_hit(drums4, cyc_t + 6.0, "crash", 0.20, rng)   # Spin-complete accent
+        _add_noise_riser(drums4, cyc_t + 8.0, 2.0, 0.16, rng)   # Pre-chorus riser -> t=10s
+        add_drum_hit(drums4, cyc_t + 10.0, "crash", 0.30, rng)  # Chorus drop
+        add_drum_hit(drums4, cyc_t + 16.0, "crash", 0.24, rng)  # Dance break entry
+        _add_noise_riser(drums4, cyc_t + 22.0, 2.0, 0.18, rng)  # Break riser -> Finale t=24s
+        add_drum_hit(drums4, cyc_t + 24.0, "crash", 0.32, rng)  # Starlight Finale drop
+
+        for local_bar in range(16):
+            bar_t = cyc_t + local_bar * 2.0
+            voic, bass_f = chords4[local_bar % 4]
+            # Section classification by choreography phrase (exact 2s bars)
+            # 0-1: Opener/Spin start, 2-4: Spin/Lift, 5-7: Chorus A, 8-11: Dance Break, 12-15: Starlight Finale
+            is_break = 8 <= local_bar <= 11
+            is_chorus = (5 <= local_bar <= 7) or (12 <= local_bar <= 15)
+            is_finale = 12 <= local_bar <= 15
+
+            # Drums: unmistakable 4-on-the-floor kick + layered clap/snare + crisp 16th hats
+            for b in range(4):
+                bt = bar_t + b * beat
+                add_drum_hit(drums4, bt, "punch_kick", 0.44 if is_chorus else 0.38, rng)
+                add_drum_hit(drums4, bt + 0.5 * beat, "open_hat" if (is_chorus and b % 2 == 1) else "hat", 0.11 if is_chorus else 0.085, rng)
+                if is_chorus or is_break:
+                    add_drum_hit(drums4, bt + 0.25 * beat, "hat", 0.05, rng)
+                    add_drum_hit(drums4, bt + 0.75 * beat, "hat", 0.055, rng)
+            add_drum_hit(drums4, bar_t + 1.0 * beat, "clap", 0.30 if is_chorus else 0.24, rng)
+            add_drum_hit(drums4, bar_t + 3.0 * beat, "clap", 0.32 if is_chorus else 0.26, rng)
+            add_drum_hit(drums4, bar_t + 1.0 * beat, "snare", 0.16, rng)
+            add_drum_hit(drums4, bar_t + 3.0 * beat, "snare", 0.18, rng)
+            # Snare fill on pre-drop bars (bar 4 into Chorus t=10s, bar 11 into Finale t=24s)
+            if local_bar in (4, 11):
+                for s in range(4):
+                    add_drum_hit(drums4, bar_t + (2.0 + s * 0.5) * beat, "snare", 0.18 + s * 0.04, rng)
+
+            # Driving octave bass (staccato funk slap in Dance Break, pumping 8th octaves in Chorus)
+            if is_break:
+                for step, (ofs, oct_m) in enumerate([(0.0, 1.0), (0.75, 2.0), (1.5, 1.0), (2.0, 1.0), (2.5, 2.0), (3.25, 1.5)]):
+                    add_note_stereo(music4, bar_t + ofs * beat, 0.22, bass_f * oct_m, 0.28, 0.0, "funk_bass")
+            else:
+                for s in range(8):
+                    oct_m = 1.0 if s % 2 == 0 else 2.0
+                    add_note_stereo(music4, bar_t + s * 0.5 * beat, 0.22, bass_f * oct_m, 0.25 if is_chorus else 0.21, 0.0, "funk_bass")
+
+            # Harmony & lead per phrase
+            if is_break:
+                # Crisp Waacking stabs on beats 0, 1.5, 2.5, 3.0
+                for stab_b in (0.0, 1.5, 2.5):
+                    for k, f in enumerate(voic):
+                        add_note_stereo(music4, bar_t + stab_b * beat, 0.20, f, 0.12, -0.35 + k * 0.23, "pluck")
+                for s, rf in enumerate(break_riff4):
+                    if rf > 0.0:
+                        add_note_stereo(music4, bar_t + s * 0.5 * beat, 0.22, rf * (1.0 if cycle == 0 else 1.5), 0.13, -0.25 + (s % 2) * 0.5, "lead_synth")
+            elif is_chorus:
+                # Full euphoric supersaw K-pop chords + soaring hook
+                for k, f in enumerate(voic):
+                    add_note_stereo(music4, bar_t, 1.85, f, 0.14 if is_finale else 0.12, -0.38 + k * 0.25, "supersaw")
+                    add_note_stereo(music4, bar_t + 2.0 * beat, 0.95, f, 0.10, 0.35 - k * 0.23, "supersaw")
+                for s in range(4):
+                    hf = hook4[(local_bar * 4 + s) % len(hook4)]
+                    add_note_stereo(music4, bar_t + s * beat, 0.42, hf, 0.15 if is_finale else 0.13, 0.14 if s % 2 == 0 else -0.14, "lead_synth")
+                    if is_finale and (cycle == 1 or s % 2 == 0):
+                        add_note_stereo(music4, bar_t + (s + 0.5) * beat, 0.24, hf * 0.5, 0.09, -0.22, "bell_synth")
+            else:
+                # Opener & 360 Runway Turn: crisp K-pop synth plucks + rising bell arpeggio
+                for stab_b in (0.0, 1.5, 2.5, 3.5):
+                    for k, f in enumerate(voic):
+                        add_note_stereo(music4, bar_t + stab_b * beat, 0.30, f, 0.10, -0.28 + k * 0.18, "pluck")
+                for s in range(8):
+                    af = voic[s % len(voic)] * 2.0
+                    add_note_stereo(music4, bar_t + s * 0.5 * beat, 0.24, af, 0.075, -0.32 + (s % 4) * 0.21, "bell_synth")
+
+    music4 = _apply_beat_sidechain(music4, beat, depth=0.30)
+    buf4 = apply_stereo_room_reverb(music4, wet=0.18) + drums4
+    buf4 = crossfade_loop_stereo(normalize_stereo(buf4, 0.82), 0.04)
     p4 = os.path.join(music_dir, "track_04_crystal_idol_groove.ogg")
     write_ogg_vorbis(p4, buf4, SR)
     paths.append(p4)
+
+    # ------------------------------------------------------------------
+    # Track 5: Cozy Pop Groove (48.0s = 2 x 24.0s @ 120.00 BPM)
+    # Aligned to Dance_Cozy_Pop_Groove (24.0s = 3 x 8.0s phrases):
+    #   Bars 0- 3 ( 0- 8s): Pop-Lock Opener (funky muted plucks + slap-bass lock)
+    #   Bars 4- 7 ( 8-16s): Pop Groove Chorus (bouncy bright disco-pop + glossy hook)
+    #   Bars 8-11 (16-24s): K-Pop Street Finale (LA Hip-Hop sub-bounce + brass stabs)
+    # ------------------------------------------------------------------
+    dur5 = 48.0
+    n5 = int(round(dur5 * SR))
+    drums5 = np.zeros((n5, 2), dtype=np.float32)
+    music5 = np.zeros((n5, 2), dtype=np.float32)
+
+    # Key: F major / D minor upbeat Pop-Funk progression (Bbmaj7 -> C9 -> Am7 -> Dm9)
+    chords5 = [
+        ([233.08, 293.66, 349.23, 440.00], 116.54),  # Bbmaj7
+        ([261.63, 329.63, 392.00, 466.16], 130.81),  # C7
+        ([220.00, 261.63, 329.63, 392.00], 110.00),  # Am7
+        ([293.66, 349.23, 440.00, 523.25], 146.83),  # Dm7
+    ]
+    pop_hook5 = [880.00, 1046.50, 932.33, 880.00, 783.99, 698.46, 783.99, 880.00]
+
+    for cycle in range(2):
+        cyc_t = cycle * 24.0
+        add_drum_hit(drums5, cyc_t + 0.0, "crash", 0.22, rng)
+        _add_noise_riser(drums5, cyc_t + 6.5, 1.5, 0.14, rng)   # Lift -> Chorus t=8s
+        add_drum_hit(drums5, cyc_t + 8.0, "crash", 0.26, rng)   # Pop Chorus drop
+        _add_noise_riser(drums5, cyc_t + 14.5, 1.5, 0.15, rng)  # Lift -> Hip-Hop Finale t=16s
+        add_drum_hit(drums5, cyc_t + 16.0, "crash", 0.28, rng)  # Street Finale drop
+
+        for local_bar in range(12):
+            bar_t = cyc_t + local_bar * 2.0
+            voic, bass_f = chords5[local_bar % 4]
+            phrase = local_bar // 4  # 0: Pop-Lock, 1: Pop Chorus, 2: Street Hip-Hop Finale
+
+            if phrase == 0:
+                # Funky Pop-Lock pocket: tight kick on 0, 1.5, 2.0, 3.5 + snappy clap on 1, 3
+                for kb in (0.0, 1.5, 2.0, 3.0):
+                    add_drum_hit(drums5, bar_t + kb * beat, "punch_kick", 0.38, rng)
+                add_drum_hit(drums5, bar_t + 1.0 * beat, "clap", 0.26, rng)
+                add_drum_hit(drums5, bar_t + 3.0 * beat, "clap", 0.28, rng)
+                for h in range(8):
+                    add_drum_hit(drums5, bar_t + h * 0.5 * beat, "hat", 0.09 if h % 2 == 0 else 0.055, rng)
+                # Funk slap-bass + rhythmic guitar-style chord plucks
+                for ofs, om in [(0.0, 1.0), (0.75, 2.0), (1.5, 1.0), (2.0, 1.0), (2.75, 1.5), (3.5, 2.0)]:
+                    add_note_stereo(music5, bar_t + ofs * beat, 0.22, bass_f * om * 0.5, 0.28, 0.0, "funk_bass")
+                for stab_b in (0.0, 0.75, 1.5, 2.5, 3.25):
+                    for k, f in enumerate(voic):
+                        add_note_stereo(music5, bar_t + stab_b * beat, 0.18, f * 1.0, 0.11, -0.32 + k * 0.21, "pluck")
+            elif phrase == 1:
+                # Pop Groove Chorus: 4-on-the-floor disco-pop kick + open hats + glossy lead hook
+                for b in range(4):
+                    bt = bar_t + b * beat
+                    add_drum_hit(drums5, bt, "punch_kick", 0.42, rng)
+                    add_drum_hit(drums5, bt + 0.5 * beat, "open_hat" if b % 2 == 1 else "hat", 0.10, rng)
+                add_drum_hit(drums5, bar_t + 1.0 * beat, "clap", 0.28, rng)
+                add_drum_hit(drums5, bar_t + 3.0 * beat, "clap", 0.30, rng)
+                for s in range(8):
+                    add_note_stereo(music5, bar_t + s * 0.5 * beat, 0.23, bass_f * (0.5 if s % 2 == 0 else 1.0), 0.25, 0.0, "funk_bass")
+                for k, f in enumerate(voic):
+                    add_note_stereo(music5, bar_t, 1.75, f, 0.13, -0.30 + k * 0.20, "rhodes")
+                    add_note_stereo(music5, bar_t + 1.5 * beat, 0.55, f, 0.09, 0.28 - k * 0.18, "supersaw")
+                for s in range(4):
+                    hf = pop_hook5[((local_bar - 4) * 2 + s) % len(pop_hook5)]
+                    add_note_stereo(music5, bar_t + (s + (0.5 if cycle == 1 and s % 2 == 1 else 0.0)) * beat, 0.38, hf, 0.14, 0.18 if s % 2 == 0 else -0.18, "lead_synth")
+            else:
+                # K-Pop Street Hip-Hop Finale: bouncy sub-bass + crisp syncopated kick-snare + synth stabs
+                for kb in (0.0, 0.75, 2.0, 2.5):
+                    add_drum_hit(drums5, bar_t + kb * beat, "punch_kick", 0.44, rng)
+                add_drum_hit(drums5, bar_t + 1.0 * beat, "snare", 0.24, rng)
+                add_drum_hit(drums5, bar_t + 1.0 * beat, "clap", 0.26, rng)
+                add_drum_hit(drums5, bar_t + 3.0 * beat, "snare", 0.26, rng)
+                add_drum_hit(drums5, bar_t + 3.0 * beat, "clap", 0.28, rng)
+                for h in range(16):
+                    add_drum_hit(drums5, bar_t + h * 0.25 * beat, "hat", 0.08 if h % 4 == 0 else 0.045, rng)
+                for ofs, dur_b in [(0.0, 0.7), (0.75, 1.1), (2.0, 0.45), (2.5, 1.3)]:
+                    add_note_stereo(music5, bar_t + ofs * beat, dur_b * beat, bass_f * 0.5, 0.32, 0.0, "sub_bass")
+                for stab_b in (0.0, 2.0, 3.5):
+                    for k, f in enumerate(voic):
+                        add_note_stereo(music5, bar_t + stab_b * beat, 0.36, f * 1.0, 0.13, -0.35 + k * 0.23, "supersaw")
+                for s in range(4):
+                    hf = pop_hook5[(s * 2 + cycle) % len(pop_hook5)]
+                    add_note_stereo(music5, bar_t + s * beat, 0.30, hf, 0.12, -0.16 + (s % 2) * 0.32, "pluck")
+
+    music5 = _apply_beat_sidechain(music5, beat, depth=0.26)
+    buf5 = apply_stereo_room_reverb(music5, wet=0.19) + drums5
+    buf5 = crossfade_loop_stereo(normalize_stereo(buf5, 0.82), 0.04)
+    p5 = os.path.join(music_dir, "track_05_cozy_pop_groove.ogg")
+    write_ogg_vorbis(p5, buf5, SR)
+    paths.append(p5)
+
+    # ------------------------------------------------------------------
+    # Track 6: Mellow Sway Groove (48.0s = 2 x 24.0s @ 120.00 BPM)
+    # Aligned to Dance_Mellow_Sway (24.0s = 3 x 8.0s Street-Jazz phrases):
+    #   Bars 0- 3 ( 0- 8s): Lyrical Street-Jazz Sway (warm maj9 Rhodes + finger snaps)
+    #   Bars 4- 7 ( 8-16s): Fluid Ribbon Transfer (silky flute lead + flowing city-pop bass)
+    #   Bars 8-11 (16-24s): Melodic Lo-Fi Flow (smooth R&B pocket + celesta shimmer)
+    # ------------------------------------------------------------------
+    dur6 = 48.0
+    n6 = int(round(dur6 * SR))
+    drums6 = np.zeros((n6, 2), dtype=np.float32)
+    music6 = np.zeros((n6, 2), dtype=np.float32)
+
+    # Key: Eb major / C minor smooth City-Pop / R&B Street-Jazz progression (Abmaj9 -> Gm7 -> Fm9 -> Bb13)
+    chords6 = [
+        ([207.65, 261.63, 311.13, 392.00, 466.16], 103.83),  # Abmaj9
+        ([196.00, 233.08, 293.66, 349.23, 440.00], 98.00),   # Gm9
+        ([174.61, 207.65, 261.63, 311.13, 392.00], 87.31),   # Fm9
+        ([233.08, 293.66, 349.23, 415.30, 523.25], 116.54),  # Bb9
+    ]
+    jazz_mel6 = [622.25, 698.46, 783.99, 932.33, 783.99, 698.46, 622.25, 587.33]
+
+    for cycle in range(2):
+        cyc_t = cycle * 24.0
+        for local_bar in range(12):
+            bar_t = cyc_t + local_bar * 2.0
+            voic, bass_f = chords6[local_bar % 4]
+            phrase = local_bar // 4  # 0: Jazz Sway, 1: Ribbon Transfer, 2: Melodic Flow
+
+            # Smooth 120 BPM R&B / Street-Jazz groove (warm kick + crisp snaps on beats 1 & 3)
+            add_drum_hit(drums6, bar_t + 0.0 * beat, "kick", 0.34, rng)
+            add_drum_hit(drums6, bar_t + 2.0 * beat, "kick", 0.28, rng)
+            if phrase >= 1:
+                add_drum_hit(drums6, bar_t + 1.5 * beat, "kick", 0.22, rng)
+                add_drum_hit(drums6, bar_t + 3.5 * beat, "kick", 0.20, rng)
+            add_drum_hit(drums6, bar_t + 1.0 * beat, "snap", 0.24, rng)
+            add_drum_hit(drums6, bar_t + 3.0 * beat, "snap", 0.26, rng)
+            if phrase == 1:
+                add_drum_hit(drums6, bar_t + 1.0 * beat, "snare", 0.12, rng)
+                add_drum_hit(drums6, bar_t + 3.0 * beat, "snare", 0.14, rng)
+            for h in range(8):
+                add_drum_hit(drums6, bar_t + h * 0.5 * beat, "hat", 0.065 if h % 2 == 0 else 0.038, rng)
+
+            # Warm silky bassline locked to the 120 BPM pocket
+            add_note_stereo(music6, bar_t + 0.0 * beat, 0.90, bass_f * 0.5, 0.26, 0.0, "bass")
+            add_note_stereo(music6, bar_t + 2.0 * beat, 0.72, bass_f * 0.5, 0.22, 0.0, "bass")
+            add_note_stereo(music6, bar_t + 3.5 * beat, 0.24, bass_f * 0.75, 0.18, 0.0, "bass")
+
+            # Lush strummed Rhodes maj9 voicings
+            for k, f in enumerate(voic):
+                add_note_stereo(music6, bar_t + k * 0.025, 1.85, f, 0.115, -0.32 + k * 0.16, "rhodes")
+            add_note_stereo(music6, bar_t + 2.5 * beat, 0.65, voic[2], 0.085, 0.22, "rhodes")
+            add_note_stereo(music6, bar_t + 2.5 * beat, 0.65, voic[3], 0.080, -0.20, "rhodes")
+
+            if phrase == 1:
+                # Fluid Ribbon Transfer: expressive warm flute-lead phrases
+                m0 = jazz_mel6[((local_bar - 4) * 2) % len(jazz_mel6)]
+                m1 = jazz_mel6[((local_bar - 4) * 2 + 1) % len(jazz_mel6)]
+                add_note_stereo(music6, bar_t + 0.0 * beat, 0.92, m0, 0.14, 0.16, "flute_lead")
+                add_note_stereo(music6, bar_t + 2.0 * beat, 0.92, m1, 0.13, -0.16, "flute_lead")
+            elif phrase == 2:
+                # Melodic Lo-Fi Flow: delicate celesta & Rhodes bell arpeggios
+                for s in range(4):
+                    cf = voic[s % len(voic)] * 2.0
+                    add_note_stereo(music6, bar_t + (s + 0.5) * beat, 0.52, cf, 0.085 if cycle == 0 else 0.10, -0.26 + s * 0.18, "celesta")
+            elif cycle == 1:
+                # Subtle top Rhodes answer on second pass of Phrase 0
+                m0 = jazz_mel6[(local_bar * 2) % len(jazz_mel6)]
+                add_note_stereo(music6, bar_t + 1.5 * beat, 0.85, m0, 0.095, 0.24, "rhodes")
+
+    music6 = _apply_beat_sidechain(music6, beat, depth=0.16)
+    buf6 = apply_stereo_room_reverb(music6, wet=0.24) + drums6
+    buf6 = crossfade_loop_stereo(normalize_stereo(buf6, 0.78), 0.04)
+    p6 = os.path.join(music_dir, "track_06_mellow_sway_groove.ogg")
+    write_ogg_vorbis(p6, buf6, SR)
+    paths.append(p6)
     return paths
 
 
@@ -568,6 +978,10 @@ def generate_foley_clips(foley_dir: str) -> list[str]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Bake 44.1 kHz studio Ogg Vorbis audio assets.")
+    parser.add_argument("--dance-only", action="store_true", help="Regenerate only the 3 phrase-matched 120 BPM dance tracks.")
+    args = parser.parse_args()
+
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     desktop_audio = os.path.join(repo_root, "unity-miyuki-desktop", "Assets", "Resources", "Audio")
     studio_audio = os.path.join(repo_root, "unity-miyuki-studio", "Assets", "Resources", "Audio")
@@ -576,7 +990,16 @@ def main() -> int:
         os.makedirs(os.path.join(desktop_audio, sub), exist_ok=True)
         os.makedirs(os.path.join(studio_audio, sub), exist_ok=True)
 
-    print("[BakeStudioAudio] Generating 4 seamless 44.1 kHz stereo Music tracks...")
+    if args.dance_only:
+        print("[BakeStudioAudio] Generating 3 phrase-matched 120 BPM Dance tracks...")
+        dance_paths = generate_dance_music_tracks(os.path.join(desktop_audio, "Music"))
+        print(f"  Generated {len(dance_paths)} dance music tracks.")
+        for p in dance_paths:
+            shutil.copy2(p, os.path.join(studio_audio, "Music", os.path.basename(p)))
+        print("[BakeStudioAudio] Mirrored dance tracks to Studio!")
+        return 0
+
+    print("[BakeStudioAudio] Generating 6 seamless 44.1 kHz stereo Music tracks...")
     music_paths = generate_music_tracks(os.path.join(desktop_audio, "Music"))
     print(f"  Generated {len(music_paths)} music tracks.")
 

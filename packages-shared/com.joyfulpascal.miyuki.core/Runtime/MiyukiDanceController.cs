@@ -24,6 +24,18 @@ namespace JoyfulPascal.Miyuki.Core
         void SeekMusicSeconds(float seconds);
     }
 
+    /// <summary>
+    /// Optional extension implemented by audio sources that provide per-routine 120 BPM built-in
+    /// dance tracks, exact known-BPM metadata, and explicit pause detection for zero-drift beat lock.
+    /// </summary>
+    public interface IMiyukiBuiltInDanceSyncAudioSource
+    {
+        float ActiveTrackKnownBpm { get; }
+        bool IsMusicExplicitlyPaused { get; }
+        bool SelectDanceTrackForRoutine(string builtInRoutineId, bool autoPlay, float startSeconds);
+        void ClearDanceTrackLoopOverride();
+    }
+
     public enum DanceRoutineKind
     {
         BuiltIn = 0,
@@ -48,6 +60,7 @@ namespace JoyfulPascal.Miyuki.Core
         public const string CozyPopGrooveId = "Dance_Cozy_Pop_Groove";
         public const string CrystalIdolStepId = "Dance_Crystal_Idol_Step";
         public const string MellowSwayId = "Dance_Mellow_Sway";
+        public const float BuiltInDanceAuthoringBpm = 120.0f;
         public const float OverlayMaxRootDisplacementMeters = 0.06f;
         public const float DanceCrossFadeSeconds = 0.22f;
         public const float MaxAdaptiveCrossFadeSeconds = 0.38f;
@@ -167,14 +180,31 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     return Mathf.Clamp(_activeChoreography.bpm, ChoreographySequenceSerializer.MinBpm, ChoreographySequenceSerializer.MaxBpm);
                 }
+                if (_audioSource is IMiyukiBuiltInDanceSyncAudioSource syncAudio && syncAudio.ActiveTrackKnownBpm > 10f)
+                {
+                    return Mathf.Clamp(syncAudio.ActiveTrackKnownBpm, 60f, 180f);
+                }
                 if (_audioSource != null && _audioSource.EstimatedBpm > 10f)
                 {
                     return Mathf.Clamp(_audioSource.EstimatedBpm, 60f, 180f);
                 }
-                return 120f;
+                return BuiltInDanceAuthoringBpm;
             }
         }
-        public float CurrentBeatFloat => Mathf.Max(0f, _danceTimeSec * (EffectiveBpm / 60f) * ActiveTempoScale);
+        public float CurrentBeatFloat
+        {
+            get
+            {
+                // Built-in AIST++ routines are authored at exact 120.0 BPM, and _danceTimeSec is
+                // already tempo-scaled/phase-locked into clip-time, so 2.0 beats/sec yields exact
+                // audio-synced beats without double-multiplying ActiveTempoScale.
+                if (_activeKind == DanceRoutineKind.BuiltIn)
+                {
+                    return Mathf.Max(0f, _danceTimeSec * (BuiltInDanceAuthoringBpm / 60f));
+                }
+                return Mathf.Max(0f, _danceTimeSec * (EffectiveBpm / 60f));
+            }
+        }
         public int CurrentBeatIndex => Mathf.FloorToInt(CurrentBeatFloat);
         public bool IsUsingPairedAudio => _usingPairedAudio;
         public bool IsLoadingExternal => _isLoadingExternal;
@@ -187,6 +217,12 @@ namespace JoyfulPascal.Miyuki.Core
             get
             {
                 if (_activeKind != DanceRoutineKind.BuiltIn) return 1.0f;
+                if (_audioSource is IMiyukiBuiltInDanceSyncAudioSource syncAudio &&
+                    _audioSource.IsMusicPlaying &&
+                    syncAudio.ActiveTrackKnownBpm > 10f)
+                {
+                    return Mathf.Clamp(syncAudio.ActiveTrackKnownBpm / BuiltInDanceAuthoringBpm, 0.55f, 1.50f);
+                }
                 if (_audioSource != null && _audioSource.IsMusicPlaying)
                 {
                     return Mathf.Clamp(_audioSource.DanceTempoScale, 0.75f, 1.35f);
@@ -437,6 +473,7 @@ namespace JoyfulPascal.Miyuki.Core
             CancelPendingExternalLoad();
             isDanceActive = false;
             _usingPairedAudio = false;
+            (_audioSource as IMiyukiBuiltInDanceSyncAudioSource)?.ClearDanceTrackLoopOverride();
             _externalTimeDriveActive = false;
             _externalDriveTimeSec = 0f;
             _activeChoreographyBeatIndex = -1;
@@ -884,9 +921,10 @@ namespace JoyfulPascal.Miyuki.Core
             _lastEvaluatedLoopIndex = -1;
         }
 
-        private void AdvanceSmoothAudioSyncedClock(float safeDt)
+        private void AdvanceSmoothAudioSyncedClock(float safeDt, float targetAudioTimeSec, float expectedRate = 1.0f)
         {
-            float audioTime = Mathf.Max(0f, _audioSource.MusicPlaybackTimeSeconds);
+            float audioTime = Mathf.Max(0f, targetAudioTimeSec);
+            float safeRate = Mathf.Clamp(expectedRate, 0.25f, 2.0f);
             if (!_hasAudioClockLock || safeDt <= 1e-5f)
             {
                 _danceTimeSec = audioTime;
@@ -894,11 +932,11 @@ namespace JoyfulPascal.Miyuki.Core
                 return;
             }
 
-            float predicted = _danceTimeSec + safeDt;
+            float predicted = _danceTimeSec + safeDt * safeRate;
             float err = audioTime - predicted;
             if (Mathf.Abs(err) > 0.12f)
             {
-                // Snap cleanly on seek or loop wrap
+                // Snap cleanly on seek or loop wrap (with cross-fade if audio wrapped on a non-harmonic boundary)
                 _danceTimeSec = audioTime;
                 _dancePoseFilter.Reset();
                 _lastEvaluatedLoopIndex = -1;
@@ -907,11 +945,11 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             // Soft phase-locked loop eliminates 21ms audio DSP buffer quantization steps at 60+ fps
-            // while guaranteeing strictly monotonic forward motion during smooth playback.
-            float pllAlpha = 1f - Mathf.Exp(-safeDt * 10f);
+            // while guaranteeing strictly monotonic forward motion locked to the music beat grid.
+            float pllAlpha = 1f - Mathf.Exp(-safeDt * 12f);
             float candidate = predicted + err * pllAlpha;
-            float minStep = _danceTimeSec + safeDt * 0.25f;
-            float maxStep = _danceTimeSec + safeDt * 1.75f;
+            float minStep = _danceTimeSec + safeDt * safeRate * 0.25f;
+            float maxStep = _danceTimeSec + safeDt * safeRate * 1.75f;
             _danceTimeSec = Mathf.Max(0f, Mathf.Clamp(candidate, minStep, maxStep));
         }
 
@@ -922,6 +960,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
             float beatPulse = SampleAudioBeat(safeDt, out float vocalEnergy, out int beatCount, out IReadOnlyList<float> eqBands);
+            var syncAudio = _audioSource as IMiyukiBuiltInDanceSyncAudioSource;
 
             if (_externalTimeDriveActive)
             {
@@ -930,7 +969,23 @@ namespace JoyfulPascal.Miyuki.Core
             }
             else if (_usingPairedAudio && _audioSource != null && _audioSource.IsMusicPlaying)
             {
-                AdvanceSmoothAudioSyncedClock(safeDt);
+                AdvanceSmoothAudioSyncedClock(safeDt, _audioSource.MusicPlaybackTimeSeconds, expectedRate: 1.0f);
+            }
+            else if (_activeKind == DanceRoutineKind.BuiltIn &&
+                     _audioSource != null &&
+                     _audioSource.IsMusicPlaying &&
+                     syncAudio != null &&
+                     syncAudio.ActiveTrackKnownBpm > 10f)
+            {
+                // Sample-accurate phase lock for built-in 120 BPM routines against bundled music tracks
+                // (1:1 exact lock on the 3 dedicated 120 BPM dance tracks; exact beat ratio on 75/90 BPM study tracks).
+                float rateScale = Mathf.Clamp(syncAudio.ActiveTrackKnownBpm / BuiltInDanceAuthoringBpm, 0.55f, 1.50f);
+                AdvanceSmoothAudioSyncedClock(safeDt, _audioSource.MusicPlaybackTimeSeconds * rateScale, expectedRate: rateScale);
+            }
+            else if (syncAudio != null && syncAudio.IsMusicExplicitlyPaused)
+            {
+                // Hold dance pose cleanly when user pauses music so beat phase stays locked on unpause.
+                _hasAudioClockLock = false;
             }
             else
             {
@@ -1616,6 +1671,11 @@ namespace JoyfulPascal.Miyuki.Core
         private void StartBuiltInDanceTrackIfNeeded()
         {
             if (_audioSource == null) return;
+            if (_audioSource is IMiyukiBuiltInDanceSyncAudioSource syncAudio)
+            {
+                syncAudio.SelectDanceTrackForRoutine(activeRoutineId, autoPlay: true, startSeconds: 0f);
+                return;
+            }
             _audioSource.EnsureDanceIdolTrackInPlaylist();
             _audioSource.SelectDanceIdolTrack(autoPlay: true, startSeconds: 0f);
         }
