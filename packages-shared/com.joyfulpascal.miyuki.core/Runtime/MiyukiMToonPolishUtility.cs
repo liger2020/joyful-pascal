@@ -251,11 +251,12 @@ namespace JoyfulPascal.Miyuki.Core
 
             RuntimeGltfInstance gltfInst = avatarRoot.GetComponentInChildren<RuntimeGltfInstance>(true);
             IReadOnlyList<Texture> gltfTextures = gltfInst != null ? gltfInst.Textures : null;
+            StudioUrpSidecarBinding sidecar = avatarRoot.GetComponent<StudioUrpSidecarBinding>();
 
-            bool hasEmbeddedSdf = false;
+            bool hasEmbeddedSdf = sidecar != null && sidecar.HasFaceSdf;
             bool hasEmbeddedIlm = false;
             bool hasPreAuthoredColor0 = false;
-            bool usesFullFaceUv = false;
+            bool usesFullFaceUv = sidecar != null && sidecar.ResolveUsesFullFaceUv(false);
 
             if (gltfTextures != null)
             {
@@ -377,6 +378,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             RuntimeGltfInstance gltfInst = targetRoot.GetComponentInChildren<RuntimeGltfInstance>(true);
             IReadOnlyList<Texture> gltfTextures = gltfInst != null ? gltfInst.Textures : null;
+            StudioUrpSidecarBinding sidecar = targetRoot.GetComponent<StudioUrpSidecarBinding>();
 
             Shader aaaFaceShader = Shader.Find("JoyfulPascal/AAAAnimeFace");
             Shader aaaHairShader = Shader.Find("JoyfulPascal/AAAAnimeHair");
@@ -432,6 +434,13 @@ namespace JoyfulPascal.Miyuki.Core
                         sName.Equals("JoyfulPascal/MiyukiGlassLens", StringComparison.OrdinalIgnoreCase);
                     if (!isMToonOrAaa)
                     {
+                        if (sidecar != null && sName.StartsWith("Local3DStudio/AAA_Anime", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Vector4 fallbackUv = DetectFaceUvScaleOffset(rendMesh, i);
+                            bool fallbackFull = Mathf.Approximately(fallbackUv.x, 1f) && Mathf.Approximately(fallbackUv.y, 1f);
+                            StudioUrpSidecarIngestUtility.ApplyToLocal3DStudioUrpMaterial(mat, sidecar, fallbackFull);
+                            continue;
+                        }
                         SanitizeTransparentUrpPbrMaterial(mat);
                         continue;
                     }
@@ -541,6 +550,15 @@ namespace JoyfulPascal.Miyuki.Core
                             mat.renderQueue = (int)RenderQueue.Transparent + 2;
                             matChanged = true;
                         }
+                        if (sidecar != null && mat.HasProperty("_ThroughBangsAlpha"))
+                        {
+                            float targetThroughAlpha = sidecar.ResolvedThroughBangsAlpha;
+                            if (!Mathf.Approximately(mat.GetFloat("_ThroughBangsAlpha"), targetThroughAlpha))
+                            {
+                                mat.SetFloat("_ThroughBangsAlpha", targetThroughAlpha);
+                                matChanged = true;
+                            }
+                        }
                         matChanged |= DisableMaterialOutline(mat);
                     }
                     else if (isEyeHighlight)
@@ -641,10 +659,14 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                     else if (isFace)
                     {
-                        Vector4 faceUvScaleOffset = DetectFaceUvScaleOffset(rendMesh, i);
-                        bool isFullFaceUv = Mathf.Approximately(faceUvScaleOffset.x, 1f) && Mathf.Approximately(faceUvScaleOffset.y, 1f);
+                        Vector4 detectedUvScaleOffset = DetectFaceUvScaleOffset(rendMesh, i);
+                        bool detectedFullUv = Mathf.Approximately(detectedUvScaleOffset.x, 1f) && Mathf.Approximately(detectedUvScaleOffset.y, 1f);
+                        bool isFullFaceUv = sidecar != null ? sidecar.ResolveUsesFullFaceUv(detectedFullUv) : detectedFullUv;
+                        Vector4 faceUvScaleOffset = isFullFaceUv ? FullUvFaceScaleOffset : VroidTopLeftFaceUvScaleOffset;
                         Texture embeddedFaceSdf = FindEmbeddedFaceSdfTexture(mat, gltfTextures, isFullFaceUv);
-                        Texture targetFaceSdf = embeddedFaceSdf != null ? embeddedFaceSdf : faceSdfMap;
+                        Texture targetFaceSdf = (sidecar != null && sidecar.FaceSdfTexture != null)
+                            ? sidecar.FaceSdfTexture
+                            : (embeddedFaceSdf != null ? embeddedFaceSdf : faceSdfMap);
 
                         if (aaaFaceShader != null && mat.shader != aaaFaceShader)
                         {
@@ -661,6 +683,19 @@ namespace JoyfulPascal.Miyuki.Core
                             mat.SetVector("_FaceUvScaleOffset", faceUvScaleOffset);
                             matChanged = true;
                         }
+                        if (sidecar != null && sidecar.FaceBangShadowTexture != null && mat.HasProperty("_FaceBangShadowMap"))
+                        {
+                            if (mat.GetTexture("_FaceBangShadowMap") != sidecar.FaceBangShadowTexture)
+                            {
+                                mat.SetTexture("_FaceBangShadowMap", sidecar.FaceBangShadowTexture);
+                                matChanged = true;
+                            }
+                            if (mat.HasProperty("_UseBakedBangShadow") && !Mathf.Approximately(mat.GetFloat("_UseBakedBangShadow"), 1f))
+                            {
+                                mat.SetFloat("_UseBakedBangShadow", 1f);
+                                matChanged = true;
+                            }
+                        }
                         if (mat.renderQueue != (int)RenderQueue.Geometry)
                         {
                             mat.renderQueue = (int)RenderQueue.Geometry;
@@ -672,9 +707,12 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                     else if (isHair)
                     {
-                        if (aaaHairShader != null && mat.shader != aaaHairShader)
+                        Shader targetHairShader = (sidecar != null && sidecar.StencilBrowOverBangEnabled && bangsShader != null)
+                            ? bangsShader
+                            : aaaHairShader;
+                        if (targetHairShader != null && mat.shader != targetHairShader)
                         {
-                            mat.shader = aaaHairShader;
+                            mat.shader = targetHairShader;
                             matChanged = true;
                         }
                         if (mat.HasProperty("_Cull") && mat.GetInt("_Cull") != 0)
@@ -682,9 +720,12 @@ namespace JoyfulPascal.Miyuki.Core
                             mat.SetInt("_Cull", 0);
                             matChanged = true;
                         }
-                        if (mat.renderQueue != (int)RenderQueue.Geometry)
+                        int targetHairQueue = (targetHairShader == bangsShader && bangsShader != null)
+                            ? (int)RenderQueue.Geometry + 1
+                            : (int)RenderQueue.Geometry;
+                        if (mat.renderQueue != targetHairQueue)
                         {
-                            mat.renderQueue = (int)RenderQueue.Geometry;
+                            mat.renderQueue = targetHairQueue;
                             matChanged = true;
                         }
                         if (mat.HasProperty("_BumpScale"))

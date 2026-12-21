@@ -148,6 +148,7 @@ namespace JoyfulPascal.Desktop.Desktop
 
                 pendingRoot = loadedVrm.gameObject;
                 ConfigureLoadedRig(pendingRoot, loadedVrm);
+                StudioUrpSidecarIngestUtility.AttachFromVrmPath(pendingRoot, fullSrc);
 
                 Animator newAnimator = pendingRoot.GetComponentInChildren<Animator>(true);
                 if (!IsValidHumanoidRig(pendingRoot.transform, newAnimator, loadedVrm))
@@ -170,6 +171,10 @@ namespace JoyfulPascal.Desktop.Desktop
                     ? fullCache
                     : CommitStagingToCache(stagingPath, fullCache);
                 stagingPath = null;
+                if (!loadingFromCached)
+                {
+                    StudioUrpSidecarIngestUtility.CopySidecarAlongsideVrm(fullSrc, finalCachedPath);
+                }
 
                 GameObject previousCustom = _activeCustomRoot;
                 _activeCustomRoot = pendingRoot;
@@ -280,6 +285,7 @@ namespace JoyfulPascal.Desktop.Desktop
             string destThumbPath = Path.Combine(_wardrobeSlotsDirectory, thumbFileName);
 
             File.Copy(Path.GetFullPath(sourceFilePath), destVrmPath, overwrite: true);
+            StudioUrpSidecarIngestUtility.CopySidecarAlongsideVrm(sourceFilePath, destVrmPath);
             WriteSlotThumbnailFile(destVrmPath, destThumbPath);
 
             string cleanName = string.IsNullOrWhiteSpace(displayName)

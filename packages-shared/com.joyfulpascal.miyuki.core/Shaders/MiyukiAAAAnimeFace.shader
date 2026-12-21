@@ -8,6 +8,8 @@ Shader "JoyfulPascal/AAAAnimeFace"
         _ShadeTex ("Shade Map", 2D) = "white" {}
         _FaceSdfMap ("Face SDF & Blush Mask (1K)", 2D) = "gray" {}
         _FaceUvScaleOffset ("Face SDF UV ScaleOffset", Vector) = (2.0, 2.0, 0.0, -1.0)
+        _FaceBangShadowMap ("Baked 2K Forehead Bang Shadow (Linear)", 2D) = "white" {}
+        _UseBakedBangShadow ("Use Baked 2K Bang Shadow", Range(0, 1)) = 0.0
         [NoScaleOffset] _RampLutTex ("Anime Shadow Ramp LUT (256x32)", 2D) = "white" {}
         _UseRampLut ("Use Shadow Ramp LUT", Range(0, 1)) = 0.0
         _RampRowId ("Ramp Material Row (0-7)", Range(0, 7)) = 0.0
@@ -70,6 +72,8 @@ Shader "JoyfulPascal/AAAAnimeFace"
             SAMPLER(sampler_ShadeTex);
             TEXTURE2D(_FaceSdfMap);
             SAMPLER(sampler_FaceSdfMap);
+            TEXTURE2D(_FaceBangShadowMap);
+            SAMPLER(sampler_FaceBangShadowMap);
             TEXTURE2D_X(_MiyukiHairDepthTex);
             SAMPLER(sampler_MiyukiHairDepthTex);
 
@@ -88,6 +92,7 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 half _SkinLuminanceBoost;
                 half4 _HairShadowColor;
                 half _HairShadowStrength;
+                half _UseBakedBangShadow;
                 half _GiEqualization;
                 half4 _RimColor;
                 half _RimFresnelPower;
@@ -182,7 +187,14 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 float hairDepth = SAMPLE_TEXTURE2D_X(_MiyukiHairDepthTex, sampler_MiyukiHairDepthTex, clamp(screenUV + hairOffset, 0.001, 0.999)).r * 16.0;
                 float depthDelta = input.eyeDepth - hairDepth;
                 float inFrontOfFace = smoothstep(0.001, 0.008, depthDelta) * (1.0 - smoothstep(0.14, 0.24, depthDelta));
-                float hairShadowMask = inFrontOfFace * sdfData.b * _HairShadowStrength;
+                float depthHairShadow = inFrontOfFace * sdfData.b * _HairShadowStrength;
+                float bakedBangShadow = 0.0;
+                if (_UseBakedBangShadow > 0.005h)
+                {
+                    half bakedLit = SAMPLE_TEXTURE2D(_FaceBangShadowMap, sampler_FaceBangShadowMap, input.uv).r;
+                    bakedBangShadow = saturate((1.0 - bakedLit) * _UseBakedBangShadow) * _HairShadowStrength;
+                }
+                float hairShadowMask = max(depthHairShadow, bakedBangShadow);
 
                 // 2D Coral SSS terminator ramp along SDF shadow boundary
                 float termDist = abs(sdfData.r - lightThreshold);
@@ -289,6 +301,7 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 half _SkinLuminanceBoost;
                 half4 _HairShadowColor;
                 half _HairShadowStrength;
+                half _UseBakedBangShadow;
                 half _GiEqualization;
                 half4 _RimColor;
                 half _RimFresnelPower;
