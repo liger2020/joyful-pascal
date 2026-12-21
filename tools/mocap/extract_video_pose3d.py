@@ -142,6 +142,16 @@ class PrimaryPersonTracker:
         self.velocity: Tuple[float, float] = (0.0, 0.0)
         self.lost_frames: int = 0
         self._init_attempts: int = 0
+        self._reacquire_from_cut: bool = False
+
+    def notify_shot_cut(self) -> None:
+        """Resets active track kinematics on a detected camera cut so the new shot re-acquires immediately."""
+        self.track_bbox = None
+        self.seed_bbox = None
+        self.velocity = (0.0, 0.0)
+        self.lost_frames = 0
+        self._init_attempts = 0
+        self._reacquire_from_cut = True
 
     def _filter_candidates(self, bboxes: Optional[Sequence]) -> List[Tuple[int, Tuple[float, float, float, float]]]:
         if bboxes is None or len(bboxes) == 0:
@@ -189,8 +199,10 @@ class PrimaryPersonTracker:
                     )[1]
                     if _bbox_iou(best_bb, self.seed_bbox) >= 0.10 or len(cands) == 1:
                         self.track_bbox = best_bb
+                        self._reacquire_from_cut = False
                         return best_bb, "seed_matched"
                 self.track_bbox = _clamp_bbox(self.seed_bbox, self.frame_w, self.frame_h)
+                self._reacquire_from_cut = False
                 return self.track_bbox, "seed_exact"
 
             if not cands:
@@ -207,7 +219,9 @@ class PrimaryPersonTracker:
             self.track_bbox = picked
             self.velocity = (0.0, 0.0)
             self.lost_frames = 0
-            return picked, "initialized"
+            status = "cut_reinitialized" if self._reacquire_from_cut else "initialized"
+            self._reacquire_from_cut = False
+            return picked, status
 
         # 2. If lost timeout exceeded, re-acquire nearest candidate directly
         if self.lost_frames >= self.max_lost_frames:
@@ -294,6 +308,64 @@ def select_primary_bbox(
         if cand == bb:
             return i, bb
     return 0, bb
+
+
+class ShotCutDetector:
+    """
+    Lightweight streaming shot-cut / scene-cut detector for K-pop choreography MVs.
+    Combines downsampled frame L1 MAD + HSV Hue/Value histogram L1 distance with a
+    cooldown guard so stage strobe flashes do not cause cascading false resets.
+    """
+
+    def __init__(
+        self,
+        hist_thresh: float = 0.42,
+        mad_thresh: float = 24.0,
+        min_gap_frames: int = 6,
+    ):
+        self.hist_thresh = max(0.0, float(hist_thresh))
+        self.mad_thresh = max(0.0, float(mad_thresh))
+        self.min_gap_frames = max(1, int(min_gap_frames))
+        self._prev_thumb = None
+        self._prev_h = None
+        self._prev_v = None
+        self._last_cut_frame = -10_000
+
+    def update(self, bgr, frame_idx: int) -> Tuple[bool, float, float]:
+        import cv2
+        import numpy as np
+
+        small = cv2.resize(bgr, (64, 36), interpolation=cv2.INTER_AREA)
+        thumb = small.astype(np.float32)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        h_hist = cv2.calcHist([hsv], [0], None, [32], [0, 180]).ravel().astype(np.float32)
+        v_hist = cv2.calcHist([hsv], [2], None, [32], [0, 256]).ravel().astype(np.float32)
+        h_hist /= max(1.0, float(h_hist.sum()))
+        v_hist /= max(1.0, float(v_hist.sum()))
+
+        if self._prev_thumb is None:
+            self._prev_thumb = thumb
+            self._prev_h = h_hist
+            self._prev_v = v_hist
+            return False, 0.0, 0.0
+
+        mad = float(np.mean(np.abs(thumb - self._prev_thumb)))
+        h_diff = 0.5 * float(np.sum(np.abs(h_hist - self._prev_h)))
+        v_diff = 0.5 * float(np.sum(np.abs(v_hist - self._prev_v)))
+        hist_diff = 0.60 * h_diff + 0.40 * v_diff
+
+        is_cut = False
+        if self.hist_thresh > 0.0 and (frame_idx - self._last_cut_frame) >= self.min_gap_frames:
+            strong_hist = hist_diff >= min(0.92, self.hist_thresh * 1.42) and mad >= (self.mad_thresh * 0.62)
+            joint_cut = hist_diff >= self.hist_thresh and mad >= self.mad_thresh
+            if joint_cut or strong_hist:
+                is_cut = True
+                self._last_cut_frame = int(frame_idx)
+
+        self._prev_thumb = thumb
+        self._prev_h = h_hist
+        self._prev_v = v_hist
+        return is_cut, hist_diff, mad
 
 
 # ---------------------------------------------------------------------------
@@ -565,6 +637,7 @@ def _draw_skeleton_overlay(
     track_status: str,
     frame_idx: int,
     rel_sec: float,
+    is_shot_cut: bool = False,
 ) -> "np.ndarray":
     import cv2
     import numpy as np
@@ -623,14 +696,16 @@ def _draw_skeleton_overlay(
 
     mean_body = float(np.mean(scores[BODY_INDICES])) if detected else 0.0
     hud_col = (240, 248, 255) if mean_body >= 0.45 else (70, 90, 255)
-    cv2.rectangle(canvas, (6, 6), (min(w - 6, 330), 32), (16, 20, 30), -1)
+    hud_w = min(w - 6, 420 if is_shot_cut else 330)
+    cv2.rectangle(canvas, (6, 6), (hud_w, 32), (16, 20, 30), -1)
+    cut_tag = " [CUT]" if is_shot_cut else ""
     cv2.putText(
         canvas,
-        f"f={frame_idx:04d} t={rel_sec:5.2f}s body={mean_body:.2f}",
+        f"f={frame_idx:04d} t={rel_sec:5.2f}s body={mean_body:.2f}{cut_tag}",
         (12, 24),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.52,
-        hud_col,
+        (70, 175, 255) if is_shot_cut else hud_col,
         1,
         cv2.LINE_AA,
     )
@@ -645,6 +720,8 @@ def compute_quality_report(
     video_path: Optional[Path] = None,
     low_conf_thresh: float = 0.45,
     min_span_sec: float = 0.5,
+    shot_cut_mask=None,
+    full_body_mask=None,
 ) -> Dict[str, object]:
     import numpy as np
 
@@ -679,15 +756,28 @@ def compute_quality_report(
     mean_body = float(np.mean(valid[:, BODY_INDICES])) if len(valid) else 0.0
     mean_hand = float(np.mean(valid[:, LEFT_HAND_INDICES + RIGHT_HAND_INDICES])) if len(valid) else 0.0
     mean_face = float(np.mean(valid[:, FACE_INDICES])) if len(valid) else 0.0
+    cut_frames = (
+        [int(idx) for idx in np.where(np.asarray(shot_cut_mask, dtype=bool))[0]]
+        if shot_cut_mask is not None and len(shot_cut_mask) == n_frames
+        else []
+    )
+    if full_body_mask is not None and len(full_body_mask) == n_frames:
+        full_body_rate = float(np.mean(np.asarray(full_body_mask, dtype=bool))) if n_frames else 0.0
+    else:
+        fb = detected_mask & (np.minimum(scores_all[:, 15], scores_all[:, 16]) >= 0.25) & (np.minimum(scores_all[:, 11], scores_all[:, 12]) >= 0.25)
+        full_body_rate = float(np.mean(fb)) if n_frames else 0.0
 
     return {
         "video_path": str(video_path.resolve()) if video_path is not None else None,
         "frame_count": int(n_frames),
         "fps": round(float(fps), 4),
         "detection_rate": round(float(np.mean(detected_mask)) if n_frames else 0.0, 4),
+        "full_body_visibility_rate": round(full_body_rate, 4),
         "mean_body_score": round(mean_body, 4),
         "mean_hand_score": round(mean_hand, 4),
         "mean_face_score": round(mean_face, 4),
+        "shot_cut_count": len(cut_frames),
+        "shot_cut_frames": cut_frames,
         "low_confidence_threshold": float(low_conf_thresh),
         "min_span_seconds": float(min_span_sec),
         "low_confidence_spans": spans,
@@ -725,6 +815,7 @@ def run_extraction(
     offline: bool = False,
     skeleton_mp4: Optional[Path] = None,
     quality_json: Optional[Path] = None,
+    shot_cut_thresh: float = 0.42,
 ) -> dict:
     assert_not_protected_venv()
     register_cuda_dll_paths()
@@ -764,8 +855,11 @@ def run_extraction(
     bboxes_list: List[np.ndarray] = []
     detected_list: List[bool] = []
     timestamps_list: List[float] = []
+    shot_cut_list: List[bool] = []
+    full_body_list: List[bool] = []
 
     tracker: Optional[PrimaryPersonTracker] = None
+    cut_detector = ShotCutDetector(hist_thresh=shot_cut_thresh)
     last_good_kpts3d: Optional[np.ndarray] = None
     last_good_kpts2d: Optional[np.ndarray] = None
     last_good_bbox: Optional[np.ndarray] = None
@@ -813,6 +907,10 @@ def run_extraction(
                     skel_stream.pix_fmt = "yuv420p"
                     skel_stream.options = {"crf": "20", "preset": "fast"}
 
+            is_cut, _cut_hist, _cut_mad = cut_detector.update(bgr, idx)
+            if is_cut and tracker is not None:
+                tracker.notify_shot_cut()
+
             bboxes = wb.det_model(bgr)
             picked_bb, track_status = tracker.update(bboxes)
 
@@ -822,7 +920,7 @@ def run_extraction(
             frame_bb = np.zeros((4,), dtype=np.float32)
             is_det = False
 
-            if picked_bb is not None and track_status in ("initialized", "matched", "reacquired", "seed_matched", "seed_exact"):
+            if picked_bb is not None and track_status in ("initialized", "cut_reinitialized", "matched", "reacquired", "seed_matched", "seed_exact"):
                 pose_kpts, pose_scores, _, pose_kpts2d = wb.pose_model(bgr, bboxes=[list(picked_bb)])
                 frame_k3 = pose_kpts[0].astype(np.float32)
                 frame_k2 = pose_kpts2d[0].astype(np.float32)
@@ -862,16 +960,23 @@ def run_extraction(
                     last_good_kpts2d = frame_k2
                     last_good_bbox = frame_bb
 
+            is_full_body = bool(
+                is_det
+                and float(min(frame_sc[15], frame_sc[16])) >= 0.25
+                and float(min(frame_sc[11], frame_sc[12])) >= 0.25
+            )
             kpts_3d_list.append(frame_k3)
             kpts_2d_list.append(frame_k2)
             scores_list.append(frame_sc)
             bboxes_list.append(frame_bb)
             detected_list.append(is_det)
             timestamps_list.append(rel_sec)
+            shot_cut_list.append(is_cut)
+            full_body_list.append(is_full_body)
 
             if skel_container is not None and skel_stream is not None:
                 ov = _draw_skeleton_overlay(
-                    bgr, frame_k2, frame_sc, frame_bb, is_det, track_status, idx, rel_sec
+                    bgr, frame_k2, frame_sc, frame_bb, is_det, track_status, idx, rel_sec, is_shot_cut=is_cut
                 )
                 ov_crop = ov[:skel_h, :skel_w]
                 vf = av.VideoFrame.from_ndarray(ov_crop, format="bgr24")
@@ -902,6 +1007,8 @@ def run_extraction(
     bboxes_all = np.stack(bboxes_list, axis=0)
     detected_mask = np.array(detected_list, dtype=bool)
     timestamps = np.array(timestamps_list, dtype=np.float64)
+    shot_cut_mask = np.array(shot_cut_list, dtype=bool)
+    full_body_mask = np.array(full_body_list, dtype=bool)
 
     detected_count = int(detected_mask.sum())
     if detected_count == 0:
@@ -939,6 +1046,8 @@ def run_extraction(
         scores=scores_all,
         bboxes=bboxes_all,
         detected_mask=detected_mask,
+        shot_cut_mask=shot_cut_mask,
+        full_body_mask=full_body_mask,
         timestamps=timestamps.astype(np.float64),
         fps=np.float64(eff_fps),
         native_fps=np.float64(native_fps),
@@ -954,6 +1063,8 @@ def run_extraction(
         timestamps=timestamps,
         fps=native_fps,
         video_path=video_path,
+        shot_cut_mask=shot_cut_mask,
+        full_body_mask=full_body_mask,
     )
     q_path = quality_json if quality_json is not None else output_npz.with_name(f"{output_npz.stem}_quality.json")
     q_path.parent.mkdir(parents=True, exist_ok=True)
@@ -988,6 +1099,9 @@ def run_extraction(
         "duration_seconds": round(float(timestamps[-1]), 4),
         "detected_frames": detected_count,
         "detection_rate": quality["detection_rate"],
+        "full_body_visibility_rate": quality["full_body_visibility_rate"],
+        "shot_cut_count": quality["shot_cut_count"],
+        "shot_cut_frames": quality["shot_cut_frames"],
         "mean_body_score": quality["mean_body_score"],
         "mean_hand_score": quality["mean_hand_score"],
         "mean_face_score": quality["mean_face_score"],
@@ -1026,6 +1140,7 @@ def main() -> int:
     parser.add_argument("--offline", action="store_true", help="Do not download weights; require cached ONNX files.")
     parser.add_argument("--skeleton-mp4", type=Path, default=None, help="Optional streaming skeleton overlay MP4 output.")
     parser.add_argument("--quality-json", type=Path, default=None, help="Optional explicit path for quality JSON report.")
+    parser.add_argument("--shot-cut-thresh", type=float, default=0.42, help="Shot-cut histogram diff threshold (0 disables cut reset).")
     args = parser.parse_args()
 
     run_extraction(
@@ -1044,6 +1159,7 @@ def main() -> int:
         offline=args.offline,
         skeleton_mp4=args.skeleton_mp4,
         quality_json=args.quality_json,
+        shot_cut_thresh=args.shot_cut_thresh,
     )
     return 0
 

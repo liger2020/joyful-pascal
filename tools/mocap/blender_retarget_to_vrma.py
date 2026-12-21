@@ -271,22 +271,42 @@ def _smooth_hint_avoid_parallel(
     bone_dir: Vector,
     prev_map: Dict[str, Vector],
     key: str,
-    threshold: float = 0.24,
+    threshold: float = 0.42,
+    max_step_deg: float = 0.0,
 ) -> Vector:
-    perp = raw_hint - bone_dir * raw_hint.dot(bone_dir)
+    """
+    Projects `raw_hint` perpendicular to `bone_dir` and smoothly blends toward `prev_map[key]`
+    via signed-angle rotation around `bone_dir` (zero 180-deg sign-flip discontinuity at threshold)
+    when `raw_hint` approaches parallel to `bone_dir`, with optional per-frame twist-step capping.
+    """
+    b = bone_dir.normalized() if bone_dir.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+    perp = raw_hint - b * raw_hint.dot(b)
     prev_z = prev_map.get(key)
-    if perp.length < threshold and prev_z is not None:
-        prev_perp = prev_z - bone_dir * prev_z.dot(bone_dir)
-        if prev_perp.length >= 1e-4:
-            w = core.smooth_step_range(threshold - perp.length, 0.0, threshold * 0.78)
-            if perp.length >= 1e-4:
-                cur_n = perp.normalized()
-                prv_n = prev_perp.normalized()
-                if cur_n.dot(prv_n) < 0.0:
-                    cur_n = -cur_n
-                return cur_n.lerp(prv_n, w).normalized()
-            return prev_perp.normalized()
-    return raw_hint
+    prev_perp = (prev_z - b * prev_z.dot(b)) if prev_z is not None else Vector((0.0, 0.0, 0.0))
+    has_prev = prev_perp.length >= 1e-4
+    prv_n = prev_perp.normalized() if has_prev else None
+
+    if perp.length < 1e-4:
+        return prv_n if has_prev else raw_hint
+
+    cur_n = perp.normalized()
+    res_n = cur_n
+    if has_prev and prv_n is not None:
+        if perp.length < threshold:
+            w = core.smooth_step_range(threshold - perp.length, 0.0, threshold * 0.85)
+            sin_a = cur_n.cross(prv_n).dot(b)
+            cos_a = max(-1.0, min(1.0, cur_n.dot(prv_n)))
+            ang = math.atan2(sin_a, cos_a) * w
+            res_n = (Quaternion(b, ang) @ cur_n).normalized()
+        if max_step_deg > 1e-3:
+            sin_s = prv_n.cross(res_n).dot(b)
+            cos_s = max(-1.0, min(1.0, prv_n.dot(res_n)))
+            step = math.atan2(sin_s, cos_s)
+            max_rad = math.radians(max_step_deg)
+            if abs(step) > max_rad:
+                clamped = max_rad if step > 0.0 else -max_rad
+                res_n = (Quaternion(b, clamped) @ prv_n).normalized()
+    return res_n
 
 
 def _pose_arm_segment_direction(
@@ -299,6 +319,7 @@ def _pose_arm_segment_direction(
     finger_u: Vector,
     elbow_pole_u: Vector,
     q_chest_b: Quaternion,
+    fps: float = 30.0,
 ) -> None:
     side = "R" if is_right else "L"
     sign = 1.0 if is_right else -1.0
@@ -323,25 +344,33 @@ def _pose_arm_segment_direction(
     p_pos = core.u2b_pos(elbow_pole_u)
     u_pole = (p_pos - mid_sw) - d1 * (p_pos - mid_sw).dot(d1)
     if u_pole.length < 1e-3:
-        u_pole = rig.prev_hints.get(f"{side}_up_pole", Vector((-sign * 0.4, 0.5, -0.2)))
+        chest_fb = q_chest_b @ Vector((-sign * 0.4, 0.5, -0.2))
+        chest_fb = chest_fb - d1 * chest_fb.dot(d1)
+        if chest_fb.length >= 1e-3:
+            u_pole = chest_fb
+        else:
+            u_pole = rig.prev_hints.get(f"{side}_up_pole", Vector((0.0, 0.0, -1.0)))
     u_pole = u_pole.normalized()
     rig.prev_hints[f"{side}_up_pole"] = u_pole.copy()
 
-    up_z_raw = (Vector((0.0, 0.0, 1.0)) * 0.72 - u_pole * 0.28).normalized()
-    up_z_hint = _smooth_hint_avoid_parallel(up_z_raw, d1, rig.prev_hints, f"{side}_up_z")
-    up_rot3 = rig.pose_swing_twist(f"J_Bip_{side}_UpperArm", d1, up_z_hint, twist_blend=0.80)
+    max_twist_step = 960.0 / max(1.0, float(fps))
+    up_z_blend = Vector((0.0, 0.0, 1.0)) * 0.72 - u_pole * 0.28
+    up_z_raw = up_z_blend.normalized() if up_z_blend.length >= 0.20 else (-u_pole).normalized()
+    up_z_hint = _smooth_hint_avoid_parallel(up_z_raw, d1, rig.prev_hints, f"{side}_up_z", threshold=0.36, max_step_deg=max_twist_step)
+    up_rot3 = rig.pose_swing_twist(f"J_Bip_{side}_UpperArm", d1, up_z_hint, twist_blend=1.0)
     rig.prev_hints[f"{side}_up_z"] = up_rot3.col[2].copy()
 
-    # 3. LowerArm: swing to measured forearm_dir + twist from hand palm frame
+    # 3. LowerArm: swing to measured forearm_dir + continuous full-circle twist from hand palm frame (twist_blend=1.0 avoids +/-180 deg atan2 branch cut)
     back_hand_b = -core.u2b_dir(palm_u)
-    lo_z_raw = (up_rot3.col[2] * 0.35 + back_hand_b * 0.65).normalized()
-    lo_z_hint = _smooth_hint_avoid_parallel(lo_z_raw, d2, rig.prev_hints, f"{side}_lo_z", threshold=0.22)
-    lo_rot3 = rig.pose_swing_twist(f"J_Bip_{side}_LowerArm", d2, lo_z_hint, twist_blend=0.85)
+    lo_z_hint = _smooth_hint_avoid_parallel(back_hand_b, d2, rig.prev_hints, f"{side}_lo_z", threshold=0.45, max_step_deg=max_twist_step)
+    lo_rot3 = rig.pose_swing_twist(f"J_Bip_{side}_LowerArm", d2, lo_z_hint, twist_blend=1.0)
     rig.prev_hints[f"{side}_lo_z"] = lo_rot3.col[2].copy()
 
-    # 4. Hand: align finger_dir + back_hand
+    # 4. Hand: align finger_dir + twist-clamped back_hand
     finger_b = core.u2b_dir(finger_u)
-    rig.pose_swing_twist(f"J_Bip_{side}_Hand", finger_b, back_hand_b, twist_blend=1.0)
+    hand_z_hint = _smooth_hint_avoid_parallel(back_hand_b, finger_b, rig.prev_hints, f"{side}_hand_z", threshold=0.35, max_step_deg=max_twist_step)
+    hand_rot3 = rig.pose_swing_twist(f"J_Bip_{side}_Hand", finger_b, hand_z_hint, twist_blend=1.0)
+    rig.prev_hints[f"{side}_hand_z"] = hand_rot3.col[2].copy()
 
 
 def _pose_leg_segment_direction(
@@ -372,9 +401,19 @@ def _pose_leg_segment_direction(
     u_st = st.normalized() if st.length > 1e-6 else Vector((0.0, 0.0, -1.0))
 
     pole_proj = (p_pos - s_pos) - u_st * (p_pos - s_pos).dot(u_st)
-    if pole_proj.length < 1e-5:
-        pole_proj = Vector((-sign * 0.1, -1.0, 0.0))
+    if pole_proj.length < 1e-4:
+        # Spin-safe fallback: use the posed foot forward direction perpendicular to the hip->ankle axis
+        foot_fwd_b = core.u2b_dir(foot_fwd_u)
+        pole_proj = foot_fwd_b - u_st * foot_fwd_b.dot(u_st)
+    if pole_proj.length < 1e-4:
+        prev_kp = rig.prev_hints.get(f"{side}_knee_pole")
+        if prev_kp is not None:
+            pole_proj = prev_kp - u_st * prev_kp.dot(u_st)
+    if pole_proj.length < 1e-4:
+        ref_ax = Vector((1.0, 0.0, 0.0)) if abs(u_st.x) < 0.8 else Vector((0.0, 1.0, 0.0))
+        pole_proj = ref_ax - u_st * ref_ax.dot(u_st)
     u_pole = pole_proj.normalized()
+    rig.prev_hints[f"{side}_knee_pole"] = u_pole.copy()
 
     cos_a = max(-1.0, min(1.0, (l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)))
     sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
@@ -399,11 +438,9 @@ def _pose_leg_segment_direction(
     foot_z_hint = -core.u2b_dir(foot_up_u)
     rig.pose_swing_twist(f"J_Bip_{side}_Foot", foot_b, foot_z_hint, twist_blend=1.0)
 
-    if abs(toe_pitch_deg) > 0.05:
-        q_toe = Quaternion(Vector((-1.0, 0.0, 0.0)), -math.radians(toe_pitch_deg * 0.45))
-        foot_yaw = math.degrees(math.atan2(foot_fwd_u.x, foot_fwd_u.z))
-        q_face = Quaternion(Vector((0.0, 0.0, 1.0)), -math.radians(foot_yaw))
-        rig.set_bone_world_delta(f"J_Bip_{side}_ToeBase", (q_face @ q_toe @ q_face.inverted()).normalized())
+    toe_rad = math.radians(max(-16.0, min(28.0, toe_pitch_deg * 0.45)))
+    toe_dir_u = (foot_fwd_u * math.cos(toe_rad) + foot_up_u * math.sin(toe_rad)).normalized()
+    rig.pose_swing_twist(f"J_Bip_{side}_ToeBase", core.u2b_dir(toe_dir_u), foot_z_hint, twist_blend=1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +691,8 @@ def retarget_and_export_vrma(
 
     prev_quats: Dict[str, Quaternion] = {}
     min_solved_ankle_y = 999.0
+    max_bone_step_deg = 0.0
+    max_bone_step_name = ""
 
     for f in range(frame_count):
         scene.frame_set(f)
@@ -701,6 +740,7 @@ def retarget_and_export_vrma(
             Vector(tuple(float(v) for v in l_finger_u[f])),
             Vector(tuple(float(v) for v in l_elbow_pole_u[f])),
             qc,
+            fps=fps,
         )
         _pose_arm_segment_direction(
             rig, True,
@@ -711,6 +751,7 @@ def retarget_and_export_vrma(
             Vector(tuple(float(v) for v in r_finger_u[f])),
             Vector(tuple(float(v) for v in r_elbow_pole_u[f])),
             qc,
+            fps=fps,
         )
 
         # 30-finger curls + per-finger MCP splay + thumb opposition
@@ -736,11 +777,24 @@ def retarget_and_export_vrma(
             expr_obj.preview = float(max(0.0, min(1.0, vals[f])))
             arm.data.keyframe_insert(data_path=data_path, frame=f)
 
-        # Single view_layer.update() per frame to cross-check foot height
+        # Single view_layer.update() per frame to cross-check foot height & bone angular step
         bpy.context.view_layer.update()
         l_ft_y = float(arm.pose.bones["J_Bip_L_Foot"].head.z)
         r_ft_y = float(arm.pose.bones["J_Bip_R_Foot"].head.z)
         min_solved_ankle_y = min(min_solved_ankle_y, l_ft_y, r_ft_y)
+
+        if f > 0:
+            for bn in EXPORT_BONES:
+                pb = arm.pose.bones.get(bn)
+                pq = prev_quats.get(bn)
+                if pb is None or pq is None:
+                    continue
+                cq = pb.rotation_quaternion.normalized()
+                dot = min(1.0, abs(float(pq.dot(cq))))
+                step_deg = math.degrees(2.0 * math.acos(dot))
+                if step_deg > max_bone_step_deg:
+                    max_bone_step_deg = step_deg
+                    max_bone_step_name = bn
 
         core.keyframe_pose_with_continuity(arm, EXPORT_BONES, f, prev_quats)
 
@@ -782,6 +836,8 @@ def retarget_and_export_vrma(
         "frame_count": frame_count,
         "fps": round(fps, 4),
         "min_solved_ankle_y_m": round(min_solved_ankle_y, 4),
+        "max_bone_step_deg": round(max_bone_step_deg, 2),
+        "max_bone_step_bone": max_bone_step_name,
         "preview_filmstrip": filmstrip_out,
         "vrma_inspect": glb_info,
     }

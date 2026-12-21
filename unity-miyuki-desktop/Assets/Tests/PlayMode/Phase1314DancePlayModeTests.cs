@@ -940,6 +940,171 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator PlayMode_Upgrade3_KpopMvCamera_ZeroGc_HardCuts_OneTake_AndVisualShowcases()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = bridge != null ? bridge.DanceController : null;
+            var camDir = bridge != null ? bridge.CameraDirector : null;
+            var wardrobe = bridge != null ? bridge.WardrobeController : null;
+            var mv = app != null ? app.MusicVideoDirectorService : null;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(dance, Is.Not.Null);
+            Assert.That(camDir, Is.Not.Null);
+            Assert.That(wardrobe, Is.Not.Null);
+            Assert.That(mv, Is.Not.Null);
+            Assert.That(app.CompanionUi.View.CreativeStudioView.MvPresetButtons.Count, Is.EqualTo(5),
+                "Creative Studio MV Director tab must expose all 5 presets including K-Pop Choreo and One-Take Glide.");
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            wardrobe.SetSmartAutoAttireEnabled(false, evaluateNow: false);
+            yield return null;
+            yield return null;
+
+            Camera cam = bridge.MainCamera != null ? bridge.MainCamera : Camera.main;
+            string rendersDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "renders"));
+            Directory.CreateDirectory(rendersDir);
+
+            // 1. Verify ZERO GC allocation on 60Hz StepDancePose in BOTH KpopChoreoBroadcast & StudioChoomOneTake
+            dance.EnterDanceMode(MiyukiDanceController.CrystalIdolStepId, DanceStageMode.CrystalHoloStage, autoPlayMusic: false);
+            camDir.SetDynamicMvCamera(true);
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.KpopChoreoBroadcast);
+            for (int i = 0; i < 26 && dance.IsDanceCrossFading; i++)
+            {
+                dance.StepDancePose(1f / 60f);
+                yield return null;
+            }
+            Assert.That(dance.IsDanceCrossFading, Is.False);
+            dance.StepDancePose(1f / 60f);
+            Assert.That(() =>
+            {
+                dance.StepDancePose(1f / 60f);
+            }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory(),
+                "Upgrade 3 KpopChoreoBroadcast dance camera step must allocate ZERO GC memory.");
+
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.StudioChoomOneTake);
+            for (int i = 0; i < 6; i++)
+            {
+                dance.StepDancePose(1f / 60f);
+                yield return null;
+            }
+            Assert.That(() =>
+            {
+                dance.StepDancePose(1f / 60f);
+            }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory(),
+                "Upgrade 3 StudioChoomOneTake dance camera step must allocate ZERO GC memory.");
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.KpopChoreoBroadcast);
+
+            // Showcase 1: K-Pop Choreo FootworkGlide (t=14.75s = beat 29.5 at 120 BPM -> shotStep 7 % 6 = 1 = FootworkGlide)
+            float[] bands = { 0.88f, 0.72f, 0.94f, 0.65f, 0.80f, 0.58f, 0.74f, 0.62f };
+            wardrobe.SetOutfit(MiyukiOutfitId.CrystalIdol, playShimmerFx: false);
+            wardrobe.SetAccessories(false, false);
+            dance.PreviewDanceAtTime(MiyukiDanceController.CrystalIdolStepId, 14.75f, DanceStageMode.CrystalHoloStage, dynamicMvCam: true, mvShotIndex: 0);
+            dance.SetExternalTimeDrive(true, 14.75f);
+            bridge.BackdropController.SetDanceAudioVisuals(0.92f, bands);
+            yield return ResetAndSettleSpringBoneForStaticShowcase(bridge);
+            yield return AssertGoldTasselsSettledDownward(bridge, "Upgrade3 CrystalHolo Footwork");
+
+            mv.StartDirector("KpopChoreo", startSoloDanceIfInactive: false);
+            mv.EvaluateShotAtBeat(1.0f, immediate: true);
+            Vector3 posBeforeCut = cam.transform.position;
+            mv.EvaluateShotAtBeat(29.5f, immediate: false);
+            Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.FootworkGlide));
+            Assert.That(Vector3.Distance(cam.transform.position, posBeforeCut), Is.GreaterThan(0.5f),
+                "Live PlayMode beat cut must snap cleanly into FootworkGlide.");
+            Assert.That(camDir.IsOpticalBokehActive, Is.True);
+            app.CompanionUi.UpdateDanceUiControls();
+            yield return null;
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade3_kpop_mv_footwork_glide.png"));
+
+            // Showcase 2: K-Pop Choreo FormationDiagonal (t=6.75s = beat 13.5 -> shotStep 3 % 6 = 3 = FormationDiagonal) + Creative Studio modal
+            dance.PreviewDanceAtTime(MiyukiDanceController.CrystalIdolStepId, 6.75f, DanceStageMode.CrystalHoloStage, dynamicMvCam: true, mvShotIndex: 0);
+            dance.SetExternalTimeDrive(true, 6.75f);
+            bridge.BackdropController.SetDanceAudioVisuals(0.90f, bands);
+            yield return ResetAndSettleSpringBoneForStaticShowcase(bridge);
+            yield return AssertGoldTasselsSettledDownward(bridge, "Upgrade3 CrystalHolo Diagonal");
+            mv.EvaluateShotAtBeat(13.5f, immediate: false);
+            Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.FormationDiagonal));
+            Transform lFootDiag = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFootDiag = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            if (lFootDiag != null && rFootDiag != null)
+            {
+                float minBootVpY = Mathf.Min(cam.WorldToViewportPoint(lFootDiag.position).y, cam.WorldToViewportPoint(rFootDiag.position).y);
+                Assert.That(minBootVpY, Is.GreaterThanOrEqualTo(0.14f),
+                    $"FormationDiagonal boots must clear bottom Studio Dance HUD bar (minBootVpY={minBootVpY:F3}).");
+            }
+            app.CompanionUi.View.CreativeStudioView.PillButton.onClick.Invoke();
+            for (int f = 0; f < 18; f++) yield return null;
+            Assert.That(app.CompanionUi.View.CreativeStudioView.MvStatusText.text, Does.Contain("Formation Diagonal"));
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade3_kpop_mv_formation_diagonal.png"));
+            app.CompanionUi.View.CreativeStudioView.CloseButton.onClick.Invoke();
+            yield return null;
+
+            // Showcase 3: Night Balcony + StudioChoom One-Take Steadicam Glide (t=17.60s = beat 35.2)
+            wardrobe.SetOutfit(MiyukiOutfitId.HonorUniform, playShimmerFx: false);
+            dance.PreviewDanceAtTime(MiyukiDanceController.CozyPopGrooveId, 17.60f, DanceStageMode.NightBalcony, dynamicMvCam: true, mvShotIndex: 0);
+            dance.SetExternalTimeDrive(true, 17.60f);
+            bridge.BackdropController.SetDanceAudioVisuals(0.84f, bands);
+            yield return ResetAndSettleSpringBoneForStaticShowcase(bridge);
+            yield return AssertGoldTasselsSettledDownward(bridge, "Upgrade3 NightBalcony OneTake");
+            mv.SelectPreset("StudioChoom");
+            mv.EvaluateShotAtBeat(35.2f, immediate: true);
+            Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.OneTakeSteadicam));
+            Assert.That(camDir.IsOpticalBokehActive, Is.True);
+            app.CompanionUi.UpdateDanceUiControls();
+            yield return null;
+            Assert.That(app.CompanionUi.View.CreativeStudioView.MvIntervalToggleLabel.text, Is.EqualTo("Glide: Continuous"));
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade3_kpop_mv_one_take_bokeh.png"));
+
+            // Verify live humanoid spin-safe close-up latch (verifies real VRM LeftUpperLeg/RightUpperLeg world forward sign & zero mid-shot oscillation)
+            Transform avatarRoot = bridge.AvatarRoot != null ? bridge.AvatarRoot.transform : null;
+            if (avatarRoot != null)
+            {
+                Quaternion savedRot = avatarRoot.rotation;
+                try
+                {
+                    mv.SelectPreset("KpopChoreo");
+                    mv.EvaluateShotAtBeat(12.0f, immediate: true);
+                    avatarRoot.rotation = savedRot * Quaternion.Euler(0f, 180f, 0f);
+                    mv.EvaluateShotAtBeat(16.1f, immediate: false);
+                    Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.FormationDiagonal),
+                        "KpopChoreo must skip SoloistCloseUp -> FormationDiagonal when live VRM avatar faces away on shot cut.");
+                    // Turning back front mid-shot (beat 17.5, same shotStep) must NOT oscillate mid-phrase
+                    avatarRoot.rotation = savedRot;
+                    mv.EvaluateShotAtBeat(17.5f, immediate: false);
+                    Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.FormationDiagonal),
+                        "KpopChoreo must keep latched shot steady within the same 4-beat phrase instead of oscillating mid-shot.");
+
+                    // Entering SoloistCloseUp facing front -> holds steady even if dancer turns away mid-phrase
+                    mv.EvaluateShotAtBeat(12.0f, immediate: true);
+                    mv.EvaluateShotAtBeat(16.1f, immediate: false);
+                    Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.SoloistCloseUp));
+                    avatarRoot.rotation = savedRot * Quaternion.Euler(0f, 180f, 0f);
+                    mv.EvaluateShotAtBeat(17.5f, immediate: false);
+                    Assert.That(mv.CurrentShot, Is.EqualTo(JoyfulPascal.Desktop.Creative.MvShotStyle.SoloistCloseUp));
+                }
+                finally
+                {
+                    avatarRoot.rotation = savedRot;
+                }
+            }
+
+            mv.StopDirector();
+            Assert.That(camDir.IsOpticalBokehActive, Is.False);
+            Assert.That(app.CompanionUi.View.CreativeStudioView.MvStatusText.text, Does.Not.StartWith("Live •"),
+                "Stopping AI MV Director must clear stale Live status text.");
+            dance.SetExternalTimeDrive(false);
+            dance.ExitDanceMode();
+            app.SoundscapeMixer.Pause();
+            yield return null;
+        }
+
         private static IEnumerator ResetAndSettleSpringBoneForStaticShowcase(
             MiyukiUnityBridge bridge,
             float minSettleSec = 0.35f,

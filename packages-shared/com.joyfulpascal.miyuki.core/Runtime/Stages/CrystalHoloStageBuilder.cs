@@ -13,9 +13,16 @@ namespace JoyfulPascal.Miyuki.Core
         private Material _crystalFloorMat;
         private Material _crystalBackdropMat;
         private Transform[] _crystalEqPillars;
+        private static readonly int PropBeatPulse = Shader.PropertyToID("_BeatPulse");
+        private static readonly int PropAccentGlowColor = Shader.PropertyToID("_AccentGlowColor");
+        private static readonly int PropBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int PropEmissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly int PropColor = Shader.PropertyToID("_Color");
+
         private Material[] _crystalEqMats;
         private Material[] _crystalSpotCones;
         private Light[] _crystalBeatLights;
+        private byte[] _crystalBeatLightKinds;
         private ParticleSystem _crystalParticles;
         private float _danceBeatPulse;
 
@@ -148,6 +155,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (_crystalBeatLights == null)
                 {
                     _crystalBeatLights = lightsGroup.GetComponentsInChildren<Light>(true);
+                    CacheBeatLightKinds();
                 }
             }
             if (_crystalParticles == null)
@@ -178,7 +186,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (_crystalFloorMat != null)
             {
-                _crystalFloorMat.SetFloat("_BeatPulse", _danceBeatPulse);
+                _crystalFloorMat.SetFloat(PropBeatPulse, _danceBeatPulse);
             }
             if (_crystalBackdropMat != null)
             {
@@ -186,7 +194,7 @@ namespace JoyfulPascal.Miyuki.Core
                     new Color(0.24f, 0.85f, 1.0f, 0.20f),
                     new Color(0.68f, 0.42f, 1.0f, 0.42f),
                     _danceBeatPulse);
-                _crystalBackdropMat.SetColor("_AccentGlowColor", accent);
+                _crystalBackdropMat.SetColor(PropAccentGlowColor, accent);
             }
 
             if (_crystalEqPillars != null)
@@ -215,10 +223,10 @@ namespace JoyfulPascal.Miyuki.Core
                             new Color(0.76f, 0.44f, 1.00f, 1f),
                             (i / (float)Mathf.Max(1, _crystalEqPillars.Length - 1)) * 0.65f + _danceBeatPulse * 0.35f);
                         float emScale = 1.1f + combined * 2.1f;
-                        _crystalEqMats[i].SetColor("_BaseColor", glow);
-                        if (_crystalEqMats[i].HasProperty("_EmissionColor"))
+                        _crystalEqMats[i].SetColor(PropBaseColor, glow);
+                        if (_crystalEqMats[i].HasProperty(PropEmissionColor))
                         {
-                            _crystalEqMats[i].SetColor("_EmissionColor", glow * emScale);
+                            _crystalEqMats[i].SetColor(PropEmissionColor, glow * emScale);
                         }
                     }
                 }
@@ -232,26 +240,30 @@ namespace JoyfulPascal.Miyuki.Core
                     Color baseCol = (i % 2 == 0)
                         ? new Color(0.32f, 0.88f, 1.0f, 0.08f + _danceBeatPulse * 0.16f)
                         : new Color(0.72f, 0.48f, 1.0f, 0.08f + _danceBeatPulse * 0.16f);
-                    _crystalSpotCones[i].SetColor("_Color", baseCol);
-                    if (_crystalSpotCones[i].HasProperty("_BaseColor"))
+                    _crystalSpotCones[i].SetColor(PropColor, baseCol);
+                    if (_crystalSpotCones[i].HasProperty(PropBaseColor))
                     {
-                        _crystalSpotCones[i].SetColor("_BaseColor", baseCol);
+                        _crystalSpotCones[i].SetColor(PropBaseColor, baseCol);
                     }
                 }
             }
 
             if (_crystalBeatLights != null)
             {
+                if (_crystalBeatLightKinds == null || _crystalBeatLightKinds.Length != _crystalBeatLights.Length)
+                {
+                    CacheBeatLightKinds();
+                }
                 for (int i = 0; i < _crystalBeatLights.Length; i++)
                 {
                     Light l = _crystalBeatLights[i];
                     if (l == null) continue;
-                    string lName = l.name ?? string.Empty;
-                    if (lName.IndexOf("FloorUplight", System.StringComparison.OrdinalIgnoreCase) >= 0 || i >= 4)
+                    byte kind = _crystalBeatLightKinds[i];
+                    if (kind == 2)
                     {
                         l.intensity = 0.70f + _danceBeatPulse * 1.15f;
                     }
-                    else if (lName.IndexOf("RimLight", System.StringComparison.OrdinalIgnoreCase) >= 0 || i >= 2)
+                    else if (kind == 1)
                     {
                         l.intensity = 1.25f + _danceBeatPulse * 1.65f;
                     }
@@ -259,6 +271,33 @@ namespace JoyfulPascal.Miyuki.Core
                     {
                         l.intensity = 1.55f + _danceBeatPulse * 2.25f;
                     }
+                }
+            }
+        }
+
+        private void CacheBeatLightKinds()
+        {
+            if (_crystalBeatLights == null)
+            {
+                _crystalBeatLightKinds = null;
+                return;
+            }
+            _crystalBeatLightKinds = new byte[_crystalBeatLights.Length];
+            for (int i = 0; i < _crystalBeatLights.Length; i++)
+            {
+                Light l = _crystalBeatLights[i];
+                string lName = l != null ? (l.name ?? string.Empty) : string.Empty;
+                if (lName.IndexOf("FloorUplight", System.StringComparison.OrdinalIgnoreCase) >= 0 || i >= 4)
+                {
+                    _crystalBeatLightKinds[i] = 2;
+                }
+                else if (lName.IndexOf("RimLight", System.StringComparison.OrdinalIgnoreCase) >= 0 || i >= 2)
+                {
+                    _crystalBeatLightKinds[i] = 1;
+                }
+                else
+                {
+                    _crystalBeatLightKinds[i] = 0;
                 }
             }
         }
@@ -466,6 +505,7 @@ namespace JoyfulPascal.Miyuki.Core
                 ul.shadows = LightShadows.None;
                 _crystalBeatLights[4 + i] = ul;
             }
+            CacheBeatLightKinds();
         }
 
         private void BuildStarlightParticles(Transform root)

@@ -13,9 +13,17 @@ namespace JoyfulPascal.Miyuki.Core
         Standing = 3
     }
 
+    public enum DanceMvCameraStyle
+    {
+        KpopChoreoBroadcast = 0,
+        StudioChoomOneTake = 1,
+        FixedFullStage = 2
+    }
+
     [DisallowMultipleComponent]
     public class MiyukiCameraDirector : MonoBehaviour
     {
+        public const int BuiltInMvShotCount = 6;
         [Header("Scene References")]
         [SerializeField] private Camera targetCamera;
         [SerializeField] private Volume studioVolume;
@@ -30,6 +38,7 @@ namespace JoyfulPascal.Miyuki.Core
         [SerializeField] private CameraViewAngle currentView = CameraViewAngle.FrontSeated;
         [SerializeField] private string standingSubPreset = "full";
         [SerializeField] private bool dynamicMvCameraEnabled = true;
+        [SerializeField] private DanceMvCameraStyle mvCameraStyle = DanceMvCameraStyle.KpopChoreoBroadcast;
 
         public const float DefaultModalHorizontalOffsetMeters = 0.16f;
 
@@ -55,6 +64,11 @@ namespace JoyfulPascal.Miyuki.Core
         private float _mvShotElapsed;
         private bool _prevBeatHigh;
         private int _lastVmdCutFrame = -1;
+        private float _danceGoalRollDeg;
+        private bool _hasSmoothedDancePelvis;
+        private Vector3 _smoothedDancePelvis;
+        private bool _hasOneTakeClock;
+        private float _oneTakeClockSec;
 
         private bool _hasGroupDanceOverride;
         private Vector3 _groupLookCenter = new Vector3(0f, 0.78f, 0f);
@@ -109,18 +123,24 @@ namespace JoyfulPascal.Miyuki.Core
         private float _bokehFocusSmoothTime = 0.045f;
 
         public event Action<bool> OnDynamicMvCameraChanged;
+        public event Action<DanceMvCameraStyle> OnMvCameraStyleChanged;
 
         public CameraViewAngle CurrentView => currentView;
         public string CurrentViewName => ToViewName(currentView);
         public float GoalFov => _goalFov;
         public Vector3 GoalPosition => _goalPos;
         public Vector3 GoalTarget => _goalTarget;
+        public float CurrentRollDeg => _currentRollDeg;
+        public float GoalRollDeg => _hasExternalCameraOverride
+            ? _extCamRollDeg
+            : (_isDanceMode && dynamicMvCameraEnabled && !_isOverlayFraming ? _danceGoalRollDeg : 0f);
         public bool IsBackgroundBokehEnabled => _goalBokehEnabled;
         public bool IsOverlayFraming => _isOverlayFraming;
         public float ScreenHorizontalOffset => _screenHorizontalOffset;
         public float EyeLevelOffsetMeters => _eyeLevelOffsetMeters;
         public bool IsDanceMode => _isDanceMode;
         public bool DynamicMvCameraEnabled => dynamicMvCameraEnabled;
+        public DanceMvCameraStyle MvCameraStyle => mvCameraStyle;
         public int CurrentMvShotIndex => _mvShotIndex;
         public bool HasGroupDanceOverride => _hasGroupDanceOverride;
         public Vector3 GroupLookCenter => _groupLookCenter;
@@ -196,9 +216,12 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _initialized = true;
                 _currentTarget = _goalTarget;
+                _danceGoalRollDeg = 0f;
+                _currentRollDeg = 0f;
                 _posVelocity = Vector3.zero;
                 _targetVelocity = Vector3.zero;
                 _fovVelocity = 0f;
+                _rollVelocity = 0f;
                 targetCamera.fieldOfView = _goalFov;
                 targetCamera.transform.position = _goalPos;
                 targetCamera.transform.LookAt(_goalTarget);
@@ -452,6 +475,11 @@ namespace JoyfulPascal.Miyuki.Core
             _mvShotElapsed = 0f;
             _prevBeatHigh = false;
             _lastVmdCutFrame = -1;
+            _danceGoalRollDeg = 0f;
+            _hasSmoothedDancePelvis = false;
+            _smoothedDancePelvis = Vector3.zero;
+            _hasOneTakeClock = false;
+            _oneTakeClockSec = 0f;
 
             if (active)
             {
@@ -488,6 +516,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (dynamicMvCameraEnabled == enabled) return;
             dynamicMvCameraEnabled = enabled;
+            if (!dynamicMvCameraEnabled) _danceGoalRollDeg = 0f;
             OnDynamicMvCameraChanged?.Invoke(dynamicMvCameraEnabled);
             if (_isDanceMode && !dynamicMvCameraEnabled)
             {
@@ -505,6 +534,33 @@ namespace JoyfulPascal.Miyuki.Core
         public void ToggleDynamicMvCamera()
         {
             SetDynamicMvCamera(!dynamicMvCameraEnabled);
+        }
+
+        public void SetMvCameraStyle(DanceMvCameraStyle style)
+        {
+            if (mvCameraStyle == style) return;
+            mvCameraStyle = style;
+            _mvShotElapsed = 0f;
+            _mvBeatCounter = 0;
+            _hasOneTakeClock = false;
+            _oneTakeClockSec = 0f;
+            if (mvCameraStyle == DanceMvCameraStyle.FixedFullStage)
+            {
+                _danceGoalRollDeg = 0f;
+            }
+            OnMvCameraStyleChanged?.Invoke(mvCameraStyle);
+        }
+
+        public DanceMvCameraStyle CycleMvCameraStyle()
+        {
+            DanceMvCameraStyle next = mvCameraStyle switch
+            {
+                DanceMvCameraStyle.KpopChoreoBroadcast => DanceMvCameraStyle.StudioChoomOneTake,
+                DanceMvCameraStyle.StudioChoomOneTake => DanceMvCameraStyle.FixedFullStage,
+                _ => DanceMvCameraStyle.KpopChoreoBroadcast
+            };
+            SetMvCameraStyle(next);
+            return next;
         }
 
         public bool TryGetAvatarEyeWorldPosition(out Vector3 eyeWorld)
@@ -576,23 +632,30 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void PreviewMvShot(int shotIndex, float phase01 = 0.5f, Vector3? focusPelvisWorld = null)
         {
-            _mvShotIndex = Mathf.Abs(shotIndex) % 4;
+            _mvShotIndex = Mathf.Abs(shotIndex) % BuiltInMvShotCount;
             float horiz = _isOverlayFraming ? 0f : _screenHorizontalOffset;
+            float rollDeg = 0f;
             if (_hasGroupDanceOverride && !_isOverlayFraming)
             {
                 ComputeGroupMvShot(_mvShotIndex, Mathf.Clamp01(phase01), _groupLookCenter, _groupDistanceMeters, _groupFovDeg, _groupSoloistPelvisWorld, horiz, out _goalPos, out _goalTarget, out _goalFov);
             }
             else
             {
-                ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, horiz, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters);
+                ComputeBuiltInMvShot(_mvShotIndex, Mathf.Clamp01(phase01), focusPelvisWorld ?? Vector3.zero, horiz, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters, out rollDeg, beatPulse01: 0f);
             }
+            _danceGoalRollDeg = rollDeg;
             if (targetCamera != null)
             {
-                SnapCameraImmediate(_goalPos, _goalTarget, _goalFov);
+                SnapCameraImmediateWithRoll(_goalPos, _goalTarget, _goalFov, rollDeg);
             }
         }
 
         public void StepDanceCamera(float dt, float danceElapsedSec, float beatPulse01, Vector3? focusPelvisWorld, VmdMotionData activeVmdCam)
+        {
+            StepDanceCamera(dt, danceElapsedSec, beatPulse01, focusPelvisWorld, activeVmdCam, null);
+        }
+
+        public void StepDanceCamera(float dt, float danceElapsedSec, float beatPulse01, Vector3? focusPelvisWorld, VmdMotionData activeVmdCam, Vector3? focusForwardWorld)
         {
             if (_hasExternalCameraOverride)
             {
@@ -608,7 +671,8 @@ namespace JoyfulPascal.Miyuki.Core
             if (!_initialized) _initialized = true;
 
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
-            Vector3 pelvis = focusPelvisWorld ?? Vector3.zero;
+            Vector3 rawPelvis = focusPelvisWorld ?? Vector3.zero;
+            Vector3 pelvis = SmoothDancePelvis(rawPelvis, safeDt);
 
             if (_isOverlayFraming)
             {
@@ -617,6 +681,7 @@ namespace JoyfulPascal.Miyuki.Core
                 _goalPos = new Vector3(trackX, 0.90f + eyeShift, 4.18f);
                 _goalTarget = new Vector3(trackX, 0.86f + eyeShift, 0f);
                 _goalFov = 29f;
+                _danceGoalRollDeg = 0f;
                 Step(safeDt);
                 return;
             }
@@ -639,6 +704,7 @@ namespace JoyfulPascal.Miyuki.Core
                     _goalPos = cam.Position + offsetRight;
                     _goalTarget = cam.Target + offsetRight;
                     _goalFov = Mathf.Clamp(cam.Fov, 14f, 65f);
+                    _danceGoalRollDeg = 0f;
 
                     if (cam.IsCut && cam.KeyframeIndex != _lastVmdCutFrame)
                     {
@@ -651,6 +717,51 @@ namespace JoyfulPascal.Miyuki.Core
                     return;
                 }
 
+                if (mvCameraStyle == DanceMvCameraStyle.FixedFullStage)
+                {
+                    _danceGoalRollDeg = 0f;
+                    if (_hasGroupDanceOverride)
+                    {
+                        ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                    }
+                    else
+                    {
+                        ComputeBuiltInMvShot(0, 0.5f, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters, out _, beatPulse01: 0f);
+                    }
+                    Step(safeDt);
+                    return;
+                }
+
+                if (mvCameraStyle == DanceMvCameraStyle.StudioChoomOneTake)
+                {
+                    if (!_hasOneTakeClock)
+                    {
+                        _oneTakeClockSec = Mathf.Max(0f, danceElapsedSec);
+                        _hasOneTakeClock = true;
+                    }
+                    else
+                    {
+                        _oneTakeClockSec += safeDt;
+                    }
+                    ComputeOneTakeSteadicamPose(
+                        _oneTakeClockSec,
+                        pelvis,
+                        _hasGroupDanceOverride,
+                        _groupLookCenter,
+                        _groupDistanceMeters,
+                        _groupFovDeg,
+                        _screenHorizontalOffset,
+                        _eyeLevelOffsetMeters,
+                        beatPulse01,
+                        out _goalPos,
+                        out _goalTarget,
+                        out _goalFov,
+                        out _danceGoalRollDeg);
+                    Step(safeDt);
+                    return;
+                }
+
+                // K-Pop Choreography Broadcast: 6 curved spline shots with crisp beat-synced hard cuts & spin-safe close-up guard
                 _mvShotElapsed += safeDt;
                 bool beatHigh = beatPulse01 >= 0.60f;
                 if (beatHigh && !_prevBeatHigh)
@@ -659,26 +770,44 @@ namespace JoyfulPascal.Miyuki.Core
                 }
                 _prevBeatHigh = beatHigh;
 
+                bool didCut = false;
                 if (_mvBeatCounter >= 8 || _mvShotElapsed >= 4.0f)
                 {
-                    _mvShotIndex = (_mvShotIndex + 1) % 4;
+                    int nextShot = (_mvShotIndex + 1) % BuiltInMvShotCount;
+                    // Spin-safe close-up guard: never hard-cut to upper close-up while dancer faces away from front camera
+                    if (nextShot == 3 && focusForwardWorld.HasValue && focusForwardWorld.Value.z < -0.25f)
+                    {
+                        nextShot = 4;
+                    }
+                    _mvShotIndex = nextShot;
                     _mvBeatCounter = 0;
                     _mvShotElapsed = 0f;
+                    didCut = true;
                 }
 
                 float shotPhase = Mathf.Clamp01(_mvShotElapsed / 4.0f);
                 if (_hasGroupDanceOverride)
                 {
                     ComputeGroupMvShot(_mvShotIndex, shotPhase, _groupLookCenter, _groupDistanceMeters, _groupFovDeg, _groupSoloistPelvisWorld, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
+                    _danceGoalRollDeg = 0f;
                 }
                 else
                 {
-                    ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters);
+                    ComputeBuiltInMvShot(_mvShotIndex, shotPhase, pelvis, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov, _eyeLevelOffsetMeters, out _danceGoalRollDeg, beatPulse01);
                 }
+
+                if (didCut)
+                {
+                    SnapCameraImmediateWithRoll(_goalPos, _goalTarget, _goalFov, _danceGoalRollDeg);
+                    StepBokehAutoFocus(safeDt);
+                    return;
+                }
+
                 Step(safeDt);
                 return;
             }
 
+            _danceGoalRollDeg = 0f;
             if (_hasGroupDanceOverride)
             {
                 ComputeGroupWidePose(_groupLookCenter, _groupDistanceMeters, _groupFovDeg, _screenHorizontalOffset, out _goalPos, out _goalTarget, out _goalFov);
@@ -690,11 +819,42 @@ namespace JoyfulPascal.Miyuki.Core
             Step(safeDt);
         }
 
+        private Vector3 SmoothDancePelvis(Vector3 rawPelvis, float safeDt)
+        {
+            if (!_hasSmoothedDancePelvis || safeDt <= 1e-5f)
+            {
+                _smoothedDancePelvis = rawPelvis;
+                _hasSmoothedDancePelvis = true;
+                return _smoothedDancePelvis;
+            }
+
+            float xzAlpha = 1f - Mathf.Exp(-safeDt * 4.5f);
+            float x = Mathf.Lerp(_smoothedDancePelvis.x, rawPelvis.x, xzAlpha);
+            float z = Mathf.Lerp(_smoothedDancePelvis.z, rawPelvis.z, xzAlpha);
+
+            // Soft +/-0.08m vertical deadzone around reference pelvis height so hip pops do not bob the horizon
+            float y = _smoothedDancePelvis.y;
+            float dy = rawPelvis.y - y;
+            if (Mathf.Abs(dy) > 0.08f)
+            {
+                float excess = dy - Mathf.Sign(dy) * 0.08f;
+                y += excess * (1f - Mathf.Exp(-safeDt * 3.0f));
+            }
+
+            _smoothedDancePelvis = new Vector3(x, y, z);
+            return _smoothedDancePelvis;
+        }
+
         private void SnapCameraImmediate(Vector3 pos, Vector3 target, float fov)
+        {
+            SnapCameraImmediateWithRoll(pos, target, fov, 0f);
+        }
+
+        private void SnapCameraImmediateWithRoll(Vector3 pos, Vector3 target, float fov, float rollDeg)
         {
             _initialized = true;
             _currentTarget = target;
-            _currentRollDeg = 0f;
+            _currentRollDeg = rollDeg;
             _posVelocity = Vector3.zero;
             _targetVelocity = Vector3.zero;
             _fovVelocity = 0f;
@@ -704,6 +864,10 @@ namespace JoyfulPascal.Miyuki.Core
                 targetCamera.fieldOfView = fov;
                 targetCamera.transform.position = pos;
                 targetCamera.transform.LookAt(_currentTarget);
+                if (Mathf.Abs(rollDeg) > 1e-4f)
+                {
+                    targetCamera.transform.Rotate(0f, 0f, rollDeg, Space.Self);
+                }
             }
         }
 
@@ -735,7 +899,7 @@ namespace JoyfulPascal.Miyuki.Core
             out float fov)
         {
             float scale = Mathf.Max(1.0f, groupDistanceMeters / 4.78f);
-            int idx = Mathf.Abs(shotIndex) % 4;
+            int idx = Mathf.Abs(shotIndex) % BuiltInMvShotCount;
             if (soloistPelvisWorld.HasValue && (idx == 1 || idx == 3))
             {
                 Vector3 solo = soloistPelvisWorld.Value;
@@ -771,6 +935,18 @@ namespace JoyfulPascal.Miyuki.Core
                         pos = lookCenter + new Vector3(Mathf.Lerp(-0.65f, 0.65f, phase01) * scale, 0.56f, groupDistanceMeters * 1.02f);
                         fov = groupFovDeg;
                         break;
+                    case 4:
+                        // High-angle diagonal formation crane
+                        target = lookCenter + new Vector3(0f, 0.08f, 0f);
+                        pos = lookCenter + new Vector3(Mathf.Lerp(-1.60f, -0.45f, phase01) * scale, 0.92f, groupDistanceMeters * 0.95f);
+                        fov = groupFovDeg;
+                        break;
+                    case 5:
+                        // Low sweeping footwork glide across group line
+                        target = lookCenter + new Vector3(0f, -0.08f, 0f);
+                        pos = lookCenter + new Vector3(Mathf.Lerp(-1.10f, 1.10f, phase01) * scale, -0.26f, groupDistanceMeters * 0.92f);
+                        fov = groupFovDeg;
+                        break;
                     default:
                         target = lookCenter;
                         pos = lookCenter + new Vector3(Mathf.Sin(phase01 * Mathf.PI * 2f) * 0.26f * scale, 0.28f, groupDistanceMeters);
@@ -803,7 +979,7 @@ namespace JoyfulPascal.Miyuki.Core
             out Vector3 target,
             out float fov)
         {
-            ComputeBuiltInMvShot(shotIndex, phase01, pelvisWorld, screenHorizontalOffset, out pos, out target, out fov, 0f);
+            ComputeBuiltInMvShot(shotIndex, phase01, pelvisWorld, screenHorizontalOffset, out pos, out target, out fov, 0f, out _, 0f);
         }
 
         public static void ComputeBuiltInMvShot(
@@ -816,51 +992,154 @@ namespace JoyfulPascal.Miyuki.Core
             out float fov,
             float eyeLevelOffsetMeters)
         {
-            float px = Mathf.Clamp(pelvisWorld.x * 0.45f, -0.35f, 0.35f);
+            ComputeBuiltInMvShot(shotIndex, phase01, pelvisWorld, screenHorizontalOffset, out pos, out target, out fov, eyeLevelOffsetMeters, out _, 0f);
+        }
+
+        public static void ComputeBuiltInMvShot(
+            int shotIndex,
+            float phase01,
+            Vector3 pelvisWorld,
+            float screenHorizontalOffset,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov,
+            float eyeLevelOffsetMeters,
+            out float rollDeg,
+            float beatPulse01 = 0f)
+        {
+            float p = Mathf.Clamp01(phase01);
+            float easedP = Mathf.SmoothStep(0f, 1f, p);
+            float px = Mathf.Clamp(pelvisWorld.x * 0.45f, -0.38f, 0.38f);
+            float pz = Mathf.Clamp(pelvisWorld.z * 0.30f, -0.30f, 0.30f);
             float clampedEye = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
-            int normalizedShot = Math.Abs(shotIndex) % 4;
+            int normalizedShot = Math.Abs(shotIndex) % BuiltInMvShotCount;
+            rollDeg = 0f;
+
             switch (normalizedShot)
             {
                 case 1:
-                    // Hero low angle
-                    pos = new Vector3(Mathf.Lerp(0.56f, 0.24f, phase01), 0.66f + clampedEye * 0.60f, 3.36f);
-                    target = new Vector3(px, 0.92f + clampedEye * 0.60f, 0f);
-                    fov = 29f;
+                {
+                    // Curved low-angle hero push-in arc (zero-alloc Centripetal Catmull-Rom)
+                    float yBase = 0.64f + clampedEye * 0.60f;
+                    Vector3 w0 = new Vector3(px + 0.68f, yBase, pz + 3.48f);
+                    Vector3 w1 = new Vector3(px + 0.52f, yBase + 0.03f, pz + 3.31f);
+                    Vector3 w2 = new Vector3(px + 0.36f, yBase + 0.06f, pz + 3.14f);
+                    Vector3 w3 = new Vector3(px + 0.22f, yBase + 0.08f, pz + 2.98f);
+                    pos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    target = new Vector3(px, 0.92f + clampedEye * 0.60f, pz);
+                    fov = 28.5f;
+                    rollDeg = Mathf.Lerp(-2.6f, -1.2f, easedP);
                     break;
+                }
                 case 2:
-                    // Sweeping horizontal idol orbit
-                    pos = new Vector3(Mathf.Lerp(-1.18f, 1.18f, phase01), 1.08f + clampedEye * 0.60f, 3.44f);
-                    target = new Vector3(px, 0.88f + clampedEye * 0.60f, 0f);
+                {
+                    // Constant-radius sweeping idol orbit arc
+                    const float radius = 3.45f;
+                    float y0 = 1.00f + clampedEye * 0.60f;
+                    Vector3 w0 = new Vector3(px + Mathf.Sin(-0.48f) * radius, y0, pz + Mathf.Cos(-0.48f) * radius);
+                    Vector3 w1 = new Vector3(px + Mathf.Sin(-0.16f) * radius, y0 + 0.05f, pz + Mathf.Cos(-0.16f) * radius);
+                    Vector3 w2 = new Vector3(px + Mathf.Sin(0.16f) * radius, y0 + 0.10f, pz + Mathf.Cos(0.16f) * radius);
+                    Vector3 w3 = new Vector3(px + Mathf.Sin(0.48f) * radius, y0 + 0.14f, pz + Mathf.Cos(0.48f) * radius);
+                    pos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    target = new Vector3(px, 0.88f + clampedEye * 0.60f, pz);
                     fov = 28f;
+                    rollDeg = Mathf.Lerp(2.2f, -2.2f, easedP);
                     break;
+                }
                 case 3:
-                    // Expressive upper idol shot
-                    pos = new Vector3(Mathf.Lerp(-0.34f, 0.28f, phase01), 1.32f + clampedEye, 1.98f);
-                    target = new Vector3(px, 1.24f + clampedEye, 0f);
+                {
+                    // Expressive upper idol close-up with safe Z lens clearance and exact eye-level tracking
+                    float zSafe = Mathf.Max(1.98f, pelvisWorld.z + 1.85f);
+                    float yClose = 1.32f + clampedEye;
+                    Vector3 w0 = new Vector3(px - 0.34f, yClose, zSafe + 0.04f);
+                    Vector3 w1 = new Vector3(px - 0.12f, yClose, zSafe);
+                    Vector3 w2 = new Vector3(px + 0.10f, yClose, zSafe);
+                    Vector3 w3 = new Vector3(px + 0.28f, yClose, zSafe + 0.04f);
+                    pos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    target = new Vector3(px, 1.24f + clampedEye, pz);
                     fov = 26f;
+                    rollDeg = 1.6f;
                     break;
+                }
+                case 4:
+                {
+                    // High-angle diagonal choreography crane (K-pop broadcast formation sweep with full head-to-boot HUD clearance)
+                    float yTop = 1.62f + clampedEye * 0.45f;
+                    Vector3 w0 = new Vector3(px - 1.48f, yTop, pz + 4.18f);
+                    Vector3 w1 = new Vector3(px - 1.14f, yTop - 0.04f, pz + 4.06f);
+                    Vector3 w2 = new Vector3(px - 0.82f, yTop - 0.09f, pz + 3.96f);
+                    Vector3 w3 = new Vector3(px - 0.52f, yTop - 0.14f, pz + 3.88f);
+                    pos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    target = new Vector3(px, 0.70f + clampedEye * 0.45f, pz);
+                    fov = 29f;
+                    rollDeg = Mathf.Lerp(-1.8f, 1.4f, easedP);
+                    break;
+                }
+                case 5:
+                {
+                    // Low footwork choreography glide showcasing grounded steps and stage reflections with full head-to-boot clearance
+                    float yFoot = 0.50f + clampedEye * 0.30f;
+                    Vector3 w0 = new Vector3(px - 0.96f, yFoot, pz + 4.40f);
+                    Vector3 w1 = new Vector3(px - 0.32f, yFoot + 0.03f, pz + 4.26f);
+                    Vector3 w2 = new Vector3(px + 0.32f, yFoot + 0.06f, pz + 4.24f);
+                    Vector3 w3 = new Vector3(px + 0.96f, yFoot + 0.08f, pz + 4.34f);
+                    pos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    target = new Vector3(px, 0.62f + clampedEye * 0.35f, pz);
+                    fov = 29.5f;
+                    rollDeg = Mathf.Lerp(2.0f, -2.0f, easedP);
+                    break;
+                }
                 default:
                     // Wide stage full-body center (frames boots + magic circle >= 24px above bottom dance HUD at 1280x720)
-                    pos = new Vector3(Mathf.Sin(phase01 * Mathf.PI * 2f) * 0.22f, 0.88f + clampedEye * 0.45f, 4.78f);
-                    target = new Vector3(px, 0.60f + clampedEye * 0.45f, 0f);
+                    pos = new Vector3(Mathf.Sin(p * Mathf.PI * 2f) * 0.22f, 0.88f + clampedEye * 0.45f, 4.78f);
+                    target = new Vector3(px, 0.60f + clampedEye * 0.45f, pz);
                     fov = 29f;
+                    rollDeg = 0f;
                     break;
             }
 
-            if (Mathf.Abs(screenHorizontalOffset) > 1e-5f)
+            if (beatPulse01 > 1e-4f)
             {
-                Vector3 fwd = target - pos;
-                if (fwd.sqrMagnitude > 1e-6f)
-                {
-                    Vector3 screenRight = Vector3.Cross(Vector3.up, fwd.normalized);
-                    if (screenRight.sqrMagnitude > 1e-6f)
-                    {
-                        screenRight.Normalize();
-                        pos += screenRight * screenHorizontalOffset;
-                        target += screenRight * screenHorizontalOffset;
-                    }
-                }
+                fov = Mathf.Clamp(fov - Mathf.Clamp01(beatPulse01) * 1.15f, 18f, 45f);
             }
+
+            ApplyHorizontalOffset(ref pos, ref target, screenHorizontalOffset);
+        }
+
+        public static void ComputeOneTakeSteadicamPose(
+            float elapsedSec,
+            Vector3 pelvisWorld,
+            bool isGroup,
+            Vector3 groupLookCenter,
+            float groupDistanceMeters,
+            float groupFovDeg,
+            float screenHorizontalOffset,
+            float eyeLevelOffsetMeters,
+            float beatPulse01,
+            out Vector3 pos,
+            out Vector3 target,
+            out float fov,
+            out float rollDeg)
+        {
+            float t = Mathf.Max(0f, elapsedSec);
+            float clampedEye = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
+            float yaw = 0.42f * Mathf.Sin(t * (Mathf.PI * 2f / 16f));
+            float baseDist = isGroup ? Mathf.Max(3.6f, groupDistanceMeters * 0.96f) : 3.95f;
+            float dist = baseDist + (isGroup ? 0.35f : 0.55f) * Mathf.Cos(t * (Mathf.PI * 2f / 12f));
+            float baseY = isGroup ? groupLookCenter.y + 0.22f : 0.92f + clampedEye * 0.5f;
+            float camY = baseY + 0.22f * Mathf.Sin(t * (Mathf.PI * 2f / 10f));
+
+            Vector3 center = isGroup
+                ? groupLookCenter
+                : new Vector3(Mathf.Clamp(pelvisWorld.x * 0.50f, -0.40f, 0.40f), 0.82f + clampedEye * 0.5f, Mathf.Clamp(pelvisWorld.z * 0.30f, -0.30f, 0.30f));
+
+            pos = new Vector3(center.x + Mathf.Sin(yaw) * dist, camY, center.z + Mathf.Cos(yaw) * dist);
+            target = center;
+            float baseFov = isGroup ? groupFovDeg : 28.5f;
+            fov = Mathf.Clamp(baseFov - Mathf.Clamp01(beatPulse01) * 0.85f, 18f, 50f);
+            rollDeg = 1.8f * Mathf.Sin(t * (Mathf.PI * 2f / 16f));
+
+            ApplyHorizontalOffset(ref pos, ref target, screenHorizontalOffset);
         }
 
         public void Step(float dt)
@@ -876,7 +1155,9 @@ namespace JoyfulPascal.Miyuki.Core
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
             if (safeDt <= 1e-6f) return;
 
-            float goalRoll = _hasExternalCameraOverride ? _extCamRollDeg : 0f;
+            float goalRoll = _hasExternalCameraOverride
+                ? _extCamRollDeg
+                : (_isDanceMode && dynamicMvCameraEnabled && !_isOverlayFraming ? _danceGoalRollDeg : 0f);
             bool posDone = (targetCamera.transform.position - _goalPos).sqrMagnitude < 1e-7f;
             bool tgtDone = (_currentTarget - _goalTarget).sqrMagnitude < 1e-7f;
             bool fovDone = Mathf.Abs(targetCamera.fieldOfView - _goalFov) < 0.01f;

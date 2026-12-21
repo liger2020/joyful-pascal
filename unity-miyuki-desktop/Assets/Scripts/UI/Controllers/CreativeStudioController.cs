@@ -23,6 +23,10 @@ namespace JoyfulPascal.Desktop.UI
         private readonly List<Action> _busUnsubs = new List<Action>(4);
         private int _activeTab;
         private bool _isRecording;
+        private bool _mvStatusShowingLive;
+        private string _lastMvStatusPresetId;
+        private MvShotStyle _lastMvStatusShot;
+        private int _lastMvStatusInterval;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.CreativeStudio;
         public GameObject RootObject => _ctx?.View?.CreativeStudioView?.Root;
@@ -124,6 +128,14 @@ namespace JoyfulPascal.Desktop.UI
             }
             _ctx.View?.SyncStudioBottomOverlaysLayout();
 
+            if (_activeTab == 0 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio &&
+                _ctx.MusicVideoDirectorService != null &&
+                _ctx.MusicVideoDirectorService.IsDirectorActive &&
+                !_ctx.MusicVideoDirectorService.IsExporting)
+            {
+                SyncMvLiveStatusIfChanged(v, _ctx.MusicVideoDirectorService);
+            }
+
             if (_activeTab == 3 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio &&
                 _ctx.VirtualCameraService != null && _ctx.VirtualCameraService.IsRunning)
             {
@@ -187,7 +199,15 @@ namespace JoyfulPascal.Desktop.UI
             string activePresetId = mv.ActivePreset != null ? mv.ActivePreset.PresetId : "IdolShowcase";
             DesktopUiControllerContext.HighlightButtonDictionary(v.MvPresetButtons, activePresetId);
 
-            if (v.MvIntervalToggleLabel != null) v.MvIntervalToggleLabel.text = $"Cuts: {mv.BeatCutInterval} Beats";
+            bool continuousGlide = mv.ActivePreset != null && mv.ActivePreset.ContinuousGlide;
+            if (v.MvIntervalToggleLabel != null)
+            {
+                v.MvIntervalToggleLabel.text = continuousGlide ? "Glide: Continuous" : $"Cuts: {mv.BeatCutInterval} Beats";
+            }
+            if (v.MvIntervalToggleButton != null)
+            {
+                v.MvIntervalToggleButton.interactable = !continuousGlide;
+            }
             if (v.MvDofToggleLabel != null) v.MvDofToggleLabel.text = mv.DofBokehEnabled ? "Bokeh: On" : "Bokeh: Off";
             SetButtonHighlight(v.MvDofToggleButton, mv.DofBokehEnabled, DesktopUiTheme.AccentRose, DesktopUiTheme.TextMuted);
             if (v.MvSparkleToggleLabel != null) v.MvSparkleToggleLabel.text = mv.SparkleBurstsEnabled ? "Sparkles: On" : "Sparkles: Off";
@@ -197,6 +217,63 @@ namespace JoyfulPascal.Desktop.UI
             if (v.MvDirectorToggleLabel != null) v.MvDirectorToggleLabel.text = active ? "Stop AI MV Director" : "Start AI MV Director";
             SetButtonHighlight(v.MvDirectorToggleButton, active, DesktopUiTheme.AccentDanger, DesktopUiTheme.AccentEmerald);
             if (v.MvCancelExportButton != null) v.MvCancelExportButton.interactable = mv.IsExporting;
+            if (v.MvStatusText != null && !mv.IsExporting)
+            {
+                if (active)
+                {
+                    SyncMvLiveStatusIfChanged(v, mv, force: true);
+                }
+                else if (_mvStatusShowingLive)
+                {
+                    _mvStatusShowingLive = false;
+                    _lastMvStatusPresetId = null;
+                    v.MvStatusText.text = "Beat-synced camera cuts for Solo & Group dances (including Night Balcony). PyAV H.264/AAC export.";
+                    v.MvStatusText.color = DesktopUiTheme.TextPrimary;
+                }
+            }
+        }
+
+        private void SyncMvLiveStatusIfChanged(CreativeStudioModalView v, MusicVideoDirectorService mv, bool force = false)
+        {
+            if (v?.MvStatusText == null || mv == null) return;
+            string presetId = mv.ActivePreset != null ? mv.ActivePreset.PresetId : "IdolShowcase";
+            MvShotStyle shot = mv.CurrentShot;
+            int interval = mv.BeatCutInterval;
+            if (!force && _mvStatusShowingLive &&
+                string.Equals(_lastMvStatusPresetId, presetId, StringComparison.Ordinal) &&
+                _lastMvStatusShot == shot &&
+                _lastMvStatusInterval == interval)
+            {
+                return;
+            }
+
+            _mvStatusShowingLive = true;
+            _lastMvStatusPresetId = presetId;
+            _lastMvStatusShot = shot;
+            _lastMvStatusInterval = interval;
+
+            string presetName = mv.ActivePreset != null ? mv.ActivePreset.DisplayName : "Idol Showcase";
+            string modeLabel = mv.ActivePreset != null && mv.ActivePreset.ContinuousGlide
+                ? "continuous glide"
+                : $"{interval}-beat hard cuts";
+            v.MvStatusText.text = $"Live • {presetName} — {FormatShotLabel(shot)} ({modeLabel})";
+            v.MvStatusText.color = DesktopUiTheme.AccentCyan;
+        }
+
+        private static string FormatShotLabel(MvShotStyle shot)
+        {
+            return shot switch
+            {
+                MvShotStyle.WideFormation => "Wide Formation",
+                MvShotStyle.CraneOrbit => "Crane Orbit",
+                MvShotStyle.SoloistCloseUp => "Soloist Close-Up",
+                MvShotStyle.LowHeroPushIn => "Low Hero Push-In",
+                MvShotStyle.DollyPan => "Dolly Pan",
+                MvShotStyle.FootworkGlide => "Footwork Glide",
+                MvShotStyle.FormationDiagonal => "Formation Diagonal",
+                MvShotStyle.OneTakeSteadicam => "One-Take Steadicam",
+                _ => shot.ToString()
+            };
         }
 
         private void SyncWebcamAndPracticeTab(CreativeStudioModalView v)

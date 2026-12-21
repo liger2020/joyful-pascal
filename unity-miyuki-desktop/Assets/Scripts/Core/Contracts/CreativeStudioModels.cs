@@ -78,7 +78,10 @@ namespace JoyfulPascal.Desktop.Creative
         CraneOrbit = 1,
         SoloistCloseUp = 2,
         LowHeroPushIn = 3,
-        DollyPan = 4
+        DollyPan = 4,
+        FootworkGlide = 5,
+        FormationDiagonal = 6,
+        OneTakeSteadicam = 7
     }
 
     [Serializable]
@@ -90,6 +93,8 @@ namespace JoyfulPascal.Desktop.Creative
         public bool DofBokehEnabled = true;
         public bool SparkleWeatherBurst = true;
         public float RollAngleDeg = 3.0f;
+        public bool ContinuousGlide;
+        public float BeatPunchFovDeg;
         public List<MvShotStyle> Shots = new List<MvShotStyle>();
 
         public MvDirectorPreset Clone()
@@ -102,6 +107,8 @@ namespace JoyfulPascal.Desktop.Creative
                 DofBokehEnabled = DofBokehEnabled,
                 SparkleWeatherBurst = SparkleWeatherBurst,
                 RollAngleDeg = RollAngleDeg,
+                ContinuousGlide = ContinuousGlide,
+                BeatPunchFovDeg = BeatPunchFovDeg,
                 Shots = Shots != null ? new List<MvShotStyle>(Shots) : new List<MvShotStyle>()
             };
         }

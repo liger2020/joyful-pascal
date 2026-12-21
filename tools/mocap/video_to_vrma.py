@@ -129,6 +129,7 @@ def process_single_item(
             "--cache-dir", str(cache_dir),
             "--device", args.device,
             "--person-index", str(args.person_index),
+            "--shot-cut-thresh", str(args.shot_cut_thresh),
         ]
         if args.max_frames > 0:
             extract_cmd += ["--max-frames", str(args.max_frames)]
@@ -177,6 +178,8 @@ def process_single_item(
         "--backend", args.backend,
         "--smooth", args.smooth,
         "--speed", str(args.speed),
+        "--camera-mode", args.camera_mode,
+        "--max-spin-deg-per-sec", str(args.max_spin_deg_per_sec),
     ]
     if args.fps > 0.0:
         solve_cmd += ["--fps", str(args.fps)]
@@ -192,8 +195,21 @@ def process_single_item(
         solve_cmd.append("--static-camera")
     else:
         solve_cmd.append("--no-static-camera")
+    if args.skirt_clearance:
+        solve_cmd.append("--skirt-clearance")
+    else:
+        solve_cmd.append("--no-skirt-clearance")
+    if paired_audio_src is not None and paired_audio_src.exists() and paired_audio_src.suffix.lower() == ".wav":
+        solve_cmd += ["--audio-wav", str(paired_audio_src)]
 
     timings["solve_sec"] = round(run_step("Stage B3: Segment-Direction Solver & Foot-Locking", solve_cmd), 2)
+    solver_qa: Optional[Dict[str, object]] = None
+    solved_meta_path = solved_npz.with_suffix(".json")
+    if solved_meta_path.exists():
+        try:
+            solver_qa = json.loads(solved_meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            solver_qa = None
 
     # Step 3: Blender 5.3 retarget & native bpy.ops.export_scene.vrma export
     blender_cmd = [
@@ -210,6 +226,13 @@ def process_single_item(
     if args.no_face:
         blender_cmd.append("--no-face")
     timings["blender_export_sec"] = round(run_step("Stage B4: Blender 5.3 Native VRMA Export", blender_cmd), 2)
+    blender_qa: Optional[Dict[str, object]] = None
+    vrma_meta_path = output_vrma.with_suffix(".vrma_meta.json")
+    if vrma_meta_path.exists():
+        try:
+            blender_qa = json.loads(vrma_meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            blender_qa = None
 
     # Step 4: Copy paired audio next to output .vrma
     paired_audio_out: Optional[Path] = None
@@ -249,10 +272,34 @@ def process_single_item(
         "smooth": args.smooth,
         "butter_cutoff": args.butter_cutoff,
         "fps": args.fps,
+        "target_fps": float(solver_qa["fps"]) if solver_qa and "fps" in solver_qa else args.fps,
+        "native_fps": float(solver_qa["native_fps"]) if solver_qa and "native_fps" in solver_qa else None,
         "speed": args.speed,
         "mirror": bool(args.mirror),
         "no_face": bool(args.no_face),
         "static_camera": bool(args.static_camera),
+        "camera_mode": args.camera_mode,
+        "shot_cut_thresh": float(args.shot_cut_thresh),
+        "max_spin_deg_per_sec": float(args.max_spin_deg_per_sec),
+        "skirt_clearance": bool(args.skirt_clearance),
+        "kpop_preset": bool(args.kpop),
+        "detected_bpm": solver_qa.get("detected_bpm") if solver_qa else None,
+        "solver_qa": {
+            "camera_mode_resolved": solver_qa.get("camera_mode_resolved"),
+            "floor_penetration_frames": solver_qa.get("floor_penetration_frames"),
+            "levitation_ratio": solver_qa.get("levitation_ratio"),
+            "max_stance_slide_mm": solver_qa.get("max_stance_slide_mm"),
+            "max_pelvis_step_deg": solver_qa.get("max_pelvis_step_deg"),
+            "max_head_down_pitch_deg": solver_qa.get("max_head_down_pitch_deg"),
+            "shot_cuts_bridged": solver_qa.get("shot_cuts_bridged"),
+            "turn_safe_clamped_frames": solver_qa.get("turn_safe_clamped_frames"),
+            "wrist_clearance_frames": solver_qa.get("wrist_clearance_frames"),
+        } if solver_qa else None,
+        "blender_qa": {
+            "min_solved_ankle_y_m": blender_qa.get("min_solved_ankle_y_m"),
+            "max_bone_step_deg": blender_qa.get("max_bone_step_deg"),
+            "max_bone_step_bone": blender_qa.get("max_bone_step_bone"),
+        } if blender_qa else None,
         "timings": timings,
     }
     report_path = output_vrma.with_suffix(".pipeline_report.json")
@@ -261,7 +308,7 @@ def process_single_item(
     return report
 
 
-def main() -> int:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert local dance/reference video(s) or SMPL .npz into Miyuki .vrma + paired audio packages."
     )
@@ -271,19 +318,24 @@ def main() -> int:
     parser.add_argument("--backend", type=str, default="rtmw3d", choices=["rtmw3d", "smpl_npz"], help="Pose extraction backend.")
     parser.add_argument("--output", type=Path, default=None, help="Output .vrma filepath (or output directory when using --batch).")
     parser.add_argument("--work-dir", type=Path, default=None, help="Intermediate workspace directory.")
-    parser.add_argument("--fps", type=float, default=0.0, help="Target FPS (0 = keep native video FPS).")
+    parser.add_argument("--fps", type=float, default=None, help="Target FPS (0 or omitted = keep native video FPS; --kpop defaults to 60).")
     parser.add_argument("--max-frames", type=int, default=0, help="Optional max frame cap (0 = full clip).")
     parser.add_argument("--start", type=float, default=0.0, help="Optional trim start time in seconds.")
     parser.add_argument("--end", type=float, default=0.0, help="Optional trim end time in seconds.")
     parser.add_argument("--person-index", type=int, default=0, help="Primary dancer rank index (area * centrality).")
     parser.add_argument("--seed-bbox", type=str, default=None, help="Optional initial tracking bbox `x,y,w,h`.")
     parser.add_argument("--loop", action="store_true", help="Apply whole-clip cyclic root offset & seam blending.")
-    parser.add_argument("--smooth", type=str, default="dance", choices=["dance", "subtle", "raw"], help="Filter preset.")
+    parser.add_argument("--smooth", type=str, default=None, choices=["dance", "subtle", "raw"], help="Filter preset (default: dance).")
     parser.add_argument("--butter-cutoff", type=float, default=None, help="Override Butterworth low-pass cutoff (Hz).")
     parser.add_argument("--speed", type=float, default=1.0, help="Playback speed multiplier.")
     parser.add_argument("--mirror", action="store_true", help="Mirror motion left <-> right.")
     parser.add_argument("--no-face", action="store_true", help="Disable facial expression extraction.")
     parser.add_argument("--static-camera", action=argparse.BooleanOptionalAction, default=True, help="Assume static camera.")
+    parser.add_argument("--camera-mode", type=str, default=None, choices=["auto", "static", "moving", "inplace"], help="Root & zoom camera handling mode (default: auto).")
+    parser.add_argument("--shot-cut-thresh", type=float, default=0.42, help="Shot-cut detector sensitivity for multi-angle K-pop MVs.")
+    parser.add_argument("--max-spin-deg-per-sec", type=float, default=None, help="Turn-safe max pelvis spin rate (deg/s, 0 disables; default: 540).")
+    parser.add_argument("--skirt-clearance", action=argparse.BooleanOptionalAction, default=None, help="Enable anime pleated-skirt/torso wrist clearance (default: enabled).")
+    parser.add_argument("--kpop", action="store_true", help="K-pop choreography MV preset (defaults to auto moving-camera, 60fps Squad upsampling, dance smoothing, 540 deg/s spin limit, skirt clearance; explicit flags override).")
     parser.add_argument("--no-audio", action="store_true", help="Skip paired audio extraction/copy.")
     parser.add_argument("--no-skeleton", action="store_true", help="Skip streaming skeleton-overlay MP4 + contact sheet.")
     parser.add_argument("--skeleton-mp4", type=Path, default=None, help="Explicit path for skeleton overlay MP4.")
@@ -296,7 +348,27 @@ def main() -> int:
     parser.add_argument("--blender", type=Path, default=None, help="Path to Blender 5.3 blender.exe.")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Cached ONNX model directory.")
     parser.add_argument("--vrm", type=Path, default=DEFAULT_VRM_PATH, help="Base VRM 1.0 model path.")
-    args = parser.parse_args()
+    return parser
+
+
+def resolve_cli_options(args: argparse.Namespace) -> argparse.Namespace:
+    """Applies --kpop preset defaults ONLY for options not explicitly specified by the user."""
+    if args.smooth is None:
+        args.smooth = "dance"
+    if args.camera_mode is None:
+        args.camera_mode = "auto"
+    if args.skirt_clearance is None:
+        args.skirt_clearance = True
+    if args.max_spin_deg_per_sec is None:
+        args.max_spin_deg_per_sec = 540.0
+    if args.fps is None:
+        args.fps = 60.0 if args.kpop else 0.0
+    return args
+
+
+def main() -> int:
+    parser = build_arg_parser()
+    args = resolve_cli_options(parser.parse_args())
 
     resolved_paths = resolve_mocap_paths(
         mocap_python=args.mocap_python,

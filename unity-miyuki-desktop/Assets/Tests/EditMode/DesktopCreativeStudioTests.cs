@@ -712,5 +712,154 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(photoSvc.IsBokehDofEnabled, Is.False);
             Assert.That(dof.active, Is.False);
         }
+
+        [Test]
+        public void Upgrade3_KpopMvCameraSystem_PresetsHardCutsOneTakeSpinGuardAndBokeh_WorkCleanly()
+        {
+            // 1. Shared 6-shot curved spline MV camera, constant-radius orbit, Z-clearance guard, beat FOV punch & roll reset
+            Assert.That(MiyukiCameraDirector.BuiltInMvShotCount, Is.EqualTo(6));
+            for (int shot = 0; shot < MiyukiCameraDirector.BuiltInMvShotCount; shot++)
+            {
+                MiyukiCameraDirector.ComputeBuiltInMvShot(
+                    shot, 0.5f, Vector3.zero, 0f,
+                    out Vector3 pos, out Vector3 tgt, out float fov, 0f, out float roll, beatPulse01: 0f);
+                Assert.That(float.IsFinite(pos.x) && float.IsFinite(pos.y) && float.IsFinite(pos.z), Is.True, $"Shot {shot} pos NaN.");
+                Assert.That(float.IsFinite(tgt.x) && float.IsFinite(tgt.y) && float.IsFinite(tgt.z), Is.True, $"Shot {shot} tgt NaN.");
+                Assert.That(fov, Is.InRange(18f, 45f));
+                Assert.That(Mathf.Abs(roll), Is.LessThanOrEqualTo(5f));
+            }
+
+            // Shot 2 constant-radius sweeping orbit maintains nearly uniform radial distance across phase 0 -> 0.5 -> 1
+            MiyukiCameraDirector.ComputeBuiltInMvShot(2, 0.0f, Vector3.zero, 0f, out Vector3 orb0, out _, out _);
+            MiyukiCameraDirector.ComputeBuiltInMvShot(2, 0.5f, Vector3.zero, 0f, out Vector3 orb5, out _, out _);
+            MiyukiCameraDirector.ComputeBuiltInMvShot(2, 1.0f, Vector3.zero, 0f, out Vector3 orb1, out _, out _);
+            float r0 = new Vector2(orb0.x, orb0.z).magnitude;
+            float r5 = new Vector2(orb5.x, orb5.z).magnitude;
+            float r1 = new Vector2(orb1.x, orb1.z).magnitude;
+            Assert.That(Mathf.Abs(r5 - r0), Is.LessThan(0.15f), "Shot 2 orbit must follow curved arc, not flat chord.");
+            Assert.That(Mathf.Abs(r1 - r0), Is.LessThan(0.15f));
+
+            // Shot 3 Z-clearance guard prevents forward dance steps from clipping into close-up lens
+            MiyukiCameraDirector.ComputeBuiltInMvShot(3, 0.5f, new Vector3(0f, 0.9f, 0.55f), 0f, out Vector3 closePos, out _, out _);
+            Assert.That(closePos.z - 0.55f, Is.GreaterThanOrEqualTo(1.80f), "Close-up lens must maintain safe Z clearance.");
+
+            // Beat-pulse focal punch narrows FOV cleanly on strong downbeat
+            MiyukiCameraDirector.ComputeBuiltInMvShot(1, 0.5f, Vector3.zero, 0f, out _, out _, out float fovIdle, 0f, out _, beatPulse01: 0f);
+            MiyukiCameraDirector.ComputeBuiltInMvShot(1, 0.5f, Vector3.zero, 0f, out _, out _, out float fovHit, 0f, out _, beatPulse01: 1f);
+            Assert.That(fovIdle - fovHit, Is.InRange(0.75f, 1.50f));
+
+            // 2. Spin-safe close-up guard, style cycling & clean Dutch roll reset on MiyukiCameraDirector
+            MiyukiUnityBridge bridge = CreateBridgeWithDirectors(out MiyukiCameraDirector camDir, out MiyukiDanceController danceCtrl, out _);
+            var volGo = new GameObject("Upgrade3BokehVol");
+            _created.Add(volGo);
+            var vol = volGo.AddComponent<UnityEngine.Rendering.Volume>();
+            var profile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            _created.Add(profile);
+            var dof = profile.Add<UnityEngine.Rendering.Universal.DepthOfField>(overrides: true);
+            dof.active = false;
+            dof.mode.Override(UnityEngine.Rendering.Universal.DepthOfFieldMode.Off);
+            vol.sharedProfile = profile;
+            Camera cam = bridge.MainCamera;
+            camDir.ConfigureReferences(cam, vol, null);
+
+            Assert.That(camDir.MvCameraStyle, Is.EqualTo(DanceMvCameraStyle.KpopChoreoBroadcast));
+            Assert.That(camDir.CycleMvCameraStyle(), Is.EqualTo(DanceMvCameraStyle.StudioChoomOneTake));
+            Assert.That(camDir.CycleMvCameraStyle(), Is.EqualTo(DanceMvCameraStyle.FixedFullStage));
+            Assert.That(camDir.CycleMvCameraStyle(), Is.EqualTo(DanceMvCameraStyle.KpopChoreoBroadcast));
+
+            camDir.SetDanceMode(true, immediate: true);
+            camDir.SetDynamicMvCamera(true);
+            camDir.PreviewMvShot(2, 0.5f, Vector3.zero);
+            Assert.That(camDir.CurrentMvShotIndex, Is.EqualTo(2));
+            // Advance 4.05s while Miyuki's back is turned (focusForward.z = -1) -> must skip Shot 3 close-up to Shot 4 crane
+            for (int i = 0; i < 45; i++)
+            {
+                camDir.StepDanceCamera(0.1f, i * 0.1f, 0.1f, Vector3.zero, null, new Vector3(0f, 0f, -1f));
+            }
+            Assert.That(camDir.CurrentMvShotIndex, Is.EqualTo(4), "Spin-safe guard must skip back-of-head close-up to Diagonal Crane.");
+
+            // Disabling MV cam or exiting dance resets Dutch roll back to 0 deg
+            camDir.PreviewMvShot(1, 0.25f, Vector3.zero);
+            Assert.That(Mathf.Abs(camDir.GoalRollDeg), Is.GreaterThan(0.5f));
+            camDir.SetDynamicMvCamera(false);
+            Assert.That(camDir.GoalRollDeg, Is.EqualTo(0f).Within(1e-4f));
+            camDir.SetDanceMode(false, immediate: true);
+            Assert.That(camDir.CurrentRollDeg, Is.EqualTo(0f).Within(1e-4f));
+
+            // 3. StudioChoomOneTake continuous glide produces finite, smooth camera motion without teleport cuts (even across audio loop wraps!)
+            camDir.SetDanceMode(true, immediate: true);
+            camDir.SetDynamicMvCamera(true);
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.StudioChoomOneTake);
+            Vector3 prevOneTake = Vector3.zero;
+            for (int f = 0; f < 30; f++)
+            {
+                float wrappedClock = f < 20 ? (19.0f + f * 0.05f) : ((f - 20) * 0.05f);
+                camDir.StepDanceCamera(0.05f, wrappedClock, 0.3f, Vector3.zero, null, Vector3.forward);
+                if (f > 2)
+                {
+                    float jump = Vector3.Distance(prevOneTake, cam.transform.position);
+                    Assert.That(jump, Is.LessThan(0.35f), $"One-Take Steadicam should glide continuously across loop wraps without hard cuts (jump={jump:F3}m at f={f}).");
+                }
+                prevOneTake = cam.transform.position;
+            }
+            camDir.SetDanceMode(false, immediate: true);
+
+            // 4. MusicVideoDirectorService: 5 presets (including KpopChoreo & StudioChoom), live hard-cut vs continuous glide, Bokeh & DoF restore
+            var bus = new CompanionEventBus();
+            var mixer = new MiyukiSoundscapeMixer(Path.Combine(_tempDir, "music_u3"));
+            mixer.Initialize(new CompanionContext(new FakeClock(), bus, bridge));
+            var mv = new MusicVideoDirectorService(bridge, mixer, bus, new MockMvVideoEncoder());
+            try
+            {
+                Assert.That(mv.Presets.Count, Is.EqualTo(5));
+                mv.StartDirector("KpopChoreo", startSoloDanceIfInactive: true);
+                Assert.That(mv.ActivePreset.PresetId, Is.EqualTo("KpopChoreo"));
+                Assert.That(mv.ActivePreset.ContinuousGlide, Is.False);
+                Assert.That(mv.ActivePreset.BeatPunchFovDeg, Is.GreaterThan(0.5f));
+
+                // Beat 0 = WideFormation, Beat 4 = FootworkGlide (live hard cut must snap camera immediately, not lag at WideFormation!)
+                mv.EvaluateShotAtBeat(0.5f, immediate: true);
+                Vector3 widePos = cam.transform.position;
+                mv.EvaluateShotAtBeat(4.1f, immediate: false);
+                Assert.That(mv.CurrentShot, Is.EqualTo(MvShotStyle.FootworkGlide));
+                Assert.That(Vector3.Distance(cam.transform.position, widePos), Is.GreaterThan(0.5f),
+                    "Live K-Pop Choreo beat cut must snap camera cleanly on the beat instead of gliding slowly from WideFormation.");
+                Assert.That(camDir.IsOpticalBokehActive, Is.True, "FootworkGlide should engage Optical Bokeh Eye-AF.");
+
+                // Beat 12 = FormationDiagonal
+                mv.EvaluateShotAtBeat(12.2f, immediate: false);
+                Assert.That(mv.CurrentShot, Is.EqualTo(MvShotStyle.FormationDiagonal));
+
+                // StudioChoom One-Take preset uses ContinuousGlide = true and C-infinity continuous trajectory across EVERY beat boundary (even immediate=true for offline MP4 export!)
+                mv.SelectPreset("StudioChoom");
+                Assert.That(mv.ActivePreset.ContinuousGlide, Is.True);
+                mv.EvaluateShotAtBeat(1.0f, immediate: true);
+                Assert.That(mv.CurrentShot, Is.EqualTo(MvShotStyle.OneTakeSteadicam));
+                Assert.That(camDir.IsOpticalBokehActive, Is.True);
+
+                float[] boundaryPairs = { 7.95f, 8.05f, 15.95f, 16.05f, 23.95f, 24.05f };
+                for (int k = 0; k < boundaryPairs.Length; k += 2)
+                {
+                    mv.EvaluateShotAtBeat(boundaryPairs[k], immediate: true);
+                    Vector3 pBefore = cam.transform.position;
+                    mv.EvaluateShotAtBeat(boundaryPairs[k + 1], immediate: true);
+                    Vector3 pAfter = cam.transform.position;
+                    float boundaryJump = Vector3.Distance(pBefore, pAfter);
+                    Assert.That(boundaryJump, Is.LessThan(0.25f),
+                        $"StudioChoom One-Take must never teleport across beat {boundaryPairs[k]:F2}->{boundaryPairs[k + 1]:F2} (jump={boundaryJump:F3}m).");
+                    Assert.That(mv.CurrentShot, Is.EqualTo(MvShotStyle.OneTakeSteadicam));
+                    Assert.That(camDir.IsOpticalBokehActive, Is.True, "StudioChoom One-Take must keep Optical Bokeh continuously active.");
+                }
+
+                mv.StopDirector();
+                Assert.That(camDir.IsOpticalBokehActive, Is.False);
+                Assert.That(dof.active, Is.False, "Stopping MV Director must cleanly restore prior Off DoF state.");
+            }
+            finally
+            {
+                mv.Dispose();
+                mixer.Dispose();
+            }
+        }
     }
 }

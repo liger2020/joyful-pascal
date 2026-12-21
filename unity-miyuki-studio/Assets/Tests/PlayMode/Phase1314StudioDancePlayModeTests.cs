@@ -469,6 +469,60 @@ namespace JoyfulPascal.Companion.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator StudioPlayMode_Upgrade3_KpopMvCamera_ZeroGc_AndBroadcastStyles_WorkCleanly()
+        {
+            SceneManager.LoadScene("SampleScene", LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = UnityEngine.Object.FindAnyObjectByType<MiyukiDanceController>();
+            var camDir = bridge != null ? bridge.CameraDirector : null;
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(dance, Is.Not.Null);
+            Assert.That(camDir, Is.Not.Null);
+
+            dance.EnterDanceMode(MiyukiDanceController.CrystalIdolStepId, DanceStageMode.CrystalHoloStage, autoPlayMusic: false);
+            camDir.SetDynamicMvCamera(true);
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.KpopChoreoBroadcast);
+            for (int i = 0; i < 26 && dance.IsDanceCrossFading; i++)
+            {
+                dance.StepDancePose(1f / 60f);
+                yield return null;
+            }
+            Assert.That(dance.IsDanceCrossFading, Is.False);
+            dance.StepDancePose(1f / 60f);
+            Assert.That(() =>
+            {
+                dance.StepDancePose(1f / 60f);
+            }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory(),
+                "Studio Upgrade 3 KpopChoreoBroadcast step must allocate ZERO GC memory.");
+
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.StudioChoomOneTake);
+            for (int i = 0; i < 6; i++)
+            {
+                dance.StepDancePose(1f / 60f);
+                yield return null;
+            }
+            Assert.That(() =>
+            {
+                dance.StepDancePose(1f / 60f);
+            }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory(),
+                "Studio Upgrade 3 StudioChoomOneTake step must allocate ZERO GC memory.");
+
+            for (int shot = 0; shot < MiyukiCameraDirector.BuiltInMvShotCount; shot++)
+            {
+                camDir.PreviewMvShot(shot, 0.5f, bridge.GetHipsWorldPosition());
+                yield return null;
+            }
+
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.KpopChoreoBroadcast);
+            dance.ExitDanceMode();
+            yield return null;
+            Assert.That(camDir.CurrentRollDeg, Is.EqualTo(0f).Within(1e-4f));
+        }
+
         private static byte[] BuildStudioPlayModeIkSpinVmd()
         {
             using var ms = new MemoryStream();

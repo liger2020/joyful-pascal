@@ -400,6 +400,63 @@ namespace JoyfulPascal.Companion.Tests.EditMode
                 $"Studio post-dance standing exit must keep weight on supporting left leg (L={postExitLKnee:F2}, R={postExitRKnee:F2}).");
         }
 
+        [Test]
+        public void Studio_Upgrade3_KpopMvCamera_SixShots_Styles_SpinGuard_AndRollReset_Parity()
+        {
+            EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var camDir = bridge != null ? bridge.CameraDirector : null;
+            Assert.That(camDir, Is.Not.Null);
+
+            Assert.That(MiyukiCameraDirector.BuiltInMvShotCount, Is.EqualTo(6));
+            for (int shot = 0; shot < MiyukiCameraDirector.BuiltInMvShotCount; shot++)
+            {
+                MiyukiCameraDirector.ComputeBuiltInMvShot(
+                    shot, 0.5f, Vector3.zero, 0f,
+                    out Vector3 pos, out Vector3 tgt, out float fov, 0f, out float roll, beatPulse01: 0.8f);
+                Assert.That(float.IsFinite(pos.x) && float.IsFinite(pos.y) && float.IsFinite(pos.z), Is.True);
+                Assert.That(float.IsFinite(tgt.x) && float.IsFinite(tgt.y) && float.IsFinite(tgt.z), Is.True);
+                Assert.That(fov, Is.InRange(18f, 45f));
+                Assert.That(Mathf.Abs(roll), Is.LessThanOrEqualTo(5f));
+            }
+
+            Assert.That(camDir.CycleMvCameraStyle(), Is.EqualTo(DanceMvCameraStyle.StudioChoomOneTake));
+            Assert.That(camDir.CycleMvCameraStyle(), Is.EqualTo(DanceMvCameraStyle.FixedFullStage));
+            Assert.That(camDir.CycleMvCameraStyle(), Is.EqualTo(DanceMvCameraStyle.KpopChoreoBroadcast));
+
+            camDir.SetDanceMode(true, immediate: true);
+            camDir.SetDynamicMvCamera(true);
+            camDir.PreviewMvShot(2, 0.5f, Vector3.zero);
+            for (int i = 0; i < 45; i++)
+            {
+                camDir.StepDanceCamera(0.1f, i * 0.1f, 0.1f, Vector3.zero, null, new Vector3(0f, 0f, -1f));
+            }
+            Assert.That(camDir.CurrentMvShotIndex, Is.EqualTo(4), "Studio spin-safe close-up guard must advance to Shot 4 Diagonal Crane.");
+
+            camDir.SetDanceMode(false, immediate: true);
+            Assert.That(camDir.CurrentRollDeg, Is.EqualTo(0f).Within(1e-4f));
+
+            // Verify StudioChoomOneTake glides monotonically across audio loop wraps (20.0s -> 0.0s)
+            camDir.SetDanceMode(true, immediate: true);
+            camDir.SetDynamicMvCamera(true);
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.StudioChoomOneTake);
+            Camera studioCam = bridge.MainCamera;
+            Vector3 prevPos = Vector3.zero;
+            for (int f = 0; f < 25; f++)
+            {
+                float wrapped = f < 15 ? (19.5f + f * 0.05f) : ((f - 15) * 0.05f);
+                camDir.StepDanceCamera(0.05f, wrapped, 0.25f, Vector3.zero, null, Vector3.forward);
+                if (f > 2 && studioCam != null)
+                {
+                    Assert.That(Vector3.Distance(prevPos, studioCam.transform.position), Is.LessThan(0.35f),
+                        "Studio StudioChoomOneTake must not lurch when dance audio loops back to 0.");
+                }
+                if (studioCam != null) prevPos = studioCam.transform.position;
+            }
+            camDir.SetMvCameraStyle(DanceMvCameraStyle.KpopChoreoBroadcast);
+            camDir.SetDanceMode(false, immediate: true);
+        }
+
         private static byte[] BuildSampleVmdBytes()
         {
             using var ms = new MemoryStream();

@@ -300,7 +300,9 @@ namespace JoyfulPascal.Desktop.UI
             {
                 ("Idol Showcase", "IdolShowcase"),
                 ("Balcony Ballad", "BalconyBallad"),
-                ("High Energy", "HighEnergyCut")
+                ("High Energy", "HighEnergyCut"),
+                ("K-Pop Choreo", "KpopChoreo"),
+                ("One-Take Glide", "StudioChoom")
             }, 3, DesktopUiTheme.TextPrimary, v.MvPresetButtons);
 
             RectTransform optsRow = DesktopUiTheme.CreateRow("MvOptsRow", col, 4f, 25f);

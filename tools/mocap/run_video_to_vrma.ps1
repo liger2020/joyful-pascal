@@ -37,6 +37,12 @@ param(
     [switch]$Mirror,
     [switch]$NoFace,
     [switch]$NoStaticCamera,
+    [ValidateSet("auto", "static", "moving", "inplace")]
+    [string]$CameraMode = "auto",
+    [double]$ShotCutThresh = 0.42,
+    [double]$MaxSpinDegPerSec = 540.0,
+    [switch]$NoSkirtClearance,
+    [switch]$Kpop,
 
     [switch]$Loop,
     [switch]$NoAudio,
@@ -103,13 +109,13 @@ if (-not (Test-Path $blenderExe)) {
 $cliArgs = @(
     (Join-Path $scriptDir "video_to_vrma.py"),
     "--backend", $Backend,
-    "--fps", "$Fps",
-    "--smooth", $Smooth,
     "--speed", "$Speed",
     "--person-index", "$PersonIndex",
     "--mocap-python", $mocapPy,
     "--blender", $blenderExe
 )
+if ($PSBoundParameters.ContainsKey("Fps")) { $cliArgs += @("--fps", "$Fps") }
+if ($PSBoundParameters.ContainsKey("Smooth")) { $cliArgs += @("--smooth", $Smooth) }
 
 if (-not [string]::IsNullOrWhiteSpace($resolvedCache)) {
     $cliArgs += @("--cache-dir", $resolvedCache)
@@ -140,6 +146,11 @@ if ($Loop) { $cliArgs += "--loop" }
 if ($Mirror) { $cliArgs += "--mirror" }
 if ($NoFace) { $cliArgs += "--no-face" }
 if ($NoStaticCamera) { $cliArgs += "--no-static-camera" }
+if ($PSBoundParameters.ContainsKey("CameraMode")) { $cliArgs += @("--camera-mode", $CameraMode) }
+$cliArgs += @("--shot-cut-thresh", "$ShotCutThresh")
+if ($PSBoundParameters.ContainsKey("MaxSpinDegPerSec")) { $cliArgs += @("--max-spin-deg-per-sec", "$MaxSpinDegPerSec") }
+if ($NoSkirtClearance) { $cliArgs += "--no-skirt-clearance" }
+if ($Kpop) { $cliArgs += "--kpop" }
 if ($NoAudio) { $cliArgs += "--no-audio" }
 if ($NoSkeleton) { $cliArgs += "--no-skeleton" }
 if ($PreviewFilmstrip) { $cliArgs += "--preview-filmstrip" }

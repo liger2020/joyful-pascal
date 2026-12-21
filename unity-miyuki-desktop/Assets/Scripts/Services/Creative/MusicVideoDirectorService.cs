@@ -277,6 +277,41 @@ namespace JoyfulPascal.Desktop.Creative
                     MvShotStyle.DollyPan,
                     MvShotStyle.WideFormation
                 }
+            },
+            new MvDirectorPreset
+            {
+                PresetId = "KpopChoreo",
+                DisplayName = "K-Pop Choreo",
+                BeatCutInterval = 4,
+                DofBokehEnabled = true,
+                SparkleWeatherBurst = true,
+                RollAngleDeg = 3.6f,
+                ContinuousGlide = false,
+                BeatPunchFovDeg = 1.4f,
+                Shots = new List<MvShotStyle>
+                {
+                    MvShotStyle.WideFormation,
+                    MvShotStyle.FootworkGlide,
+                    MvShotStyle.LowHeroPushIn,
+                    MvShotStyle.FormationDiagonal,
+                    MvShotStyle.SoloistCloseUp,
+                    MvShotStyle.CraneOrbit
+                }
+            },
+            new MvDirectorPreset
+            {
+                PresetId = "StudioChoom",
+                DisplayName = "One-Take Glide",
+                BeatCutInterval = 8,
+                DofBokehEnabled = true,
+                SparkleWeatherBurst = true,
+                RollAngleDeg = 2.4f,
+                ContinuousGlide = true,
+                BeatPunchFovDeg = 0.9f,
+                Shots = new List<MvShotStyle>
+                {
+                    MvShotStyle.OneTakeSteadicam
+                }
             }
         };
 
@@ -295,6 +330,7 @@ namespace JoyfulPascal.Desktop.Creative
         private bool _sparkleBurstsEnabled = true;
         private int _beatCutInterval = 4;
         private int _lastShotStep = -1;
+        private MvShotStyle _latchedShotForStep = MvShotStyle.WideFormation;
         private MvShotStyle _currentShot = MvShotStyle.WideFormation;
         private int _currentShotIndex;
         private int _currentBeatIndex;
@@ -365,6 +401,7 @@ namespace JoyfulPascal.Desktop.Creative
                     _beatCutInterval = _activePreset.BeatCutInterval;
                     _dofBokehEnabled = _activePreset.DofBokehEnabled;
                     _sparkleBurstsEnabled = _activePreset.SparkleWeatherBurst;
+                    _lastShotStep = -1;
                     if (_isDirectorActive) EvaluateShotAtCurrentClock(immediate: true);
                     _eventBus?.Publish(new CreativeStudioStateChangedEvent($"MV preset: {_activePreset.DisplayName}"));
                     return;
@@ -425,12 +462,39 @@ namespace JoyfulPascal.Desktop.Creative
                 shots = BuiltInPresets[0].Shots;
             }
 
+            bool isContinuousGlide = _activePreset != null && _activePreset.ContinuousGlide;
             _currentBeatIndex = beatIdx;
-            _currentShotIndex = shotStep % shots.Count;
-            _currentShot = shots[_currentShotIndex];
-            _currentShotPhase01 = Mathf.Clamp01((safeBeatFloat - shotStep * interval) / interval);
+            _currentShotIndex = isContinuousGlide ? 0 : (shotStep % shots.Count);
+            _currentShotPhase01 = isContinuousGlide
+                ? Mathf.Repeat(safeBeatFloat / 16f, 1f)
+                : Mathf.Clamp01((safeBeatFloat - shotStep * interval) / interval);
 
             bool shotCut = shotStep != _lastShotStep;
+            MvShotStyle resolvedShot = isContinuousGlide ? MvShotStyle.OneTakeSteadicam : shots[_currentShotIndex];
+            if (!isContinuousGlide)
+            {
+                if (shotCut || immediate)
+                {
+                    // Spin-safe close-up guard latched on shot entry so the camera never oscillates mid-phrase
+                    bool useSpinGuard = _activePreset != null &&
+                        (string.Equals(_activePreset.PresetId, "KpopChoreo", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(_activePreset.PresetId, "HighEnergyCut", StringComparison.OrdinalIgnoreCase));
+                    if (resolvedShot == MvShotStyle.SoloistCloseUp && useSpinGuard && IsDancerFacingAwayFromFrontCamera())
+                    {
+                        resolvedShot = MvShotStyle.FormationDiagonal;
+                    }
+                    _latchedShotForStep = resolvedShot;
+                }
+                else
+                {
+                    resolvedShot = _latchedShotForStep;
+                }
+            }
+            else
+            {
+                _latchedShotForStep = resolvedShot;
+            }
+            _currentShot = resolvedShot;
             _lastShotStep = shotStep;
 
             if (shotCut && _sparkleBurstsEnabled && (shotStep % 2) == 0)
@@ -440,50 +504,111 @@ namespace JoyfulPascal.Desktop.Creative
 
             ResolveFramingAnchors(out Vector3 focusCenter, out float distMeters, out Vector3? soloistPelvis);
             float eyeOffset = _cameraDirector != null ? _cameraDirector.EyeLevelOffsetMeters : 0f;
-            ComputeShotCameraPose(
-                _currentShot,
-                _currentShotPhase01,
-                focusCenter,
-                distMeters,
-                soloistPelvis,
-                _activePreset != null ? _activePreset.RollAngleDeg : 3.0f,
-                _dofBokehEnabled,
-                out Vector3 camPos,
-                out Vector3 camTarget,
-                out float fov,
-                out float rollDeg,
-                out float? dofStart,
-                out float? dofEnd,
-                out float? dofMaxRadius,
-                eyeOffset);
+            float beatSubPhase = Mathf.Clamp01(safeBeatFloat - beatIdx);
+            float beatPulse01 = Mathf.Exp(-beatSubPhase * 5.2f);
+            float beatPunchDeg = (_activePreset != null && _activePreset.BeatPunchFovDeg > 0f)
+                ? _activePreset.BeatPunchFovDeg * beatPulse01
+                : 0f;
+
+            Vector3 camPos;
+            Vector3 camTarget;
+            float fov;
+            float rollDeg;
+            float? dofStart;
+            float? dofEnd;
+            float? dofMaxRadius;
+            if (isContinuousGlide)
+            {
+                ComputeOneTakeContinuousPose(
+                    safeBeatFloat,
+                    focusCenter,
+                    distMeters,
+                    _activePreset != null ? _activePreset.RollAngleDeg : 2.4f,
+                    _dofBokehEnabled,
+                    out camPos,
+                    out camTarget,
+                    out fov,
+                    out rollDeg,
+                    out dofStart,
+                    out dofEnd,
+                    out dofMaxRadius,
+                    eyeOffset,
+                    beatPunchDeg);
+            }
+            else
+            {
+                ComputeShotCameraPose(
+                    _currentShot,
+                    _currentShotPhase01,
+                    focusCenter,
+                    distMeters,
+                    soloistPelvis,
+                    _activePreset != null ? _activePreset.RollAngleDeg : 3.0f,
+                    _dofBokehEnabled,
+                    out camPos,
+                    out camTarget,
+                    out fov,
+                    out rollDeg,
+                    out dofStart,
+                    out dofEnd,
+                    out dofMaxRadius,
+                    eyeOffset,
+                    beatPunchDeg);
+            }
 
             bool useOpticalBokeh = _dofBokehEnabled &&
                 (_currentShot == MvShotStyle.SoloistCloseUp ||
                  _currentShot == MvShotStyle.LowHeroPushIn ||
-                 _currentShot == MvShotStyle.CraneOrbit);
+                 _currentShot == MvShotStyle.CraneOrbit ||
+                 _currentShot == MvShotStyle.OneTakeSteadicam ||
+                 _currentShot == MvShotStyle.FootworkGlide);
+
+            // Crisp beat-synced hard cut in live mode for cut-based presets; continuous glide for One-Take Steadicam presets
+            bool snapHardCut = immediate || (shotCut && !isContinuousGlide);
 
             _cameraDirector?.SetExternalCameraOverride(
                 camPos,
                 camTarget,
                 fov,
                 rollDeg,
-                immediate: immediate,
+                immediate: snapHardCut,
                 dofStart: useOpticalBokeh ? (float?)null : dofStart,
                 dofEnd: useOpticalBokeh ? (float?)null : dofEnd,
                 dofMaxRadius: useOpticalBokeh ? (float?)null : dofMaxRadius);
 
             if (useOpticalBokeh && _cameraDirector != null)
             {
-                float aperture = _currentShot == MvShotStyle.SoloistCloseUp ? 2.0f
-                    : (_currentShot == MvShotStyle.LowHeroPushIn ? 2.8f : 4.2f);
-                float focalMm = _currentShot == MvShotStyle.SoloistCloseUp ? 75f
-                    : (_currentShot == MvShotStyle.LowHeroPushIn ? 55f : 42f);
+                float aperture;
+                float focalMm;
+                switch (_currentShot)
+                {
+                    case MvShotStyle.SoloistCloseUp:
+                        aperture = 2.0f;
+                        focalMm = 75f;
+                        break;
+                    case MvShotStyle.LowHeroPushIn:
+                        aperture = 2.8f;
+                        focalMm = 55f;
+                        break;
+                    case MvShotStyle.OneTakeSteadicam:
+                        aperture = 3.2f;
+                        focalMm = 50f;
+                        break;
+                    case MvShotStyle.FootworkGlide:
+                        aperture = 3.6f;
+                        focalMm = 45f;
+                        break;
+                    default:
+                        aperture = 4.2f;
+                        focalMm = 42f;
+                        break;
+                }
                 _cameraDirector.SetBokehDofOverride(
                     autoFocusEye: true,
                     manualFocusDistanceMeters: Vector3.Distance(camPos, camTarget),
                     apertureFStop: aperture,
                     focalLengthMm: focalMm,
-                    immediate: immediate || shotCut,
+                    immediate: snapHardCut,
                     ownedByExternalOverride: true);
             }
             else
@@ -527,7 +652,8 @@ namespace JoyfulPascal.Desktop.Creative
             out float? dofStart,
             out float? dofEnd,
             out float? dofMaxRadius,
-            float eyeLevelOffsetMeters = 0f)
+            float eyeLevelOffsetMeters = 0f,
+            float beatPunchFovDeg = 0f)
         {
             float p = Mathf.Clamp01(phase01);
             float easedP = Mathf.SmoothStep(0f, 1f, p);
@@ -609,6 +735,63 @@ namespace JoyfulPascal.Desktop.Creative
                     break;
                 }
 
+                case MvShotStyle.FootworkGlide:
+                {
+                    // Low stage-level sweeping arc showcasing grounded K-pop footwork & floor reflections with full head-to-boot framing
+                    float yFoot = Mathf.Max(0.46f, focusCenter.y - 0.34f) + eyeShift * 0.30f;
+                    Vector3 w0 = new Vector3(focusCenter.x - 1.08f, yFoot, focusCenter.z + dist * 1.04f);
+                    Vector3 w1 = new Vector3(focusCenter.x - 0.36f, yFoot + 0.03f, focusCenter.z + dist * 0.98f);
+                    Vector3 w2 = new Vector3(focusCenter.x + 0.36f, yFoot + 0.06f, focusCenter.z + dist * 0.98f);
+                    Vector3 w3 = new Vector3(focusCenter.x + 1.08f, yFoot + 0.09f, focusCenter.z + dist * 1.04f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    camTarget = new Vector3(focusCenter.x, Mathf.Max(0.58f, focusCenter.y - 0.22f) + eyeShift * 0.35f, focusCenter.z);
+                    fov = 29.5f;
+                    rollDeg = Mathf.Lerp(maxRollDeg * 0.55f, -maxRollDeg * 0.55f, easedP);
+                    if (dofBokehEnabled)
+                    {
+                        dofStart = 2.65f;
+                        dofEnd = 7.20f;
+                        dofMaxRadius = 0.75f;
+                    }
+                    break;
+                }
+
+                case MvShotStyle.FormationDiagonal:
+                {
+                    // Elevated 3/4 diagonal K-pop choreography crane sweep with full head-to-boot HUD clearance
+                    float yHigh = focusCenter.y + 0.78f + eyeShift * 0.45f;
+                    Vector3 w0 = new Vector3(focusCenter.x - 1.56f, yHigh, focusCenter.z + dist * 0.99f);
+                    Vector3 w1 = new Vector3(focusCenter.x - 1.20f, yHigh - 0.05f, focusCenter.z + dist * 0.96f);
+                    Vector3 w2 = new Vector3(focusCenter.x - 0.86f, yHigh - 0.11f, focusCenter.z + dist * 0.93f);
+                    Vector3 w3 = new Vector3(focusCenter.x - 0.54f, yHigh - 0.16f, focusCenter.z + dist * 0.90f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    camTarget = focusCenter + new Vector3(0f, -0.14f + eyeShift * 0.45f, 0f);
+                    fov = 29f;
+                    rollDeg = Mathf.Lerp(-maxRollDeg * 0.50f, maxRollDeg * 0.40f, easedP);
+                    break;
+                }
+
+                case MvShotStyle.OneTakeSteadicam:
+                {
+                    // Studio Choom-style continuous Steadicam push-orbit-pull glide
+                    float yMid = focusCenter.y + 0.12f + eyeShift * 0.50f;
+                    Vector3 w0 = new Vector3(focusCenter.x - 0.92f, yMid + 0.10f, focusCenter.z + dist * 0.92f);
+                    Vector3 w1 = new Vector3(focusCenter.x - 0.24f, yMid - 0.04f, focusCenter.z + dist * 0.74f);
+                    Vector3 w2 = new Vector3(focusCenter.x + 0.36f, yMid + 0.02f, focusCenter.z + dist * 0.72f);
+                    Vector3 w3 = new Vector3(focusCenter.x + 0.96f, yMid + 0.14f, focusCenter.z + dist * 0.88f);
+                    camPos = MiyukiCameraSplineEvaluator.EvaluateArcLength4(w0, w1, w2, w3, easedP);
+                    camTarget = focusCenter + new Vector3(Mathf.Lerp(-0.08f, 0.08f, easedP), 0.06f + eyeShift * 0.50f, 0f);
+                    fov = Mathf.Lerp(29.5f, 26.8f, Mathf.Sin(easedP * Mathf.PI));
+                    rollDeg = Mathf.Sin((easedP - 0.5f) * Mathf.PI) * maxRollDeg * 0.75f;
+                    if (dofBokehEnabled)
+                    {
+                        dofStart = 2.50f;
+                        dofEnd = 6.80f;
+                        dofMaxRadius = 0.80f;
+                    }
+                    break;
+                }
+
                 case MvShotStyle.WideFormation:
                 default:
                     camTarget = focusCenter + new Vector3(0f, eyeShift * 0.4f, 0f);
@@ -616,6 +799,61 @@ namespace JoyfulPascal.Desktop.Creative
                     fov = 31f;
                     rollDeg = 0f;
                     break;
+            }
+
+            if (beatPunchFovDeg > 1e-4f)
+            {
+                fov = Mathf.Clamp(fov - Mathf.Clamp(beatPunchFovDeg, 0f, 3.5f), 18f, 45f);
+            }
+        }
+
+        public static void ComputeOneTakeContinuousPose(
+            float beatFloat,
+            Vector3 focusCenter,
+            float distanceMeters,
+            float maxRollDeg,
+            bool dofBokehEnabled,
+            out Vector3 camPos,
+            out Vector3 camTarget,
+            out float fov,
+            out float rollDeg,
+            out float? dofStart,
+            out float? dofEnd,
+            out float? dofMaxRadius,
+            float eyeLevelOffsetMeters = 0f,
+            float beatPunchFovDeg = 0f)
+        {
+            float dist = Mathf.Clamp(distanceMeters, 2.2f, 12f);
+            float eyeShift = Mathf.Clamp(eyeLevelOffsetMeters, AvatarCalibrationProfile.MinEyeLevelOffsetMeters, AvatarCalibrationProfile.MaxEyeLevelOffsetMeters);
+            float theta16 = Mathf.Max(0f, beatFloat) * (Mathf.PI * 2f / 16f);
+
+            float yaw = 0.38f * Mathf.Sin(theta16);
+            float orbitDist = dist * (0.92f - 0.13f * Mathf.Cos(theta16 * 2f));
+            float camY = focusCenter.y + 0.06f + eyeShift * 0.45f + 0.18f * Mathf.Sin(theta16);
+
+            camPos = new Vector3(
+                focusCenter.x + Mathf.Sin(yaw) * orbitDist,
+                camY,
+                focusCenter.z + Mathf.Cos(yaw) * orbitDist);
+            camTarget = focusCenter + new Vector3(Mathf.Sin(theta16) * 0.06f, -0.02f + eyeShift * 0.45f, 0f);
+            fov = Mathf.Lerp(29.2f, 27.2f, 0.5f + 0.5f * Mathf.Cos(theta16 * 2f));
+            if (beatPunchFovDeg > 1e-4f)
+            {
+                fov = Mathf.Clamp(fov - Mathf.Clamp(beatPunchFovDeg, 0f, 3.5f), 18f, 45f);
+            }
+            rollDeg = Mathf.Sin(theta16) * maxRollDeg * 0.78f;
+
+            if (dofBokehEnabled)
+            {
+                dofStart = 2.50f;
+                dofEnd = 6.80f;
+                dofMaxRadius = 0.80f;
+            }
+            else
+            {
+                dofStart = null;
+                dofEnd = null;
+                dofMaxRadius = null;
             }
         }
 
@@ -873,6 +1111,24 @@ namespace JoyfulPascal.Desktop.Creative
             return 120f;
         }
 
+        private bool IsDancerFacingAwayFromFrontCamera()
+        {
+            if (_bridge == null) return false;
+            Transform lHip = _bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform rHip = _bridge.GetHumanoidBoneTransform(HumanBodyBones.RightUpperLeg);
+            if (lHip != null && rHip != null)
+            {
+                Vector3 right = rHip.position - lHip.position;
+                right.y = 0f;
+                if (right.sqrMagnitude > 1e-5f)
+                {
+                    Vector3 fwd = Vector3.Cross(right, Vector3.up).normalized;
+                    return fwd.z < -0.25f;
+                }
+            }
+            return false;
+        }
+
         private void ResolveFramingAnchors(out Vector3 focusCenter, out float distMeters, out Vector3? soloistPelvis)
         {
             GroupDanceDirector groupDir = ResolveGroupDirector();
@@ -886,7 +1142,7 @@ namespace JoyfulPascal.Desktop.Creative
             }
 
             Vector3 hips = _bridge != null ? _bridge.GetHipsWorldPosition() : new Vector3(0f, 0.92f, 0f);
-            focusCenter = new Vector3(hips.x * 0.45f, 0.84f, hips.z * 0.25f);
+            focusCenter = new Vector3(Mathf.Clamp(hips.x * 0.45f, -0.40f, 0.40f), 0.84f, Mathf.Clamp(hips.z * 0.25f, -0.30f, 0.30f));
             distMeters = 4.35f;
             soloistPelvis = hips;
         }

@@ -95,6 +95,10 @@ namespace JoyfulPascal.Miyuki.Core
         private VmdMotionData _activeVmdData;
         private VmdMotionData _activeCameraVmdData;
         private VrmaMotionClip _activeVrmaClip;
+        private Animator _cachedForwardAnimator;
+        private Transform _cachedLeftUpperLeg;
+        private Transform _cachedRightUpperLeg;
+        private Transform _cachedHipsTransform;
         private ChoreographySequenceDto _activeChoreography;
         private int _activeChoreographyBeatIndex = -1;
         private string _lastChoreographyMoveId;
@@ -942,7 +946,45 @@ namespace JoyfulPascal.Miyuki.Core
             }
             StepDanceFacialAndLipMotion(safeDt, beatPulse, beatCount, vocalEnergy);
             backdropController?.SetDanceAudioVisuals(beatPulse, eqBands);
-            cameraDirector?.StepDanceCamera(safeDt, _danceTimeSec, beatPulse, poseHost.GetHipsWorldPosition(), _activeCameraVmdData);
+            if (cameraDirector != null)
+            {
+                Vector3? dancerFwd = TryComputeDancerWorldForward();
+                cameraDirector.StepDanceCamera(safeDt, _danceTimeSec, beatPulse, poseHost.GetHipsWorldPosition(), _activeCameraVmdData, dancerFwd);
+            }
+        }
+
+        private Vector3? TryComputeDancerWorldForward()
+        {
+            Animator anim = _context?.Animator;
+            if (anim != _cachedForwardAnimator)
+            {
+                _cachedForwardAnimator = anim;
+                if (anim != null && anim.isHuman)
+                {
+                    _cachedLeftUpperLeg = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                    _cachedRightUpperLeg = anim.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+                    _cachedHipsTransform = anim.GetBoneTransform(HumanBodyBones.Hips);
+                }
+                else
+                {
+                    _cachedLeftUpperLeg = null;
+                    _cachedRightUpperLeg = null;
+                    _cachedHipsTransform = _context?.PoseCompositor?.HipsBone;
+                }
+            }
+
+            if (_cachedLeftUpperLeg != null && _cachedRightUpperLeg != null)
+            {
+                Vector3 right = _cachedRightUpperLeg.position - _cachedLeftUpperLeg.position;
+                right.y = 0f;
+                if (right.sqrMagnitude > 1e-5f)
+                {
+                    Vector3 fwd = Vector3.Cross(right, Vector3.up);
+                    if (fwd.sqrMagnitude > 1e-5f) return fwd.normalized;
+                }
+            }
+            Transform hips = _cachedHipsTransform != null ? _cachedHipsTransform : _context?.PoseCompositor?.HipsBone;
+            return hips != null ? hips.forward : (Vector3?)null;
         }
 
         public void ApplySeatedMusicGrooveOverlay(float dt)
