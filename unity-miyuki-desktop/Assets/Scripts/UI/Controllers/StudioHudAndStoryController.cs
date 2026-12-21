@@ -49,9 +49,11 @@ namespace JoyfulPascal.Desktop.UI
         private bool _storyTypewriterCompleted = true;
         private float _pomoTipPulsePhase;
         private float _lastUiHoverTickRealtime = -10f;
+        private readonly StudioWorkspaceModeSection _workspaceModes = new StudioWorkspaceModeSection();
 
         public ActiveDrawer DrawerKind => ActiveDrawer.None;
         public GameObject RootObject => _ctx?.View?.StudioHudRoot;
+        public DesktopWorkspaceMode ActiveWorkspaceMode => _workspaceModes.ActiveMode;
 
         public bool IsZenMode => _isZenMode;
         public bool IsCinemaHudPinned => _isCinemaHudPinned;
@@ -86,6 +88,7 @@ namespace JoyfulPascal.Desktop.UI
         public void Bind(DesktopUiControllerContext context)
         {
             _ctx = context;
+            _workspaceModes.Bind(_ctx);
             DesktopUiView view = _ctx?.View;
             if (view == null) return;
 
@@ -123,8 +126,16 @@ namespace JoyfulPascal.Desktop.UI
         {
             ApplyZenModeUi(_ctx?.DesktopSettings != null && _ctx.DesktopSettings.hudZenMode);
             UpdateStudioClock(force: true);
+            _workspaceModes.ApplyVisualState();
             UpdateStudioPillDockHighlights();
             UpdateStoryUi();
+        }
+
+        public void SetWorkspaceMode(DesktopWorkspaceMode mode)
+        {
+            ResetPointerIdle();
+            _workspaceModes.SetMode(mode);
+            UpdateStudioPillDockHighlights();
         }
 
         public void Tick(float dt)
@@ -260,6 +271,7 @@ namespace JoyfulPascal.Desktop.UI
             ActiveDrawer active = _ctx.ActiveDrawer;
             bool storyActive = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;
             bool danceActive = _ctx.Bridge?.DanceController != null && _ctx.Bridge.DanceController.IsDanceActive;
+            _workspaceModes.SyncModeForDrawer(active, danceActive, storyActive);
 
             SetDockActive(view.PillDockScheduleButton, active == ActiveDrawer.Schedule);
             SetDockActive(view.PillDockEnvButton, active == ActiveDrawer.Environment);
@@ -354,7 +366,8 @@ namespace JoyfulPascal.Desktop.UI
 
         private void OnStoryOrChatClicked()
         {
-            if (_ctx.StoryController != null && !_ctx.StoryController.IsStoryActive && _ctx.ActiveDrawer != ActiveDrawer.Chat)
+            if (_workspaceModes.ActiveMode != DesktopWorkspaceMode.Assistant &&
+                _ctx.StoryController != null && !_ctx.StoryController.IsStoryActive && _ctx.ActiveDrawer != ActiveDrawer.Chat)
             {
                 _ctx.StoryController.TriggerFloatingIndicatorStory();
                 return;
@@ -413,6 +426,7 @@ namespace JoyfulPascal.Desktop.UI
                     nearEdgeOrCornerCard =
                         (view.StudioPomodoroRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioPomodoroRect, pointerPx, cam)) ||
                         (view.StudioClockRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioClockRect, pointerPx, cam)) ||
+                        (view.WorkspaceModeView?.BarRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.WorkspaceModeView.BarRect, pointerPx, cam)) ||
                         (view.StudioSquadPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioSquadPillRect, pointerPx, cam)) ||
                         (view.StudioWatchRagPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioWatchRagPillRect, pointerPx, cam)) ||
                         (view.CreativeStudioView?.PillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.CreativeStudioView.PillRect, pointerPx, cam)) ||
@@ -450,6 +464,7 @@ namespace JoyfulPascal.Desktop.UI
             float bottomAlpha = (storyActive && _currentHudCornerAlpha <= 0.10f) ? 0f : _currentHudCornerAlpha;
 
             ApplyGroupAlpha(view?.StudioPomodoroGroup, _currentHudCornerAlpha, interactive);
+            ApplyGroupAlpha(view?.WorkspaceModeView?.BarGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioClockGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioMiniMusicGroup, bottomAlpha, interactive);
             ApplyGroupAlpha(view?.StudioPillDockGroup, bottomAlpha, interactive);
@@ -518,7 +533,10 @@ namespace JoyfulPascal.Desktop.UI
             bool active = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;
             bool showIndicator = _ctx.StoryController != null && !active && _ctx.StoryController.HasPendingIndicator;
 
-            if (view.FloatingStoryIndicatorRoot != null) view.FloatingStoryIndicatorRoot.SetActive(showIndicator);
+            if (view.FloatingStoryIndicatorRoot != null)
+            {
+                view.FloatingStoryIndicatorRoot.SetActive(showIndicator && _workspaceModes.IsStoryPillAllowed);
+            }
             if (view.StoryBarRoot == null) return;
 
             view.StoryBarRoot.SetActive(active);

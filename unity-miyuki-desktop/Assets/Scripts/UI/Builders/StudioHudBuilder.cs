@@ -29,6 +29,7 @@ namespace JoyfulPascal.Desktop.UI
             StudioHudLayoutHelper.BuildHudLayoutStacks(contentRoot, view, out RectTransform pomoSlot, out RectTransform quickPillsRow, out RectTransform topCenterBadgeStack);
 
             BuildPomodoroRingCard(pomoSlot, theme, view);
+            StudioWorkspaceModeBuilder.BuildModeSwitcherBar(contentRoot, theme, view);
             BuildClockPill(contentRoot, theme, view);
             BuildAsmrToast(topCenterBadgeStack, theme, view);
             BuildFloatingStoryIndicator(quickPillsRow, theme, view);

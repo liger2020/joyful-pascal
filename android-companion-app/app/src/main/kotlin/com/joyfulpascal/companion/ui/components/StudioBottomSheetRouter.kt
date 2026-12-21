@@ -2,10 +2,15 @@ package com.joyfulpascal.companion.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +27,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -33,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,7 +47,9 @@ import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.MainScreenViewModel
 import com.joyfulpascal.companion.ui.theme.MintAccent
+import com.joyfulpascal.companion.ui.theme.RoyalBlue
 import com.joyfulpascal.companion.ui.theme.TextMuted
+import com.joyfulpascal.companion.ui.theme.TextPrimary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -211,19 +220,12 @@ fun StudioBottomSheetShell(
   onClose: () -> Unit,
   content: @Composable () -> Unit
 ) {
-  val tabs = listOf(
-    "1. Body & 3D Model",
-    "2. Expressions & Rig",
-    "3. Nano & Memory",
-    "4. Sound, Story & Dance",
-    "5. LAN Sync",
-    "6. Squad & Group",
-    "7. Study & Vision",
-    "8. Photo Diary",
-    "9. Creator & Packs"
-  )
+  val activeMode = StudioWorkspaceMode.fromTabIndex(state.selectedStudioTab)
+  val modeTabs = activeMode.tabs
+  val localSelectedIdx = activeMode.localTabPosition(state.selectedStudioTab)
+  val assistantVaultCount = state.assistantReminders.size + state.assistantQuickNotes.size
   val targetHeightFraction by animateFloatAsState(
-    targetValue = if (state.selectedStudioTab >= 2) 0.78f else 0.50f,
+    targetValue = if (activeMode == StudioWorkspaceMode.COMPANION && state.selectedStudioTab <= 1) 0.54f else 0.80f,
     animationSpec = tween(durationMillis = 220),
     label = "studioSheetHeight"
   )
@@ -239,12 +241,21 @@ fun StudioBottomSheetShell(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically
     ) {
-      Text(
-        text = "3D Companion & Gemini Nano Studio",
-        color = MintAccent,
-        fontSize = 16.sp,
-        fontWeight = FontWeight.Bold
-      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = activeMode.headerTitle,
+          color = MintAccent,
+          fontSize = 16.sp,
+          fontWeight = FontWeight.Bold
+        )
+        Text(
+          text = activeMode.subtitle,
+          color = TextMuted,
+          fontSize = 11.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
       IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
         Icon(Icons.Default.Close, contentDescription = "Close Studio", tint = TextMuted, modifier = Modifier.size(22.dp))
       }
@@ -259,22 +270,69 @@ fun StudioBottomSheetShell(
         .padding(bottom = 8.dp)
     )
 
-    SecondaryScrollableTabRow(
-      selectedTabIndex = state.selectedStudioTab.coerceIn(0, tabs.lastIndex),
-      edgePadding = 0.dp,
+    // Tier 1: Clean 3-Mode Workspace Switcher (Assistant | Companion | Creative)
+    Surface(
+      color = Color(0xFF0E172A),
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, Color(0xFF233554)),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(bottom = 8.dp)
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        StudioWorkspaceMode.entries.forEach { mode ->
+          val selected = mode == activeMode
+          val badgeSuffix = if (mode == StudioWorkspaceMode.ASSISTANT && assistantVaultCount > 0) {
+            " ($assistantVaultCount)"
+          } else {
+            ""
+          }
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+              .weight(1f)
+              .defaultMinSize(minHeight = 36.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (selected) RoyalBlue.copy(alpha = 0.88f) else Color.Transparent)
+              .clickable(role = Role.Tab) {
+                if (!selected) onSelectTab(mode.defaultTabIndex)
+              }
+              .padding(horizontal = 8.dp, vertical = 6.dp)
+          ) {
+            Text(
+              text = "${mode.shortLabel}$badgeSuffix",
+              color = if (selected) Color.White else TextPrimary.copy(alpha = 0.78f),
+              fontSize = 12.sp,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+      }
+    }
+
+    // Tier 2: 3 Contextual Sub-Tabs for the active mode (fits cleanly without horizontal scrolling)
+    SecondaryTabRow(
+      selectedTabIndex = localSelectedIdx,
       containerColor = Color(0xFF17223B),
       contentColor = MintAccent,
       modifier = Modifier.clip(RoundedCornerShape(12.dp))
     ) {
-      tabs.forEachIndexed { idx, title ->
+      modeTabs.forEachIndexed { idx, modeTab ->
         Tab(
-          selected = state.selectedStudioTab == idx,
-          onClick = { onSelectTab(idx) },
+          selected = localSelectedIdx == idx,
+          onClick = { onSelectTab(modeTab.tabIndex) },
           text = {
             Text(
-              text = title,
+              text = modeTab.label,
               fontSize = 11.5.sp,
-              fontWeight = if (state.selectedStudioTab == idx) FontWeight.Bold else FontWeight.Medium,
+              fontWeight = if (localSelectedIdx == idx) FontWeight.Bold else FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )

@@ -242,7 +242,8 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI StudioPomoLoopValueText;
         public Button StudioPomoLoopPlusButton;
 
-        // Top-Right Date & Live Clock Pill
+        // Top-Right Date & Live Clock Pill + 3-Mode Workspace Switcher
+        public StudioWorkspaceModeView WorkspaceModeView;
         public GameObject StudioClockPill;
         public RectTransform StudioClockRect;
         public CanvasGroup StudioClockGroup;

@@ -91,7 +91,7 @@ data class CompanionUiState(
   val isChatExpanded: Boolean = true,
   val isPureAvatarMode: Boolean = false,
   val isStudioSheetOpen: Boolean = false,
-  val selectedStudioTab: Int = 0,
+  val selectedStudioTab: Int = 2,
   val statusBannerMessage: String? = null,
   val lastTokensPerSec: Float? = null,
   val memoryBlocks: List<MemoryBlock> = emptyList(),

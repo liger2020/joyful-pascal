@@ -60,6 +60,8 @@ namespace JoyfulPascal.Desktop.UI
         public float PointerIdleSeconds => _hudCtrl != null ? _hudCtrl.PointerIdleSeconds : 0f;
         public bool IsAsmrHeadphonesToastVisible => _hudCtrl != null && _hudCtrl.IsAsmrHeadphonesToastVisible;
         public bool IsCinemaModeActive => _hudCtrl != null && _hudCtrl.IsCinemaModeActive;
+        public DesktopWorkspaceMode ActiveWorkspaceMode => _hudCtrl != null ? _hudCtrl.ActiveWorkspaceMode : DesktopWorkspaceMode.Assistant;
+        public void SetWorkspaceMode(DesktopWorkspaceMode mode) => _hudCtrl?.SetWorkspaceMode(mode);
         public int TypewriterEnglishVisibleCharacters => _hudCtrl != null ? _hudCtrl.TypewriterEnglishVisibleCharacters : 0;
         public int TypewriterJapaneseVisibleCharacters => _hudCtrl != null ? _hudCtrl.TypewriterJapaneseVisibleCharacters : 0;
 
