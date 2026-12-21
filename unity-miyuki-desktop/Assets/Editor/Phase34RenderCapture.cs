@@ -325,56 +325,56 @@ namespace JoyfulPascal.Desktop.Editor
                     (3.45f, "Cadence Rest")
                 });
 
-            // 3 Multi-Bar Dance Filmstrips
+            // 3 Multi-Phrase AIST++ Real Mocap Dance Filmstrips (24-32s @ 120 BPM)
             CaptureDanceStrip(
                 "Dance_Cozy_Pop_Groove",
-                "Dance_Cozy_Pop_Groove (8.0s @ 120 BPM)",
+                "Dance_Cozy_Pop_Groove (24.0s AIST++ 3-Phrase @ 120 BPM)",
                 MiyukiDanceController.CozyPopGrooveId,
                 DanceStageMode.CozyRoomOpenFloor,
                 MiyukiOutfitId.HonorUniform,
                 WorkPeriod.Sunset,
                 new[]
                 {
-                    (0.45f, "Bar 1 Step Out"),
-                    (1.15f, "Bar 1 Touch"),
-                    (1.80f, "Hero Salute"),
-                    (3.15f, "Bar 2 Bounce"),
-                    (5.20f, "Bar 3 Peace Pop"),
-                    (6.75f, "Bar 4 Groove")
+                    (1.80f, "P1 Pop-Lock Hero"),
+                    (5.00f, "P1 Lock Groove"),
+                    (10.50f, "P2 Pop Chorus"),
+                    (14.00f, "P2 Hit Pose"),
+                    (19.00f, "P3 Street Hip-Hop"),
+                    (22.00f, "P3 Finale Groove")
                 });
 
             CaptureDanceStrip(
                 "Dance_Crystal_Idol_Step",
-                "Dance_Crystal_Idol_Step (16.0s @ 120 BPM)",
+                "Dance_Crystal_Idol_Step (32.0s AIST++ 5-Segment @ 120 BPM)",
                 MiyukiDanceController.CrystalIdolStepId,
                 DanceStageMode.CrystalHoloStage,
                 MiyukiOutfitId.CrystalIdol,
                 WorkPeriod.Night,
                 new[]
                 {
-                    (1.10f, "Opener Reach"),
-                    (2.40f, "Hero Starlight"),
-                    (5.45f, "360 Spin Back"),
-                    (6.05f, "360 Spin 3/4"),
-                    (9.20f, "Chorus Kick"),
-                    (14.15f, "Finale Peace")
+                    (2.40f, "P1 Waack Hero"),
+                    (5.45f, "P2 360 Spin Back"),
+                    (13.00f, "P3 Idol Chorus"),
+                    (19.00f, "P4 Waack Break"),
+                    (22.00f, "P4 High Whip"),
+                    (29.00f, "P5 High Finale")
                 });
 
             CaptureDanceStrip(
                 "Dance_Mellow_Sway",
-                "Dance_Mellow_Sway (8.0s @ 120 BPM)",
+                "Dance_Mellow_Sway (24.0s AIST++ 3-Phrase @ 120 BPM)",
                 MiyukiDanceController.MellowSwayId,
                 DanceStageMode.CozyRoomOpenFloor,
                 MiyukiOutfitId.HonorUniform,
                 WorkPeriod.Night,
                 new[]
                 {
-                    (0.50f, "Ribbon Lead"),
-                    (1.50f, "Hero Collarbone"),
-                    (2.65f, "Sway Transfer"),
-                    (3.75f, "Right Drift"),
-                    (5.10f, "Left Float"),
-                    (6.50f, "Loop Glide")
+                    (1.50f, "P1 Street-Jazz Hero"),
+                    (5.00f, "P1 Jazz Sway"),
+                    (11.20f, "P2 Jazz Ribbon"),
+                    (14.00f, "P2 Fluid Turn"),
+                    (18.50f, "P3 Melodic Lock"),
+                    (22.00f, "P3 Loop Glide")
                 });
 
             // Bonus 6-tile Standing Procedural Gestures Visual QA Strip (verifies Wave, Peace, Nod, Think, Bow, Headpat_React)
@@ -566,9 +566,9 @@ namespace JoyfulPascal.Desktop.Editor
                 CaptureActivityPreview("Sip_Tea", 4.5f, MiyukiActivityState.SippingTea, CameraViewAngle.FrontSeated, "upper");
                 CaptureActivityPreview("Typing_CAD", 4.0f, MiyukiActivityState.WorkingFocus, CameraViewAngle.ThreeQuarterWork, "upper");
 
-                CaptureDancePreview("Dance_Cozy_Pop_Groove", 8.0f, MiyukiDanceController.CozyPopGrooveId, DanceStageMode.CozyRoomOpenFloor, MiyukiOutfitId.HonorUniform, WorkPeriod.Sunset);
-                CaptureDancePreview("Dance_Crystal_Idol_Step", 16.0f, MiyukiDanceController.CrystalIdolStepId, DanceStageMode.CrystalHoloStage, MiyukiOutfitId.CrystalIdol, WorkPeriod.Night);
-                CaptureDancePreview("Dance_Mellow_Sway", 8.0f, MiyukiDanceController.MellowSwayId, DanceStageMode.CozyRoomOpenFloor, MiyukiOutfitId.HonorUniform, WorkPeriod.Night);
+                CaptureDancePreview("Dance_Cozy_Pop_Groove", 24.0f, MiyukiDanceController.CozyPopGrooveId, DanceStageMode.CozyRoomOpenFloor, MiyukiOutfitId.HonorUniform, WorkPeriod.Sunset);
+                CaptureDancePreview("Dance_Crystal_Idol_Step", 32.0f, MiyukiDanceController.CrystalIdolStepId, DanceStageMode.CrystalHoloStage, MiyukiOutfitId.CrystalIdol, WorkPeriod.Night);
+                CaptureDancePreview("Dance_Mellow_Sway", 24.0f, MiyukiDanceController.MellowSwayId, DanceStageMode.CozyRoomOpenFloor, MiyukiOutfitId.HonorUniform, WorkPeriod.Night);
 
                 // 8th subject: Standing_Gestures (6 gestures x 1.0s = 6.0s = 180 frames)
                 {

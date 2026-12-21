@@ -765,6 +765,241 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator PlayMode_Upgrade2_AistMultiPhrasePlayback_ZeroGc_Smooth60Fps_AndVisualShowcases()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            MiyukiDanceController dance = bridge.DanceController;
+            MiyukiWardrobeController wardrobe = bridge.WardrobeController;
+            Assert.That(dance, Is.Not.Null);
+            Assert.That(wardrobe, Is.Not.Null);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            wardrobe.SetSmartAutoAttireEnabled(false, evaluateNow: false);
+            yield return null;
+            yield return null;
+
+            Transform rootTf = bridge.AvatarRoot.transform;
+            Transform hips = bridge.GetHumanoidBoneTransform(HumanBodyBones.Hips);
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            Assert.That(hips, Is.Not.Null);
+            Assert.That(lFoot, Is.Not.Null);
+            Assert.That(rFoot, Is.Not.Null);
+
+            // 1. Verify ZERO GC allocation & smooth 60fps phrase transitions across all 3 AIST++ built-in routines
+            (string id, float seamCenterSec)[] checks =
+            {
+                (MiyukiDanceController.CozyPopGrooveId, 8.0f),
+                (MiyukiDanceController.CrystalIdolStepId, 16.0f),
+                (MiyukiDanceController.MellowSwayId, 8.0f),
+            };
+            foreach (var chk in checks)
+            {
+                dance.EnterDanceMode(chk.id, DanceStageMode.CozyRoomOpenFloor, autoPlayMusic: false);
+                for (int i = 0; i < 26 && dance.IsDanceCrossFading; i++)
+                {
+                    dance.StepDancePose(1f / 60f);
+                    yield return null;
+                }
+                Assert.That(dance.IsDanceCrossFading, Is.False);
+
+                // Warmup + Zero GC check on 60fps built-in AIST++ stepping
+                dance.StepDancePose(1f / 60f);
+                Assert.That(() =>
+                {
+                    dance.StepDancePose(1f / 60f);
+                }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory());
+
+                // Step smoothly across the phrase transition seam [seam-0.3s .. seam+0.3s] at 60 fps
+                dance.PreviewDanceAtTime(chk.id, chk.seamCenterSec - 0.30f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+                dance.SetExternalTimeDrive(true, chk.seamCenterSec - 0.30f);
+                Quaternion prevHips = hips.localRotation;
+                float maxHipsStepDeg = 0f;
+                float minFootY = float.MaxValue;
+                for (int f = 1; f <= 36; f++)
+                {
+                    dance.SetExternalTimeDrive(true, chk.seamCenterSec - 0.30f + (f / 60f));
+                    dance.StepDancePose(1f / 60f);
+                    maxHipsStepDeg = Mathf.Max(maxHipsStepDeg, Quaternion.Angle(prevHips, hips.localRotation));
+                    prevHips = hips.localRotation;
+                    minFootY = Mathf.Min(minFootY, Mathf.Min(lFoot.position.y, rFoot.position.y) - rootTf.position.y);
+                }
+                dance.SetExternalTimeDrive(false);
+                Assert.That(maxHipsStepDeg, Is.LessThan(8.0f),
+                    $"AIST++ '{chk.id}' phrase seam at t={chk.seamCenterSec:F1}s jumped {maxHipsStepDeg:F2} deg in 1/60s.");
+                Assert.That(minFootY, Is.GreaterThanOrEqualTo(0.125f),
+                    $"AIST++ '{chk.id}' foot penetrated floor across phrase seam (minY={minFootY:F4}m).");
+            }
+
+            // 1b. Rapid routine-switching & mid-spin restart stress test (must cross-fade smoothly, never teleport 160+ deg!)
+            dance.PreviewDanceAtTime(MiyukiDanceController.CrystalIdolStepId, 5.45f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+            Quaternion midSpinHips = hips.localRotation;
+            dance.SelectBuiltInRoutine(MiyukiDanceController.CrystalIdolStepId, autoPlayMusic: false);
+            Assert.That(dance.IsDanceCrossFading, Is.True,
+                "Re-selecting the active routine mid-spin must trigger adaptive cross-fade instead of teleporting.");
+            Quaternion prevStressHips = midSpinHips;
+            float maxStressStepDeg = 0f;
+            float minStressFootY = float.MaxValue;
+            for (int f = 0; f < 6; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                maxStressStepDeg = Mathf.Max(maxStressStepDeg, Quaternion.Angle(prevStressHips, hips.localRotation));
+                prevStressHips = hips.localRotation;
+                minStressFootY = Mathf.Min(minStressFootY, Mathf.Min(lFoot.position.y, rFoot.position.y) - rootTf.position.y);
+            }
+            // Spam-switch mid-crossfade -> MellowSway -> CozyPop -> finish crossfade
+            dance.SelectBuiltInRoutine(MiyukiDanceController.MellowSwayId, autoPlayMusic: false);
+            Assert.That(dance.IsDanceCrossFading, Is.True);
+            for (int f = 0; f < 4; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                maxStressStepDeg = Mathf.Max(maxStressStepDeg, Quaternion.Angle(prevStressHips, hips.localRotation));
+                prevStressHips = hips.localRotation;
+                minStressFootY = Mathf.Min(minStressFootY, Mathf.Min(lFoot.position.y, rFoot.position.y) - rootTf.position.y);
+            }
+            dance.SelectBuiltInRoutine(MiyukiDanceController.CozyPopGrooveId, autoPlayMusic: false);
+            Assert.That(dance.IsDanceCrossFading, Is.True);
+            for (int f = 0; f < 28 && dance.IsDanceCrossFading; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                maxStressStepDeg = Mathf.Max(maxStressStepDeg, Quaternion.Angle(prevStressHips, hips.localRotation));
+                prevStressHips = hips.localRotation;
+                minStressFootY = Mathf.Min(minStressFootY, Mathf.Min(lFoot.position.y, rFoot.position.y) - rootTf.position.y);
+            }
+            Assert.That(dance.IsDanceCrossFading, Is.False);
+            Assert.That(maxStressStepDeg, Is.LessThan(12.0f),
+                $"Rapid mid-spin routine switching snapped hips {maxStressStepDeg:F2} deg in 1/60s.");
+            Assert.That(minStressFootY, Is.GreaterThanOrEqualTo(0.120f),
+                $"Rapid mid-spin routine switching dropped foot below floor ({minStressFootY:F4}m).");
+
+            // 2. Capture 1280x720 GPU multi-phrase showcase PNGs for Upgrade 2 Visual QA
+            string rendersDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "renders"));
+            Directory.CreateDirectory(rendersDir);
+            Camera cam = bridge.MainCamera != null ? bridge.MainCamera : Camera.main;
+            float[] bands = { 0.90f, 0.84f, 0.78f, 0.70f, 0.76f, 0.85f, 0.91f, 0.80f };
+
+            // Showcase A: Cozy Pop Groove Phrase 2 (Pop Groove Chorus @ t=10.50s, Honor Uniform, Sunset Room)
+            wardrobe.SetOutfit(MiyukiOutfitId.HonorUniform, playShimmerFx: false);
+            wardrobe.SetAccessories(false, false);
+            bridge.SetWorkPeriod("Sunset", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            dance.PreviewDanceAtTime(MiyukiDanceController.CozyPopGrooveId, 10.50f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+            dance.SetExternalTimeDrive(true, 10.50f);
+            app.CompanionUi.UpdateDanceUiControls();
+            yield return ResetAndSettleSpringBoneForStaticShowcase(bridge);
+            yield return AssertGoldTasselsSettledDownward(bridge, "Showcase A (CozyPop Phrase 2)");
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade2_aist_cozy_pop_phrase2.png"));
+
+            // Showcase B: Crystal Idol Step Real AIST++ 360-deg Waacking Runway Turn (t=4.95s -> t=5.45s stepped live so hair settles!)
+            wardrobe.SetOutfit(MiyukiOutfitId.CrystalIdol, playShimmerFx: false);
+            dance.SetStageMode(DanceStageMode.CrystalHoloStage);
+            bridge.BackdropController.SetDanceAudioVisuals(0.95f, bands);
+            dance.PreviewDanceAtTime(MiyukiDanceController.CrystalIdolStepId, 4.95f, DanceStageMode.CrystalHoloStage, dynamicMvCam: false);
+            bridge.ActiveVrmInstance?.Runtime?.SpringBone?.RestoreInitialTransform();
+            dance.SetExternalTimeDrive(true, 4.95f);
+            for (int f = 1; f <= 30; f++)
+            {
+                dance.SetExternalTimeDrive(true, 4.95f + (0.50f * f / 30f));
+                yield return null;
+            }
+            for (int f = 0; f < 3; f++) yield return null;
+            app.CompanionUi.UpdateDanceUiControls();
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade2_aist_crystal_waack_spin.png"));
+
+            // Showcase C: Crystal Idol Step Phrase 4 (Waack Dance Break @ t=19.00s)
+            dance.PreviewDanceAtTime(MiyukiDanceController.CrystalIdolStepId, 19.00f, DanceStageMode.CrystalHoloStage, dynamicMvCam: false);
+            dance.SetExternalTimeDrive(true, 19.00f);
+            bridge.BackdropController.SetDanceAudioVisuals(0.92f, bands);
+            yield return ResetAndSettleSpringBoneForStaticShowcase(bridge);
+            yield return AssertGoldTasselsSettledDownward(bridge, "Showcase C (CrystalIdol Phrase 4)");
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade2_aist_crystal_phrase3_break.png"));
+
+            // Showcase D: Mellow Sway Phrase 2 (Street-Jazz Ribbon @ t=11.20s, Honor Uniform, Night Room)
+            wardrobe.SetOutfit(MiyukiOutfitId.HonorUniform, playShimmerFx: false);
+            bridge.SetWorkPeriod("Night", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+            dance.PreviewDanceAtTime(MiyukiDanceController.MellowSwayId, 11.20f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+            dance.SetExternalTimeDrive(true, 11.20f);
+            app.CompanionUi.UpdateDanceUiControls();
+            yield return ResetAndSettleSpringBoneForStaticShowcase(bridge);
+            yield return AssertGoldTasselsSettledDownward(bridge, "Showcase D (MellowSway Phrase 2)");
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade2_aist_mellow_jazz_phrase2.png"));
+
+            dance.SetExternalTimeDrive(false);
+            dance.ExitDanceMode();
+            app.SoundscapeMixer.Pause();
+            yield return null;
+        }
+
+        private static IEnumerator ResetAndSettleSpringBoneForStaticShowcase(
+            MiyukiUnityBridge bridge,
+            float minSettleSec = 0.35f,
+            int minFrames = 12,
+            int maxFrames = 180)
+        {
+            bridge?.ActiveVrmInstance?.Runtime?.SpringBone?.RestoreInitialTransform();
+            yield return null;
+            // Re-zero Verlet tail history once after the first PlayMode LateUpdate commits the target pose and colliders,
+            // then step static frames so hair and gold tassels drape naturally under gravity without teleport whip velocity.
+            bridge?.ActiveVrmInstance?.Runtime?.SpringBone?.RestoreInitialTransform();
+            float simSec = 0f;
+            float deadline = Time.realtimeSinceStartup + 2.5f;
+            for (int f = 0; f < maxFrames && (f < minFrames || simSec < minSettleSec) && Time.realtimeSinceStartup < deadline; f++)
+            {
+                yield return null;
+                simSec += Mathf.Clamp(Time.deltaTime, 0f, 0.05f);
+            }
+        }
+
+        private static IEnumerator AssertGoldTasselsSettledDownward(MiyukiUnityBridge bridge, string showcaseLabel)
+        {
+            Vrm10Instance vrm = bridge != null ? bridge.ActiveVrmInstance : null;
+            Assert.That(vrm, Is.Not.Null, $"{showcaseLabel}: ActiveVrmInstance missing.");
+            var springs = vrm.SpringBone != null ? vrm.SpringBone.Springs : null;
+            Assert.That(springs, Is.Not.Null, $"{showcaseLabel}: VRM SpringBone.Springs missing.");
+
+            var tasselSprings = new List<Vrm10InstanceSpringBone.Spring>(2);
+            var prevTips = new List<Vector3>(2);
+            for (int i = 0; i < springs.Count; i++)
+            {
+                var sp = springs[i];
+                if (sp == null || sp.Joints == null || sp.Joints.Count < 2) continue;
+                if (string.Equals(sp.Name, "GoldCord_L", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(sp.Name, "GoldCord_R", StringComparison.OrdinalIgnoreCase))
+                {
+                    tasselSprings.Add(sp);
+                    prevTips.Add(sp.Joints[sp.Joints.Count - 1].transform.position);
+                }
+            }
+            Assert.That(tasselSprings.Count, Is.EqualTo(2),
+                $"{showcaseLabel}: Expected GoldCord_L and GoldCord_R SpringBone chains.");
+
+            yield return null;
+
+            for (int i = 0; i < tasselSprings.Count; i++)
+            {
+                var sp = tasselSprings[i];
+                Vector3 rootPos = sp.Joints[0].transform.position;
+                Vector3 tipPos = sp.Joints[sp.Joints.Count - 1].transform.position;
+                Vector3 dir = (tipPos - rootPos).normalized;
+                float stepDelta = Vector3.Distance(prevTips[i], tipPos);
+                Debug.Log($"[Upgrade2 VisualQA] {showcaseLabel} {sp.Name}: dirY={dir.y:F3}, tipStep={stepDelta * 1000f:F2}mm");
+                Assert.That(dir.y, Is.LessThanOrEqualTo(-0.60f),
+                    $"{showcaseLabel}: {sp.Name} must hang downward (dir.y={dir.y:F3}), not whipped horizontally across face.");
+                Assert.That(stepDelta, Is.LessThanOrEqualTo(0.008f),
+                    $"{showcaseLabel}: {sp.Name} tip still whipping ({stepDelta * 1000f:F2}mm/frame).");
+            }
+        }
+
         private static byte[] BuildPlayModeFootIkSpinVmdBytes()
         {
             using var ms = new MemoryStream();

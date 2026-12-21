@@ -1099,32 +1099,49 @@ namespace JoyfulPascal.Desktop.Editor
                         AnimationUtility.SetAnimationClipSettings(unityClip, settings);
                     }
 
+                    bool isLongDanceClip = srcClip.name.StartsWith("Dance_", StringComparison.OrdinalIgnoreCase) && duration > 10f;
                     for (int b = 0; b < boneCount; b++)
                     {
                         if (!rotChanged[b] && !posChanged[b]) continue;
+                        bool isFinger = IsFingerBoneName(boneMaps[b].tempTf.name);
+
+                        float[] trTimes = times;
+                        Quaternion[] trRots = rotArrays[b];
+                        Quaternion[] trCharRots = charRotArrays[b];
+                        Vector3[] trPos = posChanged[b] ? posArrays[b] : null;
+                        if (isLongDanceClip && isFinger && !posChanged[b] && sampleCount > 12)
+                        {
+                            DownsampleRotationTrack(times, rotArrays[b], charRotArrays[b], 5, out trTimes, out trRots, out trCharRots);
+                        }
+
                         var tr = new MiyukiUnityBridge.BonePoseTrack
                         {
                             humanoidBone = boneMaps[b].humanoidName,
                             boneTransform = boneMaps[b].charTf,
-                            times = times,
-                            rotations = rotArrays[b],
-                            characterRotations = charRotArrays[b],
-                            localPositions = posChanged[b] ? posArrays[b] : null
+                            times = trTimes,
+                            rotations = trRots,
+                            characterRotations = trCharRots,
+                            localPositions = trPos
                         };
                         clipData.tracks.Add(tr);
 
                         string relPath = AnimationUtility.CalculateTransformPath(boneMaps[b].charTf, characterRoot.transform);
+                        List<int> rotKeys = isLongDanceClip
+                            ? SelectReducedRotationIndices(trTimes, trRots, isFinger ? 1.5f : 0.35f)
+                            : null;
                         var cx = new AnimationCurve();
                         var cy = new AnimationCurve();
                         var cz = new AnimationCurve();
                         var cw = new AnimationCurve();
-                        for (int k = 0; k < sampleCount; k++)
+                        int rotKeyCount = rotKeys != null ? rotKeys.Count : trTimes.Length;
+                        for (int ki = 0; ki < rotKeyCount; ki++)
                         {
-                            Quaternion q = rotArrays[b][k];
-                            cx.AddKey(times[k], q.x);
-                            cy.AddKey(times[k], q.y);
-                            cz.AddKey(times[k], q.z);
-                            cw.AddKey(times[k], q.w);
+                            int k = rotKeys != null ? rotKeys[ki] : ki;
+                            Quaternion q = trRots[k];
+                            cx.AddKey(trTimes[k], q.x);
+                            cy.AddKey(trTimes[k], q.y);
+                            cz.AddKey(trTimes[k], q.z);
+                            cw.AddKey(trTimes[k], q.w);
                         }
                         unityClip.SetCurve(relPath, typeof(Transform), "localRotation.x", cx);
                         unityClip.SetCurve(relPath, typeof(Transform), "localRotation.y", cy);
@@ -1133,11 +1150,16 @@ namespace JoyfulPascal.Desktop.Editor
 
                         if (posChanged[b])
                         {
+                            List<int> posKeys = isLongDanceClip
+                                ? SelectReducedPositionIndices(times, posArrays[b], 0.0015f)
+                                : null;
                             var px = new AnimationCurve();
                             var py = new AnimationCurve();
                             var pz = new AnimationCurve();
-                            for (int k = 0; k < sampleCount; k++)
+                            int posKeyCount = posKeys != null ? posKeys.Count : sampleCount;
+                            for (int ki = 0; ki < posKeyCount; ki++)
                             {
+                                int k = posKeys != null ? posKeys[ki] : ki;
                                 Vector3 p = posArrays[b][k];
                                 px.AddKey(times[k], p.x);
                                 py.AddKey(times[k], p.y);
@@ -1162,6 +1184,151 @@ namespace JoyfulPascal.Desktop.Editor
             {
                 UnityEngine.Object.DestroyImmediate(tempGo);
             }
+        }
+
+        private static bool IsFingerBoneName(string boneName)
+        {
+            if (string.IsNullOrEmpty(boneName)) return false;
+            return boneName.IndexOf("Thumb", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Index", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Middle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Ring", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   boneName.IndexOf("Little", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void DownsampleRotationTrack(
+            float[] srcTimes,
+            Quaternion[] srcRots,
+            Quaternion[] srcCharRots,
+            int step,
+            out float[] dstTimes,
+            out Quaternion[] dstRots,
+            out Quaternion[] dstCharRots)
+        {
+            int n = srcTimes.Length;
+            int stride = Math.Max(1, step);
+            var indices = new List<int>((n / stride) + 2);
+            for (int k = 0; k < n - 1; k += stride)
+            {
+                indices.Add(k);
+            }
+            if (indices.Count == 0 || indices[indices.Count - 1] != n - 1)
+            {
+                indices.Add(n - 1);
+            }
+            int m = indices.Count;
+            dstTimes = new float[m];
+            dstRots = new Quaternion[m];
+            dstCharRots = new Quaternion[m];
+            for (int i = 0; i < m; i++)
+            {
+                int idx = indices[i];
+                dstTimes[i] = srcTimes[idx];
+                Quaternion q = srcRots[idx];
+                if (i > 0 && Quaternion.Dot(dstRots[i - 1], q) < 0f)
+                    q = new Quaternion(-q.x, -q.y, -q.z, -q.w);
+                dstRots[i] = q;
+
+                Quaternion qc = srcCharRots[idx];
+                if (i > 0 && Quaternion.Dot(dstCharRots[i - 1], qc) < 0f)
+                    qc = new Quaternion(-qc.x, -qc.y, -qc.z, -qc.w);
+                dstCharRots[i] = qc;
+            }
+        }
+
+        private static List<int> SelectReducedRotationIndices(float[] times, Quaternion[] rots, float maxAngleErrorDeg)
+        {
+            int n = times.Length;
+            if (n <= 2)
+            {
+                var trivial = new List<int>(n);
+                for (int i = 0; i < n; i++) trivial.Add(i);
+                return trivial;
+            }
+            var keep = new bool[n];
+            keep[0] = true;
+            keep[n - 1] = true;
+            var stack = new Stack<(int a, int b)>();
+            stack.Push((0, n - 1));
+            while (stack.Count > 0)
+            {
+                var (a, b) = stack.Pop();
+                if (b - a <= 1) continue;
+                float span = times[b] - times[a];
+                float worstErr = -1f;
+                int worstIdx = -1;
+                for (int k = a + 1; k < b; k++)
+                {
+                    float u = span > 1e-6f ? (times[k] - times[a]) / span : 0f;
+                    Quaternion interp = Quaternion.Slerp(rots[a], rots[b], u);
+                    float err = Quaternion.Angle(interp, rots[k]);
+                    if (err > worstErr)
+                    {
+                        worstErr = err;
+                        worstIdx = k;
+                    }
+                }
+                if (worstIdx > a && worstErr > maxAngleErrorDeg)
+                {
+                    keep[worstIdx] = true;
+                    stack.Push((a, worstIdx));
+                    stack.Push((worstIdx, b));
+                }
+            }
+            var result = new List<int>(n / 3);
+            for (int i = 0; i < n; i++)
+            {
+                if (keep[i]) result.Add(i);
+            }
+            return result;
+        }
+
+        private static List<int> SelectReducedPositionIndices(float[] times, Vector3[] pos, float maxPosErrorMeters)
+        {
+            int n = times.Length;
+            if (n <= 2)
+            {
+                var trivial = new List<int>(n);
+                for (int i = 0; i < n; i++) trivial.Add(i);
+                return trivial;
+            }
+            var keep = new bool[n];
+            keep[0] = true;
+            keep[n - 1] = true;
+            float maxErrSq = maxPosErrorMeters * maxPosErrorMeters;
+            var stack = new Stack<(int a, int b)>();
+            stack.Push((0, n - 1));
+            while (stack.Count > 0)
+            {
+                var (a, b) = stack.Pop();
+                if (b - a <= 1) continue;
+                float span = times[b] - times[a];
+                float worstErrSq = -1f;
+                int worstIdx = -1;
+                for (int k = a + 1; k < b; k++)
+                {
+                    float u = span > 1e-6f ? (times[k] - times[a]) / span : 0f;
+                    Vector3 interp = Vector3.Lerp(pos[a], pos[b], u);
+                    float errSq = (interp - pos[k]).sqrMagnitude;
+                    if (errSq > worstErrSq)
+                    {
+                        worstErrSq = errSq;
+                        worstIdx = k;
+                    }
+                }
+                if (worstIdx > a && worstErrSq > maxErrSq)
+                {
+                    keep[worstIdx] = true;
+                    stack.Push((a, worstIdx));
+                    stack.Push((worstIdx, b));
+                }
+            }
+            var result = new List<int>(n / 3);
+            for (int i = 0; i < n; i++)
+            {
+                if (keep[i]) result.Add(i);
+            }
+            return result;
         }
 
         private static Dictionary<Transform, string> BuildReverseHumanoidMap(Animator animator)

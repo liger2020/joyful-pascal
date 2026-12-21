@@ -193,15 +193,21 @@ def _compute_stance_mask(
         return np.zeros((0,), dtype=bool)
 
     if spec_meta and "foot_phases" in spec_meta and side in spec_meta["foot_phases"]:
-        phases = spec_meta["foot_phases"][side]
-        mask = np.zeros((n - 1,), dtype=bool)
-        for k in range(n - 1):
-            t0 = k / fps
-            t1 = (k + 1) / fps
-            s0 = any(ph["kind"] == "stance" and ph["t0"] <= t0 <= ph["t1"] + 1e-6 for ph in phases)
-            s1 = any(ph["kind"] == "stance" and ph["t0"] <= t1 <= ph["t1"] + 1e-6 for ph in phases)
-            mask[k] = s0 and s1
-        return mask
+        # Only use procedural clip_spec foot_phases when its authored duration matches the clip
+        # (AIST++ multi-phrase mocap clips are 24-32s and use kinematic stance detection below).
+        bpm_hint = float(spec_meta.get("bpm", 120.0))
+        spec_dur = core.resolve_time(spec_meta.get("duration", 0.0), bpm=bpm_hint) if "duration" in spec_meta else 0.0
+        clip_dur = (n - 1) / max(fps, 1.0)
+        if spec_dur > 0.0 and abs(spec_dur - clip_dur) <= 0.25:
+            phases = spec_meta["foot_phases"][side]
+            mask = np.zeros((n - 1,), dtype=bool)
+            for k in range(n - 1):
+                t0 = k / fps
+                t1 = (k + 1) / fps
+                s0 = any(ph["kind"] == "stance" and ph["t0"] <= t0 <= ph["t1"] + 1e-6 for ph in phases)
+                s1 = any(ph["kind"] == "stance" and ph["t0"] <= t1 <= ph["t1"] + 1e-6 for ph in phases)
+                mask[k] = s0 and s1
+            return mask
 
     y = pos_arr[:, 1]
     dy = np.abs(np.diff(y))

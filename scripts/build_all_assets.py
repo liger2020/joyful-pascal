@@ -179,12 +179,22 @@ def _step_input_paths(repo_root: Path, step: str) -> List[Path]:
             repo_root / "shiba_miyuki.vrm",
         ]
     if step == "dance_anims":
-        return [
+        paths = [
             repo_root / "scripts" / "author_dance_animations.py",
             repo_root / "scripts" / "anime_motion_core.py",
             repo_root / "scripts" / "desk_constants.py",
             repo_root / "shiba_miyuki.vrm",
         ]
+        retarget_script = repo_root / "scripts" / "aist_dance_retarget.py"
+        if retarget_script.is_file():
+            paths.append(retarget_script)
+        aist_dir = repo_root / "tools" / "mocap" / "aist_curated"
+        if aist_dir.is_dir():
+            paths.extend(sorted(aist_dir.glob("*.npz")))
+            manifest_json = aist_dir / "manifest.json"
+            if manifest_json.is_file():
+                paths.append(manifest_json)
+        return paths
     raise ValueError(f"Unknown step: {step}")
 
 

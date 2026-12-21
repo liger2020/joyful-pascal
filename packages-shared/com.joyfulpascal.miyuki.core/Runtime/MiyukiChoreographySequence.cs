@@ -45,15 +45,15 @@ namespace JoyfulPascal.Miyuki.Core
         private static readonly ChoreographyMoveDefinition[] CatalogMoves =
         {
             new ChoreographyMoveDefinition("IdolWave", "Wave", "Idol Wave", MiyukiDanceController.CrystalIdolStepId, 0.0f, "happy", 1.00f, "#38BDF8"),
-            new ChoreographyMoveDefinition("StarSpin", "Spin", "Star Spin", MiyukiDanceController.CrystalIdolStepId, 2.0f, "surprised", 1.15f, "#F472B6"),
-            new ChoreographyMoveDefinition("CrystalPose", "Pose", "Crystal Pose", MiyukiDanceController.CrystalIdolStepId, 5.0f, "happy", 1.05f, "#38BDF8"),
+            new ChoreographyMoveDefinition("StarSpin", "Spin", "Star Spin", MiyukiDanceController.CrystalIdolStepId, 3.5f, "surprised", 1.15f, "#F472B6"),
+            new ChoreographyMoveDefinition("CrystalPose", "Pose", "Crystal Pose", MiyukiDanceController.CrystalIdolStepId, 17.0f, "happy", 1.05f, "#38BDF8"),
             new ChoreographyMoveDefinition("PopBounce", "Bounce", "Pop Bounce", MiyukiDanceController.CozyPopGrooveId, 0.0f, "happy", 1.05f, "#34D399"),
-            new ChoreographyMoveDefinition("StepTouch", "Step", "Step Touch", MiyukiDanceController.CozyPopGrooveId, 2.5f, "neutral", 0.95f, "#34D399"),
-            new ChoreographyMoveDefinition("ArmGroove", "Groove", "Arm Groove", MiyukiDanceController.CozyPopGrooveId, 5.0f, "happy", 1.10f, "#FBBF24"),
+            new ChoreographyMoveDefinition("StepTouch", "Step", "Step Touch", MiyukiDanceController.CozyPopGrooveId, 16.5f, "neutral", 0.95f, "#34D399"),
+            new ChoreographyMoveDefinition("ArmGroove", "Groove", "Arm Groove", MiyukiDanceController.CozyPopGrooveId, 9.5f, "happy", 1.10f, "#FBBF24"),
             new ChoreographyMoveDefinition("MellowSway", "Sway", "Mellow Sway", MiyukiDanceController.MellowSwayId, 0.0f, "relaxed", 0.85f, "#A78BFA"),
-            new ChoreographyMoveDefinition("GentleTurn", "Turn", "Gentle Turn", MiyukiDanceController.MellowSwayId, 3.0f, "relaxed", 0.90f, "#A78BFA"),
-            new ChoreographyMoveDefinition("HeartFinale", "Finale", "Heart Finale", MiyukiDanceController.CrystalIdolStepId, 6.5f, "happy", 1.20f, "#F472B6"),
-            new ChoreographyMoveDefinition("RestHold", "Hold", "Rest Hold", MiyukiDanceController.MellowSwayId, 5.5f, "neutral", 0.75f, "#94A3B8")
+            new ChoreographyMoveDefinition("GentleTurn", "Turn", "Gentle Turn", MiyukiDanceController.MellowSwayId, 9.0f, "relaxed", 0.90f, "#A78BFA"),
+            new ChoreographyMoveDefinition("HeartFinale", "Finale", "Heart Finale", MiyukiDanceController.CrystalIdolStepId, 26.0f, "happy", 1.20f, "#F472B6"),
+            new ChoreographyMoveDefinition("RestHold", "Hold", "Rest Hold", MiyukiDanceController.MellowSwayId, 16.5f, "neutral", 0.75f, "#94A3B8")
         };
 
         private static readonly Dictionary<string, ChoreographyMoveDefinition> ByLookupKey = BuildLookup();

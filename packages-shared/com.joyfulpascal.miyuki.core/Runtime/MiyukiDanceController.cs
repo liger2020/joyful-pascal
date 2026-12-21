@@ -50,6 +50,7 @@ namespace JoyfulPascal.Miyuki.Core
         public const string MellowSwayId = "Dance_Mellow_Sway";
         public const float OverlayMaxRootDisplacementMeters = 0.06f;
         public const float DanceCrossFadeSeconds = 0.22f;
+        public const float MaxAdaptiveCrossFadeSeconds = 0.38f;
 
         public static readonly string[] BuiltInRoutineIds =
         {
@@ -119,6 +120,8 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<Transform, Quaternion> _danceBlendFromRots = new Dictionary<Transform, Quaternion>(64);
         private Vector3 _danceBlendFromHipsPos;
         private float _danceBlendElapsed = DanceCrossFadeSeconds;
+        private float _danceBlendDuration = DanceCrossFadeSeconds;
+        private bool _danceBlendDurationResolved;
         private bool _isDanceCrossFading;
         private bool _externalTimeDriveActive;
         private float _externalDriveTimeSec;
@@ -138,7 +141,7 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsDanceActive => isDanceActive;
         public bool IsDanceCrossFading => _isDanceCrossFading;
         public float DanceCrossFadeProgress01 => _isDanceCrossFading
-            ? Mathf.Clamp01(_danceBlendElapsed / DanceCrossFadeSeconds)
+            ? Mathf.Clamp01(_danceBlendElapsed / Mathf.Max(0.01f, _danceBlendDuration))
             : 1f;
         public string ActiveRoutineId => activeRoutineId;
         public string ActiveDisplayName => _activeKind == DanceRoutineKind.BuiltIn
@@ -596,7 +599,9 @@ namespace JoyfulPascal.Miyuki.Core
             string normalized = NormalizeBuiltInId(routineId);
             ResetMotionSmoothingState();
             PoseHost?.ResetOverlayFootPlantState();
-            if (isDanceActive && (!string.Equals(activeRoutineId, normalized, StringComparison.OrdinalIgnoreCase) || _activeKind != DanceRoutineKind.BuiltIn))
+            if (isDanceActive && (!string.Equals(activeRoutineId, normalized, StringComparison.OrdinalIgnoreCase)
+                || _activeKind != DanceRoutineKind.BuiltIn
+                || _danceTimeSec > 0.25f))
             {
                 BeginLiveDanceCrossFade();
             }
@@ -1074,6 +1079,8 @@ namespace JoyfulPascal.Miyuki.Core
             if (poseHost.CaptureCurrentDancePoseSnapshot(_danceBlendFromRots, out _danceBlendFromHipsPos))
             {
                 _danceBlendElapsed = 0f;
+                _danceBlendDuration = DanceCrossFadeSeconds;
+                _danceBlendDurationResolved = false;
                 _isDanceCrossFading = true;
             }
         }
@@ -1082,6 +1089,8 @@ namespace JoyfulPascal.Miyuki.Core
         {
             _isDanceCrossFading = false;
             _danceBlendElapsed = DanceCrossFadeSeconds;
+            _danceBlendDuration = DanceCrossFadeSeconds;
+            _danceBlendDurationResolved = true;
             _danceBlendFromRots.Clear();
         }
 
@@ -1089,8 +1098,23 @@ namespace JoyfulPascal.Miyuki.Core
         {
             var poseHost = PoseHost;
             if (!_isDanceCrossFading || poseHost == null || _danceBlendFromRots.Count == 0) return;
+            if (!_danceBlendDurationResolved)
+            {
+                float maxGapDeg = 0f;
+                foreach (var kvp in _danceBlendFromRots)
+                {
+                    if (kvp.Key == null) continue;
+                    float gap = Quaternion.Angle(kvp.Value, kvp.Key.localRotation);
+                    if (gap > maxGapDeg) maxGapDeg = gap;
+                }
+                // Adaptive pose-distance crossfade: preserves 0.22s on mild switches while stretching
+                // large expressive dance transitions up to 0.38s so peak angular speed stays smooth (<~5 deg/frame @ 60Hz).
+                float adaptiveSec = (maxGapDeg * 1.31f) / 290f;
+                _danceBlendDuration = Mathf.Clamp(adaptiveSec, DanceCrossFadeSeconds, MaxAdaptiveCrossFadeSeconds);
+                _danceBlendDurationResolved = true;
+            }
             _danceBlendElapsed += safeDt;
-            float u = Mathf.Clamp01(_danceBlendElapsed / DanceCrossFadeSeconds);
+            float u = Mathf.Clamp01(_danceBlendElapsed / Mathf.Max(0.01f, _danceBlendDuration));
             bool clampOverlay = _forceOverlayRootClamp || poseHost.IsDesktopOverlayMode;
             poseHost.BlendCurrentDancePoseFromSnapshot(
                 _danceBlendFromRots,

@@ -382,6 +382,93 @@ namespace JoyfulPascal.Companion.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator StudioPlayMode_Upgrade2_AistMultiPhrasePlayback_ZeroGc_PhraseSeamsAndFloorGuard_WorkCleanly()
+        {
+            SceneManager.LoadScene("SampleScene", LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = UnityEngine.Object.FindAnyObjectByType<MiyukiDanceController>();
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(dance, Is.Not.Null);
+
+            Transform rootTf = bridge.AvatarRoot.transform;
+            Transform hips = bridge.GetHumanoidBoneTransform(HumanBodyBones.Hips);
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            Assert.That(hips, Is.Not.Null);
+            Assert.That(lFoot, Is.Not.Null);
+            Assert.That(rFoot, Is.Not.Null);
+
+            (string id, float seamCenterSec)[] checks =
+            {
+                (MiyukiDanceController.CozyPopGrooveId, 8.0f),
+                (MiyukiDanceController.CrystalIdolStepId, 16.0f),
+                (MiyukiDanceController.MellowSwayId, 8.0f),
+            };
+            foreach (var chk in checks)
+            {
+                dance.EnterDanceMode(chk.id, DanceStageMode.CozyRoomOpenFloor, autoPlayMusic: false);
+                for (int i = 0; i < 26 && dance.IsDanceCrossFading; i++)
+                {
+                    dance.StepDancePose(1f / 60f);
+                    yield return null;
+                }
+                Assert.That(dance.IsDanceCrossFading, Is.False);
+
+                dance.StepDancePose(1f / 60f);
+                Assert.That(() =>
+                {
+                    dance.StepDancePose(1f / 60f);
+                }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory());
+
+                dance.PreviewDanceAtTime(chk.id, chk.seamCenterSec - 0.30f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+                dance.SetExternalTimeDrive(true, chk.seamCenterSec - 0.30f);
+                Quaternion prevHips = hips.localRotation;
+                float maxHipsStepDeg = 0f;
+                float minFootY = float.MaxValue;
+                for (int f = 1; f <= 36; f++)
+                {
+                    dance.SetExternalTimeDrive(true, chk.seamCenterSec - 0.30f + (f / 60f));
+                    dance.StepDancePose(1f / 60f);
+                    maxHipsStepDeg = Mathf.Max(maxHipsStepDeg, Quaternion.Angle(prevHips, hips.localRotation));
+                    prevHips = hips.localRotation;
+                    minFootY = Mathf.Min(minFootY, Mathf.Min(lFoot.position.y, rFoot.position.y) - rootTf.position.y);
+                }
+                dance.SetExternalTimeDrive(false);
+                Assert.That(maxHipsStepDeg, Is.LessThan(8.0f));
+                Assert.That(minFootY, Is.GreaterThanOrEqualTo(0.125f));
+            }
+
+            // Rapid mid-spin restart & mid-crossfade switching parity stress test
+            dance.PreviewDanceAtTime(MiyukiDanceController.CrystalIdolStepId, 5.45f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+            Quaternion prevStressHips = hips.localRotation;
+            dance.SelectBuiltInRoutine(MiyukiDanceController.CrystalIdolStepId, autoPlayMusic: false);
+            Assert.That(dance.IsDanceCrossFading, Is.True);
+            float maxStressStepDeg = 0f;
+            for (int f = 0; f < 5; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                maxStressStepDeg = Mathf.Max(maxStressStepDeg, Quaternion.Angle(prevStressHips, hips.localRotation));
+                prevStressHips = hips.localRotation;
+            }
+            dance.SelectBuiltInRoutine(MiyukiDanceController.MellowSwayId, autoPlayMusic: false);
+            Assert.That(dance.IsDanceCrossFading, Is.True);
+            for (int f = 0; f < 28 && dance.IsDanceCrossFading; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                maxStressStepDeg = Mathf.Max(maxStressStepDeg, Quaternion.Angle(prevStressHips, hips.localRotation));
+                prevStressHips = hips.localRotation;
+            }
+            Assert.That(dance.IsDanceCrossFading, Is.False);
+            Assert.That(maxStressStepDeg, Is.LessThan(12.0f));
+
+            dance.ExitDanceMode();
+            yield return null;
+        }
+
         private static byte[] BuildStudioPlayModeIkSpinVmd()
         {
             using var ms = new MemoryStream();

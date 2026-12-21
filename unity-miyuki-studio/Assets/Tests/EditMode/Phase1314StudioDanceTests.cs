@@ -720,6 +720,123 @@ namespace JoyfulPascal.Companion.Tests.EditMode
                 $"Studio Turn-Safe colliders over-splayed rest GoldCord by {Vector3.Distance(cordTip.position, cordRestPos) * 1000f:F1}mm.");
         }
 
+        [Test]
+        public void StudioEditMode_Upgrade2_AistMultiPhraseBuiltInDances_ParityDurationDiversityAndSeam_Verified()
+        {
+            EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Assert.That(bridge, Is.Not.Null);
+            bridge.ResolveReferences();
+
+            var expectedMinDurs = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+            {
+                { MiyukiDanceController.CozyPopGrooveId, 23.9f },
+                { MiyukiDanceController.CrystalIdolStepId, 31.9f },
+                { MiyukiDanceController.MellowSwayId, 23.9f },
+            };
+
+            var bridgeSo = new SerializedObject(bridge);
+            SerializedProperty clipsProp = bridgeSo.FindProperty("gestureClips");
+            var foundDurs = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < clipsProp.arraySize; i++)
+            {
+                SerializedProperty el = clipsProp.GetArrayElementAtIndex(i);
+                string cName = el.FindPropertyRelative("name").stringValue;
+                if (!expectedMinDurs.ContainsKey(cName)) continue;
+                float dur = el.FindPropertyRelative("duration").floatValue;
+                SerializedProperty tracksProp = el.FindPropertyRelative("tracks");
+                Assert.That(dur, Is.GreaterThanOrEqualTo(expectedMinDurs[cName]),
+                    $"Studio Upgrade 2 AIST++ routine '{cName}' must be multi-phrase (got {dur:F2}s).");
+                Assert.That(tracksProp.arraySize, Is.GreaterThanOrEqualTo(48));
+                // Verify Desktop/Studio characterRotations parity on body track 0
+                Assert.That(tracksProp.GetArrayElementAtIndex(0).FindPropertyRelative("characterRotations").arraySize,
+                    Is.GreaterThan(100), $"Studio '{cName}' must populate characterRotations for parity.");
+                foundDurs[cName] = dur;
+            }
+            Assert.That(foundDurs.Count, Is.EqualTo(3));
+
+            HumanBodyBones[] diversityBones =
+            {
+                HumanBodyBones.Hips, HumanBodyBones.Chest,
+                HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm,
+                HumanBodyBones.LeftLowerArm, HumanBodyBones.RightLowerArm,
+                HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg
+            };
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            Transform hips = bridge.GetHumanoidBoneTransform(HumanBodyBones.Hips);
+            Vector3 rootPos = bridge.transform.position;
+
+            float[] checkTimes = { 1.5f, 3.0f, 5.0f, 7.0f, 9.5f, 12.0f };
+            foreach (var kv in foundDurs)
+            {
+                string id = kv.Key;
+                float dur = kv.Value;
+
+                float sumDiff = 0f;
+                int diffSamples = 0;
+                var rotsA = new Quaternion[diversityBones.Length];
+                for (int ti = 0; ti < checkTimes.Length; ti++)
+                {
+                    float tA = checkTimes[ti];
+                    float tB = tA + 8.0f;
+                    if (tB >= dur - 0.1f) continue;
+                    bridge.EvaluateBuiltInDanceClipAtTime(id, tA, false, 0.06f);
+                    for (int b = 0; b < diversityBones.Length; b++)
+                    {
+                        rotsA[b] = bridge.GetHumanoidBoneTransform(diversityBones[b]).localRotation;
+                    }
+                    bridge.EvaluateBuiltInDanceClipAtTime(id, tB, false, 0.06f);
+                    for (int b = 0; b < diversityBones.Length; b++)
+                    {
+                        sumDiff += Quaternion.Angle(rotsA[b], bridge.GetHumanoidBoneTransform(diversityBones[b]).localRotation);
+                        diffSamples++;
+                    }
+                }
+                Assert.That(sumDiff / Mathf.Max(1, diffSamples), Is.GreaterThan(18.0f),
+                    $"Studio Upgrade 2 '{id}' must exhibit genuine multi-phrase diversity.");
+
+                float minFootY = float.MaxValue;
+                float maxMinFootY = 0f;
+                int groundedFrames = 0;
+                float maxChestTiltDeg = 0f;
+                float maxHeadDownDeg = -90f;
+                Transform upperChest = bridge.GetHumanoidBoneTransform(HumanBodyBones.UpperChest)
+                    ?? bridge.GetHumanoidBoneTransform(HumanBodyBones.Chest);
+                Transform headTf = bridge.GetHumanoidBoneTransform(HumanBodyBones.Head);
+                bridge.RestoreRestPosesPublic();
+                Quaternion restChestInv = Quaternion.Inverse(upperChest.rotation);
+                Quaternion restHeadInv = Quaternion.Inverse(headTf.rotation);
+
+                int steps = Mathf.RoundToInt(dur * 10f);
+                Quaternion firstHips = Quaternion.identity;
+                Quaternion lastHips = Quaternion.identity;
+                for (int k = 0; k <= steps; k++)
+                {
+                    bridge.EvaluateBuiltInDanceClipAtTime(id, dur * k / steps, false, 0.06f);
+                    float lowY = Mathf.Min(lFoot.position.y - rootPos.y, rFoot.position.y - rootPos.y);
+                    minFootY = Mathf.Min(minFootY, lowY);
+                    maxMinFootY = Mathf.Max(maxMinFootY, lowY);
+                    if (lowY <= 0.175f) groundedFrames++;
+
+                    Vector3 chestUp = (upperChest.rotation * restChestInv) * Vector3.up;
+                    maxChestTiltDeg = Mathf.Max(maxChestTiltDeg, Vector3.Angle(Vector3.up, chestUp));
+                    Vector3 headFwd = (headTf.rotation * restHeadInv) * Vector3.forward;
+                    maxHeadDownDeg = Mathf.Max(maxHeadDownDeg, Mathf.Asin(Mathf.Clamp(-headFwd.y, -1f, 1f)) * Mathf.Rad2Deg);
+
+                    if (k == 0) firstHips = hips.localRotation;
+                    lastHips = hips.localRotation;
+                }
+                Assert.That(minFootY, Is.GreaterThanOrEqualTo(0.125f));
+                Assert.That(groundedFrames / (float)(steps + 1), Is.GreaterThanOrEqualTo(0.92f),
+                    $"Studio Upgrade 2 '{id}' levitated off floor (maxMinY={maxMinFootY:F4}m).");
+                Assert.That(maxMinFootY, Is.LessThanOrEqualTo(0.21f));
+                Assert.That(maxChestTiltDeg, Is.LessThan(44.0f));
+                Assert.That(maxHeadDownDeg, Is.LessThan(32.0f));
+                Assert.That(Quaternion.Angle(firstHips, lastHips), Is.LessThan(1.5f));
+            }
+        }
+
         private static byte[] BuildStudioFootIkVmdBytes()
         {
             using var ms = new MemoryStream();
