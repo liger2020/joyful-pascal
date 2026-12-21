@@ -471,6 +471,162 @@ namespace JoyfulPascal.Miyuki.Core
                 weight);
         }
 
+        /// <summary>
+        /// Computes an anatomical, spin-safe world-space knee pole aligned with the posed pelvis
+        /// and foot facing directions (plus valid forward FK knee-plane hints), preventing backward
+        /// knee flips during 180/360-degree K-pop turns.
+        /// </summary>
+        public static Vector3 ComputeAnatomicalKneePoleWorld(
+            Transform upperLeg,
+            Transform lowerLeg,
+            Transform foot,
+            Transform hips,
+            Transform rootTf,
+            Vector3 ankleTargetWorld,
+            Quaternion desiredFootWorldRot,
+            Quaternion restHipsInitWorldRot,
+            Quaternion restFootInitWorldRot,
+            bool hasRestHips,
+            bool hasRestFoot)
+        {
+            Vector3 rootFwd = rootTf != null ? rootTf.forward : Vector3.forward;
+            Vector3 rootUp = rootTf != null ? rootTf.up : Vector3.up;
+            Quaternion rootRot = rootTf != null ? rootTf.rotation : Quaternion.identity;
+
+            Quaternion hipsDeltaWorld = Quaternion.identity;
+            Vector3 pelvisFwd = rootFwd;
+            Vector3 pelvisUp = rootUp;
+            if (hips != null && hasRestHips)
+            {
+                hipsDeltaWorld = hips.rotation * Quaternion.Inverse(rootRot * restHipsInitWorldRot);
+                Vector3 pf = hipsDeltaWorld * rootFwd;
+                if (pf.sqrMagnitude > 1e-6f) pelvisFwd = pf.normalized;
+                Vector3 pu = hipsDeltaWorld * rootUp;
+                if (pu.sqrMagnitude > 1e-6f) pelvisUp = pu.normalized;
+            }
+
+            // Project pelvis & foot facing onto the pelvis horizontal plane (orthogonal to pelvisUp)
+            // so ankle plantarflexion / pointed toes NEVER pull the knee pole downward or invert kicks.
+            Vector3 pelvisHoriz = pelvisFwd - pelvisUp * Vector3.Dot(pelvisFwd, pelvisUp);
+            pelvisHoriz = pelvisHoriz.sqrMagnitude > 1e-6f ? pelvisHoriz.normalized : pelvisFwd;
+
+            Vector3 footHoriz = pelvisHoriz;
+            float footTurnWeight = 0f;
+            if (hasRestFoot)
+            {
+                Quaternion footDeltaWorld = desiredFootWorldRot * Quaternion.Inverse(rootRot * restFootInitWorldRot);
+                Vector3 ff = footDeltaWorld * rootFwd;
+                Vector3 fh = ff - pelvisUp * Vector3.Dot(ff, pelvisUp);
+                float fhMag = fh.magnitude;
+                if (fhMag > 1e-4f)
+                {
+                    footHoriz = fh / fhMag;
+                    // Smoothly fade foot yaw influence if toe points nearly straight along +/-pelvisUp
+                    footTurnWeight = 0.40f * Mathf.Clamp01(fhMag / 0.35f);
+                }
+            }
+
+            Vector3 facingHoriz = pelvisHoriz * (1f - footTurnWeight) + footHoriz * footTurnWeight;
+            facingHoriz = facingHoriz.sqrMagnitude > 1e-5f ? facingHoriz.normalized : pelvisHoriz;
+
+            Vector3 hipPos = upperLeg != null ? upperLeg.position : ankleTargetWorld + Vector3.up * 0.8f;
+            Vector3 legVec = ankleTargetWorld - hipPos;
+            Vector3 legDir = legVec.sqrMagnitude > 1e-6f ? legVec.normalized : Vector3.down;
+
+            // Anatomical anterior knee normal: Cross(legDir, sagittalRight) continuously rotates
+            // from +facingHoriz (standing) -> +pelvisUp (horizontal forward kick) -> turned facing on 180/360 spins.
+            Vector3 sagittalRight = Vector3.Cross(pelvisUp, facingHoriz);
+            Vector3 crossPole = sagittalRight.sqrMagnitude > 1e-6f
+                ? Vector3.Cross(legDir, sagittalRight.normalized)
+                : Vector3.zero;
+            Vector3 horizProj = facingHoriz - legDir * Vector3.Dot(facingHoriz, legDir);
+
+            float crossMag = crossPole.magnitude;
+            Vector3 poleDir;
+            if (crossMag > 0.35f)
+            {
+                poleDir = crossPole / crossMag;
+            }
+            else
+            {
+                // Side-split / lateral-kick transition: blend smoothly to projected facingHoriz
+                Vector3 fallbackDir = horizProj.sqrMagnitude > 1e-6f ? horizProj.normalized : pelvisUp;
+                float tCross = Mathf.Clamp01(crossMag / 0.35f);
+                Vector3 crossUnit = crossMag > 1e-5f ? (crossPole / crossMag) : fallbackDir;
+                poleDir = Vector3.Lerp(fallbackDir, crossUnit, tCross);
+            }
+
+            if (poleDir.sqrMagnitude < 1e-6f)
+            {
+                poleDir = pelvisUp - legDir * Vector3.Dot(pelvisUp, legDir);
+                if (poleDir.sqrMagnitude < 1e-6f)
+                {
+                    poleDir = Vector3.Cross(legDir, Vector3.right);
+                    if (poleDir.sqrMagnitude < 1e-6f) poleDir = rootFwd;
+                }
+            }
+            poleDir.Normalize();
+
+            if (upperLeg != null && lowerLeg != null && foot != null)
+            {
+                Vector3 curUpper = lowerLeg.position - upperLeg.position;
+                Vector3 curLower = foot.position - lowerLeg.position;
+                if (curUpper.sqrMagnitude > 1e-6f && curLower.sqrMagnitude > 1e-6f)
+                {
+                    float curBendDeg = Vector3.Angle(curUpper, curLower);
+                    if (curBendDeg > 4.0f)
+                    {
+                        Vector3 fkBend = curUpper - legDir * Vector3.Dot(curUpper, legDir);
+                        if (fkBend.sqrMagnitude > 1e-6f)
+                        {
+                            fkBend.Normalize();
+                            // Reject backward/inverted FK bends against the true anatomical anterior knee normal
+                            if (Vector3.Dot(fkBend, poleDir) > 0.15f)
+                            {
+                                float fkWeight = Mathf.Clamp01((curBendDeg - 4.0f) / 30.0f) * 0.50f;
+                                poleDir = Vector3.Lerp(poleDir, fkBend, fkWeight).normalized;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return 0.5f * (hipPos + ankleTargetWorld) + poleDir * 0.45f;
+        }
+
+        /// <summary>
+        /// Angle-clamped 1-bone Toe IK solver (MMD 左つま先ＩＫ / 右つま先ＩＫ): aims the foot-to-toe axis
+        /// toward <paramref name="toeTargetWorld"/> without exceeding natural ankle pitch/roll limits.
+        /// </summary>
+        public static bool SolveOneBoneToeAimIkWorld(
+            Transform foot,
+            Transform toes,
+            Vector3 toeTargetWorld,
+            float maxAngleDeg = 65f,
+            float weight = 1f)
+        {
+            if (foot == null || toes == null) return false;
+            float w = Mathf.Clamp01(weight);
+            if (w <= 1e-4f) return false;
+
+            Vector3 curVec = toes.position - foot.position;
+            Vector3 wantVec = toeTargetWorld - foot.position;
+            if (curVec.sqrMagnitude < 1e-6f || wantVec.sqrMagnitude < 1e-6f) return false;
+
+            Quaternion rawDelta = Quaternion.FromToRotation(curVec.normalized, wantVec.normalized);
+            rawDelta.ToAngleAxis(out float angleDeg, out Vector3 axis);
+            if (!float.IsFinite(angleDeg) || axis.sqrMagnitude < 1e-6f) return false;
+            if (angleDeg > 180f) angleDeg -= 360f;
+
+            float limit = Mathf.Clamp(maxAngleDeg, 5f, 85f);
+            float clampedAngle = Mathf.Clamp(angleDeg, -limit, limit) * w;
+            if (Mathf.Abs(clampedAngle) < 1e-4f) return true;
+
+            Quaternion applied = Quaternion.AngleAxis(clampedAngle, axis.normalized);
+            foot.rotation = Quaternion.Normalize(applied * foot.rotation);
+            return true;
+        }
+
         private static bool SolveTwoBoneChainIkWorld(
             Transform upperBone,
             Transform lowerBone,
@@ -526,7 +682,9 @@ namespace JoyfulPascal.Miyuki.Core
             Vector3 wantUpperDir = (desiredMid - upperBone.position).normalized;
             if (curUpperDir.sqrMagnitude > 1e-6f && wantUpperDir.sqrMagnitude > 1e-6f)
             {
-                Quaternion qUpperDelta = Quaternion.FromToRotation(curUpperDir, wantUpperDir);
+                Quaternion qUpperDelta = Vector3.Dot(curUpperDir, wantUpperDir) < -0.999f
+                    ? Quaternion.AngleAxis(180f, uPole)
+                    : Quaternion.FromToRotation(curUpperDir, wantUpperDir);
                 upperBone.rotation = qUpperDelta * upperBone.rotation;
             }
 
@@ -534,7 +692,9 @@ namespace JoyfulPascal.Miyuki.Core
             Vector3 wantLowerDir = (targetPos - lowerBone.position).normalized;
             if (curLowerDir.sqrMagnitude > 1e-6f && wantLowerDir.sqrMagnitude > 1e-6f)
             {
-                Quaternion qLowerDelta = Quaternion.FromToRotation(curLowerDir, wantLowerDir);
+                Quaternion qLowerDelta = Vector3.Dot(curLowerDir, wantLowerDir) < -0.999f
+                    ? Quaternion.AngleAxis(180f, uPole)
+                    : Quaternion.FromToRotation(curLowerDir, wantLowerDir);
                 lowerBone.rotation = qLowerDelta * lowerBone.rotation;
             }
 

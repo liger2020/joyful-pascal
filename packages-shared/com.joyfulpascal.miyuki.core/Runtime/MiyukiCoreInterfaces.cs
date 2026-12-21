@@ -56,9 +56,11 @@ namespace JoyfulPascal.Miyuki.Core
             bool clampOverlayRoot,
             float maxOverlayRootMeters);
         void ApplyOverlayFootPlanting(float dt);
+        void ApplyDanceFootGrounding(float dt, bool isOverlayClamped, bool hasExplicitFootIk = false);
         void EnsureDanceFeetAboveFloor(float clearanceMeters = 0.002f);
         void ApplyDanceHipsOffset(Vector3 hipsOffsetCharSpace);
         void ApplyDanceBoneNormalizedRotation(HumanBodyBones boneId, Quaternion normalizedCharRotation);
+        void ApplyVmdFootIk(in VmdEvaluatedPose vmdPose);
         void ResetHumanoidNonFingerBonesToVrmaTPose();
         void ApplyVrmaHipsOffset(Vector3 hipsOffsetCharSpace);
         void ApplyVrmaBoneNormalizedRotation(HumanBodyBones boneId, Quaternion normalizedCharRotation);

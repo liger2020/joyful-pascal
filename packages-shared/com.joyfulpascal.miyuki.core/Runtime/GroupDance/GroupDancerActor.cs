@@ -168,6 +168,7 @@ namespace JoyfulPascal.Miyuki.Core
 
             _poseCompositor.RebindHumanoidBoneReferences(transform, _animator, _vrmInstance, null);
             _poseCompositor.CaptureRestPoses(transform, _animator, _vrmInstance);
+            _poseCompositor.EnsureTouchSpringCollider(_vrmInstance);
             _expressionController.EnsureVrmExpressionCache(_vrmInstance);
 
             _wardrobeController = GetComponent<MiyukiWardrobeController>() ?? gameObject.AddComponent<MiyukiWardrobeController>();
@@ -313,17 +314,12 @@ namespace JoyfulPascal.Miyuki.Core
             if (routineKind == DanceRoutineKind.ExternalVmd && vmdData != null)
             {
                 VmdMotionParser.EvaluateAtTime(vmdData, dancerTimeSec, _poseCompositor.RestHipsHeightMeters, ref _vmdPoseScratch);
-                _poseCompositor.ApplyDanceHipsOffset(transform, _vmdPoseScratch.HipsOffsetUnity, _animator, _vrmInstance);
-                foreach (var kvp in _vmdPoseScratch.BoneLocalRotationsCharSpace)
-                    _poseCompositor.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value, _animator, _vrmInstance);
+                GroupDanceLaunchOptions.ApplyEvaluatedVmdToRig(_poseCompositor, null, transform, _animator, _vrmInstance, in _vmdPoseScratch);
             }
             else if (routineKind == DanceRoutineKind.ExternalVrma && vrmaClip != null)
             {
                 vrmaClip.EvaluateAtTime(dancerTimeSec, _poseCompositor.RestHipsHeightMeters, out Vector3 hipsOffset, _vrmaRotScratch, _exprScratch, out clipLookAt);
-                _poseCompositor.ResetHumanoidNonFingerBonesToVrmaTPose(transform, _animator, _vrmInstance);
-                _poseCompositor.ApplyVrmaHipsOffset(transform, hipsOffset, _animator, _vrmInstance);
-                foreach (var kvp in _vrmaRotScratch)
-                    _poseCompositor.ApplyVrmaBoneNormalizedRotation(transform, kvp.Key, kvp.Value, _animator, _vrmInstance);
+                GroupDanceLaunchOptions.ApplyEvaluatedVrmaToRig(_poseCompositor, null, transform, _animator, _vrmInstance, hipsOffset, _vrmaRotScratch);
             }
             else if (routineKind == DanceRoutineKind.CustomChoreography &&
                      choreography?.slots != null && choreography.slots.Count > 0)
@@ -338,12 +334,10 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             if (mirrorPose)
-            {
-                _poseCompositor.MirrorCurrentPoseAcrossSagittalPlane(
-                    transform, _animator, _vrmInstance, useVrmaTPoseBasis: routineKind == DanceRoutineKind.ExternalVrma);
-            }
+                _poseCompositor.MirrorCurrentPoseAcrossSagittalPlane(transform, _animator, _vrmInstance, useVrmaTPoseBasis: routineKind == DanceRoutineKind.ExternalVrma);
 
-            _poseCompositor.EnsureDanceFeetAboveFloor(transform, 0.002f);
+            GroupDanceLaunchOptions.ApplyDanceFootGroundingAndFloorGuard(
+                _poseCompositor, null, transform, _vrmInstance, dt, routineKind == DanceRoutineKind.ExternalVmd && _vmdPoseScratch.HasAnyFootIk, stepTurnDamping: true);
             _contactShadow?.UpdateContactShadows(
                 transform, _poseCompositor.LeftFootBone, _poseCompositor.RightFootBone,
                 _poseCompositor.LeftToesBone, _poseCompositor.RightToesBone,

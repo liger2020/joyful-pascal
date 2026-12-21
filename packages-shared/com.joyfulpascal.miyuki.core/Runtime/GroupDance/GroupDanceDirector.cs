@@ -545,8 +545,8 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (slot.MirrorPose && comp != null)
                 comp.MirrorCurrentPoseAcrossSagittalPlane(slot.RootTransform, _primaryContext.Animator, _primaryContext.Vrm10Instance, _activeKind == DanceRoutineKind.ExternalVrma);
-            if (poseHost != null) { poseHost.EnsureDanceFeetAboveFloor(0.002f); ApplyPrimaryFacialForDance(poseHost, dt, dancerTime, beatPulse, vocalEnergy, clipLookAt, choreoExpr); }
-            else if (comp != null && slot.RootTransform != null) comp.EnsureDanceFeetAboveFloor(slot.RootTransform, 0.002f);
+            GroupDanceLaunchOptions.ApplyDanceFootGroundingAndFloorGuard(comp, poseHost, slot.RootTransform, _primaryContext.Vrm10Instance, dt, _activeKind == DanceRoutineKind.ExternalVmd && _vmdPoseScratch.HasAnyFootIk, stepTurnDamping: false);
+            if (poseHost != null) ApplyPrimaryFacialForDance(poseHost, dt, dancerTime, beatPulse, vocalEnergy, clipLookAt, choreoExpr);
 
             if (comp != null && slot.RootTransform != null)
                 _primaryContext?.ContactShadow?.UpdateContactShadows(slot.RootTransform, comp.LeftFootBone, comp.RightFootBone, comp.LeftToesBone, comp.RightToesBone,

@@ -79,9 +79,11 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             public bool CaptureCurrentDancePoseSnapshot(Dictionary<Transform, Quaternion> outBoneLocalRotations, out Vector3 outHipsLocalPosition) { outHipsLocalPosition = Vector3.zero; return false; }
             public void BlendCurrentDancePoseFromSnapshot(Dictionary<Transform, Quaternion> fromBoneLocalRotations, Vector3 fromHipsLocalPosition, float normalizedWeight, bool clampOverlayRoot, float maxOverlayRootMeters) { }
             public void ApplyOverlayFootPlanting(float dt) { }
+            public void ApplyDanceFootGrounding(float dt, bool isOverlayClamped, bool hasExplicitFootIk = false) { }
             public void EnsureDanceFeetAboveFloor(float clearanceMeters = 0.002f) { }
             public void ApplyDanceHipsOffset(Vector3 hipsOffsetCharSpace) { }
             public void ApplyDanceBoneNormalizedRotation(HumanBodyBones boneId, Quaternion normalizedCharRotation) { }
+            public void ApplyVmdFootIk(in VmdEvaluatedPose vmdPose) { }
             public void ResetHumanoidNonFingerBonesToVrmaTPose() { }
             public void ApplyVrmaHipsOffset(Vector3 hipsOffsetCharSpace) { }
             public void ApplyVrmaBoneNormalizedRotation(HumanBodyBones boneId, Quaternion normalizedCharRotation) { }

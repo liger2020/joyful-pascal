@@ -122,7 +122,12 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _isDanceCrossFading;
         private bool _externalTimeDriveActive;
         private float _externalDriveTimeSec;
+        private readonly DancePoseOneEuroFilter _dancePoseFilter = new DancePoseOneEuroFilter();
+        private bool _hasAudioClockLock;
+        private float _lastEvaluatedDanceTimeSec = -1f;
+        private int _lastEvaluatedLoopIndex = -1;
 
+        public bool Smooth60FpsFilterEnabled { get; set; } = true;
         public Task<bool> PendingExternalLoadTask { get; private set; }
 
         public event Action<bool> OnDanceModeChanged;
@@ -338,6 +343,7 @@ namespace JoyfulPascal.Miyuki.Core
                 poseHost.EvaluateClipPoseImmediate("Idle", 0f);
             }
             poseHost?.ResetOverlayFootPlantState();
+            ResetMotionSmoothingState();
             BeginLiveDanceCrossFade();
 
             if (stageOverride.HasValue)
@@ -430,6 +436,7 @@ namespace JoyfulPascal.Miyuki.Core
             _lastChoreographyMoveId = null;
             _lastChoreographyClipName = null;
             _activeChoreographyExpression = null;
+            ResetMotionSmoothingState();
             CancelDanceCrossFade();
 
             var poseHost = PoseHost;
@@ -491,6 +498,7 @@ namespace JoyfulPascal.Miyuki.Core
                 poseHost.EvaluateClipPoseImmediate("Idle", 0f);
             }
             poseHost?.ResetOverlayFootPlantState();
+            ResetMotionSmoothingState();
             BeginLiveDanceCrossFade();
 
             CancelPendingExternalLoad();
@@ -548,6 +556,8 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             CancelPendingExternalLoad();
+            ResetMotionSmoothingState();
+            PoseHost?.ResetOverlayFootPlantState();
             if (isDanceActive)
             {
                 BeginLiveDanceCrossFade();
@@ -584,6 +594,8 @@ namespace JoyfulPascal.Miyuki.Core
         {
             CancelPendingExternalLoad();
             string normalized = NormalizeBuiltInId(routineId);
+            ResetMotionSmoothingState();
+            PoseHost?.ResetOverlayFootPlantState();
             if (isDanceActive && (!string.Equals(activeRoutineId, normalized, StringComparison.OrdinalIgnoreCase) || _activeKind != DanceRoutineKind.BuiltIn))
             {
                 BeginLiveDanceCrossFade();
@@ -629,6 +641,8 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             CancelPendingExternalLoad();
+            ResetMotionSmoothingState();
+            PoseHost?.ResetOverlayFootPlantState();
             if (isDanceActive)
             {
                 BeginLiveDanceCrossFade();
@@ -731,6 +745,8 @@ namespace JoyfulPascal.Miyuki.Core
                         }
                     }
 
+                    ResetMotionSmoothingState();
+                    PoseHost?.ResetOverlayFootPlantState();
                     if (isDanceActive)
                     {
                         BeginLiveDanceCrossFade(allowInEditMode: true);
@@ -813,6 +829,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void SetExternalTimeDrive(bool enabled, float timeSeconds = 0f)
         {
             _externalTimeDriveActive = enabled;
+            _hasAudioClockLock = false;
             if (enabled)
             {
                 _externalDriveTimeSec = (!float.IsNaN(timeSeconds) && !float.IsInfinity(timeSeconds))
@@ -824,8 +841,11 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void SeekBoundAudioSeconds(float seconds)
         {
-            if (_audioSource == null) return;
             float safeSec = (!float.IsNaN(seconds) && !float.IsInfinity(seconds)) ? Mathf.Max(0f, seconds) : 0f;
+            _danceTimeSec = safeSec;
+            ResetMotionSmoothingState();
+            PoseHost?.ResetOverlayFootPlantState();
+            if (_audioSource == null) return;
             _audioSource.SeekMusicSeconds(safeSec);
         }
 
@@ -834,6 +854,8 @@ namespace JoyfulPascal.Miyuki.Core
             float safeStart = (!float.IsNaN(loopStartSeconds) && !float.IsInfinity(loopStartSeconds))
                 ? Mathf.Max(0f, loopStartSeconds)
                 : 0f;
+            ResetMotionSmoothingState();
+            PoseHost?.ResetOverlayFootPlantState();
             BeginLiveDanceCrossFade(allowInEditMode: false);
             _externalDriveTimeSec = safeStart;
             _danceTimeSec = safeStart;
@@ -843,6 +865,45 @@ namespace JoyfulPascal.Miyuki.Core
         public void SetForceOverlayRootClampForTesting(bool forceClamp)
         {
             _forceOverlayRootClamp = forceClamp;
+        }
+
+        private void ResetMotionSmoothingState()
+        {
+            _dancePoseFilter.Reset();
+            _hasAudioClockLock = false;
+            _lastEvaluatedDanceTimeSec = -1f;
+            _lastEvaluatedLoopIndex = -1;
+        }
+
+        private void AdvanceSmoothAudioSyncedClock(float safeDt)
+        {
+            float audioTime = Mathf.Max(0f, _audioSource.MusicPlaybackTimeSeconds);
+            if (!_hasAudioClockLock || safeDt <= 1e-5f)
+            {
+                _danceTimeSec = audioTime;
+                _hasAudioClockLock = true;
+                return;
+            }
+
+            float predicted = _danceTimeSec + safeDt;
+            float err = audioTime - predicted;
+            if (Mathf.Abs(err) > 0.12f)
+            {
+                // Snap cleanly on seek or loop wrap
+                _danceTimeSec = audioTime;
+                _dancePoseFilter.Reset();
+                _lastEvaluatedLoopIndex = -1;
+                PoseHost?.ResetOverlayFootPlantState();
+                return;
+            }
+
+            // Soft phase-locked loop eliminates 21ms audio DSP buffer quantization steps at 60+ fps
+            // while guaranteeing strictly monotonic forward motion during smooth playback.
+            float pllAlpha = 1f - Mathf.Exp(-safeDt * 10f);
+            float candidate = predicted + err * pllAlpha;
+            float minStep = _danceTimeSec + safeDt * 0.25f;
+            float maxStep = _danceTimeSec + safeDt * 1.75f;
+            _danceTimeSec = Mathf.Max(0f, Mathf.Clamp(candidate, minStep, maxStep));
         }
 
         public void StepDancePose(float dt)
@@ -856,13 +917,15 @@ namespace JoyfulPascal.Miyuki.Core
             if (_externalTimeDriveActive)
             {
                 _danceTimeSec = _externalDriveTimeSec;
+                _hasAudioClockLock = false;
             }
             else if (_usingPairedAudio && _audioSource != null && _audioSource.IsMusicPlaying)
             {
-                _danceTimeSec = _audioSource.MusicPlaybackTimeSeconds;
+                AdvanceSmoothAudioSyncedClock(safeDt);
             }
             else
             {
+                _hasAudioClockLock = false;
                 _danceTimeSec += safeDt * ActiveTempoScale;
             }
 
@@ -926,6 +989,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             ResolveReferences();
             CancelDanceCrossFade();
+            ResetMotionSmoothingState();
             stageMode = stage;
             if (!string.IsNullOrWhiteSpace(routineId) &&
                 _activeKind == DanceRoutineKind.BuiltIn)
@@ -973,6 +1037,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             ResolveReferences();
             CancelDanceCrossFade();
+            ResetMotionSmoothingState();
             float safeTime = (!float.IsNaN(elapsedSec) && !float.IsInfinity(elapsedSec))
                 ? Mathf.Max(0f, elapsedSec)
                 : 0f;
@@ -1035,12 +1100,17 @@ namespace JoyfulPascal.Miyuki.Core
                 OverlayMaxRootDisplacementMeters);
             if (clampOverlay && safeDt > 0f)
             {
-                poseHost.ApplyOverlayFootPlanting(safeDt);
+                poseHost.ApplyDanceFootGrounding(safeDt, isOverlayClamped: true, hasExplicitFootIk: false);
             }
             poseHost.EnsureDanceFeetAboveFloor(0.002f);
             if (u >= 1f)
             {
                 _isDanceCrossFading = false;
+                _dancePoseFilter.Reset();
+                if (!clampOverlay)
+                {
+                    poseHost.ResetOverlayFootPlantState();
+                }
             }
         }
 
@@ -1051,10 +1121,43 @@ namespace JoyfulPascal.Miyuki.Core
             bool clampOverlay = _forceOverlayRootClamp || poseHost.IsDesktopOverlayMode;
             _vrmaLookAt = null;
 
+            if (stepDt > 1e-5f && _lastEvaluatedDanceTimeSec >= 0f && Mathf.Abs(_danceTimeSec - _lastEvaluatedDanceTimeSec) > 0.25f)
+            {
+                _dancePoseFilter.Reset();
+                _lastEvaluatedLoopIndex = -1;
+                poseHost.ResetOverlayFootPlantState();
+            }
+            float activeLoopDuration = _activeKind == DanceRoutineKind.ExternalVmd && _activeVmdData != null
+                ? _activeVmdData.DurationSeconds
+                : (_activeKind == DanceRoutineKind.ExternalVrma && _activeVrmaClip != null
+                    ? _activeVrmaClip.DurationSeconds
+                    : 0f);
+            if (activeLoopDuration > 0.1f)
+            {
+                int loopIndex = Mathf.FloorToInt(Mathf.Max(0f, _danceTimeSec) / activeLoopDuration);
+                if (stepDt > 1e-5f && _lastEvaluatedLoopIndex >= 0 && loopIndex != _lastEvaluatedLoopIndex)
+                {
+                    _dancePoseFilter.Reset();
+                    poseHost.ResetOverlayFootPlantState();
+                }
+                _lastEvaluatedLoopIndex = loopIndex;
+            }
+            else
+            {
+                _lastEvaluatedLoopIndex = -1;
+            }
+            _lastEvaluatedDanceTimeSec = _danceTimeSec;
+
+            bool isCrossFading = _isDanceCrossFading && _danceBlendFromRots.Count > 0;
+            bool useSmoothFilter = Smooth60FpsFilterEnabled && stepDt > 1e-5f && !isCrossFading;
+
             if (_activeKind == DanceRoutineKind.ExternalVmd && _activeVmdData != null)
             {
                 VmdMotionParser.EvaluateAtTime(_activeVmdData, _danceTimeSec, poseHost.RestHipsHeightMeters, ref _vmdPoseScratch);
-                Vector3 hipsOffset = _vmdPoseScratch.HipsOffsetUnity;
+                Vector3 rawHipsOffset = useSmoothFilter
+                    ? _dancePoseFilter.StepPosition(DancePoseOneEuroFilter.SlotHips, _vmdPoseScratch.HipsOffsetUnity, stepDt)
+                    : _vmdPoseScratch.HipsOffsetUnity;
+                Vector3 hipsOffset = rawHipsOffset;
                 if (clampOverlay)
                 {
                     hipsOffset.x = Mathf.Clamp(hipsOffset.x, -OverlayMaxRootDisplacementMeters, OverlayMaxRootDisplacementMeters);
@@ -1063,13 +1166,104 @@ namespace JoyfulPascal.Miyuki.Core
                 poseHost.ApplyDanceHipsOffset(hipsOffset);
                 foreach (var kvp in _vmdPoseScratch.BoneLocalRotationsCharSpace)
                 {
-                    poseHost.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value);
+                    Quaternion rot = useSmoothFilter
+                        ? _dancePoseFilter.StepBone(kvp.Key, kvp.Value, stepDt)
+                        : kvp.Value;
+                    poseHost.ApplyDanceBoneNormalizedRotation(kvp.Key, rot);
                 }
-                if (applyPostAdjustments && !(_isDanceCrossFading && _danceBlendFromRots.Count > 0))
+
+                if (_vmdPoseScratch.HasAnyFootIk)
                 {
-                    if (clampOverlay && stepDt > 0f)
+                    VmdEvaluatedPose ikPose = _vmdPoseScratch;
+                    if (useSmoothFilter)
                     {
-                        poseHost.ApplyOverlayFootPlanting(stepDt);
+                        ikPose.RootPositionCharSpace = _dancePoseFilter.StepPosition(
+                            DancePoseOneEuroFilter.SlotRootPos, ikPose.RootPositionCharSpace, stepDt);
+                        ikPose.RootRotationCharSpace = _dancePoseFilter.StepAuxRotation(
+                            DancePoseOneEuroFilter.AuxRotRoot, ikPose.RootRotationCharSpace, stepDt);
+
+                        if (ikPose.LeftFootIk.Active)
+                        {
+                            ikPose.LeftFootIk.AnkleOffsetCharSpace = _dancePoseFilter.StepPosition(
+                                DancePoseOneEuroFilter.SlotLeftAnkleIk, ikPose.LeftFootIk.AnkleOffsetCharSpace, stepDt);
+                            ikPose.LeftFootIk.AnkleRotationCharSpace = _dancePoseFilter.StepAuxRotation(
+                                DancePoseOneEuroFilter.AuxRotLeftAnkleIk, ikPose.LeftFootIk.AnkleRotationCharSpace, stepDt);
+                            if (ikPose.LeftFootIk.HasToeIk)
+                            {
+                                ikPose.LeftFootIk.ToeLocalOffsetCharSpace = _dancePoseFilter.StepPosition(
+                                    DancePoseOneEuroFilter.SlotLeftToeIk, ikPose.LeftFootIk.ToeLocalOffsetCharSpace, stepDt);
+                                ikPose.LeftFootIk.ToeRotationCharSpace = _dancePoseFilter.StepAuxRotation(
+                                    DancePoseOneEuroFilter.AuxRotLeftToeIk, ikPose.LeftFootIk.ToeRotationCharSpace, stepDt);
+                            }
+                            else
+                            {
+                                _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotLeftToeIk);
+                                _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotLeftToeIk);
+                            }
+                        }
+                        else
+                        {
+                            _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotLeftAnkleIk);
+                            _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotLeftAnkleIk);
+                            _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotLeftToeIk);
+                            _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotLeftToeIk);
+                        }
+
+                        if (ikPose.RightFootIk.Active)
+                        {
+                            ikPose.RightFootIk.AnkleOffsetCharSpace = _dancePoseFilter.StepPosition(
+                                DancePoseOneEuroFilter.SlotRightAnkleIk, ikPose.RightFootIk.AnkleOffsetCharSpace, stepDt);
+                            ikPose.RightFootIk.AnkleRotationCharSpace = _dancePoseFilter.StepAuxRotation(
+                                DancePoseOneEuroFilter.AuxRotRightAnkleIk, ikPose.RightFootIk.AnkleRotationCharSpace, stepDt);
+                            if (ikPose.RightFootIk.HasToeIk)
+                            {
+                                ikPose.RightFootIk.ToeLocalOffsetCharSpace = _dancePoseFilter.StepPosition(
+                                    DancePoseOneEuroFilter.SlotRightToeIk, ikPose.RightFootIk.ToeLocalOffsetCharSpace, stepDt);
+                                ikPose.RightFootIk.ToeRotationCharSpace = _dancePoseFilter.StepAuxRotation(
+                                    DancePoseOneEuroFilter.AuxRotRightToeIk, ikPose.RightFootIk.ToeRotationCharSpace, stepDt);
+                            }
+                            else
+                            {
+                                _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotRightToeIk);
+                                _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotRightToeIk);
+                            }
+                        }
+                        else
+                        {
+                            _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotRightAnkleIk);
+                            _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotRightAnkleIk);
+                            _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotRightToeIk);
+                            _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotRightToeIk);
+                        }
+                    }
+
+                    if (clampOverlay)
+                    {
+                        Vector3 hipsClampShift = hipsOffset - rawHipsOffset;
+                        ikPose.RootPositionCharSpace += new Vector3(hipsClampShift.x, 0f, hipsClampShift.z);
+                    }
+
+                    poseHost.ApplyVmdFootIk(in ikPose);
+                }
+                else if (useSmoothFilter)
+                {
+                    _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotRootPos);
+                    _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotRoot);
+                    _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotLeftAnkleIk);
+                    _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotLeftAnkleIk);
+                    _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotLeftToeIk);
+                    _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotLeftToeIk);
+                    _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotRightAnkleIk);
+                    _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotRightAnkleIk);
+                    _dancePoseFilter.ClearPositionSlot(DancePoseOneEuroFilter.SlotRightToeIk);
+                    _dancePoseFilter.ClearAuxRotationSlot(DancePoseOneEuroFilter.AuxRotRightToeIk);
+                }
+
+                if (applyPostAdjustments && !isCrossFading)
+                {
+                    if (stepDt > 0f)
+                    {
+                        poseHost.ApplyDanceFootGrounding(stepDt, clampOverlay, hasExplicitFootIk: _vmdPoseScratch.HasAnyFootIk);
                     }
                     poseHost.EnsureDanceFeetAboveFloor(0.002f);
                 }
@@ -1079,6 +1273,10 @@ namespace JoyfulPascal.Miyuki.Core
             if (_activeKind == DanceRoutineKind.ExternalVrma && _activeVrmaClip != null)
             {
                 _activeVrmaClip.EvaluateAtTime(_danceTimeSec, poseHost.RestHipsHeightMeters, out Vector3 hipsOffset, _vrmaRotScratch, _vrmaExprScratch, out _vrmaLookAt);
+                if (useSmoothFilter)
+                {
+                    hipsOffset = _dancePoseFilter.StepPosition(DancePoseOneEuroFilter.SlotHips, hipsOffset, stepDt);
+                }
                 if (clampOverlay)
                 {
                     hipsOffset.x = Mathf.Clamp(hipsOffset.x, -OverlayMaxRootDisplacementMeters, OverlayMaxRootDisplacementMeters);
@@ -1088,13 +1286,16 @@ namespace JoyfulPascal.Miyuki.Core
                 poseHost.ApplyVrmaHipsOffset(hipsOffset);
                 foreach (var kvp in _vrmaRotScratch)
                 {
-                    poseHost.ApplyVrmaBoneNormalizedRotation(kvp.Key, kvp.Value);
+                    Quaternion rot = useSmoothFilter
+                        ? _dancePoseFilter.StepBone(kvp.Key, kvp.Value, stepDt)
+                        : kvp.Value;
+                    poseHost.ApplyVrmaBoneNormalizedRotation(kvp.Key, rot);
                 }
-                if (applyPostAdjustments && !(_isDanceCrossFading && _danceBlendFromRots.Count > 0))
+                if (applyPostAdjustments && !isCrossFading)
                 {
-                    if (clampOverlay && stepDt > 0f)
+                    if (stepDt > 0f)
                     {
-                        poseHost.ApplyOverlayFootPlanting(stepDt);
+                        poseHost.ApplyDanceFootGrounding(stepDt, clampOverlay, hasExplicitFootIk: false);
                     }
                     poseHost.EnsureDanceFeetAboveFloor(0.002f);
                 }
@@ -1156,9 +1357,9 @@ namespace JoyfulPascal.Miyuki.Core
 
                 if (applyPostAdjustments && !(_isDanceCrossFading && _danceBlendFromRots.Count > 0))
                 {
-                    if (clampOverlay && stepDt > 0f)
+                    if (stepDt > 0f)
                     {
-                        poseHost.ApplyOverlayFootPlanting(stepDt);
+                        poseHost.ApplyDanceFootGrounding(stepDt, clampOverlay, hasExplicitFootIk: false);
                     }
                     poseHost.EnsureDanceFeetAboveFloor(0.002f);
                 }
@@ -1170,11 +1371,11 @@ namespace JoyfulPascal.Miyuki.Core
                 _danceTimeSec,
                 clampOverlay,
                 OverlayMaxRootDisplacementMeters);
-            if (applyPostAdjustments)
+            if (applyPostAdjustments && !isCrossFading)
             {
-                if (clampOverlay && stepDt > 0f)
+                if (stepDt > 0f)
                 {
-                    poseHost.ApplyOverlayFootPlanting(stepDt);
+                    poseHost.ApplyDanceFootGrounding(stepDt, clampOverlay, hasExplicitFootIk: false);
                 }
                 poseHost.EnsureDanceFeetAboveFloor(0.002f);
             }

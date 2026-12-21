@@ -379,4 +379,428 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
     }
+
+    /// <summary>
+    /// Zero-GC C1-continuous 60+ fps spline evaluators for upsampling 30 fps dance tracks
+    /// (VMD linear mocap tracks and built-in 30 fps GLB dance tracks) without floor overshoot
+    /// or spin unwind.
+    /// </summary>
+    public static class MotionSplineMath
+    {
+        private const float MaxNeighborSpanSec = 1.50f;
+        private const float MaxSquadJumpDeg = 95f;
+        private const float MinSquadMotionDeg = 0.02f;
+
+        /// <summary>
+        /// Fritsch-Carlson monotone cubic Hermite interpolation on [t1, t2] with u in [0, 1].
+        /// Guarantees C1 smoothness on smooth motion and strictly zero overshoot at peaks,
+        /// valleys, and flat floor-contact holds.
+        /// </summary>
+        public static float EvaluateMonotoneHermite(
+            float p0, float p1, float p2, float p3,
+            float t0, float t1, float t2, float t3,
+            float u)
+        {
+            float uc = Mathf.Clamp01(u);
+            if (uc <= 0f) return p1;
+            if (uc >= 1f) return p2;
+
+            float h1 = t2 - t1;
+            if (h1 <= 1e-5f || h1 > MaxNeighborSpanSec)
+            {
+                return Mathf.Lerp(p1, p2, uc);
+            }
+
+            float d1 = (p2 - p1) / h1;
+            if (Mathf.Abs(d1) < 1e-7f)
+            {
+                return p1;
+            }
+
+            float h0 = t1 - t0;
+            float h2 = t3 - t2;
+
+            float m1 = ComputeMonotoneSlope(
+                hasNeighbor: h0 > 1e-5f && h0 <= MaxNeighborSpanSec,
+                dNeighbor: h0 > 1e-5f ? (p1 - p0) / h0 : 0f,
+                dSpan: d1,
+                hNeighbor: h0,
+                hSpan: h1);
+
+            float m2 = ComputeMonotoneSlope(
+                hasNeighbor: h2 > 1e-5f && h2 <= MaxNeighborSpanSec,
+                dNeighbor: h2 > 1e-5f ? (p3 - p2) / h2 : 0f,
+                dSpan: d1,
+                hNeighbor: h2,
+                hSpan: h1);
+
+            // Fritsch-Carlson monotonicity clamp: alpha^2 + beta^2 <= 9
+            float alpha = m1 / d1;
+            float beta = m2 / d1;
+            float rSq = alpha * alpha + beta * beta;
+            if (rSq > 9f)
+            {
+                float tau = 3f / Mathf.Sqrt(rSq);
+                m1 = tau * alpha * d1;
+                m2 = tau * beta * d1;
+            }
+
+            float u2 = uc * uc;
+            float u3 = u2 * uc;
+            float h00 = 2f * u3 - 3f * u2 + 1f;
+            float h10 = u3 - 2f * u2 + uc;
+            float h01 = -2f * u3 + 3f * u2;
+            float h11 = u3 - u2;
+
+            return h00 * p1 + h10 * (h1 * m1) + h01 * p2 + h11 * (h1 * m2);
+        }
+
+        public static Vector3 EvaluateMonotoneHermiteVec3(
+            Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
+            float t0, float t1, float t2, float t3,
+            float u)
+        {
+            return new Vector3(
+                EvaluateMonotoneHermite(p0.x, p1.x, p2.x, p3.x, t0, t1, t2, t3, u),
+                EvaluateMonotoneHermite(p0.y, p1.y, p2.y, p3.y, t0, t1, t2, t3, u),
+                EvaluateMonotoneHermite(p0.z, p1.z, p2.z, p3.z, t0, t1, t2, t3, u));
+        }
+
+        private static float ComputeMonotoneSlope(bool hasNeighbor, float dNeighbor, float dSpan, float hNeighbor, float hSpan)
+        {
+            if (!hasNeighbor)
+            {
+                return dSpan;
+            }
+            // Zero tangent at extrema or transitions out of/into flat holds -> zero overshoot
+            if ((dNeighbor <= 0f && dSpan >= 0f) || (dNeighbor >= 0f && dSpan <= 0f))
+            {
+                return 0f;
+            }
+            // Weighted harmonic mean (Brodlie / Fritsch-Butland) handles non-uniform intervals cleanly
+            float w1 = 2f * hSpan + hNeighbor;
+            float w2 = hSpan + 2f * hNeighbor;
+            return (w1 + w2) / (w1 / dNeighbor + w2 / dSpan);
+        }
+
+        /// <summary>
+        /// Hemisphere-aligned Cubic Spherical Quadrangle (Squad) interpolation on [t1, t2] with u in [0, 1].
+        /// Produces C1-continuous angular velocity across 30 fps keyframes at 60/120+ fps while
+        /// gracefully clamping across cuts and static holds.
+        /// </summary>
+        public static Quaternion EvaluateCubicSquad(
+            Quaternion q0, Quaternion q1, Quaternion q2, Quaternion q3,
+            float t0, float t1, float t2, float t3,
+            float u)
+        {
+            float uc = Mathf.Clamp01(u);
+            Quaternion n1 = NormalizeSafe(q1);
+            Quaternion n2 = AlignHemisphere(n1, NormalizeSafe(q2));
+            if (uc <= 0f) return n1;
+            if (uc >= 1f) return n2;
+
+            float dt12 = t2 - t1;
+            if (dt12 <= 1e-5f || dt12 > MaxNeighborSpanSec)
+            {
+                return Quaternion.Slerp(n1, n2, uc);
+            }
+
+            float spanDeg = Quaternion.Angle(n1, n2);
+            if (spanDeg < MinSquadMotionDeg || spanDeg > MaxSquadJumpDeg)
+            {
+                return Quaternion.Slerp(n1, n2, uc);
+            }
+
+            Quaternion n0 = AlignHemisphere(n1, NormalizeSafe(q0));
+            Quaternion n3 = AlignHemisphere(n2, NormalizeSafe(q3));
+
+            float dt01 = t1 - t0;
+            float dt23 = t3 - t2;
+
+            Quaternion s1 = ComputeSquadInnerPoint(n0, n1, n2, dt01, dt12, isStartEndpoint: true);
+            Quaternion s2 = ComputeSquadInnerPoint(n1, n2, n3, dt12, dt23, isStartEndpoint: false);
+
+            Quaternion slerpMain = Quaternion.Slerp(n1, n2, uc);
+            Quaternion slerpInner = Quaternion.Slerp(s1, s2, uc);
+            float h = 2f * uc * (1f - uc);
+            return NormalizeSafe(Quaternion.Slerp(slerpMain, slerpInner, h));
+        }
+
+        private static Quaternion ComputeSquadInnerPoint(
+            Quaternion qPrev,
+            Quaternion qCur,
+            Quaternion qNext,
+            float dtPrev,
+            float dtNext,
+            bool isStartEndpoint)
+        {
+            if (dtPrev <= 1e-5f || dtNext <= 1e-5f || dtPrev > MaxNeighborSpanSec || dtNext > MaxNeighborSpanSec)
+            {
+                return qCur;
+            }
+
+            float angPrev = Quaternion.Angle(qPrev, qCur);
+            float angNext = Quaternion.Angle(qCur, qNext);
+            if (angPrev < MinSquadMotionDeg || angNext < MinSquadMotionDeg ||
+                angPrev > MaxSquadJumpDeg || angNext > MaxSquadJumpDeg)
+            {
+                return qCur;
+            }
+
+            Quaternion invCur = Quaternion.Inverse(qCur);
+            Vector3 logPrev = QuatLog(AlignPositiveW(invCur * qPrev));
+            Vector3 logNext = QuatLog(AlignPositiveW(invCur * qNext));
+
+            float dtTotal = dtPrev + dtNext;
+            float wPrev = dtNext / dtTotal;
+            float wNext = dtPrev / dtTotal;
+
+            // Desired forward tangent vector scaled to the active segment span (dtNext for start, dtPrev for end)
+            float activeDt = isStartEndpoint ? dtNext : dtPrev;
+            Vector3 vel = activeDt * (wPrev * (-logPrev / dtPrev) + wNext * (logNext / dtNext));
+
+            // For start endpoint (q1): log(q1^-1 * s1) = 0.5 * (vel - logNext)
+            // For end endpoint (q2):   log(q2^-1 * s2) = 0.5 * (-logPrev - vel)
+            Vector3 logInner = isStartEndpoint
+                ? 0.5f * (vel - logNext)
+                : 0.5f * (-logPrev - vel);
+
+            // Guard against excessive overshoot on sharply asymmetric time steps
+            float activeMag = isStartEndpoint ? logNext.magnitude : logPrev.magnitude;
+            float maxInnerMag = 0.38f * Mathf.Min(Mathf.Max(logPrev.magnitude, logNext.magnitude), activeMag * 1.35f);
+            float innerMag = logInner.magnitude;
+            if (innerMag > maxInnerMag && innerMag > 1e-6f)
+            {
+                logInner *= (maxInnerMag / innerMag);
+            }
+
+            return NormalizeSafe(qCur * QuatExp(logInner));
+        }
+
+        private static Quaternion AlignHemisphere(Quaternion reference, Quaternion q)
+        {
+            if (Quaternion.Dot(reference, q) < 0f)
+            {
+                return new Quaternion(-q.x, -q.y, -q.z, -q.w);
+            }
+            return q;
+        }
+
+        private static Quaternion AlignPositiveW(Quaternion q)
+        {
+            if (q.w < 0f)
+            {
+                return new Quaternion(-q.x, -q.y, -q.z, -q.w);
+            }
+            return q;
+        }
+
+        private static Vector3 QuatLog(Quaternion q)
+        {
+            float sinHalf = Mathf.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
+            if (sinHalf < 1e-6f) return Vector3.zero;
+            float halfAngle = Mathf.Atan2(sinHalf, Mathf.Clamp(q.w, -1f, 1f));
+            float k = halfAngle / sinHalf;
+            return new Vector3(q.x * k, q.y * k, q.z * k);
+        }
+
+        private static Quaternion QuatExp(Vector3 v)
+        {
+            float halfAngle = v.magnitude;
+            if (halfAngle < 1e-6f) return Quaternion.identity;
+            float s = Mathf.Sin(halfAngle) / halfAngle;
+            return NormalizeSafe(new Quaternion(v.x * s, v.y * s, v.z * s, Mathf.Cos(halfAngle)));
+        }
+
+        private static Quaternion NormalizeSafe(Quaternion q)
+        {
+            if (!float.IsFinite(q.x) || !float.IsFinite(q.y) || !float.IsFinite(q.z) || !float.IsFinite(q.w))
+            {
+                return Quaternion.identity;
+            }
+            float magSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (magSq < 1e-8f) return Quaternion.identity;
+            float inv = 1f / Mathf.Sqrt(magSq);
+            return new Quaternion(q.x * inv, q.y * inv, q.z * inv, q.w * inv);
+        }
+    }
+
+    /// <summary>
+    /// Zero-GC adaptive-cutoff One-Euro filter for silky-smooth 60+ fps external dance playback
+    /// (.vmd / .vrma). Attenuates low-speed 30 fps quantization jitter while automatically raising
+    /// cutoff frequency during fast K-pop choreography hits and spins so motion stays crisp and on-beat.
+    /// </summary>
+    public sealed class DancePoseOneEuroFilter
+    {
+        private const int MaxBoneSlots = 64;
+        private const int MaxVectorSlots = 8; // 0:Hips, 1:LeftAnkleIk, 2:RightAnkleIk, 3:LeftToeIk, 4:RightToeIk, 5:RootPos
+        private const int MaxAuxRotSlots = 6; // 0:RootRot, 1:LeftAnkleIkRot, 2:RightAnkleIkRot, 3:LeftToeIkRot, 4:RightToeIkRot
+
+        public const int SlotHips = 0;
+        public const int SlotLeftAnkleIk = 1;
+        public const int SlotRightAnkleIk = 2;
+        public const int SlotLeftToeIk = 3;
+        public const int SlotRightToeIk = 4;
+        public const int SlotRootPos = 5;
+
+        public const int AuxRotRoot = 0;
+        public const int AuxRotLeftAnkleIk = 1;
+        public const int AuxRotRightAnkleIk = 2;
+        public const int AuxRotLeftToeIk = 3;
+        public const int AuxRotRightToeIk = 4;
+
+        private readonly bool[] _boneInit = new bool[MaxBoneSlots];
+        private readonly Quaternion[] _boneVal = new Quaternion[MaxBoneSlots];
+        private readonly float[] _boneSpeed = new float[MaxBoneSlots];
+
+        private readonly bool[] _vecInit = new bool[MaxVectorSlots];
+        private readonly Vector3[] _vecVal = new Vector3[MaxVectorSlots];
+        private readonly float[] _vecSpeed = new float[MaxVectorSlots];
+
+        private readonly bool[] _auxRotInit = new bool[MaxAuxRotSlots];
+        private readonly Quaternion[] _auxRotVal = new Quaternion[MaxAuxRotSlots];
+        private readonly float[] _auxRotSpeed = new float[MaxAuxRotSlots];
+
+        public float BoneMinCutoffHz { get; set; } = 7.5f;
+        public float BoneBeta { get; set; } = 0.085f;
+        public float PosMinCutoffHz { get; set; } = 8.5f;
+        public float PosBeta { get; set; } = 0.55f;
+        public float DerivCutoffHz { get; set; } = 1.5f;
+
+        public void Reset()
+        {
+            Array.Clear(_boneInit, 0, _boneInit.Length);
+            Array.Clear(_vecInit, 0, _vecInit.Length);
+            Array.Clear(_auxRotInit, 0, _auxRotInit.Length);
+        }
+
+        public void ClearPositionSlot(int slot)
+        {
+            if (slot >= 0 && slot < MaxVectorSlots)
+            {
+                _vecInit[slot] = false;
+                _vecSpeed[slot] = 0f;
+            }
+        }
+
+        public void ClearAuxRotationSlot(int slot)
+        {
+            if (slot >= 0 && slot < MaxAuxRotSlots)
+            {
+                _auxRotInit[slot] = false;
+                _auxRotSpeed[slot] = 0f;
+            }
+        }
+
+        public Quaternion StepBone(HumanBodyBones bone, Quaternion target, float dt)
+        {
+            int idx = (int)bone;
+            if (idx < 0 || idx >= MaxBoneSlots) return NormalizeSafe(target);
+            return StepQuaternionSlot(_boneInit, _boneVal, _boneSpeed, idx, target, dt);
+        }
+
+        public Quaternion StepAuxRotation(int slot, Quaternion target, float dt)
+        {
+            if (slot < 0 || slot >= MaxAuxRotSlots) return NormalizeSafe(target);
+            return StepQuaternionSlot(_auxRotInit, _auxRotVal, _auxRotSpeed, slot, target, dt);
+        }
+
+        public Vector3 StepPosition(int slot, Vector3 target, float dt)
+        {
+            if (slot < 0 || slot >= MaxVectorSlots) return target;
+            if (!float.IsFinite(target.x) || !float.IsFinite(target.y) || !float.IsFinite(target.z))
+            {
+                return _vecInit[slot] ? _vecVal[slot] : Vector3.zero;
+            }
+            if (!_vecInit[slot] || dt <= 1e-5f || dt > 0.1f)
+            {
+                _vecInit[slot] = true;
+                _vecVal[slot] = target;
+                _vecSpeed[slot] = 0f;
+                return target;
+            }
+
+            Vector3 prev = _vecVal[slot];
+            float dist = Vector3.Distance(prev, target);
+            if (dist > 0.45f)
+            {
+                // Snap on intentional teleport/cut
+                _vecVal[slot] = target;
+                _vecSpeed[slot] = 0f;
+                return target;
+            }
+
+            float rawSpeed = dist / dt;
+            float alphaD = ComputeAlpha(dt, DerivCutoffHz);
+            float filtSpeed = Mathf.Lerp(_vecSpeed[slot], rawSpeed, alphaD);
+            _vecSpeed[slot] = filtSpeed;
+
+            float cutoff = Mathf.Max(0.5f, PosMinCutoffHz) + Mathf.Max(0f, PosBeta) * filtSpeed;
+            float alpha = ComputeAlpha(dt, cutoff);
+            Vector3 next = Vector3.Lerp(prev, target, alpha);
+            _vecVal[slot] = next;
+            return next;
+        }
+
+        private Quaternion StepQuaternionSlot(
+            bool[] initArr,
+            Quaternion[] valArr,
+            float[] speedArr,
+            int idx,
+            Quaternion target,
+            float dt)
+        {
+            Quaternion safeTarget = NormalizeSafe(target);
+            if (!initArr[idx] || dt <= 1e-5f || dt > 0.1f)
+            {
+                initArr[idx] = true;
+                valArr[idx] = safeTarget;
+                speedArr[idx] = 0f;
+                return safeTarget;
+            }
+
+            Quaternion prev = valArr[idx];
+            if (Quaternion.Dot(prev, safeTarget) < 0f)
+            {
+                safeTarget = new Quaternion(-safeTarget.x, -safeTarget.y, -safeTarget.z, -safeTarget.w);
+            }
+
+            float angleDeg = Quaternion.Angle(prev, safeTarget);
+            if (angleDeg > 110f)
+            {
+                valArr[idx] = safeTarget;
+                speedArr[idx] = 0f;
+                return safeTarget;
+            }
+
+            float rawSpeedDeg = angleDeg / dt;
+            float alphaD = ComputeAlpha(dt, DerivCutoffHz);
+            float filtSpeed = Mathf.Lerp(speedArr[idx], rawSpeedDeg, alphaD);
+            speedArr[idx] = filtSpeed;
+
+            float cutoff = Mathf.Max(0.5f, BoneMinCutoffHz) + Mathf.Max(0f, BoneBeta) * filtSpeed;
+            float alpha = ComputeAlpha(dt, cutoff);
+            Quaternion next = NormalizeSafe(Quaternion.Slerp(prev, safeTarget, alpha));
+            valArr[idx] = next;
+            return next;
+        }
+
+        private static float ComputeAlpha(float dt, float cutoffHz)
+        {
+            float tau = 1f / (2f * Mathf.PI * Mathf.Max(0.1f, cutoffHz));
+            return Mathf.Clamp01(1f / (1f + tau / Mathf.Max(1e-5f, dt)));
+        }
+
+        private static Quaternion NormalizeSafe(Quaternion q)
+        {
+            if (!float.IsFinite(q.x) || !float.IsFinite(q.y) || !float.IsFinite(q.z) || !float.IsFinite(q.w))
+            {
+                return Quaternion.identity;
+            }
+            float magSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (magSq < 1e-8f) return Quaternion.identity;
+            float inv = 1f / Mathf.Sqrt(magSq);
+            return new Quaternion(q.x * inv, q.y * inv, q.z * inv, q.w * inv);
+        }
+    }
 }

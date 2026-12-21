@@ -402,6 +402,7 @@ namespace JoyfulPascal.Desktop.Avatar
             UpdateContactShadowsPublic();
             PoseCompositor.StepTouchSpringColliderPosition(dt);
             PoseCompositor.StepSeatedStageColliders(rootTf, isSeatedMode);
+            PoseCompositor.StepTurnSafeSpringBoneDamping(dt, rootTf, vrmInstance, IsVrmRuntimeReady(), dancing);
             StepCameraTransition(dt);
             StepLightingTransition(dt);
             ShaderGlobals.UpdateGlobals(dt, rootTf, PoseCompositor.HeadBone, ExpressionController.HappyWeight, PoseCompositor.ElapsedDynamicsTime, PoseCompositor);
@@ -955,6 +956,14 @@ namespace JoyfulPascal.Desktop.Avatar
             PoseCompositor.ApplyDanceBoneNormalizedRotation(boneId, normalizedCharRotation, characterAnimator, vrmInstance);
         }
 
+        public void ApplyVmdFootIk(in VmdEvaluatedPose vmdPose)
+        {
+            if (PoseCompositor.RestPoseCount == 0) CaptureRestPoses();
+            if (_hipsBone != null) PoseCompositor.HipsBone = _hipsBone;
+            PoseCompositor.ApplyVmdFootIk(AvatarRoot.transform, in vmdPose, characterAnimator, vrmInstance);
+            _hipsBone = PoseCompositor.HipsBone;
+        }
+
         public void ResetHumanoidNonFingerBonesToVrmaTPose()
         {
             PoseCompositor.ResetHumanoidNonFingerBonesToVrmaTPose(AvatarRoot.transform, characterAnimator, vrmInstance);
@@ -1009,6 +1018,11 @@ namespace JoyfulPascal.Desktop.Avatar
         public void ResetOverlayFootPlantState() => PoseCompositor.ResetOverlayFootPlantState();
 
         public void ApplyOverlayFootPlanting(float dt) => PoseCompositor.ApplyOverlayFootPlanting(dt, AvatarRoot.transform);
+
+        public void ApplyDanceFootGrounding(float dt, bool isOverlayClamped, bool hasExplicitFootIk = false)
+        {
+            PoseCompositor.ApplyDanceFootGrounding(dt, AvatarRoot.transform, isOverlayClamped, hasExplicitFootIk);
+        }
 
         public void EnsureDanceFeetAboveFloor(float clearanceMeters = 0.002f)
         {

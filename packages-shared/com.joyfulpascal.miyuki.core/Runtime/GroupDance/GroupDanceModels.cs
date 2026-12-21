@@ -249,12 +249,35 @@ namespace JoyfulPascal.Miyuki.Core
                 poseHost.ApplyDanceHipsOffset(vmdPose.HipsOffsetUnity);
                 foreach (var kvp in vmdPose.BoneLocalRotationsCharSpace)
                     poseHost.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value);
+                if (vmdPose.HasAnyFootIk)
+                    poseHost.ApplyVmdFootIk(in vmdPose);
             }
             else if (comp != null)
             {
                 comp.ApplyDanceHipsOffset(rootTf, vmdPose.HipsOffsetUnity, anim, vrm);
                 foreach (var kvp in vmdPose.BoneLocalRotationsCharSpace)
                     comp.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value, anim, vrm);
+                if (vmdPose.HasAnyFootIk)
+                    comp.ApplyVmdFootIk(rootTf, in vmdPose, anim, vrm);
+            }
+        }
+
+        internal static void ApplyDanceFootGroundingAndFloorGuard(
+            MiyukiAvatarPoseCompositor comp, IMiyukiAvatarPoseHost poseHost, Transform rootTf,
+            Vrm10Instance vrm, float dt, bool hasExplicitFootIk, bool stepTurnDamping)
+        {
+            if (dt > 1e-5f)
+            {
+                if (poseHost != null) poseHost.ApplyDanceFootGrounding(dt, poseHost.IsDesktopOverlayMode, hasExplicitFootIk);
+                else if (comp != null && rootTf != null) comp.ApplyDanceFootGrounding(dt, rootTf, isOverlayClamped: false, hasExplicitFootIk: hasExplicitFootIk);
+            }
+            if (poseHost != null) poseHost.EnsureDanceFeetAboveFloor(0.002f);
+            else if (comp != null && rootTf != null) comp.EnsureDanceFeetAboveFloor(rootTf, 0.002f);
+            if (stepTurnDamping && comp != null && rootTf != null)
+            {
+                bool vrmReady = MiyukiFacialExpressionController.IsVrmRuntimeReady(vrm);
+                comp.EnsureTouchSpringColliderReconstructedIfReady(vrm, vrmReady);
+                comp.StepTurnSafeSpringBoneDamping(dt, rootTf, vrm, vrmReady, isDancing: true);
             }
         }
 

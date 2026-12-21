@@ -40,10 +40,25 @@ namespace JoyfulPascal.Miyuki.Core
             public AnimationCurve Curve;
         }
 
+        internal struct SmoothRotTrack
+        {
+            public Transform Target;
+            public float[] Times;
+            public Quaternion[] Values;
+        }
+
+        internal struct SmoothPosTrack
+        {
+            public Transform Target;
+            public float[] Times;
+            public Vector3[] Values;
+        }
+
         public string FilePath { get; }
         public Vrm10AnimationInstance AnimationInstance { get; }
         public AnimationClip Clip { get; }
         public float DurationSeconds { get; }
+        public int SmoothSplineTrackCount => _smoothRotTracks.Length + _smoothPosTracks.Length;
 
         public bool HasEmotionExpressions { get; }
         public bool HasBlinkExpressions { get; }
@@ -66,6 +81,8 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly (HumanBodyBones bone, HumanBodyBones parent)[] _cachedBoneParents;
         private readonly CachedExpressionEntry[] _cachedExpressions;
         private readonly LookCurveEntry[] _lookCurves;
+        private readonly SmoothRotTrack[] _smoothRotTracks;
+        private readonly SmoothPosTrack[] _smoothPosTracks;
 
         private readonly Quaternion[] _seamRotsA;
         private readonly float[] _seamExprsA;
@@ -77,7 +94,9 @@ namespace JoyfulPascal.Miyuki.Core
             GameObject rootGo,
             Vrm10AnimationInstance instance,
             AnimationClip clip,
-            LookCurveEntry[] lookCurves)
+            LookCurveEntry[] lookCurves,
+            SmoothRotTrack[] smoothRotTracks = null,
+            SmoothPosTrack[] smoothPosTracks = null)
         {
             FilePath = filePath;
             _rootGo = rootGo;
@@ -85,6 +104,8 @@ namespace JoyfulPascal.Miyuki.Core
             Clip = clip;
             DurationSeconds = clip != null ? Mathf.Max(0.1f, clip.length) : 1.0f;
             _lookCurves = lookCurves ?? Array.Empty<LookCurveEntry>();
+            _smoothRotTracks = smoothRotTracks ?? Array.Empty<SmoothRotTrack>();
+            _smoothPosTracks = smoothPosTracks ?? Array.Empty<SmoothPosTrack>();
 
             _sourceHipsTPoseY = 1.0f;
             var bonePairs = new List<(HumanBodyBones, HumanBodyBones)>(64);
@@ -228,6 +249,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 // Sample pose A at t into pre-allocated scratch buffers (zero GC)
                 Clip.SampleAnimation(_rootGo, t);
+                ApplySmoothSplineTracks(t);
                 LookAtInput? lookAtA = AnimationInstance.LookAt;
                 Vector3 hipsA = Vector3.zero;
                 INormalizedPoseProvider poseProvider = AnimationInstance.ControlRig.Item1;
@@ -260,6 +282,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 // Sample pose B at t=0f and blend into outputs
                 Clip.SampleAnimation(_rootGo, 0f);
+                ApplySmoothSplineTracks(0f);
                 Vector3 hipsB = Vector3.zero;
                 poseProvider = AnimationInstance.ControlRig.Item1;
                 if (poseProvider != null)
@@ -303,6 +326,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (Clip != null)
             {
                 Clip.SampleAnimation(_rootGo, t);
+                ApplySmoothSplineTracks(t);
             }
 
             INormalizedPoseProvider activePoseProvider = AnimationInstance.ControlRig.Item1;
@@ -336,6 +360,72 @@ namespace JoyfulPascal.Miyuki.Core
 
             CurrentLookAt = AnimationInstance.LookAt;
             lookAtOut = CurrentLookAt;
+        }
+
+        private void ApplySmoothSplineTracks(float t)
+        {
+            for (int i = 0; i < _smoothPosTracks.Length; i++)
+            {
+                SmoothPosTrack tr = _smoothPosTracks[i];
+                if (tr.Target == null) continue;
+                tr.Target.localPosition = SampleSmoothPos(tr.Times, tr.Values, t);
+            }
+            for (int i = 0; i < _smoothRotTracks.Length; i++)
+            {
+                SmoothRotTrack tr = _smoothRotTracks[i];
+                if (tr.Target == null) continue;
+                tr.Target.localRotation = SampleSmoothRot(tr.Times, tr.Values, t);
+            }
+        }
+
+        private static Vector3 SampleSmoothPos(float[] times, Vector3[] values, float time)
+        {
+            int last = times.Length - 1;
+            if (time <= times[0]) return values[0];
+            if (time >= times[last]) return values[last];
+
+            int lo = 0;
+            int hi = last;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) >> 1;
+                if (times[mid] <= time) lo = mid;
+                else hi = mid;
+            }
+
+            float span = times[hi] - times[lo];
+            float u = span > 1e-5f ? (time - times[lo]) / span : 0f;
+            int i0 = lo > 0 ? lo - 1 : lo;
+            int i3 = hi < last ? hi + 1 : hi;
+            return MotionSplineMath.EvaluateMonotoneHermiteVec3(
+                values[i0], values[lo], values[hi], values[i3],
+                times[i0], times[lo], times[hi], times[i3],
+                u);
+        }
+
+        private static Quaternion SampleSmoothRot(float[] times, Quaternion[] values, float time)
+        {
+            int last = times.Length - 1;
+            if (time <= times[0]) return values[0];
+            if (time >= times[last]) return values[last];
+
+            int lo = 0;
+            int hi = last;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) >> 1;
+                if (times[mid] <= time) lo = mid;
+                else hi = mid;
+            }
+
+            float span = times[hi] - times[lo];
+            float u = span > 1e-5f ? (time - times[lo]) / span : 0f;
+            int i0 = lo > 0 ? lo - 1 : lo;
+            int i3 = hi < last ? hi + 1 : hi;
+            return MotionSplineMath.EvaluateCubicSquad(
+                values[i0], values[lo], values[hi], values[i3],
+                times[i0], times[lo], times[hi], times[i3],
+                u);
         }
 
         private static LookAtInput? BlendLookAtInput(LookAtInput? a, LookAtInput? b, float alpha)
@@ -510,7 +600,157 @@ namespace JoyfulPascal.Miyuki.Core
                 legacyAnim.Stop();
             }
 
-            return new VrmaMotionClip(filePath, rootGo, vrma, clip, lookCurves);
+            ExtractSmoothBoneTracks(data, instance, out var smoothRotTracks, out var smoothPosTracks);
+            return new VrmaMotionClip(filePath, rootGo, vrma, clip, lookCurves, smoothRotTracks, smoothPosTracks);
+        }
+
+        private static void ExtractSmoothBoneTracks(
+            GltfData data,
+            RuntimeGltfInstance instance,
+            out VrmaMotionClip.SmoothRotTrack[] rotTracksOut,
+            out VrmaMotionClip.SmoothPosTrack[] posTracksOut)
+        {
+            rotTracksOut = Array.Empty<VrmaMotionClip.SmoothRotTrack>();
+            posTracksOut = Array.Empty<VrmaMotionClip.SmoothPosTrack>();
+            if (data?.GLTF?.animations == null || data.GLTF.animations.Count == 0 || instance?.Nodes == null)
+            {
+                return;
+            }
+
+            var gltfAnim = data.GLTF.animations[0];
+            if (gltfAnim?.channels == null || gltfAnim.samplers == null || data.GLTF.accessors == null)
+            {
+                return;
+            }
+
+            int accessorCount = data.GLTF.accessors.Count;
+            IReadOnlyList<Transform> nodes = instance.Nodes;
+            IAxisInverter inverter = Axes.X.Create();
+            var rotList = new List<VrmaMotionClip.SmoothRotTrack>(32);
+            var posList = new List<VrmaMotionClip.SmoothPosTrack>(4);
+
+            for (int c = 0; c < gltfAnim.channels.Count; c++)
+            {
+                var ch = gltfAnim.channels[c];
+                if (ch?.target == null) continue;
+                int nodeIdx = ch.target.node;
+                if (nodeIdx < 0 || nodeIdx >= nodes.Count || nodes[nodeIdx] == null) continue;
+                if (ch.sampler < 0 || ch.sampler >= gltfAnim.samplers.Count) continue;
+
+                var sampler = gltfAnim.samplers[ch.sampler];
+                if (sampler == null ||
+                    sampler.input < 0 || sampler.input >= accessorCount ||
+                    sampler.output < 0 || sampler.output >= accessorCount)
+                {
+                    continue;
+                }
+
+                // Only upgrade LINEAR glTF tracks (preserve STEP / CUBICSPLINE author intent intact)
+                if (!string.IsNullOrEmpty(sampler.interpolation) &&
+                    !string.Equals(sampler.interpolation, "LINEAR", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                bool isRot = string.Equals(ch.target.path, glTFAnimationTarget.PATH_ROTATION, StringComparison.OrdinalIgnoreCase);
+                bool isPos = string.Equals(ch.target.path, glTFAnimationTarget.PATH_TRANSLATION, StringComparison.OrdinalIgnoreCase);
+                if (!isRot && !isPos) continue;
+
+                var rawTimes = data.GetArrayFromAccessor<float>(sampler.input);
+                if (rawTimes.Length < 3) continue;
+                var rawOut = data.FlatternFloatArrayFromAccessor(sampler.output);
+
+                if (isRot)
+                {
+                    if (rawOut.Length < rawTimes.Length * 4) continue;
+                    var times = new float[rawTimes.Length];
+                    var vals = new Quaternion[rawTimes.Length];
+                    Quaternion prev = Quaternion.identity;
+                    int validCount = 0;
+                    for (int k = 0; k < rawTimes.Length; k++)
+                    {
+                        float t = rawTimes[k];
+                        float qx = rawOut[k * 4];
+                        float qy = rawOut[k * 4 + 1];
+                        float qz = rawOut[k * 4 + 2];
+                        float qw = rawOut[k * 4 + 3];
+                        if (!float.IsFinite(t) || !float.IsFinite(qx) || !float.IsFinite(qy) || !float.IsFinite(qz) || !float.IsFinite(qw)) continue;
+                        Quaternion q = inverter.InvertQuaternion(new Quaternion(qx, qy, qz, qw));
+                        float magSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+                        q = magSq > 1e-8f ? Quaternion.Normalize(q) : Quaternion.identity;
+                        if (validCount > 0 && Quaternion.Dot(prev, q) < 0f)
+                        {
+                            q = new Quaternion(-q.x, -q.y, -q.z, -q.w);
+                        }
+                        if (validCount > 0 && t <= times[validCount - 1])
+                        {
+                            // Overwrite duplicate timestamp (keeps monotonic strictly increasing time array)
+                            vals[validCount - 1] = q;
+                            prev = q;
+                            continue;
+                        }
+                        times[validCount] = t;
+                        vals[validCount] = q;
+                        prev = q;
+                        validCount++;
+                    }
+                    if (validCount >= 3)
+                    {
+                        if (validCount < times.Length)
+                        {
+                            Array.Resize(ref times, validCount);
+                            Array.Resize(ref vals, validCount);
+                        }
+                        rotList.Add(new VrmaMotionClip.SmoothRotTrack
+                        {
+                            Target = nodes[nodeIdx],
+                            Times = times,
+                            Values = vals
+                        });
+                    }
+                }
+                else
+                {
+                    if (rawOut.Length < rawTimes.Length * 3) continue;
+                    var times = new float[rawTimes.Length];
+                    var vals = new Vector3[rawTimes.Length];
+                    int validCount = 0;
+                    for (int k = 0; k < rawTimes.Length; k++)
+                    {
+                        float t = rawTimes[k];
+                        float vx = rawOut[k * 3];
+                        float vy = rawOut[k * 3 + 1];
+                        float vz = rawOut[k * 3 + 2];
+                        if (!float.IsFinite(t) || !float.IsFinite(vx) || !float.IsFinite(vy) || !float.IsFinite(vz)) continue;
+                        Vector3 v = inverter.InvertVector3(new Vector3(vx, vy, vz));
+                        if (validCount > 0 && t <= times[validCount - 1])
+                        {
+                            vals[validCount - 1] = v;
+                            continue;
+                        }
+                        times[validCount] = t;
+                        vals[validCount] = v;
+                        validCount++;
+                    }
+                    if (validCount >= 3)
+                    {
+                        if (validCount < times.Length)
+                        {
+                            Array.Resize(ref times, validCount);
+                            Array.Resize(ref vals, validCount);
+                        }
+                        posList.Add(new VrmaMotionClip.SmoothPosTrack
+                        {
+                            Target = nodes[nodeIdx],
+                            Times = times,
+                            Values = vals
+                        });
+                    }
+                }
+            }
+
+            if (rotList.Count > 0) rotTracksOut = rotList.ToArray();
+            if (posList.Count > 0) posTracksOut = posList.ToArray();
         }
 
         public static Dictionary<string, int> ExtractPresetLookNodeIndices(string json)

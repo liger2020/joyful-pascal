@@ -650,6 +650,193 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest]
+        public IEnumerator PlayMode_Upgrade1_VmdFootIk_60FpsSmooth_TurnSafeHairDamping_ZeroGc_AndShowcaseCapture()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = bridge != null ? bridge.DanceController : null;
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(dance, Is.Not.Null);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            yield return null;
+
+            MiyukiAvatarPoseCompositor comp = bridge.AvatarContext.PoseCompositor;
+            Assert.That(comp, Is.Not.Null);
+            Assert.That(comp.TurnSafeColliderGroupCount, Is.EqualTo(6));
+
+            byte[] vmdBytes = BuildPlayModeFootIkSpinVmdBytes();
+            Assert.That(dance.LoadExternalVmdFromBytes("Upgrade1_LiveVmdIk", vmdBytes, autoPlay: false), Is.True);
+            dance.EnterDanceMode(null, DanceStageMode.CozyRoomOpenFloor, autoPlayMusic: false);
+            app.CompanionUi.UpdateDanceUiControls();
+
+            // Wait for 0.22s live cross-fade to finish cleanly
+            for (int i = 0; i < 18; i++)
+            {
+                dance.StepDancePose(1f / 60f);
+                yield return null;
+            }
+            Assert.That(dance.IsDanceCrossFading, Is.False);
+
+            // Warmup + verify ZERO GC allocation on live 60 fps VMD Foot IK + Toe IK + Foot Grounding + Turn-Safe SpringBone damping
+            dance.StepDancePose(1f / 60f);
+            comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, bridge.ActiveVrmInstance, isVrmRuntimeReady: true, isDancing: true);
+
+            Assert.That(() =>
+            {
+                dance.StepDancePose(1f / 60f);
+                comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, bridge.ActiveVrmInstance, isVrmRuntimeReady: true, isDancing: true);
+            }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory());
+
+            Transform rootTf = bridge.AvatarRoot.transform;
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            Transform lUpper = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform lLower = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg);
+
+            float minFootY = float.MaxValue;
+            float maxLeftFootY = float.MinValue;
+            float peakTurnDamping = 0f;
+            bool sawLeftIk = false;
+            bool sawLeftToeIk = false;
+
+            // Step through 2.4s at 60 fps across raised step + 360-deg spin
+            dance.SeekBoundAudioSeconds(0f);
+            for (int f = 0; f < 144; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                comp.StepTurnSafeSpringBoneDamping(1f / 60f, rootTf, bridge.ActiveVrmInstance, isVrmRuntimeReady: true, isDancing: true);
+
+                float ly = lFoot.position.y - rootTf.position.y;
+                float ry = rFoot.position.y - rootTf.position.y;
+                minFootY = Mathf.Min(minFootY, Mathf.Min(ly, ry));
+                maxLeftFootY = Mathf.Max(maxLeftFootY, ly);
+                peakTurnDamping = Mathf.Max(peakTurnDamping, comp.CurrentHairTurnDamping01);
+                if (comp.LastAppliedVmdLeftFootIkActive) sawLeftIk = true;
+                if (comp.LastAppliedVmdLeftToeIkActive) sawLeftToeIk = true;
+            }
+
+            Assert.That(sawLeftIk, Is.True, "Live PlayMode VMD playback must solve 左足ＩＫ.");
+            Assert.That(sawLeftToeIk, Is.True, "Live PlayMode VMD playback must solve 左つま先ＩＫ.");
+            Assert.That(minFootY, Is.GreaterThanOrEqualTo(0.125f), $"Feet penetrated floor during live VMD Foot IK spin (minY={minFootY:F4}m).");
+            Assert.That(maxLeftFootY - minFootY, Is.GreaterThan(0.14f), $"左足ＩＫ must lift foot dynamically during live step (range={maxLeftFootY - minFootY:F3}m).");
+            Assert.That(peakTurnDamping, Is.GreaterThan(0.25f), $"360-deg spin must trigger Turn-Safe hair damping (peak={peakTurnDamping:F3}).");
+
+            // Capture 1280x720 visual QA showcase PNGs for Upgrade 1 (raised Foot IK + Toe IK pose & mid-spin turn-safe hair pose)
+            string rendersDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "renders"));
+            Directory.CreateDirectory(rendersDir);
+            Camera cam = bridge.MainCamera != null ? bridge.MainCamera : Camera.main;
+
+            bridge.WardrobeController.SetOutfit(MiyukiOutfitId.HonorUniform, playShimmerFx: false);
+            bridge.WardrobeController.SetAccessories(false, false);
+            bridge.SetWorkPeriod("Sunset", immediate: true);
+            bridge.SetWeatherPreset("Clear", immediate: true);
+
+            dance.PreviewDanceAtTime(null, 0.50f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+            dance.SetExternalTimeDrive(true, 0.50f);
+            for (int f = 0; f < 4; f++) yield return null;
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade1_vmd_foot_ik_showcase.png"));
+
+            // Spin smoothly at 60 fps from t=1.00s (0 deg) -> t=1.50s (180 deg) across 30 real PlayMode frames
+            // so Vrm10RuntimeSpringBone + Turn-Safe damping experience genuine 360 deg/s turn inertia (no teleport snap)
+            dance.PreviewDanceAtTime(null, 1.00f, DanceStageMode.CozyRoomOpenFloor, dynamicMvCam: false);
+            bridge.ActiveVrmInstance?.Runtime?.SpringBone?.RestoreInitialTransform();
+            dance.SetExternalTimeDrive(true, 1.00f);
+            for (int f = 1; f <= 30; f++)
+            {
+                dance.SetExternalTimeDrive(true, 1.00f + (0.50f * f / 30f));
+                yield return null;
+            }
+            for (int f = 0; f < 3; f++) yield return null;
+            // Verify knees bend anatomically in turned facing direction at t=1.50s (180-deg turn + crouch)
+            float midZ = 0.5f * (lUpper.position.z + lFoot.position.z);
+            Assert.That(lLower.position.z, Is.LessThan(midZ - 0.01f), "Mid-spin knee must bend anatomically forward (-Z).");
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "upgrade1_spin_hair_safe_showcase.png"));
+            dance.SetExternalTimeDrive(false);
+
+            dance.ExitDanceMode();
+            yield return null;
+        }
+
+        private static byte[] BuildPlayModeFootIkSpinVmdBytes()
+        {
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+
+            void WriteAscii(string s, int len)
+            {
+                byte[] b = new byte[len];
+                byte[] src = System.Text.Encoding.ASCII.GetBytes(s);
+                Array.Copy(src, b, Math.Min(src.Length, len));
+                bw.Write(b);
+            }
+            void WriteKf(byte[] name, uint frame, float px, float py, float pz, Quaternion q, byte[] interp)
+            {
+                byte[] b = new byte[15];
+                Array.Copy(name, b, Math.Min(name.Length, 15));
+                bw.Write(b);
+                bw.Write(frame);
+                bw.Write(px); bw.Write(py); bw.Write(pz);
+                bw.Write(q.x); bw.Write(q.y); bw.Write(q.z); bw.Write(q.w);
+                bw.Write(interp);
+            }
+
+            WriteAscii("Vocaloid Motion Data 0002", 30);
+            WriteAscii("PlayModeIkSpin", 20);
+
+            byte[] rootName = { 0x91, 0x53, 0x82, 0xC4, 0x82, 0xCC, 0x90, 0x65 }; // 全ての親
+            byte[] centerName = { 0x83, 0x5A, 0x83, 0x93, 0x83, 0x5E, 0x81, 0x5B }; // センター
+            byte[] leftFootIk = { 0x8D, 0xB6, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A }; // 左足ＩＫ
+            byte[] rightFootIk = { 0x89, 0x45, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A }; // 右足ＩＫ
+            byte[] leftToeIk = { 0x8D, 0xB6, 0x82, 0xC2, 0x82, 0xDC, 0x90, 0xE6, 0x82, 0x68, 0x82, 0x6A }; // 左つま先ＩＫ
+            byte[] rightArm = { 0x89, 0x45, 0x98, 0x72 }; // 右腕
+            byte[] leftArm = { 0x8D, 0xB6, 0x98, 0x72 }; // 左腕
+
+            byte[] lin = new byte[64];
+            for (int a = 0; a < 4; a++) { lin[a] = 20; lin[4 + a] = 20; lin[8 + a] = 107; lin[12 + a] = 107; }
+
+            // 21 bone keyframes over 2.4s (72 frames @ 30fps)
+            bw.Write((uint)21);
+            // 全ての親: smooth 360-deg spin from frame 30 (1.0s) to frame 60 (2.0s) -> 360 deg/s!
+            WriteKf(rootName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rootName, 30, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rootName, 38, 0f, 0f, 0f, Quaternion.Euler(0f, 90f, 0f), lin);
+            WriteKf(rootName, 45, 0f, 0f, 0f, Quaternion.Euler(0f, 180f, 0f), lin);
+            WriteKf(rootName, 53, 0f, 0f, 0f, Quaternion.Euler(0f, 270f, 0f), lin);
+            WriteKf(rootName, 60, 0f, 0f, 0f, Quaternion.Euler(0f, 359f, 0f), lin);
+            WriteKf(rootName, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            // センター: energetic bounce + spin crouch
+            WriteKf(centerName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 15, 0f, -0.35f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 45, 0f, -1.6f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            // 左足ＩＫ: high idol step at frame 15 (t=0.5s), planted during spin
+            WriteKf(leftFootIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftFootIk, 15, -0.8f, 2.8f, -3.0f, Quaternion.Euler(18f, 0f, 0f), lin);
+            WriteKf(leftFootIk, 30, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftFootIk, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            // 右足ＩＫ: planted throughout
+            WriteKf(rightFootIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rightFootIk, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            // 左つま先ＩＫ: toe point at frame 15
+            WriteKf(leftToeIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftToeIk, 15, 0f, 0.8f, 0f, Quaternion.identity, lin);
+            // Expressive K-pop arms
+            WriteKf(rightArm, 15, 0f, 0f, 0f, Quaternion.Euler(0f, 0f, 45f), lin);
+            WriteKf(leftArm, 15, 0f, 0f, 0f, Quaternion.Euler(0f, 0f, -25f), lin);
+
+            bw.Write((uint)0); // morphs
+            bw.Write((uint)0); // camera
+            return ms.ToArray();
+        }
+
         private static Texture2D CaptureCameraTextureSync(Camera cam, int width, int height)
         {
             var rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)

@@ -320,5 +320,127 @@ namespace JoyfulPascal.Companion.Tests.PlayMode
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
             }
         }
+
+        [UnityTest]
+        public IEnumerator StudioPlayMode_Upgrade1_VmdFootIk_60FpsSmooth_TurnSafeDamping_AndZeroGc_WorkCleanly()
+        {
+            SceneManager.LoadScene("SampleScene", LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = UnityEngine.Object.FindAnyObjectByType<MiyukiDanceController>();
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(dance, Is.Not.Null);
+
+            MiyukiAvatarPoseCompositor comp = bridge.AvatarContext.PoseCompositor;
+            Assert.That(comp, Is.Not.Null);
+            Assert.That(comp.TurnSafeColliderGroupCount, Is.EqualTo(6));
+
+            byte[] vmdBytes = BuildStudioPlayModeIkSpinVmd();
+            Assert.That(dance.LoadExternalVmdFromBytes("StudioPlayIkSpin", vmdBytes, autoPlay: false), Is.True);
+            dance.EnterDanceMode(null, DanceStageMode.CozyRoomOpenFloor, autoPlayMusic: false);
+            for (int i = 0; i < 18; i++)
+            {
+                dance.StepDancePose(1f / 60f);
+                yield return null;
+            }
+            Assert.That(dance.IsDanceCrossFading, Is.False);
+
+            dance.StepDancePose(1f / 60f);
+            comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, bridge.ActiveVrmInstance, isVrmRuntimeReady: true, isDancing: true);
+
+            Assert.That(() =>
+            {
+                dance.StepDancePose(1f / 60f);
+                comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, bridge.ActiveVrmInstance, isVrmRuntimeReady: true, isDancing: true);
+            }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory());
+
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            float minFootY = float.MaxValue;
+            float maxLeftY = float.MinValue;
+            float peakTurnDamp = 0f;
+
+            dance.SeekBoundAudioSeconds(0f);
+            for (int f = 0; f < 144; f++)
+            {
+                dance.StepDancePose(1f / 60f);
+                comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, bridge.ActiveVrmInstance, isVrmRuntimeReady: true, isDancing: true);
+                float ly = lFoot.position.y - bridge.AvatarRoot.transform.position.y;
+                float ry = rFoot.position.y - bridge.AvatarRoot.transform.position.y;
+                minFootY = Mathf.Min(minFootY, Mathf.Min(ly, ry));
+                maxLeftY = Mathf.Max(maxLeftY, ly);
+                peakTurnDamp = Mathf.Max(peakTurnDamp, comp.CurrentHairTurnDamping01);
+            }
+
+            Assert.That(minFootY, Is.GreaterThanOrEqualTo(0.125f));
+            Assert.That(maxLeftY - minFootY, Is.GreaterThan(0.14f));
+            Assert.That(peakTurnDamp, Is.GreaterThan(0.25f));
+
+            dance.ExitDanceMode();
+            yield return null;
+        }
+
+        private static byte[] BuildStudioPlayModeIkSpinVmd()
+        {
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+
+            void WriteAscii(string s, int len)
+            {
+                byte[] b = new byte[len];
+                byte[] src = System.Text.Encoding.ASCII.GetBytes(s);
+                Array.Copy(src, b, Math.Min(src.Length, len));
+                bw.Write(b);
+            }
+            void WriteKf(byte[] name, uint frame, float px, float py, float pz, Quaternion q, byte[] interp)
+            {
+                byte[] b = new byte[15];
+                Array.Copy(name, b, Math.Min(name.Length, 15));
+                bw.Write(b);
+                bw.Write(frame);
+                bw.Write(px); bw.Write(py); bw.Write(pz);
+                bw.Write(q.x); bw.Write(q.y); bw.Write(q.z); bw.Write(q.w);
+                bw.Write(interp);
+            }
+
+            WriteAscii("Vocaloid Motion Data 0002", 30);
+            WriteAscii("StudioPlayIkSpin", 20);
+
+            byte[] rootName = { 0x91, 0x53, 0x82, 0xC4, 0x82, 0xCC, 0x90, 0x65 };
+            byte[] centerName = { 0x83, 0x5A, 0x83, 0x93, 0x83, 0x5E, 0x81, 0x5B };
+            byte[] leftFootIk = { 0x8D, 0xB6, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A };
+            byte[] rightFootIk = { 0x89, 0x45, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A };
+            byte[] leftToeIk = { 0x8D, 0xB6, 0x82, 0xC2, 0x82, 0xDC, 0x90, 0xE6, 0x82, 0x68, 0x82, 0x6A };
+
+            byte[] lin = new byte[64];
+            for (int a = 0; a < 4; a++) { lin[a] = 20; lin[4 + a] = 20; lin[8 + a] = 107; lin[12 + a] = 107; }
+
+            bw.Write((uint)19);
+            WriteKf(rootName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rootName, 30, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rootName, 38, 0f, 0f, 0f, Quaternion.Euler(0f, 90f, 0f), lin);
+            WriteKf(rootName, 45, 0f, 0f, 0f, Quaternion.Euler(0f, 180f, 0f), lin);
+            WriteKf(rootName, 53, 0f, 0f, 0f, Quaternion.Euler(0f, 270f, 0f), lin);
+            WriteKf(rootName, 60, 0f, 0f, 0f, Quaternion.Euler(0f, 359f, 0f), lin);
+            WriteKf(rootName, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 15, 0f, -0.35f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 45, 0f, -1.6f, 0f, Quaternion.identity, lin);
+            WriteKf(centerName, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftFootIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftFootIk, 15, -0.8f, 2.8f, -3.0f, Quaternion.Euler(18f, 0f, 0f), lin);
+            WriteKf(leftFootIk, 30, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftFootIk, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rightFootIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(rightFootIk, 72, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftToeIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteKf(leftToeIk, 15, 0f, 0.8f, 0f, Quaternion.identity, lin);
+
+            bw.Write((uint)0);
+            bw.Write((uint)0);
+            return ms.ToArray();
+        }
     }
 }

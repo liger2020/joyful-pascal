@@ -41,27 +41,57 @@ namespace JoyfulPascal.Miyuki.Core
         public Vector4 CurveFov;
     }
 
+    public sealed class VmdIkToggleKeyframe
+    {
+        public uint Frame;
+        public float TimeSeconds;
+        public bool Enabled;
+    }
+
+    public struct VmdFootIkTarget
+    {
+        public bool Active;
+        public Vector3 AnkleOffsetCharSpace;
+        public Quaternion AnkleRotationCharSpace;
+        public bool HasToeIk;
+        public Vector3 ToeLocalOffsetCharSpace;
+        public Quaternion ToeRotationCharSpace;
+    }
+
     public sealed class VmdMotionData
     {
         public string ModelName = string.Empty;
         public float DurationSeconds;
         public readonly Dictionary<string, List<VmdBoneKeyframe>> BoneTracks = new Dictionary<string, List<VmdBoneKeyframe>>(StringComparer.Ordinal);
         public readonly Dictionary<string, List<VmdMorphKeyframe>> MorphTracks = new Dictionary<string, List<VmdMorphKeyframe>>(StringComparer.Ordinal);
+        public readonly Dictionary<string, List<VmdIkToggleKeyframe>> IkToggleTracks = new Dictionary<string, List<VmdIkToggleKeyframe>>(StringComparer.Ordinal);
         public readonly List<VmdCameraKeyframe> CameraTrack = new List<VmdCameraKeyframe>();
         public bool HasCameraTrack => CameraTrack.Count > 0;
         public bool HasMorphTrack => MorphTracks.Count > 0;
+        public bool HasFootIkTracks =>
+            BoneTracks.ContainsKey("左足ＩＫ") || BoneTracks.ContainsKey("左足IK") ||
+            BoneTracks.ContainsKey("右足ＩＫ") || BoneTracks.ContainsKey("右足IK");
     }
 
     public struct VmdEvaluatedPose
     {
         public Vector3 HipsOffsetUnity;
+        public Vector3 RootPositionCharSpace;
+        public Quaternion RootRotationCharSpace;
+        public VmdFootIkTarget LeftFootIk;
+        public VmdFootIkTarget RightFootIk;
         public readonly Dictionary<HumanBodyBones, Quaternion> BoneLocalRotationsCharSpace;
         public readonly Dictionary<string, float> VrmExpressionWeights;
         public bool HasMorphValues;
+        public bool HasAnyFootIk => LeftFootIk.Active || RightFootIk.Active;
 
         public VmdEvaluatedPose(bool allocate)
         {
             HipsOffsetUnity = Vector3.zero;
+            RootPositionCharSpace = Vector3.zero;
+            RootRotationCharSpace = Quaternion.identity;
+            LeftFootIk = default;
+            RightFootIk = default;
             BoneLocalRotationsCharSpace = allocate ? new Dictionary<HumanBodyBones, Quaternion>(64) : null;
             VrmExpressionWeights = allocate ? new Dictionary<string, float>(16, StringComparer.OrdinalIgnoreCase) : null;
             HasMorphValues = false;
@@ -118,6 +148,30 @@ namespace JoyfulPascal.Miyuki.Core
             { "894591AB8EF1", "右足首" },
             { "8DB682C282DC90E6", "左つま先" },
             { "894582C282DC90E6", "右つま先" },
+            { "8DB691AB8268826A", "左足ＩＫ" },
+            { "894591AB8268826A", "右足ＩＫ" },
+            { "8DB691AB494B", "左足IK" },
+            { "894591AB494B", "右足IK" },
+            { "8DB682C282DC90E68268826A", "左つま先ＩＫ" },
+            { "894582C282DC90E68268826A", "右つま先ＩＫ" },
+            { "8DB682C282DC90E6494B", "左つま先IK" },
+            { "894582C282DC90E6494B", "右つま先IK" },
+            { "8DB691AB8268826A9065", "左足ＩＫ親" },
+            { "894591AB8268826A9065", "右足ＩＫ親" },
+            { "8DB691AB494B9065", "左足IK親" },
+            { "894591AB494B9065", "右足IK親" },
+            { "8DB691AB44", "左足D" },
+            { "894591AB44", "右足D" },
+            { "8DB682D082B444", "左ひざD" },
+            { "894582D082B444", "右ひざD" },
+            { "8DB691AB8EF144", "左足首D" },
+            { "894591AB8EF144", "右足首D" },
+            { "8DB691AB90E64558", "左足先EX" },
+            { "894591AB90E64558", "右足先EX" },
+            { "8DB698729D80", "左腕捩" },
+            { "894598729D80", "右腕捩" },
+            { "8DB68EE89D80", "左手捩" },
+            { "89458EE89D80", "右手捩" },
             { "8DB696DA", "左目" },
             { "894596DA", "右目" },
             { "97BC96DA", "両目" },
@@ -365,7 +419,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 foreach (var list in data.BoneTracks.Values)
                 {
-                    list.Sort((a, b) => a.Frame.CompareTo(b.Frame));
+                    SortAndDeduplicateByFrame(list, kf => kf.Frame);
                 }
             }
 
@@ -403,11 +457,12 @@ namespace JoyfulPascal.Miyuki.Core
 
                 foreach (var list in data.MorphTracks.Values)
                 {
-                    list.Sort((a, b) => a.Frame.CompareTo(b.Frame));
+                    SortAndDeduplicateByFrame(list, kf => kf.Frame);
                 }
             }
 
             // 3. Camera Keyframes (optional)
+            bool sectionsValid = true;
             if (ms.Position + 4 <= ms.Length)
             {
                 uint cameraCount = br.ReadUInt32();
@@ -447,17 +502,124 @@ namespace JoyfulPascal.Miyuki.Core
                         });
                     }
 
-                    data.CameraTrack.Sort((a, b) => a.Frame.CompareTo(b.Frame));
+                    SortAndDeduplicateByFrame(data.CameraTrack, kf => kf.Frame);
                     for (int i = 1; i < data.CameraTrack.Count; i++)
                     {
                         uint deltaFrames = data.CameraTrack[i].Frame - data.CameraTrack[i - 1].Frame;
                         data.CameraTrack[i].IsCutFromPrevious = deltaFrames <= 1;
                     }
                 }
+                else
+                {
+                    sectionsValid = false;
+                }
+            }
+
+            // 4. Light Keyframes (optional, 28 bytes each — skip cleanly to reach Show/IK section)
+            if (sectionsValid && ms.Position + 4 <= ms.Length)
+            {
+                uint lightCount = br.ReadUInt32();
+                long remaining = ms.Length - ms.Position;
+                if (lightCount <= 1_000_000 && (long)lightCount * 28L <= remaining)
+                {
+                    ms.Position += (long)lightCount * 28L;
+                }
+                else
+                {
+                    sectionsValid = false;
+                }
+            }
+
+            // 5. Self-Shadow Keyframes (optional, 9 bytes each — skip cleanly)
+            if (sectionsValid && ms.Position + 4 <= ms.Length)
+            {
+                uint shadowCount = br.ReadUInt32();
+                long remaining = ms.Length - ms.Position;
+                if (shadowCount <= 1_000_000 && (long)shadowCount * 9L <= remaining)
+                {
+                    ms.Position += (long)shadowCount * 9L;
+                }
+                else
+                {
+                    sectionsValid = false;
+                }
+            }
+
+            // 6. Display / IK Enable-Disable Keyframes (optional)
+            if (sectionsValid && ms.Position + 4 <= ms.Length)
+            {
+                uint showIkCount = br.ReadUInt32();
+                if (showIkCount <= 500_000)
+                {
+                    for (uint i = 0; i < showIkCount; i++)
+                    {
+                        if (ms.Position + 9 > ms.Length) break;
+                        uint frame = br.ReadUInt32();
+                        br.ReadByte(); // model show flag
+                        uint ikEntryCount = br.ReadUInt32();
+                        long rem = ms.Length - ms.Position;
+                        if (ikEntryCount > 256 || (long)ikEntryCount * 21L > rem) break;
+
+                        float time = frame / VmdFps;
+                        if (time > maxTime) maxTime = time;
+
+                        for (uint k = 0; k < ikEntryCount; k++)
+                        {
+                            string ikName = DecodeShiftJisTrimNull(br.ReadBytes(20));
+                            bool enabled = br.ReadByte() != 0;
+                            if (string.IsNullOrEmpty(ikName)) continue;
+
+                            if (!data.IkToggleTracks.TryGetValue(ikName, out var toggles))
+                            {
+                                toggles = new List<VmdIkToggleKeyframe>(8);
+                                data.IkToggleTracks[ikName] = toggles;
+                            }
+                            toggles.Add(new VmdIkToggleKeyframe
+                            {
+                                Frame = frame,
+                                TimeSeconds = time,
+                                Enabled = enabled
+                            });
+                        }
+                    }
+
+                    foreach (var toggles in data.IkToggleTracks.Values)
+                    {
+                        SortAndDeduplicateByFrame(toggles, kf => kf.Frame);
+                    }
+                }
             }
 
             data.DurationSeconds = Mathf.Max(0.1f, maxTime);
             return data;
+        }
+
+        private static void SortAndDeduplicateByFrame<T>(List<T> list, Func<T, uint> getFrame)
+        {
+            int count = list != null ? list.Count : 0;
+            if (count <= 1) return;
+
+            var indexed = new (uint frame, int order, T item)[count];
+            for (int i = 0; i < count; i++)
+            {
+                indexed[i] = (getFrame(list[i]), i, list[i]);
+            }
+            Array.Sort(indexed, (a, b) =>
+            {
+                int cmp = a.frame.CompareTo(b.frame);
+                return cmp != 0 ? cmp : a.order.CompareTo(b.order);
+            });
+
+            list.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                // Keep the last keyframe in file order for identical frame numbers (matches MMD behavior)
+                if (i + 1 < count && indexed[i].frame == indexed[i + 1].frame)
+                {
+                    continue;
+                }
+                list.Add(indexed[i].item);
+            }
         }
 
         public static void EvaluateAtTime(
@@ -499,6 +661,8 @@ namespace JoyfulPascal.Miyuki.Core
 
             Vector3 hipsDelta = rootPos + rootRot * (centerPos + centerRot * (groovePos + grooveRot * (waistPos + waistRot * lowerPos)));
             output.HipsOffsetUnity = hipsDelta * legScale;
+            output.RootPositionCharSpace = rootPos * legScale;
+            output.RootRotationCharSpace = Quaternion.Normalize(rootRot);
 
             Quaternion waistWorldRot = Quaternion.Normalize(rootRot * centerRot * grooveRot * waistRot);
             Quaternion hipsWorldRot = Quaternion.Normalize(waistWorldRot * lowerRot);
@@ -526,6 +690,38 @@ namespace JoyfulPascal.Miyuki.Core
                     output.BoneLocalRotationsCharSpace[kvp.Value] = q;
                 }
             }
+
+            // Composite optional MMD deform/twist bones (D/EX/捩) when authored
+            CompositeOptionalAdditiveBone(data, "左足D", HumanBodyBones.LeftUpperLeg, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "右足D", HumanBodyBones.RightUpperLeg, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "左ひざD", HumanBodyBones.LeftLowerLeg, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "右ひざD", HumanBodyBones.RightLowerLeg, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "左足首D", HumanBodyBones.LeftFoot, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "右足首D", HumanBodyBones.RightFoot, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "左足先EX", HumanBodyBones.LeftToes, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "右足先EX", HumanBodyBones.RightToes, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "左腕捩", HumanBodyBones.LeftUpperArm, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "右腕捩", HumanBodyBones.RightUpperArm, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "左手捩", HumanBodyBones.LeftLowerArm, timeSeconds, output.BoneLocalRotationsCharSpace);
+            CompositeOptionalAdditiveBone(data, "右手捩", HumanBodyBones.RightLowerArm, timeSeconds, output.BoneLocalRotationsCharSpace);
+
+            // Evaluate full MMD Foot IK (左足ＩＫ / 右足ＩＫ) + Toe IK (左つま先ＩＫ / 右つま先ＩＫ)
+            output.LeftFootIk = EvaluateFootIkSide(
+                data,
+                "左足ＩＫ", "左足IK",
+                "左足ＩＫ親", "左足IK親",
+                "左つま先ＩＫ", "左つま先IK",
+                timeSeconds,
+                legScale,
+                output.RootRotationCharSpace);
+            output.RightFootIk = EvaluateFootIkSide(
+                data,
+                "右足ＩＫ", "右足IK",
+                "右足ＩＫ親", "右足IK親",
+                "右つま先ＩＫ", "右つま先IK",
+                timeSeconds,
+                legScale,
+                output.RootRotationCharSpace);
 
             // Combine 両目 if present onto both eyes
             if (data.BoneTracks.ContainsKey("両目"))
@@ -635,6 +831,127 @@ namespace JoyfulPascal.Miyuki.Core
             };
         }
 
+        public static bool IsIkEnabledAtTime(VmdMotionData data, string primaryIkName, string altIkName, float timeSeconds)
+        {
+            if (data == null || data.IkToggleTracks.Count == 0) return true;
+            if (!data.IkToggleTracks.TryGetValue(primaryIkName, out var list) || list == null || list.Count == 0)
+            {
+                if (string.IsNullOrEmpty(altIkName) ||
+                    !data.IkToggleTracks.TryGetValue(altIkName, out list) || list == null || list.Count == 0)
+                {
+                    return true;
+                }
+            }
+
+            if (timeSeconds < list[0].TimeSeconds) return true;
+            int last = list.Count - 1;
+            if (timeSeconds >= list[last].TimeSeconds) return list[last].Enabled;
+
+            int lo = 0;
+            int hi = last;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) >> 1;
+                if (list[mid].TimeSeconds <= timeSeconds) lo = mid;
+                else hi = mid;
+            }
+            return list[lo].Enabled;
+        }
+
+        private static VmdFootIkTarget EvaluateFootIkSide(
+            VmdMotionData data,
+            string footIkPrimary,
+            string footIkAlt,
+            string ikParentPrimary,
+            string ikParentAlt,
+            string toeIkPrimary,
+            string toeIkAlt,
+            float timeSeconds,
+            float legScale,
+            Quaternion rootRot)
+        {
+            var result = new VmdFootIkTarget
+            {
+                Active = false,
+                AnkleOffsetCharSpace = Vector3.zero,
+                AnkleRotationCharSpace = Quaternion.identity,
+                HasToeIk = false,
+                ToeLocalOffsetCharSpace = Vector3.zero,
+                ToeRotationCharSpace = Quaternion.identity
+            };
+
+            bool hasFootTrack = TrySampleBoneAlias(data, footIkPrimary, footIkAlt, timeSeconds, out Vector3 ikPos, out Quaternion ikRot);
+            bool hasParentTrack = TrySampleBoneAlias(data, ikParentPrimary, ikParentAlt, timeSeconds, out Vector3 ikParPos, out Quaternion ikParRot);
+            bool hasToeTrack = TrySampleBoneAlias(data, toeIkPrimary, toeIkAlt, timeSeconds, out Vector3 toePos, out Quaternion toeRot);
+
+            bool footEnabled = (hasFootTrack || hasParentTrack) && IsIkEnabledAtTime(data, footIkPrimary, footIkAlt, timeSeconds);
+            if (!footEnabled)
+            {
+                return result;
+            }
+
+            result.Active = true;
+            result.AnkleOffsetCharSpace = (ikParPos + ikParRot * ikPos) * legScale;
+            result.AnkleRotationCharSpace = Quaternion.Normalize(rootRot * ikParRot * ikRot);
+
+            bool toeEnabled = hasToeTrack && IsIkEnabledAtTime(data, toeIkPrimary, toeIkAlt, timeSeconds);
+            if (toeEnabled)
+            {
+                result.HasToeIk = true;
+                result.ToeLocalOffsetCharSpace = toePos * legScale;
+                result.ToeRotationCharSpace = Quaternion.Normalize(toeRot);
+            }
+
+            return result;
+        }
+
+        private static bool TrySampleBoneAlias(
+            VmdMotionData data,
+            string primaryName,
+            string altName,
+            float timeSeconds,
+            out Vector3 pos,
+            out Quaternion rot)
+        {
+            if (data.BoneTracks.ContainsKey(primaryName))
+            {
+                SampleBone(data, primaryName, timeSeconds, out pos, out rot);
+                return true;
+            }
+            if (!string.IsNullOrEmpty(altName) && data.BoneTracks.ContainsKey(altName))
+            {
+                SampleBone(data, altName, timeSeconds, out pos, out rot);
+                return true;
+            }
+            pos = Vector3.zero;
+            rot = Quaternion.identity;
+            return false;
+        }
+
+        private static void CompositeOptionalAdditiveBone(
+            VmdMotionData data,
+            string mmdBoneName,
+            HumanBodyBones targetBone,
+            float timeSeconds,
+            Dictionary<HumanBodyBones, Quaternion> boneMap)
+        {
+            if (!data.BoneTracks.ContainsKey(mmdBoneName)) return;
+            SampleBone(data, mmdBoneName, timeSeconds, out _, out Quaternion addRot);
+            if (boneMap.TryGetValue(targetBone, out Quaternion existing))
+            {
+                boneMap[targetBone] = Quaternion.Normalize(existing * addRot);
+            }
+            else
+            {
+                boneMap[targetBone] = addRot;
+            }
+        }
+
+        public static bool IsLinearCurve(Vector4 p)
+        {
+            return Mathf.Abs(p.x - p.y) < 0.01f && Mathf.Abs(p.z - p.w) < 0.01f;
+        }
+
         private static void SampleBone(VmdMotionData data, string boneName, float time, out Vector3 pos, out Quaternion rot)
         {
             pos = Vector3.zero;
@@ -671,16 +988,41 @@ namespace JoyfulPascal.Miyuki.Core
             float span = b.TimeSeconds - a.TimeSeconds;
             float u = span > 1e-5f ? Mathf.Clamp01((time - a.TimeSeconds) / span) : 0f;
 
-            float tx = EvaluateCubicBezierY(b.CurveX, u);
-            float ty = EvaluateCubicBezierY(b.CurveY, u);
-            float tz = EvaluateCubicBezierY(b.CurveZ, u);
-            float tr = EvaluateCubicBezierY(b.CurveR, u);
+            bool useCubicNeighbors = list.Count >= 3;
+            VmdBoneKeyframe prev = useCubicNeighbors && lo > 0 ? list[lo - 1] : a;
+            VmdBoneKeyframe next = useCubicNeighbors && hi < last ? list[hi + 1] : b;
 
-            pos = new Vector3(
-                Mathf.Lerp(a.PositionUnity.x, b.PositionUnity.x, tx),
-                Mathf.Lerp(a.PositionUnity.y, b.PositionUnity.y, ty),
-                Mathf.Lerp(a.PositionUnity.z, b.PositionUnity.z, tz));
-            rot = Quaternion.Slerp(a.RotationUnity, b.RotationUnity, tr);
+            float px = useCubicNeighbors && IsLinearCurve(b.CurveX)
+                ? MotionSplineMath.EvaluateMonotoneHermite(
+                    prev.PositionUnity.x, a.PositionUnity.x, b.PositionUnity.x, next.PositionUnity.x,
+                    prev.TimeSeconds, a.TimeSeconds, b.TimeSeconds, next.TimeSeconds, u)
+                : Mathf.Lerp(a.PositionUnity.x, b.PositionUnity.x, EvaluateCubicBezierY(b.CurveX, u));
+
+            float py = useCubicNeighbors && IsLinearCurve(b.CurveY)
+                ? MotionSplineMath.EvaluateMonotoneHermite(
+                    prev.PositionUnity.y, a.PositionUnity.y, b.PositionUnity.y, next.PositionUnity.y,
+                    prev.TimeSeconds, a.TimeSeconds, b.TimeSeconds, next.TimeSeconds, u)
+                : Mathf.Lerp(a.PositionUnity.y, b.PositionUnity.y, EvaluateCubicBezierY(b.CurveY, u));
+
+            float pz = useCubicNeighbors && IsLinearCurve(b.CurveZ)
+                ? MotionSplineMath.EvaluateMonotoneHermite(
+                    prev.PositionUnity.z, a.PositionUnity.z, b.PositionUnity.z, next.PositionUnity.z,
+                    prev.TimeSeconds, a.TimeSeconds, b.TimeSeconds, next.TimeSeconds, u)
+                : Mathf.Lerp(a.PositionUnity.z, b.PositionUnity.z, EvaluateCubicBezierY(b.CurveZ, u));
+
+            pos = new Vector3(px, py, pz);
+
+            if (useCubicNeighbors && IsLinearCurve(b.CurveR))
+            {
+                rot = MotionSplineMath.EvaluateCubicSquad(
+                    prev.RotationUnity, a.RotationUnity, b.RotationUnity, next.RotationUnity,
+                    prev.TimeSeconds, a.TimeSeconds, b.TimeSeconds, next.TimeSeconds, u);
+            }
+            else
+            {
+                float tr = EvaluateCubicBezierY(b.CurveR, u);
+                rot = Quaternion.Slerp(a.RotationUnity, b.RotationUnity, tr);
+            }
         }
 
         private static float SampleMorphList(List<VmdMorphKeyframe> list, float time)

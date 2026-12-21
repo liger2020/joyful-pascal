@@ -1067,6 +1067,699 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(toeMinBefore, Is.LessThan(0.035f));
         }
 
+        [Test]
+        public void Upgrade1_MmdFootIk_ToeIk_IkToggles_AndSpinSafeKnees_SolveAccuratelyOnRealMiyukiRig()
+        {
+            byte[] vmdBytes = BuildFootIkAndSpinVmdBytes();
+            VmdMotionData data = VmdMotionParser.Parse(vmdBytes);
+            Assert.That(data, Is.Not.Null);
+            Assert.That(data.HasFootIkTracks, Is.True, "Parsed VMD must detect 左足ＩＫ / 右足ＩＫ tracks.");
+            Assert.That(data.BoneTracks.ContainsKey("左足ＩＫ"), Is.True);
+            Assert.That(data.BoneTracks.ContainsKey("右足ＩＫ"), Is.True);
+            Assert.That(data.BoneTracks.ContainsKey("左つま先ＩＫ"), Is.True);
+            Assert.That(data.BoneTracks.ContainsKey("右つま先ＩＫ"), Is.True);
+            Assert.That(data.IkToggleTracks.ContainsKey("左足ＩＫ"), Is.True, "VMD Section 6 IK toggle keyframes must parse cleanly.");
+
+            Assert.That(VmdMotionParser.IsIkEnabledAtTime(data, "左足ＩＫ", "左足IK", 1.0f), Is.True);
+            Assert.That(VmdMotionParser.IsIkEnabledAtTime(data, "左足ＩＫ", "左足IK", 1.6f), Is.False, "左足ＩＫ must be disabled at frame 48 (t=1.6s).");
+            Assert.That(VmdMotionParser.IsIkEnabledAtTime(data, "左足ＩＫ", "左足IK", 2.0f), Is.True, "左足ＩＫ must re-enable at frame 55+ (t=2.0s).");
+
+            var poseStd = new VmdEvaluatedPose(true);
+            var poseHalf = new VmdEvaluatedPose(true);
+            VmdMotionParser.EvaluateAtTime(data, 1.0f, 0.80f, ref poseStd);
+            VmdMotionParser.EvaluateAtTime(data, 1.0f, 0.40f, ref poseHalf);
+            Assert.That(poseStd.LeftFootIk.Active, Is.True);
+            Assert.That(poseStd.LeftFootIk.HasToeIk, Is.True);
+            Assert.That(poseStd.RightFootIk.Active, Is.True);
+            Assert.That(poseHalf.LeftFootIk.AnkleOffsetCharSpace.y, Is.EqualTo(poseStd.LeftFootIk.AnkleOffsetCharSpace.y * 0.5f).Within(0.005f),
+                "Foot IK offsets must normalize proportionally to leg height.");
+            Assert.That(poseHalf.LeftFootIk.ToeLocalOffsetCharSpace.y, Is.EqualTo(poseStd.LeftFootIk.ToeLocalOffsetCharSpace.y * 0.5f).Within(0.005f),
+                "Toe IK offsets must normalize proportionally to leg height.");
+
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = bridge.DanceController;
+            bridge.ResolveReferences();
+            MiyukiAvatarPoseCompositor comp = bridge.AvatarContext.PoseCompositor;
+            Assert.That(comp, Is.Not.Null);
+
+            Transform rootTf = bridge.AvatarRoot.transform;
+            Transform lUpper = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform lLower = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform lToes = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftToes);
+            Transform rUpper = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightUpperLeg);
+            Transform rLower = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightLowerLeg);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+
+            bridge.SetSeatedMode(false);
+            bridge.RestoreRestPosesPublic();
+            Vector3 restLFoot = lFoot.position;
+            Vector3 restRFoot = rFoot.position;
+
+            Assert.That(dance.LoadExternalVmdFromBytes("Upgrade1_FootIkTest", vmdBytes, autoPlay: false), Is.True);
+
+            // 1. Frame 30 (t=1.0s): Left foot lifted + forward via 左足ＩＫ, Right foot planted via 右足ＩＫ, Left toe aimed up via 左つま先ＩＫ
+            dance.PreviewDanceAtTime(null, 1.0f, DanceStageMode.CozyRoomOpenFloor);
+            Assert.That(comp.LastAppliedVmdLeftFootIkActive, Is.True);
+            Assert.That(comp.LastAppliedVmdRightFootIkActive, Is.True);
+            Assert.That(comp.LastAppliedVmdLeftToeIkActive, Is.True);
+
+            float leftLiftY = lFoot.position.y - restLFoot.y;
+            float leftForwardZ = lFoot.position.z - restLFoot.z;
+            Assert.That(leftLiftY, Is.GreaterThan(0.18f), $"左足ＩＫ must lift left ankle cleanly (liftY={leftLiftY:F3}m).");
+            Assert.That(leftForwardZ, Is.GreaterThan(0.18f), $"左足ＩＫ must step left ankle forward (fwdZ={leftForwardZ:F3}m).");
+            Assert.That(Vector3.Distance(rFoot.position, restRFoot), Is.LessThan(0.02f),
+                $"右足ＩＫ must keep planted stance foot steady (drift={Vector3.Distance(rFoot.position, restRFoot):F4}m).");
+            float toeYWithToeIk = lToes.position.y;
+
+            // Compare against same pose without Toe IK to prove 左つま先ＩＫ pitches the toe upward
+            var poseNoToe = new VmdEvaluatedPose(true);
+            VmdMotionParser.EvaluateAtTime(data, 1.0f, bridge.RestHipsHeightMeters, ref poseNoToe);
+            poseNoToe.LeftFootIk.HasToeIk = false;
+            bridge.RestoreRestPosesPublic();
+            bridge.ApplyDanceHipsOffset(poseNoToe.HipsOffsetUnity);
+            foreach (var kvp in poseNoToe.BoneLocalRotationsCharSpace) bridge.ApplyDanceBoneNormalizedRotation(kvp.Key, kvp.Value);
+            bridge.ApplyVmdFootIk(in poseNoToe);
+            Assert.That(toeYWithToeIk, Is.GreaterThan(lToes.position.y + 0.02f),
+                $"左つま先ＩＫ must pitch toe tip higher than neutral ankle (with={toeYWithToeIk:F4}m vs without={lToes.position.y:F4}m).");
+
+            // 2. Frame 48 (t=1.6s): 左足ＩＫ toggled OFF in Section 6 while 右足ＩＫ stays ON
+            dance.PreviewDanceAtTime(null, 1.6f, DanceStageMode.CozyRoomOpenFloor);
+            Assert.That(comp.LastAppliedVmdLeftFootIkActive, Is.False, "Section 6 IK toggle OFF must disable Left Foot IK.");
+            Assert.That(comp.LastAppliedVmdRightFootIkActive, Is.True, "Right Foot IK must remain active.");
+
+            // 3. Frame 60 (t=2.0s): 全ての親 rotated 180 deg + crouch -> feet swap across X cleanly & knees bend anatomically (-Z, NOT backward +Z!)
+            dance.PreviewDanceAtTime(null, 2.0f, DanceStageMode.CozyRoomOpenFloor);
+            Assert.That(comp.LastAppliedVmdLeftFootIkActive, Is.True);
+            Assert.That(comp.LastAppliedVmdRightFootIkActive, Is.True);
+            Assert.That(Mathf.Min(lFoot.position.y, rFoot.position.y) - rootTf.position.y, Is.GreaterThanOrEqualTo(0.125f));
+            Assert.That(lFoot.position.x, Is.GreaterThan(rFoot.position.x + 0.05f),
+                "After 全ての親 180-deg spin, left/right foot IK anchors must rotate with root rather than crossing legs.");
+
+            float lMidZ = 0.5f * (lUpper.position.z + lFoot.position.z);
+            float rMidZ = 0.5f * (rUpper.position.z + rFoot.position.z);
+            Assert.That(lLower.position.z, Is.LessThan(lMidZ - 0.015f),
+                $"Left knee inverted backward during 180-deg VMD spin (kneeZ={lLower.position.z:F3}, midZ={lMidZ:F3}).");
+            Assert.That(rLower.position.z, Is.LessThan(rMidZ - 0.015f),
+                $"Right knee inverted backward during 180-deg VMD spin (kneeZ={rLower.position.z:F3}, midZ={rMidZ:F3}).");
+
+            // 4. Pointed-toe (+65 deg plantarflexion) horizontal forward kick MUST bend knee UPWARD (+Y), never upside-down (-Y)!
+            bridge.RestoreRestPosesPublic();
+            Transform hips = bridge.GetHumanoidBoneTransform(HumanBodyBones.Hips);
+            Vector3 kickTargetWorld = lUpper.position + new Vector3(0f, -0.04f, 0.58f);
+            comp.TryGetRestPose(hips, out MiyukiBoneRestPose hipsRestPose);
+            comp.TryGetRestPose(lFoot, out MiyukiBoneRestPose lFootRestPose);
+            Quaternion pointedToeFootWorldRot = Quaternion.Normalize(rootTf.rotation * Quaternion.Euler(65f, 0f, 0f) * lFootRestPose.initWorldRotation);
+            Vector3 kickPole = MiyukiIkController.ComputeAnatomicalKneePoleWorld(
+                lUpper, lLower, lFoot, hips, rootTf,
+                kickTargetWorld, pointedToeFootWorldRot,
+                hipsRestPose.initWorldRotation, lFootRestPose.initWorldRotation,
+                hasRestHips: true, hasRestFoot: true);
+            MiyukiIkController.SolveTwoBoneLegIkWorld(lUpper, lLower, lFoot, kickTargetWorld, kickPole, pointedToeFootWorldRot, 1f);
+            float kickMidY = 0.5f * (lUpper.position.y + lFoot.position.y);
+            Assert.That(lLower.position.y, Is.GreaterThan(kickMidY + 0.04f),
+                $"Pointed-toe forward kick inverted knee downward (kneeY={lLower.position.y:F3}, midY={kickMidY:F3}).");
+
+            // 5. Dummy zero Toe IK keyframe MUST NOT erase FK ankle rotation (左足首)
+            bridge.RestoreRestPosesPublic();
+            var poseFkAnkleWithZeroToe = new VmdEvaluatedPose(true);
+            poseFkAnkleWithZeroToe.LeftFootIk = new VmdFootIkTarget
+            {
+                Active = true,
+                AnkleOffsetCharSpace = new Vector3(0f, 0.22f, 0.20f),
+                AnkleRotationCharSpace = Quaternion.identity,
+                HasToeIk = true,
+                ToeLocalOffsetCharSpace = Vector3.zero,
+                ToeRotationCharSpace = Quaternion.identity
+            };
+            poseFkAnkleWithZeroToe.BoneLocalRotationsCharSpace[HumanBodyBones.LeftFoot] = Quaternion.Euler(-30f, 0f, 0f);
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.LeftFoot, Quaternion.Euler(-30f, 0f, 0f));
+            bridge.ApplyVmdFootIk(in poseFkAnkleWithZeroToe);
+            float toeYWithFkAnkle = lToes.position.y;
+            Assert.That(toeYWithFkAnkle, Is.GreaterThan(lFoot.position.y - 0.025f),
+                $"Zero-offset Toe IK erased FK ankle upward pitch (toeY={toeYWithFkAnkle:F4}, footY={lFoot.position.y:F4}).");
+
+            // 6. Deep K-pop squat drops hips below 0.45m (down to ~0.36m) without hard 0.45m ceiling freeze
+            bridge.RestoreRestPosesPublic();
+            bridge.ApplyDanceHipsOffset(new Vector3(0f, -0.56f, 0f));
+            Assert.That(hips.localPosition.y, Is.LessThan(0.42f),
+                $"Deep squat must allow hips below 0.45m (got {hips.localPosition.y:F3}m).");
+            Assert.That(hips.localPosition.y, Is.GreaterThanOrEqualTo(0.25f));
+
+            // 7. Duplicate-frame VMD deduplication (last keyframe in file wins deterministically)
+            byte[] dupVmdBytes = BuildDuplicateFrameVmdBytes();
+            VmdMotionData dupData = VmdMotionParser.Parse(dupVmdBytes);
+            Assert.That(dupData.BoneTracks["センター"].Count, Is.EqualTo(2), "Duplicate frame entries must coalesce cleanly.");
+            var dupPose = new VmdEvaluatedPose(true);
+            VmdMotionParser.EvaluateAtTime(dupData, 1.0f, 0.80f, ref dupPose);
+            Assert.That(dupPose.HipsOffsetUnity.y, Is.EqualTo(0.24f).Within(0.005f),
+                "Last keyframe at duplicate frame must win (3.0 MMD = 0.24m).");
+
+            dance.ExitDanceMode();
+        }
+
+        [Test]
+        public void Upgrade1_FootGrounding_StudioAndOverlay_SmoothRelease_AndTurnSafeKneePole()
+        {
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            bridge.ResolveReferences();
+            MiyukiAvatarPoseCompositor comp = bridge.AvatarContext.PoseCompositor;
+            Transform rootTf = bridge.AvatarRoot.transform;
+            Transform lUpper = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform lLower = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+
+            // 1. Full Studio Mode (isOverlayClamped: false) locks stance foot under lateral hips shift
+            bridge.SetDesktopOverlayMode(false);
+            bridge.SetSeatedMode(false);
+            bridge.RestoreRestPosesPublic();
+            bridge.ResetOverlayFootPlantState();
+            Vector3 initialLeftFoot = lFoot.position;
+
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            Assert.That(comp.IsLeftFootPlanted, Is.True, "Studio foot grounding must lock stationary stance foot.");
+            Assert.That(comp.LeftFootLockWeight, Is.EqualTo(1.0f).Within(1e-3f));
+
+            bridge.ApplyDanceHipsOffset(new Vector3(0.05f, 0f, 0f));
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            float studioDriftXZ = Vector2.Distance(
+                new Vector2(lFoot.position.x, lFoot.position.z),
+                new Vector2(initialLeftFoot.x, initialLeftFoot.z));
+            Assert.That(studioDriftXZ, Is.LessThan(0.012f), $"Studio foot grounding must prevent foot sliding (drift={studioDriftXZ:F4}m).");
+
+            // 2. Smooth release envelope when foot lifts into swing (no abrupt 1->0 snap pop)
+            bridge.RestoreRestPosesPublic();
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.LeftUpperLeg, Quaternion.Euler(-45f, 0f, 0f));
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            Assert.That(comp.IsLeftFootPlanted, Is.False);
+            Assert.That(comp.LeftFootLockWeight, Is.InRange(0.45f, 0.92f),
+                $"Foot release must smoothly decay instead of binary popping (got weight={comp.LeftFootLockWeight:F3}).");
+            for (int f = 0; f < 6; f++)
+            {
+                bridge.RestoreRestPosesPublic();
+                bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.LeftUpperLeg, Quaternion.Euler(-45f, 0f, 0f));
+                bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            }
+            Assert.That(comp.LeftFootLockWeight, Is.EqualTo(0f).Within(1e-3f), "Release envelope must decay cleanly to 0.");
+
+            // 2b. Touchdown at +1.4cm above floor must not pop ankle straight down on plant frame
+            bridge.RestoreRestPosesPublic();
+            bridge.ResetOverlayFootPlantState();
+            bridge.ApplyDanceHipsOffset(new Vector3(0f, 0.014f, 0f));
+            float elevatedAnkleY = lFoot.position.y;
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false); // prime
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false); // plant
+            Assert.That(comp.IsLeftFootPlanted, Is.True);
+            Assert.That(Mathf.Abs(lFoot.position.y - elevatedAnkleY), Is.LessThan(0.004f),
+                $"Landing must settle smoothly without binary vertical pop (deltaY={Mathf.Abs(lFoot.position.y - elevatedAnkleY):F4}m).");
+
+            // 2c. Tiptoe / heel-lift (relevé: toe near floor, ankle elevated > 2cm) must not drag heel back down
+            bridge.RestoreRestPosesPublic();
+            bridge.ResetOverlayFootPlantState();
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            bridge.RestoreRestPosesPublic();
+            bridge.ApplyDanceHipsOffset(new Vector3(0f, 0.030f, 0f));
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.LeftFoot, Quaternion.Euler(22f, 0f, 0f));
+            float releveAnkleY = lFoot.position.y;
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            Assert.That(lFoot.position.y, Is.GreaterThan(initialLeftFoot.y + 0.015f),
+                $"Heel-lift tiptoe pose must not be dragged flat to floor (y={lFoot.position.y:F4} vs flat={initialLeftFoot.y:F4}, releve={releveAnkleY:F4}).");
+
+            // 3. 180-deg Hips turn + crouch must bend knee anatomically forward (-Z), never backward (+Z)
+            bridge.RestoreRestPosesPublic();
+            bridge.ResetOverlayFootPlantState();
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.Hips, Quaternion.Euler(0f, 180f, 0f));
+            bridge.ApplyDanceHipsOffset(new Vector3(0f, -0.10f, 0f));
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            float midZ = 0.5f * (lUpper.position.z + lFoot.position.z);
+            Assert.That(lLower.position.z, Is.LessThan(midZ - 0.01f),
+                $"Foot grounding knee pole must follow turned pelvis (-Z), got kneeZ={lLower.position.z:F3}, midZ={midZ:F3}.");
+            Assert.That(lFoot.position.y - rootTf.position.y, Is.GreaterThanOrEqualTo(0.125f));
+        }
+
+        [Test]
+        public async Task Upgrade1_Smooth60FpsInterpolation_MonotoneHermite_Squad_OneEuro_AndAudioPllClock()
+        {
+            // 1. Monotone Cubic Hermite: strictly zero underground overshoot on flat floor hold -> lift
+            float dt30 = 1f / 30f;
+            float[] flatToLift = { 0f, 0f, 0f, 0.20f };
+            for (int seg = 0; seg < 2; seg++)
+            {
+                float p0 = seg > 0 ? flatToLift[seg - 1] : flatToLift[seg];
+                float p1 = flatToLift[seg];
+                float p2 = flatToLift[seg + 1];
+                float p3 = seg + 2 < flatToLift.Length ? flatToLift[seg + 2] : flatToLift[seg + 1];
+                for (float u = 0f; u <= 1f; u += 0.125f)
+                {
+                    float val = MotionSplineMath.EvaluateMonotoneHermite(
+                        p0, p1, p2, p3,
+                        (seg - 1) * dt30, seg * dt30, (seg + 1) * dt30, (seg + 2) * dt30, u);
+                    Assert.That(val, Is.GreaterThanOrEqualTo(-1e-6f), $"Monotone Hermite overshot below floor ({val:F6}).");
+                }
+            }
+
+            // C1 velocity continuity on smooth 30 fps curve evaluated at 60 fps
+            float y0 = 0f, y1 = 0.05f, y2 = 0.20f, y3 = 0.45f;
+            float eps = 0.01f;
+            float leftVal = MotionSplineMath.EvaluateMonotoneHermite(y0, y0, y1, y2, 0f, 0f, dt30, 2f * dt30, 1f - eps);
+            float rightVal = MotionSplineMath.EvaluateMonotoneHermite(y0, y1, y2, y3, 0f, dt30, 2f * dt30, 3f * dt30, eps);
+            float hermiteLeftSlope = (y1 - leftVal) / (eps * dt30);
+            float hermiteRightSlope = (rightVal - y1) / (eps * dt30);
+            float linearSlopeJump = Mathf.Abs(((y2 - y1) / dt30) - ((y1 - y0) / dt30));
+            float hermiteSlopeJump = Mathf.Abs(hermiteRightSlope - hermiteLeftSlope);
+            Assert.That(hermiteSlopeJump, Is.LessThan(linearSlopeJump * 0.25f),
+                $"Monotone Hermite must dramatically smooth velocity corners (hermiteJump={hermiteSlopeJump:F2} vs linearJump={linearSlopeJump:F2}).");
+
+            // 2. Cubic Squad: exact endpoints, hemisphere sign-flip safety, and smooth C1 angular velocity
+            Quaternion q0 = Quaternion.Euler(0f, 0f, 0f);
+            Quaternion q1 = Quaternion.Euler(0f, 10f, 0f);
+            Quaternion q2 = Quaternion.Euler(0f, 35f, 0f);
+            Quaternion q2Neg = new Quaternion(-q2.x, -q2.y, -q2.z, -q2.w);
+            Quaternion q3 = Quaternion.Euler(0f, 75f, 0f);
+
+            Quaternion sStart = MotionSplineMath.EvaluateCubicSquad(q0, q1, q2Neg, q3, 0f, dt30, 2f * dt30, 3f * dt30, 0f);
+            Quaternion sEnd = MotionSplineMath.EvaluateCubicSquad(q0, q1, q2Neg, q3, 0f, dt30, 2f * dt30, 3f * dt30, 1f);
+            Assert.That(Quaternion.Angle(sStart, q1), Is.LessThan(1e-3f));
+            Assert.That(Quaternion.Angle(sEnd, q2), Is.LessThan(1e-3f));
+
+            Quaternion sLeft = MotionSplineMath.EvaluateCubicSquad(q0, q0, q1, q2, 0f, 0f, dt30, 2f * dt30, 1f - eps);
+            Quaternion sRight = MotionSplineMath.EvaluateCubicSquad(q0, q1, q2Neg, q3, 0f, dt30, 2f * dt30, 3f * dt30, eps);
+            float squadLeftVel = Quaternion.Angle(sLeft, q1) / (eps * dt30);
+            float squadRightVel = Quaternion.Angle(q1, sRight) / (eps * dt30);
+            float slerpJump = Mathf.Abs((25f / dt30) - (10f / dt30));
+            float squadJump = Mathf.Abs(squadRightVel - squadLeftVel);
+            Assert.That(squadJump, Is.LessThan(slerpJump * 0.45f),
+                $"Cubic Squad must smooth angular velocity across 30 fps boundaries (squadJump={squadJump:F1} vs slerpJump={slerpJump:F1}).");
+
+            // 2b. Sparse 0.5s / 90-deg keyframes (typical keyframe-reduced MMD K-pop VMDs) also smooth cleanly
+            Quaternion sp0 = Quaternion.Euler(0f, 0f, 0f);
+            Quaternion sp1 = Quaternion.Euler(0f, 90f, 0f);
+            Quaternion sp2 = Quaternion.Euler(0f, 180f, 0f);
+            Quaternion sp3 = Quaternion.Euler(0f, 270f, 0f);
+            Quaternion spMid = MotionSplineMath.EvaluateCubicSquad(sp0, sp1, sp2, sp3, 0f, 0.5f, 1.0f, 1.5f, 0.5f);
+            Assert.That(Quaternion.Angle(spMid, Quaternion.Euler(0f, 135f, 0f)), Is.LessThan(2.5f),
+                "Sparse 0.5s / 90-deg spin keys must smoothly interpolate through 135 deg without unwind.");
+            float sparseH = MotionSplineMath.EvaluateMonotoneHermite(0f, 0.1f, 0.4f, 0.9f, 0f, 0.5f, 1.0f, 1.5f, 0.25f);
+            Assert.That(Mathf.Abs(sparseH - 0.175f), Is.GreaterThan(0.005f),
+                "Sparse 0.5s positional keyframes must use C1 Monotone Hermite rather than falling back to linear.");
+
+            // 2c. Real 30 fps LINEAR .vrma (smoke_dance_mocap.vrma) gets true zero-GC Cubic Squad + Monotone Hermite smoothing
+            string smokeVrmaPath = Path.Combine(Application.dataPath, "Tests", "Fixtures~", "smoke_dance_mocap.vrma");
+            using (VrmaMotionClip vrmaClip = await VrmaMotionLoader.LoadAsync(smokeVrmaPath))
+            {
+                Assert.That(vrmaClip.SmoothSplineTrackCount, Is.GreaterThanOrEqualTo(20),
+                    $"30 fps LINEAR VRMA must extract smooth spline tracks (got {vrmaClip.SmoothSplineTrackCount}).");
+                var vrmaRots = new Dictionary<HumanBodyBones, Quaternion>(64);
+                var vrmaExprs = new Dictionary<string, float>(32, StringComparer.OrdinalIgnoreCase);
+                for (int w = 0; w < 3; w++) vrmaClip.EvaluateAtTime(0.45f, 0.944f, out _, vrmaRots, vrmaExprs);
+                Assert.That(() =>
+                {
+                    vrmaClip.EvaluateAtTime(0.55f, 0.944f, out _, vrmaRots, vrmaExprs);
+                    vrmaClip.EvaluateAtTime(vrmaClip.DurationSeconds - 0.05f, 0.944f, out _, vrmaRots, vrmaExprs);
+                }, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory());
+            }
+
+            // 3. DancePoseOneEuroFilter: attenuates micro-jitter while keeping fast K-pop hits crisp
+            var filter = new DancePoseOneEuroFilter();
+            float maxFilteredJitterDeg = 0f;
+            for (int f = 0; f < 30; f++)
+            {
+                Quaternion jitterTarget = Quaternion.Euler(0f, (f % 2 == 0) ? 1.5f : -1.5f, 0f);
+                Quaternion outQ = filter.StepBone(HumanBodyBones.RightUpperArm, jitterTarget, 1f / 60f);
+                if (f >= 6) maxFilteredJitterDeg = Mathf.Max(maxFilteredJitterDeg, Quaternion.Angle(Quaternion.identity, outQ));
+            }
+            Assert.That(maxFilteredJitterDeg, Is.LessThan(0.95f), $"One-Euro must attenuate 30 fps micro-jitter (got {maxFilteredJitterDeg:F2} deg).");
+
+            filter.Reset();
+            Quaternion fastOut = Quaternion.identity;
+            for (int f = 0; f < 8; f++)
+            {
+                Quaternion fastTarget = Quaternion.Euler(0f, f * 6f, 0f); // 360 deg/s whip
+                fastOut = filter.StepBone(HumanBodyBones.RightUpperArm, fastTarget, 1f / 60f);
+            }
+            float fastLagDeg = Quaternion.Angle(Quaternion.Euler(0f, 42f, 0f), fastOut);
+            Assert.That(fastLagDeg, Is.LessThan(12f), $"One-Euro must keep fast K-pop hits crisp (lag={fastLagDeg:F2} deg).");
+
+            // 4. Paired-Audio PLL smooth 60 fps clock eliminates 21ms DSP buffer quantization stalls
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = bridge.DanceController;
+            bridge.ResolveReferences();
+            var fakeAudio = new FakeDanceAudioSource { IsMusicPlaying = true, MusicPlaybackTimeSeconds = 0f };
+            dance.BindAudioSource(fakeAudio);
+
+            string wavPath = Path.Combine(_tempDir, "pll_test.wav");
+            File.WriteAllBytes(wavPath, new byte[] { 0x52, 0x49, 0x46, 0x46 });
+            Assert.That(dance.LoadExternalVmdFromBytes("PllClockTest", BuildFootIkAndSpinVmdBytes(), null, wavPath, autoPlay: true), Is.True);
+            dance.EnterDanceMode(null, DanceStageMode.CozyRoomOpenFloor, autoPlayMusic: false);
+
+            // Simulate quantized 21ms audio buffer steps at 60 fps (every ~16.67ms)
+            float prevDanceT = -1f;
+            float[] quantizedAudioTimes = { 0.000f, 0.000f, 0.021f, 0.021f, 0.042f, 0.064f, 0.064f, 0.085f };
+            for (int i = 0; i < quantizedAudioTimes.Length; i++)
+            {
+                fakeAudio.MusicPlaybackTimeSeconds = quantizedAudioTimes[i];
+                dance.StepDancePose(1f / 60f);
+                if (i > 0)
+                {
+                    Assert.That(dance.DanceTimeSeconds, Is.GreaterThan(prevDanceT + 0.004f),
+                        $"PLL clock stalled at frame {i} (prev={prevDanceT:F4}, cur={dance.DanceTimeSeconds:F4}).");
+                }
+                Assert.That(Mathf.Abs(dance.DanceTimeSeconds - quantizedAudioTimes[i]), Is.LessThan(0.03f));
+                prevDanceT = dance.DanceTimeSeconds;
+            }
+
+            // Large negative error just under snap threshold (-0.11s) must stay strictly monotonic forward (never step backward)
+            float beforeNegErrT = dance.DanceTimeSeconds;
+            fakeAudio.MusicPlaybackTimeSeconds = Mathf.Max(0f, beforeNegErrT - 0.10f);
+            dance.StepDancePose(1f / 60f);
+            Assert.That(dance.DanceTimeSeconds, Is.GreaterThan(beforeNegErrT),
+                $"PLL clock must stay strictly monotonic forward under -0.10s jitter (prev={beforeNegErrT:F4}, cur={dance.DanceTimeSeconds:F4}).");
+
+            // Large seek (> 0.12s) snaps immediately
+            fakeAudio.MusicPlaybackTimeSeconds = 12.5f;
+            dance.StepDancePose(1f / 60f);
+            Assert.That(dance.DanceTimeSeconds, Is.EqualTo(12.5f).Within(0.01f), "PLL clock must snap immediately on timeline seek.");
+
+            // Modular loop wrap without paired audio resets One-Euro & foot grounding cleanly
+            dance.BindAudioSource(null);
+            Assert.That(dance.LoadExternalVmdFromBytes("LoopWrapResetTest", BuildFootIkAndSpinVmdBytes(), autoPlay: false), Is.True);
+            dance.SeekBoundAudioSeconds(1.98f);
+            dance.StepDancePose(1f / 60f);
+            dance.StepDancePose(1f / 60f); // crosses DurationSeconds = 2.0s into loop 1
+            Assert.That(dance.DanceTimeSeconds, Is.GreaterThan(2.0f));
+            dance.ExitDanceMode();
+        }
+
+        [Test]
+        public void Upgrade1_TurnSafeHairAndShoulderColliders_BoundToAllHairSprings_AndPreventSpinClipping()
+        {
+            EditorSceneManager.OpenScene(DesktopScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            bridge.ResolveReferences();
+            MiyukiAvatarPoseCompositor comp = bridge.AvatarContext.PoseCompositor;
+            UniVRM10.Vrm10Instance vrm = bridge.ActiveVrmInstance;
+            Assert.That(vrm, Is.Not.Null);
+            Assert.That(vrm.SpringBone, Is.Not.Null);
+            Assert.That(comp.TurnSafeColliderGroupCount, Is.EqualTo(6),
+                "Expected all 6 Turn-Safe collider groups (NeckCollar, HeadCheek, L/R ShoulderCap, UpperBack, TorsoSpine).");
+
+            string[] requiredGroups =
+            {
+                "CG_TurnSafeNeckCollar",
+                "CG_TurnSafeHeadCheek",
+                "CG_TurnSafeLeftShoulderCap",
+                "CG_TurnSafeRightShoulderCap",
+                "CG_TurnSafeUpperBack",
+                "CG_TurnSafeTorsoSpine"
+            };
+
+            var foundHairSprings = 0;
+            foreach (var sp in vrm.SpringBone.Springs)
+            {
+                if (sp == null) continue;
+                string sName = sp.Name ?? string.Empty;
+                bool isHair =
+                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairWisp", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairBang", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairAhoge", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isHair) continue;
+                foundHairSprings++;
+
+                for (int r = 0; r < requiredGroups.Length; r++)
+                {
+                    bool hasGrp = false;
+                    foreach (var g in sp.ColliderGroups)
+                    {
+                        Assert.That(g, Is.Not.Null);
+                        if (g.Name == requiredGroups[r]) { hasGrp = true; break; }
+                    }
+                    Assert.That(hasGrp, Is.True, $"Hair spring '{sName}' is missing turn-safe collider group '{requiredGroups[r]}'.");
+                }
+            }
+            Assert.That(foundHairSprings, Is.GreaterThanOrEqualTo(10));
+
+            // 1b. Rest-pose zero-distortion check: precision-fitted CG_TurnSafe* colliders MUST have zero rest-pose penetration
+            // against all hair/cord joints, and GoldCords must drape naturally (< 20mm drift, never splayed sideways)!
+            bridge.SetSeatedMode(false);
+            bridge.RestoreRestPosesPublic();
+            float worstRestTurnSafePen = 0f;
+            var restCordTips = new Dictionary<Transform, Vector3>();
+            foreach (var sp in vrm.SpringBone.Springs)
+            {
+                if (sp?.Joints == null || sp.Joints.Count < 2 || sp.ColliderGroups == null) continue;
+                string sName = sp.Name ?? string.Empty;
+                if (sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    Transform tip = sp.Joints[sp.Joints.Count - 1]?.transform;
+                    if (tip != null) restCordTips[tip] = tip.position;
+                }
+                if (sName.IndexOf("Hair", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    sName.IndexOf("IdolRibbon", StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+                for (int j = 0; j < sp.Joints.Count - 1; j++)
+                {
+                    var jnt = sp.Joints[j];
+                    var nxt = sp.Joints[j + 1];
+                    if (jnt == null || nxt == null) continue;
+                    Vector3 tipPos = nxt.transform.position;
+                    float jRad = jnt.m_jointRadius;
+                    foreach (var grp in sp.ColliderGroups)
+                    {
+                        if (grp == null || grp.Name == null || !grp.Name.StartsWith("CG_TurnSafe", StringComparison.Ordinal)) continue;
+                        foreach (var col in grp.Colliders)
+                        {
+                            if (col == null) continue;
+                            float minDist = col.Radius + jRad;
+                            float dist;
+                            if (col.ColliderType == UniVRM10.VRM10SpringBoneColliderTypes.Sphere)
+                            {
+                                dist = Vector3.Distance(tipPos, col.transform.TransformPoint(col.Offset));
+                            }
+                            else if (col.ColliderType == UniVRM10.VRM10SpringBoneColliderTypes.Capsule)
+                            {
+                                Vector3 a = col.transform.TransformPoint(col.Offset);
+                                Vector3 b = col.transform.TransformPoint(col.Tail);
+                                Vector3 ab = b - a;
+                                float t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector3.Dot(tipPos - a, ab) / ab.sqrMagnitude) : 0f;
+                                dist = Vector3.Distance(tipPos, a + ab * t);
+                            }
+                            else continue;
+                            float pen = minDist - dist;
+                            if (pen > worstRestTurnSafePen) worstRestTurnSafePen = pen;
+                        }
+                    }
+                }
+            }
+            Assert.That(worstRestTurnSafePen, Is.LessThanOrEqualTo(0.001f),
+                $"CG_TurnSafe* colliders penetrated rest-pose hair/cord joints by {worstRestTurnSafePen * 1000f:F1}mm (must be <= 1mm).");
+            bridge.SettleSpringBonesForEditModePreview(steps: 48, dt: 1f / 60f);
+            foreach (var kvp in restCordTips)
+            {
+                float restDrift = Vector3.Distance(kvp.Key.position, kvp.Value);
+                Assert.That(restDrift, Is.LessThan(0.050f),
+                    $"Turn-Safe colliders over-splayed rest GoldCord '{kvp.Key.name}' by {restDrift * 1000f:F1}mm (baseline sleeve clearance ~43mm, must stay < 50mm).");
+            }
+
+            // 1c. Pose-invariant collider rebuild: calling EnsureTouchSpringCollider while heavily posed must preserve exact rest-space bone-local offsets!
+            Transform neckColGo = bridge.GetHumanoidBoneTransform(HumanBodyBones.Neck).Find("MiyukiTurnSafeNeckCollarColliders");
+            Assert.That(neckColGo, Is.Not.Null);
+            Vector3 restNeckTail0 = neckColGo.GetComponents<UniVRM10.VRM10SpringBoneCollider>()[1].Tail;
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.Neck, Quaternion.Euler(25f, 40f, -15f));
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.LeftUpperArm, Quaternion.Euler(-45f, 0f, -60f));
+            comp.EnsureTouchSpringCollider(vrm);
+            Vector3 posedNeckTail0 = neckColGo.GetComponents<UniVRM10.VRM10SpringBoneCollider>()[1].Tail;
+            Assert.That(Vector3.Distance(restNeckTail0, posedNeckTail0), Is.LessThan(0.002f),
+                $"EnsureTouchSpringCollider must compute pose-invariant rest offsets (drift={Vector3.Distance(restNeckTail0, posedNeckTail0) * 1000f:F2}mm).");
+
+            // Pose Miyuki mid-spin (180 deg Hips + 35 deg Head whip + raised arm) and settle hair springs
+            bridge.SetSeatedMode(false);
+            bridge.RestoreRestPosesPublic();
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.Hips, Quaternion.Euler(0f, 180f, 0f));
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.Head, Quaternion.Euler(8f, 35f, 0f));
+            bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.LeftUpperArm, Quaternion.Euler(-30f, 0f, -45f));
+            bridge.SettleSpringBonesForEditModePreview(steps: 48, dt: 1f / 60f);
+
+            // Verify settled hair tip joints stay outside all Turn-Safe shoulder/neck/back/cheek colliders
+            float worstPenetration = 0f;
+            foreach (var sp in vrm.SpringBone.Springs)
+            {
+                if (sp?.Joints == null || sp.Joints.Count < 2 || sp.ColliderGroups == null) continue;
+                string sName = sp.Name ?? string.Empty;
+                if (sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    sName.IndexOf("HairWisp", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+
+                for (int j = 0; j < sp.Joints.Count - 1; j++)
+                {
+                    var jnt = sp.Joints[j];
+                    var nxt = sp.Joints[j + 1];
+                    if (jnt == null || nxt == null) continue;
+                    Vector3 tipPos = nxt.transform.position;
+                    float jRad = jnt.m_jointRadius;
+
+                    foreach (var grp in sp.ColliderGroups)
+                    {
+                        if (grp == null || grp.Name == null || !grp.Name.StartsWith("CG_TurnSafe", StringComparison.Ordinal)) continue;
+                        foreach (var col in grp.Colliders)
+                        {
+                            if (col == null) continue;
+                            float minDist = col.Radius + jRad;
+                            float dist;
+                            if (col.ColliderType == UniVRM10.VRM10SpringBoneColliderTypes.Sphere)
+                            {
+                                dist = Vector3.Distance(tipPos, col.transform.TransformPoint(col.Offset));
+                            }
+                            else if (col.ColliderType == UniVRM10.VRM10SpringBoneColliderTypes.Capsule)
+                            {
+                                Vector3 a = col.transform.TransformPoint(col.Offset);
+                                Vector3 b = col.transform.TransformPoint(col.Tail);
+                                Vector3 ab = b - a;
+                                float t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector3.Dot(tipPos - a, ab) / ab.sqrMagnitude) : 0f;
+                                dist = Vector3.Distance(tipPos, a + ab * t);
+                            }
+                            else
+                            {
+                                continue;
+                            }
+                            float pen = minDist - dist;
+                            if (pen > worstPenetration) worstPenetration = pen;
+                        }
+                    }
+                }
+            }
+            Assert.That(worstPenetration, Is.LessThan(0.008f),
+                $"Hair joints penetrated Turn-Safe colliders during 180-deg spin by {worstPenetration * 1000f:F1}mm.");
+
+            // Verify dynamic angular-velocity turn damping ramps up during 360 deg/s spin and relaxes when stationary
+            bridge.ResetOverlayFootPlantState();
+            for (int f = 0; f < 18; f++)
+            {
+                bridge.RestoreRestPosesPublic();
+                bridge.ApplyDanceBoneNormalizedRotation(HumanBodyBones.Hips, Quaternion.Euler(0f, f * 6f, 0f)); // 360 deg/s
+                comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, vrm, isVrmRuntimeReady: false, isDancing: true);
+            }
+            Assert.That(comp.CurrentHairTurnDamping01, Is.GreaterThan(0.35f),
+                $"Fast 360 deg/s spin must engage turn-safe hair damping (got {comp.CurrentHairTurnDamping01:F3}).");
+
+            for (int f = 0; f < 45; f++)
+            {
+                comp.StepTurnSafeSpringBoneDamping(1f / 60f, bridge.AvatarRoot.transform, vrm, isVrmRuntimeReady: false, isDancing: true);
+            }
+            Assert.That(comp.CurrentHairTurnDamping01, Is.LessThan(0.05f),
+                $"Turn-safe hair damping must relax cleanly when spin stops (got {comp.CurrentHairTurnDamping01:F3}).");
+        }
+
+        private static byte[] BuildFootIkAndSpinVmdBytes()
+        {
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+
+            WriteFixedAscii(bw, "Vocaloid Motion Data 0002", 30);
+            WriteFixedAscii(bw, "Upgrade1IkModel", 20);
+
+            byte[] rootName = { 0x91, 0x53, 0x82, 0xC4, 0x82, 0xCC, 0x90, 0x65 }; // 全ての親
+            byte[] centerName = { 0x83, 0x5A, 0x83, 0x93, 0x83, 0x5E, 0x81, 0x5B }; // センター
+            byte[] leftFootIkName = { 0x8D, 0xB6, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A }; // 左足ＩＫ
+            byte[] rightFootIkName = { 0x89, 0x45, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A }; // 右足ＩＫ
+            byte[] leftToeIkName = { 0x8D, 0xB6, 0x82, 0xC2, 0x82, 0xDC, 0x90, 0xE6, 0x82, 0x68, 0x82, 0x6A }; // 左つま先ＩＫ
+            byte[] rightToeIkName = { 0x89, 0x45, 0x82, 0xC2, 0x82, 0xDC, 0x90, 0xE6, 0x82, 0x68, 0x82, 0x6A }; // 右つま先ＩＫ
+
+            byte[] linearInterp = new byte[64];
+            for (int a = 0; a < 4; a++)
+            {
+                linearInterp[a] = 20;
+                linearInterp[4 + a] = 20;
+                linearInterp[8 + a] = 107;
+                linearInterp[12 + a] = 107;
+            }
+
+            // 14 bone keyframes
+            bw.Write((uint)14);
+            // 全ての親: 0..30 identity, 60 -> 180 deg Y spin
+            WriteBoneKf(bw, rootName, 0, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, rootName, 30, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, rootName, 60, 0f, 0f, 0f, Quaternion.Euler(0f, 180f, 0f), linearInterp);
+            // センター: slight crouch at frame 60 (-1.75 MMD = -0.14m) so knees bend during 180-deg turn
+            WriteBoneKf(bw, centerName, 0, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, centerName, 30, 0f, -0.25f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, centerName, 60, 0f, -1.75f, 0f, Quaternion.identity, linearInterp);
+            // 左足ＩＫ: frame 30 lifted +3.0 MMD (+0.24m) up and -3.5 MMD (+0.28m Unity +Z) forward
+            WriteBoneKf(bw, leftFootIkName, 0, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, leftFootIkName, 30, 0f, 3.0f, -3.5f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, leftFootIkName, 60, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            // 右足ＩＫ: planted at origin throughout
+            WriteBoneKf(bw, rightFootIkName, 0, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, rightFootIkName, 60, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            // 左つま先ＩＫ: lifted +1.0 MMD (+0.08m) at frame 30 to pitch toe up
+            WriteBoneKf(bw, leftToeIkName, 0, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+            WriteBoneKf(bw, leftToeIkName, 30, 0f, 1.0f, 0f, Quaternion.identity, linearInterp);
+            // 右つま先ＩＫ: neutral
+            WriteBoneKf(bw, rightToeIkName, 0, 0f, 0f, 0f, Quaternion.identity, linearInterp);
+
+            // Section 2: 0 morphs
+            bw.Write((uint)0);
+            // Section 3: 0 cameras
+            bw.Write((uint)0);
+            // Section 4: 0 lights
+            bw.Write((uint)0);
+            // Section 5: 0 shadows
+            bw.Write((uint)0);
+            // Section 6: 3 Show/IK toggle keyframes (f=0 ON, f=45 Left IK OFF, f=55 Left IK ON)
+            bw.Write((uint)3);
+            WriteShowIkKf(bw, 0, new[] { (leftFootIkName, true), (rightFootIkName, true), (leftToeIkName, true) });
+            WriteShowIkKf(bw, 45, new[] { (leftFootIkName, false), (rightFootIkName, true) });
+            WriteShowIkKf(bw, 55, new[] { (leftFootIkName, true), (rightFootIkName, true) });
+
+            return ms.ToArray();
+        }
+
+        private static byte[] BuildDuplicateFrameVmdBytes()
+        {
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+            WriteFixedAscii(bw, "Vocaloid Motion Data 0002", 30);
+            WriteFixedAscii(bw, "DupFrameModel", 20);
+            byte[] centerName = { 0x83, 0x5A, 0x83, 0x93, 0x83, 0x5E, 0x81, 0x5B };
+            byte[] lin = new byte[64];
+            for (int a = 0; a < 4; a++) { lin[a] = 20; lin[4 + a] = 20; lin[8 + a] = 107; lin[12 + a] = 107; }
+
+            bw.Write((uint)3);
+            WriteBoneKf(bw, centerName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, centerName, 30, 0f, 1.0f, 0f, Quaternion.identity, lin); // overwritten duplicate
+            WriteBoneKf(bw, centerName, 30, 0f, 3.0f, 0f, Quaternion.identity, lin); // last-in-file wins (0.24m)
+            bw.Write((uint)0);
+            bw.Write((uint)0);
+            return ms.ToArray();
+        }
+
+        private static void WriteShowIkKf(BinaryWriter bw, uint frame, (byte[] name, bool enabled)[] entries)
+        {
+            bw.Write(frame);
+            bw.Write((byte)1); // model visible
+            bw.Write((uint)entries.Length);
+            for (int i = 0; i < entries.Length; i++)
+            {
+                byte[] buf = new byte[20];
+                Array.Copy(entries[i].name, buf, Math.Min(entries[i].name.Length, 20));
+                bw.Write(buf);
+                bw.Write((byte)(entries[i].enabled ? 1 : 0));
+            }
+        }
+
         private static byte[] BuildMinimalValidVrmaGlbBytes()
         {
             // Minimal VRMC_vrm_animation 1.0 GLB with hips, spine, head, legs, arms + preset.happy expression

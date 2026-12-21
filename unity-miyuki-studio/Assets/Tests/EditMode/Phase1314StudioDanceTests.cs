@@ -567,6 +567,209 @@ namespace JoyfulPascal.Companion.Tests.EditMode
             Assert.That(footDriftXZ, Is.LessThan(0.015f));
         }
 
+        [Test]
+        public async Task StudioUpgrade1_MmdFootIk_FootGrounding_60FpsInterpolation_AndTurnSafeColliders_WorkCleanly()
+        {
+            // 1. Monotone Hermite zero-overshoot & Squad hemisphere safety
+            float dt30 = 1f / 30f;
+            float val = MotionSplineMath.EvaluateMonotoneHermite(0f, 0f, 0f, 0.2f, 0f, dt30, 2f * dt30, 3f * dt30, 0.5f);
+            Assert.That(val, Is.GreaterThanOrEqualTo(-1e-6f));
+            Quaternion q1 = Quaternion.Euler(0f, 15f, 0f);
+            Quaternion q2 = Quaternion.Euler(0f, 45f, 0f);
+            Quaternion q2Neg = new Quaternion(-q2.x, -q2.y, -q2.z, -q2.w);
+            Quaternion qMid = MotionSplineMath.EvaluateCubicSquad(
+                Quaternion.identity, q1, q2Neg, Quaternion.Euler(0f, 80f, 0f),
+                0f, dt30, 2f * dt30, 3f * dt30, 0.5f);
+            Assert.That(Quaternion.Angle(q1, qMid), Is.InRange(10f, 20f));
+
+            // 1b. Studio VRMA 60 fps smooth spline track extraction parity
+            string smokeVrmaPath = Path.Combine(Application.dataPath, "Tests", "Fixtures~", "smoke_dance_mocap.vrma");
+            using (VrmaMotionClip vrmaClip = await VrmaMotionLoader.LoadAsync(smokeVrmaPath))
+            {
+                Assert.That(vrmaClip.SmoothSplineTrackCount, Is.GreaterThanOrEqualTo(20));
+            }
+
+            // 2. MMD Foot IK + Toe IK + Section 6 IK Toggle on real SampleScene Miyuki rig
+            byte[] vmdBytes = BuildStudioFootIkVmdBytes();
+            VmdMotionData data = VmdMotionParser.Parse(vmdBytes);
+            Assert.That(data.HasFootIkTracks, Is.True);
+            Assert.That(VmdMotionParser.IsIkEnabledAtTime(data, "左足ＩＫ", "左足IK", 1.0f), Is.True);
+            Assert.That(VmdMotionParser.IsIkEnabledAtTime(data, "左足ＩＫ", "左足IK", 1.6f), Is.False);
+
+            EditorSceneManager.OpenScene(StudioScenePath, OpenSceneMode.Single);
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            var dance = bridge.DanceController;
+            bridge.ResolveReferences();
+            MiyukiAvatarPoseCompositor comp = bridge.AvatarContext.PoseCompositor;
+            Assert.That(comp, Is.Not.Null);
+
+            // Turn-Safe Hair & Shoulder Colliders parity check
+            Assert.That(comp.TurnSafeColliderGroupCount, Is.EqualTo(6));
+            UniVRM10.Vrm10Instance vrm = bridge.ActiveVrmInstance;
+            Assert.That(vrm, Is.Not.Null);
+            foreach (var sp in vrm.SpringBone.Springs)
+            {
+                if (sp == null || string.IsNullOrEmpty(sp.Name)) continue;
+                if (sp.Name.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sp.Name.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    bool hasLeftCap = false, hasNeck = false, hasUpperBack = false;
+                    foreach (var g in sp.ColliderGroups)
+                    {
+                        if (g == null) continue;
+                        if (g.Name == "CG_TurnSafeLeftShoulderCap") hasLeftCap = true;
+                        if (g.Name == "CG_TurnSafeNeckCollar") hasNeck = true;
+                        if (g.Name == "CG_TurnSafeUpperBack") hasUpperBack = true;
+                    }
+                    Assert.That(hasLeftCap && hasNeck && hasUpperBack, Is.True, $"Studio '{sp.Name}' missing Turn-Safe colliders.");
+                }
+            }
+
+            Transform lUpper = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform lLower = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform lFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rFoot = bridge.GetHumanoidBoneTransform(HumanBodyBones.RightFoot);
+            bridge.SetSeatedMode(false);
+            bridge.RestoreRestPosesPublic();
+            Vector3 restLFoot = lFoot.position;
+            Vector3 restRFoot = rFoot.position;
+
+            Assert.That(dance.LoadExternalVmdFromBytes("StudioUpgrade1Ik", vmdBytes, autoPlay: false), Is.True);
+            dance.PreviewDanceAtTime(null, 1.0f, DanceStageMode.CozyRoomOpenFloor);
+            Assert.That(comp.LastAppliedVmdLeftFootIkActive, Is.True);
+            Assert.That(comp.LastAppliedVmdLeftToeIkActive, Is.True);
+            Assert.That(lFoot.position.y - restLFoot.y, Is.GreaterThan(0.18f));
+            Assert.That(Vector3.Distance(rFoot.position, restRFoot), Is.LessThan(0.02f));
+
+            dance.PreviewDanceAtTime(null, 1.6f, DanceStageMode.CozyRoomOpenFloor);
+            Assert.That(comp.LastAppliedVmdLeftFootIkActive, Is.False);
+
+            dance.PreviewDanceAtTime(null, 2.0f, DanceStageMode.CozyRoomOpenFloor);
+            float midZ = 0.5f * (lUpper.position.z + lFoot.position.z);
+            Assert.That(lLower.position.z, Is.LessThan(midZ - 0.015f), "Studio 180-deg VMD spin knees must bend forward (-Z).");
+            dance.ExitDanceMode();
+
+            // 3. Studio Mode non-overlay foot grounding locks stance foot & releases smoothly
+            bridge.SetSeatedMode(false);
+            bridge.RestoreRestPosesPublic();
+            bridge.ResetOverlayFootPlantState();
+            Vector3 startL = lFoot.position;
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            Assert.That(comp.IsLeftFootPlanted, Is.True);
+            bridge.ApplyDanceHipsOffset(new Vector3(0.05f, 0f, 0f));
+            bridge.ApplyDanceFootGrounding(0.016f, isOverlayClamped: false);
+            float drift = Vector2.Distance(new Vector2(lFoot.position.x, lFoot.position.z), new Vector2(startL.x, startL.z));
+            Assert.That(drift, Is.LessThan(0.012f));
+
+            // 4. Studio Turn-Safe collider zero rest-pose penetration & sleeve clearance parity
+            bridge.RestoreRestPosesPublic();
+            float worstRestPen = 0f;
+            Transform cordTip = null;
+            foreach (var sp in vrm.SpringBone.Springs)
+            {
+                if (sp?.Joints == null || sp.Joints.Count < 2 || sp.ColliderGroups == null) continue;
+                string sName = sp.Name ?? string.Empty;
+                if (cordTip == null && sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    cordTip = sp.Joints[sp.Joints.Count - 1]?.transform;
+                }
+                if (sName.IndexOf("Hair", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+                for (int j = 0; j < sp.Joints.Count - 1; j++)
+                {
+                    var jnt = sp.Joints[j];
+                    var nxt = sp.Joints[j + 1];
+                    if (jnt == null || nxt == null) continue;
+                    Vector3 tipPos = nxt.transform.position;
+                    float jRad = jnt.m_jointRadius;
+                    foreach (var grp in sp.ColliderGroups)
+                    {
+                        if (grp == null || grp.Name == null || !grp.Name.StartsWith("CG_TurnSafe", StringComparison.Ordinal)) continue;
+                        foreach (var col in grp.Colliders)
+                        {
+                            if (col == null) continue;
+                            float minDist = col.Radius + jRad;
+                            float dist;
+                            if (col.ColliderType == UniVRM10.VRM10SpringBoneColliderTypes.Sphere)
+                            {
+                                dist = Vector3.Distance(tipPos, col.transform.TransformPoint(col.Offset));
+                            }
+                            else if (col.ColliderType == UniVRM10.VRM10SpringBoneColliderTypes.Capsule)
+                            {
+                                Vector3 a = col.transform.TransformPoint(col.Offset);
+                                Vector3 b = col.transform.TransformPoint(col.Tail);
+                                Vector3 ab = b - a;
+                                float t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector3.Dot(tipPos - a, ab) / ab.sqrMagnitude) : 0f;
+                                dist = Vector3.Distance(tipPos, a + ab * t);
+                            }
+                            else continue;
+                            float pen = minDist - dist;
+                            if (pen > worstRestPen) worstRestPen = pen;
+                        }
+                    }
+                }
+            }
+            Assert.That(worstRestPen, Is.LessThanOrEqualTo(0.001f),
+                $"Studio CG_TurnSafe* colliders penetrated rest hair/cord joints by {worstRestPen * 1000f:F1}mm.");
+            Assert.That(cordTip, Is.Not.Null);
+            Vector3 cordRestPos = cordTip.position;
+            bridge.SettleSpringBonesForEditModePreview(steps: 48, dt: 1f / 60f);
+            Assert.That(Vector3.Distance(cordTip.position, cordRestPos), Is.LessThan(0.050f),
+                $"Studio Turn-Safe colliders over-splayed rest GoldCord by {Vector3.Distance(cordTip.position, cordRestPos) * 1000f:F1}mm.");
+        }
+
+        private static byte[] BuildStudioFootIkVmdBytes()
+        {
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+            WriteFixedAscii(bw, "Vocaloid Motion Data 0002", 30);
+            WriteFixedAscii(bw, "StudioIkTest", 20);
+
+            byte[] rootName = { 0x91, 0x53, 0x82, 0xC4, 0x82, 0xCC, 0x90, 0x65 }; // 全ての親
+            byte[] centerName = { 0x83, 0x5A, 0x83, 0x93, 0x83, 0x5E, 0x81, 0x5B }; // センター
+            byte[] leftFootIk = { 0x8D, 0xB6, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A }; // 左足ＩＫ
+            byte[] rightFootIk = { 0x89, 0x45, 0x91, 0xAB, 0x82, 0x68, 0x82, 0x6A }; // 右足ＩＫ
+            byte[] leftToeIk = { 0x8D, 0xB6, 0x82, 0xC2, 0x82, 0xDC, 0x90, 0xE6, 0x82, 0x68, 0x82, 0x6A }; // 左つま先ＩＫ
+
+            byte[] lin = new byte[64];
+            for (int a = 0; a < 4; a++) { lin[a] = 20; lin[4 + a] = 20; lin[8 + a] = 107; lin[12 + a] = 107; }
+
+            bw.Write((uint)13);
+            WriteBoneKf(bw, rootName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, rootName, 30, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, rootName, 60, 0f, 0f, 0f, Quaternion.Euler(0f, 180f, 0f), lin);
+            WriteBoneKf(bw, centerName, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, centerName, 30, 0f, -0.25f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, centerName, 60, 0f, -1.75f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, leftFootIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, leftFootIk, 30, 0f, 3.0f, -3.5f, Quaternion.identity, lin);
+            WriteBoneKf(bw, leftFootIk, 60, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, rightFootIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, rightFootIk, 60, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, leftToeIk, 0, 0f, 0f, 0f, Quaternion.identity, lin);
+            WriteBoneKf(bw, leftToeIk, 30, 0f, 1.0f, 0f, Quaternion.identity, lin);
+
+            bw.Write((uint)0); // morphs
+            bw.Write((uint)0); // camera
+            bw.Write((uint)0); // lights
+            bw.Write((uint)0); // shadows
+            bw.Write((uint)3); // Show/IK toggles
+            void WriteToggle(uint frame, bool leftOn)
+            {
+                bw.Write(frame);
+                bw.Write((byte)1);
+                bw.Write((uint)2);
+                byte[] bL = new byte[20]; Array.Copy(leftFootIk, bL, leftFootIk.Length); bw.Write(bL); bw.Write((byte)(leftOn ? 1 : 0));
+                byte[] bR = new byte[20]; Array.Copy(rightFootIk, bR, rightFootIk.Length); bw.Write(bR); bw.Write((byte)1);
+            }
+            WriteToggle(0, true);
+            WriteToggle(45, false);
+            WriteToggle(55, true);
+            return ms.ToArray();
+        }
+
         private static byte[] BuildMinimalValidVrmaGlbBytes()
         {
             using var bin = new MemoryStream();
