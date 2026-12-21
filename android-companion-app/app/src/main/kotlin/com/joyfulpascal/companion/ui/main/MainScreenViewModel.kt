@@ -6,9 +6,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.joyfulpascal.companion.ai.AndroidAssistantActionExecutor
+import com.joyfulpascal.companion.ai.AssistantActionExecutor
+import com.joyfulpascal.companion.ai.AssistantActionProposal
+import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.MiyukiStoryEngine
+import com.joyfulpascal.companion.ai.QuickNoteItem
 import com.joyfulpascal.companion.ai.StoryBeatPresentation
 import com.joyfulpascal.companion.ai.StoryUiState
 import com.joyfulpascal.companion.ai.StreamingSentenceExtractor
@@ -128,7 +133,11 @@ data class CompanionUiState(
   val activeVoicePackId: String = "miyuki_graceful",
   val installedModPacks: List<ModPackSummary> = emptyList(),
   val syncedRemoteModPacks: List<ModPackSummary> = emptyList(),
-  val performanceTier: String = "nominal"
+  val performanceTier: String = "nominal",
+  val pendingAssistantAction: AssistantActionProposal? = null,
+  val assistantReminders: List<CompanionReminder> = emptyList(),
+  val assistantQuickNotes: List<QuickNoteItem> = emptyList(),
+  val chatHistoryState: ChatHistoryUiState = ChatHistoryUiState()
 )
 
 class MainScreenViewModel(
@@ -138,7 +147,8 @@ class MainScreenViewModel(
   private val lanSyncClient: LanSyncClient = LanSyncClient(),
   val viewportController: VrmViewportController = VrmViewportController(),
   private val ragStudyEngine: LocalRagStudyEngine = LocalRagStudyEngine(repository),
-  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val assistantActionExecutor: AssistantActionExecutor = AndroidAssistantActionExecutor(application.applicationContext, repository)
 ) : AndroidViewModel(application) {
 
   constructor(application: Application) : this(
@@ -278,6 +288,15 @@ class MainScreenViewModel(
     }
   )
 
+  private val personalAssistantDelegate = PersonalAssistantDelegate(
+    scope = viewModelScope,
+    ioDispatcher = ioDispatcher,
+    repository = repository,
+    executor = assistantActionExecutor,
+    viewportController = viewportController,
+    uiState = _uiState
+  )
+
   init {
     geminiNanoEngine.onInferenceActiveChanged = { active -> thermalMonitor.setGeminiNanoStreaming(active) }
     thermalMonitor.start()
@@ -350,7 +369,8 @@ class MainScreenViewModel(
         }
       }
 
-      val history = repository.loadChatHistory()
+      val historyPage = repository.loadChatHistoryPage(limit = 60)
+      val history = historyPage.messages
       val memories = repository.loadPinnedMemories()
       val blocks = repository.loadMemoryBlocks()
       val focusHistory = repository.loadDailyFocusHistory()
@@ -361,6 +381,7 @@ class MainScreenViewModel(
       val savedRag = repository.loadRagKnowledgeStore()
       val savedPhotoDiary = repository.loadPhotoDiaryStore()
       val savedModPacks = repository.loadModPackStore()
+      val savedAssistantVault = repository.loadAssistantVaultStore()
       val activeSplatUrl = repository.resolveActiveSplatUrl()
 
       if (!hasUserToggledSoundscape) {
@@ -399,7 +420,13 @@ class MainScreenViewModel(
           activeSplatName = savedModPacks.activeSplatFileName.ifBlank { null },
           activeVoicePackId = savedModPacks.activeVoicePackId,
           installedModPacks = savedModPacks.packs,
-          syncedRemoteModPacks = savedModPacks.syncedRemotePacks
+          syncedRemoteModPacks = savedModPacks.syncedRemotePacks,
+          assistantReminders = savedAssistantVault.reminders,
+          assistantQuickNotes = savedAssistantVault.quickNotes,
+          chatHistoryState = it.chatHistoryState.copy(
+            hasMoreOlder = historyPage.hasMoreOlder,
+            totalMessageCount = historyPage.totalCount
+          )
         )
       }
       syncWidgetSummaryCache()
@@ -589,6 +616,7 @@ class MainScreenViewModel(
     generationJob = viewModelScope.launch {
       var streamCompletedNormally = false
       var currentCleanText = ""
+      var lastRawText = ""
       var currentEmotion = placeholderAssistant.emotion
       var currentGesture = if (isTouchAction) _uiState.value.activeGesture else "Idle"
       var currentTps: Float? = null
@@ -616,6 +644,7 @@ class MainScreenViewModel(
           ragContextChunks = ragContextChunks,
           attachedImageBitmap = snapshotImageBitmap
         ).collect { chunk ->
+          lastRawText = chunk.accumulatedRawText
           val parsed = EmotionGestureParser.parse(
             rawText = chunk.accumulatedRawText,
             fallbackEmotion = currentEmotion,
@@ -711,6 +740,10 @@ class MainScreenViewModel(
             messages = updatedList,
             nanoStatus = restoredNanoStatus
           )
+        }
+
+        if (!isTouchAction) {
+          personalAssistantDelegate.onAssistantTurnCompleted(trimmed, lastRawText)
         }
 
         if (snapshotSettings.ttsEnabled && _uiState.value.settings.ttsEnabled && currentCleanText.isNotBlank() && currentCleanText != "…") {
@@ -1232,7 +1265,9 @@ class MainScreenViewModel(
             focusDaysCount = finalBundle.resolveDailyFocusHistory().size,
             ragDocumentsCount = finalBundle.ragDocuments.size,
             photoDiaryCount = finalBundle.photoDiaryEntries.size,
-            creatorPacksCount = finalBundle.creatorPacks.size
+            creatorPacksCount = finalBundle.creatorPacks.size,
+            remindersCount = finalBundle.reminders.count { !it.deleted },
+            quickNotesCount = finalBundle.quickNotes.count { !it.deleted }
           )
           LanSyncResult(mergedBundle = finalBundle, report = finalReport)
         }
@@ -1246,11 +1281,14 @@ class MainScreenViewModel(
         val syncedRag = withContext(ioDispatcher) { repository.loadRagKnowledgeStore() }
         val syncedPhotoDiary = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
         val syncedModPacks = withContext(ioDispatcher) { repository.loadModPackStore() }
+        val syncedAssistantVault = withContext(ioDispatcher) { repository.loadAssistantVaultStore() }
+        val syncedChatPage = withContext(ioDispatcher) { repository.loadChatHistoryPage(limit = 60) }
+        val displayedMessages = if (syncedChatPage.messages.isNotEmpty()) syncedChatPage.messages else merged.chatHistory
         _uiState.update {
           it.copy(
             isLanSyncing = false,
             settings = merged.settings,
-            messages = merged.chatHistory,
+            messages = displayedMessages,
             pinnedMemories = merged.pinnedMemories,
             memoryBlocks = merged.memoryBlocks,
             dailyFocusHistory = merged.resolveDailyFocusHistory(),
@@ -1266,6 +1304,12 @@ class MainScreenViewModel(
             photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
             installedModPacks = syncedModPacks.packs,
             syncedRemoteModPacks = syncedModPacks.syncedRemotePacks,
+            assistantReminders = syncedAssistantVault.reminders,
+            assistantQuickNotes = syncedAssistantVault.quickNotes,
+            chatHistoryState = it.chatHistoryState.copy(
+              hasMoreOlder = syncedChatPage.hasMoreOlder,
+              totalMessageCount = maxOf(syncedChatPage.totalCount, displayedMessages.size)
+            ),
             lanSyncStatusText = "Sync complete! $summary",
             lanSyncLastSummary = summary,
             statusBannerMessage = "LAN Sync complete: $summary"
@@ -1407,6 +1451,15 @@ class MainScreenViewModel(
   fun selectVoicePack(voicePresetId: String) = creativeAndPackDelegate.selectVoicePack(voicePresetId)
   fun applyCreatorPack(pack: ModPackSummary) = creativeAndPackDelegate.applyCreatorPack(pack)
   fun removeCreatorPack(packId: String) = creativeAndPackDelegate.removeCreatorPack(packId)
+  fun confirmPendingAssistantAction() = personalAssistantDelegate.confirmPendingAction()
+  fun dismissPendingAssistantAction() = personalAssistantDelegate.dismissPendingAction()
+  fun toggleAssistantReminder(reminderId: String) = personalAssistantDelegate.toggleReminder(reminderId)
+  fun deleteAssistantReminder(reminderId: String) = personalAssistantDelegate.deleteReminder(reminderId)
+  fun toggleAssistantQuickNotePin(noteId: String) = personalAssistantDelegate.toggleQuickNotePin(noteId)
+  fun deleteAssistantQuickNote(noteId: String) = personalAssistantDelegate.deleteQuickNote(noteId)
+  fun loadOlderChatHistory() = personalAssistantDelegate.loadOlderChatHistory()
+  fun setChatSearchActive(active: Boolean) = personalAssistantDelegate.setChatSearchActive(active)
+  fun updateChatSearchQuery(query: String) = personalAssistantDelegate.updateChatSearchQuery(query)
 
   fun handleWidgetAction(rawToken: String?) {
     val action = MiyukiQuickWidgetProvider.sanitizeWidgetAction(rawToken) ?: return
@@ -1456,6 +1509,7 @@ class MainScreenViewModel(
     lanSyncJob?.cancel()
     rosterAndDanceDelegate.cancelJobs()
     creativeAndPackDelegate.cancelJobs()
+    personalAssistantDelegate.cancelJobs()
     singingController.shutdown()
     soundscapeEngine.shutdown()
     voiceManager.shutdown()

@@ -11,13 +11,19 @@ namespace JoyfulPascal.Desktop.Sync
         public int FocusDaysMerged { get; set; }
         public int TodosMerged { get; set; }
         public int RemindersMerged { get; set; }
+        public int QuickNotesMerged { get; set; }
         public int PhotoDiaryEntriesMerged { get; set; }
         public int CreatorPacksMerged { get; set; }
         public bool AdoptedRemoteSettings { get; set; }
 
         public string ToSummaryString()
         {
-            return $"Synced: {MemoriesMerged} memories, {ChatMessagesMerged} chat msgs, {FocusDaysMerged} focus days";
+            string baseSummary = $"Synced: {MemoriesMerged} memories, {ChatMessagesMerged} chat msgs, {FocusDaysMerged} focus days";
+            if (RemindersMerged > 0 || QuickNotesMerged > 0)
+            {
+                return $"{baseSummary}, {RemindersMerged} reminders, {QuickNotesMerged} notes";
+            }
+            return baseSummary;
         }
     }
 
@@ -49,11 +55,13 @@ namespace JoyfulPascal.Desktop.Sync
             DesktopSettingsDto mergedDesktop = MergeDesktopSettings(local.desktopSettings, remote.desktopSettings, out int focusDays);
             report.FocusDaysMerged = focusDays;
 
-            // 4. Todos & Reminders
+            // 4. Todos, Reminders & Quick Notes (bidirectional LWW + tombstone sync)
             List<TodoItemDto> mergedTodos = MergeTodos(local.todos, remote.todos);
             List<CompanionReminderDto> mergedReminders = MergeReminders(local.reminders, remote.reminders);
+            List<QuickNoteDto> mergedQuickNotes = MergeQuickNotes(local.quickNotes, remote.quickNotes);
             report.TodosMerged = mergedTodos.Count;
             report.RemindersMerged = mergedReminders.Count;
+            report.QuickNotesMerged = mergedQuickNotes.Count;
 
             // 5. Companion settings (adopt newer exportedAtMs fields, NEVER overwrite Desktop activeModelSource)
             bool adoptRemote = remote.exportedAtMs > local.exportedAtMs && remote.exportedAtMs > 0;
@@ -79,6 +87,7 @@ namespace JoyfulPascal.Desktop.Sync
                 chatHistory = mergedChat,
                 todos = mergedTodos,
                 reminders = mergedReminders,
+                quickNotes = mergedQuickNotes,
                 characterRoster = mergedRoster,
                 ragDocuments = mergedRagDocs,
                 photoDiaryEntries = mergedPhotos,
@@ -583,9 +592,10 @@ namespace JoyfulPascal.Desktop.Sync
             return list;
         }
 
-        private static List<CompanionReminderDto> MergeReminders(
+        public static List<CompanionReminderDto> MergeReminders(
             List<CompanionReminderDto> localReminders,
-            List<CompanionReminderDto> remoteReminders)
+            List<CompanionReminderDto> remoteReminders,
+            int maxItems = CompanionBackupSerializer.MaxReminders)
         {
             var byId = new Dictionary<string, CompanionReminderDto>(StringComparer.Ordinal);
             void Add(List<CompanionReminderDto> list)
@@ -594,11 +604,38 @@ namespace JoyfulPascal.Desktop.Sync
                 for (int i = 0; i < list.Count; i++)
                 {
                     CompanionReminderDto r = list[i];
-                    if (r == null || string.IsNullOrWhiteSpace(r.title)) continue;
-                    string id = !string.IsNullOrWhiteSpace(r.id) ? r.id : r.title.Trim();
-                    if (!byId.TryGetValue(id, out CompanionReminderDto existing) || r.dueAtMs > existing.dueAtMs)
+                    if (r == null) continue;
+                    if (string.IsNullOrWhiteSpace(r.title) && !r.deleted) continue;
+                    string id = !string.IsNullOrWhiteSpace(r.id) ? r.id.Trim() : r.title.Trim();
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+
+                    CompanionReminderDto candidate = r.Clone();
+                    candidate.id = id;
+                    if (candidate.deleted) candidate.enabled = false;
+
+                    if (!byId.TryGetValue(id, out CompanionReminderDto existing))
                     {
-                        byId[id] = r.Clone();
+                        byId[id] = candidate;
+                        continue;
+                    }
+
+                    bool candidateWins;
+                    if (candidate.updatedAtMs != existing.updatedAtMs)
+                    {
+                        candidateWins = candidate.updatedAtMs > existing.updatedAtMs;
+                    }
+                    else if (candidate.deleted != existing.deleted)
+                    {
+                        candidateWins = candidate.deleted;
+                    }
+                    else
+                    {
+                        candidateWins = candidate.dueAtMs > existing.dueAtMs;
+                    }
+
+                    if (candidateWins)
+                    {
+                        byId[id] = candidate;
                     }
                 }
             }
@@ -607,9 +644,100 @@ namespace JoyfulPascal.Desktop.Sync
             Add(remoteReminders);
 
             var list = new List<CompanionReminderDto>(byId.Values);
-            if (list.Count > CompanionBackupSerializer.MaxReminders)
+            list.Sort((a, b) =>
             {
-                list.RemoveRange(CompanionBackupSerializer.MaxReminders, list.Count - CompanionBackupSerializer.MaxReminders);
+                int delCmp = a.deleted.CompareTo(b.deleted);
+                if (delCmp != 0) return delCmp;
+                long aKey = Math.Max(a.updatedAtMs, a.dueAtMs);
+                long bKey = Math.Max(b.updatedAtMs, b.dueAtMs);
+                int tsCmp = bKey.CompareTo(aKey);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+            });
+
+            int cap = Math.Max(0, maxItems);
+            if (list.Count > cap)
+            {
+                list.RemoveRange(cap, list.Count - cap);
+            }
+            return list;
+        }
+
+        public static List<QuickNoteDto> MergeQuickNotes(
+            List<QuickNoteDto> localNotes,
+            List<QuickNoteDto> remoteNotes,
+            int maxItems = CompanionBackupSerializer.MaxQuickNotes)
+        {
+            var byId = new Dictionary<string, QuickNoteDto>(StringComparer.Ordinal);
+            void Add(List<QuickNoteDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    QuickNoteDto n = list[i];
+                    if (n == null) continue;
+                    if (string.IsNullOrWhiteSpace(n.title) && string.IsNullOrWhiteSpace(n.body) && !n.deleted) continue;
+                    string id = !string.IsNullOrWhiteSpace(n.id) ? n.id.Trim() : Guid.NewGuid().ToString("N");
+
+                    QuickNoteDto candidate = n.Clone();
+                    candidate.id = id;
+                    if (candidate.updatedAtMs <= 0L) candidate.updatedAtMs = Math.Max(0L, candidate.createdAtMs);
+                    if (candidate.deleted) candidate.pinned = false;
+
+                    if (!byId.TryGetValue(id, out QuickNoteDto existing))
+                    {
+                        byId[id] = candidate;
+                        continue;
+                    }
+
+                    bool candidateWins;
+                    if (candidate.updatedAtMs != existing.updatedAtMs)
+                    {
+                        candidateWins = candidate.updatedAtMs > existing.updatedAtMs;
+                    }
+                    else if (candidate.deleted != existing.deleted)
+                    {
+                        candidateWins = candidate.deleted;
+                    }
+                    else if (candidate.pinned != existing.pinned)
+                    {
+                        candidateWins = candidate.pinned;
+                    }
+                    else
+                    {
+                        candidateWins = (candidate.body?.Length ?? 0) > (existing.body?.Length ?? 0);
+                    }
+
+                    QuickNoteDto winner = candidateWins ? candidate : existing;
+                    if (existing.createdAtMs > 0L && candidate.createdAtMs > 0L)
+                    {
+                        winner.createdAtMs = Math.Min(existing.createdAtMs, candidate.createdAtMs);
+                    }
+                    else
+                    {
+                        winner.createdAtMs = Math.Max(existing.createdAtMs, candidate.createdAtMs);
+                    }
+                    byId[id] = winner;
+                }
+            }
+
+            Add(localNotes);
+            Add(remoteNotes);
+
+            var list = new List<QuickNoteDto>(byId.Values);
+            list.Sort((a, b) =>
+            {
+                int delCmp = a.deleted.CompareTo(b.deleted);
+                if (delCmp != 0) return delCmp;
+                int pinCmp = b.pinned.CompareTo(a.pinned);
+                if (pinCmp != 0) return pinCmp;
+                int tsCmp = b.updatedAtMs.CompareTo(a.updatedAtMs);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+            });
+
+            int cap = Math.Max(0, maxItems);
+            if (list.Count > cap)
+            {
+                list.RemoveRange(cap, list.Count - cap);
             }
             return list;
         }

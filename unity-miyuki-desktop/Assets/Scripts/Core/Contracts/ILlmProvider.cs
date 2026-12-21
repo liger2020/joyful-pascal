@@ -91,6 +91,7 @@ namespace JoyfulPascal.Desktop.AI
         public int MaxHistoryTurns { get; set; } = 12;
         public bool LlmEnabled { get; set; } = true;
         public bool PreferBilingualJapanese { get; set; }
+        public bool IncludeAssistantActions { get; set; }
         public string ImageBase64Jpeg { get; set; }
         public string ImageMimeType { get; set; } = "image/jpeg";
         public IReadOnlyList<string> RagContextChunks { get; set; }

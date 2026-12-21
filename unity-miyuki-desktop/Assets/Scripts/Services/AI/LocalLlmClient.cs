@@ -295,7 +295,7 @@ namespace JoyfulPascal.Desktop.AI
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex SpoofedTagRegex = new Regex(
-            @"\[(\s*(?:emotion|gesture|jp)\s*:[^\]]*)\]",
+            @"\[(\s*(?:emotion|gesture|jp|action)\s*:[^\]]*)\]",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static string SanitizeUntrustedStudyChunk(string rawChunk)
@@ -861,7 +861,8 @@ namespace JoyfulPascal.Desktop.AI
                 request.PinnedMemories,
                 request.MemoryBlocks,
                 request.RagContextChunks,
-                request.PreferBilingualJapanese);
+                request.PreferBilingualJapanese,
+                request.IncludeAssistantActions);
             var messages = new List<object>
             {
                 new Dictionary<string, object>
@@ -1160,7 +1161,8 @@ namespace JoyfulPascal.Desktop.AI
             IReadOnlyList<string> pinnedMemories,
             IReadOnlyList<MemoryBlockDto> memoryBlocks,
             IReadOnlyList<string> ragContextChunks,
-            bool preferBilingualJapanese = false)
+            bool preferBilingualJapanese = false,
+            bool includeAssistantActions = false)
         {
             string basePrompt = string.IsNullOrWhiteSpace(systemPrompt)
                 ? CompanionSettingsDto.DefaultSystemPrompt
@@ -1180,17 +1182,22 @@ namespace JoyfulPascal.Desktop.AI
                     }
                 }
             }
-            if (!hasPinned && !hasBlocks && !hasRag && !preferBilingualJapanese)
+            if (!hasPinned && !hasBlocks && !hasRag && !preferBilingualJapanese && !includeAssistantActions)
             {
                 return basePrompt;
             }
 
-            var sb = new StringBuilder(basePrompt.Length + 360);
+            var sb = new StringBuilder(basePrompt.Length + 520);
             sb.Append(basePrompt);
 
             if (preferBilingualJapanese)
             {
                 sb.Append("\n\nBilingual Voice Mode: Include a natural, polite Japanese spoken version in [jp:...] right after the emotion and gesture tags, followed by the concise English subtitle, e.g. [emotion:happy][gesture:Wave][jp:おはようございます。] Good morning!");
+            }
+
+            if (includeAssistantActions)
+            {
+                sb.Append(PersonalAssistantActionParser.AssistantSystemPromptAddendum);
             }
 
             var seenContent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

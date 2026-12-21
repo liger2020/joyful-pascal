@@ -106,7 +106,10 @@ fun StudioBottomSheetModal(
           onRemoveMemory = viewModel::removePinnedMemory,
           onAddMemory = viewModel::addPinnedMemory,
           onUpdateSettings = viewModel::updateSettings,
-          onClearChat = viewModel::clearChatHistory
+          onClearChat = viewModel::clearChatHistory,
+          onToggleReminder = viewModel::toggleAssistantReminder,
+          onDeleteReminder = viewModel::deleteAssistantReminder,
+          onDeleteQuickNote = viewModel::deleteAssistantQuickNote
         )
         3 -> StudioSoundStoryDanceTab(
           state = state,

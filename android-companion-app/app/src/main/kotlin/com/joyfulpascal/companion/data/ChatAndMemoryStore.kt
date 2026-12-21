@@ -7,6 +7,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.content.edit
 import androidx.core.database.sqlite.transaction
+import com.joyfulpascal.companion.ai.AssistantVaultStore
+import com.joyfulpascal.companion.ai.ChatHistoryPage
+import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.QuickNoteItem
 import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,23 +34,30 @@ internal class ChatAndMemoryStore(
   private val ragStoreManager: RagKnowledgeStoreManager,
   private val photoDiaryStoreManager: PhotoDiaryStoreManager,
   private val creatorPackStoreManager: CreatorPackStoreManager,
+  private val assistantVaultStoreManager: AssistantVaultStoreManager,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
   companion object {
     private const val TAG = "ChatAndMemoryStore"
     private const val DATABASE_NAME = "companion_memory.db"
-    private const val DATABASE_VERSION = 2
+    private const val DATABASE_VERSION = 3
     private const val KEY_DEFAULT_MEMORIES_SEEDED = "default_memories_seeded"
     private const val KEY_MEMORY_BLOCKS_ENCRYPTED = "memory_blocks_encrypted"
     private const val MAX_MEMORY_BLOCKS = 80
     private const val MAX_PINNED_MEMORIES = 50
     private const val MAX_CHAT_HISTORY = 200
+    private const val SEARCH_BATCH_SIZE = 250
     private const val INITIAL_WELCOME_MESSAGE_ID = "initial_welcome_msg"
     private const val CORRUPTED_MESSAGE_PLACEHOLDER = "[Encrypted message could not be restored]"
   }
 
   private val dbHelper = CompanionDatabaseHelper(context)
+
+  init {
+    assistantVaultStoreManager.sqliteLoadHookLocked = { loadAssistantVaultFromSqliteLocked() }
+    assistantVaultStoreManager.sqlitePersistHookLocked = { store -> persistAssistantVaultToSqliteLocked(store) }
+  }
 
   private fun openWritableDbOrNull(operation: String): SQLiteDatabase? {
     return try {
@@ -85,6 +96,205 @@ internal class ChatAndMemoryStore(
   suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = withContext(ioDispatcher) {
     synchronized(repoLock) {
       loadChatHistoryLocked(limit)
+    }
+  }
+
+  suspend fun loadChatHistoryPage(limit: Int = 60, beforeTimestampMs: Long? = null): ChatHistoryPage = withContext(ioDispatcher) {
+    synchronized(repoLock) {
+      loadChatHistoryPageLocked(limit.coerceIn(1, 200), beforeTimestampMs)
+    }
+  }
+
+  suspend fun searchChatHistory(query: String, limit: Int = 50): List<ChatMessage> = withContext(ioDispatcher) {
+    val needle = query.trim().lowercase()
+    if (needle.isEmpty()) return@withContext emptyList()
+    val safeLimit = limit.coerceIn(1, 100)
+    synchronized(repoLock) {
+      val db = openWritableDbOrNull("searchChatHistory") ?: return@synchronized emptyList()
+      val matches = ArrayList<ChatMessage>(safeLimit)
+      var cursorBeforeTs: Long? = null
+      while (matches.size < safeLimit) {
+        val batch = queryChatRowsLocked(db, SEARCH_BATCH_SIZE, cursorBeforeTs)
+        if (batch.isEmpty()) break
+        for (msg in batch) {
+          if (msg.text.lowercase().contains(needle)) {
+            matches.add(msg)
+            if (matches.size >= safeLimit) break
+          }
+        }
+        val oldestTs = batch.last().timestampMs
+        if (cursorBeforeTs != null && oldestTs >= cursorBeforeTs) break
+        cursorBeforeTs = oldestTs
+        if (batch.size < SEARCH_BATCH_SIZE) break
+      }
+      matches
+    }
+  }
+
+  private fun countChatMessagesLocked(db: SQLiteDatabase): Int {
+    return db.rawQuery("SELECT COUNT(*) FROM chat_messages", null).use { c ->
+      if (c.moveToFirst()) c.getInt(0) else 0
+    }
+  }
+
+  private fun queryChatRowsLocked(db: SQLiteDatabase, limit: Int, beforeTimestampMs: Long?): List<ChatMessage> {
+    val selection = if (beforeTimestampMs != null) "timestamp_ms < ?" else null
+    val selectionArgs = if (beforeTimestampMs != null) arrayOf(beforeTimestampMs.toString()) else null
+    val list = mutableListOf<ChatMessage>()
+    val legacyMigrations = mutableListOf<Pair<String, String>>()
+    db.query(
+      "chat_messages",
+      arrayOf("id", "role", "text", "emotion", "gesture", "timestamp_ms", "tokens_per_sec"),
+      selection,
+      selectionArgs,
+      null,
+      null,
+      "timestamp_ms DESC",
+      limit.toString()
+    ).use { cursor ->
+      while (cursor.moveToNext()) {
+        val id = cursor.getString(0)
+        val roleStr = cursor.getString(1)
+        val rawText = cursor.getString(2)
+        val text = if (!cryptoManager.isEncrypted(rawText)) {
+          val encrypted = cryptoManager.encryptOrNull(rawText)
+          if (encrypted != null && cryptoManager.isEncrypted(encrypted)) {
+            legacyMigrations.add(id to encrypted)
+          }
+          rawText
+        } else {
+          val decrypted = cryptoManager.decrypt(rawText)
+          if (cryptoManager.isEncrypted(decrypted)) {
+            CORRUPTED_MESSAGE_PLACEHOLDER
+          } else {
+            decrypted
+          }
+        }
+        val emotion = cursor.getString(3) ?: "neutral"
+        val gesture = cursor.getString(4) ?: "Idle"
+        val ts = cursor.getLong(5)
+        val rawTps = if (cursor.isNull(6)) null else cursor.getFloat(6)
+        val tps = rawTps?.takeIf { it.isFinite() && it > 0f }
+        val role = runCatching { MessageRole.valueOf(roleStr) }.onFailure { err ->
+          safeRepoLogW(TAG, "Unknown chat message role '$roleStr'; defaulting to ASSISTANT", err)
+        }.getOrDefault(MessageRole.ASSISTANT)
+        list.add(
+          ChatMessage(
+            id = id,
+            role = role,
+            text = text,
+            emotion = emotion,
+            gesture = gesture,
+            timestampMs = ts,
+            isStreaming = false,
+            tokensPerSec = tps
+          )
+        )
+      }
+    }
+    if (legacyMigrations.isNotEmpty()) {
+      db.transaction {
+        for ((id, encryptedText) in legacyMigrations) {
+          val cv = ContentValues().apply { put("text", encryptedText) }
+          update("chat_messages", cv, "id = ?", arrayOf(id))
+        }
+      }
+    }
+    return list
+  }
+
+  private fun loadChatHistoryPageLocked(limit: Int, beforeTimestampMs: Long?): ChatHistoryPage {
+    val db = openWritableDbOrNull("loadChatHistoryPage") ?: return ChatHistoryPage(emptyList(), false, 0)
+    val totalCount = countChatMessagesLocked(db)
+    if (beforeTimestampMs == null && totalCount == 0) {
+      val initial = loadChatHistoryLocked(limit)
+      return ChatHistoryPage(messages = initial, hasMoreOlder = false, totalCount = initial.size)
+    }
+    val rowsDesc = queryChatRowsLocked(db, limit + 1, beforeTimestampMs)
+    val hasMore = rowsDesc.size > limit
+    val pageMessages = rowsDesc.take(limit).reversed()
+    return ChatHistoryPage(messages = pageMessages, hasMoreOlder = hasMore, totalCount = totalCount)
+  }
+
+  private fun loadAssistantVaultFromSqliteLocked(): AssistantVaultStore? {
+    val db = openWritableDbOrNull("loadAssistantVault") ?: return null
+    val reminders = ArrayList<CompanionReminder>()
+    db.query(
+      "assistant_reminders",
+      arrayOf("payload"),
+      null,
+      null,
+      null,
+      null,
+      "updated_at_ms DESC",
+      AssistantVaultStoreManager.MAX_REMINDERS.toString()
+    ).use { cursor ->
+      while (cursor.moveToNext()) {
+        val raw = cursor.getString(0) ?: continue
+        val dec = cryptoManager.decrypt(raw)
+        if (dec.isNotBlank() && !cryptoManager.isEncrypted(dec)) {
+          runCatching { json.decodeFromString<CompanionReminder>(dec) }.getOrNull()?.let(reminders::add)
+        }
+      }
+    }
+    val notes = ArrayList<QuickNoteItem>()
+    db.query(
+      "assistant_notes",
+      arrayOf("payload"),
+      null,
+      null,
+      null,
+      null,
+      "updated_at_ms DESC",
+      AssistantVaultStoreManager.MAX_QUICK_NOTES.toString()
+    ).use { cursor ->
+      while (cursor.moveToNext()) {
+        val raw = cursor.getString(0) ?: continue
+        val dec = cryptoManager.decrypt(raw)
+        if (dec.isNotBlank() && !cryptoManager.isEncrypted(dec)) {
+          runCatching { json.decodeFromString<QuickNoteItem>(dec) }.getOrNull()?.let(notes::add)
+        }
+      }
+    }
+    return AssistantVaultStore(reminders = reminders, quickNotes = notes)
+  }
+
+  private fun persistAssistantVaultToSqliteLocked(store: AssistantVaultStore) {
+    val db = openWritableDbOrNull("persistAssistantVault") ?: return
+    val remRows = ArrayList<ContentValues>(store.reminders.size)
+    for (r in store.reminders) {
+      val enc = cryptoManager.encryptOrNull(json.encodeToString(r)) ?: return
+      remRows.add(
+        ContentValues().apply {
+          put("id", r.id)
+          put("payload", enc)
+          put("due_at_ms", r.dueAtMs)
+          put("updated_at_ms", r.updatedAtMs)
+          put("deleted", if (r.deleted) 1 else 0)
+        }
+      )
+    }
+    val noteRows = ArrayList<ContentValues>(store.quickNotes.size)
+    for (n in store.quickNotes) {
+      val enc = cryptoManager.encryptOrNull(json.encodeToString(n)) ?: return
+      noteRows.add(
+        ContentValues().apply {
+          put("id", n.id)
+          put("payload", enc)
+          put("updated_at_ms", n.updatedAtMs)
+          put("deleted", if (n.deleted) 1 else 0)
+        }
+      )
+    }
+    db.transaction {
+      delete("assistant_reminders", null, null)
+      for (cv in remRows) {
+        insertWithOnConflict("assistant_reminders", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+      }
+      delete("assistant_notes", null, null)
+      for (cv in noteRows) {
+        insertWithOnConflict("assistant_notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+      }
     }
   }
 
@@ -482,6 +692,7 @@ internal class ChatAndMemoryStore(
       modPackStore.packs,
       modPackStore.syncedRemotePacks
     )
+    val exportedAssistantVault = assistantVaultStoreManager.exportForSyncLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -495,7 +706,9 @@ internal class ChatAndMemoryStore(
       characterRoster = roster,
       ragDocuments = exportedRagDocs,
       photoDiaryEntries = exportedPhotos,
-      creatorPacks = exportedPacks
+      creatorPacks = exportedPacks,
+      reminders = exportedAssistantVault.reminders,
+      quickNotes = exportedAssistantVault.quickNotes
     )
   }
 
@@ -561,6 +774,18 @@ internal class ChatAndMemoryStore(
         (id !in exportedPackIds && (hash.isEmpty() || hash !in exportedPackHashes))
     }
 
+    val exportedRemById = exportedLocalBundle.reminders.associateBy { it.id }
+    val newReminders = currentLocal.reminders.filter { rem ->
+      val prev = exportedRemById[rem.id]
+      prev == null || rem.updatedAtMs > prev.updatedAtMs || rem != prev
+    }
+
+    val exportedNoteById = exportedLocalBundle.quickNotes.associateBy { it.id }
+    val newQuickNotes = currentLocal.quickNotes.filter { note ->
+      val prev = exportedNoteById[note.id]
+      prev == null || note.updatedAtMs > prev.updatedAtMs || note != prev
+    }
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
@@ -569,7 +794,9 @@ internal class ChatAndMemoryStore(
       rosterChanged ||
       newRagDocs.isNotEmpty() ||
       newPhotos.isNotEmpty() ||
-      newCreatorPacks.isNotEmpty()
+      newCreatorPacks.isNotEmpty() ||
+      newReminders.isNotEmpty() ||
+      newQuickNotes.isNotEmpty()
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -584,7 +811,9 @@ internal class ChatAndMemoryStore(
         characterRoster = if (rosterChanged) currentLocal.characterRoster else null,
         ragDocuments = newRagDocs,
         photoDiaryEntries = newPhotos,
-        creatorPacks = newCreatorPacks
+        creatorPacks = newCreatorPacks,
+        reminders = newReminders,
+        quickNotes = newQuickNotes
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -644,6 +873,10 @@ internal class ChatAndMemoryStore(
     }
     creatorPackStoreManager.saveStoreLocked(currentPacks.copy(syncedRemotePacks = remoteOnlyPacks))
 
+    if (merged.reminders.isNotEmpty() || merged.quickNotes.isNotEmpty()) {
+      assistantVaultStoreManager.mergeFromSyncLocked(merged.reminders, merged.quickNotes)
+    }
+
     val db = openWritableDbOrNull("sqliteAccess")
     if (db != null) {
       val safeChat = merged.chatHistory
@@ -654,7 +887,7 @@ internal class ChatAndMemoryStore(
       val encodedRows = safeChat.mapNotNull { msg -> buildMessageContentValues(msg) }
       if (encodedRows.size == safeChat.size) {
         db.transaction {
-          delete("chat_messages", null, null)
+          // Non-destructive upsert preserves multi-year encrypted chat history older than the LAN sync window.
           for (cv in encodedRows) {
             insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
           }
@@ -692,12 +925,42 @@ internal class ChatAndMemoryStore(
         """.trimIndent()
       )
       db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_messages_timestamp ON chat_messages(timestamp_ms DESC);")
+      createAssistantVaultTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
       if (oldVersion < 2) {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_messages_timestamp ON chat_messages(timestamp_ms DESC);")
       }
+      if (oldVersion < 3) {
+        createAssistantVaultTables(db)
+      }
+    }
+
+    private fun createAssistantVaultTables(db: SQLiteDatabase) {
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS assistant_reminders (
+          id TEXT PRIMARY KEY,
+          payload TEXT NOT NULL,
+          due_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          deleted INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent()
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS idx_assistant_reminders_due ON assistant_reminders(deleted, due_at_ms ASC);")
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS assistant_notes (
+          id TEXT PRIMARY KEY,
+          payload TEXT NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          deleted INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent()
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS idx_assistant_notes_updated ON assistant_notes(deleted, updated_at_ms DESC);")
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {

@@ -16,6 +16,7 @@ namespace JoyfulPascal.Desktop.Behavior
     {
         public const int MaxTodos = CompanionBackupSerializer.MaxTodos;
         public const int MaxReminders = CompanionBackupSerializer.MaxReminders;
+        public const int MaxLocalReminders = CompanionBackupSerializer.MaxLocalReminders;
         private const int MaxTitleLength = 200;
         private const int MaxRepeatIntervalMinutes = 10080;
 
@@ -27,12 +28,13 @@ namespace JoyfulPascal.Desktop.Behavior
         private MiyukiUnityBridge _bridge;
         private TasksAndRemindersStateDto _state = new TasksAndRemindersStateDto();
         private bool _initialized;
+        private bool _isPublishingSelf;
 
         public string ModuleId => nameof(ReminderAndTodoController);
         public bool IsSuppressedByFullscreenDnd { get; private set; }
         public bool IsFocusWorkActive { get; private set; }
         public IReadOnlyList<TodoItemDto> Todos => _state.todos;
-        public IReadOnlyList<CompanionReminderDto> Reminders => _state.reminders;
+        public IReadOnlyList<CompanionReminderDto> Reminders => BuildActiveRemindersView();
 
         public ReminderAndTodoController(ICompanionStorage storage = null)
         {
@@ -52,6 +54,7 @@ namespace JoyfulPascal.Desktop.Behavior
 
             _eventBus.Subscribe<FullscreenDndChangedEvent>(HandleFullscreenDndChanged);
             _eventBus.Subscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
+            _eventBus.Subscribe<TasksAndRemindersUpdatedEvent>(HandleTasksAndRemindersUpdated);
             _initialized = true;
         }
 
@@ -67,7 +70,7 @@ namespace JoyfulPascal.Desktop.Behavior
             for (int i = 0; i < _state.reminders.Count; i++)
             {
                 CompanionReminderDto r = _state.reminders[i];
-                if (r == null || !r.enabled || r.dueAtMs > nowMs) continue;
+                if (r == null || r.deleted || !r.enabled || r.dueAtMs > nowMs) continue;
 
                 dueReminders ??= new List<CompanionReminderDto>(2);
                 dueReminders.Add(r);
@@ -89,6 +92,7 @@ namespace JoyfulPascal.Desktop.Behavior
                 {
                     r.enabled = false;
                 }
+                r.updatedAtMs = nowMs;
             }
 
             PersistAndPublish();
@@ -118,6 +122,7 @@ namespace JoyfulPascal.Desktop.Behavior
             {
                 _eventBus.Unsubscribe<FullscreenDndChangedEvent>(HandleFullscreenDndChanged);
                 _eventBus.Unsubscribe<PomodoroPhaseChangedEvent>(HandlePomodoroPhaseChanged);
+                _eventBus.Unsubscribe<TasksAndRemindersUpdatedEvent>(HandleTasksAndRemindersUpdated);
             }
         }
 
@@ -129,7 +134,7 @@ namespace JoyfulPascal.Desktop.Behavior
             TasksAndRemindersStateDto loaded = _storage != null
                 ? _storage.LoadTasksAndReminders()
                 : new TasksAndRemindersStateDto();
-            _state = CompanionBackupSerializer.SanitizeTasksAndReminders(loaded);
+            _state = CompanionBackupSerializer.SanitizeTasksAndReminders(loaded, MaxLocalReminders);
         }
 
         public TodoItemDto AddTodo(string title)
@@ -181,7 +186,7 @@ namespace JoyfulPascal.Desktop.Behavior
 
         public CompanionReminderDto AddOneOffReminder(string title, int delayMinutes)
         {
-            if (_state.reminders.Count >= MaxReminders) return null;
+            if (CountActiveReminders() >= MaxLocalReminders) return null;
 
             string cleanTitle = SanitizeTitle(title);
             if (cleanTitle.Length == 0) return null;
@@ -195,7 +200,36 @@ namespace JoyfulPascal.Desktop.Behavior
                 title = cleanTitle,
                 dueAtMs = nowMs + delayMs,
                 repeatIntervalMinutes = 0,
-                enabled = true
+                enabled = true,
+                updatedAtMs = nowMs,
+                deleted = false
+            };
+
+            _state.reminders.Add(item);
+            PersistAndPublish();
+            return item.Clone();
+        }
+
+        public CompanionReminderDto AddScheduledReminder(string title, long dueAtMs, int repeatIntervalMinutes = 0)
+        {
+            if (CountActiveReminders() >= MaxLocalReminders) return null;
+
+            string cleanTitle = SanitizeTitle(title);
+            if (cleanTitle.Length == 0) return null;
+
+            long nowMs = _clock != null ? _clock.UtcNowMs : 0L;
+            long safeDueMs = dueAtMs > 0L ? dueAtMs : nowMs + 15L * 60_000L;
+            int safeRepeat = Math.Clamp(repeatIntervalMinutes, 0, MaxRepeatIntervalMinutes);
+
+            var item = new CompanionReminderDto
+            {
+                id = Guid.NewGuid().ToString("N"),
+                title = cleanTitle,
+                dueAtMs = safeDueMs,
+                repeatIntervalMinutes = safeRepeat,
+                enabled = true,
+                updatedAtMs = nowMs,
+                deleted = false
             };
 
             _state.reminders.Add(item);
@@ -216,18 +250,20 @@ namespace JoyfulPascal.Desktop.Behavior
             long nowMs = _clock != null ? _clock.UtcNowMs : 0L;
             long nextDue = nowMs + (long)safeInterval * 60_000L;
 
-            CompanionReminderDto existing = !string.IsNullOrWhiteSpace(id) ? FindReminder(id.Trim()) : null;
+            CompanionReminderDto existing = !string.IsNullOrWhiteSpace(id) ? FindReminder(id.Trim(), includeDeleted: true) : null;
             if (existing != null)
             {
                 existing.title = cleanTitle;
                 existing.repeatIntervalMinutes = safeInterval;
                 existing.enabled = enabled;
                 existing.dueAtMs = nextDue;
+                existing.deleted = false;
+                existing.updatedAtMs = nowMs;
                 PersistAndPublish();
                 return existing.Clone();
             }
 
-            if (_state.reminders.Count >= MaxReminders) return null;
+            if (CountActiveReminders() >= MaxLocalReminders) return null;
 
             var created = new CompanionReminderDto
             {
@@ -235,7 +271,9 @@ namespace JoyfulPascal.Desktop.Behavior
                 title = cleanTitle,
                 dueAtMs = nextDue,
                 repeatIntervalMinutes = safeInterval,
-                enabled = enabled
+                enabled = enabled,
+                updatedAtMs = nowMs,
+                deleted = false
             };
 
             _state.reminders.Add(created);
@@ -255,6 +293,7 @@ namespace JoyfulPascal.Desktop.Behavior
                 int mins = Math.Max(1, item.repeatIntervalMinutes);
                 item.dueAtMs = nowMs + (long)mins * 60_000L;
             }
+            item.updatedAtMs = nowMs;
 
             PersistAndPublish();
             return true;
@@ -269,6 +308,7 @@ namespace JoyfulPascal.Desktop.Behavior
             int safeMins = Math.Clamp(snoozeMinutes, 1, MaxRepeatIntervalMinutes);
             item.dueAtMs = nowMs + (long)safeMins * 60_000L;
             item.enabled = true;
+            item.updatedAtMs = nowMs;
             PersistAndPublish();
             return true;
         }
@@ -278,15 +318,16 @@ namespace JoyfulPascal.Desktop.Behavior
             CompanionReminderDto item = FindReminder(id);
             if (item == null) return false;
 
+            long nowMs = _clock != null ? _clock.UtcNowMs : 0L;
             if (item.repeatIntervalMinutes > 0)
             {
-                long nowMs = _clock != null ? _clock.UtcNowMs : 0L;
                 item.dueAtMs = nowMs + (long)item.repeatIntervalMinutes * 60_000L;
             }
             else
             {
                 item.enabled = false;
             }
+            item.updatedAtMs = nowMs;
 
             PersistAndPublish();
             return true;
@@ -296,11 +337,15 @@ namespace JoyfulPascal.Desktop.Behavior
         {
             if (string.IsNullOrWhiteSpace(id)) return false;
 
+            long nowMs = _clock != null ? _clock.UtcNowMs : 0L;
             for (int i = 0; i < _state.reminders.Count; i++)
             {
-                if (string.Equals(_state.reminders[i].id, id, StringComparison.Ordinal))
+                CompanionReminderDto r = _state.reminders[i];
+                if (r != null && !r.deleted && string.Equals(r.id, id, StringComparison.Ordinal))
                 {
-                    _state.reminders.RemoveAt(i);
+                    r.deleted = true;
+                    r.enabled = false;
+                    r.updatedAtMs = Math.Max(nowMs, r.updatedAtMs + 1L);
                     PersistAndPublish();
                     return true;
                 }
@@ -322,23 +367,67 @@ namespace JoyfulPascal.Desktop.Behavior
             return null;
         }
 
-        private CompanionReminderDto FindReminder(string id)
+        private CompanionReminderDto FindReminder(string id, bool includeDeleted = false)
         {
             if (string.IsNullOrWhiteSpace(id)) return null;
             for (int i = 0; i < _state.reminders.Count; i++)
             {
-                if (string.Equals(_state.reminders[i].id, id, StringComparison.Ordinal))
+                CompanionReminderDto r = _state.reminders[i];
+                if (r == null || (!includeDeleted && r.deleted)) continue;
+                if (string.Equals(r.id, id, StringComparison.Ordinal))
                 {
-                    return _state.reminders[i];
+                    return r;
                 }
             }
             return null;
         }
 
+        private int CountActiveReminders()
+        {
+            int count = 0;
+            for (int i = 0; i < _state.reminders.Count; i++)
+            {
+                if (_state.reminders[i] != null && !_state.reminders[i].deleted) count++;
+            }
+            return count;
+        }
+
+        private IReadOnlyList<CompanionReminderDto> BuildActiveRemindersView()
+        {
+            var active = new List<CompanionReminderDto>(_state.reminders.Count);
+            for (int i = 0; i < _state.reminders.Count; i++)
+            {
+                CompanionReminderDto r = _state.reminders[i];
+                if (r != null && !r.deleted) active.Add(r);
+            }
+            return active;
+        }
+
         private void PersistAndPublish()
         {
-            _storage?.SaveTasksAndReminders(_state);
-            _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(_state.Clone()));
+            _isPublishingSelf = true;
+            try
+            {
+                _storage?.SaveTasksAndReminders(_state);
+                _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(_state.Clone()));
+            }
+            finally
+            {
+                _isPublishingSelf = false;
+            }
+        }
+
+        private void HandleTasksAndRemindersUpdated(TasksAndRemindersUpdatedEvent evt)
+        {
+            if (_isPublishingSelf) return;
+            if (evt.State != null)
+            {
+                _state = CompanionBackupSerializer.SanitizeTasksAndReminders(evt.State, MaxLocalReminders);
+            }
+            else
+            {
+                ReloadFromStorage();
+            }
         }
 
         private static string SanitizeTitle(string raw)

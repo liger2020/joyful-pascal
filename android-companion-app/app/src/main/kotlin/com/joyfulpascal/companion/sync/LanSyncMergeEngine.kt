@@ -1,5 +1,9 @@
 package com.joyfulpascal.companion.sync
 
+import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.PersonalAssistantActionParser
+import com.joyfulpascal.companion.ai.QuickNoteItem
+import com.joyfulpascal.companion.data.AssistantVaultStoreManager
 import com.joyfulpascal.companion.data.CharacterRosterEntry
 import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
@@ -27,10 +31,14 @@ data class LanSyncMergeReport(
   val adoptedRemoteSettings: Boolean,
   val ragDocumentsCount: Int = 0,
   val photoDiaryCount: Int = 0,
-  val creatorPacksCount: Int = 0
+  val creatorPacksCount: Int = 0,
+  val remindersCount: Int = 0,
+  val quickNotesCount: Int = 0
 ) {
   fun toSummaryString(): String =
     "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days" +
+      (if (remindersCount > 0) ", $remindersCount reminders" else "") +
+      (if (quickNotesCount > 0) ", $quickNotesCount notes" else "") +
       (if (ragDocumentsCount > 0) ", $ragDocumentsCount study docs" else "") +
       (if (photoDiaryCount > 0) ", $photoDiaryCount photos" else "") +
       (if (creatorPacksCount > 0) ", $creatorPacksCount packs" else "")
@@ -68,6 +76,8 @@ object LanSyncMergeEngine {
     val mergedRagDocs = mergeRagDocuments(local.ragDocuments, remote.ragDocuments)
     val mergedPhotos = mergePhotoDiaryEntries(local.photoDiaryEntries, remote.photoDiaryEntries)
     val mergedPacks = mergeModPacks(local.creatorPacks, remote.creatorPacks)
+    val mergedReminders = mergeReminders(local.reminders, remote.reminders)
+    val mergedNotes = mergeQuickNotes(local.quickNotes, remote.quickNotes)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -81,7 +91,9 @@ object LanSyncMergeEngine {
       characterRoster = mergedRoster,
       ragDocuments = mergedRagDocs,
       photoDiaryEntries = mergedPhotos,
-      creatorPacks = mergedPacks
+      creatorPacks = mergedPacks,
+      reminders = mergedReminders,
+      quickNotes = mergedNotes
     )
 
     val report = LanSyncMergeReport(
@@ -91,9 +103,112 @@ object LanSyncMergeEngine {
       adoptedRemoteSettings = adoptRemote,
       ragDocumentsCount = mergedRagDocs.size,
       photoDiaryCount = mergedPhotos.size,
-      creatorPacksCount = mergedPacks.size
+      creatorPacksCount = mergedPacks.size,
+      remindersCount = mergedReminders.count { !it.deleted },
+      quickNotesCount = mergedNotes.count { !it.deleted }
     )
     return Pair(mergedBundle, report)
+  }
+
+  fun mergeReminders(
+    local: List<CompanionReminder>,
+    remote: List<CompanionReminder>,
+    maxItems: Int = AssistantVaultStoreManager.SYNC_WINDOW_LIMIT
+  ): List<CompanionReminder> {
+    val byKey = LinkedHashMap<String, CompanionReminder>()
+
+    fun upsert(src: CompanionReminder) {
+      val cleanTitle = PersonalAssistantActionParser.sanitizeSingleLine(src.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
+      if (cleanTitle.isEmpty() && !src.deleted) return
+      val id = PersonalAssistantActionParser.sanitizeSingleLine(src.id, 64)
+      val key = if (id.isNotEmpty()) "id:$id" else "t:${cleanTitle.lowercase()}"
+      val normalized = src.copy(
+        id = id.ifEmpty { UUID.randomUUID().toString() },
+        title = cleanTitle.ifEmpty { "(Deleted)" },
+        dueAtMs = src.dueAtMs.coerceAtLeast(0L),
+        repeatIntervalMinutes = src.repeatIntervalMinutes.coerceIn(0, PersonalAssistantActionParser.MAX_REPEAT_INTERVAL_MINUTES),
+        enabled = if (src.deleted) false else src.enabled,
+        updatedAtMs = src.updatedAtMs.coerceAtLeast(0L)
+      )
+      val existing = byKey[key]
+      if (existing == null) {
+        byKey[key] = normalized
+        return
+      }
+      val srcWins = when {
+        normalized.updatedAtMs != existing.updatedAtMs -> normalized.updatedAtMs > existing.updatedAtMs
+        normalized.deleted != existing.deleted -> normalized.deleted
+        else -> normalized.dueAtMs >= existing.dueAtMs
+      }
+      if (srcWins) {
+        byKey[key] = normalized
+      }
+    }
+
+    local.forEach(::upsert)
+    remote.forEach(::upsert)
+    return byKey.values
+      .sortedWith(
+        compareBy<CompanionReminder> { it.deleted }
+          .thenByDescending { maxOf(it.updatedAtMs, it.dueAtMs) }
+          .thenBy { it.id }
+      )
+      .take(maxItems.coerceAtLeast(1))
+  }
+
+  fun mergeQuickNotes(
+    local: List<QuickNoteItem>,
+    remote: List<QuickNoteItem>,
+    maxItems: Int = AssistantVaultStoreManager.SYNC_WINDOW_LIMIT
+  ): List<QuickNoteItem> {
+    val byKey = LinkedHashMap<String, QuickNoteItem>()
+
+    fun upsert(src: QuickNoteItem) {
+      val cleanBody = PersonalAssistantActionParser.sanitizeMultiLine(src.body, PersonalAssistantActionParser.MAX_BODY_LEN)
+      if (cleanBody.isEmpty() && !src.deleted) return
+      val cleanTitle = PersonalAssistantActionParser.sanitizeSingleLine(src.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
+        .ifEmpty { if (src.deleted) "(Deleted)" else "Quick Note" }
+      val id = PersonalAssistantActionParser.sanitizeSingleLine(src.id, 64)
+      val key = if (id.isNotEmpty()) "id:$id" else "tb:${cleanTitle.lowercase()}|${cleanBody.take(64).lowercase()}"
+      val created = src.createdAtMs.coerceAtLeast(0L)
+      val updated = maxOf(src.updatedAtMs.coerceAtLeast(0L), created)
+      val normalized = src.copy(
+        id = id.ifEmpty { UUID.randomUUID().toString() },
+        title = cleanTitle,
+        body = cleanBody,
+        createdAtMs = created,
+        updatedAtMs = updated,
+        pinned = if (src.deleted) false else src.pinned
+      )
+      val existing = byKey[key]
+      if (existing == null) {
+        byKey[key] = normalized
+        return
+      }
+      val srcWins = when {
+        normalized.updatedAtMs != existing.updatedAtMs -> normalized.updatedAtMs > existing.updatedAtMs
+        normalized.deleted != existing.deleted -> normalized.deleted
+        else -> normalized.pinned && !existing.pinned
+      }
+      val winner = if (srcWins) normalized else existing
+      val mergedCreated = if (existing.createdAtMs > 0L && normalized.createdAtMs > 0L) {
+        minOf(existing.createdAtMs, normalized.createdAtMs)
+      } else {
+        maxOf(existing.createdAtMs, normalized.createdAtMs)
+      }
+      byKey[key] = winner.copy(createdAtMs = mergedCreated)
+    }
+
+    local.forEach(::upsert)
+    remote.forEach(::upsert)
+    return byKey.values
+      .sortedWith(
+        compareBy<QuickNoteItem> { it.deleted }
+          .thenByDescending { it.pinned }
+          .thenByDescending { it.updatedAtMs }
+          .thenBy { it.id }
+      )
+      .take(maxItems.coerceAtLeast(1))
   }
 
   private fun mergeMemoryBlocks(

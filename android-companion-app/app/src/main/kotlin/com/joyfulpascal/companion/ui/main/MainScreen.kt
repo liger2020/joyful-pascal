@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.joyfulpascal.companion.data.MessageRole
 import com.joyfulpascal.companion.ui.components.ArCameraPreview
+import com.joyfulpascal.companion.ui.components.AssistantActionConfirmCard
 import com.joyfulpascal.companion.ui.components.AvatarStateStrip
 import com.joyfulpascal.companion.ui.components.DancePracticeOverlay
 import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
@@ -80,8 +81,9 @@ fun MainScreen(
   val focusManager = LocalFocusManager.current
   val listState = rememberLazyListState()
 
-  LaunchedEffect(state.messages.size) {
-    if (state.messages.isNotEmpty()) {
+  // Key on tail message ID so prepending older paginated history does not yank scroll to bottom
+  LaunchedEffect(state.messages.lastOrNull()?.id) {
+    if (state.messages.isNotEmpty() && !state.chatHistoryState.isSearchActive) {
       listState.animateScrollToItem(state.messages.size - 1)
     }
   }
@@ -261,6 +263,14 @@ fun MainScreen(
           )
         }
 
+        state.pendingAssistantAction?.let { proposal ->
+          AssistantActionConfirmCard(
+            proposal = proposal,
+            onConfirm = viewModel::confirmPendingAssistantAction,
+            onDismiss = viewModel::dismissPendingAssistantAction
+          )
+        }
+
         if (state.storyState.isActive) {
           StoryCinemaLowerThirdBar(
             state = state,
@@ -294,7 +304,10 @@ fun MainScreen(
             onPickStudyImage = {
               studyImagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
-            onClearStudyImage = viewModel::clearAttachedStudyImage
+            onClearStudyImage = viewModel::clearAttachedStudyImage,
+            onLoadOlderMessages = viewModel::loadOlderChatHistory,
+            onToggleChatSearch = { viewModel.setChatSearchActive(!state.chatHistoryState.isSearchActive) },
+            onChatSearchQueryChanged = viewModel::updateChatSearchQuery
           )
         }
       }

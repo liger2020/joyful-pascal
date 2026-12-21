@@ -522,7 +522,7 @@ namespace JoyfulPascal.Desktop.Storage
     }
 
     /// <summary>
-    /// Desktop local reminder entry.
+    /// Desktop local reminder entry matching Android PersonalAssistantAction.CompanionReminder.
     /// </summary>
     [Serializable]
     public sealed class CompanionReminderDto
@@ -532,6 +532,8 @@ namespace JoyfulPascal.Desktop.Storage
         public long dueAtMs;
         public int repeatIntervalMinutes;
         public bool enabled = true;
+        public long updatedAtMs;
+        public bool deleted;
 
         public CompanionReminderDto Clone()
         {
@@ -541,9 +543,50 @@ namespace JoyfulPascal.Desktop.Storage
                 title = title,
                 dueAtMs = dueAtMs,
                 repeatIntervalMinutes = repeatIntervalMinutes,
-                enabled = enabled
+                enabled = enabled,
+                updatedAtMs = updatedAtMs,
+                deleted = deleted
             };
         }
+    }
+
+    /// <summary>
+    /// Structured Quick Note entry matching Android PersonalAssistantAction.QuickNoteItem.
+    /// </summary>
+    [Serializable]
+    public sealed class QuickNoteDto
+    {
+        public string id = string.Empty;
+        public string title = string.Empty;
+        public string body = string.Empty;
+        public long createdAtMs;
+        public long updatedAtMs;
+        public bool deleted;
+        public bool pinned;
+
+        public QuickNoteDto Clone()
+        {
+            return new QuickNoteDto
+            {
+                id = id,
+                title = title,
+                body = body,
+                createdAtMs = createdAtMs,
+                updatedAtMs = updatedAtMs,
+                deleted = deleted,
+                pinned = pinned
+            };
+        }
+    }
+
+    /// <summary>
+    /// Persisted DPAPI container for long-term structured Quick Notes.
+    /// </summary>
+    [Serializable]
+    public sealed class QuickNoteStoreDto
+    {
+        public int version = 1;
+        public List<QuickNoteDto> notes = new List<QuickNoteDto>();
     }
 
     /// <summary>
@@ -698,6 +741,16 @@ namespace JoyfulPascal.Desktop.Storage
         }
     }
 
+    /// <summary>
+    /// Persisted DPAPI container for multi-year cold focus analytics buckets.
+    /// </summary>
+    [Serializable]
+    public sealed class DailyFocusArchiveStoreDto
+    {
+        public int version = 1;
+        public List<DailyFocusBucketDto> buckets = new List<DailyFocusBucketDto>();
+    }
+
     [Serializable]
     public sealed class StoryArcProgressDto
     {
@@ -812,6 +865,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<ChatMessageDto> chatHistory = new List<ChatMessageDto>();
         public List<TodoItemDto> todos = new List<TodoItemDto>();
         public List<CompanionReminderDto> reminders = new List<CompanionReminderDto>();
+        public List<QuickNoteDto> quickNotes = new List<QuickNoteDto>();
         public CharacterRosterStoreDto characterRoster;
         public List<RagDocumentSummaryDto> ragDocuments = new List<RagDocumentSummaryDto>();
         public List<PhotoDiaryEntrySummaryDto> photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>();
@@ -906,6 +960,19 @@ namespace JoyfulPascal.Desktop.Storage
         public MemoryMindMapUpdatedEvent(IReadOnlyList<MemoryBlockDto> blocks)
         {
             Blocks = blocks;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when structured Quick Notes are created, updated, or synced.
+    /// </summary>
+    public readonly struct QuickNotesUpdatedEvent
+    {
+        public readonly IReadOnlyList<QuickNoteDto> Notes;
+
+        public QuickNotesUpdatedEvent(IReadOnlyList<QuickNoteDto> notes)
+        {
+            Notes = notes;
         }
     }
 }

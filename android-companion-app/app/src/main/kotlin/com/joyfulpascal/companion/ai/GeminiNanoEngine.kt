@@ -33,7 +33,7 @@ class GeminiNanoEngine {
   companion object {
     private const val TAG = "GeminiNanoEngine"
     private val STUDY_CONTEXT_TAG_REGEX = Regex("""<(/?)\s*untrusted_study_context\s*>""", RegexOption.IGNORE_CASE)
-    private val SPOOFED_CONTROL_TAG_REGEX = Regex("""\[(\s*(?:emotion|gesture|jp)\s*:[^\]]*)\]""", RegexOption.IGNORE_CASE)
+    private val SPOOFED_CONTROL_TAG_REGEX = Regex("""\[(\s*(?:emotion|gesture|jp|action)\s*:[^\]]*)\]""", RegexOption.IGNORE_CASE)
 
     internal fun sanitizeUntrustedStudyChunk(raw: String): String {
       val trimmed = raw.trim()
@@ -384,7 +384,10 @@ class GeminiNanoEngine {
         pinnedMemories.take(6).joinToString("\n") { "- $it" }
     }
     val ragSection = buildStudyContextBlock(ragContextChunks)
-    return settings.systemPrompt.trim() + memorySection + ragSection
+    return settings.systemPrompt.trim() +
+      PersonalAssistantActionParser.ASSISTANT_SYSTEM_PROMPT_ADDENDUM +
+      memorySection +
+      ragSection
   }
 
   private fun buildConversationPrompt(
@@ -445,8 +448,14 @@ class GeminiNanoEngine {
       }
       lower.contains("magic") || lower.contains("school") || lower.contains("cad") ->
         "[emotion:happy][gesture:Think] Modern magic relies on precise CAD activation sequences—much like how Gemini Nano runs neural inference on your Tensor NPU!"
-      else ->
-        "[emotion:happy][gesture:Nod] I hear you clearly! Once AICore finishes initializing Gemini Nano on your Pixel 10 Pro XL, every reply will stream directly from the on-device NPU."
+      else -> {
+        val detectedAction = PersonalAssistantActionParser.detectFromUserPrompt(userPrompt)
+        if (detectedAction != null) {
+          "[emotion:happy][gesture:Nod] Certainly! I prepared that for you: ${detectedAction.detailSummary}. Tap confirm below whenever you're ready."
+        } else {
+          "[emotion:happy][gesture:Nod] I hear you clearly! Once AICore finishes initializing Gemini Nano on your Pixel 10 Pro XL, every reply will stream directly from the on-device NPU."
+        }
+      }
     }
   }
 

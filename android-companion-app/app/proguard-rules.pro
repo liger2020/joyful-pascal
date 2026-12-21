@@ -9,6 +9,7 @@
 -keep @kotlinx.serialization.Serializable class com.joyfulpascal.companion.** { *; }
 -keep enum com.joyfulpascal.companion.data.MessageRole { *; }
 -keep enum com.joyfulpascal.companion.data.MemoryCategory { *; }
+-keep enum com.joyfulpascal.companion.ai.AssistantActionKind { *; }
 
 # 3. Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses

@@ -273,6 +273,190 @@ namespace JoyfulPascal.Desktop.AI
             return true;
         }
 
+        public static bool TryAppendEvent(
+            string rawPath,
+            string title,
+            DateTime startLocal,
+            int durationMinutes,
+            string location,
+            DateTime nowUtc,
+            out string summary,
+            out string error)
+        {
+            summary = string.Empty;
+            error = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                error = "Calendar .ics path is not configured.";
+                return false;
+            }
+
+            string trimmed = rawPath.Trim();
+            if (trimmed.Contains("..", StringComparison.Ordinal))
+            {
+                error = "Path traversal ('..') is blocked.";
+                return false;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmed))
+            {
+                error = "UNC and Windows device paths are blocked for calendar .ics files.";
+                return false;
+            }
+
+            string canonical;
+            try
+            {
+                canonical = Path.GetFullPath(trimmed);
+            }
+            catch (Exception ex)
+            {
+                error = $"Invalid .ics path: {ex.Message}";
+                return false;
+            }
+
+            if (!string.Equals(Path.GetExtension(canonical), ".ics", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Calendar file must have a .ics extension.";
+                return false;
+            }
+
+            string cleanTitle = PersonalAssistantActionParser.SanitizeSingleLine(title, PersonalAssistantActionParser.MaxTitleLength);
+            if (cleanTitle.Length == 0)
+            {
+                error = "Calendar event title cannot be empty.";
+                return false;
+            }
+
+            string parentDir = Path.GetDirectoryName(canonical);
+            if (string.IsNullOrWhiteSpace(parentDir))
+            {
+                error = "Invalid calendar parent directory.";
+                return false;
+            }
+
+            if (ManagedPdfTextExtractor.HasReparsePointInPath(parentDir))
+            {
+                error = "Symbolic links and junctions are blocked for calendar .ics files.";
+                return false;
+            }
+
+            if (!Directory.Exists(parentDir))
+            {
+                try
+                {
+                    Directory.CreateDirectory(parentDir);
+                }
+                catch (Exception ex)
+                {
+                    error = $"Could not create calendar directory: {ex.Message}";
+                    return false;
+                }
+            }
+
+            if (File.Exists(canonical))
+            {
+                if (ManagedPdfTextExtractor.HasReparsePointInPath(canonical))
+                {
+                    error = "Symbolic links and junctions are blocked for calendar .ics files.";
+                    return false;
+                }
+                var info = new FileInfo(canonical);
+                if (info.Length > MaxIcsBytes)
+                {
+                    error = $"Calendar .ics file exceeds {MaxIcsBytes} bytes safety limit.";
+                    return false;
+                }
+            }
+
+            int safeDuration = Math.Clamp(
+                durationMinutes,
+                PersonalAssistantActionParser.MinEventDurationMinutes,
+                PersonalAssistantActionParser.MaxEventDurationMinutes);
+            DateTime endLocal = startLocal.AddMinutes(safeDuration);
+            string cleanLoc = PersonalAssistantActionParser.SanitizeSingleLine(location, PersonalAssistantActionParser.MaxLocationLength);
+
+            var vevent = new StringBuilder(256);
+            vevent.Append("BEGIN:VEVENT\r\n");
+            vevent.Append("UID:").Append(Guid.NewGuid().ToString("N")).Append("@miyuki.local\r\n");
+            vevent.Append("DTSTAMP:").Append(nowUtc.ToUniversalTime().ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture)).Append("\r\n");
+            vevent.Append("DTSTART:").Append(startLocal.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)).Append("\r\n");
+            vevent.Append("DTEND:").Append(endLocal.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)).Append("\r\n");
+            vevent.Append("SUMMARY:").Append(EscapeIcsText(cleanTitle)).Append("\r\n");
+            if (cleanLoc.Length > 0)
+            {
+                vevent.Append("LOCATION:").Append(EscapeIcsText(cleanLoc)).Append("\r\n");
+            }
+            vevent.Append("END:VEVENT\r\n");
+
+            string updatedContent;
+            if (File.Exists(canonical))
+            {
+                string existing = File.ReadAllText(canonical, Encoding.UTF8);
+                int endCalIdx = existing.LastIndexOf("END:VCALENDAR", StringComparison.OrdinalIgnoreCase);
+                if (endCalIdx >= 0)
+                {
+                    string prefix = existing.Substring(0, endCalIdx);
+                    if (prefix.Length > 0 && !prefix.EndsWith("\n", StringComparison.Ordinal))
+                    {
+                        prefix += "\r\n";
+                    }
+                    updatedContent = prefix + vevent + existing.Substring(endCalIdx);
+                }
+                else
+                {
+                    updatedContent = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//JoyfulPascal//Miyuki Companion//EN\r\n" + vevent + "END:VCALENDAR\r\n";
+                }
+            }
+            else
+            {
+                updatedContent = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//JoyfulPascal//Miyuki Companion//EN\r\n" + vevent + "END:VCALENDAR\r\n";
+            }
+
+            byte[] outBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(updatedContent);
+            if (outBytes.Length > MaxIcsBytes)
+            {
+                error = $"Calendar .ics write would exceed {MaxIcsBytes} bytes safety limit.";
+                return false;
+            }
+
+            string tmpPath = canonical + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllBytes(tmpPath, outBytes);
+                if (File.Exists(canonical))
+                {
+                    File.Replace(tmpPath, canonical, null);
+                }
+                else
+                {
+                    File.Move(tmpPath, canonical);
+                }
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch (IOException) { }
+                error = $"Failed writing calendar .ics file: {ex.Message}";
+                return false;
+            }
+
+            string locNote = cleanLoc.Length > 0 ? $" @ {cleanLoc}" : string.Empty;
+            summary = $"Added calendar event \"{cleanTitle}\" ({startLocal.ToString("MMM d HH:mm", CultureInfo.InvariantCulture)}, {safeDuration}m{locNote}) to {Path.GetFileName(canonical)}.";
+            return true;
+        }
+
+        private static string EscapeIcsText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+            return raw
+                .Replace("\\", "\\\\")
+                .Replace(";", "\\;")
+                .Replace(",", "\\,")
+                .Replace("\r\n", "\\n")
+                .Replace("\n", "\\n");
+        }
+
         private static bool TryParseIcsDateTime(string propPart, string rawVal, out DateTime localDt, out bool isAllDay)
         {
             localDt = default;

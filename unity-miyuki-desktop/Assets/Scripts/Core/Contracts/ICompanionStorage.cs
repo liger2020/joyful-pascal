@@ -21,6 +21,11 @@ namespace JoyfulPascal.Desktop.Storage
         IReadOnlyList<ChatMessageDto> LoadChatHistory();
         void SaveChatHistory(IEnumerable<ChatMessageDto> messages);
         void AppendChatMessage(ChatMessageDto message);
+        int GetTotalChatMessageCount();
+        IReadOnlyList<ChatMessageDto> LoadChatHistoryPage(int limit, long beforeTimestampMs = 0L);
+        IReadOnlyList<ChatMessageDto> SearchChatHistory(string query, int maxResults = 50);
+
+        IReadOnlyList<DailyFocusBucketDto> LoadAllDailyFocusHistory();
 
         IReadOnlyList<string> LoadPinnedMemories();
         void SavePinnedMemories(IEnumerable<string> memories);
@@ -37,6 +42,11 @@ namespace JoyfulPascal.Desktop.Storage
 
         TasksAndRemindersStateDto LoadTasksAndReminders();
         void SaveTasksAndReminders(TasksAndRemindersStateDto state);
+
+        IReadOnlyList<QuickNoteDto> LoadQuickNotes(bool includeDeleted = false);
+        void SaveQuickNotes(IEnumerable<QuickNoteDto> notes);
+        QuickNoteDto UpsertQuickNote(QuickNoteDto note);
+        bool DeleteQuickNote(string id);
 
         CharacterRosterStoreDto LoadCharacterRosterStore();
         void SaveCharacterRosterStore(CharacterRosterStoreDto store);

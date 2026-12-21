@@ -2,6 +2,10 @@ package com.joyfulpascal.companion.data
 
 import android.content.Context
 import android.net.Uri
+import com.joyfulpascal.companion.ai.AssistantVaultStore
+import com.joyfulpascal.companion.ai.ChatHistoryPage
+import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.QuickNoteItem
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -239,12 +243,15 @@ class DataRepository(
   private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock)
   private val photoDiaryStoreManager = PhotoDiaryStoreManager(context, prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
-  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, creatorPackStoreManager, ioDispatcher)
+  private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
+  private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, creatorPackStoreManager, assistantVaultStoreManager, ioDispatcher)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock, ioDispatcher)
 
   fun loadSettings(): CompanionSettings = settingsStore.loadSettings()
   fun saveSettings(settings: CompanionSettings) = settingsStore.saveSettings(settings)
   suspend fun loadChatHistory(limit: Int = 60): List<ChatMessage> = chatAndMemoryStore.loadChatHistory(limit)
+  suspend fun loadChatHistoryPage(limit: Int = 60, beforeTimestampMs: Long? = null): ChatHistoryPage = chatAndMemoryStore.loadChatHistoryPage(limit, beforeTimestampMs)
+  suspend fun searchChatHistory(query: String, limit: Int = 50): List<ChatMessage> = chatAndMemoryStore.searchChatHistory(query, limit)
   suspend fun insertOrUpdateMessage(msg: ChatMessage) = chatAndMemoryStore.insertOrUpdateMessage(msg)
   suspend fun clearChatHistory(): List<ChatMessage> = chatAndMemoryStore.clearChatHistory()
   suspend fun loadPinnedMemories(): List<String> = chatAndMemoryStore.loadPinnedMemories()
@@ -307,4 +314,11 @@ class DataRepository(
   fun resolveCreatorPackSplatFileName(packId: String): String? = creatorPackStoreManager.resolvePackSplatFileName(packId)
   fun resolveCreatorPackSplatUrl(packId: String): String? = creatorPackStoreManager.resolvePackSplatUrl(packId)
   fun resolveActiveSplatUrl(): String? = creatorPackStoreManager.resolveActiveSplatUrl()
+  fun loadAssistantVaultStore(includeDeleted: Boolean = false): AssistantVaultStore = assistantVaultStoreManager.loadStore(includeDeleted)
+  fun addAssistantReminder(reminder: CompanionReminder): AssistantVaultStore = assistantVaultStoreManager.addReminder(reminder)
+  fun toggleAssistantReminder(reminderId: String): AssistantVaultStore = assistantVaultStoreManager.toggleReminder(reminderId)
+  fun deleteAssistantReminder(reminderId: String): AssistantVaultStore = assistantVaultStoreManager.deleteReminder(reminderId)
+  fun addAssistantQuickNote(note: QuickNoteItem): AssistantVaultStore = assistantVaultStoreManager.addQuickNote(note)
+  fun toggleAssistantQuickNotePin(noteId: String): AssistantVaultStore = assistantVaultStoreManager.toggleQuickNotePin(noteId)
+  fun deleteAssistantQuickNote(noteId: String): AssistantVaultStore = assistantVaultStoreManager.deleteQuickNote(noteId)
 }

@@ -1,5 +1,7 @@
 package com.joyfulpascal.companion.data
 
+import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.QuickNoteItem
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -340,7 +342,9 @@ data class CompanionSyncBundle(
   val characterRoster: CharacterRosterStore? = null,
   val ragDocuments: List<RagDocumentSummary> = emptyList(),
   val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList(),
-  val creatorPacks: List<ModPackSummary> = emptyList()
+  val creatorPacks: List<ModPackSummary> = emptyList(),
+  val reminders: List<CompanionReminder> = emptyList(),
+  val quickNotes: List<QuickNoteItem> = emptyList()
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {
@@ -378,6 +382,7 @@ data class ParsedCompanionReply(
 object EmotionGestureParser {
   private val emotionRegex = Regex("""\[\s*emotion\s*:\s*([a-zA-Z]+)\s*]""", RegexOption.IGNORE_CASE)
   private val gestureRegex = Regex("""\[\s*gesture\s*:\s*([a-zA-Z]+)\s*]""", RegexOption.IGNORE_CASE)
+  private val actionRegex = Regex("""\[\s*action\s*:[^\]]*]""", RegexOption.IGNORE_CASE)
   private val validEmotions = setOf("neutral", "happy", "angry", "sad", "relaxed", "surprised")
   private val validGestures = mapOf(
     "idle" to "Idle",
@@ -411,6 +416,7 @@ object EmotionGestureParser {
     val stripped = rawText
       .replace(emotionRegex, "")
       .replace(gestureRegex, "")
+      .replace(actionRegex, "")
       // Also strip incomplete trailing bracket tags during streaming
       .replace(Regex("""\s*\[[^\]]*$"""), "")
       .trim()

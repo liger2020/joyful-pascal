@@ -23,6 +23,9 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxMcpAuditEntries = 100;
         public const int MaxTodos = 30;
         public const int MaxReminders = 20;
+        public const int MaxLocalReminders = 2000;
+        public const int MaxQuickNotes = 200;
+        public const int MaxLocalQuickNotes = 5000;
         public const int MaxRosterCharacters = 24;
         public const int MaxGroupSquadMembers = 5;
         public const int MaxRecentGroupTurns = 60;
@@ -77,6 +80,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "chatHistory", SerializeChatHistory(safe.chatHistory) },
                 { "todos", SerializeTodos(safe.todos) },
                 { "reminders", SerializeReminders(safe.reminders) },
+                { "quickNotes", SerializeQuickNotes(safe.quickNotes) },
                 { "ragDocuments", SerializeRagDocumentSummaries(safe.ragDocuments) },
                 { "photoDiaryEntries", SerializePhotoDiaryEntries(safe.photoDiaryEntries) }
             };
@@ -137,7 +141,9 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("pinnedMemories") ||
                                         root.ContainsKey("memoryBlocks") ||
                                         root.ContainsKey("chatHistory") ||
-                                        root.ContainsKey("desktopSettings");
+                                        root.ContainsKey("desktopSettings") ||
+                                        root.ContainsKey("reminders") ||
+                                        root.ContainsKey("quickNotes");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -163,6 +169,7 @@ namespace JoyfulPascal.Desktop.Storage
                 chatHistory = ParseChatHistory(GetArray(root, "chatHistory")),
                 todos = ParseTodos(GetArray(root, "todos")),
                 reminders = ParseReminders(GetArray(root, "reminders")),
+                quickNotes = ParseQuickNotes(GetArray(root, "quickNotes")),
                 characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster")),
                 ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments")),
                 photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries")),
@@ -221,6 +228,7 @@ namespace JoyfulPascal.Desktop.Storage
                 chatHistory = SanitizeChatHistory(src.chatHistory),
                 todos = SanitizeTodos(src.todos),
                 reminders = SanitizeReminders(src.reminders),
+                quickNotes = SanitizeQuickNotes(src.quickNotes),
                 characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null,
                 ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments),
                 photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries),
@@ -492,6 +500,17 @@ namespace JoyfulPascal.Desktop.Storage
 
         public static List<ChatMessageDto> SanitizeChatHistory(IEnumerable<ChatMessageDto> input)
         {
+            List<ChatMessageDto> result = SanitizeChatMessagesUnbounded(input);
+            if (result.Count > MaxChatMessages)
+            {
+                result.RemoveRange(0, result.Count - MaxChatMessages);
+            }
+
+            return result;
+        }
+
+        public static List<ChatMessageDto> SanitizeChatMessagesUnbounded(IEnumerable<ChatMessageDto> input)
+        {
             var result = new List<ChatMessageDto>();
             if (input == null) return result;
 
@@ -515,11 +534,6 @@ namespace JoyfulPascal.Desktop.Storage
                     timestampMs = Math.Max(0L, item.timestampMs),
                     tokensPerSec = SanitizeFloat(item.tokensPerSec, 0f, 0f, 10000f)
                 });
-            }
-
-            if (result.Count > MaxChatMessages)
-            {
-                result.RemoveRange(0, result.Count - MaxChatMessages);
             }
 
             return result;
@@ -726,13 +740,15 @@ namespace JoyfulPascal.Desktop.Storage
                 : string.Empty;
         }
 
-        public static TasksAndRemindersStateDto SanitizeTasksAndReminders(TasksAndRemindersStateDto input)
+        public static TasksAndRemindersStateDto SanitizeTasksAndReminders(
+            TasksAndRemindersStateDto input,
+            int maxReminders = MaxReminders)
         {
             TasksAndRemindersStateDto src = input ?? new TasksAndRemindersStateDto();
             return new TasksAndRemindersStateDto
             {
                 todos = SanitizeTodos(src.todos),
-                reminders = SanitizeReminders(src.reminders)
+                reminders = SanitizeReminders(src.reminders, maxReminders)
             };
         }
 
@@ -761,27 +777,116 @@ namespace JoyfulPascal.Desktop.Storage
             return result;
         }
 
-        public static List<CompanionReminderDto> SanitizeReminders(IEnumerable<CompanionReminderDto> input)
+        public static List<CompanionReminderDto> SanitizeReminders(
+            IEnumerable<CompanionReminderDto> input,
+            int maxItems = MaxReminders)
         {
             var result = new List<CompanionReminderDto>();
             if (input == null) return result;
+            int cap = Math.Max(0, maxItems);
+            if (cap == 0) return result;
 
+            var indexById = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (CompanionReminderDto item in input)
             {
-                if (result.Count >= MaxReminders) break;
                 if (item == null) continue;
 
                 string title = CleanString(item.title, string.Empty, MaxTitleLength, allowNewlines: false);
-                if (title.Length == 0) continue;
+                if (title.Length == 0 && !item.deleted) continue;
 
-                result.Add(new CompanionReminderDto
+                string cleanId = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false);
+                long safeDue = Math.Max(0L, item.dueAtMs);
+                long safeUpdated = Math.Max(0L, item.updatedAtMs);
+                var cleaned = new CompanionReminderDto
                 {
-                    id = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false),
+                    id = cleanId,
                     title = title,
-                    dueAtMs = Math.Max(0L, item.dueAtMs),
+                    dueAtMs = safeDue,
                     repeatIntervalMinutes = Math.Clamp(item.repeatIntervalMinutes, 0, 10080),
-                    enabled = item.enabled
-                });
+                    enabled = !item.deleted && item.enabled,
+                    updatedAtMs = safeUpdated,
+                    deleted = item.deleted
+                };
+
+                if (indexById.TryGetValue(cleanId, out int existingIdx))
+                {
+                    CompanionReminderDto existing = result[existingIdx];
+                    if (cleaned.updatedAtMs > existing.updatedAtMs ||
+                        (cleaned.updatedAtMs == existing.updatedAtMs && cleaned.deleted && !existing.deleted))
+                    {
+                        result[existingIdx] = cleaned;
+                    }
+                    continue;
+                }
+
+                if (result.Count >= cap) continue;
+                indexById[cleanId] = result.Count;
+                result.Add(cleaned);
+            }
+
+            return result;
+        }
+
+        public static List<QuickNoteDto> SanitizeQuickNotes(
+            IEnumerable<QuickNoteDto> input,
+            int maxItems = MaxQuickNotes)
+        {
+            var result = new List<QuickNoteDto>();
+            if (input == null) return result;
+            int cap = Math.Max(0, maxItems);
+            if (cap == 0) return result;
+
+            var indexById = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (QuickNoteDto item in input)
+            {
+                if (item == null) continue;
+
+                string title = CleanString(item.title, string.Empty, MaxTitleLength, allowNewlines: false);
+                string body = CleanString(item.body, string.Empty, MaxLongTextLength, allowNewlines: true);
+                if (title.Length == 0 && body.Length == 0 && !item.deleted) continue;
+
+                string cleanId = CleanString(item.id, Guid.NewGuid().ToString("N"), MaxShortStringLength, allowNewlines: false);
+                long safeCreated = Math.Max(0L, item.createdAtMs);
+                long safeUpdated = item.updatedAtMs > 0L ? item.updatedAtMs : safeCreated;
+                var cleaned = new QuickNoteDto
+                {
+                    id = cleanId,
+                    title = title,
+                    body = body,
+                    createdAtMs = safeCreated,
+                    updatedAtMs = Math.Max(0L, safeUpdated),
+                    deleted = item.deleted,
+                    pinned = !item.deleted && item.pinned
+                };
+
+                if (indexById.TryGetValue(cleanId, out int existingIdx))
+                {
+                    QuickNoteDto existing = result[existingIdx];
+                    if (cleaned.updatedAtMs > existing.updatedAtMs ||
+                        (cleaned.updatedAtMs == existing.updatedAtMs && cleaned.deleted && !existing.deleted))
+                    {
+                        result[existingIdx] = cleaned;
+                    }
+                    continue;
+                }
+
+                indexById[cleanId] = result.Count;
+                result.Add(cleaned);
+            }
+
+            result.Sort((a, b) =>
+            {
+                int delCmp = a.deleted.CompareTo(b.deleted);
+                if (delCmp != 0) return delCmp;
+                int pinCmp = b.pinned.CompareTo(a.pinned);
+                if (pinCmp != 0) return pinCmp;
+                int tsCmp = b.updatedAtMs.CompareTo(a.updatedAtMs);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+            });
+
+            if (result.Count > cap)
+            {
+                result.RemoveRange(cap, result.Count - cap);
             }
 
             return result;
@@ -1137,7 +1242,32 @@ namespace JoyfulPascal.Desktop.Storage
                     title = ReadString(item, "title", string.Empty),
                     dueAtMs = ReadLong(item, "dueAtMs", 0L, 0L, long.MaxValue),
                     repeatIntervalMinutes = ReadInt(item, "repeatIntervalMinutes", 0, 0, int.MaxValue),
-                    enabled = ReadBool(item, "enabled", true)
+                    enabled = ReadBool(item, "enabled", true),
+                    updatedAtMs = ReadLong(item, "updatedAtMs", 0L, 0L, long.MaxValue),
+                    deleted = ReadBool(item, "deleted", false)
+                });
+            }
+            return list;
+        }
+
+        private static List<QuickNoteDto> ParseQuickNotes(List<object> arr)
+        {
+            var list = new List<QuickNoteDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                long created = ReadLong(item, "createdAtMs", 0L, 0L, long.MaxValue);
+                list.Add(new QuickNoteDto
+                {
+                    id = ReadString(item, "id", string.Empty),
+                    title = ReadString(item, "title", string.Empty),
+                    body = ReadString(item, "body", string.Empty),
+                    createdAtMs = created,
+                    updatedAtMs = ReadLong(item, "updatedAtMs", created, 0L, long.MaxValue),
+                    deleted = ReadBool(item, "deleted", false),
+                    pinned = ReadBool(item, "pinned", false)
                 });
             }
             return list;
@@ -1705,17 +1835,43 @@ namespace JoyfulPascal.Desktop.Storage
 
         private static List<object> SerializeReminders(IReadOnlyList<CompanionReminderDto> reminders)
         {
-            var list = new List<object>(reminders.Count);
+            var list = new List<object>(reminders != null ? reminders.Count : 0);
+            if (reminders == null) return list;
             for (int i = 0; i < reminders.Count; i++)
             {
                 CompanionReminderDto r = reminders[i];
+                if (r == null) continue;
                 list.Add(new Dictionary<string, object>
                 {
                     { "id", r.id },
                     { "title", r.title },
                     { "dueAtMs", r.dueAtMs },
                     { "repeatIntervalMinutes", r.repeatIntervalMinutes },
-                    { "enabled", r.enabled }
+                    { "enabled", r.enabled },
+                    { "updatedAtMs", r.updatedAtMs },
+                    { "deleted", r.deleted }
+                });
+            }
+            return list;
+        }
+
+        private static List<object> SerializeQuickNotes(IReadOnlyList<QuickNoteDto> notes)
+        {
+            var list = new List<object>(notes != null ? notes.Count : 0);
+            if (notes == null) return list;
+            for (int i = 0; i < notes.Count; i++)
+            {
+                QuickNoteDto n = notes[i];
+                if (n == null) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "id", n.id },
+                    { "title", n.title },
+                    { "body", n.body },
+                    { "createdAtMs", n.createdAtMs },
+                    { "updatedAtMs", n.updatedAtMs },
+                    { "deleted", n.deleted },
+                    { "pinned", n.pinned }
                 });
             }
             return list;

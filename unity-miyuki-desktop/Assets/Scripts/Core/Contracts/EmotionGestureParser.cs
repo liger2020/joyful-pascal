@@ -45,6 +45,10 @@ namespace JoyfulPascal.Desktop.AI
             @"\[\s*gesture\s*:\s*([a-zA-Z_]+)\s*\]",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex ActionRegex = new Regex(
+            @"\[\s*action\s*:[^\]]*\]",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex JapanesePrefixRegex = new Regex(
             @"\G\[\s*jp\s*:",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -159,6 +163,7 @@ namespace JoyfulPascal.Desktop.AI
 
             string stripped = EmotionRegex.Replace(source, string.Empty);
             stripped = GestureRegex.Replace(stripped, string.Empty);
+            stripped = ActionRegex.Replace(stripped, string.Empty);
             stripped = ExtractAndStripJapaneseTags(stripped, out string spokenJapanese);
             stripped = TrailingIncompleteBracketRegex.Replace(stripped, string.Empty);
             stripped = stripped.Trim();

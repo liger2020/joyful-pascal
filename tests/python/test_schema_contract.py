@@ -77,6 +77,19 @@ KT_MODELS_PATH = (
     / "data"
     / "CompanionModels.kt"
 )
+KT_ASSISTANT_MODELS_PATH = (
+    REPO_ROOT
+    / "android-companion-app"
+    / "app"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "com"
+    / "joyfulpascal"
+    / "companion"
+    / "ai"
+    / "PersonalAssistantAction.kt"
+)
 KT_REPO_PATH = (
     REPO_ROOT
     / "android-companion-app"
@@ -679,6 +692,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     cs_release30d_models = CS_RELEASE30D_MODELS_PATH.read_text(encoding="utf-8")
 
     kt_models = KT_MODELS_PATH.read_text(encoding="utf-8")
+    kt_assistant = KT_ASSISTANT_MODELS_PATH.read_text(encoding="utf-8")
     kt_repo = KT_REPO_PATH.read_text(encoding="utf-8")
     kt_lan = KT_LAN_CRYPTO_PATH.read_text(encoding="utf-8")
     kt_webview = KT_WEBVIEW_PATH.read_text(encoding="utf-8")
@@ -755,7 +769,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     kt_story_types = _extract_kt_data_class_field_types(kt_models, "StoryArcProgress")
     assert set(cs_dto_story_types.keys()) == set(defs["StoryArcProgress"]["properties"].keys()) == set(kt_story_types.keys())
 
-    # 8. TodoItem & CompanionReminder
+    # 8. TodoItem, CompanionReminder & QuickNoteItem
     cs_todo_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static List<object> SerializeTodos(")
     )
@@ -764,8 +778,15 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         _extract_brace_block(cs_ser, "private static List<object> SerializeReminders(")
     )
     cs_dto_rem_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class CompanionReminderDto"))
+    kt_rem_types = _extract_kt_data_class_field_types(kt_assistant, "CompanionReminder")
+    cs_note_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "private static List<object> SerializeQuickNotes(")
+    )
+    cs_dto_note_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class QuickNoteDto"))
+    kt_note_types = _extract_kt_data_class_field_types(kt_assistant, "QuickNoteItem")
     assert cs_todo_keys == set(cs_dto_todo_types.keys()) == set(defs["TodoItem"]["properties"].keys())
-    assert cs_rem_keys == set(cs_dto_rem_types.keys()) == set(defs["CompanionReminder"]["properties"].keys())
+    assert cs_rem_keys == set(cs_dto_rem_types.keys()) == set(defs["CompanionReminder"]["properties"].keys()) == set(kt_rem_types.keys())
+    assert cs_note_keys == set(cs_dto_note_types.keys()) == set(defs["QuickNoteItem"]["properties"].keys()) == set(kt_note_types.keys())
 
     # 9. LanSyncEnvelope (8 fields)
     cs_env_block = _extract_brace_block(cs_lan, "public sealed class LanSyncEnvelope")
@@ -848,7 +869,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["DailyFocusBucket"]["properties"], cs_dto_focus_types, kt_focus_types),
         (defs["StoryArcProgress"]["properties"], cs_dto_story_types, kt_story_types),
         (defs["TodoItem"]["properties"], cs_dto_todo_types, None),
-        (defs["CompanionReminder"]["properties"], cs_dto_rem_types, None),
+        (defs["CompanionReminder"]["properties"], cs_dto_rem_types, kt_rem_types),
+        (defs["QuickNoteItem"]["properties"], cs_dto_note_types, kt_note_types),
         (defs["LanSyncEnvelope"]["properties"], cs_dto_env_types, kt_env_types),
         (defs["CharacterRosterEntry"]["properties"], cs_dto_entry_types, kt_entry_types),
         (defs["GroupDanceConfig"]["properties"], cs_dto_group_types, kt_group_types),

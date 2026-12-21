@@ -80,6 +80,7 @@ namespace JoyfulPascal.Desktop
         public MiyukiSingingService SingingService { get; private set; }
         public VirtualCameraOutputService VirtualCameraService { get; private set; }
         public CreatorModPackService CreatorModPackService { get; private set; }
+        public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -121,6 +122,7 @@ namespace JoyfulPascal.Desktop
             FullDuplexVoiceService?.Tick(dt);
             SingingService?.Tick(dt);
             VirtualCameraService?.Tick(dt);
+            PersonalAssistantService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -255,6 +257,7 @@ namespace JoyfulPascal.Desktop
             SingingService = new MiyukiSingingService(bridge, SoundscapeMixer, VoiceManager, eventBus);
             VirtualCameraService = new VirtualCameraOutputService(bridge, eventBus);
             CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
+            PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot);
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);
@@ -282,6 +285,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(SingingService);
             Context.RegisterService(VirtualCameraService);
             Context.RegisterService(CreatorModPackService);
+            Context.RegisterService(PersonalAssistantService);
             Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 

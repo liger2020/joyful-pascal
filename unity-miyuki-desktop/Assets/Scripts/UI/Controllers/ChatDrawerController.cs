@@ -27,18 +27,17 @@ namespace JoyfulPascal.Desktop.UI
         private TextMeshProUGUI _streamingRowText;
         private CancellationTokenSource _activeChatCts;
         private long _activeChatGeneration;
+        private readonly ChatAssistantActionSection _assistantActions = new ChatAssistantActionSection();
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Chat;
         public GameObject RootObject => _ctx?.View?.ChatDrawerRoot;
         public bool IsSpeechBubbleVisible => _ctx?.View?.SpeechBubbleRoot != null && _ctx.View.SpeechBubbleRoot.activeSelf;
         public bool IsStreamingChat => _isStreamingChat;
 
-        /// <summary>
-        /// Binds Speech Bubble, Clipboard Assist menu, and Chat Drawer listeners.
-        /// </summary>
         public void Bind(DesktopUiControllerContext context)
         {
             _ctx = context;
+            _assistantActions.Bind(_ctx);
             DesktopUiView view = _ctx.View;
             if (view == null) return;
 
@@ -82,37 +81,16 @@ namespace JoyfulPascal.Desktop.UI
                 gesture => _ctx.Bridge?.SetGesture(gesture, 2.5f));
         }
 
-        /// <summary>
-        /// Rebuilds chat history and plays open spring choreography when Chat becomes active.
-        /// </summary>
         public void OnActivated()
         {
             RebuildChatHistory();
             _ctx?.View?.ChatDrawerRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         }
 
-        /// <summary>
-        /// Plays open spring choreography when the Clipboard Assist menu becomes active.
-        /// </summary>
-        public void OnClipboardActivated()
-        {
-            _ctx?.View?.ClipboardMenuRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
-        }
-
-        /// <summary>
-        /// Synchronizes chat history from storage.
-        /// </summary>
+        public void OnClipboardActivated() => _ctx?.View?.ClipboardMenuRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         public void SyncFromState() => RebuildChatHistory();
-
-        /// <summary>
-        /// Updates the speech bubble auto-hide countdown while not hovered or streaming.
-        /// </summary>
         public void Tick(float dt) => UpdateSpeechBubbleTimer(dt);
-
-        /// <summary>
-        /// Cancels any active streaming request and clears temporary streaming row references.
-        /// </summary>
-        public void Dispose() => CancelActiveChat();
+        public void Dispose() { CancelActiveChat(); _assistantActions.ClearCard(); }
 
         public int GetChatMessageCount() => _ctx?.Storage != null ? _ctx.Storage.LoadChatHistory().Count : 0;
 
@@ -389,6 +367,7 @@ namespace JoyfulPascal.Desktop.UI
             long replyTimeMs = _ctx.CompanionContext?.Clock != null
                 ? _ctx.CompanionContext.Clock.UtcNowMs
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (!isClipboardAssist) _ctx.PersonalAssistantService?.EvaluateTurn(trimmedPrompt, response.RawText);
             _ctx.Storage?.AppendChatMessage(new ChatMessageDto
             {
                 id = Guid.NewGuid().ToString("N"),
@@ -444,16 +423,24 @@ namespace JoyfulPascal.Desktop.UI
             return reply != null;
         }
 
-        public void RebuildChatHistory()
+        public void RebuildChatHistory() => RebuildChatHistory(scrollToBottom: true);
+
+        public void RebuildChatHistory(bool scrollToBottom)
         {
             DesktopUiView view = _ctx?.View;
             if (view?.ChatHistoryContent == null || _ctx.Storage == null || _ctx.Theme == null) return;
 
             DesktopUiControllerContext.ClearChildren(view.ChatHistoryContent);
-            IReadOnlyList<ChatMessageDto> history = _ctx.Storage.LoadChatHistory();
-            int startIdx = Math.Max(0, history.Count - MaxRenderedChatMessages);
+            int limit = Math.Max(MaxRenderedChatMessages, _assistantActions.VisibleMessageLimit);
+            IReadOnlyList<ChatMessageDto> history = _ctx.Storage.LoadChatHistoryPage(limit);
+            int totalStored = _ctx.Storage.GetTotalChatMessageCount();
+            _assistantActions.RenderArchiveHeaderIfNeeded(
+                view.ChatHistoryContent,
+                history.Count,
+                totalStored,
+                () => RebuildChatHistory(scrollToBottom: false));
 
-            for (int i = startIdx; i < history.Count; i++)
+            for (int i = 0; i < history.Count; i++)
             {
                 ChatMessageDto msg = history[i];
                 if (msg == null) continue;
@@ -477,10 +464,14 @@ namespace JoyfulPascal.Desktop.UI
                 _streamingRowGo.transform.SetParent(view.ChatHistoryContent, worldPositionStays: false);
                 _streamingRowGo.transform.SetAsLastSibling();
             }
+            else
+            {
+                _assistantActions.RenderPendingCardIfAny(view.ChatHistoryContent);
+            }
 
             LayoutRebuilder.ForceRebuildLayoutImmediate(view.ChatHistoryContent);
             Canvas.ForceUpdateCanvases();
-            if (view.ChatScrollRect != null)
+            if (scrollToBottom && view.ChatScrollRect != null)
             {
                 view.ChatScrollRect.verticalNormalizedPosition = 0f;
             }
@@ -536,7 +527,7 @@ namespace JoyfulPascal.Desktop.UI
                 UserMessage = userPrompt, PinnedMemories = _ctx.Storage?.LoadPinnedMemories(),
                 MemoryBlocks = _ctx.Storage?.LoadMemoryBlocks(), RagContextChunks = ragChunks, History = turns,
                 Temperature = cs != null ? cs.temperature : 0.65f, MaxTokens = cs != null ? cs.maxOutputTokens : 256,
-                LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive()
+                LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive(), IncludeAssistantActions = true
             };
         }
 

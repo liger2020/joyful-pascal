@@ -211,7 +211,10 @@ fun StudioNanoTab(
   onRemoveMemory: (String) -> Unit,
   onAddMemory: (String) -> Unit,
   onUpdateSettings: (CompanionSettings) -> Unit,
-  onClearChat: () -> Unit
+  onClearChat: () -> Unit,
+  onToggleReminder: (String) -> Unit = {},
+  onDeleteReminder: (String) -> Unit = {},
+  onDeleteQuickNote: (String) -> Unit = {}
 ) {
   val deviceModel = Build.MODEL.ifBlank { "Android Device" }
   var personaNameDraft by remember(state.settings.characterName) {
@@ -379,6 +382,14 @@ fun StudioNanoTab(
       }
     }
   }
+
+  AssistantVaultSectionCard(
+    reminders = state.assistantReminders,
+    quickNotes = state.assistantQuickNotes,
+    onToggleReminder = onToggleReminder,
+    onDeleteReminder = onDeleteReminder,
+    onDeleteQuickNote = onDeleteQuickNote
+  )
 
   Surface(
     color = GlassCardBg,

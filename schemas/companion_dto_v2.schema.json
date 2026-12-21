@@ -104,6 +104,12 @@
       "items": {
         "$ref": "#/$defs/ModPackSummary"
       }
+    },
+    "quickNotes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/QuickNoteItem"
+      }
     }
   },
   "$defs": {
@@ -931,6 +937,52 @@
           "minimum": 0
         },
         "enabled": {
+          "type": "boolean"
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deleted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "QuickNoteItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "body",
+        "createdAtMs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "pinned": {
           "type": "boolean"
         }
       }

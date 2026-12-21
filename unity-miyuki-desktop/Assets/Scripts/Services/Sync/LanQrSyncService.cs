@@ -468,13 +468,11 @@ namespace JoyfulPascal.Desktop.Sync
 
                                 if (_storage is DesktopStateRepository && _eventBus != null)
                                 {
-                                    var tasks = new TasksAndRemindersStateDto
-                                    {
-                                        todos = merged.todos,
-                                        reminders = merged.reminders
-                                    };
+                                    TasksAndRemindersStateDto fullTasks = _storage.LoadTasksAndReminders();
+                                    IReadOnlyList<QuickNoteDto> activeNotes = _storage.LoadQuickNotes(includeDeleted: false);
                                     _eventBus.Publish(new SettingsUpdatedEvent(merged.settings.Clone(), merged.desktopSettings.Clone()));
-                                    _eventBus.Publish(new TasksAndRemindersUpdatedEvent(tasks));
+                                    _eventBus.Publish(new TasksAndRemindersUpdatedEvent(fullTasks));
+                                    _eventBus.Publish(new QuickNotesUpdatedEvent(activeNotes));
                                     _eventBus.Publish(new MemoryMindMapUpdatedEvent(merged.memoryBlocks));
                                 }
 

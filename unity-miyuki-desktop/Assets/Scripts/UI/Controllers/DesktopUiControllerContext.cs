@@ -59,6 +59,7 @@ namespace JoyfulPascal.Desktop.UI
         public MiyukiSingingService SingingService;
         public VirtualCameraOutputService VirtualCameraService;
         public CreatorModPackService CreatorModPackService;
+        public PersonalAssistantActionService PersonalAssistantService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -155,6 +156,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.SingingService);
             context.TryGetService(out ctx.VirtualCameraService);
             context.TryGetService(out ctx.CreatorModPackService);
+            context.TryGetService(out ctx.PersonalAssistantService);
 
             if (ctx.VoiceSidecarManager != null)
             {

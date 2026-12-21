@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Sync;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Storage
@@ -30,8 +32,12 @@ namespace JoyfulPascal.Desktop.Storage
         public const string PhotoDiaryFileName = "photo_diary.dat";
         public const string PhotoDiaryDirectoryName = "photo_diary";
         public const string ModPacksFileName = "mod_packs.dat";
+        public const string ChatArchiveDirectoryName = "chat_archive";
+        public const string FocusArchiveFileName = "focus_archive.dat";
+        public const string QuickNotesFileName = "quick_notes.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+        private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
 
         private sealed class PassthroughCryptoProvider : ICryptoProvider
         {
@@ -128,10 +134,61 @@ namespace JoyfulPascal.Desktop.Storage
             DesktopSettingsDto safe = CompanionBackupSerializer.SanitizeDesktopSettings(settings);
             lock (_gate)
             {
+                if (settings?.dailyFocusHistory != null && settings.dailyFocusHistory.Count > 0)
+                {
+                    MergeFocusBucketsIntoArchiveInternal(settings.dailyFocusHistory);
+                }
                 WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe);
             }
 
             _eventBus?.Publish(new SettingsUpdatedEvent(LoadCompanionSettings(), safe.Clone()));
+        }
+
+        public IReadOnlyList<DailyFocusBucketDto> LoadAllDailyFocusHistory()
+        {
+            lock (_gate)
+            {
+                var merged = new Dictionary<string, DailyFocusBucketDto>(StringComparer.Ordinal);
+                void Fold(IEnumerable<DailyFocusBucketDto> source)
+                {
+                    if (source == null) return;
+                    foreach (DailyFocusBucketDto b in source)
+                    {
+                        if (b == null || string.IsNullOrWhiteSpace(b.dateIso)) continue;
+                        string iso = b.dateIso.Trim();
+                        int mins = Math.Clamp(b.focusMinutes, 0, 1440);
+                        int sess = Math.Clamp(b.sessions, 0, 200);
+                        if (merged.TryGetValue(iso, out DailyFocusBucketDto existing))
+                        {
+                            existing.focusMinutes = Math.Max(existing.focusMinutes, mins);
+                            existing.sessions = Math.Max(existing.sessions, sess);
+                        }
+                        else
+                        {
+                            merged[iso] = new DailyFocusBucketDto
+                            {
+                                dateIso = iso,
+                                focusMinutes = mins,
+                                sessions = sess
+                            };
+                        }
+                    }
+                }
+
+                if (TryReadEncryptedJson(FocusArchiveFileName, out DailyFocusArchiveStoreDto archive) && archive?.buckets != null)
+                {
+                    Fold(archive.buckets);
+                }
+
+                if (TryReadEncryptedJson(DesktopSettingsFileName, out DesktopSettingsDto current) && current?.dailyFocusHistory != null)
+                {
+                    Fold(current.dailyFocusHistory);
+                }
+
+                var list = new List<DailyFocusBucketDto>(merged.Values);
+                list.Sort((a, b) => string.CompareOrdinal(a.dateIso, b.dateIso));
+                return list;
+            }
         }
 
         public IReadOnlyList<ChatMessageDto> LoadChatHistory()
@@ -158,14 +215,32 @@ namespace JoyfulPascal.Desktop.Storage
 
         public void SaveChatHistory(IEnumerable<ChatMessageDto> messages)
         {
+            List<ChatMessageDto> all = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(messages);
+            List<ChatMessageDto> evicted = null;
+            List<ChatMessageDto> hot;
+            if (all.Count > CompanionBackupSerializer.MaxChatMessages)
+            {
+                int overflow = all.Count - CompanionBackupSerializer.MaxChatMessages;
+                evicted = all.GetRange(0, overflow);
+                hot = all.GetRange(overflow, CompanionBackupSerializer.MaxChatMessages);
+            }
+            else
+            {
+                hot = all;
+            }
+
             var store = new ChatHistoryStoreDto
             {
                 hasSeeded = true,
-                messages = CompanionBackupSerializer.SanitizeChatHistory(messages)
+                messages = hot
             };
 
             lock (_gate)
             {
+                if (evicted != null && evicted.Count > 0)
+                {
+                    SpillChatMessagesToArchiveInternal(evicted);
+                }
                 WriteEncryptedJsonAtomic(ChatHistoryFileName, store);
             }
         }
@@ -174,7 +249,7 @@ namespace JoyfulPascal.Desktop.Storage
         {
             if (message == null) return;
 
-            List<ChatMessageDto> sanitizedOne = CompanionBackupSerializer.SanitizeChatHistory(new[] { message });
+            List<ChatMessageDto> sanitizedOne = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(new[] { message });
             if (sanitizedOne.Count == 0) return;
 
             ChatMessageDto persisted = sanitizedOne[0];
@@ -182,15 +257,75 @@ namespace JoyfulPascal.Desktop.Storage
             {
                 var current = new List<ChatMessageDto>(LoadChatHistoryInternal());
                 current.Add(persisted);
+                if (current.Count > CompanionBackupSerializer.MaxChatMessages)
+                {
+                    int overflow = current.Count - CompanionBackupSerializer.MaxChatMessages;
+                    SpillChatMessagesToArchiveInternal(current.GetRange(0, overflow));
+                    current.RemoveRange(0, overflow);
+                }
+
                 var store = new ChatHistoryStoreDto
                 {
                     hasSeeded = true,
-                    messages = CompanionBackupSerializer.SanitizeChatHistory(current)
+                    messages = current
                 };
                 WriteEncryptedJsonAtomic(ChatHistoryFileName, store);
             }
 
             _eventBus?.Publish(new ChatMessageAddedEvent(persisted.Clone()));
+        }
+
+        public int GetTotalChatMessageCount()
+        {
+            lock (_gate)
+            {
+                return LoadAllChatMessagesMergedInternal().Count;
+            }
+        }
+
+        public IReadOnlyList<ChatMessageDto> LoadChatHistoryPage(int limit, long beforeTimestampMs = 0L)
+        {
+            int safeLimit = Math.Clamp(limit, 1, 2000);
+            lock (_gate)
+            {
+                List<ChatMessageDto> all = LoadAllChatMessagesMergedInternal();
+                var filtered = new List<ChatMessageDto>(all.Count);
+                for (int i = 0; i < all.Count; i++)
+                {
+                    ChatMessageDto m = all[i];
+                    if (beforeTimestampMs > 0L && m.timestampMs >= beforeTimestampMs) continue;
+                    filtered.Add(m);
+                }
+
+                if (filtered.Count <= safeLimit)
+                {
+                    return filtered;
+                }
+                return filtered.GetRange(filtered.Count - safeLimit, safeLimit);
+            }
+        }
+
+        public IReadOnlyList<ChatMessageDto> SearchChatHistory(string query, int maxResults = 50)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return Array.Empty<ChatMessageDto>();
+            string needle = query.Trim();
+            int safeMax = Math.Clamp(maxResults, 1, 500);
+
+            lock (_gate)
+            {
+                List<ChatMessageDto> all = LoadAllChatMessagesMergedInternal();
+                var matches = new List<ChatMessageDto>();
+                for (int i = all.Count - 1; i >= 0 && matches.Count < safeMax; i--)
+                {
+                    ChatMessageDto m = all[i];
+                    if (m != null && !string.IsNullOrEmpty(m.text) &&
+                        m.text.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        matches.Add(m.Clone());
+                    }
+                }
+                return matches;
+            }
         }
 
         public IReadOnlyList<string> LoadPinnedMemories()
@@ -373,7 +508,7 @@ namespace JoyfulPascal.Desktop.Storage
             {
                 if (TryReadEncryptedJson(TasksAndRemindersFileName, out TasksAndRemindersStateDto loaded) && loaded != null)
                 {
-                    return CompanionBackupSerializer.SanitizeTasksAndReminders(loaded);
+                    return CompanionBackupSerializer.SanitizeTasksAndReminders(loaded, CompanionBackupSerializer.MaxLocalReminders);
                 }
 
                 return new TasksAndRemindersStateDto();
@@ -382,13 +517,117 @@ namespace JoyfulPascal.Desktop.Storage
 
         public void SaveTasksAndReminders(TasksAndRemindersStateDto state)
         {
-            TasksAndRemindersStateDto safe = CompanionBackupSerializer.SanitizeTasksAndReminders(state);
+            TasksAndRemindersStateDto safe = CompanionBackupSerializer.SanitizeTasksAndReminders(state, CompanionBackupSerializer.MaxLocalReminders);
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(TasksAndRemindersFileName, safe);
             }
 
             _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(safe.Clone()));
+        }
+
+        public IReadOnlyList<QuickNoteDto> LoadQuickNotes(bool includeDeleted = false)
+        {
+            lock (_gate)
+            {
+                List<QuickNoteDto> all = LoadQuickNotesInternal();
+                if (includeDeleted) return all;
+
+                var active = new List<QuickNoteDto>(all.Count);
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (!all[i].deleted) active.Add(all[i]);
+                }
+                return active;
+            }
+        }
+
+        public void SaveQuickNotes(IEnumerable<QuickNoteDto> notes)
+        {
+            List<QuickNoteDto> safe = CompanionBackupSerializer.SanitizeQuickNotes(notes, CompanionBackupSerializer.MaxLocalQuickNotes);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(QuickNotesFileName, new QuickNoteStoreDto
+                {
+                    version = 1,
+                    notes = safe
+                });
+            }
+
+            _eventBus?.Publish(new QuickNotesUpdatedEvent(FilterActiveQuickNotes(safe)));
+        }
+
+        public QuickNoteDto UpsertQuickNote(QuickNoteDto note)
+        {
+            if (note == null) return null;
+            long nowMs = _clock.UtcNowMs;
+            QuickNoteDto incoming = note.Clone();
+            if (string.IsNullOrWhiteSpace(incoming.id)) incoming.id = Guid.NewGuid().ToString("N");
+            if (incoming.createdAtMs <= 0L) incoming.createdAtMs = nowMs;
+            if (incoming.updatedAtMs <= 0L) incoming.updatedAtMs = nowMs;
+
+            List<QuickNoteDto> sanitizedIncoming = CompanionBackupSerializer.SanitizeQuickNotes(new[] { incoming }, 1);
+            if (sanitizedIncoming.Count == 0) return null;
+            QuickNoteDto cleanNote = sanitizedIncoming[0];
+
+            List<QuickNoteDto> merged;
+            lock (_gate)
+            {
+                List<QuickNoteDto> existing = LoadQuickNotesInternal();
+                merged = LanSyncMergeEngine.MergeQuickNotes(
+                    existing,
+                    new List<QuickNoteDto> { cleanNote },
+                    CompanionBackupSerializer.MaxLocalQuickNotes);
+                WriteEncryptedJsonAtomic(QuickNotesFileName, new QuickNoteStoreDto
+                {
+                    version = 1,
+                    notes = merged
+                });
+            }
+
+            _eventBus?.Publish(new QuickNotesUpdatedEvent(FilterActiveQuickNotes(merged)));
+            return cleanNote.Clone();
+        }
+
+        public bool DeleteQuickNote(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            string cleanId = id.Trim();
+            List<QuickNoteDto> notes;
+            bool found = false;
+
+            lock (_gate)
+            {
+                notes = LoadQuickNotesInternal();
+                long nowMs = _clock.UtcNowMs;
+                for (int i = 0; i < notes.Count; i++)
+                {
+                    if (string.Equals(notes[i].id, cleanId, StringComparison.Ordinal))
+                    {
+                        notes[i].deleted = true;
+                        notes[i].pinned = false;
+                        notes[i].updatedAtMs = Math.Max(nowMs, notes[i].updatedAtMs + 1L);
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (found)
+                {
+                    notes = CompanionBackupSerializer.SanitizeQuickNotes(notes, CompanionBackupSerializer.MaxLocalQuickNotes);
+                    WriteEncryptedJsonAtomic(QuickNotesFileName, new QuickNoteStoreDto
+                    {
+                        version = 1,
+                        notes = notes
+                    });
+                }
+            }
+
+            if (found)
+            {
+                _eventBus?.Publish(new QuickNotesUpdatedEvent(FilterActiveQuickNotes(notes)));
+            }
+            return found;
         }
 
         public CharacterRosterStoreDto LoadCharacterRosterStore()
@@ -709,6 +948,30 @@ namespace JoyfulPascal.Desktop.Storage
                     }
                 }
 
+                var syncReminders = new List<CompanionReminderDto>(tasks.reminders);
+                syncReminders.Sort((a, b) =>
+                {
+                    int updCmp = b.updatedAtMs.CompareTo(a.updatedAtMs);
+                    if (updCmp != 0) return updCmp;
+                    int dueCmp = b.dueAtMs.CompareTo(a.dueAtMs);
+                    return dueCmp != 0 ? dueCmp : string.CompareOrdinal(a.id, b.id);
+                });
+                var syncQuickNotesRaw = new List<QuickNoteDto>(LoadQuickNotesInternal());
+                syncQuickNotesRaw.Sort((a, b) =>
+                {
+                    int updCmp = b.updatedAtMs.CompareTo(a.updatedAtMs);
+                    if (updCmp != 0) return updCmp;
+                    int pinCmp = b.pinned.CompareTo(a.pinned);
+                    return pinCmp != 0 ? pinCmp : string.CompareOrdinal(a.id, b.id);
+                });
+                if (syncQuickNotesRaw.Count > CompanionBackupSerializer.MaxQuickNotes)
+                {
+                    syncQuickNotesRaw.RemoveRange(CompanionBackupSerializer.MaxQuickNotes, syncQuickNotesRaw.Count - CompanionBackupSerializer.MaxQuickNotes);
+                }
+                List<QuickNoteDto> syncQuickNotes = CompanionBackupSerializer.SanitizeQuickNotes(
+                    syncQuickNotesRaw,
+                    CompanionBackupSerializer.MaxQuickNotes);
+
                 return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
                 {
                     schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
@@ -719,7 +982,8 @@ namespace JoyfulPascal.Desktop.Storage
                     memoryBlocks = new List<MemoryBlockDto>(LoadMemoryBlocks()),
                     chatHistory = new List<ChatMessageDto>(LoadChatHistory()),
                     todos = tasks.todos,
-                    reminders = tasks.reminders,
+                    reminders = syncReminders,
+                    quickNotes = syncQuickNotes,
                     characterRoster = LoadCharacterRosterStore(),
                     ragDocuments = ragSummaries,
                     photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
@@ -736,14 +1000,74 @@ namespace JoyfulPascal.Desktop.Storage
         public void ApplyBackupBundle(CompanionBackupBundleDto bundle, bool publishEvents)
         {
             CompanionBackupBundleDto safe = CompanionBackupSerializer.SanitizeBundle(bundle);
-            var tasks = new TasksAndRemindersStateDto
-            {
-                todos = safe.todos,
-                reminders = safe.reminders
-            };
+            TasksAndRemindersStateDto mergedTasks;
+            List<QuickNoteDto> mergedNotes;
 
             lock (_gate)
             {
+                // Preserve older hot chat messages in monthly cold archive before replacing hot window
+                if (TryReadEncryptedJson(ChatHistoryFileName, out ChatHistoryStoreDto existingChat) &&
+                    existingChat?.messages != null &&
+                    existingChat.messages.Count > 0)
+                {
+                    var incomingIds = new HashSet<string>(StringComparer.Ordinal);
+                    for (int i = 0; i < safe.chatHistory.Count; i++)
+                    {
+                        if (!string.IsNullOrWhiteSpace(safe.chatHistory[i]?.id))
+                        {
+                            incomingIds.Add(safe.chatHistory[i].id);
+                        }
+                    }
+
+                    var evicted = new List<ChatMessageDto>();
+                    for (int i = 0; i < existingChat.messages.Count; i++)
+                    {
+                        ChatMessageDto m = existingChat.messages[i];
+                        if (m != null && !string.IsNullOrWhiteSpace(m.id) && !incomingIds.Contains(m.id))
+                        {
+                            evicted.Add(m);
+                        }
+                    }
+                    if (evicted.Count > 0)
+                    {
+                        SpillChatMessagesToArchiveInternal(evicted);
+                    }
+                }
+
+                // Preserve multi-year focus analytics buckets in cold focus archive
+                if (TryReadEncryptedJson(DesktopSettingsFileName, out DesktopSettingsDto prevDesktop) &&
+                    prevDesktop?.dailyFocusHistory != null && prevDesktop.dailyFocusHistory.Count > 0)
+                {
+                    MergeFocusBucketsIntoArchiveInternal(prevDesktop.dailyFocusHistory);
+                }
+                if (bundle?.desktopSettings?.dailyFocusHistory != null && bundle.desktopSettings.dailyFocusHistory.Count > 0)
+                {
+                    MergeFocusBucketsIntoArchiveInternal(bundle.desktopSettings.dailyFocusHistory);
+                }
+                else if (safe.desktopSettings?.dailyFocusHistory != null && safe.desktopSettings.dailyFocusHistory.Count > 0)
+                {
+                    MergeFocusBucketsIntoArchiveInternal(safe.desktopSettings.dailyFocusHistory);
+                }
+
+                // Non-destructively merge reminders (up to 2,000 local) & quick notes (up to 5,000 local) with LWW + tombstones
+                TasksAndRemindersStateDto existingTasks = TryReadEncryptedJson(TasksAndRemindersFileName, out TasksAndRemindersStateDto loadedTasks) && loadedTasks != null
+                    ? CompanionBackupSerializer.SanitizeTasksAndReminders(loadedTasks, CompanionBackupSerializer.MaxLocalReminders)
+                    : new TasksAndRemindersStateDto();
+                mergedTasks = new TasksAndRemindersStateDto
+                {
+                    todos = safe.todos,
+                    reminders = LanSyncMergeEngine.MergeReminders(
+                        existingTasks.reminders,
+                        safe.reminders,
+                        CompanionBackupSerializer.MaxLocalReminders)
+                };
+
+                List<QuickNoteDto> existingNotes = LoadQuickNotesInternal();
+                mergedNotes = LanSyncMergeEngine.MergeQuickNotes(
+                    existingNotes,
+                    safe.quickNotes,
+                    CompanionBackupSerializer.MaxLocalQuickNotes);
+
                 WriteEncryptedJsonAtomic(CompanionSettingsFileName, safe.settings);
                 WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe.desktopSettings);
                 WriteEncryptedJsonAtomic(ChatHistoryFileName, new ChatHistoryStoreDto
@@ -762,7 +1086,12 @@ namespace JoyfulPascal.Desktop.Storage
                     blocks = safe.memoryBlocks,
                     lastDistilledAtMs = _clock.UtcNowMs
                 });
-                WriteEncryptedJsonAtomic(TasksAndRemindersFileName, tasks);
+                WriteEncryptedJsonAtomic(TasksAndRemindersFileName, mergedTasks);
+                WriteEncryptedJsonAtomic(QuickNotesFileName, new QuickNoteStoreDto
+                {
+                    version = 1,
+                    notes = mergedNotes
+                });
                 if (safe.characterRoster != null)
                 {
                     EnsureSeededRosterDefaults(safe.characterRoster, _clock.UtcNowMs);
@@ -786,7 +1115,8 @@ namespace JoyfulPascal.Desktop.Storage
             if (publishEvents)
             {
                 _eventBus?.Publish(new SettingsUpdatedEvent(safe.settings.Clone(), safe.desktopSettings.Clone()));
-                _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(tasks.Clone()));
+                _eventBus?.Publish(new TasksAndRemindersUpdatedEvent(mergedTasks.Clone()));
+                _eventBus?.Publish(new QuickNotesUpdatedEvent(FilterActiveQuickNotes(mergedNotes)));
                 _eventBus?.Publish(new MemoryMindMapUpdatedEvent(safe.memoryBlocks));
                 if (safe.characterRoster != null)
                 {
@@ -883,6 +1213,201 @@ namespace JoyfulPascal.Desktop.Storage
             return CreateDefaultWelcomeHistory();
         }
 
+        private List<QuickNoteDto> LoadQuickNotesInternal()
+        {
+            if (TryReadEncryptedJson(QuickNotesFileName, out QuickNoteStoreDto store) && store?.notes != null)
+            {
+                return CompanionBackupSerializer.SanitizeQuickNotes(store.notes, CompanionBackupSerializer.MaxLocalQuickNotes);
+            }
+            return new List<QuickNoteDto>();
+        }
+
+        private static List<QuickNoteDto> FilterActiveQuickNotes(List<QuickNoteDto> all)
+        {
+            var active = new List<QuickNoteDto>(all != null ? all.Count : 0);
+            if (all == null) return active;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (all[i] != null && !all[i].deleted) active.Add(all[i].Clone());
+            }
+            return active;
+        }
+
+        private static string GetArchiveMonthKey(long timestampMs)
+        {
+            try
+            {
+                DateTime utc = DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(0L, timestampMs)).UtcDateTime;
+                return utc.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return "1970-01";
+            }
+        }
+
+        private bool TryResolveChatArchiveShardPath(string monthKey, out string fullPath)
+        {
+            fullPath = string.Empty;
+            if (string.IsNullOrEmpty(monthKey) || !ValidArchiveMonthRegex.IsMatch(monthKey)) return false;
+
+            string archiveDir = Path.GetFullPath(Path.Combine(StorageDirectory, ChatArchiveDirectoryName));
+            string fileName = $"chat_archive_{monthKey.Replace('-', '_')}.dat";
+            string candidate = Path.GetFullPath(Path.Combine(archiveDir, fileName));
+            string dirPrefix = archiveDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!candidate.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+
+            fullPath = candidate;
+            return true;
+        }
+
+        private void SpillChatMessagesToArchiveInternal(IEnumerable<ChatMessageDto> evicted)
+        {
+            if (evicted == null) return;
+            var byMonth = new Dictionary<string, List<ChatMessageDto>>(StringComparer.Ordinal);
+            foreach (ChatMessageDto raw in evicted)
+            {
+                if (raw == null || string.IsNullOrWhiteSpace(raw.text)) continue;
+                string monthKey = GetArchiveMonthKey(raw.timestampMs);
+                if (!byMonth.TryGetValue(monthKey, out List<ChatMessageDto> bucket))
+                {
+                    bucket = new List<ChatMessageDto>();
+                    byMonth[monthKey] = bucket;
+                }
+                bucket.Add(raw);
+            }
+
+            if (byMonth.Count == 0) return;
+
+            foreach (var kvp in byMonth)
+            {
+                if (!TryResolveChatArchiveShardPath(kvp.Key, out string shardPath)) continue;
+                var byId = new Dictionary<string, ChatMessageDto>(StringComparer.Ordinal);
+
+                if (TryReadEncryptedJsonAtPath(shardPath, out ChatHistoryStoreDto existingShard) && existingShard?.messages != null)
+                {
+                    List<ChatMessageDto> existingSafe = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(existingShard.messages);
+                    for (int i = 0; i < existingSafe.Count; i++)
+                    {
+                        byId[existingSafe[i].id] = existingSafe[i];
+                    }
+                }
+
+                List<ChatMessageDto> incomingSafe = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(kvp.Value);
+                for (int i = 0; i < incomingSafe.Count; i++)
+                {
+                    ChatMessageDto m = incomingSafe[i];
+                    if (!byId.TryGetValue(m.id, out ChatMessageDto existing) || m.timestampMs >= existing.timestampMs)
+                    {
+                        byId[m.id] = m;
+                    }
+                }
+
+                var merged = new List<ChatMessageDto>(byId.Values);
+                merged.Sort((a, b) =>
+                {
+                    int tsCmp = a.timestampMs.CompareTo(b.timestampMs);
+                    return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+                });
+
+                string archiveDir = Path.GetDirectoryName(shardPath);
+                if (!string.IsNullOrEmpty(archiveDir)) Directory.CreateDirectory(archiveDir);
+                WriteEncryptedJsonAtomicAtPath(shardPath, new ChatHistoryStoreDto
+                {
+                    hasSeeded = true,
+                    messages = merged
+                });
+            }
+        }
+
+        private List<ChatMessageDto> LoadAllChatMessagesMergedInternal()
+        {
+            var byId = new Dictionary<string, ChatMessageDto>(StringComparer.Ordinal);
+
+            string archiveDir = Path.Combine(StorageDirectory, ChatArchiveDirectoryName);
+            if (Directory.Exists(archiveDir))
+            {
+                string[] shardFiles = Directory.GetFiles(archiveDir, "chat_archive_*.dat", SearchOption.TopDirectoryOnly);
+                Array.Sort(shardFiles, StringComparer.Ordinal);
+                for (int f = 0; f < shardFiles.Length; f++)
+                {
+                    if (TryReadEncryptedJsonAtPath(shardFiles[f], out ChatHistoryStoreDto shard) && shard?.messages != null)
+                    {
+                        List<ChatMessageDto> safeShard = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(shard.messages);
+                        for (int i = 0; i < safeShard.Count; i++)
+                        {
+                            byId[safeShard[i].id] = safeShard[i];
+                        }
+                    }
+                }
+            }
+
+            List<ChatMessageDto> hot = LoadChatHistoryInternal();
+            for (int i = 0; i < hot.Count; i++)
+            {
+                byId[hot[i].id] = hot[i];
+            }
+
+            var all = new List<ChatMessageDto>(byId.Values);
+            all.Sort((a, b) =>
+            {
+                int tsCmp = a.timestampMs.CompareTo(b.timestampMs);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+            });
+            return all;
+        }
+
+        private void MergeFocusBucketsIntoArchiveInternal(IEnumerable<DailyFocusBucketDto> incoming)
+        {
+            if (incoming == null) return;
+            var byDate = new Dictionary<string, DailyFocusBucketDto>(StringComparer.Ordinal);
+
+            void Fold(IEnumerable<DailyFocusBucketDto> source)
+            {
+                if (source == null) return;
+                foreach (DailyFocusBucketDto b in source)
+                {
+                    if (b == null || string.IsNullOrWhiteSpace(b.dateIso)) continue;
+                    string iso = b.dateIso.Trim();
+                    if (iso.Length != 10 || !DateTime.TryParseExact(iso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                    {
+                        continue;
+                    }
+                    int mins = Math.Clamp(b.focusMinutes, 0, 1440);
+                    int sess = Math.Clamp(b.sessions, 0, 200);
+                    if (byDate.TryGetValue(iso, out DailyFocusBucketDto existing))
+                    {
+                        existing.focusMinutes = Math.Max(existing.focusMinutes, mins);
+                        existing.sessions = Math.Max(existing.sessions, sess);
+                    }
+                    else
+                    {
+                        byDate[iso] = new DailyFocusBucketDto
+                        {
+                            dateIso = iso,
+                            focusMinutes = mins,
+                            sessions = sess
+                        };
+                    }
+                }
+            }
+
+            if (TryReadEncryptedJson(FocusArchiveFileName, out DailyFocusArchiveStoreDto archive) && archive?.buckets != null)
+            {
+                Fold(archive.buckets);
+            }
+            Fold(incoming);
+
+            if (byDate.Count == 0) return;
+            var sorted = new List<DailyFocusBucketDto>(byDate.Values);
+            sorted.Sort((a, b) => string.CompareOrdinal(a.dateIso, b.dateIso));
+            WriteEncryptedJsonAtomic(FocusArchiveFileName, new DailyFocusArchiveStoreDto
+            {
+                version = 1,
+                buckets = sorted
+            });
+        }
+
         private List<ChatMessageDto> CreateDefaultWelcomeHistory()
         {
             return new List<ChatMessageDto>
@@ -911,9 +1436,13 @@ namespace JoyfulPascal.Desktop.Storage
 
         private bool TryReadEncryptedJson<T>(string fileName, out T result) where T : class
         {
+            return TryReadEncryptedJsonAtPath(Path.Combine(StorageDirectory, fileName), out result);
+        }
+
+        private bool TryReadEncryptedJsonAtPath<T>(string path, out T result) where T : class
+        {
             result = null;
-            string path = Path.Combine(StorageDirectory, fileName);
-            if (!File.Exists(path)) return false;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
 
             try
             {
@@ -946,8 +1475,14 @@ namespace JoyfulPascal.Desktop.Storage
         private void WriteEncryptedJsonAtomic<T>(string fileName, T payload)
         {
             Directory.CreateDirectory(StorageDirectory);
+            WriteEncryptedJsonAtomicAtPath(Path.Combine(StorageDirectory, fileName), payload);
+        }
 
-            string targetPath = Path.Combine(StorageDirectory, fileName);
+        private void WriteEncryptedJsonAtomicAtPath<T>(string targetPath, T payload)
+        {
+            string dir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
             string json = JsonUtility.ToJson(payload, prettyPrint: false);
             byte[] plainBytes = Encoding.UTF8.GetBytes(json);
             byte[] encryptedBytes = _crypto.Protect(plainBytes);

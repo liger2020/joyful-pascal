@@ -65,6 +65,20 @@ namespace JoyfulPascal.Desktop.AI
                     preferBilingualJapanese);
             }
 
+            AssistantActionProposal detectedAction = PersonalAssistantActionParser.DetectFromUserPrompt(
+                input,
+                _clock.LocalNow,
+                _clock.UtcNowMs);
+            if (detectedAction != null)
+            {
+                return FormatReply(
+                    "happy",
+                    "Nod",
+                    $"Certainly! I prepared that for you: {detectedAction.DetailSummary}. Click confirm below whenever you are ready.",
+                    "承知いたしました。ご準備いたしましたので、下の確認ボタンを押してくださいませ。",
+                    preferBilingualJapanese);
+            }
+
             if (ContainsAny(lower, "pomodoro", "focus", "timer", "countdown", "break"))
             {
                 return FormatReply(

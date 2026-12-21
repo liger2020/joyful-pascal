@@ -29,10 +29,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -159,7 +161,10 @@ fun GlassmorphicChatOverlay(
   onMicClick: () -> Unit,
   onToggleTts: () -> Unit,
   onPickStudyImage: (() -> Unit)? = null,
-  onClearStudyImage: (() -> Unit)? = null
+  onClearStudyImage: (() -> Unit)? = null,
+  onLoadOlderMessages: (() -> Unit)? = null,
+  onToggleChatSearch: (() -> Unit)? = null,
+  onChatSearchQueryChanged: ((String) -> Unit)? = null
 ) {
   Surface(
     color = GlassBg,
@@ -231,6 +236,16 @@ fun GlassmorphicChatOverlay(
               onClick = { onOpenStudioTab(6) }
             )
           }
+          if (onToggleChatSearch != null) {
+            item {
+              QuickPromptChip(
+                label = if (state.chatHistoryState.isSearchActive) "✖ Close Search" else "🔎 Search",
+                clickLabel = "Search encrypted chat archive",
+                borderColor = MintAccent.copy(alpha = 0.65f),
+                onClick = onToggleChatSearch
+              )
+            }
+          }
           if (onPickStudyImage != null) {
             item {
               QuickPromptChip(
@@ -293,18 +308,75 @@ fun GlassmorphicChatOverlay(
             }
           }
         } else {
-          LazyColumn(
-            state = listState,
-            modifier = Modifier
-              .fillMaxWidth()
-              .heightIn(min = 95.dp, max = 185.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            items(state.messages, key = { it.id }) { msg ->
-              ChatBubbleItem(
-                msg = msg,
-                characterName = state.settings.characterName
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (state.chatHistoryState.isSearchActive && onChatSearchQueryChanged != null) {
+              OutlinedTextField(
+                value = state.chatHistoryState.searchQuery,
+                onValueChange = onChatSearchQueryChanged,
+                placeholder = { Text("Search encrypted chat archive...", fontSize = 12.sp, color = TextMuted) },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MintAccent, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                  if (state.chatHistoryState.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onChatSearchQueryChanged("") }, modifier = Modifier.size(48.dp)) {
+                      Icon(Icons.Default.Close, contentDescription = "Clear chat search", tint = TextMuted, modifier = Modifier.size(16.dp))
+                    }
+                  }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                  focusedTextColor = TextPrimary,
+                  unfocusedTextColor = TextPrimary,
+                  focusedBorderColor = MintAccent,
+                  unfocusedBorderColor = GlassBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
               )
+            }
+
+            val displayedList = if (state.chatHistoryState.isSearchActive && state.chatHistoryState.searchQuery.isNotBlank()) {
+              state.chatHistoryState.searchResults
+            } else {
+              state.messages
+            }
+
+            LazyColumn(
+              state = listState,
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 95.dp, max = 185.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              if (!state.chatHistoryState.isSearchActive && state.chatHistoryState.hasMoreOlder && onLoadOlderMessages != null) {
+                item(key = "load_older_history_btn") {
+                  QuickPromptChip(
+                    label = if (state.chatHistoryState.isLoadingOlder) {
+                      "Loading older messages..."
+                    } else {
+                      "⬆ Load older (${state.chatHistoryState.totalMessageCount} stored)"
+                    },
+                    clickLabel = "Load older encrypted chat messages",
+                    borderColor = MintAccent.copy(alpha = 0.6f),
+                    textColor = MintAccent,
+                    onClick = onLoadOlderMessages
+                  )
+                }
+              }
+              if (state.chatHistoryState.isSearchActive && state.chatHistoryState.searchQuery.isNotBlank() && displayedList.isEmpty()) {
+                item(key = "search_empty_hint") {
+                  Text(
+                    text = "No archived messages matched \"${state.chatHistoryState.searchQuery}\".",
+                    color = TextMuted,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(6.dp)
+                  )
+                }
+              }
+              items(displayedList, key = { it.id }) { msg ->
+                ChatBubbleItem(
+                  msg = msg,
+                  characterName = state.settings.characterName
+                )
+              }
             }
           }
         }
