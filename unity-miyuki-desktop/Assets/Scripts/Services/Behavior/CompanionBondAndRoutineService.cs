@@ -31,6 +31,8 @@ namespace JoyfulPascal.Desktop.Behavior
         private Func<DateTime> _localClockProvider;
         private CompanionBondStateDto _state;
         private CircadianRoutineSlot _currentSlot;
+        private CircadianRoutineOverride _cachedRoutineOverride;
+        private CompanionMoodKind _cachedMood = CompanionMoodKind.Cozy;
         private int _lastObservedFocusCycles;
         private float _decayAccumulatorSeconds;
         private float _dirtyPersistSeconds;
@@ -42,9 +44,9 @@ namespace JoyfulPascal.Desktop.Behavior
             : CompanionBondStateDto.CreateDefault();
 
         public CircadianRoutineSlot CurrentRoutineSlot => _currentSlot;
-        public CircadianRoutineOverride CurrentRoutineOverride =>
-            CircadianRoutineSchedule.ParseRoutineOverride(_state?.routineOverride);
-        public CompanionMoodKind CurrentMood => CircadianRoutineSchedule.ParseMood(_state?.mood);
+        public CircadianRoutineOverride CurrentRoutineOverride => _cachedRoutineOverride;
+        public CompanionMoodKind CurrentMood => _cachedMood;
+        public int UnlockedRewardCount => _state?.unlockedRewardIds != null ? _state.unlockedRewardIds.Count : 0;
         public float CurrentMoodScore01 => _state != null ? _state.moodScore01 : CircadianRoutineSchedule.DefaultMoodScore01;
         public float CurrentEnergy01 => _state != null ? _state.energy01 : CircadianRoutineSchedule.DefaultEnergy01;
         public int CurrentTrustXp => _state != null ? _state.trustXp : 0;
@@ -71,6 +73,7 @@ namespace JoyfulPascal.Desktop.Behavior
                 : CompanionBondStateDto.CreateDefault();
 
             ReconcileLevelAndMilestoneRewards(_state);
+            SyncCachedEnumFields();
             _currentSlot = ResolveCurrentSlot();
             ApplyVisualAndVoiceBiases();
 
@@ -145,6 +148,7 @@ namespace JoyfulPascal.Desktop.Behavior
             if (_disposed) return;
             string canonical = CircadianRoutineSchedule.FormatRoutineOverride(overrideMode);
             _state.routineOverride = canonical;
+            _cachedRoutineOverride = overrideMode;
             _state.stateUpdatedUtcMs = GetUtcNowMs();
             _currentSlot = ResolveCurrentSlot();
 
@@ -152,6 +156,7 @@ namespace JoyfulPascal.Desktop.Behavior
             if (overrideMode != CircadianRoutineOverride.Auto)
             {
                 _state.mood = CircadianRoutineSchedule.FormatMood(profile.BaselineMood);
+                _cachedMood = profile.BaselineMood;
                 _state.energy01 = Mathf.Clamp01(Mathf.Lerp(_state.energy01, profile.TargetEnergy01, 0.65f));
                 _state.moodScore01 = Mathf.Clamp01(Mathf.Lerp(_state.moodScore01, 0.72f, 0.50f));
             }
@@ -203,6 +208,7 @@ namespace JoyfulPascal.Desktop.Behavior
                 if (!string.Equals(_state.mood, baselineMoodStr, StringComparison.Ordinal))
                 {
                     _state.mood = baselineMoodStr;
+                    _cachedMood = profile.BaselineMood;
                     changed = true;
                 }
             }
@@ -414,6 +420,7 @@ namespace JoyfulPascal.Desktop.Behavior
 
             _state.trustXp = Math.Clamp(_state.trustXp + Math.Max(0, xpDelta), 0, 10_000_000);
             _state.mood = CircadianRoutineSchedule.FormatMood(targetMood);
+            _cachedMood = targetMood;
             _state.moodScore01 = Mathf.Clamp01(_state.moodScore01 + moodBoost);
             _state.energy01 = Mathf.Clamp01(_state.energy01 + energyDelta);
             _state.stateUpdatedUtcMs = Math.Max(_state.stateUpdatedUtcMs + 1L, nowUtcMs);
@@ -536,6 +543,7 @@ namespace JoyfulPascal.Desktop.Behavior
             else if (evt.Phase == PomodoroPhase.FocusWork && !evt.IsPaused)
             {
                 _state.mood = CircadianRoutineSchedule.FormatMood(CompanionMoodKind.Focused);
+                _cachedMood = CompanionMoodKind.Focused;
                 _state.stateUpdatedUtcMs = GetUtcNowMs();
                 ApplyVisualAndVoiceBiases();
                 PublishStateChanged(isExternalSync: false);
@@ -547,10 +555,17 @@ namespace JoyfulPascal.Desktop.Behavior
             if (_disposed || !evt.IsExternalSync || evt.State == null) return;
             _state = CompanionBackupSerializer.SanitizeCompanionBondState(evt.State);
             ReconcileLevelAndMilestoneRewards(_state);
+            SyncCachedEnumFields();
             _currentSlot = ResolveCurrentSlot();
             ApplyVisualAndVoiceBiases();
             _isDirty = false;
             _dirtyPersistSeconds = 0f;
+        }
+
+        private void SyncCachedEnumFields()
+        {
+            _cachedRoutineOverride = CircadianRoutineSchedule.ParseRoutineOverride(_state?.routineOverride);
+            _cachedMood = CircadianRoutineSchedule.ParseMood(_state?.mood);
         }
     }
 }

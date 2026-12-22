@@ -204,9 +204,42 @@ namespace JoyfulPascal.Desktop.Activities
             _vlmUrlOverrideForTests = urlOverride;
         }
 
+        private Func<bool> _higherPriorityBlockedCheck;
+        private Action _onBeforeStartActivity;
+
+        public void BindPriorityArbitration(Func<bool> higherPriorityBlockedCheck, Action onBeforeStartActivity)
+        {
+            _higherPriorityBlockedCheck = higherPriorityBlockedCheck;
+            _onBeforeStartActivity = onBeforeStartActivity;
+        }
+
+        private bool IsBlockedByHigherPriority()
+        {
+            if (_higherPriorityBlockedCheck != null && _higherPriorityBlockedCheck()) return true;
+            return _bridge != null &&
+                   (_bridge.IsAsmrHeadRestActive ||
+                    _bridge.IsDesktopOverlayMode ||
+                    _bridge.IsRhythmCheerActive ||
+                    (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive) ||
+                    _bridge.IsGroupDanceActive);
+        }
+
         public void StartSession(string promptOverride = null, float durationSeconds = DefaultSessionDurationSeconds)
         {
             if (_disposed) return;
+            if (IsBlockedByHigherPriority())
+            {
+                StopSession();
+                return;
+            }
+            _onBeforeStartActivity?.Invoke();
+            _bridge?.YieldLowerPriorityInteractiveStates(
+                cancelRoomNav: true,
+                releaseProp: true,
+                clearToy: true,
+                clearTactile: true,
+                clearHandSign: true,
+                stopRhythmCheer: false);
             EnsureCanvasTexture();
 
             _isActive = true;
@@ -322,7 +355,7 @@ namespace JoyfulPascal.Desktop.Activities
         public void Tick(float dt)
         {
             if (_disposed || !_isActive) return;
-            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            if (IsBlockedByHigherPriority())
             {
                 StopSession();
                 return;

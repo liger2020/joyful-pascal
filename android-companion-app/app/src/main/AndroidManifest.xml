@@ -7,9 +7,13 @@
     <!-- Strictly private RFC-1918 LAN / loopback encrypted companion sync (TCP + Encrypt-then-MAC; usesCleartextTraffic remains false) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Optional rear camera pass-through feed for AR Desk Mode -->
+    <!-- Optional rear camera pass-through feed for AR Desk Mode & opt-in RAM-only front-camera gesture mirror -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+
+    <!-- Normal permission for crisp Pixel VibrationEffect tactile haptics -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Normal permission for 1-tap confirmed native Clock Alarm & Timer Intents -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />

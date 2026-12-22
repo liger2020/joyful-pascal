@@ -8,11 +8,15 @@ import { notifyAndroid } from './expressions.js';
 import { loadFromURL } from './loader.js';
 import { fadeToAction, attachPointerListeners } from './vrmaPlayer.js';
 import { loadStudioRoom } from './rooms.js';
+import { registerArWalkHooks } from './arWalk.js';
+import { registerInteractivePlayHooks } from './interactivePlay.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
 const { renderer } = initScene();
 viewerState.fadeToActionFn = fadeToAction;
+registerArWalkHooks();
+registerInteractivePlayHooks();
 installCompanionBridge();
 attachPointerListeners(renderer);
 attachResizeListener();

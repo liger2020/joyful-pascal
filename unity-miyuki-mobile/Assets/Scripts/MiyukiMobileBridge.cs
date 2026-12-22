@@ -177,6 +177,14 @@ namespace JoyfulPascal.Mobile
                 case "setSoloPracticeDance":
                 case "loadGaussianSplat":
                 case "clearGaussianSplat":
+                case "triggerTouchZone":
+                case "setActiveToy":
+                case "updateToyPointer":
+                case "handProp":
+                case "walkToArPoint":
+                case "cancelArWalk":
+                case "setDeviceTilt":
+                case "triggerPhoneShake":
                     // Accepted gracefully by mobile Vulkan host; extended handlers can bind incrementally.
                     break;
                 default:

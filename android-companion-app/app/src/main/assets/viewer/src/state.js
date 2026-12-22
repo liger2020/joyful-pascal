@@ -75,6 +75,10 @@ export const viewerState = {
   targetFps: 60,
   thermalDprScale: 1.0,
   postFxIntensityScale: 1.0,
+  interactiveIkEnabled: true,
+  toyTrailScale: 1.0,
+  propShadows: true,
+  gestureMirrorAllowed: true,
   pmremEnvTarget: null,
   pmremBakedKey: '',
   hdriEnvCache: {},
@@ -162,6 +166,47 @@ export const viewerState = {
   stopGroupDanceFn: null,
   onGroupStyleRefreshFn: null,
   onResizePostFxFn: null,
+  cancelArWalkFn: null,
+  onArGroundTapFn: null,
+  onInteractivePointerDownFn: null,
+  onInteractivePointerMoveFn: null,
+  onInteractivePointerUpFn: null,
+  onInteractiveTouchHitFn: null,
+  detachInteractivePropFn: null,
+
+  // AR Desk tap-to-walk state
+  arWalk: {
+    isWalking: false,
+    targetX: 0.0,
+    targetZ: 0.0,
+    stridePhase: 0.0,
+    settleTimer: 0.0,
+    facingYaw: 0.0,
+    hasOffset: false,
+  },
+
+  // Phase 3A interactive play state (multi-zone touch, toys, hand props, tilt/shake)
+  interactivePlay: {
+    activeTouchZone: null,
+    touchReactionTimer: 0.0,
+    touchReactionDuration: 1.8,
+    ikReachSide: null,
+    ikReachBlend: 0.0,
+    activeToy: 'none',
+    toyPointerNdcX: 0.0,
+    toyPointerNdcY: 0.15,
+    toyPointerActive: false,
+    toyCatchTimer: 0.0,
+    activeProp: 'none',
+    propUsePhase: 0.0,
+    deviceTiltGoalX: 0.0,
+    deviceTiltGoalY: 0.0,
+    deviceTiltX: 0.0,
+    deviceTiltY: 0.0,
+    shakeTimer: 0.0,
+    shakeIntensity: 0.0,
+    microBoosts: { cheekBlush: 0.0, softCatSmile: 0.0, surprised: 0.0 },
+  },
 
   // Group dance squad state
   groupDance: {

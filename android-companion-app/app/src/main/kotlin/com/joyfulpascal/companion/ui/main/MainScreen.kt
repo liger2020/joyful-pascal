@@ -51,7 +51,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.joyfulpascal.companion.camera.FrontCameraGestureMirrorEffect
 import com.joyfulpascal.companion.data.MessageRole
+import com.joyfulpascal.companion.sensors.CompanionMotionSensorEffect
 import com.joyfulpascal.companion.ui.components.ArCameraPreview
 import com.joyfulpascal.companion.ui.components.AssistantActionConfirmCard
 import com.joyfulpascal.companion.ui.components.AvatarStateStrip
@@ -77,6 +79,7 @@ fun MainScreen(
   onWidgetActionConsumed: () -> Unit = {}
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val listState = rememberLazyListState()
@@ -134,6 +137,16 @@ fun MainScreen(
     if (granted) viewModel.setEnvironmentPreset("AR Desk Mode") else viewModel.onCameraPermissionDenied()
   }
 
+  val gestureMirrorPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (granted) {
+      viewModel.interactivePlay.setFrontCameraGestureMirrorEnabled(true)
+    } else {
+      viewModel.interactivePlay.onGestureMirrorError("Camera permission required for opt-in Gesture Mirror.")
+    }
+  }
+
   val requestMicVoice: () -> Unit = {
     val hasPerm = ContextCompat.checkSelfPermission(
       context,
@@ -155,7 +168,29 @@ fun MainScreen(
     }
   }
 
+  val requestGestureMirrorToggle: (Boolean) -> Unit = { enable ->
+    if (enable) {
+      val hasCameraPerm = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA
+      ) == PackageManager.PERMISSION_GRANTED
+      if (hasCameraPerm) {
+        viewModel.interactivePlay.setFrontCameraGestureMirrorEnabled(true)
+      } else {
+        gestureMirrorPermissionLauncher.launch(Manifest.permission.CAMERA)
+      }
+    } else {
+      viewModel.interactivePlay.setFrontCameraGestureMirrorEnabled(false)
+    }
+  }
+
   val isArDeskMode = state.settings.environmentPreset == "AR Desk Mode"
+
+  CompanionMotionSensorEffect(
+    enabled = interactivePlayState.motionSensorsEnabled,
+    onTiltChanged = viewModel.interactivePlay::onDeviceTilt,
+    onGentleShake = viewModel.interactivePlay::onPhoneShake
+  )
 
   LaunchedEffect(widgetActionToken) {
     val token = MiyukiQuickWidgetProvider.sanitizeWidgetAction(widgetActionToken)
@@ -199,6 +234,17 @@ fun MainScreen(
       isTransparent = isArDeskMode
     )
 
+    // Placed strictly after ArCameraPreview and gated on both preset & active rear camera state
+    // so rear Camera2 disposal completes before front-camera gesture mirror opens.
+    FrontCameraGestureMirrorEffect(
+      enabled = interactivePlayState.frontCameraGestureMirrorEnabled,
+      isArDeskActive = isArDeskMode || state.isCameraActive,
+      isSevereThermal = state.performanceTier == "severe",
+      onGestureDetected = viewModel.interactivePlay::onGestureMirrorDetected,
+      onActiveChanged = viewModel.interactivePlay::onGestureMirrorActiveChanged,
+      onError = viewModel.interactivePlay::onGestureMirrorError
+    )
+
     Column(
       modifier = Modifier
         .fillMaxSize()
@@ -216,7 +262,8 @@ fun MainScreen(
           onRefreshNano = viewModel::refreshGeminiNanoStatus,
           onSelectCamera = viewModel::setCameraPreset,
           onTogglePureAvatar = viewModel::togglePureAvatarMode,
-          onOpenStudio = { viewModel.setStudioSheetOpen(true) }
+          onOpenStudio = { viewModel.setStudioSheetOpen(true) },
+          isGestureMirrorActive = interactivePlayState.isGestureMirrorActive
         )
 
         if (!state.isPureAvatarMode) {
@@ -326,7 +373,8 @@ fun MainScreen(
         },
         onRequestArDeskMode = requestArDeskMode,
         onPickGaussianSplat = { splatFilePickerLauncher.launch(arrayOf("*/*")) },
-        onPickCreatorPack = { creatorPackPickerLauncher.launch(arrayOf("*/*")) }
+        onPickCreatorPack = { creatorPackPickerLauncher.launch(arrayOf("*/*")) },
+        onRequestGestureMirrorToggle = requestGestureMirrorToggle
       )
     }
   }

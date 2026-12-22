@@ -54,7 +54,12 @@ namespace JoyfulPascal.Miyuki.Core
         private GameObject _trailContainer;
         private GameObject _sparkleContainer;
 
+        private static readonly int ShaderIdBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int ShaderIdColor = Shader.PropertyToID("_Color");
+        private static readonly int ShaderIdEmissionColor = Shader.PropertyToID("_EmissionColor");
+
         private CursorToyKind _activeToy = CursorToyKind.None;
+        private CursorToyKind _syncedTrailColorToy = CursorToyKind.None;
         private bool _isPausedForActivity;
         private bool _wasDrivingLookAt;
         private Vector3 _goalWorldPos;
@@ -688,14 +693,18 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_visualRoot == null) return;
             bool any = _activeToy != CursorToyKind.None && !_isPausedForActivity;
-            _visualRoot.SetActive(any);
-            if (_fireflyGroup != null) _fireflyGroup.SetActive(_activeToy == CursorToyKind.GlowingFirefly);
-            if (_paperPlaneGroup != null) _paperPlaneGroup.SetActive(_activeToy == CursorToyKind.PaperPlane);
-            if (_floatingPenGroup != null) _floatingPenGroup.SetActive(_activeToy == CursorToyKind.FloatingPen);
-            if (_trailContainer != null) _trailContainer.SetActive(any);
+            if (_visualRoot.activeSelf != any) _visualRoot.SetActive(any);
+            if (_fireflyGroup != null && _fireflyGroup.activeSelf != (_activeToy == CursorToyKind.GlowingFirefly))
+                _fireflyGroup.SetActive(_activeToy == CursorToyKind.GlowingFirefly);
+            if (_paperPlaneGroup != null && _paperPlaneGroup.activeSelf != (_activeToy == CursorToyKind.PaperPlane))
+                _paperPlaneGroup.SetActive(_activeToy == CursorToyKind.PaperPlane);
+            if (_floatingPenGroup != null && _floatingPenGroup.activeSelf != (_activeToy == CursorToyKind.FloatingPen))
+                _floatingPenGroup.SetActive(_activeToy == CursorToyKind.FloatingPen);
+            if (_trailContainer != null && _trailContainer.activeSelf != any) _trailContainer.SetActive(any);
 
-            if (any)
+            if (any && _syncedTrailColorToy != _activeToy)
             {
+                _syncedTrailColorToy = _activeToy;
                 (Color baseCol, Color emissCol) = _activeToy switch
                 {
                     CursorToyKind.PaperPlane => (new Color(0.68f, 0.94f, 1.0f, 1f), new Color(0.55f, 1.45f, 2.0f, 1f)),
@@ -706,9 +715,9 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     Material m = _trailMaterials[i];
                     if (m == null) continue;
-                    if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", baseCol);
-                    if (m.HasProperty("_Color")) m.SetColor("_Color", baseCol);
-                    if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", emissCol);
+                    if (m.HasProperty(ShaderIdBaseColor)) m.SetColor(ShaderIdBaseColor, baseCol);
+                    if (m.HasProperty(ShaderIdColor)) m.SetColor(ShaderIdColor, baseCol);
+                    if (m.HasProperty(ShaderIdEmissionColor)) m.SetColor(ShaderIdEmissionColor, emissCol);
                 }
             }
         }
@@ -1018,6 +1027,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void Dispose()
         {
             _activeToy = CursorToyKind.None;
+            _syncedTrailColorToy = CursorToyKind.None;
             for (int i = _ownedObjects.Count - 1; i >= 0; i--)
             {
                 UnityEngine.Object obj = _ownedObjects[i];

@@ -144,7 +144,7 @@ namespace JoyfulPascal.Miyuki.Core
             _cachedHairSpringRoots.Clear();
         }
 
-        public void NotifyBlockedByActivity()
+        public void NotifyBlockedByActivity(MiyukiAvatarPoseCompositor poseCompositor = null, Transform rootTf = null)
         {
             _handReachActive = false;
             _handReachExplicitHold = false;
@@ -158,6 +158,10 @@ namespace JoyfulPascal.Miyuki.Core
             _activeIntensity01 = 0f;
             _activeHeadAdditiveEulerDeg = Vector3.zero;
             _currentFacialOverlay = default;
+            if (poseCompositor != null && rootTf != null)
+            {
+                poseCompositor.SetTouchSpringWorldPoint(rootTf, Vector3.zero, false);
+            }
         }
 
         /// <summary>
@@ -537,7 +541,7 @@ namespace JoyfulPascal.Miyuki.Core
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
             if (isDanceBlocked)
             {
-                NotifyBlockedByActivity();
+                NotifyBlockedByActivity(poseCompositor, rootTf);
                 return;
             }
 

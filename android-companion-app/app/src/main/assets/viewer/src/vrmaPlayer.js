@@ -219,6 +219,9 @@ export async function loadVrmaDance(url, displayName, loop = true) {
 
     morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
     morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
+    if (typeof viewerState.cancelArWalkFn === 'function') {
+      viewerState.cancelArWalkFn(true);
+    }
     viewerState.isSoloPracticeDanceActive = false;
     viewerState.soloPracticeElapsedSec = 0;
     currentVRM.humanoid.autoUpdateHumanBones = true;
@@ -408,6 +411,9 @@ let isPointerDragging = false;
 let isPointerDown = false;
 let pointerDownHitAvatar = false;
 let isHeadpatDragging = false;
+let isToyDragging = false;
+let hadMultiTouch = false;
+const activePointerIds = new Set();
 let headpatStrokeTime = 0;
 let lastHeadpatDispatchTime = 0;
 let lastPointerMoveTime = 0;
@@ -461,9 +467,22 @@ export function attachPointerListeners(renderer) {
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (viewerState.isPoseFrozen) return;
+    activePointerIds.add(e.pointerId);
+    if (activePointerIds.size > 1) {
+      hadMultiTouch = true;
+      if (isToyDragging && typeof viewerState.onInteractivePointerUpFn === 'function') {
+        viewerState.onInteractivePointerUpFn();
+      }
+      isToyDragging = false;
+      isHeadpatDragging = false;
+      if (controls) controls.enabled = true;
+      return;
+    }
+    hadMultiTouch = false;
     isPointerDown = true;
     isPointerDragging = false;
     isHeadpatDragging = false;
+    isToyDragging = false;
     pointerDownHitAvatar = false;
     headpatStrokeTime = 0;
     viewerState.headpatVelocity = 0;
@@ -471,6 +490,16 @@ export function attachPointerListeners(renderer) {
     lastPointerPos = { x: e.clientX, y: e.clientY };
     pointerDownTime = performance.now();
     lastPointerMoveTime = pointerDownTime;
+
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+
+    if (typeof viewerState.onInteractivePointerDownFn === 'function' && viewerState.onInteractivePointerDownFn(ndcX, ndcY)) {
+      isToyDragging = true;
+      if (controls) controls.enabled = false;
+      return;
+    }
 
     const hit = updateTouchSpringCollider(e.clientX, e.clientY, true);
     if (hit) {
@@ -484,6 +513,7 @@ export function attachPointerListeners(renderer) {
 
   renderer.domElement.addEventListener('pointermove', (e) => {
     if (viewerState.isPoseFrozen) return;
+    if (hadMultiTouch || activePointerIds.size > 1) return;
     if (!isPointerDown) {
       if (e.pointerType === 'mouse' && viewerState.currentModelRoot && skinnedMeshes.length > 0) {
         updateTouchSpringCollider(e.clientX, e.clientY, true);
@@ -491,6 +521,18 @@ export function attachPointerListeners(renderer) {
       return;
     }
     if (!pointerDownPos) return;
+
+    if (isToyDragging) {
+      if (controls) controls.enabled = false;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndcX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const ndcY = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      if (typeof viewerState.onInteractivePointerMoveFn === 'function') {
+        viewerState.onInteractivePointerMoveFn(ndcX, ndcY);
+      }
+      isPointerDragging = true;
+      return;
+    }
 
     const dx = e.clientX - pointerDownPos.x;
     const dy = e.clientY - pointerDownPos.y;
@@ -535,10 +577,16 @@ export function attachPointerListeners(renderer) {
   });
 
   const handlePointerEnd = (e) => {
+    activePointerIds.delete(e.pointerId);
+    const wasMultiTouch = hadMultiTouch || activePointerIds.size > 0;
+    if (activePointerIds.size === 0) {
+      hadMultiTouch = false;
+    }
     if (viewerState.isPoseFrozen) {
       isPointerDown = false;
       isPointerDragging = false;
       isHeadpatDragging = false;
+      isToyDragging = false;
       pointerDownHitAvatar = false;
       pointerDownPos = null;
       if (controls) controls.enabled = true;
@@ -548,11 +596,28 @@ export function attachPointerListeners(renderer) {
     isPointerDown = false;
     if (controls) controls.enabled = true;
     const wasHeadpatDragging = isHeadpatDragging;
+    const wasToyDragging = isToyDragging;
     isHeadpatDragging = false;
+    isToyDragging = false;
     pointerDownHitAvatar = false;
     viewerState.headpatVelocity = 0;
     lastPointerPos = null;
     updateTouchSpringCollider(0, 0, false);
+
+    if (wasToyDragging) {
+      if (typeof viewerState.onInteractivePointerUpFn === 'function') {
+        viewerState.onInteractivePointerUpFn();
+      }
+      isPointerDragging = false;
+      pointerDownPos = null;
+      return;
+    }
+
+    if (e && e.type === 'pointercancel') {
+      isPointerDragging = false;
+      pointerDownPos = null;
+      return;
+    }
 
     if (isPointerDragging) {
       isPointerDragging = false;
@@ -574,18 +639,36 @@ export function attachPointerListeners(renderer) {
     const elapsed = performance.now() - pointerDownTime;
     pointerDownPos = null;
 
-    if (dist > 14 || elapsed > 360) return;
+    if (wasMultiTouch || dist > 14 || elapsed > 360) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
-    pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pointerNDC.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    pointerNDC.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
 
     raycaster.setFromCamera(pointerNDC, camera);
     const hits = raycaster.intersectObjects(skinnedMeshes, true);
-    if (hits.length === 0) return;
+    if (hits.length === 0) {
+      // Empty AR desk space tap -> disambiguated y=0 tap-to-walk (<12px drag & <220ms)
+      if (viewerState.isArPassthrough && typeof viewerState.onArGroundTapFn === 'function') {
+        if (viewerState.onArGroundTapFn(pointerNDC.x, pointerNDC.y, dist, elapsed, wasMultiTouch)) {
+          spawnTouchRipple(e.clientX, e.clientY);
+        }
+      }
+      return;
+    }
 
     spawnTouchRipple(e.clientX, e.clientY);
-    const hitY = hits[0].point.y;
+    const hitPoint = hits[0].point;
+    const hitY = hitPoint.y;
+
+    if (typeof viewerState.onInteractiveTouchHitFn === 'function') {
+      const zone = viewerState.onInteractiveTouchHitFn(hitPoint);
+      if (zone === 'headpat' || hitY >= 1.50) {
+        viewerState.headPatTimer = Math.max(viewerState.headPatTimer, 2.4);
+        window.CompanionBridge?.setGesture('Headpat_React', 2.0);
+      }
+      return;
+    }
 
     if (hitY >= 1.50) {
       viewerState.headPatTimer = 2.4;
@@ -611,6 +694,134 @@ const _qDelta = new THREE.Quaternion();
 const _qAxis = new THREE.Quaternion();
 const _vAxisTemp = new THREE.Vector3();
 const _qInvWorld = new THREE.Quaternion();
+const _qParentWorld = new THREE.Quaternion();
+const _qInvParentWorld = new THREE.Quaternion();
+const _qRootWorld = new THREE.Quaternion();
+const _qInvRootWorld = new THREE.Quaternion();
+const _qWorldDelta = new THREE.Quaternion();
+const _eulerChar = new THREE.Euler(0, 0, 0, 'XYZ');
+
+// Per-frame post-mixer bone override baselines so Three.js PropertyMixer constant-track caching
+// and leg-less Idle clips NEVER accumulate deltas or leave arms/legs stuck across transitions.
+// Flat parallel pooled arrays eliminate per-frame Quaternion/Vector3 AND Map-iterator tuple allocations.
+const _postMixerQuatBones = [];
+const _postMixerQuatVals = [];
+let _postMixerQuatCount = 0;
+const _postMixerPosBones = [];
+const _postMixerPosVals = [];
+let _postMixerPosCount = 0;
+
+/**
+ * Records a bone's pre-override quaternion (and optional position) once per frame before procedural
+ * interactive layers (AR walk, 2-bone IK, props, tilt/shake) mutate it.
+ * @param {THREE.Object3D} bone
+ * @param {boolean} [includePosition=false]
+ */
+export function recordPostMixerBoneBaseline(bone, includePosition = false) {
+  if (!bone || !bone.quaternion) return;
+  let foundQ = false;
+  for (let i = 0; i < _postMixerQuatCount; i++) {
+    if (_postMixerQuatBones[i] === bone) {
+      foundQ = true;
+      break;
+    }
+  }
+  if (!foundQ) {
+    let slotQ = _postMixerQuatVals[_postMixerQuatCount];
+    if (!slotQ) {
+      slotQ = new THREE.Quaternion();
+      _postMixerQuatVals[_postMixerQuatCount] = slotQ;
+    }
+    _postMixerQuatBones[_postMixerQuatCount] = bone;
+    slotQ.copy(bone.quaternion);
+    _postMixerQuatCount++;
+  }
+  if (includePosition && bone.position) {
+    let foundP = false;
+    for (let i = 0; i < _postMixerPosCount; i++) {
+      if (_postMixerPosBones[i] === bone) {
+        foundP = true;
+        break;
+      }
+    }
+    if (!foundP) {
+      let slotP = _postMixerPosVals[_postMixerPosCount];
+      if (!slotP) {
+        slotP = new THREE.Vector3();
+        _postMixerPosVals[_postMixerPosCount] = slotP;
+      }
+      _postMixerPosBones[_postMixerPosCount] = bone;
+      slotP.copy(bone.position);
+      _postMixerPosCount++;
+    }
+  }
+}
+
+/**
+ * Drops tracked baselines for specific bones (used when intentionally resetting lower-body pose
+ * from a seated clip to standing rest pose).
+ * @param {THREE.Object3D} bone
+ */
+export function forgetPostMixerBoneBaseline(bone) {
+  if (!bone) return;
+  for (let i = 0; i < _postMixerQuatCount; i++) {
+    if (_postMixerQuatBones[i] === bone) {
+      const last = _postMixerQuatCount - 1;
+      if (i !== last) {
+        _postMixerQuatBones[i] = _postMixerQuatBones[last];
+        _postMixerQuatVals[i].copy(_postMixerQuatVals[last]);
+      }
+      _postMixerQuatBones[last] = null;
+      _postMixerQuatCount = last;
+      break;
+    }
+  }
+  for (let i = 0; i < _postMixerPosCount; i++) {
+    if (_postMixerPosBones[i] === bone) {
+      const last = _postMixerPosCount - 1;
+      if (i !== last) {
+        _postMixerPosBones[i] = _postMixerPosBones[last];
+        _postMixerPosVals[i].copy(_postMixerPosVals[last]);
+      }
+      _postMixerPosBones[last] = null;
+      _postMixerPosCount = last;
+      break;
+    }
+  }
+}
+
+/**
+ * Restores all bones touched by post-mixer interactive layers back to their clean pre-override
+ * mixer baseline at the start of the next non-frozen animation tick.
+ */
+export function restorePostMixerBoneOverrides() {
+  for (let i = 0; i < _postMixerQuatCount; i++) {
+    const bone = _postMixerQuatBones[i];
+    if (bone && bone.quaternion) {
+      bone.quaternion.copy(_postMixerQuatVals[i]);
+    }
+    _postMixerQuatBones[i] = null;
+  }
+  _postMixerQuatCount = 0;
+  for (let i = 0; i < _postMixerPosCount; i++) {
+    const bone = _postMixerPosBones[i];
+    if (bone && bone.position) {
+      bone.position.copy(_postMixerPosVals[i]);
+    }
+    _postMixerPosBones[i] = null;
+  }
+  _postMixerPosCount = 0;
+}
+
+/**
+ * Clears any saved post-mixer bone baselines without mutating bones (called on model unload).
+ */
+export function clearPostMixerBoneOverrides() {
+  for (let i = 0; i < _postMixerQuatCount; i++) _postMixerQuatBones[i] = null;
+  _postMixerQuatCount = 0;
+  for (let i = 0; i < _postMixerPosCount; i++) _postMixerPosBones[i] = null;
+  _postMixerPosCount = 0;
+}
 
 /**
  * Applies character-world yaw/pitch look-at deltas in bone-local coordinate space.
@@ -678,4 +889,42 @@ export function applyAdditiveWorldDelta(boneName, rx, ry, rz) {
     _qDelta.multiply(_qAxis);
   }
   bone.quaternion.multiply(_qDelta);
+}
+
+/**
+ * Applies a rotation delta specified in character-root space (`+Z` forward, `+Y` up, `+X` avatar left)
+ * directly in the bone's live parent frame (pre-multiplying `q_local` so animated bones rotate around
+ * true character axes regardless of T-pose/A-pose bind orientation or AR walk yaw).
+ * @param {string} boneName
+ * @param {number} rx
+ * @param {number} ry
+ * @param {number} rz
+ */
+export function applyCharacterWorldDelta(boneName, rx, ry, rz) {
+  const bone = boneMap[boneName];
+  if (!bone) return;
+  if (Math.abs(rx) <= 1e-5 && Math.abs(ry) <= 1e-5 && Math.abs(rz) <= 1e-5) return;
+
+  recordPostMixerBoneBaseline(bone);
+  _eulerChar.set(rx, ry, rz, 'XYZ');
+  _qDelta.setFromEuler(_eulerChar);
+
+  const root = viewerState.currentModelRoot;
+  if (root && typeof root.getWorldQuaternion === 'function') {
+    root.getWorldQuaternion(_qRootWorld);
+    _qInvRootWorld.copy(_qRootWorld).invert();
+    _qWorldDelta.copy(_qRootWorld).multiply(_qDelta).multiply(_qInvRootWorld);
+  } else {
+    _qWorldDelta.copy(_qDelta);
+  }
+
+  if (bone.parent && typeof bone.parent.getWorldQuaternion === 'function') {
+    bone.parent.updateWorldMatrix(true, false);
+    bone.parent.getWorldQuaternion(_qParentWorld);
+    _qInvParentWorld.copy(_qParentWorld).invert();
+    _qAxis.copy(_qInvParentWorld).multiply(_qWorldDelta).multiply(_qParentWorld);
+    bone.quaternion.premultiply(_qAxis);
+  } else {
+    bone.quaternion.premultiply(_qWorldDelta);
+  }
 }

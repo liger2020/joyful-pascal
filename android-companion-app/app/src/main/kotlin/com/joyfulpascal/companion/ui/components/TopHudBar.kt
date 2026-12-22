@@ -63,7 +63,8 @@ fun TopHudBar(
   onRefreshNano: () -> Unit,
   onSelectCamera: (String) -> Unit,
   onTogglePureAvatar: () -> Unit,
-  onOpenStudio: () -> Unit
+  onOpenStudio: () -> Unit,
+  isGestureMirrorActive: Boolean = false
 ) {
   if (state.isPureAvatarMode) {
     Row(
@@ -223,6 +224,31 @@ fun TopHudBar(
                 text = "AR Camera Active",
                 color = Color(0xFFECFDF5),
                 fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+              )
+            }
+          } else if (isGestureMirrorActive) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFF1E3A8A))
+                .border(1.dp, MintAccent, RoundedCornerShape(999.dp))
+                .semantics { contentDescription = "Front Camera Gesture Mirror Active, On-device RAM-only" }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(8.dp)
+                  .clip(CircleShape)
+                  .background(MintAccent)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Gesture Mirror • RAM",
+                color = Color(0xFFEFF6FF),
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold
               )
             }

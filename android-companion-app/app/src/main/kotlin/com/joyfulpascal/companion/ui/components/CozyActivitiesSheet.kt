@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.CozyActivitiesUiState
 import com.joyfulpascal.companion.ai.RpsMove
+import com.joyfulpascal.companion.ui.main.InteractivePlayUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -47,7 +48,16 @@ fun CozyActivitiesSheet(
   onStartRpsMatch: () -> Unit,
   onPlayRpsMove: (RpsMove) -> Unit,
   onBackToStudio: () -> Unit,
-  onTickTriviaSecond: () -> Unit = {}
+  onTickTriviaSecond: () -> Unit = {},
+  interactivePlayState: InteractivePlayUiState = InteractivePlayUiState(),
+  isArDeskMode: Boolean = false,
+  onSelectToy: (String) -> Unit = {},
+  onSelectProp: (String) -> Unit = {},
+  onToggleMotionSensors: (Boolean) -> Unit = {},
+  onToggleHaptics: (Boolean) -> Unit = {},
+  onToggleGestureMirror: (Boolean) -> Unit = {},
+  onCancelArWalk: () -> Unit = {},
+  onRequestArDeskMode: (Boolean) -> Unit = {}
 ) {
   LaunchedEffect(activityState.trivia.isActive, activityState.trivia.isComplete) {
     while (activityState.trivia.isActive && !activityState.trivia.isComplete) {
@@ -116,19 +126,41 @@ fun CozyActivitiesSheet(
           selectedLabelColor = Color.White
         )
       )
+      FilterChip(
+        selected = activityState.selectedActivityTab == 2,
+        onClick = { onSelectActivityTab(2) },
+        label = { Text("Mobile & AR Play", fontSize = 12.sp) },
+        modifier = Modifier
+          .defaultMinSize(minHeight = 48.dp)
+          .semantics { contentDescription = "Open Mobile Toys, Props, Sensors, AR Walk and Gesture Mirror" },
+        colors = FilterChipDefaults.filterChipColors(
+          selectedContainerColor = RoyalBlue,
+          selectedLabelColor = Color.White
+        )
+      )
     }
 
-    if (activityState.selectedActivityTab == 0) {
-      TriviaBlitzCard(
+    when (activityState.selectedActivityTab) {
+      0 -> TriviaBlitzCard(
         state = activityState,
         onStartTriviaBlitz = onStartTriviaBlitz,
         onSubmitTriviaAnswer = onSubmitTriviaAnswer
       )
-    } else {
-      RpsQuickPlayCard(
+      1 -> RpsQuickPlayCard(
         state = activityState,
         onStartRpsMatch = onStartRpsMatch,
         onPlayRpsMove = onPlayRpsMove
+      )
+      else -> InteractivePlayControlsCard(
+        playState = interactivePlayState,
+        isArDeskMode = isArDeskMode,
+        onSelectToy = onSelectToy,
+        onSelectProp = onSelectProp,
+        onToggleMotionSensors = onToggleMotionSensors,
+        onToggleHaptics = onToggleHaptics,
+        onToggleGestureMirror = onToggleGestureMirror,
+        onCancelArWalk = onCancelArWalk,
+        onRequestArDeskMode = onRequestArDeskMode
       )
     }
   }

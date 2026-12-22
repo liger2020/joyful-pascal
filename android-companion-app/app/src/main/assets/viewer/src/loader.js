@@ -32,7 +32,11 @@ import {
   ensureBoneAngleState,
   notifyAndroid,
 } from './expressions.js';
-import { stopVrmaDance, loadSkeletalAnimations } from './vrmaPlayer.js';
+import {
+  stopVrmaDance,
+  loadSkeletalAnimations,
+  clearPostMixerBoneOverrides,
+} from './vrmaPlayer.js';
 
 /**
  * Creates a GLTFLoader pre-registered with VRMLoaderPlugin.
@@ -48,9 +52,16 @@ export function createGLTFLoader() {
  * Disposes and unmounts any currently loaded avatar model and resets rig maps.
  */
 export function clearCurrentModel() {
+  if (typeof viewerState.cancelArWalkFn === 'function') {
+    viewerState.cancelArWalkFn(true);
+  }
+  if (typeof viewerState.detachInteractivePropFn === 'function') {
+    viewerState.detachInteractivePropFn();
+  }
   if (typeof viewerState.stopGroupDanceFn === 'function') {
     viewerState.stopGroupDanceFn(true);
   }
+  clearPostMixerBoneOverrides();
   stopVrmaDance(true);
   if (viewerState.animationMixer) {
     viewerState.animationMixer.stopAllAction();

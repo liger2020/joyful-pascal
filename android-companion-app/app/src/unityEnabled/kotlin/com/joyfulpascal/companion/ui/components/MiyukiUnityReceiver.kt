@@ -64,6 +64,19 @@ object MiyukiUnityReceiver {
   }
 
   @JvmStatic
+  fun touchZone(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    val cleanZone = MiyukiBridgeScriptBuilder.extractTouchZoneFromPayload(payloadJson)
+    mainHandler.post { activeCallbacks?.onAvatarTouched?.invoke(cleanZone) }
+  }
+
+  @JvmStatic
+  fun onArWalkStateChanged(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    mainHandler.post { activeController?.notifyArWalkStateChanged(payloadJson) }
+  }
+
+  @JvmStatic
   fun onVrmaDanceStateChanged(payloadJson: String) {
     if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     mainHandler.post {

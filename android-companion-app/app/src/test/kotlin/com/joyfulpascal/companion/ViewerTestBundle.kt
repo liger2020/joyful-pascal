@@ -21,6 +21,8 @@ object ViewerTestBundle {
     "vrmaPlayer.js",
     "loader.js",
     "groupDance.js",
+    "arWalk.js",
+    "interactivePlay.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

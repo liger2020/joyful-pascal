@@ -440,13 +440,15 @@ namespace JoyfulPascal.Companion
             bool groupDancing = IsGroupDanceActiveInternal();
             bool isAsmrHeadRest = PoseCompositor.IsAsmrHeadRestPoseActive ||
                                   (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
-            _clickableRoomObjectController?.SetModeHidden(dancing || groupDancing || isArPassthrough || isAsmrHeadRest);
+            bool isRhythmActive = IsRhythmCheerActive && !groupDancing && !isAsmrHeadRest;
+            _clickableRoomObjectController?.SetModeHidden(dancing || groupDancing || isArPassthrough || isAsmrHeadRest || isRhythmActive);
             if (dancing)
             {
                 _wasLivePoseOverrideActive = false;
                 _cursorToyController?.NotifyBlockedByActivity(ikController);
-                _tactilePlayController?.NotifyBlockedByActivity();
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
                 _interactivePropController?.NotifyBlockedByActivity(ikController);
+                _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
                 _handPoseController?.NotifyBlockedByActivity();
                 _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
                 ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
@@ -469,12 +471,14 @@ namespace JoyfulPascal.Companion
             {
                 _wasLivePoseOverrideActive = true;
                 _cursorToyController?.NotifyBlockedByActivity(ikController);
-                _tactilePlayController?.NotifyBlockedByActivity();
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
                 _interactivePropController?.NotifyBlockedByActivity(ikController);
+                _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
                 _handPoseController?.NotifyBlockedByActivity();
                 _rhythmCheerController?.NotifyBlockedByActivity();
                 _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
                 ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
+                ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
                 ApplyLivePoseOverrideFrame(rootTf, livePoseFrame);
             }
             else
@@ -487,6 +491,23 @@ namespace JoyfulPascal.Companion
                     {
                         ExpressionController.OnSeatedModeChanged(true, vrmInstance, characterMesh, characterMeshes);
                     }
+                }
+                if (groupDancing)
+                {
+                    _cursorToyController?.NotifyBlockedByActivity(ikController);
+                    _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
+                    _interactivePropController?.NotifyBlockedByActivity(ikController);
+                    _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
+                    _handPoseController?.NotifyBlockedByActivity();
+                    _rhythmCheerController?.NotifyBlockedByActivity();
+                    _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
+                    ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
+                    ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
+                }
+                else if (isAsmrHeadRest)
+                {
+                    _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
+                    _rhythmCheerController?.NotifyBlockedByActivity();
                 }
                 PoseCompositor.EvaluateGesturePose(
                     dt,
@@ -502,18 +523,19 @@ namespace JoyfulPascal.Companion
                     Vector2.zero);
                 PoseCompositor.ApplySeatedLowerBodyPoseIfActive(rootTf, characterAnimator, isSeatedMode, currentGesture);
                 PoseCompositor.EvaluateRuntimeSeatedArmIk(dt, ikController, isSeatedMode, currentGesture);
-                _roomNavigationController?.StepNavigationAndPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, cameraDirector, _isOverlayMode, groupDancing || isAsmrHeadRest, SetSeatedMode);
-                _cursorToyController?.StepToyAndLookAt(dt, rootTf, ikController, isSeatedMode, groupDancing || isAsmrHeadRest, mainCamera != null ? mainCamera : Camera.main);
-                _interactivePropController?.StepPropLookAt(dt, rootTf, ikController, isSeatedMode, groupDancing || isAsmrHeadRest);
-                bool suppressRoomLookAt = groupDancing || isAsmrHeadRest ||
+                bool lowerBlocked = groupDancing || isAsmrHeadRest || isRhythmActive;
+                _roomNavigationController?.StepNavigationAndPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, cameraDirector, _isOverlayMode, lowerBlocked, SetSeatedMode);
+                _cursorToyController?.StepToyAndLookAt(dt, rootTf, ikController, isSeatedMode, lowerBlocked, mainCamera != null ? mainCamera : Camera.main);
+                _interactivePropController?.StepPropLookAt(dt, rootTf, ikController, isSeatedMode, lowerBlocked);
+                bool suppressRoomLookAt = lowerBlocked ||
                                           (_cursorToyController != null && _cursorToyController.IsActive) ||
                                           (_interactivePropController != null && _interactivePropController.IsActive);
                 _clickableRoomObjectController?.StepGlanceLookAt(dt, ikController, suppressRoomLookAt);
                 PoseCompositor.ApplyLookAtOverlay(dt, rootTf, ikController, CurrentLiveliness, isThinking);
-                _tactilePlayController?.StepPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmrHeadRest, isSpeaking, groupDancing);
-                _interactivePropController?.StepPropPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmrHeadRest, groupDancing);
-                _handPoseController?.StepPresentationPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, groupDancing || isAsmrHeadRest);
-                bool suppressToyArm = groupDancing || isAsmrHeadRest ||
+                _tactilePlayController?.StepPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmrHeadRest, isSpeaking, groupDancing || isRhythmActive);
+                _interactivePropController?.StepPropPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmrHeadRest, groupDancing || isRhythmActive);
+                _handPoseController?.StepPresentationPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, lowerBlocked);
+                bool suppressToyArm = lowerBlocked ||
                                       (_tactilePlayController != null && _tactilePlayController.IsHandReachActive) ||
                                       (_interactivePropController != null && _interactivePropController.IsActive) ||
                                       (_handPoseController != null && _handPoseController.IsActive);
@@ -522,7 +544,7 @@ namespace JoyfulPascal.Companion
                 ExpressionController.ApplyAsmrEyeGazeOverlay(characterAnimator, PoseCompositor);
                 PoseCompositor.StepHeadpatDynamics(dt, currentGesture, _isHeadpatStroking, _headpatStrokeDelta);
                 danceController?.ApplySeatedMusicGrooveOverlay(dt);
-                if (_rhythmCheerController != null && _rhythmCheerController.IsActive)
+                if (_rhythmCheerController != null && _rhythmCheerController.IsActive && !groupDancing)
                 {
                     _rhythmCheerController.BindControllers(danceController, backdropController);
                     _rhythmCheerController.Step(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isDanceActive: false, isAsmrHeadRest: isAsmrHeadRest, viewCamera: mainCamera != null ? mainCamera : Camera.main);
@@ -533,7 +555,7 @@ namespace JoyfulPascal.Companion
                 ExpressionController.ApplyCoupledJawAndHeadSyllableMotion(PoseCompositor);
                 TactileFacialOverlay interactiveFacial = ComputeCombinedTactileFacialOverlay();
                 ExpressionController.StepMicroAndDrapeExpressions(isSeatedMode, PoseCompositor.HeadpatDynamicsWeight, in interactiveFacial, vrmInstance, characterMesh, characterMeshes);
-                if (_rhythmCheerController != null && _rhythmCheerController.IsActive && !isAsmrHeadRest)
+                if (_rhythmCheerController != null && _rhythmCheerController.IsActive && !isAsmrHeadRest && !groupDancing)
                 {
                     _rhythmCheerController.ApplyDanceFacialOverlay(ExpressionController, vrmInstance, characterMesh, characterMeshes);
                 }
@@ -1899,7 +1921,24 @@ namespace JoyfulPascal.Companion
             }
             if (overlay)
             {
+                if (IsAsmrHeadRestActive)
+                {
+                    if (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest)
+                    {
+                        activityController.SetActivity(MiyukiActivityState.SeatedIdle, syncCamera: false);
+                    }
+                    if (PoseCompositor.IsAsmrHeadRestPoseActive)
+                    {
+                        SetGesture("Idle", 0f);
+                    }
+                }
                 _interactivePropController?.ReleaseToRest(ikController, immediate: true);
+                _handPoseController?.Clear(immediate: true);
+                _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, AvatarRoot.transform);
+                _rhythmCheerController?.NotifyBlockedByActivity();
+                ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
+                ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
             }
             _roomNavigationController?.NotifyOverlayModeChanged(overlay, AvatarRoot.transform, cameraDirector);
             _clickableRoomObjectController?.SetOverlayHidden(overlay);
@@ -2335,7 +2374,7 @@ namespace JoyfulPascal.Companion
         {
             bool isAsmr = PoseCompositor.IsAsmrHeadRestPoseActive ||
                           (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
-            bool isDanceBlocked = (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isDanceBlocked = IsBlockedByDanceOrRhythm();
             return TactilePlayController.TriggerTouchZone(
                 zone,
                 worldPoint,
@@ -2357,10 +2396,10 @@ namespace JoyfulPascal.Companion
         {
             bool isAsmr = PoseCompositor.IsAsmrHeadRestPoseActive ||
                           (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
-            bool isDanceBlocked = (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isDanceBlocked = IsBlockedByDanceOrRhythm();
             if (active && (isAsmr || isDanceBlocked))
             {
-                TactilePlayController.NotifyBlockedByActivity();
+                TactilePlayController.NotifyBlockedByActivity(PoseCompositor, AvatarRoot.transform);
                 return;
             }
             TactilePlayController.SetHandReachTarget(
@@ -2378,10 +2417,12 @@ namespace JoyfulPascal.Companion
         {
             bool isAsmr = PoseCompositor.IsAsmrHeadRestPoseActive ||
                           (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
-            bool isBlocked = isAsmr || (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isBlocked = isAsmr || IsBlockedByDanceOrRhythm();
             if (toyKind != CursorToyKind.None && !isBlocked)
             {
                 _interactivePropController?.ReleaseToRest(ikController, immediate: true);
+                _handPoseController?.Clear(immediate: true);
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, AvatarRoot.transform);
             }
             CursorToyController.SetActiveToy(toyKind, AvatarRoot.transform, isSeatedMode, isBlocked, ikController);
         }
@@ -2409,10 +2450,12 @@ namespace JoyfulPascal.Companion
         // ---------------------------------------------------------------------
         public bool BeginPropHandOff(InteractivePropKind propKind, float autoReleaseSeconds = 0f)
         {
-            bool isBlocked = IsAsmrHeadRestActive || (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
             if (propKind != InteractivePropKind.None && !isBlocked)
             {
                 _cursorToyController?.ClearToy(ikController);
+                _handPoseController?.Clear(immediate: true);
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, AvatarRoot.transform);
             }
             return InteractivePropController.BeginPropHandOff(
                 propKind,
@@ -2426,10 +2469,12 @@ namespace JoyfulPascal.Companion
 
         public bool PickUpInteractiveProp(InteractivePropKind propKind, Vector3 startWorldPos)
         {
-            bool isBlocked = IsAsmrHeadRestActive || (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
             if (propKind != InteractivePropKind.None && !isBlocked)
             {
                 _cursorToyController?.ClearToy(ikController);
+                _handPoseController?.Clear(immediate: true);
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, AvatarRoot.transform);
             }
             return InteractivePropController.PickUpProp(
                 propKind,
@@ -2470,7 +2515,7 @@ namespace JoyfulPascal.Companion
         {
             ClickableRoomObjectController.EnsureInteractablesForActiveStage(backdropController);
             ClickableRoomObjectController.SetOverlayHidden(_isOverlayMode);
-            bool modeHidden = (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal() || isArPassthrough || IsAsmrHeadRestActive;
+            bool modeHidden = IsBlockedByDanceOrRhythm() || isArPassthrough || IsAsmrHeadRestActive;
             ClickableRoomObjectController.SetModeHidden(modeHidden);
         }
 
@@ -2483,7 +2528,7 @@ namespace JoyfulPascal.Companion
 
         public bool InteractWithRoomObject(ClickableRoomObjectKind kind, Vector3? hitWorldPos = null)
         {
-            bool isBlocked = IsAsmrHeadRestActive || (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
             return ClickableRoomObjectController.InteractWithRoomObject(
                 kind,
                 hitWorldPos,
@@ -2500,7 +2545,14 @@ namespace JoyfulPascal.Companion
 
         public bool TryWalkToRoomAnchor(RoomAnchorKind anchor, bool immediate = false)
         {
-            bool isBlocked = IsAsmrHeadRestActive || (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
+            if (!isBlocked && !_isOverlayMode)
+            {
+                _cursorToyController?.ClearToy(ikController);
+                _interactivePropController?.ReleaseToRest(ikController, immediate: true);
+                _handPoseController?.Clear(immediate: true);
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, AvatarRoot.transform);
+            }
             StudioBackdropPreset preset = backdropController != null
                 ? backdropController.ActivePreset
                 : MiyukiBackdropController.ParsePreset(currentBackdropPreset);
@@ -2524,27 +2576,44 @@ namespace JoyfulPascal.Companion
         {
             Transform rootTf = AvatarRoot.transform;
             bool isAsmr = IsAsmrHeadRestActive;
-            bool isDanceBlocked = (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal();
-            _clickableRoomObjectController?.SetModeHidden(isDanceBlocked || isArPassthrough || isAsmr);
+            bool isGroupDancing = IsGroupDanceActiveInternal();
+            bool isDanceBlocked = (danceController != null && danceController.IsDanceActive) || isGroupDancing;
+            bool isRhythmActive = IsRhythmCheerActive && !isGroupDancing && !isAsmr;
+            _clickableRoomObjectController?.SetModeHidden(isDanceBlocked || isArPassthrough || isAsmr || isRhythmActive);
             if (isDanceBlocked)
             {
                 _cursorToyController?.NotifyBlockedByActivity(ikController);
-                _tactilePlayController?.NotifyBlockedByActivity();
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
                 _interactivePropController?.NotifyBlockedByActivity(ikController);
+                _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
+                _handPoseController?.NotifyBlockedByActivity();
+                if (isGroupDancing)
+                {
+                    _rhythmCheerController?.NotifyBlockedByActivity();
+                    ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
+                }
                 _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
                 ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
                 return;
             }
-            _roomNavigationController?.StepNavigationAndPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, cameraDirector, _isOverlayMode, isAsmr, SetSeatedMode);
-            _cursorToyController?.StepToyAndLookAt(dt, rootTf, ikController, isSeatedMode, isAsmr, mainCamera != null ? mainCamera : Camera.main);
-            _interactivePropController?.StepPropLookAt(dt, rootTf, ikController, isSeatedMode, isAsmr);
-            bool suppressRoomLookAt = isAsmr || (_cursorToyController != null && _cursorToyController.IsActive) || (_interactivePropController != null && _interactivePropController.IsActive);
+            if (isAsmr)
+            {
+                _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
+                _rhythmCheerController?.NotifyBlockedByActivity();
+            }
+            bool lowerBlocked = isAsmr || isRhythmActive;
+            _roomNavigationController?.StepNavigationAndPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, cameraDirector, _isOverlayMode, lowerBlocked, SetSeatedMode);
+            _cursorToyController?.StepToyAndLookAt(dt, rootTf, ikController, isSeatedMode, lowerBlocked, mainCamera != null ? mainCamera : Camera.main);
+            _interactivePropController?.StepPropLookAt(dt, rootTf, ikController, isSeatedMode, lowerBlocked);
+            bool suppressRoomLookAt = lowerBlocked || (_cursorToyController != null && _cursorToyController.IsActive) || (_interactivePropController != null && _interactivePropController.IsActive);
             _clickableRoomObjectController?.StepGlanceLookAt(dt, ikController, suppressRoomLookAt);
-            _tactilePlayController?.StepPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmr, isSpeaking, false);
-            _interactivePropController?.StepPropPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmr, false);
-            bool suppressToyArm = isAsmr ||
+            _tactilePlayController?.StepPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmr, isSpeaking, isRhythmActive);
+            _interactivePropController?.StepPropPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmr, isRhythmActive);
+            _handPoseController?.StepPresentationPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, lowerBlocked);
+            bool suppressToyArm = lowerBlocked ||
                                   (_tactilePlayController != null && _tactilePlayController.IsHandReachActive) ||
-                                  (_interactivePropController != null && _interactivePropController.IsActive);
+                                  (_interactivePropController != null && _interactivePropController.IsActive) ||
+                                  (_handPoseController != null && _handPoseController.IsActive);
             _cursorToyController?.StepToyArmIkAndCatch(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, suppressToyArm);
             _clickableRoomObjectController?.StepVisualFeedback(dt, ikController, suppressRoomLookAt);
             TactileFacialOverlay interactiveFacial = ComputeCombinedTactileFacialOverlay();
@@ -2624,11 +2693,54 @@ namespace JoyfulPascal.Companion
             OnInteractiveFoleyRequested?.Invoke(kind, intensity);
         }
 
+        public bool IsGroupDanceActive => IsGroupDanceActiveInternal();
+
+        public void YieldLowerPriorityInteractiveStates(
+            bool cancelRoomNav = false,
+            bool releaseProp = true,
+            bool clearToy = true,
+            bool clearTactile = true,
+            bool clearHandSign = true,
+            bool stopRhythmCheer = false)
+        {
+            Transform rootTf = AvatarRoot != null ? AvatarRoot.transform : transform;
+            if (clearToy) _cursorToyController?.ClearToy(ikController);
+            if (clearTactile)
+            {
+                _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
+                ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
+            }
+            if (releaseProp) _interactivePropController?.ReleaseToRest(ikController, immediate: true);
+            if (clearHandSign) _handPoseController?.Clear(immediate: true);
+            if (cancelRoomNav || releaseProp || clearHandSign || stopRhythmCheer)
+            {
+                _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
+            }
+            if (cancelRoomNav)
+            {
+                bool wasOffDesk = _roomNavigationController != null && _roomNavigationController.IsAwayFromDesk;
+                _roomNavigationController?.CancelNavigation(rootTf, snapToHome: true, cameraDirector);
+                if (wasOffDesk && !_isOverlayMode && !isArPassthrough &&
+                    (danceController == null || !danceController.IsDanceActive) && !IsGroupDanceActiveInternal())
+                {
+                    SyncSeatedStateToActivePreset();
+                }
+            }
+            if (stopRhythmCheer)
+            {
+                _rhythmCheerController?.NotifyBlockedByActivity();
+                ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
         private bool IsGroupDanceActiveInternal()
         {
             GroupDanceDirector gd = _cachedGroupDanceDirector ?? _avatarContext?.GroupDanceDirector;
             return gd != null && gd.IsGroupDanceActive;
         }
+
+        private bool IsBlockedByDanceOrRhythm() =>
+            (danceController != null && danceController.IsDanceActive) || IsGroupDanceActiveInternal() || IsRhythmCheerActive;
 
         private TactileFacialOverlay ComputeCombinedTactileFacialOverlay()
         {
@@ -2707,9 +2819,7 @@ namespace JoyfulPascal.Companion
 
         public bool TriggerHeartBowGesture(float durationSec = 2.8f)
         {
-            bool isBlocked = IsAsmrHeadRestActive ||
-                             (danceController != null && danceController.IsDanceActive) ||
-                             IsGroupDanceActiveInternal();
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
             if (isBlocked) return false;
             SetExpression("happy");
             SetGesture("HeartBow", durationSec);
@@ -2738,7 +2848,14 @@ namespace JoyfulPascal.Companion
             float durationSeconds = MiyukiRhythmCheerController.DefaultSessionDurationSeconds,
             float fallbackBpm = 120f)
         {
-            if (IsAsmrHeadRestActive) return false;
+            if (IsAsmrHeadRestActive || IsGroupDanceActiveInternal() || _isOverlayMode) return false;
+            YieldLowerPriorityInteractiveStates(
+                cancelRoomNav: _roomNavigationController != null && _roomNavigationController.IsAwayFromDesk,
+                releaseProp: true,
+                clearToy: true,
+                clearTactile: true,
+                clearHandSign: true,
+                stopRhythmCheer: false);
             MiyukiRhythmCheerController ctrl = EnsureRhythmCheerController();
             ctrl.StartSession(durationSeconds, fallbackBpm);
             return ctrl.IsActive;
@@ -2764,9 +2881,7 @@ namespace JoyfulPascal.Companion
             TactileFacialOverlay? facialOverlay = null,
             bool immediate = false)
         {
-            bool isBlocked = IsAsmrHeadRestActive ||
-                             (danceController != null && danceController.IsDanceActive) ||
-                             IsGroupDanceActiveInternal();
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
             if (isBlocked)
             {
                 _handPoseController?.NotifyBlockedByActivity();
@@ -2774,8 +2889,13 @@ namespace JoyfulPascal.Companion
             }
             if (sign != MiyukiHandSignKind.Neutral)
             {
-                _interactivePropController?.ReleaseToRest(ikController, immediate: true);
-                _cursorToyController?.ClearToy(ikController);
+                YieldLowerPriorityInteractiveStates(
+                    cancelRoomNav: _roomNavigationController != null && _roomNavigationController.IsAwayFromDesk,
+                    releaseProp: true,
+                    clearToy: true,
+                    clearTactile: true,
+                    clearHandSign: false,
+                    stopRhythmCheer: false);
             }
             HandPoseController.SetPresentedHandSign(sign, useLeftHand, bouncePhase01, holdSeconds, facialOverlay, immediate);
             return true;

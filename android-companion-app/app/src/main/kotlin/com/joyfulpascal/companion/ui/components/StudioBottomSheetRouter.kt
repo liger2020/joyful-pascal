@@ -68,10 +68,12 @@ fun StudioBottomSheetModal(
   onPickStudyImage: () -> Unit,
   onRequestArDeskMode: (Boolean) -> Unit,
   onPickGaussianSplat: () -> Unit = {},
-  onPickCreatorPack: () -> Unit = {}
+  onPickCreatorPack: () -> Unit = {},
+  onRequestGestureMirrorToggle: (Boolean) -> Unit = { viewModel.interactivePlay.setFrontCameraGestureMirrorEnabled(it) }
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
   val cozyState by viewModel.cozyActivities.state.collectAsStateWithLifecycle()
+  val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -100,7 +102,16 @@ fun StudioBottomSheetModal(
           onStartRpsMatch = { viewModel.cozyActivities.startRpsMatch() },
           onPlayRpsMove = { viewModel.cozyActivities.playRpsMove(it) },
           onBackToStudio = { showCozyActivities = false },
-          onTickTriviaSecond = { viewModel.cozyActivities.tickTriviaSecond() }
+          onTickTriviaSecond = { viewModel.cozyActivities.tickTriviaSecond() },
+          interactivePlayState = interactivePlayState,
+          isArDeskMode = state.settings.environmentPreset == "AR Desk Mode",
+          onSelectToy = viewModel.interactivePlay::selectToy,
+          onSelectProp = viewModel.interactivePlay::selectHandProp,
+          onToggleMotionSensors = viewModel.interactivePlay::setMotionSensorsEnabled,
+          onToggleHaptics = viewModel.interactivePlay::setHapticsEnabled,
+          onToggleGestureMirror = onRequestGestureMirrorToggle,
+          onCancelArWalk = viewModel.interactivePlay::cancelArWalk,
+          onRequestArDeskMode = onRequestArDeskMode
         )
       } else when (state.selectedStudioTab) {
         0 -> StudioAvatarTab(

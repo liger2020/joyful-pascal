@@ -35,6 +35,7 @@ import {
   fadeToAction,
   applyLookAtRotationDelta,
   applyAdditiveWorldDelta,
+  restorePostMixerBoneOverrides,
 } from './vrmaPlayer.js';
 import { applyActivityState, computeEffectiveLightingState, LIGHT_TRANSITION_DURATION } from './rooms.js';
 import { updateGaussianSplatSort } from './gaussianSplat.js';
@@ -44,17 +45,50 @@ import {
   applyProceduralIdolPose,
   updateGroupDance,
 } from './groupDance.js';
+import { updateArWalk } from './arWalk.js';
+import { updateInteractivePlay } from './interactivePlay.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
 const _vZ = new THREE.Vector3(0, 0, 1);
+const _tmpAxis = new THREE.Vector3();
+const _invWorldQ = new THREE.Quaternion();
 const _qDelta = new THREE.Quaternion();
 const _qAxis = new THREE.Quaternion();
 const _vrmaScratchQuat = new THREE.Quaternion();
 const _vrmaScratchVec = new THREE.Vector3();
 
+const NO_FINGER_COVERAGE = Object.freeze({ left: false, right: false });
+const LEFT_FINGER_GROUPS = Object.freeze({
+  Thumb: ['leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal'],
+  Index: ['leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal'],
+  Middle: ['leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal'],
+  Ring: ['leftRingProximal', 'leftRingIntermediate', 'leftRingDistal'],
+  Little: ['leftLittleProximal', 'leftLittleIntermediate', 'leftLittleDistal'],
+});
+const RIGHT_FINGER_GROUPS = Object.freeze({
+  Thumb: ['rightThumbMetacarpal', 'rightThumbProximal', 'rightThumbDistal'],
+  Index: ['rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal'],
+  Middle: ['rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal'],
+  Ring: ['rightRingProximal', 'rightRingIntermediate', 'rightRingDistal'],
+  Little: ['rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal'],
+});
+const LEFT_FINGER_BONES = [
+  ...LEFT_FINGER_GROUPS.Thumb, ...LEFT_FINGER_GROUPS.Index, ...LEFT_FINGER_GROUPS.Middle,
+  ...LEFT_FINGER_GROUPS.Ring, ...LEFT_FINGER_GROUPS.Little,
+];
+const RIGHT_FINGER_BONES = [
+  ...RIGHT_FINGER_GROUPS.Thumb, ...RIGHT_FINGER_GROUPS.Index, ...RIGHT_FINGER_GROUPS.Middle,
+  ...RIGHT_FINGER_GROUPS.Ring, ...RIGHT_FINGER_GROUPS.Little,
+];
+const ALL_VRM_EXPRESSIONS = [...EMOTIONS, 'blink', ...VISEMES, ...MICRO_EXPRESSIONS, ...DRAPE_MORPHS];
+const EXTRA_FALLBACK_MORPHS = [...MICRO_EXPRESSIONS, ...DRAPE_MORPHS];
+const MORPH_ALIAS_ENTRIES = Object.entries(MORPH_ALIASES);
+const _proceduralMicro = { cheekBlush: 0, softCatSmile: 0, sleepyHalfLid: 0, curiousPout: 0, yawnOpen: 0 };
+
 /**
  * Applies character-space Euler rotations relative to the bone's rest quaternion.
+ * Zero per-frame heap allocations via module-level scratch quaternion & axis vector.
  * @param {string} boneName
  * @param {number} rx
  * @param {number} ry
@@ -66,22 +100,22 @@ export function applyCharacterSpaceRotation(boneName, rx, ry, rz) {
   const worldQ = boneWorldQuats[boneName];
   if (!bone || !initQ || !worldQ) return;
 
-  const invWorldQ = worldQ.clone().invert();
+  _invWorldQ.copy(worldQ).invert();
   _qDelta.identity();
 
   if (Math.abs(rx) > 1e-5) {
-    const ax = _vX.clone().applyQuaternion(invWorldQ).normalize();
-    _qAxis.setFromAxisAngle(ax, rx);
+    _tmpAxis.copy(_vX).applyQuaternion(_invWorldQ).normalize();
+    _qAxis.setFromAxisAngle(_tmpAxis, rx);
     _qDelta.multiply(_qAxis);
   }
   if (Math.abs(ry) > 1e-5) {
-    const ay = _vY.clone().applyQuaternion(invWorldQ).normalize();
-    _qAxis.setFromAxisAngle(ay, ry);
+    _tmpAxis.copy(_vY).applyQuaternion(_invWorldQ).normalize();
+    _qAxis.setFromAxisAngle(_tmpAxis, ry);
     _qDelta.multiply(_qAxis);
   }
   if (Math.abs(rz) > 1e-5) {
-    const az = _vZ.clone().applyQuaternion(invWorldQ).normalize();
-    _qAxis.setFromAxisAngle(az, rz);
+    _tmpAxis.copy(_vZ).applyQuaternion(_invWorldQ).normalize();
+    _qAxis.setFromAxisAngle(_tmpAxis, rz);
     _qDelta.multiply(_qAxis);
   }
 
@@ -89,31 +123,29 @@ export function applyCharacterSpaceRotation(boneName, rx, ry, rz) {
 }
 
 function setRightFingerCurl(fingerName, curlAngle, spreadY = 0) {
-  const segs = fingerName === 'Thumb'
-    ? ['Metacarpal', 'Proximal', 'Distal']
-    : ['Proximal', 'Intermediate', 'Distal'];
-  segs.forEach((seg, idx) => {
-    const bName = `right${fingerName}${seg}`;
+  const bones = RIGHT_FINGER_GROUPS[fingerName];
+  if (!bones) return;
+  for (let idx = 0; idx < bones.length; idx++) {
+    const bName = bones[idx];
     if (ensureBoneAngleState(bName)) {
       boneAnglesGoal[bName].z = curlAngle * (idx === 0 ? 0.45 : 0.35);
       boneAnglesGoal[bName].y = idx === 0 ? spreadY : 0;
       boneAnglesGoal[bName].x = 0;
     }
-  });
+  }
 }
 
 function setLeftFingerCurl(fingerName, curlAngle, spreadY = 0) {
-  const segs = fingerName === 'Thumb'
-    ? ['Metacarpal', 'Proximal', 'Distal']
-    : ['Proximal', 'Intermediate', 'Distal'];
-  segs.forEach((seg, idx) => {
-    const bName = `left${fingerName}${seg}`;
+  const bones = LEFT_FINGER_GROUPS[fingerName];
+  if (!bones) return;
+  for (let idx = 0; idx < bones.length; idx++) {
+    const bName = bones[idx];
     if (ensureBoneAngleState(bName)) {
       boneAnglesGoal[bName].z = -curlAngle * (idx === 0 ? 0.45 : 0.35);
       boneAnglesGoal[bName].y = idx === 0 ? -spreadY : 0;
       boneAnglesGoal[bName].x = 0;
     }
-  });
+  }
 }
 
 function applyCascadingFingerGoals(t, applyLeft, applyRight) {
@@ -134,30 +166,23 @@ function applyCascadingFingerGoals(t, applyLeft, applyRight) {
   }
 }
 
+function lerpAndApplyFingerList(bones, fingerLerp) {
+  for (let i = 0; i < bones.length; i++) {
+    const bName = bones[i];
+    const cur = boneAnglesCurrent[bName];
+    const goal = boneAnglesGoal[bName];
+    if (!cur || !goal) continue;
+    cur.x = THREE.MathUtils.lerp(cur.x, goal.x, fingerLerp);
+    cur.y = THREE.MathUtils.lerp(cur.y, goal.y, fingerLerp);
+    cur.z = THREE.MathUtils.lerp(cur.z, goal.z, fingerLerp);
+    applyCharacterSpaceRotation(bName, cur.x, cur.y, cur.z);
+  }
+}
+
 function lerpAndApplyFingerBones(dt, applyLeft, applyRight) {
   const fingerLerp = Math.min(1.0, dt * 10.0);
-  const prefixes = [];
-  if (applyLeft) prefixes.push('left');
-  if (applyRight) prefixes.push('right');
-  const names = [
-    'ThumbMetacarpal', 'ThumbProximal', 'ThumbDistal',
-    'IndexProximal', 'IndexIntermediate', 'IndexDistal',
-    'MiddleProximal', 'MiddleIntermediate', 'MiddleDistal',
-    'RingProximal', 'RingIntermediate', 'RingDistal',
-    'LittleProximal', 'LittleIntermediate', 'LittleDistal',
-  ];
-  for (const p of prefixes) {
-    for (const n of names) {
-      const bName = `${p}${n}`;
-      const cur = boneAnglesCurrent[bName];
-      const goal = boneAnglesGoal[bName];
-      if (!cur || !goal) continue;
-      cur.x = THREE.MathUtils.lerp(cur.x, goal.x, fingerLerp);
-      cur.y = THREE.MathUtils.lerp(cur.y, goal.y, fingerLerp);
-      cur.z = THREE.MathUtils.lerp(cur.z, goal.z, fingerLerp);
-      applyCharacterSpaceRotation(bName, cur.x, cur.y, cur.z);
-    }
-  }
+  if (applyLeft) lerpAndApplyFingerList(LEFT_FINGER_BONES, fingerLerp);
+  if (applyRight) lerpAndApplyFingerList(RIGHT_FINGER_BONES, fingerLerp);
 }
 
 const clock = new THREE.Clock();
@@ -294,6 +319,10 @@ export function updateProceduralAnimation(dt) {
 
   if (!viewerState.currentModelRoot) return;
 
+  // Restore any post-mixer bone overrides from the previous frame BEFORE mixer evaluation
+  // so constant tracks (e.g. Idle lower arms) and untracked bones never accumulate or stick.
+  restorePostMixerBoneOverrides();
+
   const breathPrimary = Math.sin(t * 1.47) * 0.013 + Math.sin(t * 0.63 + 0.7) * 0.004;
   const swaySlow = Math.sin(t * 0.71) * 0.008 + Math.sin(t * 0.37 + 1.2) * 0.004;
 
@@ -348,7 +377,7 @@ export function updateProceduralAnimation(dt) {
     applyProceduralIdolPose(currentVRM, viewerState.soloPracticeElapsedSec, Boolean(viewerState.isDanceMirrored));
   } else if (viewerState.animationMixer && viewerState.currentAction) {
     viewerState.animationMixer.update(dt);
-    const cov = clipFingerCoverage[viewerState.currentActionName] || { left: false, right: false };
+    const cov = clipFingerCoverage[viewerState.currentActionName] || NO_FINGER_COVERAGE;
     const needLeft = !cov.left;
     const needRight = !cov.right && viewerState.activeGesture !== 'Peace' && viewerState.activeGesture !== 'Think';
     if (needLeft || needRight) {
@@ -493,6 +522,10 @@ export function updateProceduralAnimation(dt) {
     }
   }
 
+  // Phase 3A: AR Desk tap-to-walk locomotion & interactive tactile/toy/prop/sensor layer
+  updateArWalk(dt);
+  updateInteractivePlay(dt, t);
+
   // 2. Staggered Damped Bone-Space Look-At + Micro-Saccades with Safe Anatomical Angle Clamping
   const maxTargetYaw = 45.0 * (Math.PI / 180.0);
   const minTargetPitch = -25.0 * (Math.PI / 180.0);
@@ -612,17 +645,28 @@ export function updateProceduralAnimation(dt) {
     viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop');
   const isBreakStretch = !isGroupActive && (viewerState.currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
     (viewerState.hasExplicitActivity && viewerState.currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']));
-  const proceduralMicro = {
-    cheekBlush: isHeadpat ? 0.65 : (viewerState.activeEmotion === 'happy' || isAsmr) ? 0.38 : (viewerState.activeEmotion === 'relaxed' || viewerState.activeEmotion === 'surprised') ? 0.18 : 0.0,
-    softCatSmile: isHeadpat ? 0.55 : (viewerState.activeEmotion === 'happy') ? 0.45 : (viewerState.activeEmotion === 'relaxed' || isAsmr) ? 0.30 : 0.0,
-    sleepyHalfLid: isAsmr ? 0.55 : isBreakStretch ? 0.45 : (viewerState.activeEmotion === 'relaxed') ? 0.25 : 0.0,
-    curiousPout: (viewerState.isThinking || viewerState.activeGesture === 'Think') ? 0.40 : (viewerState.activeEmotion === 'angry' || viewerState.activeEmotion === 'sad') ? 0.32 : 0.0,
-    yawnOpen: isBreakStretch ? (0.45 + 0.25 * Math.sin(t * 2.0)) : 0.0,
-  };
-  for (const mName of MICRO_EXPRESSIONS) {
+  _proceduralMicro.cheekBlush = isHeadpat ? 0.65 : (viewerState.activeEmotion === 'happy' || isAsmr) ? 0.38 : (viewerState.activeEmotion === 'relaxed' || viewerState.activeEmotion === 'surprised') ? 0.18 : 0.0;
+  _proceduralMicro.softCatSmile = isHeadpat ? 0.55 : (viewerState.activeEmotion === 'happy') ? 0.45 : (viewerState.activeEmotion === 'relaxed' || isAsmr) ? 0.30 : 0.0;
+  _proceduralMicro.sleepyHalfLid = isAsmr ? 0.55 : isBreakStretch ? 0.45 : (viewerState.activeEmotion === 'relaxed') ? 0.25 : 0.0;
+  _proceduralMicro.curiousPout = (viewerState.isThinking || viewerState.activeGesture === 'Think') ? 0.40 : (viewerState.activeEmotion === 'angry' || viewerState.activeEmotion === 'sad') ? 0.32 : 0.0;
+  _proceduralMicro.yawnOpen = isBreakStretch ? (0.45 + 0.25 * Math.sin(t * 2.0)) : 0.0;
+  const ipBoosts = viewerState.interactivePlay?.microBoosts;
+  const arArrivalSmile = viewerState.arWalk && viewerState.arWalk.settleTimer > 0
+    ? 0.48 * Math.sin((viewerState.arWalk.settleTimer / 1.15) * Math.PI)
+    : 0.0;
+  for (let i = 0; i < MICRO_EXPRESSIONS.length; i++) {
+    const mName = MICRO_EXPRESSIONS[i];
+    const baseVal = _proceduralMicro[mName];
+    const interactiveVal = (ipBoosts && Number.isFinite(ipBoosts[mName])) ? ipBoosts[mName] : 0.0;
+    const arVal = mName === 'softCatSmile' ? arArrivalSmile : 0.0;
     morphTargetsGoal[mName] = microExpressionOverrides[mName] !== undefined
       ? microExpressionOverrides[mName]
-      : proceduralMicro[mName];
+      : Math.max(baseVal, interactiveVal, arVal);
+  }
+  if (ipBoosts && ipBoosts.surprised > 0.01 && viewerState.activeEmotion !== 'surprised') {
+    morphTargetsGoal['surprised'] = Math.max(morphTargetsGoal['surprised'] || 0.0, ipBoosts.surprised);
+  } else if (viewerState.activeEmotion !== 'surprised' && !viewerState.isVrmaDanceActive) {
+    morphTargetsGoal['surprised'] = 0.0;
   }
 
   if (viewerState.isVrmaDanceActive && viewerState.vrmaExprEntries.length > 0) {
@@ -645,7 +689,8 @@ export function updateProceduralAnimation(dt) {
   const morphLerp = Math.min(1.0, dt * 15.0);
   const visemeOpenLerp = Math.min(1.0, dt * 25.0);
   const visemeCloseLerp = Math.min(1.0, dt * 11.8);
-  for (const key of Object.keys(morphTargetsGoal)) {
+  for (const key in morphTargetsGoal) {
+    if (!Object.prototype.hasOwnProperty.call(morphTargetsGoal, key)) continue;
     const rate = VISEMES.includes(key)
       ? (morphTargetsGoal[key] > morphTargetsCurrent[key] ? visemeOpenLerp : visemeCloseLerp)
       : morphLerp;
@@ -657,10 +702,27 @@ export function updateProceduralAnimation(dt) {
   }
   morphTargetsCurrent['blink'] = morphTargetsGoal['blink'];
 
+  const peaceWinkGoal = viewerState.activeGesture === 'Peace' && !viewerState.isVrmaDanceActive ? 0.90 : 0.0;
+  morphTargetsCurrent['blinkRight'] = THREE.MathUtils.lerp(
+    morphTargetsCurrent['blinkRight'] || 0.0,
+    peaceWinkGoal,
+    morphLerp
+  );
+  if (peaceWinkGoal > 0.01) {
+    morphTargetsCurrent['blink'] = 0.0;
+    // Soften full-eye-closing happy joy preset so the open left eye stays bright during the Peace wink
+    if (morphTargetsCurrent['happy'] > 0.35) {
+      morphTargetsCurrent['happy'] = THREE.MathUtils.lerp(morphTargetsCurrent['happy'], 0.35, morphLerp);
+    }
+    morphTargetsCurrent['softCatSmile'] = Math.max(morphTargetsCurrent['softCatSmile'] || 0.0, 0.70);
+  }
+
   if (currentVRM && currentVRM.expressionManager) {
-    [...EMOTIONS, 'blink', ...VISEMES, ...MICRO_EXPRESSIONS, ...DRAPE_MORPHS].forEach((expName) => {
+    for (let i = 0; i < ALL_VRM_EXPRESSIONS.length; i++) {
+      const expName = ALL_VRM_EXPRESSIONS[i];
       currentVRM.expressionManager.setValue(expName, morphTargetsCurrent[expName]);
-    });
+    }
+    currentVRM.expressionManager.setValue('blinkRight', morphTargetsCurrent['blinkRight'] || 0.0);
   }
 
   if (currentVRM) {
@@ -670,20 +732,24 @@ export function updateProceduralAnimation(dt) {
   if (viewerState.hasArkit52Fallback) {
     applyArkit52FallbackWeights();
   } else if (!currentVRM) {
-    for (const mesh of skinnedMeshes) {
+    for (let m = 0; m < skinnedMeshes.length; m++) {
+      const mesh = skinnedMeshes[m];
       const dict = mesh.morphTargetDictionary;
       const infl = mesh.morphTargetInfluences;
       if (!dict || !infl) continue;
-      for (const [canonicalName, aliases] of Object.entries(MORPH_ALIASES)) {
+      for (let a = 0; a < MORPH_ALIAS_ENTRIES.length; a++) {
+        const canonicalName = MORPH_ALIAS_ENTRIES[a][0];
+        const aliases = MORPH_ALIAS_ENTRIES[a][1];
         const val = morphTargetsCurrent[canonicalName] || 0.0;
-        for (const alias of aliases) {
-          const idx = dict[alias];
+        for (let k = 0; k < aliases.length; k++) {
+          const idx = dict[aliases[k]];
           if (idx !== undefined) {
             infl[idx] = val;
           }
         }
       }
-      for (const extraName of [...MICRO_EXPRESSIONS, ...DRAPE_MORPHS]) {
+      for (let e = 0; e < EXTRA_FALLBACK_MORPHS.length; e++) {
+        const extraName = EXTRA_FALLBACK_MORPHS[e];
         const idx = dict[extraName];
         if (idx !== undefined) {
           infl[idx] = morphTargetsCurrent[extraName] || 0.0;

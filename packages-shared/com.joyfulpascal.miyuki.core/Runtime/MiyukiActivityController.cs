@@ -201,7 +201,7 @@ namespace JoyfulPascal.Miyuki.Core
                 _wardrobeController?.NotifyActivityChanged(activity);
                 if (activity == MiyukiActivityState.AsmrHeadRest)
                 {
-                    _context?.NotifyInteractivePlayBlocked();
+                    _context?.NotifyInteractivePlayBlocked(includeRhythmCheer: true);
                     ApplyAsmrWhisperProfile(0f, includeMicroBlink: false);
                 }
                 else if (activity == MiyukiActivityState.ChatListening)

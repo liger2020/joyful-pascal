@@ -276,6 +276,10 @@ namespace JoyfulPascal.Desktop
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
             DoodleActivityService = new DoodleGuessActivityService(Storage, LlmProvider, bridge, BondAndRoutineService, eventBus);
             StudyTriviaService = new StudyTriviaActivityService(RagStudyService, bridge, BondAndRoutineService, eventBus);
+            Func<bool> isStoryBlocked = () => StoryController != null && StoryController.IsStoryActive;
+            RpsActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); });
+            DoodleActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); });
+            StudyTriviaService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); });
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);

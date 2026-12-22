@@ -91,6 +91,11 @@ object MiyukiBridgeScriptBuilder {
   val VALID_GROUP_FORMATIONS = setOf("Duo", "Triangle", "VShape")
   val VALID_GROUP_SYNC_PATTERNS = setOf("Unison", "Mirror", "CanonWave")
   val VALID_PERFORMANCE_TIERS = setOf("nominal", "moderate", "moderate_30", "severe")
+  val VALID_TOUCH_ZONES = setOf("headpat", "cheekLeft", "cheekRight", "noseBoop", "handLeft", "handRight", "hairRibbon", "bodyTap")
+  val VALID_TOY_KINDS = setOf("none", "firefly", "paperPlane", "floatingPen")
+  val VALID_PROP_KINDS = setOf("none", "teacup", "snack", "plushie", "notebook", "umbrella")
+  const val AR_WALK_MAX_X = 1.2f
+  const val AR_WALK_MAX_Z = 0.8f
   const val BUNDLED_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/assets/models/"
   const val CUSTOM_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/custom-models/"
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
@@ -444,6 +449,97 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(matched)
     return "window.CompanionBridge && window.CompanionBridge.setPerformanceTier($quoted);"
   }
+
+  fun normalizeTouchZone(zone: String?): String {
+    return when (normalizeEnumToken(zone ?: "")) {
+      "headpat", "head", "headpatreact" -> "headpat"
+      "cheekleft", "leftcheek", "facepoke" -> "cheekLeft"
+      "cheekright", "rightcheek" -> "cheekRight"
+      "noseboop", "nose" -> "noseBoop"
+      "handleft", "lefthand" -> "handLeft"
+      "handright", "righthand" -> "handRight"
+      "hairribbon", "ribbon", "hair" -> "hairRibbon"
+      else -> "bodyTap"
+    }
+  }
+
+  fun extractTouchZoneFromPayload(payloadJson: String?): String {
+    if (payloadJson.isNullOrBlank() || payloadJson.length > MAX_BRIDGE_CALLBACK_CHARS) return "bodyTap"
+    val trimmed = payloadJson.trim()
+    val rawZone = if (trimmed.startsWith("{")) {
+      runCatching { payloadJsonSerializer.decodeFromString<TouchZoneEventPayload>(trimmed).zone }.getOrDefault("")
+    } else {
+      trimmed
+    }
+    return normalizeTouchZone(rawZone)
+  }
+
+  private val payloadJsonSerializer = payloadJson
+
+  fun buildTriggerTouchZone(zone: String): String {
+    val matched = normalizeTouchZone(zone)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.triggerTouchZone($quoted);"
+  }
+
+  fun normalizeToyKind(toyKind: String?): String {
+    return when (normalizeEnumToken(toyKind ?: "")) {
+      "firefly" -> "firefly"
+      "paperplane", "plane" -> "paperPlane"
+      "floatingpen", "pen" -> "floatingPen"
+      else -> "none"
+    }
+  }
+
+  fun buildSetActiveToy(toyKind: String): String {
+    val matched = normalizeToyKind(toyKind)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.setActiveToy($quoted);"
+  }
+
+  fun buildUpdateToyPointer(ndcX: Float, ndcY: Float): String {
+    val safeX = sanitizeFloat(ndcX, -1f, 1f, 0f)
+    val safeY = sanitizeFloat(ndcY, -1f, 1f, 0f)
+    return "window.CompanionBridge && window.CompanionBridge.updateToyPointer($safeX, $safeY);"
+  }
+
+  fun normalizePropKind(propKind: String?): String {
+    return when (normalizeEnumToken(propKind ?: "")) {
+      "teacup", "tea", "cup" -> "teacup"
+      "snack", "pastry", "cookie" -> "snack"
+      "plushie", "plush", "shiba" -> "plushie"
+      "notebook", "book" -> "notebook"
+      "umbrella", "parasol" -> "umbrella"
+      else -> "none"
+    }
+  }
+
+  fun buildHandProp(propKind: String): String {
+    val matched = normalizePropKind(propKind)
+    val quoted = quote(matched)
+    return "window.CompanionBridge && window.CompanionBridge.handProp($quoted);"
+  }
+
+  fun buildWalkToArPoint(worldX: Float, worldZ: Float): String {
+    val safeX = sanitizeFloat(worldX, -AR_WALK_MAX_X, AR_WALK_MAX_X, 0f)
+    val safeZ = sanitizeFloat(worldZ, -AR_WALK_MAX_Z, AR_WALK_MAX_Z, 0f)
+    return "window.CompanionBridge && window.CompanionBridge.walkToArPoint($safeX, $safeZ);"
+  }
+
+  fun buildCancelArWalk(): String {
+    return "window.CompanionBridge && window.CompanionBridge.cancelArWalk();"
+  }
+
+  fun buildSetDeviceTilt(tiltX: Float, tiltY: Float): String {
+    val safeX = sanitizeFloat(tiltX, -1f, 1f, 0f)
+    val safeY = sanitizeFloat(tiltY, -1f, 1f, 0f)
+    return "window.CompanionBridge && window.CompanionBridge.setDeviceTilt($safeX, $safeY);"
+  }
+
+  fun buildTriggerPhoneShake(intensity: Float = 0.7f): String {
+    val safeIntensity = sanitizeFloat(intensity, 0.1f, 1.0f, 0.7f)
+    return "window.CompanionBridge && window.CompanionBridge.triggerPhoneShake($safeIntensity);"
+  }
 }
 
 @Serializable
@@ -463,6 +559,18 @@ private data class VrmaDanceStatePayload(
   val name: String = ""
 )
 
+@Serializable
+private data class TouchZoneEventPayload(
+  val zone: String = ""
+)
+
+@Serializable
+private data class ArWalkStatePayload(
+  val state: String = "",
+  val x: Float = 0f,
+  val z: Float = 0f
+)
+
 class VrmViewportController {
   private val lock = Any()
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -473,6 +581,7 @@ class VrmViewportController {
   @Volatile var onGroupDanceClearedListener: (() -> Unit)? = null
   @Volatile var onSnapshotCapturedListener: ((SnapshotCapturedPayload) -> Unit)? = null
   @Volatile var onViewportPausedListener: (() -> Unit)? = null
+  @Volatile var onArWalkStateChangedListener: ((state: String, x: Float, z: Float) -> Unit)? = null
 
   fun notifyGroupDanceCleared() {
     onGroupDanceClearedListener?.invoke()
@@ -480,6 +589,15 @@ class VrmViewportController {
 
   fun notifyViewportPaused() {
     onViewportPausedListener?.invoke()
+  }
+
+  fun notifyArWalkStateChanged(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    val payload = runCatching { bridgeJson.decodeFromString<ArWalkStatePayload>(payloadJson) }.getOrNull() ?: return
+    val state = payload.state.trim().take(32)
+    val x = MiyukiBridgeScriptBuilder.sanitizeFloat(payload.x, -MiyukiBridgeScriptBuilder.AR_WALK_MAX_X, MiyukiBridgeScriptBuilder.AR_WALK_MAX_X, 0f)
+    val z = MiyukiBridgeScriptBuilder.sanitizeFloat(payload.z, -MiyukiBridgeScriptBuilder.AR_WALK_MAX_Z, MiyukiBridgeScriptBuilder.AR_WALK_MAX_Z, 0f)
+    onArWalkStateChangedListener?.invoke(state, x, z)
   }
 
   fun notifySnapshotCaptured(payloadJson: String) {
@@ -846,6 +964,47 @@ class VrmViewportController {
     currentBackend()?.let { it.setPerformanceTier(normalized); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetPerformanceTier(normalized))
   }
+
+  fun triggerTouchZone(zone: String) {
+    currentBackend()?.let { it.triggerTouchZone(zone); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildTriggerTouchZone(zone))
+  }
+
+  fun setActiveToy(toyKind: String) {
+    currentBackend()?.let { it.setActiveToy(toyKind); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetActiveToy(toyKind))
+  }
+
+  fun updateToyPointer(ndcX: Float, ndcY: Float) {
+    currentBackend()?.let { it.updateToyPointer(ndcX, ndcY); return }
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildUpdateToyPointer(ndcX, ndcY))
+  }
+
+  fun handProp(propKind: String) {
+    currentBackend()?.let { it.handProp(propKind); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildHandProp(propKind))
+  }
+
+  fun walkToArPoint(worldX: Float, worldZ: Float) {
+    currentBackend()?.let { it.walkToArPoint(worldX, worldZ); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildWalkToArPoint(worldX, worldZ))
+  }
+
+  fun cancelArWalk() {
+    currentBackend()?.let { it.cancelArWalk(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildCancelArWalk())
+  }
+
+  fun setDeviceTilt(tiltX: Float, tiltY: Float) {
+    currentBackend()?.let { it.setDeviceTilt(tiltX, tiltY); return }
+    // Drop high-frequency tilt samples while page is not loaded so pendingScripts never floods
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetDeviceTilt(tiltX, tiltY))
+  }
+
+  fun triggerPhoneShake(intensity: Float = 0.7f) {
+    currentBackend()?.let { it.triggerPhoneShake(intensity); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildTriggerPhoneShake(intensity))
+  }
 }
 
 internal class MiyukiAndroidBridge(
@@ -885,6 +1044,20 @@ internal class MiyukiAndroidBridge(
   fun onAvatarTouched(zone: String) {
     if (zone.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
     mainHandler.post { onAvatarTouched(zone) }
+  }
+
+  @JavascriptInterface
+  fun touchZone(payloadJson: String) {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    val cleanZone = MiyukiBridgeScriptBuilder.extractTouchZoneFromPayload(payloadJson)
+    mainHandler.post { onAvatarTouched(cleanZone) }
+  }
+
+  @JavascriptInterface
+  @JvmOverloads
+  fun onArWalkStateChanged(payloadJson: String = "") {
+    if (payloadJson.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    mainHandler.post { controller.notifyArWalkStateChanged(payloadJson) }
   }
 
   @JavascriptInterface

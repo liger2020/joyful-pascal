@@ -91,6 +91,8 @@ namespace JoyfulPascal.Desktop.UI
         private bool ComputeShouldShowToyBar(CursorToyKind activeToy)
         {
             bool danceRunning = _ctx.Bridge?.DanceController?.IsDanceActive == true ||
+                                _ctx.Bridge?.IsGroupDanceActive == true ||
+                                _ctx.Bridge?.IsRhythmCheerActive == true ||
                                 _ctx.RosterService?.IsGroupDanceActive == true;
             bool asmrRunning = _ctx.Bridge?.IsAsmrHeadRestActive == true;
             bool storyActive = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;

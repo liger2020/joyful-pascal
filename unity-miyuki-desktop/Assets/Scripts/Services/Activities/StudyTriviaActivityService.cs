@@ -211,9 +211,42 @@ namespace JoyfulPascal.Desktop.Activities
             _eventBus = eventBus;
         }
 
+        private Func<bool> _higherPriorityBlockedCheck;
+        private Action _onBeforeStartActivity;
+
+        public void BindPriorityArbitration(Func<bool> higherPriorityBlockedCheck, Action onBeforeStartActivity)
+        {
+            _higherPriorityBlockedCheck = higherPriorityBlockedCheck;
+            _onBeforeStartActivity = onBeforeStartActivity;
+        }
+
+        private bool IsBlockedByHigherPriority()
+        {
+            if (_higherPriorityBlockedCheck != null && _higherPriorityBlockedCheck()) return true;
+            return _bridge != null &&
+                   (_bridge.IsAsmrHeadRestActive ||
+                    _bridge.IsDesktopOverlayMode ||
+                    _bridge.IsRhythmCheerActive ||
+                    (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive) ||
+                    _bridge.IsGroupDanceActive);
+        }
+
         public bool StartBlitz(float durationSeconds = DefaultDurationSeconds, string docIdFilter = null)
         {
             if (_disposed) return false;
+            if (IsBlockedByHigherPriority())
+            {
+                StopBlitz();
+                return false;
+            }
+            _onBeforeStartActivity?.Invoke();
+            _bridge?.YieldLowerPriorityInteractiveStates(
+                cancelRoomNav: true,
+                releaseProp: true,
+                clearToy: true,
+                clearTactile: true,
+                clearHandSign: true,
+                stopRhythmCheer: false);
             _blitzCards.Clear();
             _isActive = true;
             _isComplete = false;
@@ -363,7 +396,7 @@ namespace JoyfulPascal.Desktop.Activities
         public void Tick(float dt)
         {
             if (_disposed || !_isActive || _isComplete) return;
-            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            if (IsBlockedByHigherPriority())
             {
                 StopBlitz();
                 return;

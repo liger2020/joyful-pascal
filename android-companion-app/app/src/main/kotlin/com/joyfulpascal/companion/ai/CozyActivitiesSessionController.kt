@@ -62,7 +62,7 @@ data class RpsQuickPlayUiState(
 )
 
 data class CozyActivitiesUiState(
-  val selectedActivityTab: Int = 0, // 0 = Trivia Blitz, 1 = Rock-Paper-Scissors
+  val selectedActivityTab: Int = 0, // 0 = Trivia Blitz, 1 = Rock-Paper-Scissors, 2 = Mobile & AR Play
   val trivia: TriviaBlitzUiState = TriviaBlitzUiState(),
   val rps: RpsQuickPlayUiState = RpsQuickPlayUiState()
 )
@@ -78,7 +78,9 @@ class CozyActivitiesSessionController(
   private val ragStudyEngine: LocalRagStudyEngine,
   private val onAwardBondXp: (interactionKind: String, xpDelta: Int) -> Unit = { _, _ -> },
   private val onReaction: (emotion: String, gesture: String, banner: String?) -> Unit = { _, _, _ -> },
-  private val rpsMoveSelector: ((roundNumber: Int) -> RpsMove)? = null
+  private val rpsMoveSelector: ((roundNumber: Int) -> RpsMove)? = null,
+  private val onBeforeStartActivity: () -> Unit = {},
+  private val isBlockedByHigherPriority: () -> Boolean = { false }
 ) {
 
   companion object {
@@ -196,13 +198,27 @@ class CozyActivitiesSessionController(
   private var rpsXpPaidForMatch: Boolean = false
 
   fun selectActivityTab(tabIndex: Int) {
-    _state.update { it.copy(selectedActivityTab = tabIndex.coerceIn(0, 1)) }
+    _state.update { it.copy(selectedActivityTab = tabIndex.coerceIn(0, 2)) }
+  }
+
+  fun cancelActiveActivities() {
+    _state.update {
+      it.copy(
+        trivia = if (it.trivia.isActive) it.trivia.copy(isActive = false, currentCard = null) else it.trivia,
+        rps = if (it.rps.isActive) it.rps.copy(isActive = false) else it.rps
+      )
+    }
   }
 
   fun startTriviaBlitz(
     durationSec: Int = DEFAULT_TRIVIA_DURATION_SEC,
     docIdFilter: String? = null
   ): TriviaBlitzUiState {
+    if (isBlockedByHigherPriority()) {
+      cancelActiveActivities()
+      return _state.value.trivia
+    }
+    onBeforeStartActivity()
     val safeDur = durationSec.coerceIn(MIN_TRIVIA_DURATION_SEC, MAX_TRIVIA_DURATION_SEC)
     val built = ArrayList<BlitzEntry>(QUESTIONS_PER_BLITZ)
 
@@ -261,7 +277,13 @@ class CozyActivitiesSessionController(
       },
       bondXpAwarded = 0
     )
-    _state.update { it.copy(selectedActivityTab = 0, trivia = nextTrivia) }
+    _state.update {
+      it.copy(
+        selectedActivityTab = 0,
+        trivia = nextTrivia,
+        rps = if (it.rps.isActive) it.rps.copy(isActive = false) else it.rps
+      )
+    }
     onReaction("happy", "Nod", null)
     return nextTrivia
   }
@@ -364,6 +386,11 @@ class CozyActivitiesSessionController(
   }
 
   fun startRpsMatch(): RpsQuickPlayUiState {
+    if (isBlockedByHigherPriority()) {
+      cancelActiveActivities()
+      return _state.value.rps
+    }
+    onBeforeStartActivity()
     rpsXpPaidForMatch = false
     val fresh = RpsQuickPlayUiState(
       isActive = true,
@@ -379,7 +406,13 @@ class CozyActivitiesSessionController(
       japaneseReaction = "じゃんけん、勝負しましょう！",
       bondXpAwarded = 0
     )
-    _state.update { it.copy(selectedActivityTab = 1, rps = fresh) }
+    _state.update {
+      it.copy(
+        selectedActivityTab = 1,
+        rps = fresh,
+        trivia = if (it.trivia.isActive) it.trivia.copy(isActive = false, currentCard = null) else it.trivia
+      )
+    }
     onReaction("happy", "Wave", null)
     return fresh
   }
@@ -388,6 +421,10 @@ class CozyActivitiesSessionController(
     userMove: RpsMove,
     forcedMiyukiMove: RpsMove? = null
   ): RpsQuickPlayUiState {
+    if (isBlockedByHigherPriority()) {
+      cancelActiveActivities()
+      return _state.value.rps
+    }
     val base = if (!_state.value.rps.isActive || _state.value.rps.isComplete) {
       startRpsMatch()
     } else {

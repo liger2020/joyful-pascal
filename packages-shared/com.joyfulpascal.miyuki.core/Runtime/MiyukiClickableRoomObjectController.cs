@@ -69,6 +69,7 @@ namespace JoyfulPascal.Miyuki.Core
         private const float GlanceDurationSeconds = 1.45f;
         private static readonly int ShaderIdEmissionColor = Shader.PropertyToID("_EmissionColor");
 
+        private readonly RaycastHit[] _raycastBuffer = new RaycastHit[16];
         private readonly List<UnityEngine.Object> _ownedObjects = new List<UnityEngine.Object>(64);
         private readonly Dictionary<ClickableRoomObjectKind, MiyukiRoomInteractableMarker> _markers =
             new Dictionary<ClickableRoomObjectKind, MiyukiRoomInteractableMarker>(5);
@@ -195,6 +196,16 @@ namespace JoyfulPascal.Miyuki.Core
             SyncOverlayVisibility();
         }
 
+        public void NotifyBlockedByActivity(MiyukiIkController ikController = null)
+        {
+            _glanceRemaining = 0f;
+            if (_wasDrivingGlanceLookAt)
+            {
+                _wasDrivingGlanceLookAt = false;
+                ikController?.SetLookAtPosition(_glanceTargetWorld, false);
+            }
+        }
+
         /// <summary>
         /// Raycasts against registered clickable 3D room object colliders (strictly disabled in Overlay or Dance mode).
         /// </summary>
@@ -204,22 +215,22 @@ namespace JoyfulPascal.Miyuki.Core
             hitPoint = Vector3.zero;
             if (_isOverlayHidden || _isModeHidden || _markers.Count == 0) return false;
 
-            RaycastHit[] hits = Physics.RaycastAll(ray, Mathf.Max(1f, maxDistance), Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
-            if (hits == null || hits.Length == 0) return false;
+            int hitCount = Physics.RaycastNonAlloc(ray, _raycastBuffer, Mathf.Max(1f, maxDistance), Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
+            if (hitCount <= 0) return false;
 
             float bestDist = float.MaxValue;
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
-                Collider col = hits[i].collider;
+                Collider col = _raycastBuffer[i].collider;
                 if (col == null) continue;
                 MiyukiRoomInteractableMarker marker = col.GetComponent<MiyukiRoomInteractableMarker>()
                     ?? col.GetComponentInParent<MiyukiRoomInteractableMarker>();
                 if (marker == null || marker.ObjectKind == ClickableRoomObjectKind.None) continue;
-                if (hits[i].distance < bestDist)
+                if (_raycastBuffer[i].distance < bestDist)
                 {
-                    bestDist = hits[i].distance;
+                    bestDist = _raycastBuffer[i].distance;
                     kind = marker.ObjectKind;
-                    hitPoint = hits[i].point;
+                    hitPoint = _raycastBuffer[i].point;
                 }
             }
             return kind != ClickableRoomObjectKind.None;
@@ -798,15 +809,13 @@ namespace JoyfulPascal.Miyuki.Core
         private void ApplyRadioVisualGlow(float intensity01)
         {
             float clamped = Mathf.Clamp01(intensity01);
-            if (_radioDialGlowMat != null && _radioDialGlowMat.HasProperty("_EmissionColor"))
+            if (_radioDialGlowMat != null && _radioDialGlowMat.HasProperty(ShaderIdEmissionColor))
             {
-                _radioDialGlowMat.EnableKeyword("_EMISSION");
-                _radioDialGlowMat.SetColor("_EmissionColor", new Color(0.14f, 0.68f, 0.90f, 1f) * (0.38f + clamped * 0.62f));
+                _radioDialGlowMat.SetColor(ShaderIdEmissionColor, new Color(0.14f, 0.68f, 0.90f, 1f) * (0.38f + clamped * 0.62f));
             }
-            if (_radioSpeakerRingMat != null && _radioSpeakerRingMat.HasProperty("_EmissionColor"))
+            if (_radioSpeakerRingMat != null && _radioSpeakerRingMat.HasProperty(ShaderIdEmissionColor))
             {
-                _radioSpeakerRingMat.EnableKeyword("_EMISSION");
-                _radioSpeakerRingMat.SetColor("_EmissionColor", new Color(0.76f, 0.36f, 0.58f, 1f) * (clamped * 0.44f));
+                _radioSpeakerRingMat.SetColor(ShaderIdEmissionColor, new Color(0.76f, 0.36f, 0.58f, 1f) * (clamped * 0.44f));
             }
             if (_radioAccentLight != null)
             {
@@ -993,10 +1002,10 @@ namespace JoyfulPascal.Miyuki.Core
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
             if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
-            if (mat.HasProperty("_EmissionColor") && emissionCol.maxColorComponent > 0.001f)
+            if (mat.HasProperty(ShaderIdEmissionColor))
             {
                 mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", emissionCol);
+                mat.SetColor(ShaderIdEmissionColor, emissionCol);
             }
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

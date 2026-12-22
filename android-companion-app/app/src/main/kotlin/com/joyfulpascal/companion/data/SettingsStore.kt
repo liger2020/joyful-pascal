@@ -38,6 +38,7 @@ internal class SettingsStore(
     private const val KEY_STORY_ARC_PROGRESS_ENCRYPTED = "story_arc_progress_encrypted"
     private const val KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED = "soundscape_settings_encrypted"
     private const val KEY_COMPANION_BOND_STATE_ENCRYPTED = "companion_bond_state_encrypted"
+    private const val KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED = "mobile_play_settings_encrypted"
     internal const val MAX_DAILY_FOCUS_DAYS = 28
   }
 
@@ -195,6 +196,24 @@ internal class SettingsStore(
 
   fun saveCompanionBondState(state: CompanionBondState) = synchronized(repoLock) {
     saveCompanionBondStateLocked(state)
+  }
+
+  fun loadMobilePlaySettings(): MobilePlaySettings = synchronized(repoLock) {
+    val encrypted = prefs.getString(KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED, null)
+      ?: return@synchronized MobilePlaySettings()
+    runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      json.decodeFromString<MobilePlaySettings>(raw)
+    }.getOrDefault(MobilePlaySettings())
+  }
+
+  fun saveMobilePlaySettings(settings: MobilePlaySettings) = synchronized(repoLock) {
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(settings))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext mobile play settings: encryption unavailable")
+      return@synchronized
+    }
+    prefs.edit { putString(KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED, encrypted) }
   }
 
   internal fun saveCompanionBondStateLocked(state: CompanionBondState) {

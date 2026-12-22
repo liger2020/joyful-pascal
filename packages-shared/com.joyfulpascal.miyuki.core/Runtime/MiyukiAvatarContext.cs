@@ -48,13 +48,23 @@ namespace JoyfulPascal.Miyuki.Core
 
         public static bool CanWriteGlobals(MiyukiAvatarContext context) => context == null || context.IsPrimaryAvatar;
 
-        public void NotifyInteractivePlayBlocked()
+        public void NotifyInteractivePlayBlocked(bool includeRhythmCheer = false, bool stopSoloDance = false)
         {
+            Transform rootTf = AvatarRoot != null ? AvatarRoot.transform : null;
             CursorToyController?.NotifyBlockedByActivity(IkController);
-            TactilePlayController?.NotifyBlockedByActivity();
+            TactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
             InteractivePropController?.NotifyBlockedByActivity(IkController);
+            ClickableRoomObjectController?.NotifyBlockedByActivity(IkController);
             HandPoseController?.NotifyBlockedByActivity();
-            RoomNavigationController?.NotifyBlockedByActivity(AvatarRoot != null ? AvatarRoot.transform : null, CameraDirector, snapToHome: true);
+            RoomNavigationController?.NotifyBlockedByActivity(rootTf, CameraDirector, snapToHome: true);
+            if (includeRhythmCheer)
+            {
+                RhythmCheerController?.NotifyBlockedByActivity();
+            }
+            if (stopSoloDance && DanceController != null && DanceController.IsDanceActive)
+            {
+                DanceController.ExitDanceMode();
+            }
         }
     }
 }

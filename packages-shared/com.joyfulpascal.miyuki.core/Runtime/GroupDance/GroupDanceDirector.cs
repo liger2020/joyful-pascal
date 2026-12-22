@@ -106,7 +106,7 @@ namespace JoyfulPascal.Miyuki.Core
         public bool StartGroupDance(GroupDanceLaunchOptions options, IReadOnlyList<GroupDancerSlot> slotConfigs = null)
         {
             if (_isDestroyed || _primaryContext == null || _primaryContext.AvatarRoot == null) return false;
-            _primaryContext.NotifyInteractivePlayBlocked();
+            _primaryContext.NotifyInteractivePlayBlocked(includeRhythmCheer: true, stopSoloDance: true);
             StopSharedRoomHangout();
             CancelPendingStart();
             CleanupBackupsOnly();
@@ -120,7 +120,7 @@ namespace JoyfulPascal.Miyuki.Core
             GroupDanceLaunchOptions options, IReadOnlyList<GroupDancerSlot> slotConfigs = null, CancellationToken cancellationToken = default)
         {
             if (_isDestroyed || _primaryContext == null || _primaryContext.AvatarRoot == null) return false;
-            _primaryContext.NotifyInteractivePlayBlocked();
+            _primaryContext.NotifyInteractivePlayBlocked(includeRhythmCheer: true, stopSoloDance: true);
             StopSharedRoomHangout();
             CancellationToken ct = BeginPendingStart(cancellationToken, out int gen);
             GroupDanceLaunchOptions sanitized = (options ?? new GroupDanceLaunchOptions()).Sanitize();
@@ -147,7 +147,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             else ResolveRoutineSync(_activeOptions.RoutineId);
 
-            _primaryContext.NotifyInteractivePlayBlocked();
+            _primaryContext.NotifyInteractivePlayBlocked(includeRhythmCheer: true, stopSoloDance: true);
             BuildSquadAndActivateSync(slotConfigs, isDanceMode: true, externalRoots);
             return _isGroupDanceActive;
         }

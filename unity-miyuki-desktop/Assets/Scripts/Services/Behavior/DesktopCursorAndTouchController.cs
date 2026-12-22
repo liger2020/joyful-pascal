@@ -25,6 +25,9 @@ namespace JoyfulPascal.Desktop.Behavior
         private readonly DesktopWindowController _injectedWindowController;
         private readonly Func<bool> _focusChecker;
         private readonly List<RaycastResult> _uiRaycastResults = new List<RaycastResult>(8);
+        private readonly RaycastHit[] _physicsHitsBuffer = new RaycastHit[16];
+        private EventSystem _cachedEventSystem;
+        private PointerEventData _cachedPointerEventData;
 
         private IWindowNativeAdapter _native;
         private MiyukiUnityBridge _bridge;
@@ -167,7 +170,8 @@ namespace JoyfulPascal.Desktop.Behavior
 
         private void UpdateCursorLookAt(float dt)
         {
-            if (_rosterService != null && (_rosterService.IsSharedRoomActive || _rosterService.IsGroupDanceActive))
+            bool danceActive = _bridge.IsGroupDanceActive || (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive);
+            if (danceActive || (_rosterService != null && (_rosterService.IsSharedRoomActive || _rosterService.IsGroupDanceActive)))
             {
                 ClearLookAtIfActive();
                 return;
@@ -220,6 +224,12 @@ namespace JoyfulPascal.Desktop.Behavior
         private void HandleHoverSpringTouch()
         {
             if (_pointerDown && !_isHeadpatStroking && !_isHairBrushing) return;
+            if (_bridge.IsGroupDanceActive || (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive) ||
+                _bridge.IsRhythmCheerActive || _bridge.IsAsmrHeadRestActive)
+            {
+                _bridge.SetTouchSpringWorldPoint(Vector3.zero, false);
+                return;
+            }
             bool preserveBrush = _isHeadpatStroking || _isHairBrushing || _bridge.TactilePlayController.IsHairBrushingActive;
             if ((_windowController != null && _windowController.CurrentClickThrough) ||
                 !TryGetClientCursorInBounds(out _, out _, out int clientW, out int clientH, out Vector2 unityPos) ||
@@ -229,7 +239,7 @@ namespace JoyfulPascal.Desktop.Behavior
                 return;
             }
 
-            if (TryRaycastAvatarHit(unityPos, clientW, clientH, out string _, out Vector3 hitPoint))
+            if (TryRaycastAvatarHit(unityPos, clientW, clientH, out _, out Vector3 hitPoint, resolveColliderName: false))
                 _bridge.SetTouchSpringWorldPoint(hitPoint, true);
             else if (TryResolveProximityHit(unityPos, clientW, clientH, out TouchZoneKind proxZone, out Vector3 proxPoint) && proxZone == TouchZoneKind.HairRibbon)
                 _bridge.SetTouchSpringWorldPoint(proxPoint, true);
@@ -459,7 +469,7 @@ namespace JoyfulPascal.Desktop.Behavior
         {
             hitPoint = Vector3.zero;
             return TryGetRelativeCursor(out float cx, out float cy, out int cw, out int ch) &&
-                   TryRaycastAvatarHit(new Vector2(cx, ch - 1f - cy), cw, ch, out string _, out hitPoint);
+                   TryRaycastAvatarHit(new Vector2(cx, ch - 1f - cy), cw, ch, out _, out hitPoint, resolveColliderName: false);
         }
 
         private Vector3 ProjectCursorOntoPlane(Vector3 fallbackWorld)
@@ -505,9 +515,16 @@ namespace JoyfulPascal.Desktop.Behavior
 
         private bool IsPointerOverInteractiveUi(Vector2 unityPos)
         {
-            if (EventSystem.current == null) return false;
+            EventSystem es = EventSystem.current;
+            if (es == null) return false;
+            if (_cachedPointerEventData == null || _cachedEventSystem != es)
+            {
+                _cachedEventSystem = es;
+                _cachedPointerEventData = new PointerEventData(es);
+            }
+            _cachedPointerEventData.position = unityPos;
             _uiRaycastResults.Clear();
-            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = unityPos }, _uiRaycastResults);
+            es.RaycastAll(_cachedPointerEventData, _uiRaycastResults);
             for (int i = 0; i < _uiRaycastResults.Count; i++)
             {
                 RaycastResult r = _uiRaycastResults[i];
@@ -528,35 +545,41 @@ namespace JoyfulPascal.Desktop.Behavior
             else if (_bridge.TryRaycastClickableRoomObject(ray, out ClickableRoomObjectKind kind, out Vector3 hitPt)) _bridge.InteractWithRoomObject(kind, hitPt);
         }
 
-        private bool TryRaycastAvatarHit(Vector2 unityPos, int cw, int ch, out string colliderName, out Vector3 hitPoint)
+        private bool TryRaycastAvatarHit(Vector2 unityPos, int cw, int ch, out string colliderName, out Vector3 hitPoint, bool resolveColliderName = true)
         {
             colliderName = string.Empty;
             hitPoint = Vector3.zero;
             Camera cam = ResolveActiveCamera();
             if (cam == null) return false;
-            RaycastHit[] hits = Physics.RaycastAll(BuildCameraRay(cam, unityPos, cw, ch), MaxRaycastDistance);
-            if (hits == null || hits.Length == 0) return false;
+            int hitCount = Physics.RaycastNonAlloc(BuildCameraRay(cam, unityPos, cw, ch), _physicsHitsBuffer, MaxRaycastDistance);
+            if (hitCount <= 0) return false;
+            Transform avatarTf = _bridge.AvatarRoot != null ? _bridge.AvatarRoot.transform : null;
             float bestDist = float.MaxValue;
+            Collider bestCol = null;
             bool found = false;
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
-                Collider col = hits[i].collider;
+                Collider col = _physicsHitsBuffer[i].collider;
                 if (col == null) continue;
                 if (col.GetComponent<MiyukiRoomInteractableMarker>() != null ||
                     col.GetComponentInParent<MiyukiRoomInteractableMarker>() != null) continue;
-                string cName = col.name;
-                bool isAvatar = string.Equals(cName, "HeadHitCollider", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(cName, "BodyHitCollider", StringComparison.OrdinalIgnoreCase) ||
-                                (hits[i].transform != null && _bridge.AvatarRoot != null && hits[i].transform.IsChildOf(_bridge.AvatarRoot.transform));
-                if (!isAvatar) continue;
-                if (hits[i].distance < bestDist)
+                bool isAvatar = (avatarTf != null && _physicsHitsBuffer[i].transform != null && _physicsHitsBuffer[i].transform.IsChildOf(avatarTf));
+                if (!isAvatar)
                 {
-                    bestDist = hits[i].distance;
-                    hitPoint = hits[i].point;
-                    colliderName = cName;
+                    string cName = col.name;
+                    isAvatar = string.Equals(cName, "HeadHitCollider", StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(cName, "BodyHitCollider", StringComparison.OrdinalIgnoreCase);
+                }
+                if (!isAvatar) continue;
+                if (_physicsHitsBuffer[i].distance < bestDist)
+                {
+                    bestDist = _physicsHitsBuffer[i].distance;
+                    hitPoint = _physicsHitsBuffer[i].point;
+                    bestCol = col;
                     found = true;
                 }
             }
+            if (found && resolveColliderName && bestCol != null) colliderName = bestCol.name;
             return found;
         }
 

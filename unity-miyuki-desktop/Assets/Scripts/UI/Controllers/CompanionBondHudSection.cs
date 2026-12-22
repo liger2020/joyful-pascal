@@ -19,6 +19,12 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private string _lastRenderedSummary = string.Empty;
+        private bool _hasRenderedOnce;
+        private CircadianRoutineSlot _lastRenderedSlot;
+        private CompanionMoodKind _lastRenderedMood;
+        private int _lastRenderedEnergyPct = -1;
+        private int _lastRenderedBondLevel = -1;
+        private int _lastRenderedRewardCount = -1;
         private bool _lastBondButtonVisible;
         private int _bondEpisodeCycleCursor = -1;
         private int _lastUnlockedBondCount;
@@ -56,6 +62,24 @@ namespace JoyfulPascal.Desktop.UI
             CompanionBondHudView bv = _ctx?.View?.BondHudView;
             if (bv == null) return;
 
+            if (!force && _ctx.BondAndRoutine != null)
+            {
+                CircadianRoutineSlot curSlot = _ctx.BondAndRoutine.CurrentRoutineSlot;
+                CompanionMoodKind curMood = _ctx.BondAndRoutine.CurrentMood;
+                int curEnergyPct = Mathf.RoundToInt(Mathf.Clamp01(_ctx.BondAndRoutine.CurrentEnergy01) * 100f);
+                int curBondLevel = _ctx.BondAndRoutine.CurrentBondLevel;
+                int curRewardCount = _ctx.BondAndRoutine.UnlockedRewardCount;
+                if (_hasRenderedOnce &&
+                    curSlot == _lastRenderedSlot &&
+                    curMood == _lastRenderedMood &&
+                    curEnergyPct == _lastRenderedEnergyPct &&
+                    curBondLevel == _lastRenderedBondLevel &&
+                    curRewardCount == _lastRenderedRewardCount)
+                {
+                    return;
+                }
+            }
+
             CompanionBondStateDto state = _ctx.BondAndRoutine != null
                 ? _ctx.BondAndRoutine.CurrentStateSnapshot
                 : (_ctx.Storage != null ? _ctx.Storage.LoadCompanionBondState() : CompanionBondStateDto.CreateDefault());
@@ -67,6 +91,12 @@ namespace JoyfulPascal.Desktop.UI
                     CircadianRoutineSchedule.ParseRoutineOverride(state.routineOverride));
 
             CompanionMoodKind mood = CircadianRoutineSchedule.ParseMood(state.mood);
+            _hasRenderedOnce = true;
+            _lastRenderedSlot = slot;
+            _lastRenderedMood = mood;
+            _lastRenderedEnergyPct = Mathf.RoundToInt(Mathf.Clamp01(state.energy01) * 100f);
+            _lastRenderedBondLevel = state.bondLevel;
+            _lastRenderedRewardCount = state.unlockedRewardIds != null ? state.unlockedRewardIds.Count : 0;
             string summary = CircadianRoutineSchedule.FormatBadgeSummary(slot, mood, state.energy01, state.bondLevel);
 
             if (force || !string.Equals(summary, _lastRenderedSummary, StringComparison.Ordinal))

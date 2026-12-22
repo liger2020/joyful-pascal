@@ -267,6 +267,8 @@ class DataRepository(
   fun saveSoundscapeSettings(settings: SoundscapeSettings) = settingsStore.saveSoundscapeSettings(settings)
   fun loadCompanionBondState(): CompanionBondState = settingsStore.loadCompanionBondState()
   fun saveCompanionBondState(state: CompanionBondState) = settingsStore.saveCompanionBondState(state)
+  fun loadMobilePlaySettings(): MobilePlaySettings = settingsStore.loadMobilePlaySettings()
+  fun saveMobilePlaySettings(settings: MobilePlaySettings) = settingsStore.saveMobilePlaySettings(settings)
   @Volatile private var ragStoreRevisionCounter: Long = 0L
 
   fun ragStoreRevision(): Long = ragStoreRevisionCounter

@@ -149,7 +149,17 @@ export function updateContactShadows() {
   const isAr = Boolean(viewerState.isArPassthrough || viewerState.currentEnvironmentPreset === 'AR Desk Mode');
   const primaryRoot = viewerState.currentModelRoot;
 
-  if (isAr || !primaryRoot || !sceneContext.scene) {
+  if (isAr && primaryRoot && sceneContext.shadowCatcherPlane) {
+    primaryRoot.getWorldPosition(_tmpRoot);
+    sceneContext.shadowCatcherPlane.position.set(_tmpRoot.x, 0.001, _tmpRoot.z);
+  }
+
+  const arWalkShadowActive = isAr && Boolean(
+    viewerState.arWalk &&
+      (viewerState.arWalk.isWalking || viewerState.arWalk.settleTimer > 0 || viewerState.arWalk.hasOffset)
+  );
+
+  if ((isAr && !arWalkShadowActive) || !primaryRoot || !sceneContext.scene) {
     if (shadowRootGroup) shadowRootGroup.visible = false;
     return;
   }
@@ -160,8 +170,10 @@ export function updateContactShadows() {
 
   shadowRootGroup.visible = true;
   // Stage floor elevation (Modern Loft woven rug sits at y = 0.005 in procedural fallback, 0.0015 in authored GLB)
-  const stageFloorY = viewerState.currentRoomStage === 'Modern Loft' && !viewerState.modernLoftAuthoredLoaded ? 0.0105 : 0.0;
-  const baseStrength = viewerState.currentRoomStage === 'Gaussian Splat Room' ? 0.75 : 1.0;
+  const stageFloorY = isAr
+    ? 0.0
+    : (viewerState.currentRoomStage === 'Modern Loft' && !viewerState.modernLoftAuthoredLoaded ? 0.0105 : 0.0);
+  const baseStrength = isAr ? 0.65 : (viewerState.currentRoomStage === 'Gaussian Splat Room' ? 0.75 : 1.0);
 
   const primaryLeft = boneMap['leftFoot'] || viewerState.currentVRM?.humanoid?.getRawBoneNode?.('leftFoot') || null;
   const primaryRight = boneMap['rightFoot'] || viewerState.currentVRM?.humanoid?.getRawBoneNode?.('rightFoot') || null;

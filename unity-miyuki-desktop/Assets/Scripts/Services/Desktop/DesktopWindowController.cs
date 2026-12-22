@@ -25,6 +25,9 @@ namespace JoyfulPascal.Desktop.Desktop
         private readonly Func<bool> _pointerHoverDetector;
         private readonly Func<Vector2, bool> _clientPosHitDetector;
         private readonly List<RaycastResult> _uiRaycastResults = new List<RaycastResult>(8);
+        private readonly RaycastHit[] _physicsHitsBuffer = new RaycastHit[16];
+        private EventSystem _cachedEventSystem;
+        private PointerEventData _cachedPointerEventData;
 
         private IWindowNativeAdapter _native;
         private ISystemClock _clock;
@@ -538,11 +541,17 @@ namespace JoyfulPascal.Desktop.Desktop
                 return _clientPosHitDetector(unityClientPos);
             }
 
-            if (EventSystem.current != null)
+            EventSystem es = EventSystem.current;
+            if (es != null)
             {
+                if (_cachedPointerEventData == null || _cachedEventSystem != es)
+                {
+                    _cachedEventSystem = es;
+                    _cachedPointerEventData = new PointerEventData(es);
+                }
+                _cachedPointerEventData.position = unityClientPos;
                 _uiRaycastResults.Clear();
-                var pointerData = new PointerEventData(EventSystem.current) { position = unityClientPos };
-                EventSystem.current.RaycastAll(pointerData, _uiRaycastResults);
+                es.RaycastAll(_cachedPointerEventData, _uiRaycastResults);
                 for (int i = 0; i < _uiRaycastResults.Count; i++)
                 {
                     if (_uiRaycastResults[i].isValid) return true;
@@ -561,23 +570,23 @@ namespace JoyfulPascal.Desktop.Desktop
             }
 
             Ray ray = cam.ScreenPointToRay(camPixelPos);
-            RaycastHit[] hits = Physics.RaycastAll(ray, 50f);
-            if (hits != null && hits.Length > 0)
+            int hitCount = Physics.RaycastNonAlloc(ray, _physicsHitsBuffer, 50f);
+            if (hitCount > 0)
             {
-                for (int i = 0; i < hits.Length; i++)
+                Transform avatarTf = _bridge != null && _bridge.AvatarRoot != null ? _bridge.AvatarRoot.transform : null;
+                for (int i = 0; i < hitCount; i++)
                 {
-                    Collider col = hits[i].collider;
+                    Collider col = _physicsHitsBuffer[i].collider;
                     if (col == null) continue;
                     if (col.GetComponent<MiyukiRoomInteractableMarker>() != null ||
                         col.GetComponentInParent<MiyukiRoomInteractableMarker>() != null) continue;
-                    string hitName = col.name;
-                    if (string.Equals(hitName, "HeadHitCollider", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(hitName, "BodyHitCollider", StringComparison.OrdinalIgnoreCase))
+                    if (avatarTf != null && _physicsHitsBuffer[i].transform != null && _physicsHitsBuffer[i].transform.IsChildOf(avatarTf))
                     {
                         return true;
                     }
-
-                    if (_bridge != null && hits[i].transform != null && hits[i].transform.IsChildOf(_bridge.AvatarRoot.transform))
+                    string hitName = col.name;
+                    if (string.Equals(hitName, "HeadHitCollider", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(hitName, "BodyHitCollider", StringComparison.OrdinalIgnoreCase))
                     {
                         return true;
                     }

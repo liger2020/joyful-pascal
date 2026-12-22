@@ -108,6 +108,10 @@ namespace JoyfulPascal.Miyuki.Core
         private const int SparklePoolCount = 24;
         private const int GlowstickArcCount = 4;
 
+        private static readonly int ShaderIdBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int ShaderIdColor = Shader.PropertyToID("_Color");
+        private static readonly int ShaderIdEmissionColor = Shader.PropertyToID("_EmissionColor");
+
         private readonly List<UnityEngine.Object> _ownedAssets = new List<UnityEngine.Object>(64);
         private readonly Transform[] _sparkleNodes = new Transform[SparklePoolCount];
         private readonly Material[] _sparkleMats = new Material[SparklePoolCount];
@@ -875,8 +879,8 @@ namespace JoyfulPascal.Miyuki.Core
                     {
                         Color c = Color.Lerp(_sparkleColors[i], Color.white, 0.25f);
                         c.a = Mathf.Clamp01(fade * (0.82f + 0.18f * _burstIntensity01));
-                        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
-                        if (mat.HasProperty("_Color")) mat.SetColor("_Color", c);
+                        if (mat.HasProperty(ShaderIdBaseColor)) mat.SetColor(ShaderIdBaseColor, c);
+                        if (mat.HasProperty(ShaderIdColor)) mat.SetColor(ShaderIdColor, c);
                     }
                 }
 
@@ -922,9 +926,9 @@ namespace JoyfulPascal.Miyuki.Core
                     Color c = _sparkleColors[g % _sparkleColors.Length];
                     float pulse = 0.88f + Mathf.Abs(beatWave) * 0.28f;
                     Color vivid = new Color(c.r * pulse, c.g * pulse, c.b * pulse, 1f);
-                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", vivid);
-                    if (mat.HasProperty("_Color")) mat.SetColor("_Color", vivid);
-                    if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", c * (1.05f + Mathf.Abs(beatWave) * 0.35f));
+                    if (mat.HasProperty(ShaderIdBaseColor)) mat.SetColor(ShaderIdBaseColor, vivid);
+                    if (mat.HasProperty(ShaderIdColor)) mat.SetColor(ShaderIdColor, vivid);
+                    if (mat.HasProperty(ShaderIdEmissionColor)) mat.SetColor(ShaderIdEmissionColor, c * (1.05f + Mathf.Abs(beatWave) * 0.35f));
                 }
             }
         }

@@ -231,6 +231,9 @@ export function matchBridgeEnum(raw, validList, fallback) {
  */
 export function applyActivityState(activity) {
   viewerState.currentActivity = matchBridgeEnum(activity, VALID_ACTIVITIES, 'SeatedIdle');
+  if (viewerState.currentActivity === 'AsmrHeadRest' && typeof viewerState.cancelArWalkFn === 'function') {
+    viewerState.cancelArWalkFn(true);
+  }
   const cfg = ACTIVITY_CONFIG[viewerState.currentActivity] || ACTIVITY_CONFIG.SeatedIdle;
   morphTargetsGoal['Sit_Chair_Drape'] = cfg.sitDrape;
   morphTargetsGoal['Lean_Desk_Drape'] = cfg.leanDrape;
@@ -835,6 +838,9 @@ export function applyEnvironmentPreset(preset) {
     viewerState.previousNonArEnvironmentPreset = matched;
     if (viewerState.arLightEstimate) {
       viewerState.arLightEstimate.active = false;
+    }
+    if (typeof viewerState.cancelArWalkFn === 'function') {
+      viewerState.cancelArWalkFn(true);
     }
   }
   viewerState.isArPassthrough = (matched === 'AR Desk Mode');

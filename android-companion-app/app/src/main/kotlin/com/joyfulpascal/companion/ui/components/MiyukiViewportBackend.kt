@@ -69,6 +69,16 @@ interface MiyukiViewportBackend {
   fun setArLightEstimate(luxNormalized: Float, r: Float, g: Float, b: Float)
   fun setPerformanceTier(tier: String)
 
+  // Phase 3A Phone-First Mobile & AR Play extensions (safe default no-ops for legacy test doubles)
+  fun triggerTouchZone(zone: String) {}
+  fun setActiveToy(toyKind: String) {}
+  fun updateToyPointer(ndcX: Float, ndcY: Float) {}
+  fun handProp(propKind: String) {}
+  fun walkToArPoint(worldX: Float, worldZ: Float) {}
+  fun cancelArWalk() {}
+  fun setDeviceTilt(tiltX: Float, tiltY: Float) {}
+  fun triggerPhoneShake(intensity: Float = 0.7f) {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -365,5 +375,50 @@ object UnityCommandEnvelopeBuilder {
 
   fun buildSetPerformanceTier(tier: String): String {
     return buildEnvelope("setPerformanceTier", strArg = MiyukiBridgeScriptBuilder.normalizePerformanceTier(tier))
+  }
+
+  fun buildTriggerTouchZone(zone: String): String {
+    return buildEnvelope("triggerTouchZone", strArg = MiyukiBridgeScriptBuilder.normalizeTouchZone(zone))
+  }
+
+  fun buildSetActiveToy(toyKind: String): String {
+    return buildEnvelope("setActiveToy", strArg = MiyukiBridgeScriptBuilder.normalizeToyKind(toyKind))
+  }
+
+  fun buildUpdateToyPointer(ndcX: Float, ndcY: Float): String {
+    return buildEnvelope(
+      "updateToyPointer",
+      f0 = MiyukiBridgeScriptBuilder.sanitizeFloat(ndcX, -1f, 1f, 0f),
+      f1 = MiyukiBridgeScriptBuilder.sanitizeFloat(ndcY, -1f, 1f, 0f)
+    )
+  }
+
+  fun buildHandProp(propKind: String): String {
+    return buildEnvelope("handProp", strArg = MiyukiBridgeScriptBuilder.normalizePropKind(propKind))
+  }
+
+  fun buildWalkToArPoint(worldX: Float, worldZ: Float): String {
+    return buildEnvelope(
+      "walkToArPoint",
+      f0 = MiyukiBridgeScriptBuilder.sanitizeFloat(worldX, -MiyukiBridgeScriptBuilder.AR_WALK_MAX_X, MiyukiBridgeScriptBuilder.AR_WALK_MAX_X, 0f),
+      f1 = MiyukiBridgeScriptBuilder.sanitizeFloat(worldZ, -MiyukiBridgeScriptBuilder.AR_WALK_MAX_Z, MiyukiBridgeScriptBuilder.AR_WALK_MAX_Z, 0f)
+    )
+  }
+
+  fun buildCancelArWalk(): String = buildEnvelope("cancelArWalk")
+
+  fun buildSetDeviceTilt(tiltX: Float, tiltY: Float): String {
+    return buildEnvelope(
+      "setDeviceTilt",
+      f0 = MiyukiBridgeScriptBuilder.sanitizeFloat(tiltX, -1f, 1f, 0f),
+      f1 = MiyukiBridgeScriptBuilder.sanitizeFloat(tiltY, -1f, 1f, 0f)
+    )
+  }
+
+  fun buildTriggerPhoneShake(intensity: Float = 0.7f): String {
+    return buildEnvelope(
+      "triggerPhoneShake",
+      f0 = MiyukiBridgeScriptBuilder.sanitizeFloat(intensity, 0.1f, 1.0f, 0.7f)
+    )
   }
 }

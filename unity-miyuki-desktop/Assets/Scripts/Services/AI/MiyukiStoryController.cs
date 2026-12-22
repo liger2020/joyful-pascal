@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using JoyfulPascal.Desktop.Activities;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
@@ -269,9 +270,24 @@ namespace JoyfulPascal.Desktop.AI
         private Vector3 _cinemaBaseTarget;
         private float _cinemaBaseFov = 28f;
 
+        private bool IsBlockedByHigherPriority()
+        {
+            return _bridge != null &&
+                   (_bridge.IsDesktopOverlayMode ||
+                    (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive) ||
+                    _bridge.IsGroupDanceActive ||
+                    _bridge.IsRhythmCheerActive);
+        }
+
         public void Tick(float deltaTime)
         {
-            if (!_initialized || _activeEpisode == null || !_cinemaSplineActive) return;
+            if (!_initialized || _activeEpisode == null) return;
+            if (IsBlockedByHigherPriority())
+            {
+                DismissStory();
+                return;
+            }
+            if (!_cinemaSplineActive) return;
             var camDir = _bridge?.CameraDirector;
             if (camDir == null || camDir.IsOverlayFraming || camDir.IsDanceMode) return;
             if (camDir.CurrentView == CameraViewAngle.DeskHeadRestAsmr)
@@ -422,6 +438,24 @@ namespace JoyfulPascal.Desktop.AI
             {
                 return false;
             }
+
+            if (IsBlockedByHigherPriority())
+            {
+                return false;
+            }
+            if (_context != null)
+            {
+                if (_context.TryGetService(out RpsMiniActivityService rps) && rps.IsActive) rps.CancelMatch();
+                if (_context.TryGetService(out DoodleGuessActivityService doodle) && doodle.IsActive) doodle.StopSession();
+                if (_context.TryGetService(out StudyTriviaActivityService trivia) && trivia.IsActive) trivia.StopBlitz();
+            }
+            _bridge?.YieldLowerPriorityInteractiveStates(
+                cancelRoomNav: true,
+                releaseProp: true,
+                clearToy: true,
+                clearTactile: true,
+                clearHandSign: true,
+                stopRhythmCheer: false);
 
             _activeEpisode = episode;
             _currentBeatIndex = 0;

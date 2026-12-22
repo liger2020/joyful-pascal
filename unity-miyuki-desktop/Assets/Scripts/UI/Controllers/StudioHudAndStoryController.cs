@@ -35,7 +35,7 @@ namespace JoyfulPascal.Desktop.UI
         private bool _isCinemaHudPinned;
         private bool _hoverDockPinned;
         private float _asmrToastRemaining = -1f;
-        private string _lastClockText = string.Empty;
+        private int _lastClockMinuteKey = -1;
         private int _studioCamIndex;
 
         private float _currentHudCornerAlpha = 1f;
@@ -390,10 +390,10 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiView view = _ctx?.View;
             if (view?.StudioClockTimeText == null) return;
             DateTime now = _ctx.CompanionContext?.Clock != null ? _ctx.CompanionContext.Clock.LocalNow : DateTime.Now;
-            string hm = now.ToString("HH:mm", CultureInfo.InvariantCulture);
-            if (!force && string.Equals(hm, _lastClockText, StringComparison.Ordinal)) return;
-            _lastClockText = hm;
-            view.StudioClockTimeText.text = hm;
+            int minuteKey = now.DayOfYear * 1440 + now.Hour * 60 + now.Minute;
+            if (!force && minuteKey == _lastClockMinuteKey) return;
+            _lastClockMinuteKey = minuteKey;
+            view.StudioClockTimeText.text = now.ToString("HH:mm", CultureInfo.InvariantCulture);
             if (view.StudioClockDateText != null) view.StudioClockDateText.text = now.ToString("ddd, MMM d", CultureInfo.InvariantCulture);
         }
 

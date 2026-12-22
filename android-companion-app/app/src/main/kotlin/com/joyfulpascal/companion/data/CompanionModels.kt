@@ -67,6 +67,13 @@ data class CompanionSettings(
   val avatarChairForwardOffset: Float = 0.0f,
   val avatarCalibrations: List<AvatarCalibrationEntry> = emptyList()
 ) {
+  /**
+   * Privacy invariant: Front-camera gesture mirror is strictly opt-in per active foreground session,
+   * always OFF by default, and never persisted across cold starts or LAN Sync.
+   */
+  val frontCameraGestureMirrorEnabled: Boolean
+    get() = false
+
   companion object {
     const val DEFAULT_MIYUKI_SYSTEM_PROMPT =
       "You are Shiba Miyuki (V9.1), an elegant, warm, and intelligent First High School magic student and personal 3D companion running on-device via Gemini Nano on the user's Google Pixel 10 Pro XL. " +
@@ -121,6 +128,12 @@ data class SoundscapeSettings(
   val snowWindVolume: Float = 0.0f,
   val windChimesVolume: Float = 0.0f,
   val nightAmbienceVolume: Float = 0.0f
+)
+
+@Serializable
+data class MobilePlaySettings(
+  val motionSensorsEnabled: Boolean = true,
+  val hapticsEnabled: Boolean = true
 )
 
 @Serializable

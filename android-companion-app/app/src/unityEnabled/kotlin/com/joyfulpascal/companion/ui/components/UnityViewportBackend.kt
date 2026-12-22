@@ -270,6 +270,32 @@ class UnityViewportBackend(
   override fun setPerformanceTier(tier: String) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetPerformanceTier(tier))
 
+  override fun triggerTouchZone(zone: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildTriggerTouchZone(zone))
+
+  override fun setActiveToy(toyKind: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetActiveToy(toyKind))
+
+  override fun updateToyPointer(ndcX: Float, ndcY: Float) {
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildUpdateToyPointer(ndcX, ndcY))
+  }
+
+  override fun handProp(propKind: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildHandProp(propKind))
+
+  override fun walkToArPoint(worldX: Float, worldZ: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildWalkToArPoint(worldX, worldZ))
+
+  override fun cancelArWalk() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildCancelArWalk())
+
+  override fun setDeviceTilt(tiltX: Float, tiltY: Float) {
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetDeviceTilt(tiltX, tiltY))
+  }
+
+  override fun triggerPhoneShake(intensity: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildTriggerPhoneShake(intensity))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

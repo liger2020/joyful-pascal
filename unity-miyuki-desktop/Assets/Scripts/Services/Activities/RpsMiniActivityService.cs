@@ -155,15 +155,38 @@ namespace JoyfulPascal.Desktop.Activities
             return userWins ? RpsRoundOutcome.UserWin : RpsRoundOutcome.MiyukiWin;
         }
 
+        private Func<bool> _higherPriorityBlockedCheck;
+        private Action _onBeforeStartActivity;
+
+        public void BindPriorityArbitration(Func<bool> higherPriorityBlockedCheck, Action onBeforeStartActivity)
+        {
+            _higherPriorityBlockedCheck = higherPriorityBlockedCheck;
+            _onBeforeStartActivity = onBeforeStartActivity;
+        }
+
+        private bool IsBlockedByHigherPriority()
+        {
+            if (_higherPriorityBlockedCheck != null && _higherPriorityBlockedCheck()) return true;
+            return _bridge != null &&
+                   (_bridge.IsAsmrHeadRestActive ||
+                    _bridge.IsDesktopOverlayMode ||
+                    _bridge.IsRhythmCheerActive ||
+                    (_bridge.DanceController != null && _bridge.DanceController.IsDanceActive) ||
+                    _bridge.IsGroupDanceActive);
+        }
+
         public bool StartMatch(float durationSeconds = DefaultMatchDurationSeconds)
         {
             if (_disposed) return false;
-            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            if (IsBlockedByHigherPriority())
             {
-                _statusLine = "Paused during ASMR Head-Rest.";
+                _statusLine = (_bridge != null && _bridge.IsAsmrHeadRestActive)
+                    ? "Paused during ASMR Head-Rest."
+                    : "Paused during higher-priority mode.";
                 OnStateChanged?.Invoke();
                 return false;
             }
+            _onBeforeStartActivity?.Invoke();
 
             _phase = RpsActivityPhase.WaitingForMove;
             _remainingSeconds = Mathf.Clamp(float.IsFinite(durationSeconds) ? durationSeconds : DefaultMatchDurationSeconds, 15f, 90f);
@@ -182,9 +205,13 @@ namespace JoyfulPascal.Desktop.Activities
             _statusLine = "Jan-Ken-Pon! Pick Rock, Paper, or Scissors!";
             _lastReactionJp = "じゃんけん、勝負しましょう！";
 
-            _bridge?.ReleaseInteractiveProp(immediate: true);
-            _bridge?.ClearCursorToy();
-            _bridge?.ClearPresentedHandSign(immediate: false);
+            _bridge?.YieldLowerPriorityInteractiveStates(
+                cancelRoomNav: true,
+                releaseProp: true,
+                clearToy: true,
+                clearTactile: true,
+                clearHandSign: true,
+                stopRhythmCheer: false);
             _bridge?.SetExpression("happy");
             OnStateChanged?.Invoke();
             return true;
@@ -199,7 +226,7 @@ namespace JoyfulPascal.Desktop.Activities
             {
                 return default;
             }
-            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            if (IsBlockedByHigherPriority())
             {
                 CancelMatch();
                 return default;
@@ -235,7 +262,7 @@ namespace JoyfulPascal.Desktop.Activities
                 return;
             }
 
-            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            if (IsBlockedByHigherPriority())
             {
                 CancelMatch();
                 return;

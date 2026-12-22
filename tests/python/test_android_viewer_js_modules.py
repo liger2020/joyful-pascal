@@ -69,6 +69,14 @@ EXPECTED_BRIDGE_METHODS = [
     "loadGaussianSplat",
     "clearGaussianSplat",
     "setPerformanceTier",
+    "triggerTouchZone",
+    "setActiveToy",
+    "updateToyPointer",
+    "handProp",
+    "walkToArPoint",
+    "cancelArWalk",
+    "setDeviceTilt",
+    "triggerPhoneShake",
 ]
 
 IMPORT_RE = re.compile(
@@ -476,10 +484,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (40 methods + sanitization/clamping)
+      // 5. bridge.js (48 methods: 40 prior + 8 Phase 3A interactive methods + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 40);
+      check('bridge_method_count', expectedMethods.length === 48, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -1629,3 +1637,436 @@ def test_round5_android_visual_leap_webgl2_contracts() -> None:
     ]
     assert unexpected_csp == [], f"Unexpected CSP violations in Round 5 WebGL2 test: {unexpected_csp}"
     assert out["pageErrors"] == [], f"Uncaught page errors in Round 5 WebGL2 test: {out['pageErrors']}"
+
+
+def test_phase3a_interactive_play_and_ar_walk_contracts() -> None:
+    """Phase 3A: Verify interactivePlay.js & arWalk.js ES module exports, multi-zone touch classification,
+    2-bone analytic IK, toys & handable props, thermal tier degradation, and AR ground-plane clamp & walk convergence."""
+    runner_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <pre id="p3a-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { viewerState, boneMap, boneInitQuats, boneInitPositions, morphTargetsCurrent } from './src/state.js';
+    import { sceneContext } from './src/scene.js';
+    import { updateContactShadows, getContactShadowGroup } from './src/contactShadow.js';
+    import { createCompanionBridge, PERFORMANCE_TIER_PROFILES } from './src/bridge.js';
+    import { restorePostMixerBoneOverrides } from './src/vrmaPlayer.js';
+    import { updateProceduralAnimation } from './src/animationLoop.js';
+    import {
+      AR_WALK_MAX_X,
+      AR_WALK_MAX_Z,
+      clampArWalkPoint,
+      isArDeskTapGesture,
+      walkToArPoint,
+      cancelArWalk,
+      handleArGroundTap,
+      updateArWalk,
+    } from './src/arWalk.js';
+    import {
+      VALID_TOUCH_ZONES,
+      VALID_TOY_KINDS,
+      VALID_PROP_KINDS,
+      sanitizeTouchZone,
+      sanitizeToyKind,
+      sanitizePropKind,
+      classifyTouchZone,
+      solveTwoBoneArmIkAngles,
+      handleInteractiveTouchHit,
+      updateInteractivePlay,
+      getInteractivePlayDiagnostics,
+    } from './src/interactivePlay.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) {
+        results.passed++;
+      } else {
+        results.failures.push(`${name}${detail ? ': ' + detail : ''}`);
+      }
+    }
+
+    try {
+      const bridge = createCompanionBridge();
+      const touchEvents = [];
+      const walkEvents = [];
+      window.AndroidBridge = {
+        touchZone(payload) { touchEvents.push(JSON.parse(payload)); },
+        onArWalkStateChanged(payload) { walkEvents.push(JSON.parse(payload)); },
+      };
+
+      // 1. Canonical 9 bridge methods backward compatibility
+      const canonical9 = [
+        'setExpression', 'setGesture', 'setViseme', 'setSpeaking',
+        'setBodyProportions', 'setCameraPreset', 'setEnvironmentPreset',
+        'setLookAtTarget', 'setArPassthrough',
+      ];
+      check('canonical_9_intact', canonical9.every((m) => typeof bridge[m] === 'function'));
+
+      // 2. PERFORMANCE_TIER_PROFILES thermal degradation contract
+      check(
+        'thermal_nominal_profile',
+        PERFORMANCE_TIER_PROFILES.nominal.targetFps === 60 &&
+          PERFORMANCE_TIER_PROFILES.nominal.interactiveIkEnabled === true &&
+          PERFORMANCE_TIER_PROFILES.nominal.toyTrailScale === 1.0 &&
+          PERFORMANCE_TIER_PROFILES.nominal.propShadows === true &&
+          PERFORMANCE_TIER_PROFILES.nominal.gestureMirrorAllowed === true
+      );
+      check(
+        'thermal_moderate_profile',
+        PERFORMANCE_TIER_PROFILES.moderate.targetFps === 45 &&
+          PERFORMANCE_TIER_PROFILES.moderate.interactiveIkEnabled === true &&
+          PERFORMANCE_TIER_PROFILES.moderate.toyTrailScale === 0.5 &&
+          PERFORMANCE_TIER_PROFILES.moderate.propShadows === true &&
+          PERFORMANCE_TIER_PROFILES.moderate.gestureMirrorAllowed === true
+      );
+      check(
+        'thermal_moderate_30_profile',
+        PERFORMANCE_TIER_PROFILES.moderate_30.targetFps === 30 &&
+          PERFORMANCE_TIER_PROFILES.moderate_30.interactiveIkEnabled === true &&
+          PERFORMANCE_TIER_PROFILES.moderate_30.toyTrailScale === 0.0
+      );
+      check(
+        'thermal_severe_profile',
+        PERFORMANCE_TIER_PROFILES.severe.targetFps === 30 &&
+          PERFORMANCE_TIER_PROFILES.severe.interactiveIkEnabled === false &&
+          PERFORMANCE_TIER_PROFILES.severe.toyTrailScale === 0.0 &&
+          PERFORMANCE_TIER_PROFILES.severe.propShadows === false &&
+          PERFORMANCE_TIER_PROFILES.severe.gestureMirrorAllowed === false
+      );
+
+      // 3. Multi-zone touch classification (all 8 zones + bone-based resolution + notifyAndroid('touchZone', {zone}))
+      check('touch_zones_count', VALID_TOUCH_ZONES.length === 8);
+      check('toy_kinds_count', VALID_TOY_KINDS.length === 4);
+      check('prop_kinds_count', VALID_PROP_KINDS.length === 6);
+
+      const mockBones = {
+        head: new THREE.Vector3(0, 1.48, 0),
+        leftHand: new THREE.Vector3(0.28, 1.02, 0.05),
+        rightHand: new THREE.Vector3(-0.28, 1.02, 0.05),
+      };
+      check('zone_headpat', classifyTouchZone({ x: 0.0, y: 1.59, z: 0.02 }, mockBones) === 'headpat');
+      check('zone_hair_ribbon', classifyTouchZone({ x: 0.12, y: 1.52, z: -0.02 }, mockBones) === 'hairRibbon');
+      check('zone_nose_boop', classifyTouchZone({ x: 0.0, y: 1.48, z: 0.09 }, mockBones) === 'noseBoop');
+      check('zone_cheek_left', classifyTouchZone({ x: 0.06, y: 1.46, z: 0.07 }, mockBones) === 'cheekLeft');
+      check('zone_cheek_right', classifyTouchZone({ x: -0.06, y: 1.46, z: 0.07 }, mockBones) === 'cheekRight');
+      check('zone_hand_left', classifyTouchZone({ x: 0.27, y: 1.03, z: 0.05 }, mockBones) === 'handLeft');
+      check('zone_hand_right', classifyTouchZone({ x: -0.27, y: 1.01, z: 0.06 }, mockBones) === 'handRight');
+      check('zone_body_tap', classifyTouchZone({ x: 0.0, y: 1.15, z: 0.08 }, mockBones) === 'bodyTap');
+
+      // Sanitization against XSS/injection
+      check('sanitize_zone_xss', sanitizeTouchZone('\\x3cscript>alert(1)\\x3c/script>') === 'bodyTap');
+      check('sanitize_toy_xss', sanitizeToyKind('firefly");evil();//') === 'none');
+      check('sanitize_prop_xss', sanitizePropKind('teacup");evil();//') === 'none');
+      check('sanitize_toy_alias', sanitizeToyKind('paper_plane') === 'paperPlane');
+      check('sanitize_prop_alias', sanitizePropKind('UMBRELLA') === 'umbrella');
+
+      // Pointer hit emits notifyAndroid('touchZone', { zone })
+      const hitZone = handleInteractiveTouchHit({ x: 0.0, y: 1.58, z: 0.02 });
+      check(
+        'pointer_hit_emits_touchZone',
+        hitZone === 'headpat' && touchEvents.length === 1 && touchEvents[0].zone === 'headpat',
+        JSON.stringify(touchEvents)
+      );
+
+      // 4. 2-bone analytic IK solver math
+      const ikMid = solveTwoBoneArmIkAngles(0.25, 0.25, 0.35);
+      check(
+        'ik_law_of_cosines_mid',
+        Number.isFinite(ikMid.shoulderAngle) &&
+          Number.isFinite(ikMid.elbowBend) &&
+          ikMid.elbowBend > 0.5 &&
+          ikMid.elbowBend < Math.PI
+      );
+      const ikNan = solveTwoBoneArmIkAngles(Number.NaN, 0.25, Number.POSITIVE_INFINITY);
+      check('ik_nan_safe', Number.isFinite(ikNan.shoulderAngle) && Number.isFinite(ikNan.elbowBend));
+
+      // 5. Toys, handable props, thermal degradation, and ASMR/Dance suppression
+      const mockScene = new THREE.Scene();
+      const mockShadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial());
+      const prevScene = sceneContext.scene;
+      const prevShadow = sceneContext.shadowCatcherPlane;
+      sceneContext.scene = mockScene;
+      sceneContext.shadowCatcherPlane = mockShadowPlane;
+
+      const rightHandBone = new THREE.Object3D();
+      rightHandBone.name = 'rightHand';
+      const leftHandBone = new THREE.Object3D();
+      leftHandBone.name = 'leftHand';
+      boneMap['rightHand'] = rightHandBone;
+      boneMap['leftHand'] = leftHandBone;
+      const mockRoot = new THREE.Group();
+      mockRoot.add(rightHandBone, leftHandBone);
+      mockScene.add(mockRoot);
+      viewerState.currentModelRoot = mockRoot;
+
+      bridge.setPerformanceTier('nominal');
+      bridge.setActiveToy('firefly');
+      bridge.updateToyPointer(2.5, -3.0);
+      bridge.handProp('teacup');
+      updateInteractivePlay(0.016, 0.5);
+      const diagNom = getInteractivePlayDiagnostics();
+      check(
+        'interactive_nominal_active',
+        diagNom.activeToy === 'firefly' &&
+          diagNom.activeProp === 'teacup' &&
+          diagNom.activeTrailBudget === 12 &&
+          diagNom.propShadows === true &&
+          diagNom.propVisible === true &&
+          diagNom.toyVisible === true &&
+          diagNom.attachedPropBoneName === 'rightHand' &&
+          viewerState.interactivePlay.toyPointerNdcX === 1.0 &&
+          viewerState.interactivePlay.toyPointerNdcY === -1.0,
+        JSON.stringify(diagNom)
+      );
+
+      bridge.setPerformanceTier('moderate');
+      check('interactive_moderate_50pct_trails', getInteractivePlayDiagnostics().activeTrailBudget === 6);
+
+      bridge.setPerformanceTier('severe');
+      const diagSev = getInteractivePlayDiagnostics();
+      check(
+        'interactive_severe_degraded',
+        diagSev.interactiveIkEnabled === false &&
+          diagSev.activeTrailBudget === 0 &&
+          diagSev.propShadows === false &&
+          diagSev.gestureMirrorAllowed === false,
+        JSON.stringify(diagSev)
+      );
+
+      // Handable prop switches to leftHand for plushie, and pauses cleanly in AsmrHeadRest
+      bridge.setPerformanceTier('nominal');
+      bridge.handProp('plushie');
+      check('prop_plushie_left_hand', getInteractivePlayDiagnostics().attachedPropBoneName === 'leftHand');
+      bridge.setActivity('AsmrHeadRest');
+      updateInteractivePlay(0.016, 1.0);
+      check('interactive_pauses_in_asmr', getInteractivePlayDiagnostics().propVisible === false && getInteractivePlayDiagnostics().toyVisible === false);
+      bridge.setActivity('SeatedIdle');
+      bridge.setActiveToy('none');
+      bridge.handProp('none');
+
+      // 6. Device tilt + SpringBone gravity bias + phone shake
+      const mockJoint = { settings: { gravityDir: new THREE.Vector3(0, -1, 0) }, userData: {} };
+      viewerState.currentVRM = { springBoneManager: { joints: [mockJoint] } };
+      bridge.setDeviceTilt(5.0, -4.0);
+      bridge.triggerPhoneShake(2.0);
+      updateInteractivePlay(0.1, 1.2);
+      check(
+        'device_tilt_clamped_and_biases_springbone',
+        viewerState.interactivePlay.deviceTiltGoalX === 1.0 &&
+          viewerState.interactivePlay.deviceTiltGoalY === -1.0 &&
+          Math.abs(mockJoint.settings.gravityDir.x) > 0.05 &&
+          viewerState.interactivePlay.shakeIntensity === 1.0 &&
+          viewerState.interactivePlay.shakeTimer > 0,
+        JSON.stringify(mockJoint.settings.gravityDir)
+      );
+      bridge.setDeviceTilt(0, 0);
+      viewerState.currentVRM = null;
+
+      // 7. AR Desk tap-to-walk: clamp, disambiguation, convergence at y=0, contact shadow lock, and cancel on Dance/ASMR/exit AR
+      const clampedFar = clampArWalkPoint(9.0, -5.0);
+      check('ar_walk_clamp_bounds', clampedFar.x === AR_WALK_MAX_X && clampedFar.z === -AR_WALK_MAX_Z);
+      const clampedNan = clampArWalkPoint(Number.NaN, Number.POSITIVE_INFINITY);
+      check('ar_walk_clamp_nan', clampedNan.x === 0 && clampedNan.z === 0);
+
+      check('ar_tap_disambig_valid', isArDeskTapGesture(5, 110, false) === true);
+      check('ar_tap_disambig_drag_reject', isArDeskTapGesture(12, 100, false) === false);
+      check('ar_tap_disambig_long_reject', isArDeskTapGesture(3, 220, false) === false);
+      check('ar_tap_disambig_pinch_reject', isArDeskTapGesture(2, 80, true) === false);
+
+      // Outside AR mode, walkToArPoint must be rejected
+      bridge.setArPassthrough(false);
+      check('ar_walk_blocked_outside_ar', bridge.walkToArPoint(0.5, 0.3) === false);
+
+      // Inside AR mode, handleArGroundTap raycasts onto y=0 plane (rejecting above-horizon rays)
+      bridge.setArPassthrough(true);
+      const prevCam = sceneContext.camera;
+      const arCam = new THREE.PerspectiveCamera(40, 9 / 16, 0.05, 30);
+      arCam.position.set(0, 1.25, 2.2);
+      arCam.lookAt(0, 0.4, 0);
+      arCam.updateMatrixWorld(true);
+      sceneContext.camera = arCam;
+      check('ar_ground_tap_above_horizon_rejected', handleArGroundTap(0.0, 0.95, 2, 80, false) === false);
+      check('ar_ground_tap_valid_hits_plane', handleArGroundTap(0.2, -0.35, 3, 95, false) === true && viewerState.arWalk.isWalking === true);
+      cancelArWalk(true);
+      sceneContext.camera = prevCam;
+
+      // Inside AR mode, walk converges smoothly at y=0 and locks shadowcatcher + contact shadow to XZ
+      const started = bridge.walkToArPoint(0.55, -0.35);
+      check('ar_walk_started', started === true && viewerState.arWalk.isWalking === true);
+      for (let i = 0; i < 90; i++) {
+        updateArWalk(0.033);
+        updateContactShadows();
+      }
+      const reachedDist = Math.hypot(mockRoot.position.x - 0.55, mockRoot.position.z - (-0.35));
+      check(
+        'ar_walk_converged_grounded_with_shadow',
+        viewerState.arWalk.isWalking === false &&
+          reachedDist <= 0.04 &&
+          mockRoot.position.y === 0.0 &&
+          Math.abs(mockShadowPlane.position.x - mockRoot.position.x) < 0.01 &&
+          Math.abs(mockShadowPlane.position.z - mockRoot.position.z) < 0.01 &&
+          Boolean(getContactShadowGroup() && getContactShadowGroup().visible === true) &&
+          walkEvents.some((e) => e.state === 'arrived'),
+        `dist=${reachedDist}, pos=${JSON.stringify(mockRoot.position)}, shadow=${JSON.stringify(mockShadowPlane.position)}`
+      );
+
+      // Exiting AR resets walk & root back to origin cleanly
+      bridge.walkToArPoint(-0.4, 0.25);
+      check('ar_walk_restarted', viewerState.arWalk.isWalking === true);
+      bridge.setArPassthrough(false);
+      check(
+        'ar_walk_cancels_on_exit_ar',
+        viewerState.arWalk.isWalking === false &&
+          mockRoot.position.x === 0 &&
+          mockRoot.position.z === 0
+      );
+
+      // Starting Dance cancels active AR walk
+      bridge.setArPassthrough(true);
+      bridge.walkToArPoint(0.4, 0.2);
+      bridge.setSoloPracticeDance(true);
+      check('ar_walk_cancels_on_dance', viewerState.arWalk.isWalking === false);
+      bridge.setSoloPracticeDance(false);
+
+      // Entering AsmrHeadRest cancels active AR walk
+      bridge.walkToArPoint(0.3, -0.2);
+      bridge.setActivity('AsmrHeadRest');
+      check('ar_walk_cancels_on_asmr', viewerState.arWalk.isWalking === false);
+      bridge.setActivity('SeatedIdle');
+      bridge.setArPassthrough(false);
+
+      // 8. Rotated AR classifyTouchZone, non-accumulating AR walk leg bones, forward 2-bone IK reach,
+      // post-mixer bone baseline restore across prop switching, and Peace wink expression
+      const ikRoot = new THREE.Group();
+      const hipsB = new THREE.Object3D(); hipsB.position.set(0, 0.90, 0);
+      const lUpperLegB = new THREE.Object3D(); lUpperLegB.position.set(0.08, 0, 0);
+      const lLowerLegB = new THREE.Object3D(); lLowerLegB.position.set(0, -0.35, 0);
+      const lFootB = new THREE.Object3D(); lFootB.position.set(0, -0.40, 0);
+      const lUpperArmB = new THREE.Object3D(); lUpperArmB.position.set(0.14, 0.42, 0);
+      const lLowerArmB = new THREE.Object3D(); lLowerArmB.position.set(0, -0.24, 0);
+      const lHandB = new THREE.Object3D(); lHandB.position.set(0, -0.22, 0);
+      const headB = new THREE.Object3D(); headB.position.set(0, 0.58, 0);
+      hipsB.add(lUpperLegB, lUpperArmB, headB);
+      lUpperLegB.add(lLowerLegB); lLowerLegB.add(lFootB);
+      lUpperArmB.add(lLowerArmB); lLowerArmB.add(lHandB);
+      ikRoot.add(hipsB);
+      mockScene.add(ikRoot);
+      viewerState.currentModelRoot = ikRoot;
+      const testBoneEntries = {
+        hips: hipsB, leftUpperLeg: lUpperLegB, leftLowerLeg: lLowerLegB, leftFoot: lFootB,
+        leftUpperArm: lUpperArmB, leftLowerArm: lLowerArmB, leftHand: lHandB, head: headB,
+      };
+      for (const [k, b] of Object.entries(testBoneEntries)) {
+        boneMap[k] = b;
+        boneInitQuats[k] = b.quaternion.clone();
+        boneInitPositions[k] = b.position.clone();
+      }
+      ikRoot.updateMatrixWorld(true);
+
+      // Rotated 90 deg in AR: nose is now along +X in world space (+Z in Miyuki facing space)
+      ikRoot.rotation.y = Math.PI * 0.5;
+      ikRoot.updateMatrixWorld(true);
+      const headWorld = new THREE.Vector3();
+      headB.getWorldPosition(headWorld);
+      check(
+        'rotated_ar_nose_boop_classified',
+        classifyTouchZone({ x: headWorld.x + 0.08, y: headWorld.y, z: headWorld.z }, null) === 'noseBoop'
+      );
+      ikRoot.rotation.y = 0;
+      ikRoot.updateMatrixWorld(true);
+
+      // 2-bone IK reaches FORWARD (+Z) toward a firefly in front of Miyuki, never behind her back
+      bridge.setPerformanceTier('nominal');
+      bridge.setActiveToy('firefly');
+      bridge.updateToyPointer(0.35, 0.25);
+      updateInteractivePlay(0.033, 1.0);
+      ikRoot.updateMatrixWorld(true);
+      const wristAfterIk = new THREE.Vector3();
+      lHandB.getWorldPosition(wristAfterIk);
+      check('ik_reaches_forward_toward_toy', wristAfterIk.z > 0.20, JSON.stringify(wristAfterIk));
+
+      // Post-mixer restore resets arm back to baseline cleanly when toy turns off
+      restorePostMixerBoneOverrides();
+      bridge.setActiveToy('none');
+      ikRoot.updateMatrixWorld(true);
+      const wristRestored = new THREE.Vector3();
+      lHandB.getWorldPosition(wristRestored);
+      check('post_mixer_restore_resets_arm', Math.abs(wristRestored.z) < 0.02, JSON.stringify(wristRestored));
+
+      // AR walk legs stay anatomically bounded across 35 frames and restore cleanly on cancel
+      bridge.setArPassthrough(true);
+      bridge.walkToArPoint(0.95, 0.45);
+      let maxKneeAngle = 0;
+      for (let f = 0; f < 35; f++) {
+        restorePostMixerBoneOverrides();
+        updateArWalk(0.033);
+        const ang = 2 * Math.acos(Math.min(1, Math.abs(lLowerLegB.quaternion.w)));
+        if (ang > maxKneeAngle) maxKneeAngle = ang;
+      }
+      check('ar_walk_knee_bounded_no_accumulation', maxKneeAngle > 0.05 && maxKneeAngle < 0.75, String(maxKneeAngle));
+      bridge.setArPassthrough(false);
+      check('ar_walk_cancel_restores_leg_rest_quat', lLowerLegB.quaternion.angleTo(boneInitQuats.leftLowerLeg) < 1e-4);
+
+      // Peace gesture drives blinkRight wink expression
+      let lastBlinkRight = 0;
+      viewerState.currentVRM = {
+        expressionManager: {
+          setValue(k, v) { if (k === 'blinkRight') lastBlinkRight = v; },
+        },
+        update() {},
+      };
+      bridge.setExpression('happy');
+      bridge.setGesture('Peace', 3.0);
+      for (let f = 0; f < 10; f++) {
+        updateProceduralAnimation(0.033);
+      }
+      check('peace_gesture_drives_wink', lastBlinkRight > 0.75, String(lastBlinkRight));
+      bridge.setGesture('Idle', 0);
+      viewerState.currentVRM = null;
+
+      for (const k of Object.keys(testBoneEntries)) {
+        delete boneMap[k];
+        delete boneInitQuats[k];
+        delete boneInitPositions[k];
+      }
+
+      // Cleanup
+      delete boneMap['rightHand'];
+      delete boneMap['leftHand'];
+      viewerState.currentModelRoot = null;
+      sceneContext.scene = prevScene;
+      sceneContext.shadowCatcherPlane = prevShadow;
+    } catch (err) {
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }
+
+    document.getElementById('p3a-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__p3a_runner.html",
+        {"/__p3a_runner.html": runner_html.encode("utf-8")},
+    )
+    payload = _extract_pre_json(dom, "p3a-results")
+    assert payload["failures"] == [], f"Phase 3A V8 ES module checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 30
+

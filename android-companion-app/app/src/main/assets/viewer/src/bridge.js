@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (40 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (48 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -52,16 +52,70 @@ import {
   setGroupSyncPattern,
   stopGroupDance,
 } from './groupDance.js';
+import {
+  walkToArPoint,
+  cancelArWalk,
+} from './arWalk.js';
+import {
+  VALID_TOUCH_ZONES,
+  VALID_TOY_KINDS,
+  VALID_PROP_KINDS,
+  triggerTouchZone,
+  setActiveToy,
+  updateToyPointer,
+  handProp,
+  setDeviceTilt,
+  triggerPhoneShake,
+  applyInteractiveThermalProfile,
+  clearTransientInteractivePlay,
+} from './interactivePlay.js';
 
+export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS };
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
 export const VALID_THEMES = ['magic-academy', 'twilight-shrine', 'pure-dark'];
 export const VALID_PERFORMANCE_TIERS = ['nominal', 'moderate', 'moderate_30', 'severe'];
 
-const PERFORMANCE_TIER_PROFILES = {
-  nominal: { targetFps: 60, thermalDprScale: 1.0, postFxEnabled: true, postFxIntensityScale: 1.0 },
-  moderate: { targetFps: 45, thermalDprScale: 0.85, postFxEnabled: true, postFxIntensityScale: 0.70 },
-  moderate_30: { targetFps: 30, thermalDprScale: 0.85, postFxEnabled: true, postFxIntensityScale: 0.70 },
-  severe: { targetFps: 30, thermalDprScale: 0.65, postFxEnabled: false, postFxIntensityScale: 0.0 },
+export const PERFORMANCE_TIER_PROFILES = {
+  nominal: {
+    targetFps: 60,
+    thermalDprScale: 1.0,
+    postFxEnabled: true,
+    postFxIntensityScale: 1.0,
+    interactiveIkEnabled: true,
+    toyTrailScale: 1.0,
+    propShadows: true,
+    gestureMirrorAllowed: true,
+  },
+  moderate: {
+    targetFps: 45,
+    thermalDprScale: 0.85,
+    postFxEnabled: true,
+    postFxIntensityScale: 0.70,
+    interactiveIkEnabled: true,
+    toyTrailScale: 0.5,
+    propShadows: true,
+    gestureMirrorAllowed: true,
+  },
+  moderate_30: {
+    targetFps: 30,
+    thermalDprScale: 0.85,
+    postFxEnabled: true,
+    postFxIntensityScale: 0.70,
+    interactiveIkEnabled: true,
+    toyTrailScale: 0.0,
+    propShadows: true,
+    gestureMirrorAllowed: true,
+  },
+  severe: {
+    targetFps: 30,
+    thermalDprScale: 0.65,
+    postFxEnabled: false,
+    postFxIntensityScale: 0.0,
+    interactiveIkEnabled: false,
+    toyTrailScale: 0.0,
+    propShadows: false,
+    gestureMirrorAllowed: false,
+  },
 };
 
 /**
@@ -161,7 +215,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 40-method `CompanionBridge` API object.
+ * Creates the 48-method `CompanionBridge` API object (keeping all 9 canonical & 40 prior methods intact).
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -342,6 +396,10 @@ export function createCompanionBridge() {
 
     setActivity(activity) {
       viewerState.hasExplicitActivity = true;
+      if (String(activity || '').trim().toLowerCase().replace(/[\s_-]+/g, '') === 'asmrheadrest') {
+        cancelArWalk(true);
+        clearTransientInteractivePlay(false);
+      }
       applyActivityState(activity);
     },
 
@@ -357,6 +415,8 @@ export function createCompanionBridge() {
     },
 
     loadVrmaDance(url, name, loop) {
+      cancelArWalk(true);
+      clearTransientInteractivePlay(false);
       loadVrmaDance(url, name, loop !== false);
     },
 
@@ -389,6 +449,8 @@ export function createCompanionBridge() {
     },
 
     setGroupDanceSquad(squadJson) {
+      cancelArWalk(true);
+      clearTransientInteractivePlay(false);
       setGroupDanceSquad(squadJson);
     },
 
@@ -410,6 +472,10 @@ export function createCompanionBridge() {
 
     setSoloPracticeDance(active) {
       const flag = Boolean(active);
+      if (flag) {
+        cancelArWalk(true);
+        clearTransientInteractivePlay(false);
+      }
       if (flag && viewerState.groupDance && viewerState.groupDance.isActive) {
         stopGroupDance(true);
       }
@@ -558,7 +624,44 @@ export function createCompanionBridge() {
       viewerState.thermalDprScale = profile.thermalDprScale;
       viewerState.postFxEnabled = profile.postFxEnabled;
       viewerState.postFxIntensityScale = profile.postFxIntensityScale;
+      viewerState.interactiveIkEnabled = profile.interactiveIkEnabled;
+      viewerState.toyTrailScale = profile.toyTrailScale;
+      viewerState.propShadows = profile.propShadows;
+      viewerState.gestureMirrorAllowed = profile.gestureMirrorAllowed;
+      applyInteractiveThermalProfile();
       applyEffectivePixelRatio();
+    },
+
+    triggerTouchZone(zone) {
+      triggerTouchZone(zone, false);
+    },
+
+    setActiveToy(toyKind) {
+      setActiveToy(toyKind);
+    },
+
+    updateToyPointer(ndcX, ndcY) {
+      updateToyPointer(ndcX, ndcY);
+    },
+
+    handProp(propKind) {
+      handProp(propKind);
+    },
+
+    walkToArPoint(worldX, worldZ) {
+      return walkToArPoint(worldX, worldZ);
+    },
+
+    cancelArWalk() {
+      cancelArWalk(false);
+    },
+
+    setDeviceTilt(tiltX, tiltY) {
+      setDeviceTilt(tiltX, tiltY);
+    },
+
+    triggerPhoneShake(intensity = 0.7) {
+      triggerPhoneShake(intensity);
     },
   };
 }

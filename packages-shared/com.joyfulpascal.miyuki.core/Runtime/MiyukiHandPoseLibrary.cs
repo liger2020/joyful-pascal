@@ -373,9 +373,8 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 return vb;
             }
-            if (poseCompositor != null && poseCompositor.RestPoses != null && TryGetStandardBoneNameAlias(boneId, out string vroidName))
+            if (poseCompositor != null && poseCompositor.RestPoses != null && TryGetStandardBoneNameAlias(boneId, out string vroidName, out string enumName))
             {
-                string enumName = boneId.ToString();
                 var restList = poseCompositor.RestPoses;
                 for (int i = 0; i < restList.Count; i++)
                 {
@@ -391,41 +390,41 @@ namespace JoyfulPascal.Miyuki.Core
             return null;
         }
 
-        private static bool TryGetStandardBoneNameAlias(HumanBodyBones boneId, out string vroidName)
+        private static bool TryGetStandardBoneNameAlias(HumanBodyBones boneId, out string vroidName, out string enumName)
         {
-            vroidName = boneId switch
+            (vroidName, enumName) = boneId switch
             {
-                HumanBodyBones.LeftThumbProximal => "J_Bip_L_Thumb1",
-                HumanBodyBones.LeftThumbIntermediate => "J_Bip_L_Thumb2",
-                HumanBodyBones.LeftThumbDistal => "J_Bip_L_Thumb3",
-                HumanBodyBones.LeftIndexProximal => "J_Bip_L_Index1",
-                HumanBodyBones.LeftIndexIntermediate => "J_Bip_L_Index2",
-                HumanBodyBones.LeftIndexDistal => "J_Bip_L_Index3",
-                HumanBodyBones.LeftMiddleProximal => "J_Bip_L_Middle1",
-                HumanBodyBones.LeftMiddleIntermediate => "J_Bip_L_Middle2",
-                HumanBodyBones.LeftMiddleDistal => "J_Bip_L_Middle3",
-                HumanBodyBones.LeftRingProximal => "J_Bip_L_Ring1",
-                HumanBodyBones.LeftRingIntermediate => "J_Bip_L_Ring2",
-                HumanBodyBones.LeftRingDistal => "J_Bip_L_Ring3",
-                HumanBodyBones.LeftLittleProximal => "J_Bip_L_Little1",
-                HumanBodyBones.LeftLittleIntermediate => "J_Bip_L_Little2",
-                HumanBodyBones.LeftLittleDistal => "J_Bip_L_Little3",
-                HumanBodyBones.RightThumbProximal => "J_Bip_R_Thumb1",
-                HumanBodyBones.RightThumbIntermediate => "J_Bip_R_Thumb2",
-                HumanBodyBones.RightThumbDistal => "J_Bip_R_Thumb3",
-                HumanBodyBones.RightIndexProximal => "J_Bip_R_Index1",
-                HumanBodyBones.RightIndexIntermediate => "J_Bip_R_Index2",
-                HumanBodyBones.RightIndexDistal => "J_Bip_R_Index3",
-                HumanBodyBones.RightMiddleProximal => "J_Bip_R_Middle1",
-                HumanBodyBones.RightMiddleIntermediate => "J_Bip_R_Middle2",
-                HumanBodyBones.RightMiddleDistal => "J_Bip_R_Middle3",
-                HumanBodyBones.RightRingProximal => "J_Bip_R_Ring1",
-                HumanBodyBones.RightRingIntermediate => "J_Bip_R_Ring2",
-                HumanBodyBones.RightRingDistal => "J_Bip_R_Ring3",
-                HumanBodyBones.RightLittleProximal => "J_Bip_R_Little1",
-                HumanBodyBones.RightLittleIntermediate => "J_Bip_R_Little2",
-                HumanBodyBones.RightLittleDistal => "J_Bip_R_Little3",
-                _ => null
+                HumanBodyBones.LeftThumbProximal => ("J_Bip_L_Thumb1", nameof(HumanBodyBones.LeftThumbProximal)),
+                HumanBodyBones.LeftThumbIntermediate => ("J_Bip_L_Thumb2", nameof(HumanBodyBones.LeftThumbIntermediate)),
+                HumanBodyBones.LeftThumbDistal => ("J_Bip_L_Thumb3", nameof(HumanBodyBones.LeftThumbDistal)),
+                HumanBodyBones.LeftIndexProximal => ("J_Bip_L_Index1", nameof(HumanBodyBones.LeftIndexProximal)),
+                HumanBodyBones.LeftIndexIntermediate => ("J_Bip_L_Index2", nameof(HumanBodyBones.LeftIndexIntermediate)),
+                HumanBodyBones.LeftIndexDistal => ("J_Bip_L_Index3", nameof(HumanBodyBones.LeftIndexDistal)),
+                HumanBodyBones.LeftMiddleProximal => ("J_Bip_L_Middle1", nameof(HumanBodyBones.LeftMiddleProximal)),
+                HumanBodyBones.LeftMiddleIntermediate => ("J_Bip_L_Middle2", nameof(HumanBodyBones.LeftMiddleIntermediate)),
+                HumanBodyBones.LeftMiddleDistal => ("J_Bip_L_Middle3", nameof(HumanBodyBones.LeftMiddleDistal)),
+                HumanBodyBones.LeftRingProximal => ("J_Bip_L_Ring1", nameof(HumanBodyBones.LeftRingProximal)),
+                HumanBodyBones.LeftRingIntermediate => ("J_Bip_L_Ring2", nameof(HumanBodyBones.LeftRingIntermediate)),
+                HumanBodyBones.LeftRingDistal => ("J_Bip_L_Ring3", nameof(HumanBodyBones.LeftRingDistal)),
+                HumanBodyBones.LeftLittleProximal => ("J_Bip_L_Little1", nameof(HumanBodyBones.LeftLittleProximal)),
+                HumanBodyBones.LeftLittleIntermediate => ("J_Bip_L_Little2", nameof(HumanBodyBones.LeftLittleIntermediate)),
+                HumanBodyBones.LeftLittleDistal => ("J_Bip_L_Little3", nameof(HumanBodyBones.LeftLittleDistal)),
+                HumanBodyBones.RightThumbProximal => ("J_Bip_R_Thumb1", nameof(HumanBodyBones.RightThumbProximal)),
+                HumanBodyBones.RightThumbIntermediate => ("J_Bip_R_Thumb2", nameof(HumanBodyBones.RightThumbIntermediate)),
+                HumanBodyBones.RightThumbDistal => ("J_Bip_R_Thumb3", nameof(HumanBodyBones.RightThumbDistal)),
+                HumanBodyBones.RightIndexProximal => ("J_Bip_R_Index1", nameof(HumanBodyBones.RightIndexProximal)),
+                HumanBodyBones.RightIndexIntermediate => ("J_Bip_R_Index2", nameof(HumanBodyBones.RightIndexIntermediate)),
+                HumanBodyBones.RightIndexDistal => ("J_Bip_R_Index3", nameof(HumanBodyBones.RightIndexDistal)),
+                HumanBodyBones.RightMiddleProximal => ("J_Bip_R_Middle1", nameof(HumanBodyBones.RightMiddleProximal)),
+                HumanBodyBones.RightMiddleIntermediate => ("J_Bip_R_Middle2", nameof(HumanBodyBones.RightMiddleIntermediate)),
+                HumanBodyBones.RightMiddleDistal => ("J_Bip_R_Middle3", nameof(HumanBodyBones.RightMiddleDistal)),
+                HumanBodyBones.RightRingProximal => ("J_Bip_R_Ring1", nameof(HumanBodyBones.RightRingProximal)),
+                HumanBodyBones.RightRingIntermediate => ("J_Bip_R_Ring2", nameof(HumanBodyBones.RightRingIntermediate)),
+                HumanBodyBones.RightRingDistal => ("J_Bip_R_Ring3", nameof(HumanBodyBones.RightRingDistal)),
+                HumanBodyBones.RightLittleProximal => ("J_Bip_R_Little1", nameof(HumanBodyBones.RightLittleProximal)),
+                HumanBodyBones.RightLittleIntermediate => ("J_Bip_R_Little2", nameof(HumanBodyBones.RightLittleIntermediate)),
+                HumanBodyBones.RightLittleDistal => ("J_Bip_R_Little3", nameof(HumanBodyBones.RightLittleDistal)),
+                _ => (null, null)
             };
             return vroidName != null;
         }

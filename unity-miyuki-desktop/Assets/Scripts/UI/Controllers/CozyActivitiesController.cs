@@ -38,6 +38,8 @@ namespace JoyfulPascal.Desktop.UI
         private Color32 _selectedInkColor = CozyActivitiesBuilder.DoodlePaletteColors[0];
         private int _selectedBrushPresetIndex = 1;
         private bool _isCameraFramedByPlayDrawer;
+        private int _lastTimerWholeSec = -1, _lastTimerTab = -1, _lastRhythmBpm = -1, _lastRhythmCombo = -1, _lastRhythmTier = -1, _lastRhythmScore = -1, _lastRhythmAcc = -1, _lastRhythmRemSec = -1;
+        private RhythmHitJudgment _lastRhythmJudgment = (RhythmHitJudgment)(-1);
         private bool _disposed;
 
         public bool IsDrawerOpen => _isDrawerOpen;
@@ -253,8 +255,8 @@ namespace JoyfulPascal.Desktop.UI
                 return;
             }
 
-            // Close Cozy Play drawer automatically if another standard drawer opens
-            if (_isDrawerOpen && _ctx.ActiveDrawer != ActiveDrawer.None)
+            // Close Cozy Play drawer automatically if another standard drawer opens or solo dance preempts desk tabs
+            if (_isDrawerOpen && (_ctx.ActiveDrawer != ActiveDrawer.None || (_ctx.Bridge?.DanceController?.IsDanceActive == true && _activeTab != TabRhythm)))
             {
                 CloseDrawer();
             }
@@ -319,9 +321,9 @@ namespace JoyfulPascal.Desktop.UI
             bool isAsmr = _ctx.Bridge != null && (
                 _ctx.Bridge.IsAsmrHeadRestActive ||
                 (_ctx.Bridge.CameraDirector != null && _ctx.Bridge.CameraDirector.CurrentView == CameraViewAngle.DeskHeadRestAsmr));
+            bool isGroupDance = (_ctx.Bridge != null && _ctx.Bridge.IsGroupDanceActive) || (_ctx.RosterService != null && _ctx.RosterService.IsGroupDanceActive);
             bool isZen = _ctx.View?.StudioContentRoot != null && !_ctx.View.StudioContentRoot.activeSelf;
-            bool storyActive = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;
-            return isOverlay || isAsmr || isZen || storyActive;
+            return isOverlay || isAsmr || isGroupDance || isZen || (_ctx.StoryController != null && _ctx.StoryController.IsStoryActive);
         }
 
         private bool ShouldAcceptSpacebarCheerTap()
@@ -356,10 +358,7 @@ namespace JoyfulPascal.Desktop.UI
                 if (_ctx.ActiveDrawer == ActiveDrawer.None)
                 {
                     _ctx.Bridge?.CameraDirector?.SetScreenHorizontalOffset(0f);
-                    if (_ctx.View?.SpeechBubbleRect != null && isStudio)
-                    {
-                        _ctx.View.SpeechBubbleRect.anchoredPosition = new Vector2(-18f, -88f);
-                    }
+                    if (_ctx.View?.SpeechBubbleRect != null) _ctx.View.SpeechBubbleRect.anchoredPosition = new Vector2(-18f, -88f);
                 }
             }
         }
@@ -467,8 +466,10 @@ namespace JoyfulPascal.Desktop.UI
                 TabTrivia => _ctx.StudyTriviaService != null ? _ctx.StudyTriviaService.RemainingSeconds : 60f,
                 _ => _ctx.Bridge != null && _ctx.Bridge.IsRhythmCheerActive ? _ctx.Bridge.RhythmCheerController.RemainingSeconds : _selectedRhythmDurationSec
             };
+            int wholeSec = Mathf.Max(0, Mathf.CeilToInt(rem));
+            if (wholeSec == _lastTimerWholeSec && _activeTab == _lastTimerTab) return;
+            _lastTimerWholeSec = wholeSec; _lastTimerTab = _activeTab;
             cv.DrawerTimerText.text = FormatCountdown(rem);
-
             if (_activeTab == TabRps) RefreshRpsUi();
             else if (_activeTab == TabTrivia) RefreshTriviaUi();
         }
@@ -565,9 +566,11 @@ namespace JoyfulPascal.Desktop.UI
             MiyukiRhythmCheerController rc = _ctx?.Bridge?.RhythmCheerController;
             if (cv == null || rc == null || !rc.IsActive) return;
 
-            if (cv.RhythmHudBpmText != null) cv.RhythmHudBpmText.text = $"CHEER • {Mathf.RoundToInt(rc.ActiveBpm)} BPM";
-            if (cv.RhythmHudJudgmentText != null)
+            int bpm = Mathf.RoundToInt(rc.ActiveBpm);
+            if (cv.RhythmHudBpmText != null && bpm != _lastRhythmBpm) { _lastRhythmBpm = bpm; cv.RhythmHudBpmText.text = $"CHEER • {bpm} BPM"; }
+            if (cv.RhythmHudJudgmentText != null && rc.LastJudgment != _lastRhythmJudgment)
             {
+                _lastRhythmJudgment = rc.LastJudgment;
                 (string jText, Color jCol) = rc.LastJudgment switch
                 {
                     RhythmHitJudgment.Perfect => ("PERFECT!", DesktopUiTheme.AccentAmber),
@@ -579,13 +582,20 @@ namespace JoyfulPascal.Desktop.UI
                 cv.RhythmHudJudgmentText.text = jText;
                 cv.RhythmHudJudgmentText.color = jCol;
             }
-            if (cv.RhythmHudComboText != null)
+            if (cv.RhythmHudComboText != null && (rc.CurrentCombo != _lastRhythmCombo || rc.ActiveComboTier != _lastRhythmTier))
             {
+                _lastRhythmCombo = rc.CurrentCombo; _lastRhythmTier = rc.ActiveComboTier;
                 string tierTag = rc.ActiveComboTier >= 3 ? " • FEVER!" : (rc.ActiveComboTier >= 2 ? " • SHINE!" : (rc.ActiveComboTier >= 1 ? " • CHEER!" : string.Empty));
                 cv.RhythmHudComboText.text = $"{rc.CurrentCombo}x COMBO{tierTag}";
                 cv.RhythmHudComboText.color = rc.ActiveComboTier >= 3 ? DesktopUiTheme.AccentAmber : DesktopUiTheme.AccentRose;
             }
-            if (cv.RhythmHudStatsText != null) cv.RhythmHudStatsText.text = $"{rc.Score} pts • {Mathf.RoundToInt(rc.Accuracy01 * 100f)}% • {FormatCountdown(rc.RemainingSeconds)}";
+            int accPct = Mathf.RoundToInt(rc.Accuracy01 * 100f);
+            int remSec = Mathf.Max(0, Mathf.CeilToInt(rc.RemainingSeconds));
+            if (cv.RhythmHudStatsText != null && (rc.Score != _lastRhythmScore || accPct != _lastRhythmAcc || remSec != _lastRhythmRemSec))
+            {
+                _lastRhythmScore = rc.Score; _lastRhythmAcc = accPct; _lastRhythmRemSec = remSec;
+                cv.RhythmHudStatsText.text = $"{rc.Score} pts • {accPct}% • {FormatCountdown(rc.RemainingSeconds)}";
+            }
 
             float halfWidth = cv.RhythmBeatTrackRect != null ? Mathf.Max(80f, cv.RhythmBeatTrackRect.rect.width * 0.45f) : 140f;
             float beatFrac = Mathf.Repeat(rc.CurrentBeatFloat, 1f);
