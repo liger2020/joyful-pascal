@@ -223,7 +223,8 @@ fun MainScreen(
           AvatarStateStrip(
             state = state,
             onDismissBanner = viewModel::dismissStatusBanner,
-            showStatusBanner = false
+            showStatusBanner = false,
+            onCycleRoutine = viewModel::cycleCompanionRoutineOverride
           )
         }
 

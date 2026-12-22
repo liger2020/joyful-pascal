@@ -71,6 +71,7 @@ namespace JoyfulPascal.Desktop.AI
                 { "nod", "Nod" },
                 { "think", "Think" },
                 { "bow", "Bow" },
+                { "heartbow", "HeartBow" },
                 { "headpat_react", "Headpat_React" }
             };
 

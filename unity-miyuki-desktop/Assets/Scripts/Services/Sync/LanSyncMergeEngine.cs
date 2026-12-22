@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Sync
 {
@@ -75,6 +76,7 @@ namespace JoyfulPascal.Desktop.Sync
             report.PhotoDiaryEntriesMerged = mergedPhotos.Count;
             List<ModPackSummaryDto> mergedPacks = MergeModPacks(local.creatorPacks, remote.creatorPacks);
             report.CreatorPacksMerged = mergedPacks.Count;
+            CompanionBondStateDto mergedBond = MergeBondStates(local.companionBondState, remote.companionBondState);
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -91,8 +93,123 @@ namespace JoyfulPascal.Desktop.Sync
                 characterRoster = mergedRoster,
                 ragDocuments = mergedRagDocs,
                 photoDiaryEntries = mergedPhotos,
-                creatorPacks = mergedPacks
+                creatorPacks = mergedPacks,
+                companionBondState = mergedBond
             });
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, and idempotent merge for CompanionBondStateDto matching
+        /// Android LanSyncMergeEngine.mergeBondStates 1:1.
+        /// </summary>
+        public static CompanionBondStateDto MergeBondStates(
+            CompanionBondStateDto localBond,
+            CompanionBondStateDto remoteBond)
+        {
+            if (localBond == null && remoteBond == null)
+            {
+                return CompanionBondStateDto.CreateDefault();
+            }
+            if (localBond == null)
+            {
+                return ReconcileMergedBondRewards(CompanionBackupSerializer.SanitizeCompanionBondState(remoteBond));
+            }
+            if (remoteBond == null)
+            {
+                return ReconcileMergedBondRewards(CompanionBackupSerializer.SanitizeCompanionBondState(localBond));
+            }
+
+            CompanionBondStateDto l = CompanionBackupSerializer.SanitizeCompanionBondState(localBond);
+            CompanionBondStateDto r = CompanionBackupSerializer.SanitizeCompanionBondState(remoteBond);
+
+            int mergedXp = Math.Max(l.trustXp, r.trustXp);
+            int mergedLevel = Math.Clamp(
+                Math.Max(Math.Max(l.bondLevel, r.bondLevel), CircadianRoutineSchedule.LevelFromXp(mergedXp)),
+                CircadianRoutineSchedule.MinBondLevel,
+                CircadianRoutineSchedule.MaxBondLevel);
+            int mergedStreak = Math.Max(l.dailyStreakDays, r.dailyStreakDays);
+            long mergedLastInteraction = Math.Max(l.lastInteractionUtcMs, r.lastInteractionUtcMs);
+
+            var rewardSet = new HashSet<string>(StringComparer.Ordinal);
+            var mergedRewards = new List<string>();
+            void FoldRewards(List<string> source)
+            {
+                if (source == null) return;
+                for (int i = 0; i < source.Count; i++)
+                {
+                    string id = source[i];
+                    if (!string.IsNullOrWhiteSpace(id) && rewardSet.Add(id))
+                    {
+                        mergedRewards.Add(id);
+                    }
+                }
+            }
+            FoldRewards(l.unlockedRewardIds);
+            FoldRewards(r.unlockedRewardIds);
+            FoldRewards(CircadianRoutineSchedule.GetMilestoneRewardsForLevel(mergedLevel));
+            mergedRewards.Sort(StringComparer.Ordinal);
+
+            CompanionBondStateDto lwwWinner;
+            if (r.stateUpdatedUtcMs > l.stateUpdatedUtcMs)
+            {
+                lwwWinner = r;
+            }
+            else if (l.stateUpdatedUtcMs > r.stateUpdatedUtcMs)
+            {
+                lwwWinner = l;
+            }
+            else
+            {
+                lwwWinner = CompareBondLwwTieBreaker(r, l) > 0 ? r : l;
+            }
+
+            return CompanionBackupSerializer.SanitizeCompanionBondState(new CompanionBondStateDto
+            {
+                mood = lwwWinner.mood,
+                moodScore01 = lwwWinner.moodScore01,
+                energy01 = lwwWinner.energy01,
+                trustXp = mergedXp,
+                bondLevel = mergedLevel,
+                dailyStreakDays = mergedStreak,
+                lastInteractionUtcMs = mergedLastInteraction,
+                stateUpdatedUtcMs = Math.Max(l.stateUpdatedUtcMs, r.stateUpdatedUtcMs),
+                unlockedRewardIds = mergedRewards,
+                routineOverride = lwwWinner.routineOverride
+            });
+        }
+
+        private static CompanionBondStateDto ReconcileMergedBondRewards(CompanionBondStateDto state)
+        {
+            if (state == null) return CompanionBondStateDto.CreateDefault();
+            var set = new HashSet<string>(state.unlockedRewardIds ?? new List<string>(), StringComparer.Ordinal);
+            List<string> expected = CircadianRoutineSchedule.GetMilestoneRewardsForLevel(state.bondLevel);
+            for (int i = 0; i < expected.Count; i++)
+            {
+                if (set.Add(expected[i]))
+                {
+                    state.unlockedRewardIds.Add(expected[i]);
+                }
+            }
+            state.unlockedRewardIds.Sort(StringComparer.Ordinal);
+            return state;
+        }
+
+        private static int CompareBondLwwTieBreaker(CompanionBondStateDto a, CompanionBondStateDto b)
+        {
+            int cmp = string.CompareOrdinal(a.mood ?? string.Empty, b.mood ?? string.Empty);
+            if (cmp != 0) return cmp;
+
+            int aMoodScaled = (int)Math.Floor(a.moodScore01 * 10000.0 + 0.5);
+            int bMoodScaled = (int)Math.Floor(b.moodScore01 * 10000.0 + 0.5);
+            cmp = aMoodScaled.CompareTo(bMoodScaled);
+            if (cmp != 0) return cmp;
+
+            int aEnergyScaled = (int)Math.Floor(a.energy01 * 10000.0 + 0.5);
+            int bEnergyScaled = (int)Math.Floor(b.energy01 * 10000.0 + 0.5);
+            cmp = aEnergyScaled.CompareTo(bEnergyScaled);
+            if (cmp != 0) return cmp;
+
+            return string.CompareOrdinal(a.routineOverride ?? string.Empty, b.routineOverride ?? string.Empty);
         }
 
         public static List<ModPackSummaryDto> MergeModPacks(

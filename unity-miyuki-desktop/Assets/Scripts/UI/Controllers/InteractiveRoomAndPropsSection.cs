@@ -160,7 +160,8 @@ namespace JoyfulPascal.Desktop.UI
                                 _ctx.RosterService?.IsGroupDanceActive == true;
             bool asmrRunning = _ctx.Bridge?.IsAsmrHeadRestActive == true;
             bool storyActive = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;
-            bool drawerOpen = _ctx.ActiveDrawer != ActiveDrawer.None;
+            bool drawerOpen = _ctx.ActiveDrawer != ActiveDrawer.None ||
+                              (_ctx.View?.CozyActivitiesView?.DrawerRoot != null && _ctx.View.CozyActivitiesView.DrawerRoot.activeSelf);
             return danceRunning || asmrRunning || storyActive || drawerOpen;
         }
 

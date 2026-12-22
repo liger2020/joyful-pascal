@@ -35,6 +35,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string ChatArchiveDirectoryName = "chat_archive";
         public const string FocusArchiveFileName = "focus_archive.dat";
         public const string QuickNotesFileName = "quick_notes.dat";
+        public const string CompanionBondStateFileName = "companion_bond_state.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -883,6 +884,28 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public CompanionBondStateDto LoadCompanionBondState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(CompanionBondStateFileName, out CompanionBondStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeCompanionBondState(loaded);
+                }
+
+                return CompanionBondStateDto.CreateDefault();
+            }
+        }
+
+        public void SaveCompanionBondState(CompanionBondStateDto state)
+        {
+            CompanionBondStateDto safe = CompanionBackupSerializer.SanitizeCompanionBondState(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(CompanionBondStateFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -987,7 +1010,8 @@ namespace JoyfulPascal.Desktop.Storage
                     characterRoster = LoadCharacterRosterStore(),
                     ragDocuments = ragSummaries,
                     photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
-                    creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs)
+                    creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs),
+                    companionBondState = LoadCompanionBondState()
                 });
             }
         }
@@ -1110,6 +1134,10 @@ namespace JoyfulPascal.Desktop.Storage
                         packs = safe.creatorPacks
                     });
                 }
+                if (safe.companionBondState != null)
+                {
+                    WriteEncryptedJsonAtomic(CompanionBondStateFileName, safe.companionBondState);
+                }
             }
 
             if (publishEvents)
@@ -1125,6 +1153,10 @@ namespace JoyfulPascal.Desktop.Storage
                 }
                 _eventBus?.Publish(new Creative.PhotoDiaryUpdatedEvent(safe.photoDiaryEntries.Count));
                 _eventBus?.Publish(new CreatorModPacksChangedEvent(safe.creatorPacks.Count));
+                if (safe.companionBondState != null)
+                {
+                    _eventBus?.Publish(new CompanionBondStateChangedEvent(safe.companionBondState.Clone(), isExternalSync: true));
+                }
             }
         }
 

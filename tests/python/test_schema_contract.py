@@ -299,6 +299,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "RagDocumentSummary",
         "PhotoDiaryEntrySummary",
         "ModPackSummary",
+        "CompanionBondState",
     ):
         out = {"object"}
     else:
@@ -857,6 +858,22 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_modpack_types.keys())
     )
 
+    # 9f. CompanionBondState (10 fields)
+    cs_bond_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeCompanionBondState(")
+    )
+    cs_dto_bond_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class CompanionBondStateDto")
+    )
+    kt_bond_types = _extract_kt_data_class_field_types(kt_models, "CompanionBondState")
+    assert len(cs_dto_bond_types) == 10
+    assert (
+        cs_bond_ser_keys
+        == set(cs_dto_bond_types.keys())
+        == set(defs["CompanionBondState"]["properties"].keys())
+        == set(kt_bond_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -879,6 +896,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["RagDocumentSummary"]["properties"], cs_dto_rag_types, kt_rag_types),
         (defs["PhotoDiaryEntrySummary"]["properties"], cs_dto_photo_types, kt_photo_types),
         (defs["ModPackSummary"]["properties"], cs_dto_modpack_types, kt_modpack_types),
+        (defs["CompanionBondState"]["properties"], cs_dto_bond_types, kt_bond_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -897,6 +915,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert "null" in _schema_allowed_types(defs["ChatMessage"]["properties"]["tokensPerSec"], defs)
     assert kt_bundle_types["characterRoster"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["characterRoster"], defs)
+    assert kt_bundle_types["companionBondState"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["companionBondState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
     # 11a. weatherPreset (9-form union)
@@ -1057,6 +1077,21 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     schema_modkind_vals = set(defs["ModPackSummary"]["properties"]["kind"]["enum"])
     assert len(schema_modkind_vals) == 5
     assert cs_modkind_vals == kt_modkind_vals == schema_modkind_vals
+
+    # 11u. CompanionBondState.mood & CompanionBondState.routineOverride (Phase 2A)
+    cs_circadian = (REPO_ROOT / "packages-shared" / "com.joyfulpascal.miyuki.core" / "Runtime" / "CircadianRoutineSchedule.cs").read_text(encoding="utf-8")
+    kt_circadian = (REPO_ROOT / "android-companion-app" / "app" / "src" / "main" / "kotlin" / "com" / "joyfulpascal" / "companion" / "ai" / "CompanionBondAndRoutineEngine.kt").read_text(encoding="utf-8")
+    cs_mood_vals = _extract_enum_members(cs_circadian, "public enum CompanionMoodKind")
+    kt_mood_vals = _extract_enum_members(kt_circadian, "enum class CompanionMoodKind")
+    schema_mood_vals = set(defs["CompanionBondState"]["properties"]["mood"]["enum"])
+    assert len(schema_mood_vals) == 6
+    assert cs_mood_vals == kt_mood_vals == schema_mood_vals
+
+    cs_routine_vals = _extract_enum_members(cs_circadian, "public enum CircadianRoutineOverride")
+    kt_routine_vals = _extract_enum_members(kt_circadian, "enum class CircadianRoutineOverride")
+    schema_routine_vals = set(defs["CompanionBondState"]["properties"]["routineOverride"]["enum"])
+    assert len(schema_routine_vals) == 5
+    assert cs_routine_vals == kt_routine_vals == schema_routine_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:

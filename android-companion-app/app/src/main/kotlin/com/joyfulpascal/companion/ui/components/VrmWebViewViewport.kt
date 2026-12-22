@@ -70,7 +70,7 @@ object MiyukiWebViewOriginGuard {
 
 object MiyukiBridgeScriptBuilder {
   val VALID_EMOTIONS = setOf("neutral", "happy", "angry", "sad", "relaxed", "surprised")
-  val VALID_GESTURES = setOf("Idle", "Wave", "Peace", "Nod", "Think", "Bow", "Headpat_React")
+  val VALID_GESTURES = setOf("Idle", "Wave", "Peace", "Nod", "Think", "Bow", "HeartBow", "Headpat_React")
   val VALID_VISEMES = setOf("aa", "ih", "ou", "ee", "oh")
   val VALID_CAMERA_PRESETS = setOf("face", "upper", "full")
   val VALID_ENVIRONMENT_PRESETS = setOf("Studio Dark", "Daylight Sun", "Sunset Warmth", "Midnight Neon", "AR Desk Mode")

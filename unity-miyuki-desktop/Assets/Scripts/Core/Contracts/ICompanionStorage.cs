@@ -67,6 +67,9 @@ namespace JoyfulPascal.Desktop.Storage
         ModPackStoreDto LoadModPackStore();
         void SaveModPackStore(ModPackStoreDto store);
 
+        CompanionBondStateDto LoadCompanionBondState();
+        void SaveCompanionBondState(CompanionBondStateDto state);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

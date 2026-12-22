@@ -11,6 +11,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
+import com.joyfulpascal.companion.ai.CompanionMoodKind
+import com.joyfulpascal.companion.ai.CompanionVoiceProsodyModifiers
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -61,6 +64,13 @@ class VoiceAndLipSyncManager(
       val clean = packId?.trim().orEmpty()
       return BUILTIN_VOICE_PACKS.firstOrNull { it.packId.equals(clean, ignoreCase = true) }
     }
+
+    fun computeMoodProsodyModifiers(
+      mood: CompanionMoodKind,
+      energy01: Float
+    ): CompanionVoiceProsodyModifiers {
+      return CompanionBondAndRoutineEngine.computeVoiceProsodyModifiers(mood, energy01)
+    }
   }
 
   private data class QueuedSpeech(
@@ -74,6 +84,8 @@ class VoiceAndLipSyncManager(
   @Volatile private var activeVoiceLocale: Locale = Locale.US
   @Volatile private var activeRateScale: Float = 1.0f
   @Volatile private var activePitchScale: Float = 1.0f
+  @Volatile private var activeMoodRateMultiplier: Float = 1.0f
+  @Volatile private var activeMoodPitchMultiplier: Float = 1.0f
   @Volatile private var activePreferredVoiceName: String = ""
 
   private var tts: TextToSpeech? = null
@@ -258,6 +270,30 @@ class VoiceAndLipSyncManager(
     }
   }
 
+  /**
+   * Routes companion Mood + Energy into subtle TTS prosody bounds:
+   * rate multiplier strictly clamped to [0.90, 1.08], pitch multiplier to [0.95, 1.06].
+   */
+  fun setCompanionMoodProsody(mood: CompanionMoodKind, energy01: Float) {
+    val mod = computeMoodProsodyModifiers(mood, energy01)
+    activeMoodRateMultiplier = mod.rateMultiplier.coerceIn(
+      CompanionBondAndRoutineEngine.MIN_PROSODY_RATE_MULTIPLIER,
+      CompanionBondAndRoutineEngine.MAX_PROSODY_RATE_MULTIPLIER
+    )
+    activeMoodPitchMultiplier = mod.pitchMultiplier.coerceIn(
+      CompanionBondAndRoutineEngine.MIN_PROSODY_PITCH_MULTIPLIER,
+      CompanionBondAndRoutineEngine.MAX_PROSODY_PITCH_MULTIPLIER
+    )
+  }
+
+  fun clearCompanionMoodProsody() {
+    activeMoodRateMultiplier = 1.0f
+    activeMoodPitchMultiplier = 1.0f
+  }
+
+  fun currentMoodProsodyModifiers(): Pair<Float, Float> =
+    activeMoodRateMultiplier to activeMoodPitchMultiplier
+
   private fun applyActiveVoiceToTtsEngine() {
     val engine = tts ?: return
     runCatching {
@@ -323,8 +359,8 @@ class VoiceAndLipSyncManager(
       requestAudioFocus(AudioAttributes.USAGE_ASSISTANT, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
     }
 
-    tts?.setSpeechRate((rate * activeRateScale).coerceIn(0.6f, 1.8f))
-    tts?.setPitch((pitch * activePitchScale).coerceIn(0.6f, 1.6f))
+    tts?.setSpeechRate((rate * activeRateScale * activeMoodRateMultiplier).coerceIn(0.6f, 1.8f))
+    tts?.setPitch((pitch * activePitchScale * activeMoodPitchMultiplier).coerceIn(0.6f, 1.6f))
     val utteranceId = "utt_${UUID.randomUUID()}"
     activeUtterances[utteranceId] = clean
     val queueMode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD

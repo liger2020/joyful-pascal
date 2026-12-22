@@ -156,14 +156,20 @@ class GeminiNanoEngine {
     pinnedMemories: List<String>,
     settings: CompanionSettings,
     ragContextChunks: List<String> = emptyList(),
-    attachedImageBitmap: Bitmap? = null
+    attachedImageBitmap: Bitmap? = null,
+    companionStateContextLine: String? = null
   ): Flow<StreamChunkUpdate> = flow {
     var startNs = System.nanoTime()
 
     if (isNanoHardwareReady) {
       beginInferenceOp()
       try {
-      val systemText = buildSystemInstructionText(settings, pinnedMemories, ragContextChunks)
+      val systemText = buildSystemInstructionText(
+        settings = settings,
+        pinnedMemories = pinnedMemories,
+        ragContextChunks = ragContextChunks,
+        companionStateContextLine = companionStateContextLine
+      )
       val conversationBlock = buildConversationPrompt(recentHistory, userPrompt, settings.characterName)
 
       var accumulated = ""
@@ -372,11 +378,18 @@ class GeminiNanoEngine {
     return "User mentioned: ${userTurns.last().text.take(65)}"
   }
 
-  private fun buildSystemInstructionText(
+  internal fun buildSystemInstructionText(
     settings: CompanionSettings,
     pinnedMemories: List<String>,
-    ragContextChunks: List<String> = emptyList()
+    ragContextChunks: List<String> = emptyList(),
+    companionStateContextLine: String? = null
   ): String {
+    val cleanCompanionState = companionStateContextLine
+      ?.replace("\r", " ")
+      ?.replace("\n", " ")
+      ?.trim()
+      .orEmpty()
+    val stateSection = if (cleanCompanionState.isEmpty()) "" else "\n$cleanCompanionState"
     val memorySection = if (pinnedMemories.isEmpty()) {
       ""
     } else {
@@ -385,6 +398,7 @@ class GeminiNanoEngine {
     }
     val ragSection = buildStudyContextBlock(ragContextChunks)
     return settings.systemPrompt.trim() +
+      stateSection +
       PersonalAssistantActionParser.ASSISTANT_SYSTEM_PROMPT_ADDENDUM +
       memorySection +
       ragSection

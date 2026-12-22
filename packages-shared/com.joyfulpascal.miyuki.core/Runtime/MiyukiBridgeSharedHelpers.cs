@@ -41,7 +41,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         public static readonly HashSet<string> ValidGestures = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "Idle", "Wave", "Peace", "Nod", "Think", "Bow", "Headpat_React",
+            "Idle", "Wave", "Peace", "Nod", "Think", "Bow", "HeartBow", "Headpat_React",
             "Seated_Idle_Breathe", "Seated_Typing_CAD", "Seated_Sip_Tea",
             "Seated_Overhead_Stretch_Yawn", "StandUp_Wave_And_Sit",
             "Seated_Chat_Listen", "Desk_HeadRest_ASMR_Loop",

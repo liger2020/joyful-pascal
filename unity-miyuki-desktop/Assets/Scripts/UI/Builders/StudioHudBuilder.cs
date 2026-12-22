@@ -32,11 +32,13 @@ namespace JoyfulPascal.Desktop.UI
             StudioWorkspaceModeBuilder.BuildModeSwitcherBar(contentRoot, theme, view);
             InteractiveRoomAndPropsBuilder.BuildCompanionBars(contentRoot, theme, view);
             BuildClockPill(contentRoot, theme, view);
+            view.BondHudView = CompanionBondHudBuilder.Build(topCenterBadgeStack, theme, view);
             BuildAsmrToast(topCenterBadgeStack, theme, view);
             BuildFloatingStoryIndicator(quickPillsRow, theme, view);
             BuildSquadPill(quickPillsRow, theme, view);
             StudioWatchAlongRagBuilder.BuildWatchRagPillAndLiveBadge(contentRoot, theme, view);
             StudioCreativeModeBuilder.BuildCreativePillAndOverlays(contentRoot, theme, view);
+            CozyActivitiesBuilder.Build(contentRoot, theme, view);
             BuildMiniMusicBar(contentRoot, theme, view);
             BuildPillDock(contentRoot, theme, view);
             BuildDanceBar(contentRoot, theme, view);

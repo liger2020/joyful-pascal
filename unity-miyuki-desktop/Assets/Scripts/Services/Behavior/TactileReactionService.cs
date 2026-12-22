@@ -135,6 +135,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
         private readonly Func<DesktopSettingsDto> _desktopSettingsReader;
+        private Func<string> _companionStateContextProvider;
         private readonly int _llmTimeoutMs;
         private readonly Dictionary<TouchZoneKind, int> _zoneLineIndices = new Dictionary<TouchZoneKind, int>();
         private readonly object _flightLock = new object();
@@ -164,14 +165,21 @@ namespace JoyfulPascal.Desktop.Behavior
             CompanionEventBus eventBus,
             ISystemClock clock = null,
             Func<DesktopSettingsDto> desktopSettingsReader = null,
-            int llmTimeoutMs = LlmTimeoutMs)
+            int llmTimeoutMs = LlmTimeoutMs,
+            Func<string> companionStateContextProvider = null)
         {
             _llmProvider = llmProvider;
             _storage = storage;
             _eventBus = eventBus;
             _clock = clock ?? new SystemClock();
             _desktopSettingsReader = desktopSettingsReader;
+            _companionStateContextProvider = companionStateContextProvider;
             _llmTimeoutMs = Mathf.Clamp(llmTimeoutMs, 25, 10000);
+        }
+
+        public void SetCompanionStateContextProvider(Func<string> provider)
+        {
+            _companionStateContextProvider = provider;
         }
 
         public static IReadOnlyList<(string En, string Ja)> GetOfflineFallbackPool(TouchZoneKind zone) => zone switch
@@ -564,6 +572,7 @@ namespace JoyfulPascal.Desktop.Behavior
                 BackendKind = backend,
                 Model = model,
                 UserMessage = prompt,
+                CompanionStateContextLine = _companionStateContextProvider?.Invoke(),
                 Temperature = 0.72f,
                 MaxTokens = 64,
                 MaxHistoryTurns = 0,

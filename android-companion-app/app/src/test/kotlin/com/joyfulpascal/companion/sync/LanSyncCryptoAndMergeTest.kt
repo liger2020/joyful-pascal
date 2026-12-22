@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.CompanionBondState
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
 import com.joyfulpascal.companion.data.CryptoManager
@@ -446,6 +447,39 @@ class LanSyncCryptoAndMergeTest {
       assertTrue(repo.loadPinnedMemories().contains("Concurrent local fact during sync"))
       assertTrue(repo.loadPinnedMemories().contains("From Desktop"))
       assertTrue(repo.loadMemoryBlocks().any { it.id == "local_concurrent_block" })
+
+      // 3b. Encrypted bond persistence & concurrent local catchup (XP never lost)
+      val initialBond = CompanionBondState(
+        mood = "Cozy",
+        energy01 = 0.75f,
+        trustXp = 120,
+        bondLevel = 2,
+        dailyStreakDays = 2,
+        stateUpdatedUtcMs = 2000L,
+        unlockedRewardIds = listOf("reward_bond_starlight_lantern")
+      )
+      repo.saveCompanionBondState(initialBond)
+      val bondExport = repo.exportSyncBundle(nowMs = 2100L)
+      assertEquals(120, bondExport.companionBondState?.trustXp)
+
+      // Concurrent local XP gain while sync is in flight
+      repo.saveCompanionBondState(initialBond.copy(trustXp = 410, bondLevel = 4, stateUpdatedUtcMs = 2200L))
+      val remoteMerged = bondExport.copy(
+        companionBondState = initialBond.copy(
+          mood = "Playful",
+          trustXp = 200,
+          bondLevel = 2,
+          dailyStreakDays = 5,
+          stateUpdatedUtcMs = 2500L,
+          unlockedRewardIds = listOf("reward_bond_heart_bow_gesture", "reward_bond_starlight_lantern")
+        )
+      )
+      val bondAfterCatchup = repo.applyMergedSyncBundleWithLocalCatchup(remoteMerged, bondExport).companionBondState
+      assertEquals(410, bondAfterCatchup?.trustXp)
+      assertEquals(4, bondAfterCatchup?.bondLevel)
+      assertEquals(5, bondAfterCatchup?.dailyStreakDays)
+      assertEquals("Playful", bondAfterCatchup?.mood)
+      assertEquals(410, repo.loadCompanionBondState().trustXp)
 
       // 4. Evicted .vrma dance files deleted on disk when exceeding 24 dances
       val store = MediaImportStore(app, prefs, json, CryptoManager(context = null), Any())

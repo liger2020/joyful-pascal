@@ -115,6 +115,11 @@ namespace JoyfulPascal.Miyuki.Core
         private Transform _ahogeBone;
 
         private float _headpatDynamicsWeight;
+        private float _postureEnergyMultiplier = 1.0f;
+        private float _sleepyLeanBias01;
+        private float _heartBowElapsed;
+        private float _heartBowDuration;
+        private bool _isHeartBowProceduralActive;
         private float _seatHeightOffsetMeters;
         private float _chairForwardOffsetMeters;
         private bool _hasCapturedClipArmTargets;
@@ -791,9 +796,49 @@ namespace JoyfulPascal.Miyuki.Core
             };
         }
 
+        public float PostureEnergyMultiplier => _postureEnergyMultiplier;
+        public float SleepyLeanBias01 => _sleepyLeanBias01;
+        public bool IsHeartBowProceduralActive => _isHeartBowProceduralActive;
+
+        public void SetMoodAndRoutinePostureBias(float postureEnergyMultiplier, float sleepyLean01)
+        {
+            float safeEnergy = (!float.IsNaN(postureEnergyMultiplier) && !float.IsInfinity(postureEnergyMultiplier))
+                ? Mathf.Clamp(postureEnergyMultiplier, CircadianRoutineSchedule.MinPostureEnergyMultiplier, CircadianRoutineSchedule.MaxPostureEnergyMultiplier)
+                : 1.0f;
+            float safeLean = (!float.IsNaN(sleepyLean01) && !float.IsInfinity(sleepyLean01))
+                ? Mathf.Clamp01(sleepyLean01)
+                : 0f;
+            _postureEnergyMultiplier = safeEnergy;
+            _sleepyLeanBias01 = safeLean;
+        }
+
+        public void TriggerHeartBowProcedural(float durationSec = 2.8f)
+        {
+            _heartBowDuration = Mathf.Clamp(durationSec, 1.2f, 5.0f);
+            _heartBowElapsed = 0f;
+            _isHeartBowProceduralActive = true;
+        }
+
+        public void ClearHeartBowProcedural()
+        {
+            _isHeartBowProceduralActive = false;
+            _heartBowElapsed = 0f;
+            _heartBowDuration = 0f;
+        }
+
         public void ActivateGestureClip(string gestureName, bool isSeatedMode, bool crossFade)
         {
             string targetName = gestureName;
+            if (string.Equals(targetName, "HeartBow", StringComparison.OrdinalIgnoreCase) &&
+                !_gestureLookup.ContainsKey("HeartBow"))
+            {
+                TriggerHeartBowProcedural(2.8f);
+                targetName = isSeatedMode ? "Seated_Idle_Breathe" : (_gestureLookup.ContainsKey("Bow") ? "Bow" : "Idle");
+            }
+            else if (!string.Equals(targetName, "HeartBow", StringComparison.OrdinalIgnoreCase))
+            {
+                ClearHeartBowProcedural();
+            }
             if (isSeatedMode && string.Equals(targetName, "Idle", StringComparison.OrdinalIgnoreCase) &&
                 _gestureLookup.ContainsKey("Seated_Idle_Breathe"))
             {
@@ -884,8 +929,30 @@ namespace JoyfulPascal.Miyuki.Core
                 string.Equals(_activeGestureClip.name, "Seated_Typing_CAD", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(_activeGestureClip.name, "Seated_Chat_Listen", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(_activeGestureClip.name, "Seated_Sip_Tea", StringComparison.OrdinalIgnoreCase);
-            float idleScale = isAsmrHeadRest ? liveliness.IdleAmplitude * 0.25f : liveliness.IdleAmplitude;
-            float speechScale = isAsmrHeadRest ? liveliness.SpeechBeatScale * 0.15f : liveliness.SpeechBeatScale;
+            float idleScale = isAsmrHeadRest
+                ? liveliness.IdleAmplitude * 0.25f
+                : liveliness.IdleAmplitude * _postureEnergyMultiplier;
+            float speechScale = isAsmrHeadRest
+                ? liveliness.SpeechBeatScale * 0.15f
+                : liveliness.SpeechBeatScale * Mathf.Lerp(0.88f, 1.08f, Mathf.InverseLerp(0.75f, 1.15f, _postureEnergyMultiplier));
+            if (isAsmrHeadRest && _isHeartBowProceduralActive)
+            {
+                ClearHeartBowProcedural();
+            }
+            float heartBowWeight = 0f;
+            if (_isHeartBowProceduralActive && !isAsmrHeadRest)
+            {
+                _heartBowElapsed += Mathf.Max(0f, dt);
+                if (_heartBowElapsed >= _heartBowDuration)
+                {
+                    ClearHeartBowProcedural();
+                }
+                else
+                {
+                    float u = Mathf.Clamp01(_heartBowElapsed / Mathf.Max(0.1f, _heartBowDuration));
+                    heartBowWeight = Mathf.Sin(u * Mathf.PI);
+                }
+            }
             bool blending = _previousGestureClip != null && _gestureBlendWeight < 1f;
             float easedBlend = blending ? EvaluateQuinticEase01(_gestureBlendWeight) : 1f;
             float baseSpringTime = 0.065f / Mathf.Max(0.5f, liveliness.SpringOmegaScale);
@@ -964,6 +1031,47 @@ namespace JoyfulPascal.Miyuki.Core
                         idleScale,
                         speechScale,
                         isNeutralGesture);
+
+                if (!isAsmrHeadRest && isNeutralGesture && _sleepyLeanBias01 > 0.002f)
+                {
+                    if (string.Equals(activeTrack.humanoidBone, "Spine", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(activeTrack.humanoidBone, "Chest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.x += (2.4f * _sleepyLeanBias01) * Mathf.Deg2Rad;
+                    }
+                    else if (string.Equals(activeTrack.humanoidBone, "Head", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.x += (3.0f * _sleepyLeanBias01) * Mathf.Deg2Rad;
+                        additiveRad.z += (1.8f * _sleepyLeanBias01) * Mathf.Deg2Rad;
+                    }
+                }
+
+                if (heartBowWeight > 0.002f && !isAsmrHeadRest)
+                {
+                    if (string.Equals(activeTrack.humanoidBone, "Spine", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.x += 9.5f * heartBowWeight * Mathf.Deg2Rad;
+                    }
+                    else if (string.Equals(activeTrack.humanoidBone, "Chest", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(activeTrack.humanoidBone, "UpperChest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.x += 8.0f * heartBowWeight * Mathf.Deg2Rad;
+                    }
+                    else if (string.Equals(activeTrack.humanoidBone, "Head", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.x += 6.5f * heartBowWeight * Mathf.Deg2Rad;
+                        additiveRad.z += 4.5f * heartBowWeight * Mathf.Deg2Rad;
+                    }
+                    else if (!isSeatedDeskClip && string.Equals(activeTrack.humanoidBone, "RightUpperArm", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.x -= 28f * heartBowWeight * Mathf.Deg2Rad;
+                        additiveRad.y -= 26f * heartBowWeight * Mathf.Deg2Rad;
+                    }
+                    else if (!isSeatedDeskClip && string.Equals(activeTrack.humanoidBone, "RightLowerArm", StringComparison.OrdinalIgnoreCase))
+                    {
+                        additiveRad.y -= 42f * heartBowWeight * Mathf.Deg2Rad;
+                    }
+                }
 
                 if (additiveRad.sqrMagnitude > 1e-8f &&
                     _restPoseByTransform.TryGetValue(activeTrack.boneTransform, out MiyukiBoneRestPose restPose))

@@ -59,6 +59,32 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        public void TriggerCheerSparkleBurst(GameObject crystalHoloStageRoot, float intensity01, int comboTier)
+        {
+            if (crystalHoloStageRoot == null || !crystalHoloStageRoot.activeSelf) return;
+            CacheChildren(crystalHoloStageRoot);
+
+            float boostedPulse = Mathf.Clamp01(Mathf.Max(_danceBeatPulse, 0.55f + intensity01 * 0.45f));
+            _danceBeatPulse = boostedPulse;
+            if (_crystalFloorMat != null)
+            {
+                _crystalFloorMat.SetFloat(PropBeatPulse, boostedPulse);
+            }
+            if (_crystalBackdropMat != null)
+            {
+                Color accent = comboTier >= 3
+                    ? new Color(1.00f, 0.46f, 0.84f, 0.54f)
+                    : (comboTier >= 2 ? new Color(0.98f, 0.82f, 0.36f, 0.48f) : new Color(0.32f, 0.92f, 1.00f, 0.42f));
+                _crystalBackdropMat.SetColor(PropAccentGlowColor, accent);
+            }
+            if (_crystalParticles != null)
+            {
+                PlayParticlesIfNeeded();
+                int count = comboTier >= 3 ? 48 : (comboTier >= 2 ? 30 : 18);
+                _crystalParticles.Emit(count);
+            }
+        }
+
         private static bool HasIntactStageMaterials(GameObject root)
         {
             if (root == null) return false;

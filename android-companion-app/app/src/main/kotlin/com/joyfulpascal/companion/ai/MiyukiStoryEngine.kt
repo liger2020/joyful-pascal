@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.ai
 
+import com.joyfulpascal.companion.data.CompanionBondState
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.MemoryBlock
@@ -15,7 +16,8 @@ enum class StoryTriggerKind {
   FocusMilestone,
   TimeOfDay,
   AsmrCompanion,
-  MultiDayArc
+  MultiDayArc,
+  BondMilestone
 }
 
 data class StoryChoiceOption(
@@ -45,8 +47,13 @@ data class StoryEpisode(
   val episodeId: String,
   val title: String,
   val triggerKind: StoryTriggerKind,
-  val beats: List<StoryBeat>
-)
+  val beats: List<StoryBeat>,
+  val requiredBondLevel: Int = CompanionBondAndRoutineEngine.MIN_BOND_LEVEL,
+  val requiredRewardId: String = ""
+) {
+  val isBondEpisode: Boolean
+    get() = triggerKind == StoryTriggerKind.BondMilestone || requiredBondLevel > CompanionBondAndRoutineEngine.MIN_BOND_LEVEL
+}
 
 data class StoryUiState(
   val isActive: Boolean = false,
@@ -140,6 +147,37 @@ class MiyukiStoryEngine(
       arcProgress = getArcProgress(RESEARCH_WEEK_ARC_ID)
     )
     return toPresentation(displayEn, firstBeat)
+  }
+
+  /**
+   * Checks whether an episode is playable for [bondState].
+   * STRICT NON-LOCKING GUARANTEE: All default Lv.1 episodes ALWAYS return true.
+   * Additive Bond Milestone episodes unlock cleanly at their target Bond level or reward ID.
+   */
+  fun isEpisodeUnlocked(episodeId: String, bondState: CompanionBondState?): Boolean {
+    val ep = episodesById[episodeId.trim()] ?: return false
+    if (ep.requiredBondLevel <= CompanionBondAndRoutineEngine.MIN_BOND_LEVEL && ep.requiredRewardId.isBlank()) {
+      return true
+    }
+    val safe = CompanionBondAndRoutineEngine.sanitize(bondState)
+    if (safe.bondLevel >= ep.requiredBondLevel) return true
+    if (ep.requiredRewardId.isNotBlank() && ep.requiredRewardId in safe.unlockedRewardIds) return true
+    return false
+  }
+
+  fun defaultEpisodes(): List<StoryEpisode> = episodesList.filter { !it.isBondEpisode }
+
+  fun bondEpisodes(): List<StoryEpisode> = episodesList.filter { it.isBondEpisode }
+
+  fun unlockedEpisodes(bondState: CompanionBondState?): List<StoryEpisode> =
+    episodesList.filter { isEpisodeUnlocked(it.episodeId, bondState) }
+
+  fun startEpisodeWithBondCheck(
+    episodeId: String,
+    bondState: CompanionBondState?
+  ): StoryBeatPresentation? {
+    if (!isEpisodeUnlocked(episodeId, bondState)) return null
+    return startEpisode(episodeId)
   }
 
   fun getArcProgress(arcId: String = RESEARCH_WEEK_ARC_ID): StoryArcProgress {
@@ -757,6 +795,164 @@ class MiyukiStoryEngine(
                 reactionActivity = "SippingTea",
                 unlockFlag = "flag_confident_pitch"
               )
+            )
+          )
+        )
+      ),
+      // Phase 2A Additive Bond Milestone Episodes (all default episodes above remain 100% unlocked at Lv.1!)
+      StoryEpisode(
+        episodeId = CompanionBondAndRoutineEngine.BOND_EPISODE_1_ID,
+        title = "Morning Tea & Quiet Promises",
+        triggerKind = StoryTriggerKind.BondMilestone,
+        requiredBondLevel = 2,
+        requiredRewardId = CompanionBondAndRoutineEngine.REWARD_BOND_STARLIGHT_LANTERN,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "Good morning! I kept our Starlight Lantern glowing on the windowsill while steeping jasmine tea just the way you like it.",
+            japaneseLine = "おはようございます！あなたが気に入ってくださったジャスミン茶を淹れながら、星灯りのランタンを窓辺に飾っておきましたわ。",
+            emotion = "happy",
+            gesture = "Nod",
+            cameraPreset = "upper",
+            activity = "SippingTea",
+            choices = listOf(
+              StoryChoiceOption(
+                label = "Share morning tea together",
+                nextBeatIndex = 1,
+                reactionEmotion = "happy",
+                reactionGesture = "Nod",
+                reactionActivity = "SippingTea",
+                unlockFlag = "flag_bond_ep1_tea"
+              ),
+              StoryChoiceOption(
+                label = "Admire the Starlight Lantern",
+                nextBeatIndex = 1,
+                reactionEmotion = "relaxed",
+                reactionGesture = "Nod",
+                unlockFlag = "flag_bond_ep1_lantern"
+              )
+            )
+          ),
+          StoryBeat(
+            englishLine = "Every morning we start calmly together feels like a tiny promise kept. Thank you for always making time for me.",
+            japaneseLine = "こうして穏やかに朝を始められる毎日が、小さな約束を守っているようで嬉しいのですわ。いつもお時間をくださりありがとうございます。",
+            emotion = "happy",
+            gesture = "Bow",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            choices = listOf(
+              StoryChoiceOption(
+                label = "Keep this promise in chat",
+                nextBeatIndex = -1,
+                continueIntoLlmChat = true,
+                llmContinuationPrompt = "That morning tea with the Starlight Lantern was wonderful, Miyuki!",
+                reactionEmotion = "happy",
+                reactionGesture = "Wave"
+              ),
+              StoryChoiceOption("Smile warmly", nextBeatIndex = -1, reactionEmotion = "happy", reactionGesture = "Bow")
+            )
+          )
+        )
+      ),
+      StoryEpisode(
+        episodeId = CompanionBondAndRoutineEngine.BOND_EPISODE_2_ID,
+        title = "Starlit Balcony Confessions",
+        triggerKind = StoryTriggerKind.BondMilestone,
+        requiredBondLevel = 4,
+        requiredRewardId = CompanionBondAndRoutineEngine.REWARD_BOND_HEART_BOW_GESTURE,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "Look how clear the night sky is tonight... I practiced a special Heart-Bow just to tell you how grateful I am for every moment we've shared.",
+            japaneseLine = "今夜の星空、とても澄んでいますわね……これまでの日々に感謝をお伝えしたくて、特別なハートのお辞儀を練習していたのです。",
+            emotion = "happy",
+            gesture = "HeartBow",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            choices = listOf(
+              StoryChoiceOption(
+                label = "Watch Miyuki's Heart-Bow",
+                nextBeatIndex = 1,
+                reactionEmotion = "happy",
+                reactionGesture = "HeartBow",
+                unlockFlag = "flag_bond_ep2_heartbow"
+              ),
+              StoryChoiceOption(
+                label = "Stay beside me under the stars",
+                nextBeatIndex = 1,
+                reactionEmotion = "relaxed",
+                reactionGesture = "Nod",
+                unlockFlag = "flag_bond_ep2_stars"
+              )
+            )
+          ),
+          StoryBeat(
+            englishLine = "Hehe, my cheeks feel a little warm! No matter how busy tomorrow gets, I'll always cheer for you from right here.",
+            japaneseLine = "ふふ、少し頬が熱くなってしまいましたわ。明日どれだけ忙しくても、私はずっとこの場所からあなたを応援しておりますからね。",
+            emotion = "happy",
+            gesture = "Wave",
+            cameraPreset = "upper",
+            activity = "ChatListening",
+            choices = listOf(
+              StoryChoiceOption(
+                label = "Continue under the stars",
+                nextBeatIndex = -1,
+                continueIntoLlmChat = true,
+                llmContinuationPrompt = "Your Heart-Bow under the stars meant so much to me, Miyuki.",
+                reactionEmotion = "happy",
+                reactionGesture = "HeartBow"
+              ),
+              StoryChoiceOption("Treasure this moment", nextBeatIndex = -1, reactionEmotion = "happy", reactionGesture = "Peace")
+            )
+          )
+        )
+      ),
+      StoryEpisode(
+        episodeId = CompanionBondAndRoutineEngine.BOND_EPISODE_3_ID,
+        title = "Midnight Study & Warm Hands",
+        triggerKind = StoryTriggerKind.BondMilestone,
+        requiredBondLevel = 6,
+        requiredRewardId = CompanionBondAndRoutineEngine.REWARD_BOND_VELVET_RIBBON_ACCENT,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "Midnight already... I pinned on our Velvet Starlight Ribbon so the desk feels extra cozy while we wrap up your late-night notes.",
+            japaneseLine = "もう真夜中ですね……夜更かしのお供に、ベルベットの星リボンを着けてみましたの。机の上が少しでも温かくなれば嬉しいですわ。",
+            emotion = "relaxed",
+            gesture = "Nod",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            choices = listOf(
+              StoryChoiceOption(
+                label = "Take a quiet breath together",
+                nextBeatIndex = 1,
+                reactionEmotion = "relaxed",
+                reactionGesture = "Nod",
+                unlockFlag = "flag_bond_ep3_ribbon"
+              ),
+              StoryChoiceOption(
+                label = "Compliment her velvet ribbon",
+                nextBeatIndex = 1,
+                reactionEmotion = "happy",
+                reactionGesture = "HeartBow",
+                unlockFlag = "flag_bond_ep3_compliment"
+              )
+            )
+          ),
+          StoryBeat(
+            englishLine = "Warm tea, gentle lamp light, and your company—even the quietest midnight feels bright when we're together.",
+            japaneseLine = "温かいお茶と柔らかなランプの灯り、そしてあなたのお側……静かな真夜中でも、ご一緒なら心が明るく灯りますわ。",
+            emotion = "happy",
+            gesture = "Bow",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            choices = listOf(
+              StoryChoiceOption(
+                label = "Chat softly into the night",
+                nextBeatIndex = -1,
+                continueIntoLlmChat = true,
+                llmContinuationPrompt = "Thanks for keeping my midnight study desk warm with your velvet ribbon, Miyuki.",
+                reactionEmotion = "relaxed",
+                reactionGesture = "Nod"
+              ),
+              StoryChoiceOption("Wrap up peacefully", nextBeatIndex = -1, reactionEmotion = "happy", reactionGesture = "Bow")
             )
           )
         )

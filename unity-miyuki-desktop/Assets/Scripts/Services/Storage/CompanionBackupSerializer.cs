@@ -85,6 +85,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "photoDiaryEntries", SerializePhotoDiaryEntries(safe.photoDiaryEntries) }
             };
             root["creatorPacks"] = SerializeModPacks(safe.creatorPacks);
+            root["companionBondState"] = SerializeCompanionBondState(safe.companionBondState);
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -143,7 +144,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("chatHistory") ||
                                         root.ContainsKey("desktopSettings") ||
                                         root.ContainsKey("reminders") ||
-                                        root.ContainsKey("quickNotes");
+                                        root.ContainsKey("quickNotes") ||
+                                        root.ContainsKey("companionBondState");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -173,7 +175,8 @@ namespace JoyfulPascal.Desktop.Storage
                 characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster")),
                 ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments")),
                 photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries")),
-                creatorPacks = ParseModPacks(GetArray(root, "creatorPacks"))
+                creatorPacks = ParseModPacks(GetArray(root, "creatorPacks")),
+                companionBondState = ParseCompanionBondState(GetObject(root, "companionBondState"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -232,7 +235,8 @@ namespace JoyfulPascal.Desktop.Storage
                 characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null,
                 ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments),
                 photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries),
-                creatorPacks = SanitizeModPacks(src.creatorPacks)
+                creatorPacks = SanitizeModPacks(src.creatorPacks),
+                companionBondState = SanitizeCompanionBondState(src.companionBondState)
             };
         }
 
@@ -2220,6 +2224,90 @@ namespace JoyfulPascal.Desktop.Storage
                 });
             }
             return list;
+        }
+
+        public static CompanionBondStateDto ParseCompanionBondState(Dictionary<string, object> obj)
+        {
+            if (obj == null)
+            {
+                return CompanionBondStateDto.CreateDefault();
+            }
+
+            return SanitizeCompanionBondState(new CompanionBondStateDto
+            {
+                mood = ReadString(obj, "mood", "Cozy"),
+                moodScore01 = ReadFloat(obj, "moodScore01", CircadianRoutineSchedule.DefaultMoodScore01),
+                energy01 = ReadFloat(obj, "energy01", CircadianRoutineSchedule.DefaultEnergy01),
+                trustXp = ReadInt(obj, "trustXp", 0, 0, 10_000_000),
+                bondLevel = ReadInt(obj, "bondLevel", CircadianRoutineSchedule.MinBondLevel, CircadianRoutineSchedule.MinBondLevel, CircadianRoutineSchedule.MaxBondLevel),
+                dailyStreakDays = ReadInt(obj, "dailyStreakDays", 0, 0, 36500),
+                lastInteractionUtcMs = ReadLong(obj, "lastInteractionUtcMs", 0L, 0L, long.MaxValue),
+                stateUpdatedUtcMs = ReadLong(obj, "stateUpdatedUtcMs", 0L, 0L, long.MaxValue),
+                unlockedRewardIds = ParseStringList(GetArray(obj, "unlockedRewardIds")),
+                routineOverride = ReadString(obj, "routineOverride", "Auto")
+            });
+        }
+
+        public static CompanionBondStateDto SanitizeCompanionBondState(CompanionBondStateDto input)
+        {
+            CompanionBondStateDto src = input ?? CompanionBondStateDto.CreateDefault();
+            int safeXp = Math.Clamp(src.trustXp, 0, 10_000_000);
+            int computedLevel = CircadianRoutineSchedule.LevelFromXp(safeXp);
+            int safeLevel = Math.Clamp(Math.Max(src.bondLevel, computedLevel), CircadianRoutineSchedule.MinBondLevel, CircadianRoutineSchedule.MaxBondLevel);
+
+            var rewardSet = new HashSet<string>(StringComparer.Ordinal);
+            var cleanRewards = new List<string>();
+            if (src.unlockedRewardIds != null)
+            {
+                int limit = Math.Min(src.unlockedRewardIds.Count, 64);
+                for (int i = 0; i < limit; i++)
+                {
+                    string cleanId = CleanString(src.unlockedRewardIds[i], string.Empty, 64, allowNewlines: false);
+                    if (cleanId.Length > 0 && rewardSet.Add(cleanId))
+                    {
+                        cleanRewards.Add(cleanId);
+                    }
+                }
+            }
+            cleanRewards.Sort(StringComparer.Ordinal);
+
+            return new CompanionBondStateDto
+            {
+                mood = CircadianRoutineSchedule.NormalizeMoodString(src.mood),
+                moodScore01 = SanitizeFloat(src.moodScore01, CircadianRoutineSchedule.DefaultMoodScore01, 0f, 1f),
+                energy01 = SanitizeFloat(src.energy01, CircadianRoutineSchedule.DefaultEnergy01, 0f, 1f),
+                trustXp = safeXp,
+                bondLevel = safeLevel,
+                dailyStreakDays = Math.Clamp(src.dailyStreakDays, 0, 36500),
+                lastInteractionUtcMs = Math.Max(0L, src.lastInteractionUtcMs),
+                stateUpdatedUtcMs = Math.Max(0L, src.stateUpdatedUtcMs),
+                unlockedRewardIds = cleanRewards,
+                routineOverride = CircadianRoutineSchedule.NormalizeRoutineOverrideString(src.routineOverride)
+            };
+        }
+
+        public static Dictionary<string, object> SerializeCompanionBondState(CompanionBondStateDto input)
+        {
+            CompanionBondStateDto safe = SanitizeCompanionBondState(input);
+            var rewards = new List<object>(safe.unlockedRewardIds.Count);
+            for (int i = 0; i < safe.unlockedRewardIds.Count; i++)
+            {
+                rewards.Add(safe.unlockedRewardIds[i]);
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "mood", safe.mood },
+                { "moodScore01", Math.Round(safe.moodScore01, 4, MidpointRounding.AwayFromZero) },
+                { "energy01", Math.Round(safe.energy01, 4, MidpointRounding.AwayFromZero) },
+                { "trustXp", safe.trustXp },
+                { "bondLevel", safe.bondLevel },
+                { "dailyStreakDays", safe.dailyStreakDays },
+                { "lastInteractionUtcMs", safe.lastInteractionUtcMs },
+                { "stateUpdatedUtcMs", safe.stateUpdatedUtcMs },
+                { "unlockedRewardIds", rewards },
+                { "routineOverride", safe.routineOverride }
+            };
         }
     }
 }

@@ -265,6 +265,8 @@ class DataRepository(
   fun saveStoryArcProgress(arcs: List<StoryArcProgress>) = settingsStore.saveStoryArcProgress(arcs)
   fun loadSoundscapeSettings(): SoundscapeSettings = settingsStore.loadSoundscapeSettings()
   fun saveSoundscapeSettings(settings: SoundscapeSettings) = settingsStore.saveSoundscapeSettings(settings)
+  fun loadCompanionBondState(): CompanionBondState = settingsStore.loadCompanionBondState()
+  fun saveCompanionBondState(state: CompanionBondState) = settingsStore.saveCompanionBondState(state)
   @Volatile private var ragStoreRevisionCounter: Long = 0L
 
   fun ragStoreRevision(): Long = ragStoreRevisionCounter

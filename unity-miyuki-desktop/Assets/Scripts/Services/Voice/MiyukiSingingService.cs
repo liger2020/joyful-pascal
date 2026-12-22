@@ -409,6 +409,8 @@ namespace JoyfulPascal.Desktop.Voice
         public SingingState State => _state;
         public IReadOnlyList<SingingSongPreset> Songs => _songs;
         public bool IsSinging => _state.IsSinging;
+        public float ActiveSongBpm => _activeSong != null && _activeSong.Bpm > 10f ? _activeSong.Bpm : 120f;
+        public float CurrentBeatFloat => _state.IsSinging ? Mathf.Max(0f, _state.ElapsedSeconds * (ActiveSongBpm / 60f)) : 0f;
         public AudioSource VocalAudioSource => _vocalAudioSource;
         public AudioClip ActiveVocalClip => _activeVocalClip;
         public PhonemeVisemeTimeline ActiveTimeline => _activeTimeline;

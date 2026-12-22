@@ -50,10 +50,12 @@ namespace JoyfulPascal.Desktop.UI
         private float _pomoTipPulsePhase;
         private float _lastUiHoverTickRealtime = -10f;
         private readonly StudioWorkspaceModeSection _workspaceModes = new StudioWorkspaceModeSection();
+        private readonly CompanionBondHudSection _bondHud = new CompanionBondHudSection();
 
         public ActiveDrawer DrawerKind => ActiveDrawer.None;
         public GameObject RootObject => _ctx?.View?.StudioHudRoot;
         public DesktopWorkspaceMode ActiveWorkspaceMode => _workspaceModes.ActiveMode;
+        public CozyActivitiesController CozyActivities => _workspaceModes.CozyActivities;
 
         public bool IsZenMode => _isZenMode;
         public bool IsCinemaHudPinned => _isCinemaHudPinned;
@@ -89,6 +91,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             _ctx = context;
             _workspaceModes.Bind(_ctx);
+            _bondHud.Bind(_ctx);
             DesktopUiView view = _ctx?.View;
             if (view == null) return;
 
@@ -127,6 +130,7 @@ namespace JoyfulPascal.Desktop.UI
             ApplyZenModeUi(_ctx?.DesktopSettings != null && _ctx.DesktopSettings.hudZenMode);
             UpdateStudioClock(force: true);
             _workspaceModes.ApplyVisualState();
+            _bondHud.RefreshFromState(force: true);
             UpdateStudioPillDockHighlights();
             UpdateStoryUi();
         }
@@ -147,6 +151,9 @@ namespace JoyfulPascal.Desktop.UI
             UpdateStudioCinemaAndZenPeekFade(dt);
             UpdatePomodoroTipGlowPulse(dt);
             _workspaceModes.SyncToyStateTick();
+            _bondHud.RefreshFromState(force: false);
+            _bondHud.ApplyVisibilityAndAlpha(_currentHudCornerAlpha, _isZenMode, IsCinemaModeActive);
+            _workspaceModes.ApplyCozyActivitiesAlpha(_currentHudCornerAlpha);
         }
 
         public void SetHoverDockPinned(bool pinned)
@@ -157,6 +164,8 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
+            _workspaceModes.Dispose();
+            _bondHud.Dispose();
             UiTooltipTrigger.OnAnyUiHover -= HandleUiHoverTickFoley;
         }
 
@@ -479,6 +488,8 @@ namespace JoyfulPascal.Desktop.UI
             ApplyGroupAlpha(view?.StudioSquadPillGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioWatchRagPillGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.CreativeStudioView?.PillGroup, _currentHudCornerAlpha, interactive);
+            _bondHud.ApplyVisibilityAndAlpha(_currentHudCornerAlpha, _isZenMode, IsCinemaModeActive);
+            _workspaceModes.ApplyCozyActivitiesAlpha(_currentHudCornerAlpha);
         }
 
         private static void ApplyGroupAlpha(CanvasGroup cg, float alpha, bool interactive)
@@ -547,6 +558,7 @@ namespace JoyfulPascal.Desktop.UI
             if (view.StoryBarRoot == null) return;
 
             view.StoryBarRoot.SetActive(active);
+            if (active) _ctx.OnHideSpeechBubble?.Invoke();
             if (!active)
             {
                 _lastTypewriterBeatKey = string.Empty;

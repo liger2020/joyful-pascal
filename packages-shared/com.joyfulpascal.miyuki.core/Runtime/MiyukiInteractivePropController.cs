@@ -51,6 +51,8 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<InteractivePropKind, Mesh> _proceduralMeshes = new Dictionary<InteractivePropKind, Mesh>(5);
 
         private GameObject _propContainerRoot;
+        private GameObject _starlightLanternAccentVisual;
+        private bool _starlightLanternVariantEnabled;
         private GameObject _clonedDeskTeacupVisual;
         private GameObject _clonedDeskPlushieVisual;
         private GameObject _hiddenDeskOriginalProp;
@@ -100,6 +102,17 @@ namespace JoyfulPascal.Miyuki.Core
         public float LastMeasuredGripDriftMeters => _lastMeasuredGripDriftMeters;
         public Vector3 ActiveHeadAdditiveEulerDeg => _activeHeadAdditiveEulerDeg;
         public TactileFacialOverlay CurrentFacialOverlay => _currentFacialOverlay;
+        public bool StarlightLanternVariantEnabled => _starlightLanternVariantEnabled;
+
+        /// <summary>
+        /// Toggles the additive Lv.2 Bond reward visual (Starlight Lantern golden glow charm)
+        /// on held interactive props without restricting any of the 5 base Level-1 props.
+        /// </summary>
+        public void SetStarlightLanternVariantEnabled(bool enabled)
+        {
+            _starlightLanternVariantEnabled = enabled;
+            SyncActivePropVisualVisibility();
+        }
 
         public static InteractivePropKind ParsePropKind(string raw)
         {
@@ -1044,6 +1057,49 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (_clonedDeskTeacupVisual != null) _clonedDeskTeacupVisual.SetActive(showAny && _activeProp == InteractivePropKind.TeaCup);
             if (_clonedDeskPlushieVisual != null) _clonedDeskPlushieVisual.SetActive(showAny && _activeProp == InteractivePropKind.Plushie);
+            if (_starlightLanternVariantEnabled && _starlightLanternAccentVisual == null && _propContainerRoot != null)
+            {
+                _starlightLanternAccentVisual = BuildStarlightLanternAccentVisual(_propContainerRoot.transform);
+                if (_starlightLanternAccentVisual != null) _ownedObjects.Add(_starlightLanternAccentVisual);
+            }
+            if (_starlightLanternAccentVisual != null)
+            {
+                _starlightLanternAccentVisual.SetActive(showAny && _starlightLanternVariantEnabled);
+            }
+        }
+
+        private GameObject BuildStarlightLanternAccentVisual(Transform parent)
+        {
+            var root = new GameObject("BondAccent_StarlightLantern");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0.048f, 0.010f, 0.020f);
+
+            GameObject lanternCore = CreatePrimitiveNoCol(PrimitiveType.Sphere, "StarlightCore", root.transform, Vector3.zero, new Vector3(0.016f, 0.022f, 0.016f));
+            ApplyStylizedPropMaterial(
+                lanternCore,
+                new Color(1.00f, 0.90f, 0.56f, 1f),
+                new Color(0.92f, 0.72f, 0.28f, 1f),
+                new Color(0.58f, 0.44f, 0.14f, 1f),
+                0.85f);
+
+            GameObject capTop = CreatePrimitiveNoCol(PrimitiveType.Cylinder, "StarlightCapTop", root.transform, new Vector3(0f, 0.012f, 0f), new Vector3(0.013f, 0.003f, 0.013f));
+            ApplyStylizedPropMaterial(
+                capTop,
+                new Color(0.96f, 0.80f, 0.34f, 1f),
+                new Color(0.70f, 0.54f, 0.18f, 1f),
+                new Color(0.20f, 0.14f, 0.04f, 1f),
+                0.88f);
+
+            GameObject capBot = CreatePrimitiveNoCol(PrimitiveType.Cylinder, "StarlightCapBot", root.transform, new Vector3(0f, -0.012f, 0f), new Vector3(0.012f, 0.003f, 0.012f));
+            ApplyStylizedPropMaterial(
+                capBot,
+                new Color(0.96f, 0.80f, 0.34f, 1f),
+                new Color(0.70f, 0.54f, 0.18f, 1f),
+                new Color(0.20f, 0.14f, 0.04f, 1f),
+                0.88f);
+
+            root.SetActive(false);
+            return root;
         }
 
         private GameObject BuildFallbackTeacupVisual(Transform parent)

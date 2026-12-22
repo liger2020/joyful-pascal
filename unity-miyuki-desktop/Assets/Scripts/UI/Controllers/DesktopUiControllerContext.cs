@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Activities;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
@@ -60,6 +61,10 @@ namespace JoyfulPascal.Desktop.UI
         public VirtualCameraOutputService VirtualCameraService;
         public CreatorModPackService CreatorModPackService;
         public PersonalAssistantActionService PersonalAssistantService;
+        public CompanionBondAndRoutineService BondAndRoutine;
+        public RpsMiniActivityService RpsActivityService;
+        public DoodleGuessActivityService DoodleActivityService;
+        public StudyTriviaActivityService StudyTriviaService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -157,6 +162,10 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.VirtualCameraService);
             context.TryGetService(out ctx.CreatorModPackService);
             context.TryGetService(out ctx.PersonalAssistantService);
+            context.TryGetService(out ctx.BondAndRoutine);
+            context.TryGetService(out ctx.RpsActivityService);
+            context.TryGetService(out ctx.DoodleActivityService);
+            context.TryGetService(out ctx.StudyTriviaService);
 
             if (ctx.VoiceSidecarManager != null)
             {

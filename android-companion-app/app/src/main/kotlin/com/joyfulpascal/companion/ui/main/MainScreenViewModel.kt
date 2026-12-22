@@ -9,7 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.joyfulpascal.companion.ai.AndroidAssistantActionExecutor
 import com.joyfulpascal.companion.ai.AssistantActionExecutor
 import com.joyfulpascal.companion.ai.AssistantActionProposal
+import com.joyfulpascal.companion.ai.CircadianRoutineSlot
+import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.CozyActivitiesSessionController
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.MiyukiStoryEngine
@@ -22,6 +25,7 @@ import com.joyfulpascal.companion.data.BodyProportions
 import com.joyfulpascal.companion.data.CharacterRosterEntry
 import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.CompanionBondState
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
@@ -137,7 +141,9 @@ data class CompanionUiState(
   val pendingAssistantAction: AssistantActionProposal? = null,
   val assistantReminders: List<CompanionReminder> = emptyList(),
   val assistantQuickNotes: List<QuickNoteItem> = emptyList(),
-  val chatHistoryState: ChatHistoryUiState = ChatHistoryUiState()
+  val chatHistoryState: ChatHistoryUiState = ChatHistoryUiState(),
+  val bondState: CompanionBondState = CompanionBondState.createDefault(),
+  val activeRoutineSlot: CircadianRoutineSlot = CompanionBondAndRoutineEngine.resolveSlot()
 )
 
 class MainScreenViewModel(
@@ -289,13 +295,10 @@ class MainScreenViewModel(
   )
 
   private val personalAssistantDelegate = PersonalAssistantDelegate(
-    scope = viewModelScope,
-    ioDispatcher = ioDispatcher,
-    repository = repository,
-    executor = assistantActionExecutor,
-    viewportController = viewportController,
-    uiState = _uiState
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,
+    executor = assistantActionExecutor, viewportController = viewportController, uiState = _uiState
   )
+  private val bondDelegate = CompanionBondDelegate(viewModelScope, ioDispatcher, repository, voiceManager, _uiState)
 
   init {
     geminiNanoEngine.onInferenceActiveChanged = { active -> thermalMonitor.setGeminiNanoStreaming(active) }
@@ -382,6 +385,7 @@ class MainScreenViewModel(
       val savedPhotoDiary = repository.loadPhotoDiaryStore()
       val savedModPacks = repository.loadModPackStore()
       val savedAssistantVault = repository.loadAssistantVaultStore()
+      val (savedBondState, initialSlot) = bondDelegate.hydrateFromDisk(repository.loadCompanionBondState())
       val activeSplatUrl = repository.resolveActiveSplatUrl()
 
       if (!hasUserToggledSoundscape) {
@@ -407,6 +411,8 @@ class MainScreenViewModel(
           dailyFocusHistory = focusHistory,
           soundscapeState = soundscapeEngine.uiState.value,
           storyState = storyEngine.uiState.value,
+          bondState = savedBondState,
+          activeRoutineSlot = initialSlot,
           importedVrmaDances = savedDances,
           characterRoster = if (hasUserMutatedRoster) it.characterRoster else savedRoster,
           ragDocuments = savedRag.documents,
@@ -535,6 +541,7 @@ class MainScreenViewModel(
 
     setEmotion(touchEmotion)
     setGesture(touchGesture, durationSec = 2.8f)
+    recordBondInteraction(zone)
 
     if (withinCooldown) return
     lastTouchReactionMs = now
@@ -600,8 +607,10 @@ class MainScreenViewModel(
     val snapshotHistory = _uiState.value.messages
     val snapshotMemories = _uiState.value.pinnedMemories
     val snapshotSettings = _uiState.value.settings
+    val companionStateContextLine = bondDelegate.formatLlmContextLine()
     val snapshotImageBitmap = if (!isTouchAction) _uiState.value.attachedStudyImageBitmap else null
     val useRagContext = _uiState.value.ragChatContextEnabled && !isTouchAction
+    if (!isTouchAction) bondDelegate.recordInteraction("chat")
 
     _uiState.update {
       it.copy(
@@ -642,7 +651,8 @@ class MainScreenViewModel(
           pinnedMemories = snapshotMemories,
           settings = snapshotSettings,
           ragContextChunks = ragContextChunks,
-          attachedImageBitmap = snapshotImageBitmap
+          attachedImageBitmap = snapshotImageBitmap,
+          companionStateContextLine = companionStateContextLine
         ).collect { chunk ->
           lastRawText = chunk.accumulatedRawText
           val parsed = EmotionGestureParser.parse(
@@ -1173,9 +1183,12 @@ class MainScreenViewModel(
   // ---------------------------------------------------------------------------
 
   fun startStoryEpisode(episodeId: String) {
-    val presentation = storyEngine.startEpisode(episodeId) ?: return
-    applyStoryPresentation(presentation)
+    if (bondDelegate.checkStoryUnlockedOrNotify(storyEngine, episodeId)) {
+      storyEngine.startEpisodeWithBondCheck(episodeId, _uiState.value.bondState)?.let(::applyStoryPresentation)
+    }
   }
+  fun cycleCompanionRoutineOverride() = bondDelegate.cycleRoutineOverride()
+  fun recordBondInteraction(interactionKind: String) = bondDelegate.recordInteraction(interactionKind)
 
   fun startTimeOfDayStory() {
     val presentation = storyEngine.startTimeOfDayEpisode() ?: return
@@ -1282,6 +1295,7 @@ class MainScreenViewModel(
         val syncedPhotoDiary = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
         val syncedModPacks = withContext(ioDispatcher) { repository.loadModPackStore() }
         val syncedAssistantVault = withContext(ioDispatcher) { repository.loadAssistantVaultStore() }
+        val (syncedBondState, syncedRoutineSlot) = withContext(ioDispatcher) { bondDelegate.applySyncedBondState(merged.companionBondState) }
         val syncedChatPage = withContext(ioDispatcher) { repository.loadChatHistoryPage(limit = 60) }
         val displayedMessages = if (syncedChatPage.messages.isNotEmpty()) syncedChatPage.messages else merged.chatHistory
         _uiState.update {
@@ -1293,6 +1307,8 @@ class MainScreenViewModel(
             memoryBlocks = merged.memoryBlocks,
             dailyFocusHistory = merged.resolveDailyFocusHistory(),
             storyState = storyEngine.uiState.value,
+            bondState = syncedBondState,
+            activeRoutineSlot = syncedRoutineSlot,
             characterRoster = syncedRoster,
             ragDocuments = syncedRag.documents,
             ragRemoteSummaries = syncedRag.syncedRemoteSummaries,
@@ -1428,6 +1444,9 @@ class MainScreenViewModel(
   fun recordRagQuizAttempt(correct: Boolean) = studyCoachDelegate.recordRagQuizAttempt(correct)
   fun attachStudyImage(uri: Uri) = studyCoachDelegate.attachStudyImage(uri)
   fun clearAttachedStudyImage() = studyCoachDelegate.clearAttachedStudyImage()
+  val cozyActivities: CozyActivitiesSessionController by lazy {
+    CozyActivitiesSessionController(ragStudyEngine, { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) }, { em, g, b -> setEmotion(em); setGesture(g, 2.8f); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } })
+  }
 
   // Release 3.0-C/D Dance Practice, Photo Diary, 3DGS, Singing & Creator Packs (delegated)
   fun setDanceMirror(mirrored: Boolean) = rosterAndDanceDelegate.setDanceMirror(mirrored)

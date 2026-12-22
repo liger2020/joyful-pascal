@@ -95,6 +95,7 @@ namespace JoyfulPascal.Desktop.AI
         public string ImageBase64Jpeg { get; set; }
         public string ImageMimeType { get; set; } = "image/jpeg";
         public IReadOnlyList<string> RagContextChunks { get; set; }
+        public string CompanionStateContextLine { get; set; }
         public int TimeoutSeconds { get; set; }
     }
 

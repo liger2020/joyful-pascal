@@ -35,15 +35,21 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.MainScreenViewModel
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -65,6 +71,8 @@ fun StudioBottomSheetModal(
   onPickCreatorPack: () -> Unit = {}
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+  val cozyState by viewModel.cozyActivities.state.collectAsStateWithLifecycle()
+  var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
     sheetState = sheetState,
@@ -74,11 +82,27 @@ fun StudioBottomSheetModal(
   ) {
     StudioBottomSheetShell(
       state = state,
-      onSelectTab = { viewModel.setStudioSheetOpen(true, it) },
+      showCozyActivities = showCozyActivities,
+      onToggleCozyActivities = { showCozyActivities = !showCozyActivities },
+      onSelectTab = {
+        showCozyActivities = false
+        viewModel.setStudioSheetOpen(true, it)
+      },
       onDismissBanner = viewModel::dismissStatusBanner,
       onClose = { viewModel.setStudioSheetOpen(false) }
     ) {
-      when (state.selectedStudioTab) {
+      if (showCozyActivities) {
+        CozyActivitiesSheet(
+          activityState = cozyState,
+          onSelectActivityTab = viewModel.cozyActivities::selectActivityTab,
+          onStartTriviaBlitz = { viewModel.cozyActivities.startTriviaBlitz() },
+          onSubmitTriviaAnswer = viewModel.cozyActivities::submitTriviaAnswer,
+          onStartRpsMatch = { viewModel.cozyActivities.startRpsMatch() },
+          onPlayRpsMove = { viewModel.cozyActivities.playRpsMove(it) },
+          onBackToStudio = { showCozyActivities = false },
+          onTickTriviaSecond = { viewModel.cozyActivities.tickTriviaSecond() }
+        )
+      } else when (state.selectedStudioTab) {
         0 -> StudioAvatarTab(
           state = state,
           onUpdateBody = viewModel::updateBodyProportion,
@@ -218,6 +242,8 @@ fun StudioBottomSheetShell(
   onSelectTab: (Int) -> Unit,
   onDismissBanner: () -> Unit,
   onClose: () -> Unit,
+  showCozyActivities: Boolean = false,
+  onToggleCozyActivities: () -> Unit = {},
   content: @Composable () -> Unit
 ) {
   val activeMode = StudioWorkspaceMode.fromTabIndex(state.selectedStudioTab)
@@ -225,7 +251,7 @@ fun StudioBottomSheetShell(
   val localSelectedIdx = activeMode.localTabPosition(state.selectedStudioTab)
   val assistantVaultCount = state.assistantReminders.size + state.assistantQuickNotes.size
   val targetHeightFraction by animateFloatAsState(
-    targetValue = if (activeMode == StudioWorkspaceMode.COMPANION && state.selectedStudioTab <= 1) 0.54f else 0.80f,
+    targetValue = if (!showCozyActivities && activeMode == StudioWorkspaceMode.COMPANION && state.selectedStudioTab <= 1) 0.54f else 0.80f,
     animationSpec = tween(durationMillis = 220),
     label = "studioSheetHeight"
   )
@@ -256,6 +282,28 @@ fun StudioBottomSheetShell(
           overflow = TextOverflow.Ellipsis
         )
       }
+      Surface(
+        color = if (showCozyActivities) RoyalBlue else Color(0xFF17223B),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, if (showCozyActivities) MintAccent else MintAccent.copy(alpha = 0.45f)),
+        modifier = Modifier
+          .defaultMinSize(minHeight = 48.dp)
+          .clip(RoundedCornerShape(999.dp))
+          .clickable(role = Role.Button, onClick = onToggleCozyActivities)
+          .semantics { contentDescription = "Toggle Cozy Play-Together Activities" }
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+          Text(
+            text = if (showCozyActivities) "Studio" else "Play",
+            color = if (showCozyActivities) Color.White else MintAccent,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+          )
+        }
+      }
       IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
         Icon(Icons.Default.Close, contentDescription = "Close Studio", tint = TextMuted, modifier = Modifier.size(22.dp))
       }
@@ -270,74 +318,76 @@ fun StudioBottomSheetShell(
         .padding(bottom = 8.dp)
     )
 
-    // Tier 1: Clean 3-Mode Workspace Switcher (Assistant | Companion | Creative)
-    Surface(
-      color = Color(0xFF0E172A),
-      shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.dp, Color(0xFF233554)),
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(bottom = 8.dp)
-    ) {
-      Row(
+    if (!showCozyActivities) {
+      // Tier 1: Clean 3-Mode Workspace Switcher (Assistant | Companion | Creative)
+      Surface(
+        color = Color(0xFF0E172A),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, Color(0xFF233554)),
         modifier = Modifier
           .fillMaxWidth()
-          .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+          .padding(bottom = 8.dp)
       ) {
-        StudioWorkspaceMode.entries.forEach { mode ->
-          val selected = mode == activeMode
-          val badgeSuffix = if (mode == StudioWorkspaceMode.ASSISTANT && assistantVaultCount > 0) {
-            " ($assistantVaultCount)"
-          } else {
-            ""
-          }
-          Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-              .weight(1f)
-              .defaultMinSize(minHeight = 36.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(if (selected) RoyalBlue.copy(alpha = 0.88f) else Color.Transparent)
-              .clickable(role = Role.Tab) {
-                if (!selected) onSelectTab(mode.defaultTabIndex)
-              }
-              .padding(horizontal = 8.dp, vertical = 6.dp)
-          ) {
-            Text(
-              text = "${mode.shortLabel}$badgeSuffix",
-              color = if (selected) Color.White else TextPrimary.copy(alpha = 0.78f),
-              fontSize = 12.sp,
-              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          StudioWorkspaceMode.entries.forEach { mode ->
+            val selected = mode == activeMode
+            val badgeSuffix = if (mode == StudioWorkspaceMode.ASSISTANT && assistantVaultCount > 0) {
+              " ($assistantVaultCount)"
+            } else {
+              ""
+            }
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (selected) RoyalBlue.copy(alpha = 0.88f) else Color.Transparent)
+                .clickable(role = Role.Tab) {
+                  if (!selected) onSelectTab(mode.defaultTabIndex)
+                }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+              Text(
+                text = "${mode.shortLabel}$badgeSuffix",
+                color = if (selected) Color.White else TextPrimary.copy(alpha = 0.78f),
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
           }
         }
       }
-    }
 
-    // Tier 2: 3 Contextual Sub-Tabs for the active mode (fits cleanly without horizontal scrolling)
-    SecondaryTabRow(
-      selectedTabIndex = localSelectedIdx,
-      containerColor = Color(0xFF17223B),
-      contentColor = MintAccent,
-      modifier = Modifier.clip(RoundedCornerShape(12.dp))
-    ) {
-      modeTabs.forEachIndexed { idx, modeTab ->
-        Tab(
-          selected = localSelectedIdx == idx,
-          onClick = { onSelectTab(modeTab.tabIndex) },
-          text = {
-            Text(
-              text = modeTab.label,
-              fontSize = 11.5.sp,
-              fontWeight = if (localSelectedIdx == idx) FontWeight.Bold else FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-          }
-        )
+      // Tier 2: 3 Contextual Sub-Tabs for the active mode (fits cleanly without horizontal scrolling)
+      SecondaryTabRow(
+        selectedTabIndex = localSelectedIdx,
+        containerColor = Color(0xFF17223B),
+        contentColor = MintAccent,
+        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+      ) {
+        modeTabs.forEachIndexed { idx, modeTab ->
+          Tab(
+            selected = localSelectedIdx == idx,
+            onClick = { onSelectTab(modeTab.tabIndex) },
+            text = {
+              Text(
+                text = modeTab.label,
+                fontSize = 11.5.sp,
+                fontWeight = if (localSelectedIdx == idx) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+          )
+        }
       }
     }
 

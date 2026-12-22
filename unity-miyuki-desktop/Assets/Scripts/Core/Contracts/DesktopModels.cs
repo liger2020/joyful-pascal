@@ -849,6 +849,59 @@ namespace JoyfulPascal.Desktop.Storage
     }
 
     /// <summary>
+    /// Persistent living mood, energy, trust XP, bond level, daily streak, additive reward unlocks,
+    /// and circadian routine override shared 1:1 with Android CompanionBondState.
+    /// </summary>
+    [Serializable]
+    public sealed class CompanionBondStateDto
+    {
+        public string mood = "Cozy";
+        public float moodScore01 = 0.65f;
+        public float energy01 = 0.75f;
+        public int trustXp = 0;
+        public int bondLevel = 1;
+        public int dailyStreakDays = 0;
+        public long lastInteractionUtcMs = 0L;
+        public long stateUpdatedUtcMs = 0L;
+        public List<string> unlockedRewardIds = new List<string>();
+        public string routineOverride = "Auto";
+
+        public static CompanionBondStateDto CreateDefault()
+        {
+            return new CompanionBondStateDto
+            {
+                mood = "Cozy",
+                moodScore01 = 0.65f,
+                energy01 = 0.75f,
+                trustXp = 0,
+                bondLevel = 1,
+                dailyStreakDays = 0,
+                lastInteractionUtcMs = 0L,
+                stateUpdatedUtcMs = 0L,
+                unlockedRewardIds = new List<string>(),
+                routineOverride = "Auto"
+            };
+        }
+
+        public CompanionBondStateDto Clone()
+        {
+            return new CompanionBondStateDto
+            {
+                mood = mood ?? "Cozy",
+                moodScore01 = moodScore01,
+                energy01 = energy01,
+                trustXp = trustXp,
+                bondLevel = bondLevel,
+                dailyStreakDays = dailyStreakDays,
+                lastInteractionUtcMs = lastInteractionUtcMs,
+                stateUpdatedUtcMs = stateUpdatedUtcMs,
+                unlockedRewardIds = unlockedRewardIds != null ? new List<string>(unlockedRewardIds) : new List<string>(),
+                routineOverride = routineOverride ?? "Auto"
+            };
+        }
+    }
+
+    /// <summary>
     /// Portable JSON backup bundle compatible with Android CompanionModels exports.
     /// </summary>
     [Serializable]
@@ -870,6 +923,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<RagDocumentSummaryDto> ragDocuments = new List<RagDocumentSummaryDto>();
         public List<PhotoDiaryEntrySummaryDto> photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>();
         public List<ModPackSummaryDto> creatorPacks = new List<ModPackSummaryDto>();
+        public CompanionBondStateDto companionBondState = CompanionBondStateDto.CreateDefault();
     }
 
     /// <summary>
@@ -973,6 +1027,26 @@ namespace JoyfulPascal.Desktop.Storage
         public QuickNotesUpdatedEvent(IReadOnlyList<QuickNoteDto> notes)
         {
             Notes = notes;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Miyuki's living mood, energy, bond level, or circadian routine updates.
+    /// </summary>
+    public readonly struct CompanionBondStateChangedEvent
+    {
+        public readonly CompanionBondStateDto State;
+        public readonly string ActiveRoutineSlot;
+        public readonly bool IsExternalSync;
+
+        public CompanionBondStateChangedEvent(
+            CompanionBondStateDto state,
+            string activeRoutineSlot = null,
+            bool isExternalSync = false)
+        {
+            State = state;
+            ActiveRoutineSlot = activeRoutineSlot ?? string.Empty;
+            IsExternalSync = isExternalSync;
         }
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
@@ -357,6 +358,40 @@ fun StudioSoundStoryDanceTab(
             colors = FilterChipDefaults.filterChipColors(
               selectedContainerColor = RoyalBlue,
               selectedLabelColor = Color.White
+            )
+          )
+        }
+      }
+
+      Text(
+        text = "Bond Stories • Lv.${state.bondState.bondLevel} (${state.bondState.trustXp} XP, ${state.bondState.dailyStreakDays}d streak)",
+        color = MintAccent,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        listOf(
+          Triple(CompanionBondAndRoutineEngine.BOND_EPISODE_1_ID, "Morning Tea & Promises", 2),
+          Triple(CompanionBondAndRoutineEngine.BOND_EPISODE_2_ID, "Starlit Confessions", 4),
+          Triple(CompanionBondAndRoutineEngine.BOND_EPISODE_3_ID, "Midnight Warm Hands", 6)
+        ).forEach { (epId, title, reqLevel) ->
+          val rewardId = CompanionBondAndRoutineEngine.MILESTONES.firstOrNull { it.episodeId == epId }?.rewardId.orEmpty()
+          val unlocked = state.bondState.bondLevel >= reqLevel ||
+            (rewardId.isNotEmpty() && rewardId in state.bondState.unlockedRewardIds)
+          val chipText = if (unlocked) "$title (Lv.$reqLevel)" else "$title • Lv.$reqLevel"
+          FilterChip(
+            selected = state.storyState.isActive && state.storyState.episodeId == epId,
+            onClick = { onStartStoryEpisode(epId) },
+            label = { Text(chipText, fontSize = 11.sp) },
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = RoyalBlue,
+              selectedLabelColor = Color.White,
+              containerColor = if (unlocked) Color(0xFF13263E) else Color(0xFF0E1525),
+              labelColor = if (unlocked) TextPrimary else TextMuted
             )
           )
         }

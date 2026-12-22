@@ -693,6 +693,7 @@ internal class ChatAndMemoryStore(
       modPackStore.syncedRemotePacks
     )
     val exportedAssistantVault = assistantVaultStoreManager.exportForSyncLocked()
+    val bondState = settingsStore.loadCompanionBondStateLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -708,7 +709,8 @@ internal class ChatAndMemoryStore(
       photoDiaryEntries = exportedPhotos,
       creatorPacks = exportedPacks,
       reminders = exportedAssistantVault.reminders,
-      quickNotes = exportedAssistantVault.quickNotes
+      quickNotes = exportedAssistantVault.quickNotes,
+      companionBondState = bondState
     )
   }
 
@@ -786,6 +788,8 @@ internal class ChatAndMemoryStore(
       prev == null || note.updatedAtMs > prev.updatedAtMs || note != prev
     }
 
+    val bondChanged = currentLocal.companionBondState != exportedLocalBundle.companionBondState
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
@@ -796,7 +800,8 @@ internal class ChatAndMemoryStore(
       newPhotos.isNotEmpty() ||
       newCreatorPacks.isNotEmpty() ||
       newReminders.isNotEmpty() ||
-      newQuickNotes.isNotEmpty()
+      newQuickNotes.isNotEmpty() ||
+      bondChanged
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -813,7 +818,8 @@ internal class ChatAndMemoryStore(
         photoDiaryEntries = newPhotos,
         creatorPacks = newCreatorPacks,
         reminders = newReminders,
-        quickNotes = newQuickNotes
+        quickNotes = newQuickNotes,
+        companionBondState = if (bondChanged) currentLocal.companionBondState else null
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -836,6 +842,7 @@ internal class ChatAndMemoryStore(
     if (merged.storyArcs.isNotEmpty()) {
       settingsStore.saveStoryArcProgressLocked(merged.storyArcs)
     }
+    merged.companionBondState?.let { settingsStore.saveCompanionBondStateLocked(it) }
 
     val currentRag = ragStoreManager.loadStoreLocked()
     val localHashes = currentRag.documents.mapNotNullTo(HashSet()) {

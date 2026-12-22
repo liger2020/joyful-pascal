@@ -299,6 +299,19 @@ namespace JoyfulPascal.Miyuki.Core
             CrystalStage.SetDanceAudioVisuals(crystalHoloStageRoot, beatPulse01, eqBands01);
         }
 
+        public void TriggerRhythmCheerStageBurst(float intensity01, int comboTier)
+        {
+            if (crystalHoloStageRoot != null && crystalHoloStageRoot.activeSelf)
+            {
+                CrystalStage.TriggerCheerSparkleBurst(crystalHoloStageRoot, intensity01, comboTier);
+                return;
+            }
+            if (stageAmbientParticles != null && stageAmbientParticles.gameObject.activeInHierarchy)
+            {
+                stageAmbientParticles.Emit(comboTier >= 3 ? 32 : (comboTier >= 2 ? 20 : 12));
+            }
+        }
+
         public void SetPreset(StudioBackdropPreset preset)
         {
             bool changed = activePreset != preset;

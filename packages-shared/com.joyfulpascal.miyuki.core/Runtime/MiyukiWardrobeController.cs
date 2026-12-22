@@ -47,6 +47,12 @@ namespace JoyfulPascal.Miyuki.Core
         private ParticleSystem _shimmerParticles;
         private Material _shimmerParticleMat;
         private Texture2D _shimmerSnowflakeTex;
+        private GameObject _bondVelvetRibbonAccentGo;
+        private Material _bondVelvetRibbonMat;
+        private Material _bondVelvetCharmMat;
+        private ParticleSystem _bondCrownAuraParticles;
+        private bool _bondVelvetRibbonAccentEnabled;
+        private bool _bondCrownAuraEnabled;
         private float _shimmerRemainingSeconds;
         private bool _isCrystalHoloDanceActive;
         private bool _isSpatialAsmrActive;
@@ -68,6 +74,32 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsShimmerFxActive => _shimmerRemainingSeconds > 0f;
         public float ShimmerRemainingSeconds => _shimmerRemainingSeconds;
         public ParticleSystem ShimmerParticles => _shimmerParticles;
+        public bool BondVelvetRibbonAccentEnabled => _bondVelvetRibbonAccentEnabled;
+        public bool BondCrownAuraEnabled => _bondCrownAuraEnabled;
+        public GameObject BondVelvetRibbonAccentObject => _bondVelvetRibbonAccentGo;
+        public ParticleSystem BondCrownAuraParticles => _bondCrownAuraParticles;
+
+        /// <summary>
+        /// Toggles the additive Lv.6 Bond Velvet Starlight Ribbon wardrobe charm.
+        /// All 4 base outfits and 2 base accessories remain 100% unlocked at Level 1.
+        /// </summary>
+        public void SetBondVelvetRibbonAccentEnabled(bool enabled)
+        {
+            _bondVelvetRibbonAccentEnabled = enabled;
+            ResolveReferences();
+            SyncBondRewardVisuals();
+        }
+
+        /// <summary>
+        /// Toggles the additive Lv.8 Bond Idol Starlight Crown Aura particle accent.
+        /// Automatically paused during Option 1 Visible-Hands ASMR to preserve cozy framing.
+        /// </summary>
+        public void SetBondCrownAuraEnabled(bool enabled)
+        {
+            _bondCrownAuraEnabled = enabled;
+            ResolveReferences();
+            SyncBondRewardVisuals();
+        }
 
         private void Awake()
         {
@@ -289,6 +321,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void NotifyActivityChanged(MiyukiActivityState activity)
         {
             _isAsmrRestActive = activity == MiyukiActivityState.AsmrHeadRest;
+            SyncBondRewardVisuals();
             if (smartAutoAttireEnabled)
             {
                 EvaluateSmartAutoAttire(playShimmerFx: true);
@@ -372,6 +405,194 @@ namespace JoyfulPascal.Miyuki.Core
 
             // Re-apply active Sit_Chair_Drape / Lean_Desk_Drape / Body_* weights immediately
             BridgeHost?.RefreshDrapeAndBodyMorphs();
+            SyncBondRewardVisuals();
+        }
+
+        private void SyncBondRewardVisuals()
+        {
+            if (avatarRoot == null) return;
+
+            bool showRibbon = _bondVelvetRibbonAccentEnabled && !_isAsmrRestActive;
+            if (showRibbon && _bondVelvetRibbonAccentGo == null)
+            {
+                BuildBondVelvetRibbonAccent();
+            }
+            if (_bondVelvetRibbonAccentGo != null)
+            {
+                UpdateBondVelvetRibbonPlacementForOutfit();
+                _bondVelvetRibbonAccentGo.SetActive(showRibbon);
+            }
+
+            bool showCrownAura = _bondCrownAuraEnabled && !_isAsmrRestActive;
+            if (showCrownAura && _bondCrownAuraParticles == null)
+            {
+                EnsureBondCrownAuraBuilt();
+            }
+            if (_bondCrownAuraParticles != null)
+            {
+                if (showCrownAura)
+                {
+                    if (!_bondCrownAuraParticles.isPlaying)
+                    {
+                        _bondCrownAuraParticles.Play(true);
+                    }
+                }
+                else
+                {
+                    _bondCrownAuraParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+            }
+        }
+
+        private void UpdateBondVelvetRibbonPlacementForOutfit()
+        {
+            if (_bondVelvetRibbonAccentGo == null || avatarRoot == null) return;
+            bool attachedToRoot = _bondVelvetRibbonAccentGo.transform.parent == avatarRoot.transform;
+            if (attachedToRoot)
+            {
+                _bondVelvetRibbonAccentGo.transform.localPosition = new Vector3(-0.056f, 1.24f, 0.12f);
+                return;
+            }
+
+            // Place cleanly on Miyuki's upper-right collar/lapel (opposite Honor Uniform's left-chest crest)
+            // with per-outfit depth clearance so bulky knit sweaters and fitted shirts stay clip-free.
+            Vector3 offset = currentOutfit switch
+            {
+                MiyukiOutfitId.CozyKnit => new Vector3(-0.052f, 0.024f, 0.146f),
+                MiyukiOutfitId.DressShirt => new Vector3(-0.052f, 0.064f, 0.104f),
+                MiyukiOutfitId.CrystalIdol => new Vector3(-0.054f, 0.066f, 0.112f),
+                _ => new Vector3(-0.056f, 0.068f, 0.116f)
+            };
+            _bondVelvetRibbonAccentGo.transform.localPosition = offset;
+            _bondVelvetRibbonAccentGo.transform.localRotation = Quaternion.Euler(8f, -14f, 5f);
+        }
+
+        private void BuildBondVelvetRibbonAccent()
+        {
+            if (avatarRoot == null) return;
+            Transform attachParent = avatarRoot.transform;
+            Animator anim = avatarRoot.GetComponentInChildren<Animator>(true);
+            if (anim != null && anim.isHuman)
+            {
+                Transform chest = anim.GetBoneTransform(HumanBodyBones.UpperChest) ?? anim.GetBoneTransform(HumanBodyBones.Chest);
+                if (chest != null) attachParent = chest;
+            }
+
+            var root = new GameObject("MiyukiBondVelvetRibbonAccent")
+            {
+                hideFlags = HideFlags.DontSave
+            };
+            root.transform.SetParent(attachParent, false);
+
+            Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            if (litShader != null)
+            {
+                _bondVelvetRibbonMat = new Material(litShader) { hideFlags = HideFlags.HideAndDontSave };
+                if (_bondVelvetRibbonMat.HasProperty("_BaseColor")) _bondVelvetRibbonMat.SetColor("_BaseColor", new Color(0.72f, 0.15f, 0.34f, 1f));
+                if (_bondVelvetRibbonMat.HasProperty("_Color")) _bondVelvetRibbonMat.SetColor("_Color", new Color(0.72f, 0.15f, 0.34f, 1f));
+                if (_bondVelvetRibbonMat.HasProperty("_EmissionColor"))
+                {
+                    _bondVelvetRibbonMat.EnableKeyword("_EMISSION");
+                    _bondVelvetRibbonMat.SetColor("_EmissionColor", new Color(0.16f, 0.03f, 0.07f, 1f));
+                }
+                _bondVelvetCharmMat = new Material(litShader) { hideFlags = HideFlags.HideAndDontSave };
+                if (_bondVelvetCharmMat.HasProperty("_BaseColor")) _bondVelvetCharmMat.SetColor("_BaseColor", new Color(1.00f, 0.88f, 0.46f, 1f));
+                if (_bondVelvetCharmMat.HasProperty("_Color")) _bondVelvetCharmMat.SetColor("_Color", new Color(1.00f, 0.88f, 0.46f, 1f));
+                if (_bondVelvetCharmMat.HasProperty("_EmissionColor"))
+                {
+                    _bondVelvetCharmMat.EnableKeyword("_EMISSION");
+                    _bondVelvetCharmMat.SetColor("_EmissionColor", new Color(0.28f, 0.22f, 0.06f, 1f));
+                }
+            }
+
+            CreateRibbonPiece("RibbonWingL", root.transform, new Vector3(-0.017f, 0f, 0f), new Vector3(0.025f, 0.013f, 0.007f), Quaternion.Euler(0f, 0f, 16f), _bondVelvetRibbonMat);
+            CreateRibbonPiece("RibbonWingR", root.transform, new Vector3(0.017f, 0f, 0f), new Vector3(0.025f, 0.013f, 0.007f), Quaternion.Euler(0f, 0f, -16f), _bondVelvetRibbonMat);
+            CreateRibbonPiece("RibbonTailL", root.transform, new Vector3(-0.009f, -0.013f, -0.001f), new Vector3(0.009f, 0.022f, 0.005f), Quaternion.Euler(0f, 0f, -18f), _bondVelvetRibbonMat);
+            CreateRibbonPiece("RibbonTailR", root.transform, new Vector3(0.009f, -0.013f, -0.001f), new Vector3(0.009f, 0.022f, 0.005f), Quaternion.Euler(0f, 0f, 18f), _bondVelvetRibbonMat);
+            CreateRibbonPiece("RibbonStarCharm", root.transform, new Vector3(0f, 0f, 0.003f), new Vector3(0.011f, 0.011f, 0.008f), Quaternion.Euler(0f, 0f, 45f), _bondVelvetCharmMat);
+            root.SetActive(false);
+            _bondVelvetRibbonAccentGo = root;
+            UpdateBondVelvetRibbonPlacementForOutfit();
+        }
+
+        private static void CreateRibbonPiece(string name, Transform parent, Vector3 pos, Vector3 scale, Quaternion rot, Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.hideFlags = HideFlags.DontSave;
+            Collider col = go.GetComponent<Collider>();
+            if (col != null)
+            {
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = rot;
+            go.transform.localScale = scale;
+            if (mat != null)
+            {
+                var r = go.GetComponent<Renderer>();
+                if (r != null) r.sharedMaterial = mat;
+            }
+        }
+
+        private void EnsureBondCrownAuraBuilt()
+        {
+            if (_bondCrownAuraParticles != null || avatarRoot == null) return;
+            EnsureShimmerParticlesBuilt();
+
+            Transform attachParent = avatarRoot.transform;
+            Animator anim = avatarRoot.GetComponentInChildren<Animator>(true);
+            if (anim != null && anim.isHuman)
+            {
+                Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+                if (head != null) attachParent = head;
+            }
+
+            var go = new GameObject("MiyukiBondCrownAuraFx")
+            {
+                hideFlags = HideFlags.DontSave
+            };
+            go.SetActive(false);
+            go.transform.SetParent(attachParent, false);
+            go.transform.localPosition = attachParent == avatarRoot.transform
+                ? new Vector3(0f, 1.56f, 0.02f)
+                : new Vector3(0f, 0.19f, 0.01f);
+
+            _bondCrownAuraParticles = go.AddComponent<ParticleSystem>();
+            _bondCrownAuraParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = _bondCrownAuraParticles.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.duration = 2.4f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.1f, 1.8f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.04f, 0.11f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.022f, 0.044f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1.00f, 0.91f, 0.62f, 0.80f),
+                new Color(0.74f, 0.94f, 1.00f, 0.80f));
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            main.maxParticles = 28;
+
+            var emission = _bondCrownAuraParticles.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 10f;
+
+            var shape = _bondCrownAuraParticles.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = 0.17f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+
+            var psRend = go.GetComponent<ParticleSystemRenderer>();
+            if (psRend != null && _shimmerParticleMat != null)
+            {
+                psRend.sharedMaterial = _shimmerParticleMat;
+                psRend.renderMode = ParticleSystemRenderMode.Billboard;
+            }
+            go.SetActive(true);
+            _bondCrownAuraParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
 
         private void EvaluateSmartAutoAttire(bool playShimmerFx)
@@ -608,6 +829,34 @@ namespace JoyfulPascal.Miyuki.Core
                 if (Application.isPlaying) Destroy(_shimmerSnowflakeTex);
                 else DestroyImmediate(_shimmerSnowflakeTex);
                 _shimmerSnowflakeTex = null;
+            }
+            if (_bondCrownAuraParticles != null)
+            {
+                GameObject auraGo = _bondCrownAuraParticles.gameObject;
+                _bondCrownAuraParticles = null;
+                if (auraGo != null)
+                {
+                    if (Application.isPlaying) Destroy(auraGo);
+                    else DestroyImmediate(auraGo);
+                }
+            }
+            if (_bondVelvetRibbonAccentGo != null)
+            {
+                if (Application.isPlaying) Destroy(_bondVelvetRibbonAccentGo);
+                else DestroyImmediate(_bondVelvetRibbonAccentGo);
+                _bondVelvetRibbonAccentGo = null;
+            }
+            if (_bondVelvetRibbonMat != null)
+            {
+                if (Application.isPlaying) Destroy(_bondVelvetRibbonMat);
+                else DestroyImmediate(_bondVelvetRibbonMat);
+                _bondVelvetRibbonMat = null;
+            }
+            if (_bondVelvetCharmMat != null)
+            {
+                if (Application.isPlaying) Destroy(_bondVelvetCharmMat);
+                else DestroyImmediate(_bondVelvetCharmMat);
+                _bondVelvetCharmMat = null;
             }
         }
     }

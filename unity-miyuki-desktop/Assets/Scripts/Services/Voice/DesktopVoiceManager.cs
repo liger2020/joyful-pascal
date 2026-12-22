@@ -143,7 +143,42 @@ namespace JoyfulPascal.Desktop.Voice
         private int _activeChannels;
         private PhonemeVisemeTimeline _activePhonemeTimeline;
 
+        private bool _hasCompanionMoodProsody;
+        private float _companionMoodRateMultiplier = 1.0f;
+        private float _companionMoodPitchMultiplier = 1.0f;
+        private string _companionMoodEmotionHint = "neutral";
+
         public string ModuleId => nameof(DesktopVoiceManager);
+        public float ActiveMoodRateMultiplier => _hasCompanionMoodProsody ? _companionMoodRateMultiplier : 1.0f;
+        public float ActiveMoodPitchMultiplier => _hasCompanionMoodProsody ? _companionMoodPitchMultiplier : 1.0f;
+        public string ActiveMoodEmotionHint => _hasCompanionMoodProsody ? _companionMoodEmotionHint : "neutral";
+
+        /// <summary>
+        /// Routes living companion Mood + Energy into subtle voice prosody modulation,
+        /// strictly clamped to [0.90, 1.08] rate and [0.95, 1.06] pitch multipliers.
+        /// </summary>
+        public void SetCompanionMoodProsody(CompanionMoodKind mood, float energy01)
+        {
+            CompanionVoiceProsodyModifiers mod = VoiceProsodyMapper.ComputeCompanionMoodProsody(mood, energy01);
+            _companionMoodRateMultiplier = Mathf.Clamp(
+                mod.RateMultiplier,
+                CircadianRoutineSchedule.MinProsodyRateMultiplier,
+                CircadianRoutineSchedule.MaxProsodyRateMultiplier);
+            _companionMoodPitchMultiplier = Mathf.Clamp(
+                mod.PitchMultiplier,
+                CircadianRoutineSchedule.MinProsodyPitchMultiplier,
+                CircadianRoutineSchedule.MaxProsodyPitchMultiplier);
+            _companionMoodEmotionHint = EmotionGestureParser.NormalizeEmotion(mod.EmotionHint);
+            _hasCompanionMoodProsody = true;
+        }
+
+        public void ClearCompanionMoodProsody()
+        {
+            _hasCompanionMoodProsody = false;
+            _companionMoodRateMultiplier = 1.0f;
+            _companionMoodPitchMultiplier = 1.0f;
+            _companionMoodEmotionHint = "neutral";
+        }
         public bool IsSpeaking => _isSapiActive || _isNeuralAudioActive || _pendingWebRequest != null || _speechQueue.Count > 0;
         public bool IsTtsEnabled => _ttsEnabled;
         public bool IsNeuralTtsEnabled => _neuralTtsEnabled;
@@ -516,8 +551,7 @@ namespace JoyfulPascal.Desktop.Voice
                 Stop();
             }
 
-            string safeEmotion = EmotionGestureParser.NormalizeEmotion(
-                !string.IsNullOrWhiteSpace(emotion) ? emotion : parsedRaw.Emotion);
+            string safeEmotion = ResolveEmotionWithMoodFallback(emotion, parsedRaw.Emotion);
 
             var item = new SpeechQueueItem
             {
@@ -687,11 +721,12 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             string sapiFallbackText = !string.IsNullOrEmpty(cleanEnglish) ? cleanEnglish : targetSpeechText;
-            string safeEmotion = EmotionGestureParser.NormalizeEmotion(
-                !string.IsNullOrWhiteSpace(emotion) ? emotion : parsedRaw.Emotion);
-            VoiceProsodyTuning tuning = VoiceProsodyMapper.GetProsodyTuning(safeEmotion, _emotionProsodyEnabled, _isSpatialAsmrMode);
-            float effectiveRate = _isSpatialAsmrMode ? Mathf.Clamp(rate * 0.88f, 0.5f, 1.5f) : rate;
+            string safeEmotion = ResolveEmotionWithMoodFallback(emotion, parsedRaw.Emotion);
+            VoiceProsodyTuning tuning = ApplyCompanionMoodProsodyToTuning(
+                VoiceProsodyMapper.GetProsodyTuning(safeEmotion, _emotionProsodyEnabled, _isSpatialAsmrMode));
+            float effectiveRate = ComputeEffectiveSpeechRate(rate);
             float effectiveVolume = _isSpatialAsmrMode ? Mathf.Clamp01(volume * 0.78f) : volume;
+            float effectiveSapiPitch = tuning.SapiPitch;
 
             StopCurrentUtteranceOnly(keepSpeakingChain);
             BuildVowelCadence(targetSpeechText);
@@ -742,7 +777,43 @@ namespace JoyfulPascal.Desktop.Voice
                 Debug.LogWarning($"[DesktopVoiceManager] Rejected non-loopback VOICEVOX URL '{_voiceVoxUrl}': {badVvErr}. Falling back to SAPI.");
             }
 
-            SpeakWithSapi(sapiFallbackText, effectiveRate, effectiveVolume, tuning.SapiPitch);
+            SpeakWithSapi(sapiFallbackText, effectiveRate, effectiveVolume, effectiveSapiPitch);
+        }
+
+        private string ResolveEmotionWithMoodFallback(string explicitEmotion, string parsedEmotion)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitEmotion) &&
+                !string.Equals(explicitEmotion.Trim(), "neutral", StringComparison.OrdinalIgnoreCase))
+            {
+                return EmotionGestureParser.NormalizeEmotion(explicitEmotion);
+            }
+            if (!string.IsNullOrWhiteSpace(parsedEmotion) &&
+                !string.Equals(parsedEmotion.Trim(), "neutral", StringComparison.OrdinalIgnoreCase))
+            {
+                return EmotionGestureParser.NormalizeEmotion(parsedEmotion);
+            }
+            return _hasCompanionMoodProsody
+                ? EmotionGestureParser.NormalizeEmotion(_companionMoodEmotionHint)
+                : EmotionGestureParser.NormalizeEmotion(explicitEmotion);
+        }
+
+        private float ComputeEffectiveSpeechRate(float baseRate)
+        {
+            float moodRateMult = _hasCompanionMoodProsody ? _companionMoodRateMultiplier : 1.0f;
+            float modulatedRate = Mathf.Clamp(baseRate * moodRateMult, 0.5f, 1.6f);
+            return _isSpatialAsmrMode ? Mathf.Clamp(modulatedRate * 0.88f, 0.5f, 1.5f) : modulatedRate;
+        }
+
+        private VoiceProsodyTuning ApplyCompanionMoodProsodyToTuning(VoiceProsodyTuning tuning)
+        {
+            if (!_hasCompanionMoodProsody) return tuning;
+            float pitchDelta = Mathf.Clamp(_companionMoodPitchMultiplier - 1.0f, -0.05f, 0.06f);
+            return new VoiceProsodyTuning(
+                speedScale: tuning.SpeedScale,
+                pitchScale: Mathf.Clamp(tuning.PitchScale + pitchDelta, -0.08f, 0.08f),
+                intonationScale: tuning.IntonationScale,
+                kokoroSpeedDelta: tuning.KokoroSpeedDelta,
+                sapiPitch: Mathf.Clamp(tuning.SapiPitch * _companionMoodPitchMultiplier, 0.80f, 1.25f));
         }
 
         private bool ShouldAttemptNeuralSynthesis()
@@ -1023,7 +1094,8 @@ namespace JoyfulPascal.Desktop.Voice
                 return;
             }
 
-            VoiceProsodyTuning tuning = VoiceProsodyMapper.GetProsodyTuning(_pendingEmotion, _emotionProsodyEnabled, _isSpatialAsmrMode);
+            VoiceProsodyTuning tuning = ApplyCompanionMoodProsodyToTuning(
+                VoiceProsodyMapper.GetProsodyTuning(_pendingEmotion, _emotionProsodyEnabled, _isSpatialAsmrMode));
             string tunedJson = VoiceVoxClient.ApplyProsodyToAudioQueryJson(audioQueryJson, _pendingRate, tuning);
             _pendingPhonemeTimeline = VoiceVoxClient.BuildTimelineFromAudioQueryJson(tunedJson);
             StartVoiceVoxSynthesisRequest(tunedJson);
@@ -1146,8 +1218,9 @@ namespace JoyfulPascal.Desktop.Voice
             VoiceProsodyTuning tuning = VoiceProsodyMapper.GetProsodyTuning(_pendingEmotion, _emotionProsodyEnabled, _isSpatialAsmrMode);
             ClearPendingMetadata();
 
+            float moodPitchMult = _hasCompanionMoodProsody ? _companionMoodPitchMultiplier : 1.0f;
             Debug.LogWarning($"[DesktopVoiceManager] {warningReason} Falling back to SAPI.");
-            SpeakWithSapi(fallbackText, fallbackRate, fallbackVol, tuning.SapiPitch);
+            SpeakWithSapi(fallbackText, fallbackRate, fallbackVol, Mathf.Clamp(tuning.SapiPitch * moodPitchMult, 0.80f, 1.25f));
         }
 
         private void SpeakWithSapi(string text, float rate, float volume, float pitch = 1.0f)
@@ -1393,7 +1466,7 @@ namespace JoyfulPascal.Desktop.Voice
                         _pendingSapiFallbackText = next.Text;
                         _pendingEmotion = next.Emotion;
                         _pendingVoicePreset = next.VoicePresetOverride;
-                        _pendingRate = next.Rate;
+                        _pendingRate = ComputeEffectiveSpeechRate(next.Rate);
                         _pendingVolume = next.Volume;
                         _pendingSpeakerId = inflight.SpeakerId;
                         _pendingPhonemeTimeline = inflight.PhonemeTimeline;
@@ -1488,7 +1561,8 @@ namespace JoyfulPascal.Desktop.Voice
             else if (LoopbackUrlValidator.TryValidate(_neuralTtsUrl, out Uri validatedUri, out _))
             {
                 string effectiveEnPreset = ResolveEffectiveVoicePreset(VoiceLanguage.English, next.VoicePresetOverride);
-                string json = BuildKokoroRequestPayloadJson(next.Text, effectiveEnPreset, next.Emotion, next.Rate, _emotionProsodyEnabled, _isSpatialAsmrMode);
+                float effectivePrefetchRate = ComputeEffectiveSpeechRate(next.Rate);
+                string json = BuildKokoroRequestPayloadJson(next.Text, effectiveEnPreset, next.Emotion, effectivePrefetchRate, _emotionProsodyEnabled, _isSpatialAsmrMode);
                 LastKokoroPayloadJson = json;
                 byte[] bodyBytes = Encoding.UTF8.GetBytes(json);
                 var req = new UnityWebRequest(validatedUri.AbsoluteUri, UnityWebRequest.kHttpVerbPOST)
@@ -1548,8 +1622,10 @@ namespace JoyfulPascal.Desktop.Voice
                     return;
                 }
 
-                VoiceProsodyTuning tuning = VoiceProsodyMapper.GetProsodyTuning(current.Item.Emotion, _emotionProsodyEnabled, _isSpatialAsmrMode);
-                string tunedJson = VoiceVoxClient.ApplyProsodyToAudioQueryJson(text, current.Item.Rate, tuning);
+                VoiceProsodyTuning tuning = ApplyCompanionMoodProsodyToTuning(
+                    VoiceProsodyMapper.GetProsodyTuning(current.Item.Emotion, _emotionProsodyEnabled, _isSpatialAsmrMode));
+                float effectivePrefetchRate = ComputeEffectiveSpeechRate(current.Item.Rate);
+                string tunedJson = VoiceVoxClient.ApplyProsodyToAudioQueryJson(text, effectivePrefetchRate, tuning);
                 current.PhonemeTimeline = VoiceVoxClient.BuildTimelineFromAudioQueryJson(tunedJson);
                 byte[] bodyBytes = Encoding.UTF8.GetBytes(tunedJson ?? string.Empty);
                 var synReq = new UnityWebRequest(synUri.AbsoluteUri, UnityWebRequest.kHttpVerbPOST)

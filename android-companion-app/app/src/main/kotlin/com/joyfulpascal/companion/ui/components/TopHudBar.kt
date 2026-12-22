@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
+import com.joyfulpascal.companion.ai.CompanionMoodKind
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.theme.GlassBg
@@ -328,7 +330,8 @@ fun TopHudBar(
 fun AvatarStateStrip(
   state: CompanionUiState,
   onDismissBanner: () -> Unit,
-  showStatusBanner: Boolean = true
+  showStatusBanner: Boolean = true,
+  onCycleRoutine: () -> Unit = {}
 ) {
   if (showStatusBanner) {
     LaunchedEffect(state.statusBannerMessage) {
@@ -343,6 +346,63 @@ fun AvatarStateStrip(
     modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(6.dp)
   ) {
+    val isAsmrHeadRest = state.activeActivity.equals("AsmrHeadRest", ignoreCase = true)
+    if (!isAsmrHeadRest) {
+      val moodKind = CompanionBondAndRoutineEngine.parseMood(state.bondState.mood)
+      val moodDotColor = when (moodKind) {
+        CompanionMoodKind.Joyful -> Color(0xFFFACC57)
+        CompanionMoodKind.Playful -> Color(0xFFF58FC7)
+        CompanionMoodKind.Focused -> Color(0xFF38BDF8)
+        CompanionMoodKind.Shy -> Color(0xFFFA9EAD)
+        CompanionMoodKind.Sleepy -> Color(0xFFADB8FA)
+        CompanionMoodKind.Cozy -> MintAccent
+      }
+      val bondSummary = CompanionBondAndRoutineEngine.formatBadgeSummary(
+        slot = state.activeRoutineSlot,
+        mood = moodKind,
+        energy01 = state.bondState.energy01,
+        bondLevel = state.bondState.bondLevel
+      )
+      Box(
+        modifier = Modifier
+          .defaultMinSize(minHeight = 48.dp)
+          .clip(RoundedCornerShape(999.dp))
+          .clickable(
+            role = Role.Button,
+            onClickLabel = "Cycle living routine preview",
+            onClick = onCycleRoutine
+          ),
+        contentAlignment = Alignment.CenterStart
+      ) {
+        Surface(
+          color = Color(0xCC0F172A),
+          shape = RoundedCornerShape(999.dp),
+          border = BorderStroke(1.dp, moodDotColor.copy(alpha = 0.55f))
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(moodDotColor)
+            )
+            Text(
+              text = bondSummary,
+              color = TextPrimary,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+      }
+    }
+
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       SmallTelemetryBadge(label = "Emotion", value = state.activeEmotion)
       SmallTelemetryBadge(label = "Pose", value = state.activeGesture)

@@ -862,7 +862,8 @@ namespace JoyfulPascal.Desktop.AI
                 request.MemoryBlocks,
                 request.RagContextChunks,
                 request.PreferBilingualJapanese,
-                request.IncludeAssistantActions);
+                request.IncludeAssistantActions,
+                request.CompanionStateContextLine);
             var messages = new List<object>
             {
                 new Dictionary<string, object>
@@ -1162,12 +1163,17 @@ namespace JoyfulPascal.Desktop.AI
             IReadOnlyList<MemoryBlockDto> memoryBlocks,
             IReadOnlyList<string> ragContextChunks,
             bool preferBilingualJapanese = false,
-            bool includeAssistantActions = false)
+            bool includeAssistantActions = false,
+            string companionStateContextLine = null)
         {
             string basePrompt = string.IsNullOrWhiteSpace(systemPrompt)
                 ? CompanionSettingsDto.DefaultSystemPrompt
                 : systemPrompt.Trim();
 
+            string cleanCompanionState = string.IsNullOrWhiteSpace(companionStateContextLine)
+                ? string.Empty
+                : companionStateContextLine.Replace("\r", " ").Replace("\n", " ").Trim();
+            bool hasCompanionState = cleanCompanionState.Length > 0;
             bool hasPinned = pinnedMemories != null && pinnedMemories.Count > 0;
             bool hasBlocks = memoryBlocks != null && memoryBlocks.Count > 0;
             bool hasRag = false;
@@ -1182,13 +1188,18 @@ namespace JoyfulPascal.Desktop.AI
                     }
                 }
             }
-            if (!hasPinned && !hasBlocks && !hasRag && !preferBilingualJapanese && !includeAssistantActions)
+            if (!hasCompanionState && !hasPinned && !hasBlocks && !hasRag && !preferBilingualJapanese && !includeAssistantActions)
             {
                 return basePrompt;
             }
 
-            var sb = new StringBuilder(basePrompt.Length + 520);
+            var sb = new StringBuilder(basePrompt.Length + 560);
             sb.Append(basePrompt);
+
+            if (hasCompanionState)
+            {
+                sb.Append('\n').Append(cleanCompanionState);
+            }
 
             if (preferBilingualJapanese)
             {

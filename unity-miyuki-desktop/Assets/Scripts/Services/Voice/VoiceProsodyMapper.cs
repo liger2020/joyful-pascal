@@ -357,6 +357,17 @@ namespace JoyfulPascal.Desktop.Voice
             return Mathf.Clamp(safeRate + tuning.KokoroSpeedDelta, 0.65f, 1.50f);
         }
 
+        /// <summary>
+        /// Computes subtle companion mood + energy voice prosody multipliers strictly clamped to
+        /// natural bounds: Rate [0.90, 1.08], Pitch [0.95, 1.06].
+        /// </summary>
+        public static CompanionVoiceProsodyModifiers ComputeCompanionMoodProsody(
+            CompanionMoodKind mood,
+            float energy01)
+        {
+            return CircadianRoutineSchedule.ComputeVoiceProsodyModifiers(mood, energy01);
+        }
+
         private static VoiceVoxSpeakerEntry FindSpeakerForPreset(IReadOnlyList<VoiceVoxSpeakerEntry> speakers, string japanesePreset)
         {
             string normalized = NormalizePresetId(VoiceLanguage.Japanese, japanesePreset);

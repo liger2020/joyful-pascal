@@ -156,6 +156,12 @@ namespace JoyfulPascal.Miyuki.Core
         private float _currentHip;
         private float _currentThigh;
 
+        private float _moodSleepyHalfLidBias;
+        private float _moodSoftCatSmileBias;
+        private float _moodCheekBlushBias;
+        private float _blinkCadenceMultiplier = 1.0f;
+        private bool _appliedMoodMicroLastFrame;
+
         private bool _hasSavedLookAtTargetType;
         private VRM10ObjectLookAt.LookAtTargetTypes _savedLookAtTargetType;
         private bool _appliedTactileMicroLastFrame;
@@ -169,12 +175,14 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _inSecondBlink;
         private float _doubleBlinkGapRemaining;
         private float _doubleBlinkElapsed;
+        private bool _appliedRhythmWinkLastFrame;
         private MiyukiAvatarContext _context;
 
         public MiyukiAvatarContext AvatarContext => _context;
         public void BindContext(MiyukiAvatarContext context) => _context = context;
 
         public float CurrentBlinkWeight => _currentBlinkWeight;
+        public float CurrentBlinkLeftExtra => _currentBlinkLeftExtra;
         public float CurrentCoupledJawOpenWeight => _coupledJawOpenWeight;
         public float CurrentCoupledCheekSmileWeight => _coupledCheekSmileWeight;
         public float SitChairDrapeWeight => _sitChairDrapeWeight;
@@ -185,6 +193,30 @@ namespace JoyfulPascal.Miyuki.Core
         public float CurrentWaist => _currentWaist;
         public float CurrentHip => _currentHip;
         public float CurrentThigh => _currentThigh;
+        public float MoodSleepyHalfLidBias => _moodSleepyHalfLidBias;
+        public float MoodSoftCatSmileBias => _moodSoftCatSmileBias;
+        public float MoodCheekBlushBias => _moodCheekBlushBias;
+        public float BlinkCadenceMultiplier => _blinkCadenceMultiplier;
+
+        public void SetMoodMicroExpressionBias(
+            float sleepyHalfLidBias,
+            float softCatSmileBias,
+            float cheekBlushBias,
+            float blinkCadenceMultiplier = 1.0f)
+        {
+            _moodSleepyHalfLidBias = (!float.IsNaN(sleepyHalfLidBias) && !float.IsInfinity(sleepyHalfLidBias))
+                ? Mathf.Clamp01(sleepyHalfLidBias)
+                : 0f;
+            _moodSoftCatSmileBias = (!float.IsNaN(softCatSmileBias) && !float.IsInfinity(softCatSmileBias))
+                ? Mathf.Clamp01(softCatSmileBias)
+                : 0f;
+            _moodCheekBlushBias = (!float.IsNaN(cheekBlushBias) && !float.IsInfinity(cheekBlushBias))
+                ? Mathf.Clamp01(cheekBlushBias)
+                : 0f;
+            _blinkCadenceMultiplier = (!float.IsNaN(blinkCadenceMultiplier) && !float.IsInfinity(blinkCadenceMultiplier))
+                ? Mathf.Clamp(blinkCadenceMultiplier, CircadianRoutineSchedule.MinBlinkCadenceMultiplier, CircadianRoutineSchedule.MaxBlinkCadenceMultiplier)
+                : 1.0f;
+        }
         public float HappyWeight => _currentEmotionWeights.TryGetValue("happy", out float v) ? v : 0f;
         public bool IsVrmCacheBuilt => _vrmCacheBuilt;
         public bool HasArkit52Fallback => _hasArkit52Fallback;
@@ -470,7 +502,8 @@ namespace JoyfulPascal.Miyuki.Core
                 return 0f;
             }
 
-            const float blinkDuration = 0.14f;
+            float drowsyRatio = Mathf.Clamp01((_blinkCadenceMultiplier - 1.0f) / 0.65f);
+            float blinkDuration = 0.14f * Mathf.Lerp(1.0f, 1.48f, drowsyRatio);
             const float doubleBlinkGap = 0.085f;
             const double doubleBlinkProbability = 0.18;
 
@@ -511,7 +544,7 @@ namespace JoyfulPascal.Miyuki.Core
                     {
                         _inSecondBlink = false;
                         _doubleBlinkGapRemaining = 0f;
-                        _doubleBlinkCountdown = 2.4f + (float)_blinkRng.NextDouble() * (5.8f - 2.4f);
+                        _doubleBlinkCountdown = (2.4f + (float)_blinkRng.NextDouble() * (5.8f - 2.4f)) / Mathf.Clamp(_blinkCadenceMultiplier, 0.85f, 1.65f);
                     }
                     return 0f;
                 }
@@ -955,11 +988,15 @@ namespace JoyfulPascal.Miyuki.Core
 
             float effSoftCat = Mathf.Clamp01(Mathf.Max(
                 _coupledCheekSmileWeight > 0.002f ? Mathf.Clamp01(baseSoftCat + _coupledCheekSmileWeight) : baseSoftCat,
-                tactileOverlay.SoftCatSmile));
-            float effSleepy = headpatDynamicsWeight > 0.002f ? Mathf.Max(baseSleepy, headpatDynamicsWeight * 0.48f) : baseSleepy;
+                Mathf.Max(tactileOverlay.SoftCatSmile, _moodSoftCatSmileBias)));
+            float effSleepy = Mathf.Max(
+                headpatDynamicsWeight > 0.002f ? Mathf.Max(baseSleepy, headpatDynamicsWeight * 0.48f) : baseSleepy,
+                _moodSleepyHalfLidBias);
             float effPout = Mathf.Max(basePout, tactileOverlay.CuriousPout);
             float effYawn = _coupledJawOpenWeight > 0.002f ? Mathf.Max(baseYawn, _coupledJawOpenWeight) : baseYawn;
-            float effBlush = Mathf.Max(baseBlush, Mathf.Max(headpatDynamicsWeight * 0.65f, tactileOverlay.CheekBlush));
+            float effBlush = Mathf.Max(
+                baseBlush,
+                Mathf.Max(headpatDynamicsWeight * 0.65f, Mathf.Max(tactileOverlay.CheekBlush, _moodCheekBlushBias)));
 
             _effectiveMicroExpressionWeights["softCatSmile"] = effSoftCat;
             _effectiveMicroExpressionWeights["sleepyHalfLid"] = effSleepy;
@@ -993,10 +1030,15 @@ namespace JoyfulPascal.Miyuki.Core
                 ApplyCustomExpressionWeight(kvp.Key, w, vrmInstance, characterMesh, characterMeshes);
             }
 
+            bool hasMoodMicro = _moodSleepyHalfLidBias > 0.002f || _moodSoftCatSmileBias > 0.002f || _moodCheekBlushBias > 0.002f;
             bool hasTactileMicro = tactileOverlay.CheekBlush > 0.002f || tactileOverlay.CuriousPout > 0.002f || tactileOverlay.SoftCatSmile > 0.002f;
-            if ((effSoftCat > 0.002f || _appliedTactileMicroLastFrame) && !_microExpressionWeights.ContainsKey("softCatSmile"))
+            if ((effSoftCat > 0.002f || _appliedTactileMicroLastFrame || _appliedMoodMicroLastFrame) && !_microExpressionWeights.ContainsKey("softCatSmile"))
             {
                 ApplyCustomExpressionWeight("softCatSmile", effSoftCat, vrmInstance, characterMesh, characterMeshes);
+            }
+            if ((effSleepy > 0.002f || headpatDynamicsWeight > 0.002f || _appliedMoodMicroLastFrame) && !_microExpressionWeights.ContainsKey("sleepyHalfLid"))
+            {
+                ApplyCustomExpressionWeight("sleepyHalfLid", effSleepy, vrmInstance, characterMesh, characterMeshes);
             }
             if (_coupledJawOpenWeight > 0.002f && !_microExpressionWeights.ContainsKey("yawnOpen"))
             {
@@ -1006,14 +1048,11 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 ApplyCustomExpressionWeight("curiousPout", effPout, vrmInstance, characterMesh, characterMeshes);
             }
-            if ((effBlush > 0.002f || _appliedTactileMicroLastFrame) && !_microExpressionWeights.ContainsKey("cheekBlush"))
+            if ((effBlush > 0.002f || _appliedTactileMicroLastFrame || _appliedMoodMicroLastFrame) && !_microExpressionWeights.ContainsKey("cheekBlush"))
             {
                 ApplyCustomExpressionWeight("cheekBlush", effBlush, vrmInstance, characterMesh, characterMeshes);
             }
-            if (headpatDynamicsWeight > 0.002f && !_microExpressionWeights.ContainsKey("sleepyHalfLid"))
-            {
-                ApplyCustomExpressionWeight("sleepyHalfLid", headpatDynamicsWeight * 0.48f, vrmInstance, characterMesh, characterMeshes);
-            }
+            _appliedMoodMicroLastFrame = hasMoodMicro;
             _appliedTactileMicroLastFrame = hasTactileMicro;
 
             bool hasEmotionBoost = tactileOverlay.SurprisedBoost > 0.002f || tactileOverlay.HappyBoost > 0.002f;
@@ -1074,6 +1113,78 @@ namespace JoyfulPascal.Miyuki.Core
                 ApplyPresetExpressionWeight(EmotionBlendShapeMap["happy"].preset, EmotionBlendShapeMap["happy"].shapeNames, baseHappy, vrmInstance, characterMesh, characterMeshes);
                 _appliedTactileEmotionBoostLastFrame = false;
             }
+        }
+
+        /// <summary>
+        /// Applies an additive Rhythm Cheer wink and cheerful blush/smile overlay cleanly on top of
+        /// either Dance or Singing mode WITHOUT zeroing active lip-sync visemes or eye gaze weights.
+        /// </summary>
+        public void ApplyRhythmCheerFacialOverlay(
+            float winkLeftWeight,
+            float happyWeight,
+            float cheekBlushWeight,
+            float softCatSmileWeight,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            float wink = Mathf.Clamp01(winkLeftWeight);
+            float happy = Mathf.Clamp01(happyWeight);
+            float blush = Mathf.Clamp01(cheekBlushWeight);
+            float smile = Mathf.Clamp01(softCatSmileWeight);
+
+            if (wink <= 0.01f && happy <= 0.01f && blush <= 0.01f && smile <= 0.01f)
+            {
+                ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
+                return;
+            }
+
+            // Cap happy slightly during an active wink so Miyuki's non-winking right eye stays visibly open and sparkling.
+            float baseHappy = _currentEmotionWeights.TryGetValue("happy", out float hw) ? hw : 0f;
+            float effHappy = wink > 0.05f ? Mathf.Min(Mathf.Max(baseHappy * 0.55f, happy), 0.52f) : Mathf.Max(baseHappy, happy);
+            ApplyPresetExpressionWeight(EmotionBlendShapeMap["happy"].preset, EmotionBlendShapeMap["happy"].shapeNames, effHappy, vrmInstance, characterMesh, characterMeshes);
+            _appliedTactileEmotionBoostLastFrame = true;
+
+            if (wink > 0.01f)
+            {
+                _currentBlinkWeight = 0f;
+                _currentBlinkLeftExtra = wink;
+                _currentBlinkRightExtra = 0f;
+                ApplyPresetExpressionWeight(ExpressionPreset.blink, BlinkFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+                ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, wink, vrmInstance, characterMesh, characterMeshes);
+                ApplyPresetExpressionWeight(ExpressionPreset.blinkRight, BlinkRightFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+                _appliedRhythmWinkLastFrame = true;
+            }
+            else if (_appliedRhythmWinkLastFrame)
+            {
+                _currentBlinkLeftExtra = 0f;
+                ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+                _appliedRhythmWinkLastFrame = false;
+            }
+
+            float prevBlush = _effectiveMicroExpressionWeights.TryGetValue("cheekBlush", out float pb) ? pb : 0f;
+            float prevSmile = _effectiveMicroExpressionWeights.TryGetValue("softCatSmile", out float ps) ? ps : 0f;
+            float effBlush = Mathf.Max(prevBlush, blush);
+            float effSmile = Mathf.Max(prevSmile, smile);
+            _effectiveMicroExpressionWeights["cheekBlush"] = effBlush;
+            _effectiveMicroExpressionWeights["softCatSmile"] = effSmile;
+            ApplyCustomExpressionWeight("cheekBlush", effBlush, vrmInstance, characterMesh, characterMeshes);
+            ApplyCustomExpressionWeight("softCatSmile", effSmile, vrmInstance, characterMesh, characterMeshes);
+            _appliedTactileMicroLastFrame = true;
+
+            FlushArkit52MicroExpressions(vrmInstance, characterMesh, characterMeshes);
+        }
+
+        public void ClearRhythmCheerWinkIfActive(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (!_appliedRhythmWinkLastFrame) return;
+            _currentBlinkLeftExtra = 0f;
+            ApplyPresetExpressionWeight(ExpressionPreset.blinkLeft, BlinkLeftFallbackShapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+            FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
+            _appliedRhythmWinkLastFrame = false;
         }
 
         public void ApplyDanceVrmaLookAt(

@@ -110,6 +110,16 @@
       "items": {
         "$ref": "#/$defs/QuickNoteItem"
       }
+    },
+    "companionBondState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CompanionBondState"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -1431,6 +1441,86 @@
         "installedAtMs": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "CompanionBondState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mood",
+        "moodScore01",
+        "energy01",
+        "trustXp",
+        "bondLevel",
+        "dailyStreakDays",
+        "lastInteractionUtcMs",
+        "stateUpdatedUtcMs",
+        "unlockedRewardIds",
+        "routineOverride"
+      ],
+      "properties": {
+        "mood": {
+          "type": "string",
+          "enum": [
+            "Joyful",
+            "Cozy",
+            "Focused",
+            "Playful",
+            "Sleepy",
+            "Shy"
+          ]
+        },
+        "moodScore01": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "energy01": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "trustXp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "bondLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "dailyStreakDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 36500
+        },
+        "lastInteractionUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stateUpdatedUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unlockedRewardIds": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "routineOverride": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "Morning",
+            "DaytimeFocus",
+            "EveningChill",
+            "LateNightSleepy"
+          ]
         }
       }
     }

@@ -474,6 +474,12 @@ namespace JoyfulPascal.Desktop.Sync
                                     _eventBus.Publish(new TasksAndRemindersUpdatedEvent(fullTasks));
                                     _eventBus.Publish(new QuickNotesUpdatedEvent(activeNotes));
                                     _eventBus.Publish(new MemoryMindMapUpdatedEvent(merged.memoryBlocks));
+                                    if (merged.companionBondState != null)
+                                    {
+                                        _eventBus.Publish(new CompanionBondStateChangedEvent(
+                                            merged.companionBondState.Clone(),
+                                            isExternalSync: true));
+                                    }
                                 }
 
                                 PublishStateChanged();

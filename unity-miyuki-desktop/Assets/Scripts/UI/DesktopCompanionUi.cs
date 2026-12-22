@@ -213,7 +213,10 @@ namespace JoyfulPascal.Desktop.UI
         public void OpenRosterAndGroupModal() => SetActiveDrawer(ActiveDrawer.RosterAndGroup);
         public void OpenWatchAlongAndRagModal(int tabIndex = 0) { SetActiveDrawer(ActiveDrawer.WatchAlongAndRag); _watchRagCtrl?.SelectTab(tabIndex); }
         public void OpenCreativeStudioModal(int tabIndex = 0) { SetActiveDrawer(ActiveDrawer.CreativeStudio); _creativeCtrl?.SelectTab(tabIndex); }
-        public void CloseAllDrawers() => SetActiveDrawer(ActiveDrawer.None);
+        public void OpenCozyPlayDrawer(int tabIndex = 1) => _hudCtrl?.CozyActivities?.OpenDrawer(tabIndex);
+        public void CloseCozyPlayDrawer() => _hudCtrl?.CozyActivities?.CloseDrawer();
+        public bool StartRhythmCheer(float durationSec = 60f) => _hudCtrl?.CozyActivities?.StartRhythmCheerOnStage(durationSec) == true;
+        public void CloseAllDrawers() { _hudCtrl?.CozyActivities?.CloseDrawer(); SetActiveDrawer(ActiveDrawer.None); }
 
         public void OpenSettingsDrawer(int tabIndex = 0)
         {

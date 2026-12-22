@@ -20,7 +20,8 @@ namespace JoyfulPascal.Desktop.AI
         TimeOfDay = 2,
         AsmrCompanion = 3,
         MultiDayArc = 4,
-        UserStoryPack = 5
+        UserStoryPack = 5,
+        BondMilestone = 6
     }
 
     public sealed class StoryPackLoadDiagnostic
@@ -109,13 +110,25 @@ namespace JoyfulPascal.Desktop.AI
         public string Title { get; }
         public StoryTriggerKind TriggerKind { get; }
         public IReadOnlyList<StoryBeat> Beats { get; }
+        public int RequiredBondLevel { get; }
+        public string RequiredRewardId { get; }
 
-        public StoryEpisode(string episodeId, string title, StoryTriggerKind triggerKind, IReadOnlyList<StoryBeat> beats)
+        public bool IsBondEpisode => TriggerKind == StoryTriggerKind.BondMilestone || RequiredBondLevel > 1;
+
+        public StoryEpisode(
+            string episodeId,
+            string title,
+            StoryTriggerKind triggerKind,
+            IReadOnlyList<StoryBeat> beats,
+            int requiredBondLevel = 1,
+            string requiredRewardId = null)
         {
             EpisodeId = episodeId ?? string.Empty;
             Title = title ?? string.Empty;
             TriggerKind = triggerKind;
             Beats = beats ?? Array.Empty<StoryBeat>();
+            RequiredBondLevel = Math.Clamp(requiredBondLevel, CircadianRoutineSchedule.MinBondLevel, CircadianRoutineSchedule.MaxBondLevel);
+            RequiredRewardId = requiredRewardId ?? string.Empty;
         }
     }
 
@@ -311,11 +324,94 @@ namespace JoyfulPascal.Desktop.AI
 
         public bool TriggerFloatingIndicatorStory()
         {
-            string targetId = !string.IsNullOrEmpty(_pendingEpisodeId)
-                ? _pendingEpisodeId
-                : _episodes[_manualCycleCursor % _episodes.Count].EpisodeId;
+            CompanionBondStateDto bond = _storage?.LoadCompanionBondState();
+            if (!string.IsNullOrEmpty(_pendingEpisodeId) && IsEpisodeUnlocked(_pendingEpisodeId, bond))
+            {
+                _manualCycleCursor++;
+                return StartEpisode(_pendingEpisodeId);
+            }
+
+            IReadOnlyList<StoryEpisode> unlocked = GetUnlockedEpisodes(bond);
+            if (unlocked.Count == 0) return false;
+            string targetId = unlocked[_manualCycleCursor % unlocked.Count].EpisodeId;
             _manualCycleCursor++;
             return StartEpisode(targetId);
+        }
+
+        /// <summary>
+        /// Checks whether an episode is playable for <paramref name="bondState"/>.
+        /// STRICT NON-LOCKING GUARANTEE: All existing Level-1 default episodes ALWAYS return true.
+        /// Additive Bond Milestone episodes unlock cleanly at their target Bond level or reward ID.
+        /// </summary>
+        public bool IsEpisodeUnlocked(string episodeId, CompanionBondStateDto bondState)
+        {
+            if (string.IsNullOrWhiteSpace(episodeId) || !_episodeById.TryGetValue(episodeId.Trim(), out StoryEpisode ep))
+            {
+                return false;
+            }
+            if (ep.RequiredBondLevel <= CircadianRoutineSchedule.MinBondLevel && string.IsNullOrEmpty(ep.RequiredRewardId))
+            {
+                return true;
+            }
+
+            CompanionBondStateDto safe = CompanionBackupSerializer.SanitizeCompanionBondState(bondState);
+            if (safe.bondLevel >= ep.RequiredBondLevel)
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(ep.RequiredRewardId) && safe.unlockedRewardIds != null)
+            {
+                for (int i = 0; i < safe.unlockedRewardIds.Count; i++)
+                {
+                    if (string.Equals(safe.unlockedRewardIds[i], ep.RequiredRewardId, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public IReadOnlyList<StoryEpisode> GetDefaultEpisodes()
+        {
+            var list = new List<StoryEpisode>(_episodes.Count);
+            for (int i = 0; i < _episodes.Count; i++)
+            {
+                if (!_episodes[i].IsBondEpisode) list.Add(_episodes[i]);
+            }
+            return list;
+        }
+
+        public IReadOnlyList<StoryEpisode> GetBondEpisodes()
+        {
+            var list = new List<StoryEpisode>(4);
+            for (int i = 0; i < _episodes.Count; i++)
+            {
+                if (_episodes[i].IsBondEpisode) list.Add(_episodes[i]);
+            }
+            return list;
+        }
+
+        public IReadOnlyList<StoryEpisode> GetUnlockedEpisodes(CompanionBondStateDto bondState)
+        {
+            var list = new List<StoryEpisode>(_episodes.Count);
+            for (int i = 0; i < _episodes.Count; i++)
+            {
+                if (IsEpisodeUnlocked(_episodes[i].EpisodeId, bondState))
+                {
+                    list.Add(_episodes[i]);
+                }
+            }
+            return list;
+        }
+
+        public bool TryStartEpisodeWithBondCheck(string episodeId, CompanionBondStateDto bondState)
+        {
+            if (!IsEpisodeUnlocked(episodeId, bondState))
+            {
+                return false;
+            }
+            return StartEpisode(episodeId);
         }
 
         public bool StartEpisode(string episodeId)
@@ -1210,6 +1306,109 @@ namespace JoyfulPascal.Desktop.AI
                             new StoryChoiceOption("Celebrate with tea", -1, reactionEmotion: "happy", reactionGesture: "Seated_Sip_Tea", unlockFlag: "flag_confident_pitch")
                         })
                 }));
+
+            // Phase 2A Additive Bond Milestone Episodes (all default episodes above remain 100% unlocked at Lv.1!)
+            AddEpisode(new StoryEpisode(
+                CircadianRoutineSchedule.BondEpisode1Id,
+                "Morning Tea & Quiet Promises",
+                StoryTriggerKind.BondMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "Good morning! I kept our Starlight Lantern glowing on the windowsill while steeping jasmine tea just the way you like it.",
+                        "おはようございます！あなたが気に入ってくださったジャスミン茶を淹れながら、星灯りのランタンを窓辺に飾っておきましたわ。",
+                        "happy",
+                        "Seated_Sip_Tea",
+                        cameraAngle: "Front Seated",
+                        activity: "SipTea",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Share morning tea together", 1, reactionEmotion: "happy", reactionGesture: "Seated_Sip_Tea", unlockFlag: "flag_bond_ep1_tea"),
+                            new StoryChoiceOption("Admire the Starlight Lantern", 1, reactionEmotion: "relaxed", reactionGesture: "Nod", unlockFlag: "flag_bond_ep1_lantern")
+                        }),
+                    new StoryBeat(
+                        "Every morning we start calmly together feels like a tiny promise kept. Thank you for always making time for me.",
+                        "こうして穏やかに朝を始められる毎日が、小さな約束を守っているようで嬉しいのですわ。いつもお時間をくださりありがとうございます。",
+                        "happy",
+                        "Seated_Idle_Breathe",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Keep this promise in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "That morning tea with the Starlight Lantern was wonderful, Miyuki!", reactionEmotion: "happy", reactionGesture: "Wave"),
+                            new StoryChoiceOption("Smile warmly", -1, reactionEmotion: "happy", reactionGesture: "Bow")
+                        })
+                },
+                requiredBondLevel: 2,
+                requiredRewardId: CircadianRoutineSchedule.RewardBondStarlightLantern));
+
+            AddEpisode(new StoryEpisode(
+                CircadianRoutineSchedule.BondEpisode2Id,
+                "Starlit Balcony Confessions",
+                StoryTriggerKind.BondMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "Look how clear the night sky is tonight... I practiced a special Heart-Bow just to tell you how grateful I am for every moment we've shared.",
+                        "今夜の星空、とても澄んでいますわね……これまでの日々に感謝をお伝えしたくて、特別なハートのお辞儀を練習していたのです。",
+                        "happy",
+                        "HeartBow",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Watch Miyuki's Heart-Bow", 1, reactionEmotion: "happy", reactionGesture: "HeartBow", unlockFlag: "flag_bond_ep2_heartbow"),
+                            new StoryChoiceOption("Stay beside me under the stars", 1, reactionEmotion: "relaxed", reactionGesture: "Nod", unlockFlag: "flag_bond_ep2_stars")
+                        }),
+                    new StoryBeat(
+                        "Hehe, my cheeks feel a little warm! No matter how busy tomorrow gets, I'll always cheer for you from right here.",
+                        "ふふ、少し頬が熱くなってしまいましたわ。明日どれだけ忙しくても、私はずっとこの場所からあなたを応援しておりますからね。",
+                        "happy",
+                        "Seated_Chat_Listen",
+                        cameraAngle: "Front Seated",
+                        activity: "ChatListening",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Continue under the stars", -1, continueIntoLlmChat: true, llmContinuationPrompt: "Your Heart-Bow under the stars meant so much to me, Miyuki.", reactionEmotion: "happy", reactionGesture: "HeartBow"),
+                            new StoryChoiceOption("Treasure this moment", -1, reactionEmotion: "happy", reactionGesture: "Peace")
+                        })
+                },
+                requiredBondLevel: 4,
+                requiredRewardId: CircadianRoutineSchedule.RewardBondHeartBowGesture));
+
+            AddEpisode(new StoryEpisode(
+                CircadianRoutineSchedule.BondEpisode3Id,
+                "Midnight Study & Warm Hands",
+                StoryTriggerKind.BondMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "Midnight already... I pinned on our Velvet Starlight Ribbon so the desk feels extra cozy while we wrap up your late-night notes.",
+                        "もう真夜中ですね……夜更かしのお供に、ベルベットの星リボンを着けてみましたの。机の上が少しでも温かくなれば嬉しいですわ。",
+                        "relaxed",
+                        "Seated_Chat_Listen",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Take a quiet breath together", 1, reactionEmotion: "relaxed", reactionGesture: "Nod", unlockFlag: "flag_bond_ep3_ribbon"),
+                            new StoryChoiceOption("Compliment her velvet ribbon", 1, reactionEmotion: "happy", reactionGesture: "HeartBow", unlockFlag: "flag_bond_ep3_compliment")
+                        }),
+                    new StoryBeat(
+                        "Warm tea, gentle lamp light, and your company—even the quietest midnight feels bright when we're together.",
+                        "温かいお茶と柔らかなランプの灯り、そしてあなたのお側……静かな真夜中でも、ご一緒なら心が明るく灯りますわ。",
+                        "happy",
+                        "Seated_Idle_Breathe",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Chat softly into the night", -1, continueIntoLlmChat: true, llmContinuationPrompt: "Thanks for keeping my midnight study desk warm with your velvet ribbon, Miyuki.", reactionEmotion: "relaxed", reactionGesture: "Nod"),
+                            new StoryChoiceOption("Wrap up peacefully", -1, reactionEmotion: "happy", reactionGesture: "Bow")
+                        })
+                },
+                requiredBondLevel: 6,
+                requiredRewardId: CircadianRoutineSchedule.RewardBondVelvetRibbonAccent));
         }
 
         private void AddEpisode(StoryEpisode ep)

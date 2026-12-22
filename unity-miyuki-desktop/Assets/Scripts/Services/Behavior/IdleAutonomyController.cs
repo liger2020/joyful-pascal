@@ -37,6 +37,27 @@ namespace JoyfulPascal.Desktop.Behavior
             ("asmr_whisper_presence", "Shh... no need to hurry. I'll stay right beside you until you feel completely calm.", "しーっ……急がなくて大丈夫ですわ。心が落ち着くまで、私がずっとお側におりますから。")
         };
 
+        private static readonly (string LineId, string Text, string JapaneseText, string Emotion, string Gesture, string Activity)[] MorningNudges =
+        {
+            ("routine_morning_stretch", "Good morning! Let's take a bright stretch together before we begin.", "おはようございます！始める前に気持ちよく背伸びいたしましょう。", "happy", "Seated_Overhead_Stretch_Yawn", "BreakStretch"),
+            ("routine_morning_tea", "Good morning! I brewed a warm cup of morning tea—shall we ease into the day?", "おはようございます！温かい朝のお茶を淹れましたわ。穏やかに一日を始めましょう。", "happy", "Seated_Sip_Tea", "SipTea")
+        };
+
+        private static readonly (string LineId, string Text, string JapaneseText, string Emotion, string Gesture, string Activity)[] DaytimeFocusNudges =
+        {
+            ("routine_daytime_focus", "Our focus pace is looking steady. Let me know whenever you'd like to start a Pomodoro session!", "集中ペースが安定していますね。ポモドーロを始める時はいつでもお声がけください。", "neutral", "Nod", "WorkingFocus"),
+            ("routine_daytime_posture", "Staying sharp at the desk! Remember to uncross your shoulders and take a sip of water.", "机に向かって頑張っていらっしゃいますね！肩の力を抜いて水分補給も忘れずに。", "happy", "Nod", "SeatedIdle")
+        };
+
+        private static readonly (string LineId, string Text, string JapaneseText, string Emotion, string Gesture, string Activity)[] EveningChillNudges =
+        {
+            ("routine_evening_chill", "The evening sky looks so cozy... let's unwind a little and enjoy the quiet glow.", "夕暮れの空が心地よいですね……少し肩の力を抜いて、穏やかな時間を過ごしましょう。", "relaxed", "Seated_Idle_Breathe", "SeatedIdle"),
+            ("routine_evening_glance", "You worked hard today. Want to listen to soft lo-fi or talk about how your day went?", "今日もお疲れ様でしたわ。柔らかな音楽を聴きながら、今日のお話を聞かせてくださいますか？", "happy", "Seated_Chat_Listen", "SeatedIdle")
+        };
+
+        private static readonly (string LineId, string Text, string JapaneseText) LateNightAsmrInvitation =
+            ("routine_latenight_asmr", "It's getting late and my eyelids are feeling heavy... shall we rest our heads quietly at the desk together?", "夜も更けて、少し眠くなってきましたわ……机の上で静かに寄り添って休みましょうか？");
+
         private readonly Func<string> _emotionReader;
         private readonly Action<float> _blinkWriter;
         private readonly Func<bool> _speakingReader;
@@ -45,6 +66,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private CompanionEventBus _eventBus;
         private ISystemClock _clock;
         private MiyukiUnityBridge _bridge;
+        private CompanionBondAndRoutineService _bondService;
         private bool _initialized;
 
         private bool _autonomyEnabled = true;
@@ -79,6 +101,14 @@ namespace JoyfulPascal.Desktop.Behavior
         public bool QuietCompanionReactionsEnabled => _quietCompanionReactionsEnabled;
         public float QuietStretchIntervalSeconds => _quietStretchIntervalSeconds;
         public float UninterruptedFocusSeconds => _uninterruptedFocusSeconds;
+        public CircadianRoutineSlot ActiveRoutineSlot => _bondService != null
+            ? _bondService.CurrentRoutineSlot
+            : CircadianRoutineSchedule.ResolveSlot(_clock != null ? _clock.LocalNow : DateTime.Now);
+
+        public void BindBondAndRoutineService(CompanionBondAndRoutineService bondService)
+        {
+            _bondService = bondService;
+        }
 
         public IdleAutonomyController(
             Func<string> emotionReader = null,
@@ -99,6 +129,10 @@ namespace JoyfulPascal.Desktop.Behavior
             _eventBus = context.EventBus;
             _clock = context.Clock;
             _bridge = context.Bridge;
+            if (_bondService == null)
+            {
+                context.TryGetService(out _bondService);
+            }
             _lastClockRealtime = _clock.RealtimeSinceStartup;
 
             ScheduleNextBlink();
@@ -235,8 +269,9 @@ namespace JoyfulPascal.Desktop.Behavior
                     return;
                 }
 
+                float blinkDur = GetEffectiveBlinkDurationSeconds();
                 _blinkElapsed += dt;
-                if (_blinkElapsed >= BlinkDurationSeconds)
+                if (_blinkElapsed >= blinkDur)
                 {
                     _isBlinking = false;
                     _blinkElapsed = 0f;
@@ -254,7 +289,7 @@ namespace JoyfulPascal.Desktop.Behavior
                     return;
                 }
 
-                float t = Mathf.Clamp01(_blinkElapsed / BlinkDurationSeconds);
+                float t = Mathf.Clamp01(_blinkElapsed / blinkDur);
                 float weight = Mathf.Sin(t * Mathf.PI);
                 ApplyBlinkWeight(weight);
                 return;
@@ -330,6 +365,121 @@ namespace JoyfulPascal.Desktop.Behavior
             _bridge.SetActivity("BreakStretch", syncCamera: false);
         }
 
+        /// <summary>
+        /// Triggers the active circadian routine idle behavior immediately (used by routine transitions and tests).
+        /// Preserves Option 1 Visible-Hands ASMR (HoloKeyboard hidden, resting hands on desk pillow, unobstructed subtitles)
+        /// when entering LateNightSleepy ASMR.
+        /// </summary>
+        public bool TriggerCircadianRoutineActionNow(bool allowAsmrInvitation = true)
+        {
+            if (_isDndSuppressed || _isUserTyping || IsCurrentlySpeaking())
+            {
+                return false;
+            }
+            if (_bridge != null && _bridge.DanceController != null && _bridge.DanceController.IsDanceActive)
+            {
+                return false;
+            }
+
+            if (_bondService == null)
+            {
+                EmitAmbientNudge();
+                return true;
+            }
+
+            _bondService.RefreshCircadianSlot(publishIfChanged: false);
+            CircadianRoutineSlot slot = _bondService.CurrentRoutineSlot;
+            bool canDriveSeatedActivity = _bridge != null && _bridge.IsSeatedMode && !_bridge.IsDesktopOverlayMode;
+
+            switch (slot)
+            {
+                case CircadianRoutineSlot.Morning:
+                {
+                    var m = MorningNudges[_nudgeIndex % MorningNudges.Length];
+                    _nudgeIndex++;
+                    _bridge?.SetExpression(m.Emotion);
+                    if (canDriveSeatedActivity)
+                    {
+                        _bridge.SetActivity(m.Activity, syncCamera: false);
+                    }
+                    else
+                    {
+                        _bridge?.SetGesture("Wave", 3.0f);
+                    }
+                    _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                        m.Text, m.Emotion, m.Gesture, speakVoice: true, isAmbient: true,
+                        spokenJapaneseText: m.JapaneseText, curatedLineId: m.LineId));
+                    return true;
+                }
+                case CircadianRoutineSlot.DaytimeFocus:
+                {
+                    var d = DaytimeFocusNudges[_nudgeIndex % DaytimeFocusNudges.Length];
+                    _nudgeIndex++;
+                    _bridge?.SetExpression(d.Emotion);
+                    if (canDriveSeatedActivity)
+                    {
+                        _bridge.SetActivity(_isFocusWorkActive ? "WorkingFocus" : d.Activity, syncCamera: false);
+                    }
+                    else
+                    {
+                        _bridge?.SetGesture(d.Gesture, 2.8f);
+                    }
+                    _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                        d.Text, d.Emotion, d.Gesture, speakVoice: true, isAmbient: true,
+                        spokenJapaneseText: d.JapaneseText, curatedLineId: d.LineId));
+                    return true;
+                }
+                case CircadianRoutineSlot.EveningChill:
+                {
+                    var e = EveningChillNudges[_nudgeIndex % EveningChillNudges.Length];
+                    _nudgeIndex++;
+                    _bridge?.SetExpression(e.Emotion);
+                    _bridge?.SetMicroExpression("softCatSmile", 0.35f);
+                    if (canDriveSeatedActivity)
+                    {
+                        _bridge.SetActivity(e.Activity, syncCamera: false);
+                    }
+                    else
+                    {
+                        _bridge?.SetGesture("Nod", 2.8f);
+                    }
+                    _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                        e.Text, e.Emotion, e.Gesture, speakVoice: true, isAmbient: true,
+                        spokenJapaneseText: e.JapaneseText, curatedLineId: e.LineId));
+                    return true;
+                }
+                case CircadianRoutineSlot.LateNightSleepy:
+                default:
+                {
+                    if (allowAsmrInvitation && canDriveSeatedActivity)
+                    {
+                        _bridge.SetExpression("neutral");
+                        _bridge.SetActivity("AsmrHeadRest", syncCamera: true);
+                        _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                            LateNightAsmrInvitation.Text,
+                            emotion: "neutral",
+                            gesture: "Desk_HeadRest_ASMR_Loop",
+                            speakVoice: true,
+                            isAmbient: true,
+                            spokenJapaneseText: LateNightAsmrInvitation.JapaneseText,
+                            curatedLineId: LateNightAsmrInvitation.LineId));
+                        return true;
+                    }
+                    _bridge?.SetExpression("relaxed");
+                    _bridge?.SetGesture("Nod", 2.8f);
+                    _eventBus?.Publish(new CompanionSpeechRequestedEvent(
+                        LateNightAsmrInvitation.Text,
+                        emotion: "relaxed",
+                        gesture: "Nod",
+                        speakVoice: true,
+                        isAmbient: true,
+                        spokenJapaneseText: LateNightAsmrInvitation.JapaneseText,
+                        curatedLineId: LateNightAsmrInvitation.LineId));
+                    return true;
+                }
+            }
+        }
+
         private void EmitAmbientNudge()
         {
             if (_bridge != null && string.Equals(_bridge.CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase))
@@ -344,6 +494,12 @@ namespace JoyfulPascal.Desktop.Behavior
                     isAmbient: true,
                     spokenJapaneseText: whisper.JapaneseText,
                     curatedLineId: whisper.LineId));
+                return;
+            }
+
+            if (_bondService != null)
+            {
+                TriggerCircadianRoutineActionNow(allowAsmrInvitation: true);
                 return;
             }
 
@@ -362,9 +518,23 @@ namespace JoyfulPascal.Desktop.Behavior
                 curatedLineId: nudge.LineId));
         }
 
+        private float GetEffectiveBlinkCadenceMultiplier()
+        {
+            if (_bondService == null) return 1.0f;
+            return _bondService.ComputeCurrentVisualBias().BlinkCadenceMultiplier;
+        }
+
+        private float GetEffectiveBlinkDurationSeconds()
+        {
+            float cadence = GetEffectiveBlinkCadenceMultiplier();
+            float drowsyRatio = Mathf.Clamp01((cadence - 1.0f) / 0.65f);
+            return BlinkDurationSeconds * Mathf.Lerp(1.0f, 1.48f, drowsyRatio);
+        }
+
         private void ScheduleNextBlink()
         {
-            _blinkCountdown = NextRange(MinBlinkIntervalSeconds, MaxBlinkIntervalSeconds);
+            float cadence = Mathf.Clamp(GetEffectiveBlinkCadenceMultiplier(), 0.85f, 1.65f);
+            _blinkCountdown = NextRange(MinBlinkIntervalSeconds, MaxBlinkIntervalSeconds) / cadence;
         }
 
         private void ScheduleNextThought()

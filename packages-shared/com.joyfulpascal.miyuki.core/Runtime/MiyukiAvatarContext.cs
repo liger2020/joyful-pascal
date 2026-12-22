@@ -29,6 +29,8 @@ namespace JoyfulPascal.Miyuki.Core
         public MiyukiInteractivePropController InteractivePropController { get; set; }
         public MiyukiClickableRoomObjectController ClickableRoomObjectController { get; set; }
         public MiyukiRoomNavigationController RoomNavigationController { get; set; }
+        public MiyukiRhythmCheerController RhythmCheerController { get; set; }
+        public MiyukiHandPosePresentationController HandPoseController { get; set; }
         public MiyukiIkController IkController { get; set; }
         public MiyukiActivityController ActivityController { get; set; }
         public MiyukiDanceController DanceController { get; set; }
@@ -51,6 +53,7 @@ namespace JoyfulPascal.Miyuki.Core
             CursorToyController?.NotifyBlockedByActivity(IkController);
             TactilePlayController?.NotifyBlockedByActivity();
             InteractivePropController?.NotifyBlockedByActivity(IkController);
+            HandPoseController?.NotifyBlockedByActivity();
             RoomNavigationController?.NotifyBlockedByActivity(AvatarRoot != null ? AvatarRoot.transform : null, CameraDirector, snapToHome: true);
         }
     }

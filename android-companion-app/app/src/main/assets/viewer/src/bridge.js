@@ -53,7 +53,7 @@ import {
   stopGroupDance,
 } from './groupDance.js';
 
-export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'Headpat_React'];
+export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
 export const VALID_THEMES = ['magic-academy', 'twilight-shrine', 'pure-dark'];
 export const VALID_PERFORMANCE_TIERS = ['nominal', 'moderate', 'moderate_30', 'severe'];
 
@@ -179,8 +179,11 @@ export function createCompanionBridge() {
       viewerState.gestureAutoResetTimer = safeDur;
       morphTargetsGoal['Sit_Chair_Drape'] = 0.0;
       morphTargetsGoal['Lean_Desk_Drape'] = 0.0;
-      if (animationActions[viewerState.activeGesture]) {
-        fadeToAction(viewerState.activeGesture, 0.25);
+      const clipName = animationActions[clean]
+        ? clean
+        : (clean === 'HeartBow' && animationActions['Bow'] ? 'Bow' : null);
+      if (clipName) {
+        fadeToAction(clipName, 0.25);
       }
     },
 

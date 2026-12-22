@@ -1,5 +1,6 @@
 package com.joyfulpascal.companion.sync
 
+import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.PersonalAssistantActionParser
 import com.joyfulpascal.companion.ai.QuickNoteItem
@@ -7,6 +8,7 @@ import com.joyfulpascal.companion.data.AssistantVaultStoreManager
 import com.joyfulpascal.companion.data.CharacterRosterEntry
 import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.CompanionBondState
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
 import com.joyfulpascal.companion.data.CreatorPackStoreManager
@@ -78,6 +80,7 @@ object LanSyncMergeEngine {
     val mergedPacks = mergeModPacks(local.creatorPacks, remote.creatorPacks)
     val mergedReminders = mergeReminders(local.reminders, remote.reminders)
     val mergedNotes = mergeQuickNotes(local.quickNotes, remote.quickNotes)
+    val mergedBond = mergeBondStates(local.companionBondState, remote.companionBondState)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -93,7 +96,8 @@ object LanSyncMergeEngine {
       photoDiaryEntries = mergedPhotos,
       creatorPacks = mergedPacks,
       reminders = mergedReminders,
-      quickNotes = mergedNotes
+      quickNotes = mergedNotes,
+      companionBondState = mergedBond
     )
 
     val report = LanSyncMergeReport(
@@ -108,6 +112,75 @@ object LanSyncMergeEngine {
       quickNotesCount = mergedNotes.count { !it.deleted }
     )
     return Pair(mergedBundle, report)
+  }
+
+  /**
+   * Deterministic, commutative, and idempotent merge for CompanionBondState matching
+   * Desktop LanSyncMergeEngine.MergeBondStates 1:1.
+   */
+  fun mergeBondStates(
+    local: CompanionBondState?,
+    remote: CompanionBondState?
+  ): CompanionBondState {
+    if (local == null && remote == null) return CompanionBondState.createDefault()
+    if (local == null) return CompanionBondAndRoutineEngine.reconcileMilestoneRewards(remote!!)
+    if (remote == null) return CompanionBondAndRoutineEngine.reconcileMilestoneRewards(local)
+
+    val l = CompanionBondAndRoutineEngine.sanitize(local)
+    val r = CompanionBondAndRoutineEngine.sanitize(remote)
+
+    val mergedXp = maxOf(l.trustXp, r.trustXp)
+    val mergedLevel = maxOf(
+      maxOf(l.bondLevel, r.bondLevel),
+      CompanionBondAndRoutineEngine.levelFromXp(mergedXp)
+    ).coerceIn(CompanionBondAndRoutineEngine.MIN_BOND_LEVEL, CompanionBondAndRoutineEngine.MAX_BOND_LEVEL)
+    val mergedStreak = maxOf(l.dailyStreakDays, r.dailyStreakDays)
+    val mergedLastInteraction = maxOf(l.lastInteractionUtcMs, r.lastInteractionUtcMs)
+    val milestoneRewards = CompanionBondAndRoutineEngine.milestoneRewardsForLevel(mergedLevel)
+    val mergedRewards = (l.unlockedRewardIds + r.unlockedRewardIds + milestoneRewards)
+      .asSequence()
+      .filter { it.isNotBlank() }
+      .distinct()
+      .sorted()
+      .toList()
+
+    val lwwWinner = when {
+      r.stateUpdatedUtcMs > l.stateUpdatedUtcMs -> r
+      l.stateUpdatedUtcMs > r.stateUpdatedUtcMs -> l
+      else -> if (compareBondLwwTieBreaker(r, l) > 0) r else l
+    }
+
+    return CompanionBondAndRoutineEngine.sanitize(
+      CompanionBondState(
+        mood = lwwWinner.mood,
+        moodScore01 = lwwWinner.moodScore01,
+        energy01 = lwwWinner.energy01,
+        trustXp = mergedXp,
+        bondLevel = mergedLevel,
+        dailyStreakDays = mergedStreak,
+        lastInteractionUtcMs = mergedLastInteraction,
+        stateUpdatedUtcMs = maxOf(l.stateUpdatedUtcMs, r.stateUpdatedUtcMs),
+        unlockedRewardIds = mergedRewards,
+        routineOverride = lwwWinner.routineOverride
+      )
+    )
+  }
+
+  private fun compareBondLwwTieBreaker(a: CompanionBondState, b: CompanionBondState): Int {
+    val moodCmp = a.mood.compareTo(b.mood)
+    if (moodCmp != 0) return moodCmp
+
+    val aMoodScaled = kotlin.math.floor(a.moodScore01 * 10000.0 + 0.5).toInt()
+    val bMoodScaled = kotlin.math.floor(b.moodScore01 * 10000.0 + 0.5).toInt()
+    val moodScoreCmp = aMoodScaled.compareTo(bMoodScaled)
+    if (moodScoreCmp != 0) return moodScoreCmp
+
+    val aEnergyScaled = kotlin.math.floor(a.energy01 * 10000.0 + 0.5).toInt()
+    val bEnergyScaled = kotlin.math.floor(b.energy01 * 10000.0 + 0.5).toInt()
+    val energyCmp = aEnergyScaled.compareTo(bEnergyScaled)
+    if (energyCmp != 0) return energyCmp
+
+    return a.routineOverride.compareTo(b.routineOverride)
   }
 
   fun mergeReminders(

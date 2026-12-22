@@ -16,13 +16,16 @@ namespace JoyfulPascal.Desktop.UI
         private const float CreativeDockWidth = 528f;
 
         private readonly InteractiveRoomAndPropsSection _roomPropsSection = new InteractiveRoomAndPropsSection();
+        private readonly CozyActivitiesController _cozyActivities = new CozyActivitiesController();
         private DesktopUiControllerContext _ctx;
         private DesktopWorkspaceMode _activeMode = DesktopWorkspaceMode.Assistant;
         private CursorToyKind _lastObservedToy = CursorToyKind.None;
         private bool _lastToyBarShouldShow;
+        private bool _lastDanceActive;
 
         public DesktopWorkspaceMode ActiveMode => _activeMode;
         public bool IsStoryPillAllowed => _activeMode == DesktopWorkspaceMode.Companion;
+        public CozyActivitiesController CozyActivities => _cozyActivities;
 
         public void Bind(DesktopUiControllerContext ctx)
         {
@@ -39,6 +42,7 @@ namespace JoyfulPascal.Desktop.UI
             modeView.ToyPenButton?.onClick.AddListener(() => SelectCursorToy(CursorToyKind.FloatingPen));
             modeView.ToyOffButton?.onClick.AddListener(() => SelectCursorToy(CursorToyKind.None));
             _roomPropsSection.Bind(ctx);
+            _cozyActivities.Bind(ctx);
 
             ApplyVisualState();
         }
@@ -64,17 +68,25 @@ namespace JoyfulPascal.Desktop.UI
 
         public void SyncToyStateTick()
         {
-            if (_ctx?.Bridge == null) return;
-            CursorToyKind current = _ctx.Bridge.ActiveCursorToy;
-            bool shouldShow = ComputeShouldShowToyBar(current);
-            if (current != _lastObservedToy || shouldShow != _lastToyBarShouldShow)
+            if (_ctx?.Bridge != null)
             {
-                _lastObservedToy = current;
-                _lastToyBarShouldShow = shouldShow;
-                ApplyVisualState();
+                CursorToyKind current = _ctx.Bridge.ActiveCursorToy;
+                bool shouldShow = ComputeShouldShowToyBar(current);
+                bool danceNow = _ctx.Bridge.DanceController != null && _ctx.Bridge.DanceController.IsDanceActive;
+                if (current != _lastObservedToy || shouldShow != _lastToyBarShouldShow || danceNow != _lastDanceActive)
+                {
+                    _lastObservedToy = current;
+                    _lastToyBarShouldShow = shouldShow;
+                    _lastDanceActive = danceNow;
+                    ApplyVisualState();
+                }
+                _roomPropsSection.SyncStateTick(_activeMode);
             }
-            _roomPropsSection.SyncStateTick(_activeMode);
+            _cozyActivities.SyncStateTick(_activeMode);
         }
+
+        public void ApplyCozyActivitiesAlpha(float alpha) => _cozyActivities.ApplyCornerHudAlpha(alpha);
+        public void Dispose() => _cozyActivities.Dispose();
 
         private bool ComputeShouldShowToyBar(CursorToyKind activeToy)
         {
@@ -82,7 +94,8 @@ namespace JoyfulPascal.Desktop.UI
                                 _ctx.RosterService?.IsGroupDanceActive == true;
             bool asmrRunning = _ctx.Bridge?.IsAsmrHeadRestActive == true;
             bool storyActive = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;
-            return !danceRunning && !asmrRunning && !storyActive &&
+            bool playDrawerOpen = _cozyActivities.IsDrawerOpen;
+            return !danceRunning && !asmrRunning && !storyActive && !playDrawerOpen &&
                    (_activeMode == DesktopWorkspaceMode.Companion || activeToy != CursorToyKind.None);
         }
 
@@ -178,12 +191,14 @@ namespace JoyfulPascal.Desktop.UI
                 StyleSegment(mv.ToyOffButton, mv.ToyOffLabel, activeToy == CursorToyKind.None, DesktopUiTheme.TextPrimary);
             }
             _roomPropsSection.ApplyVisualState(_activeMode);
+            _cozyActivities.SyncStateTick(_activeMode);
 
             // Tier 2: Bottom Pill Dock shows only the controls relevant to the active mode + universal controls
             SetButtonActive(view.PillDockScheduleButton, isAssistant);
             SetButtonActive(view.PillDockEnvButton, isCompanion || isCreative);
             SetButtonActive(view.PillDockWardrobeButton, isCompanion || isCreative);
-            SetButtonActive(view.PillDockDanceButton, isCreative || (_ctx.Bridge?.DanceController?.IsDanceActive == true));
+            bool danceActive = _ctx.Bridge?.DanceController?.IsDanceActive == true;
+            SetButtonActive(view.PillDockDanceButton, isCreative || danceActive);
 
             // Keep Chat/Story button concise in Assistant mode
             TextMeshProUGUI storyChatLbl = view.PillDockStoryChatButton != null
@@ -197,8 +212,8 @@ namespace JoyfulPascal.Desktop.UI
             if (view.StudioPillDockRect != null)
             {
                 float targetWidth = isAssistant
-                    ? AssistantDockWidth
-                    : (isCompanion ? CompanionDockWidth : CreativeDockWidth);
+                    ? (danceActive ? CompanionDockWidth : AssistantDockWidth)
+                    : ((isCreative || danceActive) ? CreativeDockWidth : CompanionDockWidth);
                 if (Mathf.Abs(view.StudioPillDockRect.sizeDelta.x - targetWidth) > 0.5f)
                 {
                     view.StudioPillDockRect.sizeDelta = new Vector2(targetWidth, view.StudioPillDockRect.sizeDelta.y);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using JoyfulPascal.Desktop.Activities;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Behavior;
@@ -61,6 +62,7 @@ namespace JoyfulPascal.Desktop
         public DesktopCursorAndTouchController CursorController { get; private set; }
         public TactileReactionService TactileReactionService { get; private set; }
         public InteractiveRoomAndPropService InteractiveRoomService { get; private set; }
+        public CompanionBondAndRoutineService BondAndRoutineService { get; private set; }
         public IdleAutonomyController AutonomyController { get; private set; }
         public PomodoroFocusController PomodoroController { get; private set; }
         public ReminderAndTodoController ReminderController { get; private set; }
@@ -83,6 +85,9 @@ namespace JoyfulPascal.Desktop
         public VirtualCameraOutputService VirtualCameraService { get; private set; }
         public CreatorModPackService CreatorModPackService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
+        public RpsMiniActivityService RpsActivityService { get; private set; }
+        public DoodleGuessActivityService DoodleActivityService { get; private set; }
+        public StudyTriviaActivityService StudyTriviaService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -125,6 +130,10 @@ namespace JoyfulPascal.Desktop
             SingingService?.Tick(dt);
             VirtualCameraService?.Tick(dt);
             PersonalAssistantService?.Tick(dt);
+            BondAndRoutineService?.Tick(dt);
+            RpsActivityService?.Tick(dt);
+            DoodleActivityService?.Tick(dt);
+            StudyTriviaService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -225,6 +234,8 @@ namespace JoyfulPascal.Desktop
             CursorController = new DesktopCursorAndTouchController(WindowController);
             TactileReactionService = new TactileReactionService(LlmProvider, Storage, eventBus, clock);
             InteractiveRoomService = new InteractiveRoomAndPropService(bridge, SoundscapeMixer, TactileReactionService, eventBus);
+            BondAndRoutineService = new CompanionBondAndRoutineService(Storage, eventBus, clock, bridge, VoiceManager);
+            TactileReactionService.SetCompanionStateContextProvider(() => BondAndRoutineService?.BuildLlmContextLine());
             AutonomyController = new IdleAutonomyController();
             PomodoroController = new PomodoroFocusController(WindowController);
             ReminderController = new ReminderAndTodoController(Storage);
@@ -262,6 +273,9 @@ namespace JoyfulPascal.Desktop
             VirtualCameraService = new VirtualCameraOutputService(bridge, eventBus);
             CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot);
+            RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
+            DoodleActivityService = new DoodleGuessActivityService(Storage, LlmProvider, bridge, BondAndRoutineService, eventBus);
+            StudyTriviaService = new StudyTriviaActivityService(RagStudyService, bridge, BondAndRoutineService, eventBus);
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);
@@ -270,6 +284,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(CursorController);
             Context.RegisterService(TactileReactionService);
             Context.RegisterService(InteractiveRoomService);
+            Context.RegisterService(BondAndRoutineService);
             Context.RegisterService(AutonomyController);
             Context.RegisterService(PomodoroController);
             Context.RegisterService(ReminderController);
@@ -292,6 +307,9 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(VirtualCameraService);
             Context.RegisterService(CreatorModPackService);
             Context.RegisterService(PersonalAssistantService);
+            Context.RegisterService(RpsActivityService);
+            Context.RegisterService(DoodleActivityService);
+            Context.RegisterService(StudyTriviaService);
             Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 
@@ -333,6 +351,12 @@ namespace JoyfulPascal.Desktop
                     bridge.DanceController.RefreshExternalDances();
                 }
                 CharacterRosterService.AttachGroupDirector(bridge, SoundscapeMixer);
+                bridge.BindExternalRhythmClockProvider(() =>
+                    SingingService != null && SingingService.IsSinging
+                        ? (true, SingingService.CurrentBeatFloat, SingingService.ActiveSongBpm)
+                        : (false, 0f, 120f));
+                bridge.RhythmCheerController.OnSessionCompleted -= HandleRhythmCheerSessionCompleted;
+                bridge.RhythmCheerController.OnSessionCompleted += HandleRhythmCheerSessionCompleted;
             }
 
             eventBus.Subscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
@@ -379,6 +403,16 @@ namespace JoyfulPascal.Desktop
             _initializedModuleCount = 0;
             IsInitialized = false;
 
+            if (Context?.Bridge != null)
+            {
+                Context.Bridge.RhythmCheerController.OnSessionCompleted -= HandleRhythmCheerSessionCompleted;
+                Context.Bridge.BindExternalRhythmClockProvider(null);
+            }
+
+            DisposeSafe(StudyTriviaService);
+            DisposeSafe(DoodleActivityService);
+            DisposeSafe(RpsActivityService);
+            DisposeSafe(BondAndRoutineService);
             DisposeSafe(InteractiveRoomService);
             DisposeSafe(TactileReactionService);
             DisposeSafe(VirtualCameraService);
@@ -632,6 +666,12 @@ namespace JoyfulPascal.Desktop
                     Debug.LogWarning($"[DesktopCompanionApp] Custom VRM restore error: {ex.Message}");
                 }
             }
+        }
+
+        private void HandleRhythmCheerSessionCompleted(JoyfulPascal.Miyuki.Core.RhythmCheerSessionSummary summary)
+        {
+            if (_isShutDown || summary.BondXpAwarded <= 0) return;
+            BondAndRoutineService?.RecordInteraction("rhythm_cheer", xpOverride: summary.BondXpAwarded, persistImmediately: true);
         }
 
         private void HandleQuitRequested(CompanionQuitRequestedEvent _)

@@ -526,6 +526,7 @@ namespace JoyfulPascal.Desktop.UI
                 SystemPrompt = cs?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
                 UserMessage = userPrompt, PinnedMemories = _ctx.Storage?.LoadPinnedMemories(),
                 MemoryBlocks = _ctx.Storage?.LoadMemoryBlocks(), RagContextChunks = ragChunks, History = turns,
+                CompanionStateContextLine = _ctx.BondAndRoutine?.BuildLlmContextLine(),
                 Temperature = cs != null ? cs.temperature : 0.65f, MaxTokens = cs != null ? cs.maxOutputTokens : 256,
                 LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive(), IncludeAssistantActions = true
             };

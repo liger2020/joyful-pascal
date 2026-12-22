@@ -329,6 +329,24 @@ data class ModPackStore(
 )
 
 @Serializable
+data class CompanionBondState(
+  val mood: String = "Cozy",
+  val moodScore01: Float = 0.65f,
+  val energy01: Float = 0.75f,
+  val trustXp: Int = 0,
+  val bondLevel: Int = 1,
+  val dailyStreakDays: Int = 0,
+  val lastInteractionUtcMs: Long = 0L,
+  val stateUpdatedUtcMs: Long = 0L,
+  val unlockedRewardIds: List<String> = emptyList(),
+  val routineOverride: String = "Auto"
+) {
+  companion object {
+    fun createDefault(): CompanionBondState = CompanionBondState()
+  }
+}
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -344,7 +362,8 @@ data class CompanionSyncBundle(
   val photoDiaryEntries: List<PhotoDiaryEntrySummary> = emptyList(),
   val creatorPacks: List<ModPackSummary> = emptyList(),
   val reminders: List<CompanionReminder> = emptyList(),
-  val quickNotes: List<QuickNoteItem> = emptyList()
+  val quickNotes: List<QuickNoteItem> = emptyList(),
+  val companionBondState: CompanionBondState? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {
@@ -390,7 +409,8 @@ object EmotionGestureParser {
     "peace" to "Peace",
     "nod" to "Nod",
     "think" to "Think",
-    "bow" to "Bow"
+    "bow" to "Bow",
+    "heartbow" to "HeartBow"
   )
 
   fun parse(rawText: String, fallbackEmotion: String = "neutral", fallbackGesture: String = "Idle"): ParsedCompanionReply {

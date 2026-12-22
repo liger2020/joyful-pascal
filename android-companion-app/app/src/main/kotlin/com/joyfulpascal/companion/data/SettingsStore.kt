@@ -3,6 +3,7 @@ package com.joyfulpascal.companion.data
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
+import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -36,6 +37,7 @@ internal class SettingsStore(
     private const val KEY_DAILY_FOCUS_HISTORY_ENCRYPTED = "daily_focus_history_encrypted"
     private const val KEY_STORY_ARC_PROGRESS_ENCRYPTED = "story_arc_progress_encrypted"
     private const val KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED = "soundscape_settings_encrypted"
+    private const val KEY_COMPANION_BOND_STATE_ENCRYPTED = "companion_bond_state_encrypted"
     internal const val MAX_DAILY_FOCUS_DAYS = 28
   }
 
@@ -176,6 +178,33 @@ internal class SettingsStore(
       return@synchronized
     }
     prefs.edit { putString(KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED, encrypted) }
+  }
+
+  fun loadCompanionBondState(): CompanionBondState = synchronized(repoLock) {
+    loadCompanionBondStateLocked()
+  }
+
+  internal fun loadCompanionBondStateLocked(): CompanionBondState {
+    val encrypted = prefs.getString(KEY_COMPANION_BOND_STATE_ENCRYPTED, null)
+      ?: return CompanionBondState.createDefault()
+    return runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      CompanionBondAndRoutineEngine.sanitize(json.decodeFromString<CompanionBondState>(raw))
+    }.getOrDefault(CompanionBondState.createDefault())
+  }
+
+  fun saveCompanionBondState(state: CompanionBondState) = synchronized(repoLock) {
+    saveCompanionBondStateLocked(state)
+  }
+
+  internal fun saveCompanionBondStateLocked(state: CompanionBondState) {
+    val safe = CompanionBondAndRoutineEngine.sanitize(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext companion bond state: encryption unavailable")
+      return
+    }
+    prefs.edit { putString(KEY_COMPANION_BOND_STATE_ENCRYPTED, encrypted) }
   }
 
   private fun normalizeSettings(settings: CompanionSettings): CompanionSettings {

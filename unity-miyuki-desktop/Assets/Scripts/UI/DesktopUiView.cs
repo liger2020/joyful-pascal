@@ -213,6 +213,8 @@ namespace JoyfulPascal.Desktop.UI
         public RectTransform StudioTopLeftPomodoroSlotRect;
         public RectTransform StudioTopLeftQuickPillsRect;
         public RectTransform StudioTopCenterBadgeStackRect;
+        public CompanionBondHudView BondHudView;
+        public CozyActivitiesView CozyActivitiesView;
         public Button ZenRestoreButton;
 
         // Top-Left Frosted Pomodoro Ring
