@@ -201,6 +201,7 @@ namespace JoyfulPascal.Miyuki.Core
                 _wardrobeController?.NotifyActivityChanged(activity);
                 if (activity == MiyukiActivityState.AsmrHeadRest)
                 {
+                    _context?.NotifyInteractivePlayBlocked();
                     ApplyAsmrWhisperProfile(0f, includeMicroBlink: false);
                 }
                 else if (activity == MiyukiActivityState.ChatListening)
@@ -383,6 +384,7 @@ namespace JoyfulPascal.Miyuki.Core
                 }
                 else if (activity == MiyukiActivityState.AsmrHeadRest)
                 {
+                    _context?.NotifyInteractivePlayBlocked();
                     ApplyAsmrWhisperProfile(_activityElapsed, includeMicroBlink: false);
                 }
                 else if (activity == MiyukiActivityState.ChatListening)

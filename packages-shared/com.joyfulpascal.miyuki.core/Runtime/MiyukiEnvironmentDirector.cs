@@ -244,6 +244,8 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
         public bool IsGpuWeatherActive => _gpuWeather != null && _gpuWeather.IsReady;
+        public float CurtainAmbientScale { get; set; } = 1f;
+        public bool IsDeskLampUserOff { get; set; } = false;
 
         public void SetWeatherCaptureHidden(bool hidden)
         {
@@ -1347,11 +1349,12 @@ namespace JoyfulPascal.Miyuki.Core
                 }
 
                 Color fillBounce = s.fillColor * (s.fillIntensity * 0.45f);
+                float curtainAmb = Mathf.Clamp(CurtainAmbientScale, 0.45f, 1f);
                 if (MiyukiAvatarContext.CanWriteGlobals(_context))
                 {
-                    Color shSky = stageBounce.skyTopBounce + fillBounce * 0.30f;
-                    Color shHorizon = stageBounce.windowHorizonBounce + fillBounce * 0.45f;
-                    Color shGround = stageBounce.warmFloorBounce + fillBounce * 0.25f;
+                    Color shSky = (stageBounce.skyTopBounce + fillBounce * 0.30f) * curtainAmb;
+                    Color shHorizon = (stageBounce.windowHorizonBounce + fillBounce * 0.45f) * curtainAmb;
+                    Color shGround = (stageBounce.warmFloorBounce + fillBounce * 0.25f) * Mathf.Lerp(1f, curtainAmb, 0.55f);
 
                     RenderSettings.ambientMode = AmbientMode.Trilight;
                     RenderSettings.ambientSkyColor = shSky;
@@ -1367,8 +1370,8 @@ namespace JoyfulPascal.Miyuki.Core
                     Shader.SetGlobalFloat("_MiyukiRimIntensity", s.rimIntensity);
 
                     // Subtle warm practical desk-lamp fill boost on CozyStudyDesk in Night/Sunset (continuous via giWeights)
-                    Color fillGlobal = s.fillColor * s.fillIntensity;
-                    if (bounceStage == StudioBackdropPreset.CozyStudyDesk)
+                    Color fillGlobal = s.fillColor * (s.fillIntensity * Mathf.Lerp(1f, curtainAmb, 0.60f));
+                    if (bounceStage == StudioBackdropPreset.CozyStudyDesk && !IsDeskLampUserOff)
                     {
                         float warmFillWeight = Mathf.Clamp01(s.giWeights.z) * 0.16f + Mathf.Clamp01(s.giWeights.y) * 0.13f;
                         if (warmFillWeight > 0.001f)
@@ -1445,7 +1448,8 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 deskLampLight.type = LightType.Spot;
                 deskLampLight.color = s.deskLampColor;
-                deskLampLight.intensity = s.deskLampIntensity;
+                deskLampLight.enabled = !IsDeskLampUserOff;
+                deskLampLight.intensity = IsDeskLampUserOff ? 0f : s.deskLampIntensity;
                 deskLampLight.range = 2.65f;
                 deskLampLight.spotAngle = 118f;
                 deskLampLight.innerSpotAngle = 42f;

@@ -379,6 +379,7 @@ namespace JoyfulPascal.Miyuki.Core
         public void EnterDanceMode(string routineId = null, DanceStageMode? stageOverride = null, bool autoPlayMusic = true)
         {
             ResolveReferences();
+            _context?.NotifyInteractivePlayBlocked();
             bool wasActive = isDanceActive;
             var poseHost = PoseHost;
             if (poseHost != null && !poseHost.IsSeatedMode && !wasActive)

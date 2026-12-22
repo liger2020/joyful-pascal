@@ -533,6 +533,7 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI WatchAlongLiveLabelText;
         public CreativeStudioModalView CreativeStudioView;
         public Release30DUiView Release30DView;
+        public InteractiveRoomAndPropsView InteractiveRoomPropsView;
 
         public void RefreshStudioTopLeftLayout() => StudioHudLayoutHelper.RefreshStudioTopLeftLayout(this);
         public void SyncStudioBottomOverlaysLayout() => StudioHudLayoutHelper.SyncStudioBottomOverlaysLayout(this);

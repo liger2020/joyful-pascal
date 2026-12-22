@@ -24,6 +24,7 @@ namespace JoyfulPascal.Miyuki.Core
             "Prop_Notebook",
             "Prop_FountainPen",
             "Prop_Coaster",
+            "Prop_InteractiveRadio",
             "DeskLampLightAnchor",
             "DeskLampLight",
             "Keepsake_SnowflakePaperweight",

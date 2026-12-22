@@ -158,6 +158,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         private bool _hasSavedLookAtTargetType;
         private VRM10ObjectLookAt.LookAtTargetTypes _savedLookAtTargetType;
+        private bool _appliedTactileMicroLastFrame;
+        private bool _appliedTactileEmotionBoostLastFrame;
 
         // Autonomous double-blink state machine (used when driven directly or by autonomous hosts)
         private readonly System.Random _blinkRng = new System.Random(4242);
@@ -928,65 +930,104 @@ namespace JoyfulPascal.Miyuki.Core
             SkinnedMeshRenderer characterMesh,
             SkinnedMeshRenderer[] characterMeshes)
         {
+            StepMicroAndDrapeExpressions(
+                isSeatedMode,
+                headpatDynamicsWeight,
+                default,
+                vrmInstance,
+                characterMesh,
+                characterMeshes);
+        }
+
+        public void StepMicroAndDrapeExpressions(
+            bool isSeatedMode,
+            float headpatDynamicsWeight,
+            in TactileFacialOverlay tactileOverlay,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
             float baseSoftCat = _microExpressionWeights.TryGetValue("softCatSmile", out float sc) ? sc : 0f;
             float baseSleepy = _microExpressionWeights.TryGetValue("sleepyHalfLid", out float sl) ? sl : 0f;
             float basePout = _microExpressionWeights.TryGetValue("curiousPout", out float cp) ? cp : 0f;
             float baseYawn = _microExpressionWeights.TryGetValue("yawnOpen", out float yo) ? yo : 0f;
+            float baseBlush = _microExpressionWeights.TryGetValue("cheekBlush", out float cb) ? cb : 0f;
 
-            float effSoftCat = _coupledCheekSmileWeight > 0.002f ? Mathf.Clamp01(baseSoftCat + _coupledCheekSmileWeight) : baseSoftCat;
+            float effSoftCat = Mathf.Clamp01(Mathf.Max(
+                _coupledCheekSmileWeight > 0.002f ? Mathf.Clamp01(baseSoftCat + _coupledCheekSmileWeight) : baseSoftCat,
+                tactileOverlay.SoftCatSmile));
             float effSleepy = headpatDynamicsWeight > 0.002f ? Mathf.Max(baseSleepy, headpatDynamicsWeight * 0.48f) : baseSleepy;
+            float effPout = Mathf.Max(basePout, tactileOverlay.CuriousPout);
             float effYawn = _coupledJawOpenWeight > 0.002f ? Mathf.Max(baseYawn, _coupledJawOpenWeight) : baseYawn;
+            float effBlush = Mathf.Max(baseBlush, Mathf.Max(headpatDynamicsWeight * 0.65f, tactileOverlay.CheekBlush));
 
             _effectiveMicroExpressionWeights["softCatSmile"] = effSoftCat;
             _effectiveMicroExpressionWeights["sleepyHalfLid"] = effSleepy;
-            _effectiveMicroExpressionWeights["curiousPout"] = basePout;
+            _effectiveMicroExpressionWeights["curiousPout"] = effPout;
             _effectiveMicroExpressionWeights["yawnOpen"] = effYawn;
+            _effectiveMicroExpressionWeights["cheekBlush"] = effBlush;
 
             foreach (var kvp in _microExpressionWeights)
             {
                 float w = kvp.Value;
-                if (headpatDynamicsWeight > 0.002f)
+                if (string.Equals(kvp.Key, "sleepyHalfLid", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (string.Equals(kvp.Key, "sleepyHalfLid", StringComparison.OrdinalIgnoreCase))
-                    {
-                        w = effSleepy;
-                    }
-                    else if (string.Equals(kvp.Key, "cheekBlush", StringComparison.OrdinalIgnoreCase))
-                    {
-                        w = Mathf.Max(w, headpatDynamicsWeight * 0.65f);
-                    }
+                    w = effSleepy;
                 }
-                if (_coupledCheekSmileWeight > 0.002f &&
-                    string.Equals(kvp.Key, "softCatSmile", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(kvp.Key, "cheekBlush", StringComparison.OrdinalIgnoreCase))
+                {
+                    w = effBlush;
+                }
+                else if (string.Equals(kvp.Key, "curiousPout", StringComparison.OrdinalIgnoreCase))
+                {
+                    w = effPout;
+                }
+                else if (string.Equals(kvp.Key, "softCatSmile", StringComparison.OrdinalIgnoreCase))
                 {
                     w = effSoftCat;
                 }
-                if (_coupledJawOpenWeight > 0.002f &&
-                    string.Equals(kvp.Key, "yawnOpen", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(kvp.Key, "yawnOpen", StringComparison.OrdinalIgnoreCase))
                 {
                     w = effYawn;
                 }
                 ApplyCustomExpressionWeight(kvp.Key, w, vrmInstance, characterMesh, characterMeshes);
             }
-            if (_coupledCheekSmileWeight > 0.002f && !_microExpressionWeights.ContainsKey("softCatSmile"))
+
+            bool hasTactileMicro = tactileOverlay.CheekBlush > 0.002f || tactileOverlay.CuriousPout > 0.002f || tactileOverlay.SoftCatSmile > 0.002f;
+            if ((effSoftCat > 0.002f || _appliedTactileMicroLastFrame) && !_microExpressionWeights.ContainsKey("softCatSmile"))
             {
-                ApplyCustomExpressionWeight("softCatSmile", _coupledCheekSmileWeight, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("softCatSmile", effSoftCat, vrmInstance, characterMesh, characterMeshes);
             }
             if (_coupledJawOpenWeight > 0.002f && !_microExpressionWeights.ContainsKey("yawnOpen"))
             {
                 ApplyCustomExpressionWeight("yawnOpen", _coupledJawOpenWeight, vrmInstance, characterMesh, characterMeshes);
             }
-            if (headpatDynamicsWeight > 0.002f)
+            if ((effPout > 0.002f || _appliedTactileMicroLastFrame) && !_microExpressionWeights.ContainsKey("curiousPout"))
             {
-                if (!_microExpressionWeights.ContainsKey("sleepyHalfLid"))
-                {
-                    ApplyCustomExpressionWeight("sleepyHalfLid", headpatDynamicsWeight * 0.48f, vrmInstance, characterMesh, characterMeshes);
-                }
-                if (!_microExpressionWeights.ContainsKey("cheekBlush"))
-                {
-                    ApplyCustomExpressionWeight("cheekBlush", headpatDynamicsWeight * 0.65f, vrmInstance, characterMesh, characterMeshes);
-                }
+                ApplyCustomExpressionWeight("curiousPout", effPout, vrmInstance, characterMesh, characterMeshes);
             }
+            if ((effBlush > 0.002f || _appliedTactileMicroLastFrame) && !_microExpressionWeights.ContainsKey("cheekBlush"))
+            {
+                ApplyCustomExpressionWeight("cheekBlush", effBlush, vrmInstance, characterMesh, characterMeshes);
+            }
+            if (headpatDynamicsWeight > 0.002f && !_microExpressionWeights.ContainsKey("sleepyHalfLid"))
+            {
+                ApplyCustomExpressionWeight("sleepyHalfLid", headpatDynamicsWeight * 0.48f, vrmInstance, characterMesh, characterMeshes);
+            }
+            _appliedTactileMicroLastFrame = hasTactileMicro;
+
+            bool hasEmotionBoost = tactileOverlay.SurprisedBoost > 0.002f || tactileOverlay.HappyBoost > 0.002f;
+            if (hasEmotionBoost || _appliedTactileEmotionBoostLastFrame)
+            {
+                float baseSurprised = _currentEmotionWeights.TryGetValue("surprised", out float sw) ? sw : 0f;
+                float baseHappy = _currentEmotionWeights.TryGetValue("happy", out float hw) ? hw : 0f;
+                float effSurprised = Mathf.Max(baseSurprised, tactileOverlay.SurprisedBoost);
+                float effHappy = Mathf.Max(baseHappy, tactileOverlay.HappyBoost);
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["surprised"].preset, EmotionBlendShapeMap["surprised"].shapeNames, effSurprised, vrmInstance, characterMesh, characterMeshes);
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["happy"].preset, EmotionBlendShapeMap["happy"].shapeNames, effHappy, vrmInstance, characterMesh, characterMeshes);
+                _appliedTactileEmotionBoostLastFrame = hasEmotionBoost;
+            }
+
             FlushArkit52MicroExpressions(vrmInstance, characterMesh, characterMeshes);
             if (isSeatedMode || _sitChairDrapeWeight > 0.001f || _leanDeskDrapeWeight > 0.001f)
             {
@@ -996,6 +1037,42 @@ namespace JoyfulPascal.Miyuki.Core
             if (_asmrLookUpWeight > 0.001f)
             {
                 ApplyAsmrLookUpExpression(_asmrLookUpWeight, vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        /// <summary>
+        /// Immediately restores base micro-expression and emotion weights if a tactile or cursor-toy
+        /// facial overlay was active on the previous frame (e.g., when transitioning directly into Dance).
+        /// </summary>
+        public void ClearTactileOverlayIfActive(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (!_appliedTactileMicroLastFrame && !_appliedTactileEmotionBoostLastFrame) return;
+
+            if (_appliedTactileMicroLastFrame)
+            {
+                float baseSoftCat = _microExpressionWeights.TryGetValue("softCatSmile", out float sc) ? sc : 0f;
+                float basePout = _microExpressionWeights.TryGetValue("curiousPout", out float cp) ? cp : 0f;
+                float baseBlush = _microExpressionWeights.TryGetValue("cheekBlush", out float cb) ? cb : 0f;
+                _effectiveMicroExpressionWeights["softCatSmile"] = baseSoftCat;
+                _effectiveMicroExpressionWeights["curiousPout"] = basePout;
+                _effectiveMicroExpressionWeights["cheekBlush"] = baseBlush;
+                ApplyCustomExpressionWeight("softCatSmile", baseSoftCat, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("curiousPout", basePout, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("cheekBlush", baseBlush, vrmInstance, characterMesh, characterMeshes);
+                FlushArkit52MicroExpressions(vrmInstance, characterMesh, characterMeshes);
+                _appliedTactileMicroLastFrame = false;
+            }
+
+            if (_appliedTactileEmotionBoostLastFrame)
+            {
+                float baseSurprised = _currentEmotionWeights.TryGetValue("surprised", out float sw) ? sw : 0f;
+                float baseHappy = _currentEmotionWeights.TryGetValue("happy", out float hw) ? hw : 0f;
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["surprised"].preset, EmotionBlendShapeMap["surprised"].shapeNames, baseSurprised, vrmInstance, characterMesh, characterMeshes);
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["happy"].preset, EmotionBlendShapeMap["happy"].shapeNames, baseHappy, vrmInstance, characterMesh, characterMeshes);
+                _appliedTactileEmotionBoostLastFrame = false;
             }
         }
 

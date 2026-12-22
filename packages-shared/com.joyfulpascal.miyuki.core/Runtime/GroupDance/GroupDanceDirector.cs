@@ -42,16 +42,14 @@ namespace JoyfulPascal.Miyuki.Core
         private Vector2 _slot0LookAtCurrent;
 
         private bool _hasSavedPrimaryState, _savedPrimarySeatedMode, _savedSuppressOutlines, _changedPrimaryRenderStyle, _enteredCameraDanceMode;
-        private Vector3 _savedPrimaryPos;
+        private Vector3 _savedPrimaryPos, _frozenPrimaryHipsLocalPos;
         private Quaternion _savedPrimaryRot = Quaternion.identity;
         private Vector3 _savedPrimaryScale = Vector3.one;
-
         private CancellationTokenSource _startCts;
         private int _startGeneration;
         private Transform _backupSquadContainer;
         private bool _isPoseFrozen;
         private readonly Dictionary<Transform, Quaternion> _frozenPrimaryBoneLocalRots = new Dictionary<Transform, Quaternion>(64);
-        private Vector3 _frozenPrimaryHipsLocalPos;
 
         public event Action<bool> OnGroupDanceStateChanged;
         public event Action<bool> OnSharedRoomHangoutStateChanged;
@@ -74,6 +72,7 @@ namespace JoyfulPascal.Miyuki.Core
             IMiyukiUrpRig urpRig = null, Func<string, CancellationToken, Task<GameObject>> externalVrmLoader = null)
         {
             _primaryContext = primaryContext;
+            if (_primaryContext != null) _primaryContext.GroupDanceDirector = this;
             if (audioSource != null) _audioSource = audioSource;
             if (urpRig != null) _urpRig = urpRig;
             else if (_urpRig == null && primaryContext?.UrpSetup != null) _urpRig = primaryContext.UrpSetup;
@@ -107,6 +106,7 @@ namespace JoyfulPascal.Miyuki.Core
         public bool StartGroupDance(GroupDanceLaunchOptions options, IReadOnlyList<GroupDancerSlot> slotConfigs = null)
         {
             if (_isDestroyed || _primaryContext == null || _primaryContext.AvatarRoot == null) return false;
+            _primaryContext.NotifyInteractivePlayBlocked();
             StopSharedRoomHangout();
             CancelPendingStart();
             CleanupBackupsOnly();
@@ -120,6 +120,7 @@ namespace JoyfulPascal.Miyuki.Core
             GroupDanceLaunchOptions options, IReadOnlyList<GroupDancerSlot> slotConfigs = null, CancellationToken cancellationToken = default)
         {
             if (_isDestroyed || _primaryContext == null || _primaryContext.AvatarRoot == null) return false;
+            _primaryContext.NotifyInteractivePlayBlocked();
             StopSharedRoomHangout();
             CancellationToken ct = BeginPendingStart(cancellationToken, out int gen);
             GroupDanceLaunchOptions sanitized = (options ?? new GroupDanceLaunchOptions()).Sanitize();
@@ -146,6 +147,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             else ResolveRoutineSync(_activeOptions.RoutineId);
 
+            _primaryContext.NotifyInteractivePlayBlocked();
             BuildSquadAndActivateSync(slotConfigs, isDanceMode: true, externalRoots);
             return _isGroupDanceActive;
         }

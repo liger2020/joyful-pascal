@@ -26,6 +26,19 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI AssistantLabel;
         public TextMeshProUGUI CompanionLabel;
         public TextMeshProUGUI CreativeLabel;
+
+        // Companion-mode Cursor Toy Selector Pill (bottom-right, x=[998..1262], y=[22..60])
+        public GameObject ToyBarRoot;
+        public RectTransform ToyBarRect;
+        public CanvasGroup ToyBarGroup;
+        public Button ToyFireflyButton;
+        public Button ToyPlaneButton;
+        public Button ToyPenButton;
+        public Button ToyOffButton;
+        public TextMeshProUGUI ToyFireflyLabel;
+        public TextMeshProUGUI ToyPlaneLabel;
+        public TextMeshProUGUI ToyPenLabel;
+        public TextMeshProUGUI ToyOffLabel;
     }
 
     /// <summary>
@@ -113,6 +126,71 @@ namespace JoyfulPascal.Desktop.UI
             modeView.BarRoot = bar.gameObject;
             modeView.BarRect = rt;
             view.WorkspaceModeView = modeView;
+
+            BuildCompanionToySelectorBar(parent, theme, view, modeView);
+        }
+
+        private static void BuildCompanionToySelectorBar(
+            Transform parent,
+            DesktopUiThemeResources theme,
+            DesktopUiView view,
+            StudioWorkspaceModeView modeView)
+        {
+            Image toyBar = DesktopUiTheme.CreateFrostedPanel(
+                "StudioCompanionToyBar",
+                parent,
+                theme,
+                DesktopUiTheme.FrostedGlassBg,
+                DesktopUiTheme.FrostedGlassBorder,
+                cornerRadius: 19f,
+                blurRadius: 6f,
+                raycastTarget: true,
+                blockAvatarDrag: true);
+
+            RectTransform trt = toyBar.rectTransform;
+            trt.anchorMin = new Vector2(1f, 0f);
+            trt.anchorMax = new Vector2(1f, 0f);
+            trt.pivot = new Vector2(1f, 0f);
+            trt.anchoredPosition = new Vector2(-18f, 22f);
+            trt.sizeDelta = new Vector2(264f, 38f);
+            modeView.ToyBarGroup = toyBar.gameObject.AddComponent<CanvasGroup>();
+
+            var hlg = toyBar.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(6, 6, 5, 5);
+            hlg.spacing = 4f;
+            hlg.childAlignment = TextAnchor.MiddleCenter;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = true;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+
+            modeView.ToyFireflyButton = DesktopUiTheme.CreateButton(
+                "ToyFireflyBtn", trt, theme, "Firefly",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber,
+                10f, preferredWidth: 66f, preferredHeight: 28f, pill: true, out modeView.ToyFireflyLabel);
+            DesktopUiTheme.AttachTooltip(modeView.ToyFireflyButton, "Glowing Firefly Toy", view);
+
+            modeView.ToyPlaneButton = DesktopUiTheme.CreateButton(
+                "ToyPlaneBtn", trt, theme, "Plane",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan,
+                10f, preferredWidth: 60f, preferredHeight: 28f, pill: true, out modeView.ToyPlaneLabel);
+            DesktopUiTheme.AttachTooltip(modeView.ToyPlaneButton, "Paper Plane Toy", view);
+
+            modeView.ToyPenButton = DesktopUiTheme.CreateButton(
+                "ToyPenBtn", trt, theme, "Pen",
+                DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose,
+                10f, preferredWidth: 54f, preferredHeight: 28f, pill: true, out modeView.ToyPenLabel);
+            DesktopUiTheme.AttachTooltip(modeView.ToyPenButton, "Floating Pen Toy", view);
+
+            modeView.ToyOffButton = DesktopUiTheme.CreateButton(
+                "ToyOffBtn", trt, theme, "Off",
+                DesktopUiTheme.ButtonSelectedBg, DesktopUiTheme.TextPrimary,
+                10f, preferredWidth: 52f, preferredHeight: 28f, pill: true, out modeView.ToyOffLabel);
+            DesktopUiTheme.AttachTooltip(modeView.ToyOffButton, "Put Toy Away", view);
+
+            modeView.ToyBarRoot = toyBar.gameObject;
+            modeView.ToyBarRect = trt;
+            modeView.ToyBarRoot.SetActive(false);
         }
     }
 }

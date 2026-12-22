@@ -20,7 +20,8 @@ namespace JoyfulPascal.Miyuki.Core
         SleeveRustle = 0,
         Keystroke = 1,
         TeacupClink = 2,
-        WardrobeShimmer = 3
+        WardrobeShimmer = 3,
+        RoomSwitchClick = 4
     }
 
     public enum CleanCaptureBackgroundMode

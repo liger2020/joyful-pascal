@@ -7,7 +7,15 @@ namespace JoyfulPascal.Desktop.Behavior
     {
         Headpat = 0,
         BodyTap = 1,
-        Dragged = 2
+        Dragged = 2,
+        CheekPoke = 3,
+        NoseBoop = 4,
+        HandHighFive = 5,
+        HairBrush = 6,
+        ToyCatch = 7,
+        PropHandOff = 8,
+        RoomObjectClick = 9,
+        RoomAnchorWalk = 10
     }
 
     /// <summary>

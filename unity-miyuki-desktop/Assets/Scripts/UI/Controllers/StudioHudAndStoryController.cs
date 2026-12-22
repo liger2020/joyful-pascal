@@ -146,6 +146,7 @@ namespace JoyfulPascal.Desktop.UI
             UpdateStoryTypewriter(dt);
             UpdateStudioCinemaAndZenPeekFade(dt);
             UpdatePomodoroTipGlowPulse(dt);
+            _workspaceModes.SyncToyStateTick();
         }
 
         public void SetHoverDockPinned(bool pinned)
@@ -427,6 +428,9 @@ namespace JoyfulPascal.Desktop.UI
                         (view.StudioPomodoroRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioPomodoroRect, pointerPx, cam)) ||
                         (view.StudioClockRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioClockRect, pointerPx, cam)) ||
                         (view.WorkspaceModeView?.BarRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.WorkspaceModeView.BarRect, pointerPx, cam)) ||
+                        (view.WorkspaceModeView?.ToyBarRect != null && view.WorkspaceModeView.ToyBarRect.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(view.WorkspaceModeView.ToyBarRect, pointerPx, cam)) ||
+                        (view.InteractiveRoomPropsView?.PropBarRect != null && view.InteractiveRoomPropsView.PropBarRect.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(view.InteractiveRoomPropsView.PropBarRect, pointerPx, cam)) ||
+                        (view.InteractiveRoomPropsView?.RoomAnchorBarRect != null && view.InteractiveRoomPropsView.RoomAnchorBarRect.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(view.InteractiveRoomPropsView.RoomAnchorBarRect, pointerPx, cam)) ||
                         (view.StudioSquadPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioSquadPillRect, pointerPx, cam)) ||
                         (view.StudioWatchRagPillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.StudioWatchRagPillRect, pointerPx, cam)) ||
                         (view.CreativeStudioView?.PillRect != null && RectTransformUtility.RectangleContainsScreenPoint(view.CreativeStudioView.PillRect, pointerPx, cam)) ||
@@ -468,6 +472,9 @@ namespace JoyfulPascal.Desktop.UI
             ApplyGroupAlpha(view?.StudioClockGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioMiniMusicGroup, bottomAlpha, interactive);
             ApplyGroupAlpha(view?.StudioPillDockGroup, bottomAlpha, interactive);
+            ApplyGroupAlpha(view?.WorkspaceModeView?.ToyBarGroup, bottomAlpha, interactive);
+            ApplyGroupAlpha(view?.InteractiveRoomPropsView?.PropBarGroup, bottomAlpha, interactive);
+            ApplyGroupAlpha(view?.InteractiveRoomPropsView?.RoomAnchorBarGroup, bottomAlpha, interactive);
             ApplyGroupAlpha(view?.FloatingStoryIndicatorGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioSquadPillGroup, _currentHudCornerAlpha, interactive);
             ApplyGroupAlpha(view?.StudioWatchRagPillGroup, _currentHudCornerAlpha, interactive);

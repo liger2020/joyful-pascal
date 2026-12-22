@@ -24,9 +24,15 @@ namespace JoyfulPascal.Miyuki.Core
 
         public MiyukiAvatarPoseCompositor PoseCompositor { get; set; }
         public MiyukiFacialExpressionController ExpressionController { get; set; }
+        public MiyukiTactilePlayController TactilePlayController { get; set; }
+        public MiyukiCursorToyController CursorToyController { get; set; }
+        public MiyukiInteractivePropController InteractivePropController { get; set; }
+        public MiyukiClickableRoomObjectController ClickableRoomObjectController { get; set; }
+        public MiyukiRoomNavigationController RoomNavigationController { get; set; }
         public MiyukiIkController IkController { get; set; }
         public MiyukiActivityController ActivityController { get; set; }
         public MiyukiDanceController DanceController { get; set; }
+        public GroupDanceDirector GroupDanceDirector { get; set; }
         public MiyukiWardrobeController WardrobeController { get; set; }
         public MiyukiContactShadow ContactShadow { get; set; }
 
@@ -39,5 +45,13 @@ namespace JoyfulPascal.Miyuki.Core
         public Volume StudioVolume { get; set; }
 
         public static bool CanWriteGlobals(MiyukiAvatarContext context) => context == null || context.IsPrimaryAvatar;
+
+        public void NotifyInteractivePlayBlocked()
+        {
+            CursorToyController?.NotifyBlockedByActivity(IkController);
+            TactilePlayController?.NotifyBlockedByActivity();
+            InteractivePropController?.NotifyBlockedByActivity(IkController);
+            RoomNavigationController?.NotifyBlockedByActivity(AvatarRoot != null ? AvatarRoot.transform : null, CameraDirector, snapToHome: true);
+        }
     }
 }

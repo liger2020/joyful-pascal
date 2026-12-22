@@ -1,3 +1,4 @@
+using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -14,8 +15,11 @@ namespace JoyfulPascal.Desktop.UI
         private const float CompanionDockWidth = 468f;
         private const float CreativeDockWidth = 528f;
 
+        private readonly InteractiveRoomAndPropsSection _roomPropsSection = new InteractiveRoomAndPropsSection();
         private DesktopUiControllerContext _ctx;
         private DesktopWorkspaceMode _activeMode = DesktopWorkspaceMode.Assistant;
+        private CursorToyKind _lastObservedToy = CursorToyKind.None;
+        private bool _lastToyBarShouldShow;
 
         public DesktopWorkspaceMode ActiveMode => _activeMode;
         public bool IsStoryPillAllowed => _activeMode == DesktopWorkspaceMode.Companion;
@@ -30,7 +34,56 @@ namespace JoyfulPascal.Desktop.UI
             modeView.CompanionButton?.onClick.AddListener(() => SetMode(DesktopWorkspaceMode.Companion));
             modeView.CreativeButton?.onClick.AddListener(() => SetMode(DesktopWorkspaceMode.Creative));
 
+            modeView.ToyFireflyButton?.onClick.AddListener(() => SelectCursorToy(CursorToyKind.GlowingFirefly));
+            modeView.ToyPlaneButton?.onClick.AddListener(() => SelectCursorToy(CursorToyKind.PaperPlane));
+            modeView.ToyPenButton?.onClick.AddListener(() => SelectCursorToy(CursorToyKind.FloatingPen));
+            modeView.ToyOffButton?.onClick.AddListener(() => SelectCursorToy(CursorToyKind.None));
+            _roomPropsSection.Bind(ctx);
+
             ApplyVisualState();
+        }
+
+        public void SelectCursorToy(CursorToyKind kind)
+        {
+            _ctx?.ResetPointerIdle();
+            if (_ctx?.Bridge != null)
+            {
+                CursorToyKind next = (kind != CursorToyKind.None && _ctx.Bridge.ActiveCursorToy == kind)
+                    ? CursorToyKind.None
+                    : kind;
+                if (next == CursorToyKind.None) _ctx.Bridge.ClearCursorToy();
+                else _ctx.Bridge.SetActiveCursorToy(next);
+                _lastObservedToy = _ctx.Bridge.ActiveCursorToy;
+            }
+            else
+            {
+                _lastObservedToy = (kind != CursorToyKind.None && _lastObservedToy == kind) ? CursorToyKind.None : kind;
+            }
+            ApplyVisualState();
+        }
+
+        public void SyncToyStateTick()
+        {
+            if (_ctx?.Bridge == null) return;
+            CursorToyKind current = _ctx.Bridge.ActiveCursorToy;
+            bool shouldShow = ComputeShouldShowToyBar(current);
+            if (current != _lastObservedToy || shouldShow != _lastToyBarShouldShow)
+            {
+                _lastObservedToy = current;
+                _lastToyBarShouldShow = shouldShow;
+                ApplyVisualState();
+            }
+            _roomPropsSection.SyncStateTick(_activeMode);
+        }
+
+        private bool ComputeShouldShowToyBar(CursorToyKind activeToy)
+        {
+            bool danceRunning = _ctx.Bridge?.DanceController?.IsDanceActive == true ||
+                                _ctx.RosterService?.IsGroupDanceActive == true;
+            bool asmrRunning = _ctx.Bridge?.IsAsmrHeadRestActive == true;
+            bool storyActive = _ctx.StoryController != null && _ctx.StoryController.IsStoryActive;
+            return !danceRunning && !asmrRunning && !storyActive &&
+                   (_activeMode == DesktopWorkspaceMode.Companion || activeToy != CursorToyKind.None);
         }
 
         public void SetMode(DesktopWorkspaceMode mode)
@@ -112,6 +165,19 @@ namespace JoyfulPascal.Desktop.UI
             {
                 view.CreativeStudioView.PillRect.gameObject.SetActive(isCreative || creativeActive);
             }
+            if (mv?.ToyBarRoot != null)
+            {
+                CursorToyKind activeToy = _ctx.Bridge != null ? _ctx.Bridge.ActiveCursorToy : _lastObservedToy;
+                _lastObservedToy = activeToy;
+                bool showToyBar = ComputeShouldShowToyBar(activeToy);
+                _lastToyBarShouldShow = showToyBar;
+                mv.ToyBarRoot.SetActive(showToyBar);
+                StyleSegment(mv.ToyFireflyButton, mv.ToyFireflyLabel, activeToy == CursorToyKind.GlowingFirefly, DesktopUiTheme.AccentAmber);
+                StyleSegment(mv.ToyPlaneButton, mv.ToyPlaneLabel, activeToy == CursorToyKind.PaperPlane, DesktopUiTheme.AccentCyan);
+                StyleSegment(mv.ToyPenButton, mv.ToyPenLabel, activeToy == CursorToyKind.FloatingPen, DesktopUiTheme.AccentRose);
+                StyleSegment(mv.ToyOffButton, mv.ToyOffLabel, activeToy == CursorToyKind.None, DesktopUiTheme.TextPrimary);
+            }
+            _roomPropsSection.ApplyVisualState(_activeMode);
 
             // Tier 2: Bottom Pill Dock shows only the controls relevant to the active mode + universal controls
             SetButtonActive(view.PillDockScheduleButton, isAssistant);

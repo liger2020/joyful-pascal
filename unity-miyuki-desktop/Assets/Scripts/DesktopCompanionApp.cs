@@ -59,6 +59,8 @@ namespace JoyfulPascal.Desktop
         public DesktopPushToTalkController PushToTalkController { get; private set; }
         public MiyukiSoundscapeMixer SoundscapeMixer { get; private set; }
         public DesktopCursorAndTouchController CursorController { get; private set; }
+        public TactileReactionService TactileReactionService { get; private set; }
+        public InteractiveRoomAndPropService InteractiveRoomService { get; private set; }
         public IdleAutonomyController AutonomyController { get; private set; }
         public PomodoroFocusController PomodoroController { get; private set; }
         public ReminderAndTodoController ReminderController { get; private set; }
@@ -221,6 +223,8 @@ namespace JoyfulPascal.Desktop
             PushToTalkController = new DesktopPushToTalkController();
             SoundscapeMixer = new MiyukiSoundscapeMixer();
             CursorController = new DesktopCursorAndTouchController(WindowController);
+            TactileReactionService = new TactileReactionService(LlmProvider, Storage, eventBus, clock);
+            InteractiveRoomService = new InteractiveRoomAndPropService(bridge, SoundscapeMixer, TactileReactionService, eventBus);
             AutonomyController = new IdleAutonomyController();
             PomodoroController = new PomodoroFocusController(WindowController);
             ReminderController = new ReminderAndTodoController(Storage);
@@ -264,6 +268,8 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(PushToTalkController);
             Context.RegisterService(SoundscapeMixer);
             Context.RegisterService(CursorController);
+            Context.RegisterService(TactileReactionService);
+            Context.RegisterService(InteractiveRoomService);
             Context.RegisterService(AutonomyController);
             Context.RegisterService(PomodoroController);
             Context.RegisterService(ReminderController);
@@ -373,6 +379,8 @@ namespace JoyfulPascal.Desktop
             _initializedModuleCount = 0;
             IsInitialized = false;
 
+            DisposeSafe(InteractiveRoomService);
+            DisposeSafe(TactileReactionService);
             DisposeSafe(VirtualCameraService);
             DisposeSafe(SingingService);
             DisposeSafe(FullDuplexVoiceService);

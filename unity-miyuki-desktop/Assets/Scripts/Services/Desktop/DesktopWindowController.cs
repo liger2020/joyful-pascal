@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -560,16 +561,30 @@ namespace JoyfulPascal.Desktop.Desktop
             }
 
             Ray ray = cam.ScreenPointToRay(camPixelPos);
-            if (!Physics.Raycast(ray, out RaycastHit hit, 50f)) return false;
-
-            string hitName = hit.collider != null ? hit.collider.name : string.Empty;
-            if (string.Equals(hitName, "HeadHitCollider", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(hitName, "BodyHitCollider", StringComparison.OrdinalIgnoreCase))
+            RaycastHit[] hits = Physics.RaycastAll(ray, 50f);
+            if (hits != null && hits.Length > 0)
             {
-                return true;
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    Collider col = hits[i].collider;
+                    if (col == null) continue;
+                    if (col.GetComponent<MiyukiRoomInteractableMarker>() != null ||
+                        col.GetComponentInParent<MiyukiRoomInteractableMarker>() != null) continue;
+                    string hitName = col.name;
+                    if (string.Equals(hitName, "HeadHitCollider", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(hitName, "BodyHitCollider", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    if (_bridge != null && hits[i].transform != null && hits[i].transform.IsChildOf(_bridge.AvatarRoot.transform))
+                    {
+                        return true;
+                    }
+                }
             }
 
-            return _bridge != null && hit.transform != null && hit.transform.IsChildOf(_bridge.AvatarRoot.transform);
+            return _bridge != null && _bridge.TryResolveBoneProximityTouch(ray, out _, out _);
         }
 
         private bool IsValidNormalWindowRect(WindowRect rect)

@@ -30,6 +30,7 @@ namespace JoyfulPascal.Desktop.UI
 
             BuildPomodoroRingCard(pomoSlot, theme, view);
             StudioWorkspaceModeBuilder.BuildModeSwitcherBar(contentRoot, theme, view);
+            InteractiveRoomAndPropsBuilder.BuildCompanionBars(contentRoot, theme, view);
             BuildClockPill(contentRoot, theme, view);
             BuildAsmrToast(topCenterBadgeStack, theme, view);
             BuildFloatingStoryIndicator(quickPillsRow, theme, view);

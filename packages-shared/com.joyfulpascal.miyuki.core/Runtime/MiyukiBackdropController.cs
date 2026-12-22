@@ -128,11 +128,26 @@ namespace JoyfulPascal.Miyuki.Core
         public GameObject ActiveKeepsakeRoot => DeskSlots.ActiveKeepsakeRoot;
         public bool IsDanceMode => _isDanceMode;
         public DanceStageMode ActiveDanceStageMode => danceStageMode;
+        public GameObject CozyStudyDeskRoot => cozyStudyDeskRoot;
+        public GameObject AnimeRoomRoot => animeRoomRoot;
+        public GameObject StudioStageRoot => studioStageRoot;
+        public Light DeskLampLight => deskLampLight;
         public GameObject CrystalHoloStageRoot => crystalHoloStageRoot;
         public GameObject ModernLoftRoot => modernLoftRoot;
         public GameObject CafeWindowRoot => cafeWindowRoot;
         public GameObject NightBalconyRoot => nightBalconyRoot;
         public GameObject GaussianSplatRoomRoot => gaussianSplatRoomRoot;
+
+        public GameObject GetActiveStageRoot() => activePreset switch
+        {
+            StudioBackdropPreset.AnimeRoom => animeRoomRoot,
+            StudioBackdropPreset.StudioStage => studioStageRoot,
+            StudioBackdropPreset.ModernLoft => modernLoftRoot,
+            StudioBackdropPreset.CafeWindow => cafeWindowRoot,
+            StudioBackdropPreset.NightBalcony => nightBalconyRoot,
+            StudioBackdropPreset.GaussianSplatRoom => gaussianSplatRoomRoot,
+            _ => cozyStudyDeskRoot
+        };
         public bool IsArHidden => hiddenForArPassthrough;
         public GaussianSplatRenderer ActiveGaussianSplatRenderer => gaussianSplatRoomRoot != null
             ? gaussianSplatRoomRoot.GetComponent<GaussianSplatRenderer>()
@@ -634,6 +649,9 @@ namespace JoyfulPascal.Miyuki.Core
             ApplyStageLensFlareForActiveBackdrop(showNightBalcony, showCrystalHoloDance, showCafeWindow);
 
             CozyDeskStage.ApplyCozyOpenFloorDeskVisibility(cozyStudyDeskRoot, showCozyOpenFloorDance);
+            bool isAsmr = _avatarContext?.ActivityController != null &&
+                          _avatarContext.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest;
+            _avatarContext?.ClickableRoomObjectController?.SetModeHidden(_isDanceMode || hiddenForArPassthrough || isAsmr);
 
             if (showCozy && deskAmbientParticles != null && !deskAmbientParticles.isPlaying) deskAmbientParticles.Play(true);
             if (showRoom && roomBokehParticles != null && !roomBokehParticles.isPlaying) roomBokehParticles.Play(true);

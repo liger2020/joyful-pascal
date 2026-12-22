@@ -221,6 +221,8 @@ namespace JoyfulPascal.Desktop.Voice
         private readonly Dictionary<AmbientLayerKind, AudioSource> _ambientSources = new Dictionary<AmbientLayerKind, AudioSource>();
         private readonly Dictionary<AmbientLayerKind, MiyukiAmbientMuffleFilter> _ambientMuffleFilters = new Dictionary<AmbientLayerKind, MiyukiAmbientMuffleFilter>();
         private readonly Dictionary<FoleyCategory, AudioClip[]> _foleyClips = new Dictionary<FoleyCategory, AudioClip[]>();
+        private readonly HashSet<FoleyCategory> _ownedProceduralFoleyCategories = new HashSet<FoleyCategory>();
+        private AudioClip _roomSwitchClickClip;
         private readonly Dictionary<FoleyCategory, List<int>> _foleyShuffleBags = new Dictionary<FoleyCategory, List<int>>();
         private readonly Dictionary<FoleyCategory, int> _lastFoleyIndex = new Dictionary<FoleyCategory, int>();
         private readonly List<AudioSource> _foleyPool = new List<AudioSource>(FoleyPoolSize);
@@ -427,7 +429,20 @@ namespace JoyfulPascal.Desktop.Voice
             }
             _ambientClips.Clear();
             _ownedAmbientLayers.Clear();
+            foreach (var kvp in _foleyClips)
+            {
+                if (_ownedProceduralFoleyCategories.Contains(kvp.Key) && kvp.Value != null)
+                {
+                    for (int i = 0; i < kvp.Value.Length; i++) DestroyObjectSafe(kvp.Value[i]);
+                }
+            }
+            _ownedProceduralFoleyCategories.Clear();
             _foleyClips.Clear();
+            if (_roomSwitchClickClip != null)
+            {
+                DestroyObjectSafe(_roomSwitchClickClip);
+                _roomSwitchClickClip = null;
+            }
 
             if (_audioHostGo != null)
             {
@@ -1269,6 +1284,56 @@ namespace JoyfulPascal.Desktop.Voice
             return clips[selectedIndex];
         }
 
+        public bool PlayFoley(string kind, float intensity01 = 1f)
+        {
+            string n = (kind ?? string.Empty).Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+            if (n is "lamp" or "desklamp" or "switch" or "click" or "radio" or "radioclick" or "roomswitchclick")
+            {
+                return PlayRoomSwitchClickFoley(intensity01);
+            }
+            FoleyCategory category = n switch
+            {
+                "curtain" or "curtains" or "cloth" or "rustle" or "sleeve" or "chair" or "balcony" => FoleyCategory.SleeveRustle,
+                "tea" or "teacup" or "clink" or "cup" => FoleyCategory.TeacupClink,
+                "chime" or "shimmer" or "wardrobe" or "sparkle" => FoleyCategory.WardrobeShimmer,
+                "key" or "keystroke" or "type" => FoleyCategory.Keystroke,
+                _ => FoleyCategory.UiHoverTick
+            };
+            return PlayFoley(category, intensity01);
+        }
+
+        public bool PlayRoomSwitchClickFoley(float intensity01 = 1f)
+        {
+            if (_disposed) return false;
+            if (_roomSwitchClickClip == null)
+            {
+                _roomSwitchClickClip = GenerateProceduralFoleyClip(FoleyCategory.UiHoverTick);
+            }
+            if (_roomSwitchClickClip == null) return false;
+
+            float pitch = 0.94f + (float)_rng.NextDouble() * 0.12f;
+            float baseVol = (0.84f + (float)_rng.NextDouble() * 0.16f) * _foleyMasterVolume;
+            float safeIntensity = Mathf.Clamp(intensity01, 0.1f, 1.25f);
+            float finalVolume = Mathf.Clamp01(baseVol * safeIntensity * _currentDuckGain);
+            _lastPlayedFoleyCategory = FoleyCategory.UiHoverTick;
+            _lastPlayedFoleyIndex = 0;
+            _lastPlayedFoleyPitch = pitch;
+            _lastPlayedFoleyVolume = finalVolume;
+
+            EnsureAudioHost();
+            if (_foleyPool.Count > 0)
+            {
+                AudioSource src = _foleyPool[_foleyPoolCursor % _foleyPool.Count];
+                _foleyPoolCursor = (_foleyPoolCursor + 1) % _foleyPool.Count;
+                if (src != null)
+                {
+                    src.pitch = pitch;
+                    src.PlayOneShot(_roomSwitchClickClip, finalVolume);
+                }
+            }
+            return true;
+        }
+
         public bool PlayFoley(FoleyCategory category, float intensity01 = 1f)
         {
             if (_disposed) return false;
@@ -1643,22 +1708,63 @@ namespace JoyfulPascal.Desktop.Voice
         private void EnsureFoleyLoaded(FoleyCategory category)
         {
             if (_foleyClips.ContainsKey(category)) return;
-            if (!BundledFoleyResources.TryGetValue(category, out string[] paths) || paths == null)
+            var loaded = new List<AudioClip>(4);
+            if (BundledFoleyResources.TryGetValue(category, out string[] paths) && paths != null)
             {
-                _foleyClips[category] = Array.Empty<AudioClip>();
-                return;
-            }
-
-            var loaded = new List<AudioClip>(paths.Length);
-            for (int i = 0; i < paths.Length; i++)
-            {
-                AudioClip clip = Resources.Load<AudioClip>(paths[i]);
-                if (clip != null)
+                for (int i = 0; i < paths.Length; i++)
                 {
-                    loaded.Add(clip);
+                    AudioClip clip = Resources.Load<AudioClip>(paths[i]);
+                    if (clip != null) loaded.Add(clip);
+                }
+            }
+            if (loaded.Count == 0)
+            {
+                AudioClip procedural = GenerateProceduralFoleyClip(category);
+                if (procedural != null)
+                {
+                    loaded.Add(procedural);
+                    _ownedProceduralFoleyCategories.Add(category);
                 }
             }
             _foleyClips[category] = loaded.ToArray();
+        }
+
+        private static AudioClip GenerateProceduralFoleyClip(FoleyCategory category)
+        {
+            const int sr = ProceduralSampleRate;
+            float dur = category == FoleyCategory.SleeveRustle ? 0.14f : (category == FoleyCategory.WardrobeShimmer ? 0.22f : 0.065f);
+            int samples = Mathf.Max(64, Mathf.RoundToInt(sr * dur));
+            float[] mono = new float[samples];
+            uint seed = 0x9E3779B9u ^ (uint)((int)category * 2654435761u);
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)sr;
+                float u = i / (float)(samples - 1);
+                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+                float noise = ((seed & 0xFFFFu) / 32768f) - 1f;
+                if (category == FoleyCategory.SleeveRustle)
+                {
+                    float env = Mathf.Sin(u * Mathf.PI) * (1f - 0.35f * u);
+                    mono[i] = noise * env * 0.22f;
+                }
+                else if (category == FoleyCategory.WardrobeShimmer || category == FoleyCategory.TeacupClink)
+                {
+                    float f1 = category == FoleyCategory.TeacupClink ? 2150f : 1560f;
+                    float f2 = category == FoleyCategory.TeacupClink ? 3420f : 2340f;
+                    float env = Mathf.Exp(-t * 24f);
+                    mono[i] = (Mathf.Sin(2f * Mathf.PI * f1 * t) * 0.6f + Mathf.Sin(2f * Mathf.PI * f2 * t) * 0.4f) * env * 0.28f;
+                }
+                else
+                {
+                    // Crisp tactile switch/lamp/radio mechanical click
+                    float env = Mathf.Exp(-t * 85f);
+                    float tone = Mathf.Sin(2f * Mathf.PI * 1240f * t) * 0.55f + noise * 0.45f;
+                    mono[i] = tone * env * 0.36f;
+                }
+            }
+            AudioClip clip = AudioClip.Create($"ProceduralFoley_{category}", samples, 1, sr, false);
+            clip.SetData(mono, 0);
+            return clip;
         }
 
         private void HandleAsmrSpatialModeChanged(AsmrSpatialModeChangedEvent evt)
