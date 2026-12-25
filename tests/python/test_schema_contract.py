@@ -156,6 +156,19 @@ KT_CREATOR_PACK_STORE_PATH = (
     / "data"
     / "CreatorPackStoreManager.kt"
 )
+KT_RAG_STORE_PATH = (
+    REPO_ROOT
+    / "android-companion-app"
+    / "app"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "com"
+    / "joyfulpascal"
+    / "companion"
+    / "data"
+    / "RagKnowledgeStoreManager.kt"
+)
 
 
 def _load_schema() -> Dict[str, Any]:
@@ -300,6 +313,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "PhotoDiaryEntrySummary",
         "ModPackSummary",
         "CompanionBondState",
+        "FsrsCardState",
     ):
         out = {"object"}
     else:
@@ -548,6 +562,20 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 "installedAtMs": 1765500010000,
             }
         ],
+        "fsrsCards": [
+            {
+                "cardKey": "rag_0123456789ab_c0",
+                "docId": "rag_0123456789ab",
+                "stabilityDays": 3.173,
+                "difficulty": 5.28,
+                "reps": 1,
+                "lapses": 0,
+                "state": "Review",
+                "lastReviewUtcMs": 1765500004000,
+                "dueUtcMs": 1765774147200,
+                "updatedAtUtcMs": 1765500004000,
+            }
+        ],
     }
 
 
@@ -651,6 +679,20 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
                 "installedAtMs": 1765500012000,
             }
         ],
+        "fsrsCards": [
+            {
+                "cardKey": "rag_abcdef123456_c0",
+                "docId": "rag_abcdef123456",
+                "stabilityDays": 1.18,
+                "difficulty": 6.41,
+                "reps": 1,
+                "lapses": 0,
+                "state": "Learning",
+                "lastReviewUtcMs": 1765500006000,
+                "dueUtcMs": 1765543206000,
+                "updatedAtUtcMs": 1765500006000,
+            }
+        ],
     }
     validator.validate(android_bundle)
 
@@ -699,6 +741,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     kt_webview = KT_WEBVIEW_PATH.read_text(encoding="utf-8")
     kt_roster = KT_ROSTER_STORE_PATH.read_text(encoding="utf-8")
     kt_creator_packs = KT_CREATOR_PACK_STORE_PATH.read_text(encoding="utf-8")
+    kt_rag_store = KT_RAG_STORE_PATH.read_text(encoding="utf-8")
 
     # 1. Top-level bundle fields (CompanionBackupSerializer + DesktopModels.cs + CompanionModels.kt)
     cs_export_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "public static string ExportJson("))
@@ -874,6 +917,22 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_bond_types.keys())
     )
 
+    # 9g. FsrsCardState (10 fields)
+    cs_fsrs_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static List<object> SerializeFsrsCards(")
+    )
+    cs_dto_fsrs_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_rag_models, "public sealed class FsrsCardStateDto")
+    )
+    kt_fsrs_types = _extract_kt_data_class_field_types(kt_models, "FsrsCardState")
+    assert len(cs_dto_fsrs_types) == 10
+    assert (
+        cs_fsrs_ser_keys
+        == set(cs_dto_fsrs_types.keys())
+        == set(defs["FsrsCardState"]["properties"].keys())
+        == set(kt_fsrs_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -897,6 +956,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["PhotoDiaryEntrySummary"]["properties"], cs_dto_photo_types, kt_photo_types),
         (defs["ModPackSummary"]["properties"], cs_dto_modpack_types, kt_modpack_types),
         (defs["CompanionBondState"]["properties"], cs_dto_bond_types, kt_bond_types),
+        (defs["FsrsCardState"]["properties"], cs_dto_fsrs_types, kt_fsrs_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1092,6 +1152,15 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     schema_routine_vals = set(defs["CompanionBondState"]["properties"]["routineOverride"]["enum"])
     assert len(schema_routine_vals) == 5
     assert cs_routine_vals == kt_routine_vals == schema_routine_vals
+
+    # 11v. FsrsCardState.state (U11 FSRS LAN Sync)
+    cs_fsrs_state_fn = _extract_brace_block(cs_ser, "public static string NormalizeFsrsState(")
+    kt_fsrs_state_fn = _extract_brace_block(kt_rag_store, "internal fun normalizeFsrsState(")
+    cs_fsrs_state_vals = set(re.findall(r'return\s+"([^"]+)";', cs_fsrs_state_fn))
+    kt_fsrs_state_vals = set(re.findall(r'->\s*"([^"]+)"', kt_fsrs_state_fn))
+    schema_fsrs_state_vals = set(defs["FsrsCardState"]["properties"]["state"]["enum"])
+    assert len(schema_fsrs_state_vals) == 4
+    assert cs_fsrs_state_vals == kt_fsrs_state_vals == schema_fsrs_state_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -1298,3 +1367,39 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     del bad_pack_missing_req["creatorPacks"][0]["contentHash"]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_pack_missing_req)
+
+    # Invalid FsrsCardState enum, bounds, extra property, empty cardKey, missing required field
+    bad_fsrs_state = _make_full_desktop_bundle()
+    bad_fsrs_state["fsrsCards"][0]["state"] = "Mastered"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_fsrs_state)
+
+    bad_fsrs_diff = _make_full_desktop_bundle()
+    bad_fsrs_diff["fsrsCards"][0]["difficulty"] = 12.5
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_fsrs_diff)
+
+    bad_fsrs_stab = _make_full_desktop_bundle()
+    bad_fsrs_stab["fsrsCards"][0]["stabilityDays"] = -0.1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_fsrs_stab)
+
+    bad_fsrs_extra = _make_full_desktop_bundle()
+    bad_fsrs_extra["fsrsCards"][0]["extraField"] = 1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_fsrs_extra)
+
+    bad_fsrs_empty_key = _make_full_desktop_bundle()
+    bad_fsrs_empty_key["fsrsCards"][0]["cardKey"] = ""
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_fsrs_empty_key)
+
+    bad_fsrs_missing_due = _make_full_desktop_bundle()
+    del bad_fsrs_missing_due["fsrsCards"][0]["dueUtcMs"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_fsrs_missing_due)
+
+    # Legacy v2 bundle omitting optional fsrsCards remains valid
+    legacy_no_fsrs = _make_full_desktop_bundle()
+    del legacy_no_fsrs["fsrsCards"]
+    validator.validate(legacy_no_fsrs)

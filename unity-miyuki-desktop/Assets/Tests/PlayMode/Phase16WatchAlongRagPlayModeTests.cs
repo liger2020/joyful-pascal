@@ -329,7 +329,13 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 Assert.That(view.WatchAlongRagView.RagAnswerText.text, Does.Contain("[shader_notes.md"));
                 yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "rag_study_coach_modal_studio.png"));
 
-                // 4. Interactive Pomodoro Study Quiz flashcard + Reveal + Got It + streak readout
+                // 4. Interactive Pomodoro Study Quiz flashcard + Reveal + FSRS Rating Bar + Due Today badge
+                Assert.That(view.WatchAlongRagView.QuizDueBadgeText, Is.Not.Null);
+                Assert.That(view.WatchAlongRagView.QuizDueBadgeText.text, Does.StartWith("Due Today: "));
+                Assert.That(view.WatchAlongRagView.QuizRateAgainButton, Is.Not.Null);
+                Assert.That(view.WatchAlongRagView.QuizRateHardButton, Is.Not.Null);
+                Assert.That(view.WatchAlongRagView.QuizRateGoodButton, Is.Not.Null);
+                Assert.That(view.WatchAlongRagView.QuizRateEasyButton, Is.Not.Null);
                 view.WatchAlongRagView.QuizMeButton.onClick.Invoke();
                 yield return null;
                 view.WatchAlongRagView.QuizRevealButton.onClick.Invoke();
@@ -339,6 +345,7 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 yield return null;
                 Assert.That(view.WatchAlongRagView.QuizQuestionText.text, Is.Not.Empty);
                 Assert.That(view.WatchAlongRagView.QuizScoreText.text, Is.EqualTo("Score: 1 / 1"));
+                Assert.That(view.WatchAlongRagView.QuizAnswerText.text, Does.StartWith("Good (next: "));
                 yield return CaptureAndSave(cam, 1280, 720, Path.Combine(rendersDir, "rag_quiz_flashcard_studio.png"));
 
                 // 5. Verify per-doc Sum / Quiz / x buttons, Mode/Stepper/Banter/AskScreen/Privacy UI, Stop badge, + Add Doc, Chat RAG, Settings shortcut, & Overlay 460x640

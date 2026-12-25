@@ -136,6 +136,13 @@ namespace JoyfulPascal.Desktop.AI
                 charCount = normalizedText.Length, chunkCount = chunks.Count, indexedAtMs = _clock.UtcNowMs, chunks = chunks
             };
             store.documents.Add(record);
+            if (store.syncedRemoteSummaries != null)
+            {
+                store.syncedRemoteSummaries.RemoveAll(s =>
+                    s != null &&
+                    (string.Equals(s.docId, docId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(s.contentHash, contentHash, StringComparison.OrdinalIgnoreCase)));
+            }
             _storage.SaveRagKnowledgeStore(store);
             PublishIndexUpdated(store, $"Indexed {safeName} ({chunks.Count} chunks).");
             return record.Clone();
@@ -148,22 +155,27 @@ namespace JoyfulPascal.Desktop.AI
             lock (_storeWriteGate)
             {
                 RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+                string removedName = null;
                 for (int i = 0; i < store.documents.Count; i++)
                 {
                     if (string.Equals(store.documents[i]?.docId, cleanDocId, StringComparison.OrdinalIgnoreCase))
                     {
-                        string removedName = store.documents[i].fileName;
+                        removedName = store.documents[i].fileName;
                         store.documents.RemoveAt(i);
-                        if (store.fsrsCards != null)
-                        {
-                            store.fsrsCards.RemoveAll(c => c != null && string.Equals(c.docId, cleanDocId, StringComparison.OrdinalIgnoreCase));
-                        }
-                        _storage.SaveRagKnowledgeStore(store);
-                        PublishIndexUpdated(store, $"Removed {removedName}.");
-                        return true;
+                        break;
                     }
                 }
-                return false;
+                int removedRemote = store.syncedRemoteSummaries != null
+                    ? store.syncedRemoteSummaries.RemoveAll(s => s != null && string.Equals(s.docId, cleanDocId, StringComparison.OrdinalIgnoreCase))
+                    : 0;
+                if (removedName == null && removedRemote == 0) return false;
+                if (store.fsrsCards != null)
+                {
+                    store.fsrsCards.RemoveAll(c => c != null && string.Equals(c.docId, cleanDocId, StringComparison.OrdinalIgnoreCase));
+                }
+                _storage.SaveRagKnowledgeStore(store);
+                PublishIndexUpdated(store, $"Removed {removedName ?? cleanDocId}.");
+                return true;
             }
         }
 

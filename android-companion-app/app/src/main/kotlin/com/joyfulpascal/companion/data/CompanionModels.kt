@@ -392,7 +392,8 @@ data class CompanionSyncBundle(
   val creatorPacks: List<ModPackSummary> = emptyList(),
   val reminders: List<CompanionReminder> = emptyList(),
   val quickNotes: List<QuickNoteItem> = emptyList(),
-  val companionBondState: CompanionBondState? = null
+  val companionBondState: CompanionBondState? = null,
+  val fsrsCards: List<FsrsCardState> = emptyList()
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

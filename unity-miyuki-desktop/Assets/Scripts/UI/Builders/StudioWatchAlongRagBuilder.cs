@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -44,12 +45,31 @@ namespace JoyfulPascal.Desktop.UI
         public Button QuizRevealButton;
         public Button QuizGotItButton;
         public Button QuizReviewAgainButton;
+        public Button QuizRateAgainButton;
+        public Button QuizRateHardButton;
+        public Button QuizRateGoodButton;
+        public Button QuizRateEasyButton;
         public readonly List<Button> QuizOptionButtons = new List<Button>(4);
         public readonly List<TextMeshProUGUI> QuizOptionLabels = new List<TextMeshProUGUI>(4);
         public GameObject QuizOptionsGridRoot;
         public TextMeshProUGUI QuizScoreText;
+        public TextMeshProUGUI QuizDueBadgeText;
+        public Image QuizDueBadgeBorder;
         public TextMeshProUGUI QuizQuestionText;
         public TextMeshProUGUI QuizAnswerText;
+
+        public static string FormatFsrsInterval(long deltaMs)
+        {
+            if (deltaMs <= 0L) return "now";
+            int roundedMinutes = Math.Max(1, (int)Math.Round(deltaMs / 60_000.0, MidpointRounding.AwayFromZero));
+            if (roundedMinutes < 60) return $"{roundedMinutes}m";
+            int roundedHours = Math.Max(1, (int)Math.Round(deltaMs / 3_600_000.0, MidpointRounding.AwayFromZero));
+            if (roundedHours < 24) return $"{roundedHours}h";
+            double days = deltaMs / 86_400_000.0;
+            return days < 9.95
+                ? string.Format(CultureInfo.InvariantCulture, "{0:0.0}d", days)
+                : string.Format(CultureInfo.InvariantCulture, "{0:0}d", Math.Round(days, MidpointRounding.AwayFromZero));
+        }
     }
 
     /// <summary>
@@ -174,7 +194,7 @@ namespace JoyfulPascal.Desktop.UI
 
             var v = new WatchAlongRagModalView();
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
-                parent, theme, "WatchAlongAndRagModal", 412f, 466f, 10f, 5f, out GameObject rootGo);
+                parent, theme, "WatchAlongAndRagModal", 412f, 496f, 10f, 5f, out GameObject rootGo);
             v.Root = rootGo;
             v.Rect = rt;
 
@@ -334,7 +354,7 @@ namespace JoyfulPascal.Desktop.UI
             Image quizCard = DesktopUiTheme.CreatePanel(
                 "RagQuizCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
                 theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: true);
-            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 160f;
+            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 188f;
             var qVlg = quizCard.gameObject.AddComponent<VerticalLayoutGroup>();
             qVlg.padding = new RectOffset(8, 8, 5, 5);
             qVlg.spacing = 3f;
@@ -343,23 +363,35 @@ namespace JoyfulPascal.Desktop.UI
             qVlg.childControlWidth = true;
             qVlg.childControlHeight = true;
 
-            RectTransform quizHdr = DesktopUiTheme.CreateRow("QuizHeader", quizCard.transform, 3f, 21f);
+            RectTransform quizHdr = DesktopUiTheme.CreateRow("QuizHeader", quizCard.transform, 4f, 22f);
             v.QuizScoreText = DesktopUiTheme.CreateText(
-                "QuizScore", quizHdr, theme, "Score: 0 / 0", 9.2f,
+                "QuizScore", quizHdr, theme, "Score: 0 / 0", 9.0f,
                 DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, tabularNumerals: true);
             v.QuizScoreText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            Image duePill = DesktopUiTheme.CreatePanel(
+                "QuizDueBadge", quizHdr, theme.RoundedPanelSprite, new Color(0.06f, 0.11f, 0.21f, 0.92f),
+                theme.RoundedBorderSprite, DesktopUiTheme.AccentAmber, raycastTarget: false);
+            LayoutElement duePillLe = duePill.gameObject.AddComponent<LayoutElement>();
+            duePillLe.preferredWidth = 94f;
+            duePillLe.preferredHeight = 20f;
+            Transform dueBorderTf = duePill.transform.Find("Border");
+            if (dueBorderTf != null) v.QuizDueBadgeBorder = dueBorderTf.GetComponent<Image>();
+            v.QuizDueBadgeText = DesktopUiTheme.CreateText(
+                "QuizDueBadgeText", duePill.transform, theme, "Due Today: 0", 8.6f,
+                DesktopUiTheme.AccentEmerald, TextAlignmentOptions.Center, FontStyles.Bold, wrap: false, tabularNumerals: true);
+            v.QuizDueBadgeText.enableAutoSizing = true;
+            v.QuizDueBadgeText.fontSizeMin = 7.4f;
+            v.QuizDueBadgeText.fontSizeMax = 8.6f;
+            v.QuizDueBadgeText.overflowMode = TextOverflowModes.Truncate;
+            DesktopUiTheme.StretchFill(v.QuizDueBadgeText.rectTransform, 4f, 1f);
+
             v.QuizMeButton = DesktopUiTheme.CreateButton(
                 "QuizMeBtn", quizHdr, theme, "Quiz Me", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 9.0f, 52f, 20f, pill: true, out _);
+                DesktopUiTheme.AccentCyan, 9.0f, 56f, 20f, pill: true, out _);
             v.QuizRevealButton = DesktopUiTheme.CreateButton(
                 "QuizRevealBtn", quizHdr, theme, "Reveal", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentRose, 9.0f, 44f, 20f, pill: true, out _);
-            v.QuizReviewAgainButton = DesktopUiTheme.CreateButton(
-                "QuizReviewAgainBtn", quizHdr, theme, "Review", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentAmber, 9.0f, 46f, 20f, pill: true, out _);
-            v.QuizGotItButton = DesktopUiTheme.CreateButton(
-                "QuizGotItBtn", quizHdr, theme, "Got It!", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.AccentEmerald, 9.0f, 46f, 20f, pill: true, out _);
+                DesktopUiTheme.AccentRose, 9.0f, 48f, 20f, pill: true, out _);
 
             v.QuizQuestionText = DesktopUiTheme.CreateText(
                 "QuizQuestionText", quizCard.transform, theme,
@@ -369,11 +401,11 @@ namespace JoyfulPascal.Desktop.UI
             v.QuizQuestionText.fontSizeMin = 8.2f;
             v.QuizQuestionText.fontSizeMax = 9.5f;
             v.QuizQuestionText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
+            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 36f;
 
             // Optional A/B/C/D multiple-choice grading grid (populated when a quiz card is active)
             var optCol = DesktopUiTheme.CreateColumn("QuizOptionsGrid", quizCard.transform, 2f);
-            optCol.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+            optCol.gameObject.AddComponent<LayoutElement>().preferredHeight = 42f;
             string[] prefixes = { "A", "B", "C", "D" };
             for (int row = 0; row < 2; row++)
             {
@@ -392,16 +424,59 @@ namespace JoyfulPascal.Desktop.UI
             v.QuizOptionsGridRoot = optCol.gameObject;
             v.QuizOptionsGridRoot.SetActive(false);
 
+            // FSRS-4.5 spaced-repetition rating bar (Again / Hard / Good / Easy)
+            RectTransform fsrsRow = DesktopUiTheme.CreateRow("QuizFsrsRow", quizCard.transform, 4f, 23f);
+            v.QuizRateAgainButton = DesktopUiTheme.CreateButton(
+                "QuizRateAgainBtn", fsrsRow, theme, "Again", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentDanger, 9.0f, null, 22f, pill: true, out _);
+            v.QuizRateAgainButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.QuizRateHardButton = DesktopUiTheme.CreateButton(
+                "QuizRateHardBtn", fsrsRow, theme, "Hard", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentAmber, 9.0f, null, 22f, pill: true, out _);
+            v.QuizRateHardButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.QuizRateGoodButton = DesktopUiTheme.CreateButton(
+                "QuizRateGoodBtn", fsrsRow, theme, "Good", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentEmerald, 9.0f, null, 22f, pill: true, out _);
+            v.QuizRateGoodButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.QuizRateEasyButton = DesktopUiTheme.CreateButton(
+                "QuizRateEasyBtn", fsrsRow, theme, "Easy", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentCyan, 9.0f, null, 22f, pill: true, out _);
+            v.QuizRateEasyButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.QuizReviewAgainButton = v.QuizRateAgainButton;
+            v.QuizGotItButton = v.QuizRateGoodButton;
+
             v.QuizAnswerText = DesktopUiTheme.CreateText(
                 "QuizAnswerText", quizCard.transform, theme, string.Empty,
-                9.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
+                9.2f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
             v.QuizAnswerText.enableAutoSizing = true;
-            v.QuizAnswerText.fontSizeMin = 8.2f;
-            v.QuizAnswerText.fontSizeMax = 9.5f;
+            v.QuizAnswerText.fontSizeMin = 8.0f;
+            v.QuizAnswerText.fontSizeMax = 9.2f;
             v.QuizAnswerText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
+            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
 
             v.TabRagBody = col.gameObject;
+        }
+
+        internal static void UpdateQuizScoreAndDueBadge(WatchAlongRagModalView v, int correct, int total, int dueCount)
+        {
+            if (v == null) return;
+            if (v.QuizScoreText != null) v.QuizScoreText.text = $"Score: {correct} / {total}";
+            Color dueTone = dueCount > 0 ? DesktopUiTheme.AccentAmber : DesktopUiTheme.AccentEmerald;
+            if (v.QuizDueBadgeText != null)
+            {
+                v.QuizDueBadgeText.text = $"Due Today: {dueCount}";
+                v.QuizDueBadgeText.color = dueTone;
+            }
+            if (v.QuizDueBadgeBorder != null) v.QuizDueBadgeBorder.color = dueTone;
+        }
+
+        internal static void ResetFsrsRatingButtons(WatchAlongRagModalView v, Action<Button, bool, Color, Color> setHighlight)
+        {
+            if (v == null || setHighlight == null) return;
+            setHighlight(v.QuizRateAgainButton, false, DesktopUiTheme.AccentDanger, DesktopUiTheme.AccentDanger);
+            setHighlight(v.QuizRateHardButton, false, DesktopUiTheme.AccentAmber, DesktopUiTheme.AccentAmber);
+            setHighlight(v.QuizRateGoodButton, false, DesktopUiTheme.AccentEmerald, DesktopUiTheme.AccentEmerald);
+            setHighlight(v.QuizRateEasyButton, false, DesktopUiTheme.AccentCyan, DesktopUiTheme.AccentCyan);
         }
     }
 }

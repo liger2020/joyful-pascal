@@ -5,6 +5,8 @@ using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Activities;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Sync;
+using JoyfulPascal.Desktop.UI;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -364,6 +366,311 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(_service.GetDueCardCount(), Is.EqualTo(0));
             Assert.That(_service.RemoveDocument(docA.docId), Is.False);
             Assert.That(_storage.LoadRagKnowledgeStore().quizTotalCount, Is.EqualTo(totalBeforeDispose));
+        }
+
+        [Test]
+        public void LanSyncMergeEngine_MergeFsrsCards_IsCommutativeIdempotentAndRespectsBounds()
+        {
+            var local = new List<FsrsCardStateDto>
+            {
+                new FsrsCardStateDto
+                {
+                    cardKey = "rag_docA_c0",
+                    docId = "rag_docA",
+                    stabilityDays = 3.173f,
+                    difficulty = 5.28f,
+                    reps = 2,
+                    lapses = 0,
+                    state = "Review",
+                    lastReviewUtcMs = 1_765_600_000_000L,
+                    dueUtcMs = 1_765_874_147_200L,
+                    updatedAtUtcMs = 1_765_600_000_000L
+                },
+                new FsrsCardStateDto
+                {
+                    cardKey = "rag_docA_c1",
+                    docId = "",
+                    stabilityDays = 1.2f,
+                    difficulty = 6.0f,
+                    reps = 1,
+                    lapses = 2,
+                    state = "Relearning",
+                    lastReviewUtcMs = 1_765_500_000_000L,
+                    dueUtcMs = 1_765_500_840_000L,
+                    updatedAtUtcMs = 1_765_500_000_000L
+                }
+            };
+
+            var remote = new List<FsrsCardStateDto>
+            {
+                // Case-insensitive match, newer updatedAtUtcMs wins schedule while keeping monotonic max(reps/lapses)
+                new FsrsCardStateDto
+                {
+                    cardKey = "RAG_DOCA_C0",
+                    docId = "rag_docA",
+                    stabilityDays = 7.45f,
+                    difficulty = 4.92f,
+                    reps = 1,
+                    lapses = 1,
+                    state = "Review",
+                    lastReviewUtcMs = 1_765_650_000_000L,
+                    dueUtcMs = 1_766_293_680_000L,
+                    updatedAtUtcMs = 1_765_650_000_000L
+                },
+                // Same timestamp tie-break, carries docId when winner had empty docId
+                new FsrsCardStateDto
+                {
+                    cardKey = "rag_docA_c1",
+                    docId = "rag_docA",
+                    stabilityDays = 1.2f,
+                    difficulty = 6.0f,
+                    reps = 1,
+                    lapses = 1,
+                    state = "Relearning",
+                    lastReviewUtcMs = 1_765_500_000_000L,
+                    dueUtcMs = 1_765_500_840_000L,
+                    updatedAtUtcMs = 1_765_500_000_000L
+                },
+                new FsrsCardStateDto
+                {
+                    cardKey = "rag_docB_c0",
+                    docId = "rag_docB",
+                    stabilityDays = 5.83f,
+                    difficulty = 3.22f,
+                    reps = 1,
+                    lapses = 0,
+                    state = "Review",
+                    lastReviewUtcMs = 1_765_700_000_000L,
+                    dueUtcMs = 1_766_203_712_000L,
+                    updatedAtUtcMs = 1_765_700_000_000L
+                }
+            };
+
+            List<FsrsCardStateDto> ab = LanSyncMergeEngine.MergeFsrsCards(local, remote);
+            List<FsrsCardStateDto> ba = LanSyncMergeEngine.MergeFsrsCards(remote, local);
+            List<FsrsCardStateDto> abb = LanSyncMergeEngine.MergeFsrsCards(ab, remote);
+            List<FsrsCardStateDto> aba = LanSyncMergeEngine.MergeFsrsCards(ab, local);
+
+            Assert.That(ab.Count, Is.EqualTo(3));
+            Assert.That(ba.Count, Is.EqualTo(3));
+            Assert.That(abb.Count, Is.EqualTo(3));
+            Assert.That(aba.Count, Is.EqualTo(3));
+
+            for (int i = 0; i < ab.Count; i++)
+            {
+                AssertFsrsEqual(ab[i], ba[i], "Commutativity failed at index " + i);
+                AssertFsrsEqual(ab[i], abb[i], "Right-idempotency failed at index " + i);
+                AssertFsrsEqual(ab[i], aba[i], "Left-idempotency failed at index " + i);
+            }
+
+            FsrsCardStateDto c0 = ab.Find(c => string.Equals(c.cardKey, "rag_docA_c0", StringComparison.OrdinalIgnoreCase));
+            Assert.That(c0.stabilityDays, Is.EqualTo(7.45f).Within(1e-4f));
+            Assert.That(c0.reps, Is.EqualTo(2), "Monotonic max(reps) must be preserved.");
+            Assert.That(c0.lapses, Is.EqualTo(1), "Monotonic max(lapses) must be preserved.");
+
+            FsrsCardStateDto c1 = ab.Find(c => string.Equals(c.cardKey, "rag_docA_c1", StringComparison.OrdinalIgnoreCase));
+            Assert.That(c1.docId, Is.EqualTo("rag_docA"), "Non-empty docId from loser must fill blank winner docId.");
+            Assert.That(c1.lapses, Is.EqualTo(2));
+
+            // Full bundle merge + JSON export/import + legacy bundle compatibility
+            var bundleA = new CompanionBackupBundleDto { exportedAtMs = 1_765_600_000_000L, fsrsCards = local };
+            var bundleB = new CompanionBackupBundleDto { exportedAtMs = 1_765_700_000_000L, fsrsCards = remote };
+            CompanionBackupBundleDto mergedBundle = LanSyncMergeEngine.MergeBundles(bundleA, bundleB, out LanSyncMergeReport report);
+            Assert.That(report.FsrsCardsMerged, Is.EqualTo(3));
+            Assert.That(report.ToSummaryString(), Does.Contain("3 study cards"));
+
+            string json = CompanionBackupSerializer.ExportJson(mergedBundle, prettyPrint: false);
+            Assert.That(CompanionBackupSerializer.TryImportJson(json, out CompanionBackupBundleDto roundTrip, out string err), Is.True, err);
+            Assert.That(roundTrip.fsrsCards.Count, Is.EqualTo(3));
+            AssertFsrsEqual(mergedBundle.fsrsCards[0], roundTrip.fsrsCards[0], "JSON round-trip mismatch");
+
+            // Legacy bundle omitting fsrsCards still imports cleanly
+            string legacyJson = "{\"schemaVersion\":2,\"exportedAtMs\":1765600000000,\"settings\":{},\"pinnedMemories\":[],\"memoryBlocks\":[],\"chatHistory\":[]}";
+            Assert.That(CompanionBackupSerializer.TryImportJson(legacyJson, out CompanionBackupBundleDto legacyBundle, out string legacyErr), Is.True, legacyErr);
+            Assert.That(legacyBundle.fsrsCards.Count, Is.EqualTo(0));
+
+            // Associativity: (a U b) U c == a U (b U c) on mixed reps/lapses/docId triple
+            var cardA = new FsrsCardStateDto { cardKey = "k_assoc", docId = "docA", stabilityDays = 5.0f, difficulty = 5.0f, reps = 2, lapses = 0, state = "Review", lastReviewUtcMs = 100L, dueUtcMs = 200L, updatedAtUtcMs = 100L };
+            var cardB = new FsrsCardStateDto { cardKey = "k_assoc", docId = "", stabilityDays = 2.0f, difficulty = 5.0f, reps = 1, lapses = 2, state = "Review", lastReviewUtcMs = 100L, dueUtcMs = 200L, updatedAtUtcMs = 100L };
+            var cardC = new FsrsCardStateDto { cardKey = "k_assoc", docId = "docB", stabilityDays = 1.0f, difficulty = 5.0f, reps = 2, lapses = 1, state = "Review", lastReviewUtcMs = 100L, dueUtcMs = 200L, updatedAtUtcMs = 100L };
+            List<FsrsCardStateDto> leftAssoc = LanSyncMergeEngine.MergeFsrsCards(
+                LanSyncMergeEngine.MergeFsrsCards(new List<FsrsCardStateDto> { cardA }, new List<FsrsCardStateDto> { cardB }),
+                new List<FsrsCardStateDto> { cardC });
+            List<FsrsCardStateDto> rightAssoc = LanSyncMergeEngine.MergeFsrsCards(
+                new List<FsrsCardStateDto> { cardA },
+                LanSyncMergeEngine.MergeFsrsCards(new List<FsrsCardStateDto> { cardB }, new List<FsrsCardStateDto> { cardC }));
+            AssertFsrsEqual(leftAssoc[0], rightAssoc[0], "Associativity violated");
+            Assert.That(leftAssoc[0].reps, Is.EqualTo(2));
+            Assert.That(leftAssoc[0].lapses, Is.EqualTo(2));
+            Assert.That(leftAssoc[0].docId, Is.EqualTo("docB"));
+
+            // Interval formatting boundaries (avoid "60m", "24h", "10.0d")
+            Assert.That(WatchAlongRagModalView.FormatFsrsInterval(59L * 60_000L + 40_000L), Is.EqualTo("1h"));
+            Assert.That(WatchAlongRagModalView.FormatFsrsInterval(23L * 3_600_000L + 2_400_000L), Is.EqualTo("1.0d"));
+            Assert.That(WatchAlongRagModalView.FormatFsrsInterval((long)(9.96 * 86_400_000L)), Is.EqualTo("10d"));
+        }
+
+        [Test]
+        public void DesktopStateRepository_SyncBackupBundle_PreservesLocalChunksAndRemoteFsrsCards()
+        {
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), _clock, bus);
+            using var rag = new LocalRagStudyService(repo, llmProvider: null, eventBus: bus, clock: _clock);
+
+            RagDocumentRecordDto localDoc = rag.IngestText(
+                "local_notes.md",
+                "# Matrices\nInvertible matrices always have non-zero determinants in linear algebra.",
+                "md",
+                out string err);
+            Assert.That(localDoc, Is.Not.Null, err);
+            RagQuizCardDto localCard = rag.GenerateQuizCard(localDoc.docId);
+            FsrsCardStateDto localReviewed = rag.ReviewQuizCard(localCard, FsrsRating.Good);
+            Assert.That(localReviewed, Is.Not.Null);
+
+            int ragEvents = 0;
+            bus.Subscribe<RagIndexUpdatedEvent>(_ => ragEvents++);
+
+            var remoteBundle = new CompanionBackupBundleDto
+            {
+                exportedAtMs = _clock.UtcNowMs + 60_000L,
+                ragDocuments = new List<RagDocumentSummaryDto>
+                {
+                    new RagDocumentSummaryDto
+                    {
+                        docId = "rag_android_only",
+                        fileName = "mobile_notes.md",
+                        contentHash = "aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff66667777888899990000",
+                        sourceKind = "md",
+                        chunkCount = 2,
+                        indexedAtMs = _clock.UtcNowMs
+                    }
+                },
+                fsrsCards = new List<FsrsCardStateDto>
+                {
+                    new FsrsCardStateDto
+                    {
+                        cardKey = localReviewed.cardKey,
+                        docId = localDoc.docId,
+                        stabilityDays = 11.5f,
+                        difficulty = 4.2f,
+                        reps = 3,
+                        lapses = 0,
+                        state = "Review",
+                        lastReviewUtcMs = _clock.UtcNowMs + 30_000L,
+                        dueUtcMs = _clock.UtcNowMs + 11L * 86_400_000L,
+                        updatedAtUtcMs = _clock.UtcNowMs + 30_000L
+                    },
+                    new FsrsCardStateDto
+                    {
+                        cardKey = "rag_android_only_c0",
+                        docId = "rag_android_only",
+                        stabilityDays = 2.4f,
+                        difficulty = 5.5f,
+                        reps = 1,
+                        lapses = 0,
+                        state = "Review",
+                        lastReviewUtcMs = _clock.UtcNowMs + 10_000L,
+                        dueUtcMs = _clock.UtcNowMs + 2L * 86_400_000L,
+                        updatedAtUtcMs = _clock.UtcNowMs + 10_000L
+                    }
+                }
+            };
+
+            CompanionBackupBundleDto merged = LanSyncMergeEngine.MergeBundles(repo.ExportBackupBundle(), remoteBundle, out _);
+            repo.ApplyBackupBundle(merged);
+
+            RagKnowledgeStoreDto after = repo.LoadRagKnowledgeStore();
+            Assert.That(after.documents.Count, Is.EqualTo(1), "Local document chunks must be preserved untouched.");
+            Assert.That(after.documents[0].chunks.Count, Is.EqualTo(localDoc.chunks.Count));
+            Assert.That(after.syncedRemoteSummaries.Count, Is.EqualTo(1));
+            Assert.That(after.syncedRemoteSummaries[0].docId, Is.EqualTo("rag_android_only"));
+            Assert.That(after.fsrsCards.Count, Is.EqualTo(2), "Both local updated card and remote-doc FSRS card must be preserved.");
+            Assert.That(after.fsrsCards.Find(c => c.cardKey == localReviewed.cardKey).reps, Is.EqualTo(3));
+            Assert.That(after.fsrsCards.Find(c => c.cardKey == "rag_android_only_c0"), Is.Not.Null);
+            Assert.That(ragEvents, Is.GreaterThanOrEqualTo(1));
+
+            CompanionBackupBundleDto reExported = repo.ExportBackupBundle();
+            Assert.That(reExported.ragDocuments.Count, Is.EqualTo(2));
+            Assert.That(reExported.fsrsCards.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void DesktopWatchAlongRagUi_ShowsDueTodayBadgeAndAllFourFsrsRatingButtons()
+        {
+            var camGo = new GameObject("FsrsUiTestCam");
+            camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+
+            var bus = new CompanionEventBus();
+            var repo = new DesktopStateRepository(_tempDir, new DpapiCryptoProvider(), _clock, bus);
+            using var rag = new LocalRagStudyService(repo, llmProvider: null, eventBus: bus, clock: _clock);
+            var ctx = new CompanionContext(_clock, bus);
+            ctx.RegisterService<ICompanionStorage>(repo);
+            ctx.RegisterService(rag);
+
+            var ui = new DesktopCompanionUi();
+            ui.Initialize(ctx);
+            try
+            {
+                RagDocumentRecordDto doc = rag.IngestText(
+                    "fsrs_ui_notes.md",
+                    "# Section One\n" +
+                    "Photogrammetry reconstructs textured three dimensional geometry from overlapping calibrated studio cameras.\n" +
+                    "# Section Two\n" +
+                    "Spaced repetition schedules flashcards right before memory decay reaches the forgetting threshold.",
+                    "md",
+                    out string err);
+                Assert.That(doc, Is.Not.Null, err);
+                Assert.That(doc.chunks.Count, Is.EqualTo(2));
+
+                ui.OpenWatchAlongAndRagModal(1);
+                WatchAlongRagModalView v = ui.View.WatchAlongRagView;
+                Assert.That(v.QuizDueBadgeText, Is.Not.Null);
+                Assert.That(v.QuizRateAgainButton, Is.Not.Null);
+                Assert.That(v.QuizRateHardButton, Is.Not.Null);
+                Assert.That(v.QuizRateGoodButton, Is.Not.Null);
+                Assert.That(v.QuizRateEasyButton, Is.Not.Null);
+                Assert.That(v.QuizDueBadgeText.text, Is.EqualTo("Due Today: 2"));
+
+                // Hard rating schedules future review -> Due Today drops from 2 to 1
+                v.QuizMeButton.onClick.Invoke();
+                v.QuizRateHardButton.onClick.Invoke();
+                Assert.That(v.QuizAnswerText.text, Does.StartWith("Hard (next: "));
+                Assert.That(v.QuizScoreText.text, Is.EqualTo("Score: 1 / 1"));
+                Assert.That(v.QuizDueBadgeText.text, Is.EqualTo("Due Today: 1"));
+
+                // Easy rating schedules second card -> Due Today drops from 1 to 0
+                v.QuizMeButton.onClick.Invoke();
+                v.QuizRateEasyButton.onClick.Invoke();
+                Assert.That(v.QuizAnswerText.text, Does.StartWith("Easy (next: "));
+                Assert.That(v.QuizScoreText.text, Is.EqualTo("Score: 2 / 2"));
+                Assert.That(v.QuizDueBadgeText.text, Is.EqualTo("Due Today: 0"));
+
+                // Again rating flags lapse and updates Score without incrementing correct count
+                v.QuizMeButton.onClick.Invoke();
+                v.QuizRateAgainButton.onClick.Invoke();
+                Assert.That(v.QuizAnswerText.text, Does.StartWith("Again (next: "));
+                Assert.That(v.QuizScoreText.text, Is.EqualTo("Score: 2 / 3"));
+            }
+            finally
+            {
+                ui.Shutdown();
+                UnityEngine.Object.DestroyImmediate(camGo);
+            }
+        }
+
+        private static void AssertFsrsEqual(FsrsCardStateDto a, FsrsCardStateDto b, string message)
+        {
+            Assert.That(b.cardKey, Is.EqualTo(a.cardKey), message + " (cardKey)");
+            Assert.That(b.docId, Is.EqualTo(a.docId), message + " (docId)");
+            Assert.That(b.stabilityDays, Is.EqualTo(a.stabilityDays).Within(1e-3f), message + " (stabilityDays)");
+            Assert.That(b.difficulty, Is.EqualTo(a.difficulty).Within(1e-3f), message + " (difficulty)");
+            Assert.That(b.reps, Is.EqualTo(a.reps), message + " (reps)");
+            Assert.That(b.lapses, Is.EqualTo(a.lapses), message + " (lapses)");
+            Assert.That(b.state, Is.EqualTo(a.state), message + " (state)");
+            Assert.That(b.lastReviewUtcMs, Is.EqualTo(a.lastReviewUtcMs), message + " (lastReviewUtcMs)");
+            Assert.That(b.dueUtcMs, Is.EqualTo(a.dueUtcMs), message + " (dueUtcMs)");
+            Assert.That(b.updatedAtUtcMs, Is.EqualTo(a.updatedAtUtcMs), message + " (updatedAtUtcMs)");
         }
     }
 }

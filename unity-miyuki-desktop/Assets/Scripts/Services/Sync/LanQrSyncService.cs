@@ -480,6 +480,17 @@ namespace JoyfulPascal.Desktop.Sync
                                             merged.companionBondState.Clone(),
                                             isExternalSync: true));
                                     }
+                                    RagKnowledgeStoreDto ragStore = _storage.LoadRagKnowledgeStore();
+                                    int totalChunks = 0;
+                                    for (int i = 0; i < ragStore.documents.Count; i++)
+                                    {
+                                        totalChunks += ragStore.documents[i]?.chunks?.Count ?? 0;
+                                    }
+                                    _eventBus.Publish(new RagIndexUpdatedEvent(
+                                        ragStore.documents.Count,
+                                        totalChunks,
+                                        ragStore.ragChatContextEnabled,
+                                        $"Synced {ragStore.fsrsCards.Count} FSRS cards."));
                                 }
 
                                 PublishStateChanged();

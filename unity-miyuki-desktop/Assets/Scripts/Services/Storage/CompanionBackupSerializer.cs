@@ -86,6 +86,7 @@ namespace JoyfulPascal.Desktop.Storage
             };
             root["creatorPacks"] = SerializeModPacks(safe.creatorPacks);
             root["companionBondState"] = SerializeCompanionBondState(safe.companionBondState);
+            root["fsrsCards"] = SerializeFsrsCards(safe.fsrsCards);
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -145,7 +146,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("desktopSettings") ||
                                         root.ContainsKey("reminders") ||
                                         root.ContainsKey("quickNotes") ||
-                                        root.ContainsKey("companionBondState");
+                                        root.ContainsKey("companionBondState") ||
+                                        root.ContainsKey("fsrsCards");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -176,7 +178,8 @@ namespace JoyfulPascal.Desktop.Storage
                 ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments")),
                 photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries")),
                 creatorPacks = ParseModPacks(GetArray(root, "creatorPacks")),
-                companionBondState = ParseCompanionBondState(GetObject(root, "companionBondState"))
+                companionBondState = ParseCompanionBondState(GetObject(root, "companionBondState")),
+                fsrsCards = ParseFsrsCards(GetArray(root, "fsrsCards"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -236,7 +239,8 @@ namespace JoyfulPascal.Desktop.Storage
                 ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments),
                 photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries),
                 creatorPacks = SanitizeModPacks(src.creatorPacks),
-                companionBondState = SanitizeCompanionBondState(src.companionBondState)
+                companionBondState = SanitizeCompanionBondState(src.companionBondState),
+                fsrsCards = SanitizeFsrsCards(src.fsrsCards)
             };
         }
 
@@ -1972,43 +1976,39 @@ namespace JoyfulPascal.Desktop.Storage
                 }
             }
 
-            if (src.fsrsCards != null)
+            if (src.syncedRemoteSummaries != null)
             {
-                var seenCardKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < src.fsrsCards.Count && safe.fsrsCards.Count < MaxRagChunks; i++)
+                var seenRemoteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < src.syncedRemoteSummaries.Count && safe.syncedRemoteSummaries.Count < MaxRagDocuments; i++)
                 {
-                    FsrsCardStateDto rawCard = src.fsrsCards[i];
-                    if (rawCard == null) continue;
-
-                    string cardKey = SanitizeFsrsCardKey(rawCard.cardKey);
-                    if (cardKey.Length == 0 || !seenCardKeys.Add(cardKey)) continue;
-
-                    string cardDocId = CleanString(rawCard.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
-                    if (cardDocId.Length > 0 && !seenDocIds.Contains(cardDocId)) continue;
-
-                    float stability = float.IsNaN(rawCard.stabilityDays) || float.IsInfinity(rawCard.stabilityDays)
-                        ? 0f
-                        : Math.Clamp(rawCard.stabilityDays, 0f, 3650.0f);
-                    float difficulty = float.IsNaN(rawCard.difficulty) || float.IsInfinity(rawCard.difficulty)
-                        ? 5.0f
-                        : Math.Clamp(rawCard.difficulty, 1.0f, 10.0f);
-                    string state = NormalizeFsrsState(rawCard.state);
-
-                    safe.fsrsCards.Add(new FsrsCardStateDto
+                    RagDocumentSummaryDto rawSum = src.syncedRemoteSummaries[i];
+                    if (rawSum == null) continue;
+                    string rDocId = CleanString(rawSum.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    string rFileName = CleanString(rawSum.fileName, string.Empty, MaxTitleLength, allowNewlines: false);
+                    if (rDocId.Length == 0 || rFileName.Length == 0) continue;
+                    string rHash = CleanString(rawSum.contentHash, string.Empty, 128, allowNewlines: false);
+                    if (seenDocIds.Contains(rDocId) || (rHash.Length > 0 && seenHashes.Contains(rHash))) continue;
+                    string dedupKey = rHash.Length > 0 ? rHash : rDocId;
+                    if (!seenRemoteKeys.Add(dedupKey)) continue;
+                    safe.syncedRemoteSummaries.Add(new RagDocumentSummaryDto
                     {
-                        cardKey = cardKey,
-                        docId = cardDocId,
-                        stabilityDays = stability,
-                        difficulty = difficulty,
-                        reps = Math.Max(0, rawCard.reps),
-                        lapses = Math.Max(0, rawCard.lapses),
-                        state = state,
-                        lastReviewUtcMs = Math.Max(0L, rawCard.lastReviewUtcMs),
-                        dueUtcMs = Math.Max(0L, rawCard.dueUtcMs),
-                        updatedAtUtcMs = Math.Max(0L, rawCard.updatedAtUtcMs)
+                        docId = rDocId,
+                        fileName = rFileName,
+                        contentHash = rHash,
+                        sourceKind = CleanString(rawSum.sourceKind, "txt", 32, allowNewlines: false),
+                        chunkCount = Math.Clamp(rawSum.chunkCount, 0, MaxRagChunks),
+                        indexedAtMs = Math.Max(0L, rawSum.indexedAtMs)
                     });
                 }
             }
+
+            var knownDocIds = new HashSet<string>(seenDocIds, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < safe.syncedRemoteSummaries.Count; i++)
+            {
+                knownDocIds.Add(safe.syncedRemoteSummaries[i].docId);
+            }
+
+            safe.fsrsCards = SanitizeFsrsCards(src.fsrsCards, allowedDocIds: knownDocIds, maxItems: MaxRagChunks);
 
             return safe;
         }
@@ -2018,7 +2018,107 @@ namespace JoyfulPascal.Desktop.Storage
             return CleanString(rawKey, string.Empty, MaxShortStringLength, allowNewlines: false);
         }
 
-        private static string NormalizeFsrsState(string rawState)
+        public static FsrsCardStateDto SanitizeFsrsCard(FsrsCardStateDto rawCard)
+        {
+            if (rawCard == null) return null;
+            string cardKey = SanitizeFsrsCardKey(rawCard.cardKey);
+            if (cardKey.Length == 0) return null;
+
+            string cardDocId = CleanString(rawCard.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
+            float stability = float.IsNaN(rawCard.stabilityDays) || float.IsInfinity(rawCard.stabilityDays)
+                ? 0f
+                : (float)Math.Round(Math.Clamp(rawCard.stabilityDays, 0f, 3650.0f), 4, MidpointRounding.AwayFromZero);
+            if (stability == 0f) stability = 0f;
+            float difficulty = float.IsNaN(rawCard.difficulty) || float.IsInfinity(rawCard.difficulty)
+                ? 5.0f
+                : (float)Math.Round(Math.Clamp(rawCard.difficulty, 1.0f, 10.0f), 4, MidpointRounding.AwayFromZero);
+
+            return new FsrsCardStateDto
+            {
+                cardKey = cardKey,
+                docId = cardDocId,
+                stabilityDays = stability,
+                difficulty = difficulty,
+                reps = Math.Max(0, rawCard.reps),
+                lapses = Math.Max(0, rawCard.lapses),
+                state = NormalizeFsrsState(rawCard.state),
+                lastReviewUtcMs = Math.Max(0L, rawCard.lastReviewUtcMs),
+                dueUtcMs = Math.Max(0L, rawCard.dueUtcMs),
+                updatedAtUtcMs = Math.Max(0L, rawCard.updatedAtUtcMs)
+            };
+        }
+
+        public static List<FsrsCardStateDto> SanitizeFsrsCards(
+            IEnumerable<FsrsCardStateDto> input,
+            HashSet<string> allowedDocIds = null,
+            int maxItems = MaxRagChunks)
+        {
+            var result = new List<FsrsCardStateDto>();
+            if (input == null || maxItems <= 0) return result;
+
+            var seenCardKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FsrsCardStateDto rawCard in input)
+            {
+                if (result.Count >= maxItems) break;
+                FsrsCardStateDto clean = SanitizeFsrsCard(rawCard);
+                if (clean == null || !seenCardKeys.Add(clean.cardKey)) continue;
+                if (allowedDocIds != null && clean.docId.Length > 0 && !allowedDocIds.Contains(clean.docId)) continue;
+                result.Add(clean);
+            }
+            return result;
+        }
+
+        public static List<FsrsCardStateDto> ParseFsrsCards(List<object> arr)
+        {
+            var list = new List<FsrsCardStateDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count && list.Count < MaxRagChunks; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> obj) continue;
+                FsrsCardStateDto clean = SanitizeFsrsCard(new FsrsCardStateDto
+                {
+                    cardKey = ReadString(obj, "cardKey", string.Empty),
+                    docId = ReadString(obj, "docId", string.Empty),
+                    stabilityDays = ReadFloat(obj, "stabilityDays", 0f),
+                    difficulty = ReadFloat(obj, "difficulty", 5.0f),
+                    reps = ReadInt(obj, "reps", 0, 0, int.MaxValue),
+                    lapses = ReadInt(obj, "lapses", 0, 0, int.MaxValue),
+                    state = ReadString(obj, "state", "New"),
+                    lastReviewUtcMs = ReadLong(obj, "lastReviewUtcMs", 0L, 0L, long.MaxValue),
+                    dueUtcMs = ReadLong(obj, "dueUtcMs", 0L, 0L, long.MaxValue),
+                    updatedAtUtcMs = ReadLong(obj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+                });
+                if (clean != null) list.Add(clean);
+            }
+            return SanitizeFsrsCards(list);
+        }
+
+        public static List<object> SerializeFsrsCards(List<FsrsCardStateDto> cards)
+        {
+            List<FsrsCardStateDto> safe = SanitizeFsrsCards(cards);
+            var list = new List<object>(safe.Count);
+            for (int i = 0; i < safe.Count; i++)
+            {
+                FsrsCardStateDto c = safe[i];
+                list.Add(new Dictionary<string, object>
+                {
+                    { "cardKey", c.cardKey },
+                    { "docId", c.docId },
+                    { "stabilityDays", Math.Round(c.stabilityDays, 4, MidpointRounding.AwayFromZero) },
+                    { "difficulty", Math.Round(c.difficulty, 4, MidpointRounding.AwayFromZero) },
+                    { "reps", c.reps },
+                    { "lapses", c.lapses },
+                    { "state", c.state },
+                    { "lastReviewUtcMs", c.lastReviewUtcMs },
+                    { "dueUtcMs", c.dueUtcMs },
+                    { "updatedAtUtcMs", c.updatedAtUtcMs }
+                });
+            }
+            return list;
+        }
+
+        public static string NormalizeFsrsState(string rawState)
         {
             if (string.IsNullOrWhiteSpace(rawState)) return "New";
             string trimmed = rawState.Trim();

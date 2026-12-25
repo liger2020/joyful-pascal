@@ -2,6 +2,7 @@ package com.joyfulpascal.companion.data
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import kotlin.math.floor
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -136,39 +137,17 @@ internal class RagKnowledgeStoreManager(
         }
       }
 
-      val seenCardKeys = HashSet<String>()
-      val cleanFsrsCards = ArrayList<FsrsCardState>(minOf(input.fsrsCards.size, MAX_RAG_CHUNKS))
-      for (rawCard in input.fsrsCards) {
-        if (cleanFsrsCards.size >= MAX_RAG_CHUNKS) break
-        val cardKey = cleanString(rawCard.cardKey, "", MAX_DOC_ID_LEN, allowNewlines = false)
-        if (cardKey.isEmpty() || !seenCardKeys.add(cardKey.lowercase())) continue
-        val cardDocId = cleanString(rawCard.docId, "", MAX_DOC_ID_LEN, allowNewlines = false)
-        if (cardDocId.isNotEmpty() && cardDocId.lowercase() !in seenDocIds) continue
-        val safeStability = if (rawCard.stabilityDays.isNaN() || rawCard.stabilityDays.isInfinite()) {
-          0f
-        } else {
-          rawCard.stabilityDays.coerceIn(0f, 3650.0f)
-        }
-        val safeDifficulty = if (rawCard.difficulty.isNaN() || rawCard.difficulty.isInfinite()) {
-          5.0f
-        } else {
-          rawCard.difficulty.coerceIn(1.0f, 10.0f)
-        }
-        cleanFsrsCards.add(
-          FsrsCardState(
-            cardKey = cardKey,
-            docId = cardDocId,
-            stabilityDays = safeStability,
-            difficulty = safeDifficulty,
-            reps = rawCard.reps.coerceAtLeast(0),
-            lapses = rawCard.lapses.coerceAtLeast(0),
-            state = normalizeFsrsState(rawCard.state),
-            lastReviewUtcMs = rawCard.lastReviewUtcMs.coerceAtLeast(0L),
-            dueUtcMs = rawCard.dueUtcMs.coerceAtLeast(0L),
-            updatedAtUtcMs = rawCard.updatedAtUtcMs.coerceAtLeast(0L)
-          )
-        )
+      val knownDocIds = HashSet<String>(seenDocIds.size + cleanRemote.size)
+      knownDocIds.addAll(seenDocIds)
+      for (remoteSum in cleanRemote) {
+        knownDocIds.add(remoteSum.docId.lowercase())
       }
+
+      val cleanFsrsCards = sanitizeFsrsCards(
+        cards = input.fsrsCards,
+        allowedDocIds = knownDocIds,
+        maxItems = MAX_RAG_CHUNKS
+      )
 
       return RagKnowledgeStore(
         version = input.version.coerceAtLeast(1),
@@ -181,7 +160,59 @@ internal class RagKnowledgeStoreManager(
       )
     }
 
-    private fun normalizeFsrsState(rawState: String): String = when (rawState.trim().lowercase()) {
+    fun sanitizeFsrsCard(rawCard: FsrsCardState): FsrsCardState? {
+      val cardKey = cleanString(rawCard.cardKey, "", MAX_DOC_ID_LEN, allowNewlines = false)
+      if (cardKey.isEmpty()) return null
+      val cardDocId = cleanString(rawCard.docId, "", MAX_DOC_ID_LEN, allowNewlines = false)
+      val rawStability = if (rawCard.stabilityDays.isNaN() || rawCard.stabilityDays.isInfinite()) {
+        0f
+      } else {
+        rawCard.stabilityDays.coerceIn(0f, 3650.0f)
+      }
+      val safeStabilityRounded = (floor(rawStability.toDouble() * 10000.0 + 0.5) / 10000.0).toFloat()
+      val safeStability = if (safeStabilityRounded == 0f) 0f else safeStabilityRounded
+      val rawDifficulty = if (rawCard.difficulty.isNaN() || rawCard.difficulty.isInfinite()) {
+        5.0f
+      } else {
+        rawCard.difficulty.coerceIn(1.0f, 10.0f)
+      }
+      val safeDifficulty = (floor(rawDifficulty.toDouble() * 10000.0 + 0.5) / 10000.0).toFloat()
+      return FsrsCardState(
+        cardKey = cardKey,
+        docId = cardDocId,
+        stabilityDays = safeStability,
+        difficulty = safeDifficulty,
+        reps = rawCard.reps.coerceAtLeast(0),
+        lapses = rawCard.lapses.coerceAtLeast(0),
+        state = normalizeFsrsState(rawCard.state),
+        lastReviewUtcMs = rawCard.lastReviewUtcMs.coerceAtLeast(0L),
+        dueUtcMs = rawCard.dueUtcMs.coerceAtLeast(0L),
+        updatedAtUtcMs = rawCard.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
+
+    fun sanitizeFsrsCards(
+      cards: List<FsrsCardState>,
+      allowedDocIds: Set<String>? = null,
+      maxItems: Int = MAX_RAG_CHUNKS
+    ): List<FsrsCardState> {
+      val cap = maxItems.coerceAtLeast(0)
+      val allowedLower = allowedDocIds?.mapTo(HashSet(allowedDocIds.size)) { it.lowercase() }
+      val seenCardKeys = HashSet<String>()
+      val cleanFsrsCards = ArrayList<FsrsCardState>(minOf(cards.size, cap))
+      for (rawCard in cards) {
+        if (cleanFsrsCards.size >= cap) break
+        val clean = sanitizeFsrsCard(rawCard) ?: continue
+        if (!seenCardKeys.add(clean.cardKey.lowercase())) continue
+        if (allowedLower != null && clean.docId.isNotEmpty() && clean.docId.lowercase() !in allowedLower) {
+          continue
+        }
+        cleanFsrsCards.add(clean)
+      }
+      return cleanFsrsCards
+    }
+
+    internal fun normalizeFsrsState(rawState: String): String = when (rawState.trim().lowercase()) {
       "learning" -> "Learning"
       "review" -> "Review"
       "relearning" -> "Relearning"

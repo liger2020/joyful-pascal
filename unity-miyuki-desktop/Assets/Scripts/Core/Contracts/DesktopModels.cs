@@ -924,6 +924,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<PhotoDiaryEntrySummaryDto> photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>();
         public List<ModPackSummaryDto> creatorPacks = new List<ModPackSummaryDto>();
         public CompanionBondStateDto companionBondState = CompanionBondStateDto.CreateDefault();
+        public List<FsrsCardStateDto> fsrsCards = new List<FsrsCardStateDto>();
     }
 
     /// <summary>

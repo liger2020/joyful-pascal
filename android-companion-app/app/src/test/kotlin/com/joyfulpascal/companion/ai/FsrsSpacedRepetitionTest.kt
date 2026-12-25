@@ -3,12 +3,15 @@ package com.joyfulpascal.companion.ai
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import com.joyfulpascal.companion.data.CompanionSyncBundle
 import com.joyfulpascal.companion.data.CryptoManager
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.data.FsrsCardState
+import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStore
 import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RagQuizCard
+import com.joyfulpascal.companion.sync.LanSyncMergeEngine
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.StudyCoachDelegate
 import java.io.File
@@ -407,6 +410,267 @@ class FsrsSpacedRepetitionTest {
     delegate.recordRagQuizAttempt(correct = true)
     val repsAfterDelegate = engine.loadStore().fsrsCards.first { it.cardKey.equals(card1.chunkId, ignoreCase = true) }.reps
     assertEquals(repsBeforeDelegate + 1, repsAfterDelegate)
+  }
+
+  @Test
+  fun lanSyncMergeEngine_mergeFsrsCards_isCommutativeIdempotentAndMatchesDesktop() {
+    val local = listOf(
+      FsrsCardState(
+        cardKey = "rag_docA_c0",
+        docId = "rag_docA",
+        stabilityDays = 3.173f,
+        difficulty = 5.28f,
+        reps = 2,
+        lapses = 0,
+        state = "Review",
+        lastReviewUtcMs = 1_765_600_000_000L,
+        dueUtcMs = 1_765_874_147_200L,
+        updatedAtUtcMs = 1_765_600_000_000L
+      ),
+      FsrsCardState(
+        cardKey = "rag_docA_c1",
+        docId = "",
+        stabilityDays = 1.2f,
+        difficulty = 6.0f,
+        reps = 1,
+        lapses = 2,
+        state = "Relearning",
+        lastReviewUtcMs = 1_765_500_000_000L,
+        dueUtcMs = 1_765_500_840_000L,
+        updatedAtUtcMs = 1_765_500_000_000L
+      )
+    )
+    val remote = listOf(
+      FsrsCardState(
+        cardKey = "RAG_DOCA_C0",
+        docId = "rag_docA",
+        stabilityDays = 7.45f,
+        difficulty = 4.92f,
+        reps = 1,
+        lapses = 1,
+        state = "Review",
+        lastReviewUtcMs = 1_765_650_000_000L,
+        dueUtcMs = 1_766_293_680_000L,
+        updatedAtUtcMs = 1_765_650_000_000L
+      ),
+      FsrsCardState(
+        cardKey = "rag_docA_c1",
+        docId = "rag_docA",
+        stabilityDays = 1.2f,
+        difficulty = 6.0f,
+        reps = 1,
+        lapses = 1,
+        state = "Relearning",
+        lastReviewUtcMs = 1_765_500_000_000L,
+        dueUtcMs = 1_765_500_840_000L,
+        updatedAtUtcMs = 1_765_500_000_000L
+      ),
+      FsrsCardState(
+        cardKey = "rag_docB_c0",
+        docId = "rag_docB",
+        stabilityDays = 5.83f,
+        difficulty = 3.22f,
+        reps = 1,
+        lapses = 0,
+        state = "Review",
+        lastReviewUtcMs = 1_765_700_000_000L,
+        dueUtcMs = 1_766_203_712_000L,
+        updatedAtUtcMs = 1_765_700_000_000L
+      )
+    )
+
+    val ab = LanSyncMergeEngine.mergeFsrsCards(local, remote)
+    val ba = LanSyncMergeEngine.mergeFsrsCards(remote, local)
+    val abb = LanSyncMergeEngine.mergeFsrsCards(ab, remote)
+    val aba = LanSyncMergeEngine.mergeFsrsCards(ab, local)
+
+    assertEquals(3, ab.size)
+    assertEquals(ab, ba)
+    assertEquals(ab, abb)
+    assertEquals(ab, aba)
+
+    val c0 = ab.first { it.cardKey.equals("rag_docA_c0", ignoreCase = true) }
+    assertEquals(7.45f, c0.stabilityDays, 1e-4f)
+    assertEquals(2, c0.reps)
+    assertEquals(1, c0.lapses)
+
+    val c1 = ab.first { it.cardKey.equals("rag_docA_c1", ignoreCase = true) }
+    assertEquals("rag_docA", c1.docId)
+    assertEquals(2, c1.lapses)
+
+    val (mergedBundle, report) = LanSyncMergeEngine.mergeBundles(
+      CompanionSyncBundle(exportedAtMs = 1_765_600_000_000L, fsrsCards = local),
+      CompanionSyncBundle(exportedAtMs = 1_765_700_000_000L, fsrsCards = remote)
+    )
+    assertEquals(3, mergedBundle.fsrsCards.size)
+    assertEquals(3, report.fsrsCardsCount)
+    assertTrue(report.toSummaryString().contains("3 study cards"))
+
+    // Associativity: (a U b) U c == a U (b U c) on mixed reps/lapses/docId triple
+    val cardA = FsrsCardState("k_assoc", "docA", 5.0f, 5.0f, 2, 0, "Review", 100L, 200L, 100L)
+    val cardB = FsrsCardState("k_assoc", "", 2.0f, 5.0f, 1, 2, "Review", 100L, 200L, 100L)
+    val cardC = FsrsCardState("k_assoc", "docB", 1.0f, 5.0f, 2, 1, "Review", 100L, 200L, 100L)
+    val leftAssoc = LanSyncMergeEngine.mergeFsrsCards(
+      LanSyncMergeEngine.mergeFsrsCards(listOf(cardA), listOf(cardB)),
+      listOf(cardC)
+    )
+    val rightAssoc = LanSyncMergeEngine.mergeFsrsCards(
+      listOf(cardA),
+      LanSyncMergeEngine.mergeFsrsCards(listOf(cardB), listOf(cardC))
+    )
+    assertEquals(leftAssoc, rightAssoc)
+    assertEquals(2, leftAssoc.first().reps)
+    assertEquals(2, leftAssoc.first().lapses)
+    assertEquals("docB", leftAssoc.first().docId)
+
+    // Mixed-case allowedDocIds in sanitizeFsrsCards
+    val mixedCaseFiltered = RagKnowledgeStoreManager.sanitizeFsrsCards(
+      listOf(FsrsCardState(cardKey = "k1", docId = "rag_MixedDoc", stabilityDays = -0.0f, difficulty = 5.12346f)),
+      allowedDocIds = setOf("RAG_MIXEDDOC")
+    )
+    assertEquals(1, mixedCaseFiltered.size)
+    assertEquals(0.0f, mixedCaseFiltered.first().stabilityDays, 0.0f)
+    assertEquals(5.1235f, mixedCaseFiltered.first().difficulty, 1e-5f)
+  }
+
+  @Test
+  fun lanSyncBundle_crossPlatformDesktopJson_andLocalCatchupPreservesFsrsReviews() {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    val desktopPayload = """
+      {
+        "schemaVersion": 2,
+        "exportedAtMs": 1765700000000,
+        "settings": {},
+        "pinnedMemories": [],
+        "memoryBlocks": [],
+        "chatHistory": [],
+        "ragDocuments": [
+          {
+            "docId": "rag_desktop_only",
+            "fileName": "desktop_guide.md",
+            "contentHash": "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+            "sourceKind": "md",
+            "chunkCount": 2,
+            "indexedAtMs": 1765650000000
+          }
+        ],
+        "fsrsCards": [
+          {
+            "cardKey": "rag_desktop_only_c0",
+            "docId": "rag_desktop_only",
+            "stabilityDays": 3.173,
+            "difficulty": 5.28,
+            "reps": 1,
+            "lapses": 0,
+            "state": "Review",
+            "lastReviewUtcMs": 1765650000000,
+            "dueUtcMs": 1765924147200,
+            "updatedAtUtcMs": 1765650000000
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val decoded = json.decodeFromString<CompanionSyncBundle>(desktopPayload)
+    assertEquals(1, decoded.fsrsCards.size)
+    assertEquals("rag_desktop_only_c0", decoded.fsrsCards.first().cardKey)
+    assertEquals(3.173f, decoded.fsrsCards.first().stabilityDays, 1e-4f)
+
+    // Legacy v2 payload without fsrsCards decodes cleanly
+    val legacyPayload = """{"schemaVersion":2,"exportedAtMs":1765600000000,"settings":{},"pinnedMemories":[],"memoryBlocks":[],"chatHistory":[]}"""
+    val decodedLegacy = json.decodeFromString<CompanionSyncBundle>(legacyPayload)
+    assertTrue(decodedLegacy.fsrsCards.isEmpty())
+
+    // Repository catchup preserves in-flight local review AND keeps remote-doc FSRS card
+    val (engine, repo) = createEngine()
+    val localDoc = engine.ingestText(
+      "phone_notes.md",
+      "# Calculus\nDerivatives measure instantaneous slopes along smooth continuous curves.",
+      "md"
+    ).getOrThrow()
+
+    val exportedBeforeFlight = repo.exportSyncBundle(nowMs = nowMs)
+
+    // Simulate user reviewing a local card while LAN sync is in flight
+    val card = engine.generateQuizCard(localDoc.docId)!!
+    val reviewedInFlight = engine.reviewQuizCard(card, FsrsRating.EASY)!!
+    assertEquals(1, reviewedInFlight.reps)
+
+    val mergedFromServer = LanSyncMergeEngine.mergeBundles(exportedBeforeFlight, decoded).first
+    val finalApplied = repo.applyMergedSyncBundleWithLocalCatchup(mergedFromServer, exportedBeforeFlight)
+
+    assertEquals(2, finalApplied.fsrsCards.size)
+    val stored = repo.loadRagKnowledgeStore()
+    assertEquals(1, stored.documents.size)
+    assertEquals(1, stored.syncedRemoteSummaries.size)
+    assertEquals(2, stored.fsrsCards.size)
+    assertTrue(stored.fsrsCards.any { it.cardKey == reviewedInFlight.cardKey && it.reps == 1 })
+    assertTrue(stored.fsrsCards.any { it.cardKey == "rag_desktop_only_c0" && it.docId == "rag_desktop_only" })
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun studyCoachDelegate_reviewRagQuizCard_updatesDueTodayCountAndFeedbackForAllRatings() {
+    val prefs = InMemorySharedPreferences()
+    val app = object : Application() {
+      override fun getApplicationContext(): Context = this
+      override fun getFilesDir(): File = tempDir
+      override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+    }
+    val repo = DataRepository(app, CryptoManager(context = null))
+    val engine = LocalRagStudyEngine(repo) { nowMs }
+    val doc = engine.ingestText(
+      "fsrs_ui_mobile.md",
+      "# Section Alpha\n" +
+        "Vulkan pipelines compile shader stages ahead of time to reduce frame hitching on mobile GPUs.\n" +
+        "# Section Beta\n" +
+        "Spaced repetition intervals expand exponentially when cards are recalled accurately.",
+      "md"
+    ).getOrThrow()
+    assertEquals(2, doc.chunks.size)
+
+    val uiState = MutableStateFlow(CompanionUiState())
+    val dispatcher = UnconfinedTestDispatcher()
+    val delegate = StudyCoachDelegate(
+      application = app,
+      scope = CoroutineScope(dispatcher),
+      ioDispatcher = dispatcher,
+      uiState = uiState,
+      ragStudyEngine = engine,
+      geminiNanoEngine = GeminiNanoEngine()
+    )
+
+    delegate.applyRagStore(engine.loadStore())
+    assertEquals(2, uiState.value.ragDueCardCount)
+
+    // Null activeQuizCard must NOT inflate quiz totals
+    delegate.reviewRagQuizCard(FsrsRating.GOOD)
+    assertEquals(0, uiState.value.ragQuizTotalCount)
+
+    delegate.generateRagQuiz(doc.docId)
+    assertNotNull(uiState.value.activeQuizCard)
+
+    delegate.reviewRagQuizCard(FsrsRating.HARD)
+    assertEquals(1, uiState.value.ragDueCardCount)
+    assertEquals(1, uiState.value.ragQuizCorrectCount)
+    assertEquals(1, uiState.value.ragQuizTotalCount)
+    assertTrue(uiState.value.ragLastFsrsFeedback.orEmpty().startsWith("Hard • Next review in "))
+
+    delegate.reviewRagQuizCard(FsrsRating.EASY)
+    assertEquals(0, uiState.value.ragDueCardCount)
+    assertEquals(2, uiState.value.ragQuizCorrectCount)
+    assertEquals(2, uiState.value.ragQuizTotalCount)
+    assertTrue(uiState.value.ragLastFsrsFeedback.orEmpty().startsWith("Easy • Next review in "))
+
+    delegate.reviewRagQuizCard(FsrsRating.AGAIN)
+    assertEquals(2, uiState.value.ragQuizCorrectCount)
+    assertEquals(3, uiState.value.ragQuizTotalCount)
+    assertTrue(uiState.value.ragLastFsrsFeedback.orEmpty().startsWith("Again • Next review in "))
+
+    // Interval rounding boundary checks matching Desktop 1:1
+    assertEquals("1h", StudyCoachDelegate.formatNextReviewInterval(59L * 60_000L + 40_000L))
+    assertEquals("1.0d", StudyCoachDelegate.formatNextReviewInterval(23L * 3_600_000L + 2_400_000L))
+    assertEquals("10d", StudyCoachDelegate.formatNextReviewInterval((9.96 * 86_400_000L).toLong()))
   }
 
   private class InMemorySharedPreferences : SharedPreferences {

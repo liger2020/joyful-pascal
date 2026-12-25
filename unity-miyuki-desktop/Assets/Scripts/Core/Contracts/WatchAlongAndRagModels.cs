@@ -419,6 +419,7 @@ namespace JoyfulPascal.Desktop.Storage
         public int quizCorrectCount;
         public int quizTotalCount;
         public List<RagDocumentRecordDto> documents = new List<RagDocumentRecordDto>();
+        public List<RagDocumentSummaryDto> syncedRemoteSummaries = new List<RagDocumentSummaryDto>();
         public List<FsrsCardStateDto> fsrsCards = new List<FsrsCardStateDto>();
 
         public RagKnowledgeStoreDto Clone()
@@ -430,6 +431,7 @@ namespace JoyfulPascal.Desktop.Storage
                 quizCorrectCount = quizCorrectCount,
                 quizTotalCount = quizTotalCount,
                 documents = new List<RagDocumentRecordDto>(documents != null ? documents.Count : 0),
+                syncedRemoteSummaries = new List<RagDocumentSummaryDto>(syncedRemoteSummaries != null ? syncedRemoteSummaries.Count : 0),
                 fsrsCards = new List<FsrsCardStateDto>(fsrsCards != null ? fsrsCards.Count : 0)
             };
             if (documents != null)
@@ -437,6 +439,13 @@ namespace JoyfulPascal.Desktop.Storage
                 for (int i = 0; i < documents.Count; i++)
                 {
                     if (documents[i] != null) copy.documents.Add(documents[i].Clone());
+                }
+            }
+            if (syncedRemoteSummaries != null)
+            {
+                for (int i = 0; i < syncedRemoteSummaries.Count; i++)
+                {
+                    if (syncedRemoteSummaries[i] != null) copy.syncedRemoteSummaries.Add(syncedRemoteSummaries[i].Clone());
                 }
             }
             if (fsrsCards != null)

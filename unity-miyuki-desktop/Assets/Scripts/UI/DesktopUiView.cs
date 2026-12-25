@@ -652,7 +652,7 @@ namespace JoyfulPascal.Desktop.UI
             PositionDrawer(DanceStudioModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(ImportCalibrationModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
             PositionDrawer(RosterGroupModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(404f, 456f));
-            PositionDrawer(WatchAlongRagModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(412f, 466f));
+            PositionDrawer(WatchAlongRagModalRect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(412f, 496f));
             PositionDrawer(CreativeStudioView?.Rect, studio, overlaySize: new Vector2(412f, 444f), studioSize: new Vector2(412f, 476f));
         }
 

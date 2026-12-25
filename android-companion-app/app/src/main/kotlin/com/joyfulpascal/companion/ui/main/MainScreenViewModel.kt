@@ -13,6 +13,7 @@ import com.joyfulpascal.companion.ai.CircadianRoutineSlot
 import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.CozyActivitiesSessionController
+import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.MiyukiStoryEngine
@@ -120,6 +121,8 @@ data class CompanionUiState(
   val ragChatContextEnabled: Boolean = true,
   val ragQuizCorrectCount: Int = 0,
   val ragQuizTotalCount: Int = 0,
+  val ragDueCardCount: Int = 0,
+  val ragLastFsrsFeedback: String? = null,
   val activeQuizCard: RagQuizCard? = null,
   val isQuizAnswerRevealed: Boolean = false,
   val ragAnswerPreview: String? = null,
@@ -432,6 +435,7 @@ class MainScreenViewModel(
           ragChatContextEnabled = savedRag.ragChatContextEnabled,
           ragQuizCorrectCount = savedRag.quizCorrectCount,
           ragQuizTotalCount = savedRag.quizTotalCount,
+          ragDueCardCount = ragStudyEngine.countDueCards(savedRag),
           photoDiaryEntries = savedPhotoDiary.entries,
           photoDiaryRemoteSummaries = savedPhotoDiary.syncedRemoteSummaries,
           activeSplatName = savedModPacks.activeSplatFileName.ifBlank { null },
@@ -1282,7 +1286,8 @@ class MainScreenViewModel(
             photoDiaryCount = finalBundle.photoDiaryEntries.size,
             creatorPacksCount = finalBundle.creatorPacks.size,
             remindersCount = finalBundle.reminders.count { !it.deleted },
-            quickNotesCount = finalBundle.quickNotes.count { !it.deleted }
+            quickNotesCount = finalBundle.quickNotes.count { !it.deleted },
+            fsrsCardsCount = finalBundle.fsrsCards.size
           )
           LanSyncResult(mergedBundle = finalBundle, report = finalReport)
         }
@@ -1318,6 +1323,7 @@ class MainScreenViewModel(
             ragChatContextEnabled = syncedRag.ragChatContextEnabled,
             ragQuizCorrectCount = syncedRag.quizCorrectCount,
             ragQuizTotalCount = syncedRag.quizTotalCount,
+            ragDueCardCount = ragStudyEngine.countDueCards(syncedRag),
             photoDiaryEntries = syncedPhotoDiary.entries,
             photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
             installedModPacks = syncedModPacks.packs,
@@ -1445,6 +1451,7 @@ class MainScreenViewModel(
   fun generateRagQuiz(docId: String? = null) = studyCoachDelegate.generateRagQuiz(docId)
   fun revealRagQuizAnswer() = studyCoachDelegate.revealRagQuizAnswer()
   fun recordRagQuizAttempt(correct: Boolean) = studyCoachDelegate.recordRagQuizAttempt(correct)
+  fun reviewRagQuizCard(rating: FsrsRating) = studyCoachDelegate.reviewRagQuizCard(rating)
   fun attachStudyImage(uri: Uri) = studyCoachDelegate.attachStudyImage(uri)
   fun clearAttachedStudyImage() = studyCoachDelegate.clearAttachedStudyImage()
   val cozyActivities: CozyActivitiesSessionController by lazy {

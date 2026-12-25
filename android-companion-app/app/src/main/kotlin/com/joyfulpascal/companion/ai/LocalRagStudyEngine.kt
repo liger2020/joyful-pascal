@@ -507,8 +507,10 @@ class LocalRagStudyEngine(
     return correct
   }
 
-  fun getDueCardCount(docId: String? = null): Int {
-    val store = repository.loadRagKnowledgeStore()
+  fun getDueCardCount(docId: String? = null): Int =
+    countDueCards(repository.loadRagKnowledgeStore(), docId)
+
+  fun countDueCards(store: RagKnowledgeStore, docId: String? = null): Int {
     val nowUtcMs = nowMsProvider()
     val filterDocId = docId?.trim().orEmpty()
     val fsrsByKey = HashMap<String, FsrsCardState>(store.fsrsCards.size)

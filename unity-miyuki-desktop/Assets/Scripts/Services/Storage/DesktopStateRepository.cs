@@ -962,14 +962,17 @@ namespace JoyfulPascal.Desktop.Storage
             {
                 TasksAndRemindersStateDto tasks = LoadTasksAndReminders();
                 RagKnowledgeStoreDto ragStore = LoadRagKnowledgeStore();
-                var ragSummaries = new List<RagDocumentSummaryDto>(ragStore.documents.Count);
+                var localRagSummaries = new List<RagDocumentSummaryDto>(ragStore.documents.Count);
                 for (int i = 0; i < ragStore.documents.Count; i++)
                 {
                     if (ragStore.documents[i] != null)
                     {
-                        ragSummaries.Add(ragStore.documents[i].ToSummary());
+                        localRagSummaries.Add(ragStore.documents[i].ToSummary());
                     }
                 }
+                List<RagDocumentSummaryDto> ragSummaries = LanSyncMergeEngine.MergeRagDocuments(
+                    localRagSummaries,
+                    ragStore.syncedRemoteSummaries);
 
                 var syncReminders = new List<CompanionReminderDto>(tasks.reminders);
                 syncReminders.Sort((a, b) =>
@@ -1011,7 +1014,8 @@ namespace JoyfulPascal.Desktop.Storage
                     ragDocuments = ragSummaries,
                     photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
                     creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs),
-                    companionBondState = LoadCompanionBondState()
+                    companionBondState = LoadCompanionBondState(),
+                    fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards)
                 });
             }
         }
@@ -1026,6 +1030,7 @@ namespace JoyfulPascal.Desktop.Storage
             CompanionBackupBundleDto safe = CompanionBackupSerializer.SanitizeBundle(bundle);
             TasksAndRemindersStateDto mergedTasks;
             List<QuickNoteDto> mergedNotes;
+            RagKnowledgeStoreDto updatedRagStore = null;
 
             lock (_gate)
             {
@@ -1138,6 +1143,46 @@ namespace JoyfulPascal.Desktop.Storage
                 {
                     WriteEncryptedJsonAtomic(CompanionBondStateFileName, safe.companionBondState);
                 }
+
+                // Non-destructively merge remote RAG summaries & FSRS review schedules while preserving all local chunks
+                RagKnowledgeStoreDto existingRag = TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) && loadedRag != null
+                    ? CompanionBackupSerializer.SanitizeRagKnowledgeStore(loadedRag)
+                    : new RagKnowledgeStoreDto();
+                var localRagIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var localRagHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < existingRag.documents.Count; i++)
+                {
+                    RagDocumentRecordDto d = existingRag.documents[i];
+                    if (d == null) continue;
+                    if (!string.IsNullOrWhiteSpace(d.docId)) localRagIds.Add(d.docId.Trim());
+                    if (!string.IsNullOrWhiteSpace(d.contentHash)) localRagHashes.Add(d.contentHash.Trim());
+                }
+                var remoteOnlyRagSummaries = new List<RagDocumentSummaryDto>();
+                for (int i = 0; i < safe.ragDocuments.Count; i++)
+                {
+                    RagDocumentSummaryDto s = safe.ragDocuments[i];
+                    if (s == null) continue;
+                    string sid = (s.docId ?? string.Empty).Trim();
+                    string shash = (s.contentHash ?? string.Empty).Trim();
+                    if ((shash.Length == 0 || !localRagHashes.Contains(shash)) && !localRagIds.Contains(sid))
+                    {
+                        remoteOnlyRagSummaries.Add(s.Clone());
+                    }
+                }
+                List<FsrsCardStateDto> mergedFsrsCards = LanSyncMergeEngine.MergeFsrsCards(
+                    existingRag.fsrsCards,
+                    safe.fsrsCards);
+                if (remoteOnlyRagSummaries.Count > 0 ||
+                    mergedFsrsCards.Count > 0 ||
+                    existingRag.syncedRemoteSummaries.Count > 0 ||
+                    existingRag.fsrsCards.Count > 0)
+                {
+                    existingRag.syncedRemoteSummaries = remoteOnlyRagSummaries;
+                    existingRag.fsrsCards = mergedFsrsCards;
+                    updatedRagStore = CompanionBackupSerializer.SanitizeRagKnowledgeStore(existingRag);
+                    WriteEncryptedJsonAtomic(RagKnowledgeFileName, updatedRagStore);
+                    _ragStoreRevision++;
+                }
             }
 
             if (publishEvents)
@@ -1156,6 +1201,19 @@ namespace JoyfulPascal.Desktop.Storage
                 if (safe.companionBondState != null)
                 {
                     _eventBus?.Publish(new CompanionBondStateChangedEvent(safe.companionBondState.Clone(), isExternalSync: true));
+                }
+                if (updatedRagStore != null)
+                {
+                    int totalChunks = 0;
+                    for (int i = 0; i < updatedRagStore.documents.Count; i++)
+                    {
+                        totalChunks += updatedRagStore.documents[i]?.chunks?.Count ?? 0;
+                    }
+                    _eventBus?.Publish(new RagIndexUpdatedEvent(
+                        updatedRagStore.documents.Count,
+                        totalChunks,
+                        updatedRagStore.ragChatContextEnabled,
+                        $"Synced {updatedRagStore.fsrsCards.Count} FSRS cards."));
                 }
             }
         }

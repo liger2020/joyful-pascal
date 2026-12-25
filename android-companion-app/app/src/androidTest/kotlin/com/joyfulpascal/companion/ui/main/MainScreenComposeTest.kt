@@ -588,6 +588,7 @@ class MainScreenComposeTest {
       ragChatContextEnabled = true,
       ragQuizCorrectCount = 2,
       ragQuizTotalCount = 3,
+      ragDueCardCount = 4,
       ragAnswerPreview = "From [linear_algebra.md §Intro]: Matrix rank equals pivot count.",
       activeQuizCard = quizCard,
       isQuizAnswerRevealed = false
@@ -645,11 +646,15 @@ class MainScreenComposeTest {
     composeRule.onNodeWithText("Ask Docs").performScrollTo().performClick()
     assertEquals("What is matrix rank?", askedQuestion)
 
+    composeRule.onNodeWithText("Due Today: 4").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithText("Score: 2 / 3").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithText("Reveal").performScrollTo().performClick()
     assertTrue(revealedQuiz)
 
-    composeRule.onNodeWithText("Got It!").performScrollTo().performClick()
+    composeRule.onNodeWithText("Again").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Hard").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Easy").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Good").performScrollTo().performClick()
     assertEquals(true, recordedCorrect)
   }
 

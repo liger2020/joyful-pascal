@@ -14,6 +14,7 @@ import com.joyfulpascal.companion.data.CompanionSyncBundle
 import com.joyfulpascal.companion.data.CreatorPackStoreManager
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.data.FsrsCardState
 import com.joyfulpascal.companion.data.GroupChatTurn
 import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.ModPackSummary
@@ -25,6 +26,7 @@ import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.data.StoryArcProgress
 
 import java.util.UUID
+import kotlin.math.floor
 
 data class LanSyncMergeReport(
   val memoriesCount: Int,
@@ -35,13 +37,15 @@ data class LanSyncMergeReport(
   val photoDiaryCount: Int = 0,
   val creatorPacksCount: Int = 0,
   val remindersCount: Int = 0,
-  val quickNotesCount: Int = 0
+  val quickNotesCount: Int = 0,
+  val fsrsCardsCount: Int = 0
 ) {
   fun toSummaryString(): String =
     "Synced: $memoriesCount memories, $chatMessagesCount chat msgs, $focusDaysCount focus days" +
       (if (remindersCount > 0) ", $remindersCount reminders" else "") +
       (if (quickNotesCount > 0) ", $quickNotesCount notes" else "") +
       (if (ragDocumentsCount > 0) ", $ragDocumentsCount study docs" else "") +
+      (if (fsrsCardsCount > 0) ", $fsrsCardsCount study cards" else "") +
       (if (photoDiaryCount > 0) ", $photoDiaryCount photos" else "") +
       (if (creatorPacksCount > 0) ", $creatorPacksCount packs" else "")
 }
@@ -81,6 +85,7 @@ object LanSyncMergeEngine {
     val mergedReminders = mergeReminders(local.reminders, remote.reminders)
     val mergedNotes = mergeQuickNotes(local.quickNotes, remote.quickNotes)
     val mergedBond = mergeBondStates(local.companionBondState, remote.companionBondState)
+    val mergedFsrsCards = mergeFsrsCards(local.fsrsCards, remote.fsrsCards)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -97,7 +102,8 @@ object LanSyncMergeEngine {
       creatorPacks = mergedPacks,
       reminders = mergedReminders,
       quickNotes = mergedNotes,
-      companionBondState = mergedBond
+      companionBondState = mergedBond,
+      fsrsCards = mergedFsrsCards
     )
 
     val report = LanSyncMergeReport(
@@ -109,7 +115,8 @@ object LanSyncMergeEngine {
       photoDiaryCount = mergedPhotos.size,
       creatorPacksCount = mergedPacks.size,
       remindersCount = mergedReminders.count { !it.deleted },
-      quickNotesCount = mergedNotes.count { !it.deleted }
+      quickNotesCount = mergedNotes.count { !it.deleted },
+      fsrsCardsCount = mergedFsrsCards.size
     )
     return Pair(mergedBundle, report)
   }
@@ -648,6 +655,87 @@ object LanSyncMergeEngine {
     return byId.values
       .sortedWith(compareByDescending<ModPackSummary> { it.installedAtMs }.thenBy { it.packId.lowercase() })
       .take(CreatorPackStoreManager.MAX_INSTALLED_PACKS)
+  }
+
+  /**
+   * Deterministic, commutative, and idempotent join-semilattice merge for FSRS cards
+   * matching Desktop LanSyncMergeEngine.MergeFsrsCards 1:1.
+   */
+  fun mergeFsrsCards(
+    localCards: List<FsrsCardState>,
+    remoteCards: List<FsrsCardState>,
+    maxItems: Int = RagKnowledgeStoreManager.MAX_RAG_CHUNKS
+  ): List<FsrsCardState> {
+    val byKey = LinkedHashMap<String, FsrsCardState>()
+
+    fun fold(list: List<FsrsCardState>) {
+      for (raw in list) {
+        val clean = RagKnowledgeStoreManager.sanitizeFsrsCard(raw) ?: continue
+        val keyLower = clean.cardKey.lowercase()
+        val existing = byKey[keyLower]
+        if (existing == null) {
+          byKey[keyLower] = clean
+        } else {
+          byKey[keyLower] = mergeSingleFsrsCard(existing, clean)
+        }
+      }
+    }
+
+    fold(localCards)
+    fold(remoteCards)
+
+    val cap = maxItems.coerceAtLeast(0)
+    return byKey.values
+      .sortedWith(
+        compareByDescending<FsrsCardState> { it.updatedAtUtcMs }
+          .thenByDescending { it.lastReviewUtcMs }
+          .thenBy { it.cardKey }
+      )
+      .take(cap)
+  }
+
+  private fun mergeSingleFsrsCard(a: FsrsCardState, b: FsrsCardState): FsrsCardState {
+    val aWins = compareFsrsScheduleTuple(a, b) >= 0
+    val winner = if (aWins) a else b
+    val loser = if (aWins) b else a
+    return FsrsCardState(
+      cardKey = winner.cardKey,
+      docId = joinFsrsDocId(winner.docId, loser.docId),
+      stabilityDays = winner.stabilityDays,
+      difficulty = winner.difficulty,
+      reps = maxOf(winner.reps, loser.reps),
+      lapses = maxOf(winner.lapses, loser.lapses),
+      state = winner.state,
+      lastReviewUtcMs = winner.lastReviewUtcMs,
+      dueUtcMs = winner.dueUtcMs,
+      updatedAtUtcMs = winner.updatedAtUtcMs
+    )
+  }
+
+  private fun joinFsrsDocId(a: String, b: String): String {
+    if (a.isEmpty()) return b
+    if (b.isEmpty()) return a
+    return if (a >= b) a else b
+  }
+
+  private fun compareFsrsScheduleTuple(a: FsrsCardState, b: FsrsCardState): Int {
+    var cmp = a.updatedAtUtcMs.compareTo(b.updatedAtUtcMs)
+    if (cmp != 0) return cmp
+    cmp = a.lastReviewUtcMs.compareTo(b.lastReviewUtcMs)
+    if (cmp != 0) return cmp
+    cmp = a.dueUtcMs.compareTo(b.dueUtcMs)
+    if (cmp != 0) return cmp
+    val aStab = floor(a.stabilityDays.toDouble() * 10000.0 + 0.5).toLong()
+    val bStab = floor(b.stabilityDays.toDouble() * 10000.0 + 0.5).toLong()
+    cmp = aStab.compareTo(bStab)
+    if (cmp != 0) return cmp
+    val aDiff = floor(a.difficulty.toDouble() * 10000.0 + 0.5).toLong()
+    val bDiff = floor(b.difficulty.toDouble() * 10000.0 + 0.5).toLong()
+    cmp = aDiff.compareTo(bDiff)
+    if (cmp != 0) return cmp
+    cmp = a.state.compareTo(b.state)
+    if (cmp != 0) return cmp
+    return a.cardKey.compareTo(b.cardKey)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

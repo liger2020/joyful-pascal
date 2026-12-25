@@ -8,6 +8,8 @@ import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.StudyImageDecoder
 import com.joyfulpascal.companion.data.RagKnowledgeStore
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +29,11 @@ internal class StudyCoachDelegate(
   private val ragStudyEngine: LocalRagStudyEngine,
   private val geminiNanoEngine: GeminiNanoEngine
 ) {
+  private var activeQuizFilterDocId: String? = null
+  @Volatile private var isQuizReviewInFlight: Boolean = false
+
   fun applyRagStore(store: RagKnowledgeStore, statusBanner: String? = null) {
+    val dueCount = ragStudyEngine.countDueCards(store)
     uiState.update {
       it.copy(
         ragDocuments = store.documents,
@@ -36,6 +42,7 @@ internal class StudyCoachDelegate(
         ragChatContextEnabled = store.ragChatContextEnabled,
         ragQuizCorrectCount = store.quizCorrectCount,
         ragQuizTotalCount = store.quizTotalCount,
+        ragDueCardCount = dueCount,
         statusBannerMessage = statusBanner ?: it.statusBannerMessage
       )
     }
@@ -118,8 +125,9 @@ internal class StudyCoachDelegate(
   }
 
   fun generateRagQuiz(docId: String? = null) {
+    activeQuizFilterDocId = docId?.trim()?.takeIf { it.isNotEmpty() }
     scope.launch {
-      val card = withContext(ioDispatcher) { ragStudyEngine.generateQuizCard(docId) }
+      val card = withContext(ioDispatcher) { ragStudyEngine.generateQuizCard(activeQuizFilterDocId) }
       if (card == null) {
         uiState.update { it.copy(statusBannerMessage = "Import a study document first to generate a quiz card.") }
       } else {
@@ -133,19 +141,57 @@ internal class StudyCoachDelegate(
   }
 
   fun recordRagQuizAttempt(correct: Boolean) {
+    reviewRagQuizCard(if (correct) FsrsRating.GOOD else FsrsRating.AGAIN)
+  }
+
+  fun reviewRagQuizCard(rating: FsrsRating) {
+    if (isQuizReviewInFlight) return
+    val activeCard = uiState.value.activeQuizCard ?: return
+    isQuizReviewInFlight = true
     scope.launch {
-      val activeCard = uiState.value.activeQuizCard
-      val store = withContext(ioDispatcher) {
-        val rating = if (correct) FsrsRating.GOOD else FsrsRating.AGAIN
-        if (ragStudyEngine.reviewQuizCard(activeCard, rating) == null) {
-          ragStudyEngine.markQuizResult(correct)
-        } else {
-          ragStudyEngine.loadStore()
+      try {
+        val (store, updated) = withContext(ioDispatcher) {
+          val reviewed = ragStudyEngine.reviewQuizCard(activeCard, rating)
+          val loaded = if (reviewed == null) {
+            ragStudyEngine.markQuizResult(rating != FsrsRating.AGAIN)
+          } else {
+            ragStudyEngine.loadStore()
+          }
+          Pair(loaded, reviewed)
         }
+        val nextCard = withContext(ioDispatcher) { ragStudyEngine.generateQuizCard(activeQuizFilterDocId) }
+        val ratingLabel = when (rating) {
+          FsrsRating.AGAIN -> "Again"
+          FsrsRating.HARD -> "Hard"
+          FsrsRating.GOOD -> "Good"
+          FsrsRating.EASY -> "Easy"
+        }
+        val feedback = updated?.let {
+          "$ratingLabel • Next review in ${formatNextReviewInterval(it.dueUtcMs - it.lastReviewUtcMs)}"
+        } ?: ratingLabel
+        applyRagStore(store)
+        uiState.update {
+          it.copy(
+            activeQuizCard = nextCard,
+            isQuizAnswerRevealed = false,
+            ragLastFsrsFeedback = feedback
+          )
+        }
+      } finally {
+        isQuizReviewInFlight = false
       }
-      val nextCard = withContext(ioDispatcher) { ragStudyEngine.generateQuizCard(activeCard?.docId) }
-      applyRagStore(store)
-      uiState.update { it.copy(activeQuizCard = nextCard, isQuizAnswerRevealed = false) }
+    }
+  }
+
+  companion object {
+    internal fun formatNextReviewInterval(deltaMs: Long): String {
+      if (deltaMs <= 0L) return "now"
+      val roundedMinutes = maxOf(1, (deltaMs / 60_000.0).roundToInt())
+      if (roundedMinutes < 60) return "${roundedMinutes}m"
+      val roundedHours = maxOf(1, (deltaMs / 3_600_000.0).roundToInt())
+      if (roundedHours < 24) return "${roundedHours}h"
+      val days = deltaMs / 86_400_000.0
+      return if (days < 9.95) String.format(Locale.US, "%.1fd", days) else "${days.roundToInt()}d"
     }
   }
 

@@ -120,6 +120,13 @@
           "type": "null"
         }
       ]
+    },
+    "fsrsCards": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+        "$ref": "#/$defs/FsrsCardState"
+      }
     }
   },
   "$defs": {
@@ -1521,6 +1528,72 @@
             "EveningChill",
             "LateNightSleepy"
           ]
+        }
+      }
+    },
+    "FsrsCardState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cardKey",
+        "docId",
+        "stabilityDays",
+        "difficulty",
+        "reps",
+        "lapses",
+        "state",
+        "lastReviewUtcMs",
+        "dueUtcMs",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "cardKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "docId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "stabilityDays": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 3650.0
+        },
+        "difficulty": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 10.0
+        },
+        "reps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lapses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "New",
+            "Learning",
+            "Review",
+            "Relearning"
+          ]
+        },
+        "lastReviewUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dueUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

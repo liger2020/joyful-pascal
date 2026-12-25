@@ -226,7 +226,8 @@ fun StudioBottomSheetModal(
           onSummarizeRagDoc = viewModel::summarizeRagDocument,
           onGenerateRagQuiz = viewModel::generateRagQuiz,
           onRevealRagQuizAnswer = viewModel::revealRagQuizAnswer,
-          onRecordRagQuizAttempt = viewModel::recordRagQuizAttempt
+          onRecordRagQuizAttempt = viewModel::recordRagQuizAttempt,
+          onRateRagQuizCard = viewModel::reviewRagQuizCard
         )
         7 -> StudioPhotoDiaryTab(
           state = state,

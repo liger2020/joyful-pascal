@@ -15,6 +15,7 @@ namespace JoyfulPascal.Desktop.Sync
         public int QuickNotesMerged { get; set; }
         public int PhotoDiaryEntriesMerged { get; set; }
         public int CreatorPacksMerged { get; set; }
+        public int FsrsCardsMerged { get; set; }
         public bool AdoptedRemoteSettings { get; set; }
 
         public string ToSummaryString()
@@ -22,7 +23,11 @@ namespace JoyfulPascal.Desktop.Sync
             string baseSummary = $"Synced: {MemoriesMerged} memories, {ChatMessagesMerged} chat msgs, {FocusDaysMerged} focus days";
             if (RemindersMerged > 0 || QuickNotesMerged > 0)
             {
-                return $"{baseSummary}, {RemindersMerged} reminders, {QuickNotesMerged} notes";
+                baseSummary = $"{baseSummary}, {RemindersMerged} reminders, {QuickNotesMerged} notes";
+            }
+            if (FsrsCardsMerged > 0)
+            {
+                baseSummary = $"{baseSummary}, {FsrsCardsMerged} study cards";
             }
             return baseSummary;
         }
@@ -77,6 +82,8 @@ namespace JoyfulPascal.Desktop.Sync
             List<ModPackSummaryDto> mergedPacks = MergeModPacks(local.creatorPacks, remote.creatorPacks);
             report.CreatorPacksMerged = mergedPacks.Count;
             CompanionBondStateDto mergedBond = MergeBondStates(local.companionBondState, remote.companionBondState);
+            List<FsrsCardStateDto> mergedFsrsCards = MergeFsrsCards(local.fsrsCards, remote.fsrsCards);
+            report.FsrsCardsMerged = mergedFsrsCards.Count;
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -94,7 +101,8 @@ namespace JoyfulPascal.Desktop.Sync
                 ragDocuments = mergedRagDocs,
                 photoDiaryEntries = mergedPhotos,
                 creatorPacks = mergedPacks,
-                companionBondState = mergedBond
+                companionBondState = mergedBond,
+                fsrsCards = mergedFsrsCards
             });
         }
 
@@ -366,7 +374,7 @@ namespace JoyfulPascal.Desktop.Sync
             return merged;
         }
 
-        private static List<RagDocumentSummaryDto> MergeRagDocuments(
+        public static List<RagDocumentSummaryDto> MergeRagDocuments(
             List<RagDocumentSummaryDto> localDocs,
             List<RagDocumentSummaryDto> remoteDocs)
         {
@@ -857,6 +865,104 @@ namespace JoyfulPascal.Desktop.Sync
                 list.RemoveRange(cap, list.Count - cap);
             }
             return list;
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, and idempotent join-semilattice merge for FSRS cards
+        /// matching Android LanSyncMergeEngine.mergeFsrsCards 1:1.
+        /// </summary>
+        public static List<FsrsCardStateDto> MergeFsrsCards(
+            List<FsrsCardStateDto> localCards,
+            List<FsrsCardStateDto> remoteCards,
+            int maxItems = CompanionBackupSerializer.MaxRagChunks)
+        {
+            var byKey = new Dictionary<string, FsrsCardStateDto>(StringComparer.OrdinalIgnoreCase);
+
+            void Fold(List<FsrsCardStateDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    FsrsCardStateDto clean = CompanionBackupSerializer.SanitizeFsrsCard(list[i]);
+                    if (clean == null) continue;
+                    if (!byKey.TryGetValue(clean.cardKey, out FsrsCardStateDto existing))
+                    {
+                        byKey[clean.cardKey] = clean;
+                    }
+                    else
+                    {
+                        byKey[clean.cardKey] = MergeSingleFsrsCard(existing, clean);
+                    }
+                }
+            }
+
+            Fold(localCards);
+            Fold(remoteCards);
+
+            var merged = new List<FsrsCardStateDto>(byKey.Values);
+            merged.Sort((a, b) =>
+            {
+                int updCmp = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                if (updCmp != 0) return updCmp;
+                int revCmp = b.lastReviewUtcMs.CompareTo(a.lastReviewUtcMs);
+                if (revCmp != 0) return revCmp;
+                return string.CompareOrdinal(a.cardKey, b.cardKey);
+            });
+
+            int cap = Math.Max(0, maxItems);
+            if (merged.Count > cap)
+            {
+                merged.RemoveRange(cap, merged.Count - cap);
+            }
+            return merged;
+        }
+
+        private static FsrsCardStateDto MergeSingleFsrsCard(FsrsCardStateDto a, FsrsCardStateDto b)
+        {
+            bool aWins = CompareFsrsScheduleTuple(a, b) >= 0;
+            FsrsCardStateDto winner = aWins ? a : b;
+            FsrsCardStateDto loser = aWins ? b : a;
+            return new FsrsCardStateDto
+            {
+                cardKey = winner.cardKey,
+                docId = JoinFsrsDocId(winner.docId, loser.docId),
+                stabilityDays = winner.stabilityDays,
+                difficulty = winner.difficulty,
+                reps = Math.Max(winner.reps, loser.reps),
+                lapses = Math.Max(winner.lapses, loser.lapses),
+                state = winner.state,
+                lastReviewUtcMs = winner.lastReviewUtcMs,
+                dueUtcMs = winner.dueUtcMs,
+                updatedAtUtcMs = winner.updatedAtUtcMs
+            };
+        }
+
+        private static string JoinFsrsDocId(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a)) return b ?? string.Empty;
+            if (string.IsNullOrEmpty(b)) return a;
+            return string.CompareOrdinal(a, b) >= 0 ? a : b;
+        }
+
+        private static int CompareFsrsScheduleTuple(FsrsCardStateDto a, FsrsCardStateDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = a.lastReviewUtcMs.CompareTo(b.lastReviewUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = a.dueUtcMs.CompareTo(b.dueUtcMs);
+            if (cmp != 0) return cmp;
+            long aStab = (long)Math.Floor((double)a.stabilityDays * 10000.0 + 0.5);
+            long bStab = (long)Math.Floor((double)b.stabilityDays * 10000.0 + 0.5);
+            cmp = aStab.CompareTo(bStab);
+            if (cmp != 0) return cmp;
+            long aDiff = (long)Math.Floor((double)a.difficulty * 10000.0 + 0.5);
+            long bDiff = (long)Math.Floor((double)b.difficulty * 10000.0 + 0.5);
+            cmp = aDiff.CompareTo(bDiff);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.state, b.state);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.cardKey, b.cardKey);
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

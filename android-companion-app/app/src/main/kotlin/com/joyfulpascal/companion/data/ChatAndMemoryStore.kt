@@ -710,7 +710,8 @@ internal class ChatAndMemoryStore(
       creatorPacks = exportedPacks,
       reminders = exportedAssistantVault.reminders,
       quickNotes = exportedAssistantVault.quickNotes,
-      companionBondState = bondState
+      companionBondState = bondState,
+      fsrsCards = ragStore.fsrsCards
     )
   }
 
@@ -790,6 +791,13 @@ internal class ChatAndMemoryStore(
 
     val bondChanged = currentLocal.companionBondState != exportedLocalBundle.companionBondState
 
+    val exportedFsrsByKey = exportedLocalBundle.fsrsCards.associateBy { it.cardKey.trim().lowercase() }
+    val newFsrsCards = currentLocal.fsrsCards.filter { card ->
+      val key = card.cardKey.trim().lowercase()
+      val prev = exportedFsrsByKey[key]
+      prev == null || card.updatedAtUtcMs > prev.updatedAtUtcMs || card != prev
+    }
+
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
       newPins.isNotEmpty() ||
@@ -801,7 +809,8 @@ internal class ChatAndMemoryStore(
       newCreatorPacks.isNotEmpty() ||
       newReminders.isNotEmpty() ||
       newQuickNotes.isNotEmpty() ||
-      bondChanged
+      bondChanged ||
+      newFsrsCards.isNotEmpty()
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -819,7 +828,8 @@ internal class ChatAndMemoryStore(
         creatorPacks = newCreatorPacks,
         reminders = newReminders,
         quickNotes = newQuickNotes,
-        companionBondState = if (bondChanged) currentLocal.companionBondState else null
+        companionBondState = if (bondChanged) currentLocal.companionBondState else null,
+        fsrsCards = newFsrsCards
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -854,7 +864,13 @@ internal class ChatAndMemoryStore(
       val id = summary.docId.trim().lowercase()
       (hash.isEmpty() || hash !in localHashes) && id !in localIds
     }
-    ragStoreManager.saveStoreLocked(currentRag.copy(syncedRemoteSummaries = remoteOnlySummaries))
+    val mergedFsrsCards = LanSyncMergeEngine.mergeFsrsCards(currentRag.fsrsCards, merged.fsrsCards)
+    ragStoreManager.saveStoreLocked(
+      currentRag.copy(
+        syncedRemoteSummaries = remoteOnlySummaries,
+        fsrsCards = mergedFsrsCards
+      )
+    )
 
     val currentPhotos = photoDiaryStoreManager.loadStoreLocked()
     val localPhotoIds = currentPhotos.entries.mapTo(HashSet()) { it.entryId.trim().lowercase() }

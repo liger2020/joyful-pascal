@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -69,8 +70,12 @@ fun StudioStudyCoachTab(
   onSummarizeRagDoc: (String) -> Unit,
   onGenerateRagQuiz: (String?) -> Unit,
   onRevealRagQuizAnswer: () -> Unit,
-  onRecordRagQuizAttempt: (Boolean) -> Unit
+  onRecordRagQuizAttempt: (Boolean) -> Unit,
+  onRateRagQuizCard: ((FsrsRating) -> Unit)? = null
 ) {
+  val submitFsrsRating: (FsrsRating) -> Unit = onRateRagQuizCard ?: { rating ->
+    onRecordRagQuizAttempt(rating != FsrsRating.AGAIN)
+  }
   var questionDraft by rememberSaveable { mutableStateOf("") }
   val hasAttachedImage = state.attachedStudyImageBitmap != null || state.attachedStudyImageLabel != null
 
@@ -217,11 +222,26 @@ fun StudioStudyCoachTab(
   Surface(color = GlassCardBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Quiz, contentDescription = null, tint = MintAccent, modifier = Modifier.size(18.dp))
           Text("Study Q&A & Flashcard Quiz", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
+        val dueAccent = if (state.ragDueCardCount > 0) Color(0xFFF59E0B) else MintAccent
+        Surface(color = Color(0xFF0F172A), shape = RoundedCornerShape(999.dp), border = BorderStroke(1.dp, dueAccent.copy(alpha = 0.65f))) {
+          Text(
+            "Due Today: ${state.ragDueCardCount}",
+            color = dueAccent,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+          )
+        }
+      }
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text("Score: ${state.ragQuizCorrectCount} / ${state.ragQuizTotalCount}", color = MintAccent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+        if (!state.ragLastFsrsFeedback.isNullOrBlank()) {
+          Text(state.ragLastFsrsFeedback, color = TextMuted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
       }
 
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -267,16 +287,30 @@ fun StudioStudyCoachTab(
                   modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Reveal quiz answer" }
                 ) { Text("Reveal", fontSize = 11.5.sp, color = MintAccent) }
               }
-              Button(
-                onClick = { onRecordRagQuizAttempt(true) },
-                colors = ButtonDefaults.buttonColors(containerColor = MintAccent),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Mark quiz card Got It" }
-              ) { Text("Got It!", fontSize = 11.5.sp, color = Color(0xFF081020), fontWeight = FontWeight.Bold) }
               OutlinedButton(
-                onClick = { onRecordRagQuizAttempt(false) },
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Mark quiz card Review Again" }
-              ) { Text("Review Again", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error) }
+                onClick = { submitFsrsRating(FsrsRating.AGAIN) },
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.75f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Rate flashcard Again" }
+              ) { Text("Again", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold) }
+              OutlinedButton(
+                onClick = { submitFsrsRating(FsrsRating.HARD) },
+                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.75f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Rate flashcard Hard" }
+              ) { Text("Hard", fontSize = 11.5.sp, color = Color(0xFFF59E0B), fontWeight = FontWeight.SemiBold) }
+              Button(
+                onClick = { submitFsrsRating(FsrsRating.GOOD) },
+                colors = ButtonDefaults.buttonColors(containerColor = MintAccent),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Rate flashcard Good" }
+              ) { Text("Good", fontSize = 11.5.sp, color = Color(0xFF081020), fontWeight = FontWeight.Bold) }
+              OutlinedButton(
+                onClick = { submitFsrsRating(FsrsRating.EASY) },
+                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.75f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).semantics { contentDescription = "Rate flashcard Easy" }
+              ) { Text("Easy", fontSize = 11.5.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.SemiBold) }
             }
           }
         }
