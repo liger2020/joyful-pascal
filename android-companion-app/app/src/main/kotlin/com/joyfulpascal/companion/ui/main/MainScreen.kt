@@ -40,6 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -130,6 +133,11 @@ fun MainScreen(
   val creatorPackPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument()
   ) { uri -> if (uri != null) viewModel.importCreatorPackFromUri(uri) }
+
+  var pendingAccessorySlot by rememberSaveable { mutableStateOf("Headwear") }
+  val accessoryGlbPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri -> if (uri != null) viewModel.wardrobe.importCustomAccessoryGlb(pendingAccessorySlot, uri) }
 
   val cameraPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission()
@@ -375,6 +383,10 @@ fun MainScreen(
         onRequestArDeskMode = requestArDeskMode,
         onPickGaussianSplat = { splatFilePickerLauncher.launch(arrayOf("*/*")) },
         onPickCreatorPack = { creatorPackPickerLauncher.launch(arrayOf("*/*")) },
+        onPickCustomAccessoryGlb = { slot ->
+          pendingAccessorySlot = slot
+          accessoryGlbPickerLauncher.launch(arrayOf("*/*"))
+        },
         onRequestGestureMirrorToggle = requestGestureMirrorToggle
       )
     }

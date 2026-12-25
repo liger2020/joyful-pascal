@@ -325,6 +325,10 @@ class MainScreenViewModel(
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
     onBeforeSpeak = { singingController.stopSinging() }
   )
+  val wardrobe = WardrobeStudioDelegate(
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController,
+    onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
+  )
 
   init {
     geminiNanoEngine.onInferenceActiveChanged = { active -> thermalMonitor.setGeminiNanoStreaming(active) }
@@ -462,6 +466,7 @@ class MainScreenViewModel(
       }
       syncWidgetSummaryCache()
       photoWall.hydrateFromDisk(blocks)
+      wardrobe.hydrateFromDisk()
     }
 
     viewModelScope.launch { soundscapeEngine.uiState.collect { sState -> _uiState.update { it.copy(soundscapeState = sState) } } }
@@ -519,6 +524,7 @@ class MainScreenViewModel(
     viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled || state.singingState.isSinging)
     interactivePlay.reapplyStateToViewport()
     photoWall.reapplyVisualsToViewport()
+    wardrobe.reapplyVisualsToViewport()
     viewModelScope.launch(ioDispatcher) {
       val splatUrl = repository.resolveActiveSplatUrl()
       if (splatUrl != null) {
@@ -1304,6 +1310,7 @@ class MainScreenViewModel(
         viewportController.setRenderStyle(merged.settings.avatarRenderStyle)
         viewportController.setRoomStage(merged.settings.backdropPreset)
         viewportController.setRoomRealismBlend(merged.settings.roomRealismBlend)
+        wardrobe.applySyncedState(merged.wardrobeStudioState)
       }.onFailure { err ->
         _uiState.update {
           it.copy(
@@ -1491,7 +1498,7 @@ class MainScreenViewModel(
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel(); lanSyncJob?.cancel()
-    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs()
+    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null; viewportController.onVrmaDanceErrorListener = null

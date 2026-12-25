@@ -242,6 +242,20 @@ namespace JoyfulPascal.Miyuki.Core
         /// Inspects an avatar hierarchy for local-3d-studio v7 VRM craft markers: embedded Face SDF,
         /// embedded Genshin/v7 ILM masks, full-UV face atlas layout, and pre-authored COLOR_0 smooth normals.
         /// </summary>
+        private static RuntimeGltfInstance FindAvatarRuntimeGltfInstance(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return null;
+            RuntimeGltfInstance[] instances = avatarRoot.GetComponentsInChildren<RuntimeGltfInstance>(true);
+            for (int i = 0; i < instances.Length; i++)
+            {
+                RuntimeGltfInstance inst = instances[i];
+                if (inst == null) continue;
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(inst.transform, avatarRoot.transform)) continue;
+                return inst;
+            }
+            return null;
+        }
+
         public static V7CraftDetectionReport DetectV7Craft(GameObject avatarRoot)
         {
             if (avatarRoot == null)
@@ -249,7 +263,7 @@ namespace JoyfulPascal.Miyuki.Core
                 return new V7CraftDetectionReport(false, false, false, false);
             }
 
-            RuntimeGltfInstance gltfInst = avatarRoot.GetComponentInChildren<RuntimeGltfInstance>(true);
+            RuntimeGltfInstance gltfInst = FindAvatarRuntimeGltfInstance(avatarRoot);
             IReadOnlyList<Texture> gltfTextures = gltfInst != null ? gltfInst.Textures : null;
             StudioUrpSidecarBinding sidecar = avatarRoot.GetComponent<StudioUrpSidecarBinding>();
 
@@ -274,6 +288,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Renderer rend = renderers[r];
                 if (rend == null) continue;
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(rend.transform, avatarRoot.transform)) continue;
 
                 Mesh rendMesh = null;
                 if (rend is SkinnedMeshRenderer smr) rendMesh = smr.sharedMesh;
@@ -376,7 +391,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Shader.SetGlobalTexture(MiyukiCharacterShaderGlobals.ShaderIdRampLutTex, animeRampLut);
             }
-            RuntimeGltfInstance gltfInst = targetRoot.GetComponentInChildren<RuntimeGltfInstance>(true);
+            RuntimeGltfInstance gltfInst = FindAvatarRuntimeGltfInstance(targetRoot);
             IReadOnlyList<Texture> gltfTextures = gltfInst != null ? gltfInst.Textures : null;
             StudioUrpSidecarBinding sidecar = targetRoot.GetComponent<StudioUrpSidecarBinding>();
 
@@ -396,6 +411,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Renderer rend = renderers[r];
                 if (rend == null) continue;
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(rend.transform, targetRoot.transform)) continue;
 
                 Mesh rendMesh = null;
                 if (rend is SkinnedMeshRenderer smr && smr.sharedMesh != null)
@@ -1082,6 +1098,7 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Renderer rend = renderers[r];
                 if (rend == null) continue;
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(rend.transform, targetRoot.transform)) continue;
                 Material[] mats = (!useSharedMaterials && Application.isPlaying) ? rend.materials : rend.sharedMaterials;
                 if (mats == null) continue;
                 for (int i = 0; i < mats.Length; i++)

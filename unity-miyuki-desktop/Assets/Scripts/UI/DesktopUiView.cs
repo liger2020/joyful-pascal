@@ -388,6 +388,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button WardrobeReturnBuiltInButton;
         public TextMeshProUGUI WardrobeStatusText;
         public RectTransform WardrobeSlotsContent;
+        public WardrobeStudioSubView WardrobeStudioView;
 
         // Frameless Hybrid Story Cinema Lower-Third Bar
         public GameObject StoryBarRoot;

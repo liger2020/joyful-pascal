@@ -159,6 +159,10 @@ namespace JoyfulPascal.Miyuki.Core
                     {
                         continue;
                     }
+                    if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(rend.transform, avatarRoot.transform))
+                    {
+                        continue;
+                    }
 
                     Material[] mats = rend.sharedMaterials;
                     if (mats == null) continue;

@@ -20,12 +20,19 @@ namespace JoyfulPascal.Desktop.UI
                 parent, theme, "WardrobeModal", 404f, 536f, 4f, 6f, out GameObject rootGo);
 
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Wardrobe & .vrm Closet", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Wardrobe 2.0 & Fabric Studio", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
             title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             view.WardrobeCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
 
-            DesktopUiTheme.CreateText("BuiltInHdr", rt, theme, "Built-In Outfits (0 ms Swap)", 11f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            UiBuilderPrimitives.AddButtonGrid(rt, theme, new[]
+            ScrollRect mainScroll = DesktopUiTheme.CreateScrollView("WardrobeMainScroll", rt, theme, DesktopUiTheme.InputBg, out RectTransform body);
+            LayoutElement scrollLe = mainScroll.gameObject.AddComponent<LayoutElement>();
+            scrollLe.flexibleHeight = 1f;
+            scrollLe.minHeight = 200f;
+            var bodyVlg = body.GetComponent<VerticalLayoutGroup>();
+            if (bodyVlg != null) bodyVlg.spacing = 4f;
+
+            DesktopUiTheme.CreateText("BuiltInHdr", body, theme, "Built-In Outfits (0 ms Swap)", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            UiBuilderPrimitives.AddButtonGrid(body, theme, new[]
             {
                 ("Honor Uniform", "honor"),
                 ("Study Dress Shirt", "dress_shirt"),
@@ -33,31 +40,29 @@ namespace JoyfulPascal.Desktop.UI
                 ("Crystal Idol", "crystal_idol")
             }, 2, DesktopUiTheme.TextPrimary, view.WardrobeOutfitButtons);
 
-            DesktopUiTheme.CreateText("AccessoriesHdr", rt, theme, "Modular Accessories & Smart Attire", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            RectTransform accRow = DesktopUiTheme.CreateRow("AccRow", rt, 6f, 28f);
-            view.WardrobeGlassesButton = DesktopUiTheme.CreateButton("GlassesBtn", accRow, theme, "Study Glasses: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 26f, false, out view.WardrobeGlassesLabel);
+            RectTransform accRow = DesktopUiTheme.CreateRow("AccRow", body, 4f, 25f);
+            view.WardrobeGlassesButton = DesktopUiTheme.CreateButton("GlassesBtn", accRow, theme, "Study Glasses: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, null, 24f, false, out view.WardrobeGlassesLabel);
             view.WardrobeGlassesButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.WardrobeHeadphonesButton = DesktopUiTheme.CreateButton("HeadphonesBtn", accRow, theme, "Headphones: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, null, 26f, false, out view.WardrobeHeadphonesLabel);
+            view.WardrobeHeadphonesButton = DesktopUiTheme.CreateButton("HeadphonesBtn", accRow, theme, "Headphones: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.5f, null, 24f, false, out view.WardrobeHeadphonesLabel);
             view.WardrobeHeadphonesButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            RectTransform autoRow = DesktopUiTheme.CreateRow("AutoAttireRow", rt, 6f, 26f);
-            view.WardrobeAutoAttireButton = DesktopUiTheme.CreateButton("AutoAttireBtn", autoRow, theme, "Smart Auto-Attire: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, false, out view.WardrobeAutoAttireLabel);
+            RectTransform autoRow = DesktopUiTheme.CreateRow("AutoAttireRow", body, 4f, 24f);
+            view.WardrobeAutoAttireButton = DesktopUiTheme.CreateButton("AutoAttireBtn", autoRow, theme, "Smart Auto-Attire: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, false, out view.WardrobeAutoAttireLabel);
             view.WardrobeAutoAttireButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            DesktopUiTheme.CreateText("ExternalHdr", rt, theme, "Saved External .vrm Outfit Slots", 11f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            RectTransform slotActions = DesktopUiTheme.CreateRow("SlotActionsRow", rt, 6f, 26f);
-            view.WardrobeImportVrmButton = DesktopUiTheme.CreateButton("ImportVrmBtn", slotActions, theme, "+ Import .vrm", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, true, out _);
+            view.WardrobeStudioView = StudioWardrobe20Builder.BuildWardrobe20Section(body, theme, mainScroll);
+
+            DesktopUiTheme.CreateText("ExternalHdr", body, theme, "Saved External .vrm Outfit Slots", 10.5f, DesktopUiTheme.AccentEmerald, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            RectTransform slotActions = DesktopUiTheme.CreateRow("SlotActionsRow", body, 6f, 25f);
+            view.WardrobeImportVrmButton = DesktopUiTheme.CreateButton("ImportVrmBtn", slotActions, theme, "+ Import .vrm", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 24f, true, out _);
             view.WardrobeImportVrmButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.WardrobeReturnBuiltInButton = DesktopUiTheme.CreateButton("ReturnBuiltInBtn", slotActions, theme, "Built-In Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, null, 25f, true, out _);
+            view.WardrobeReturnBuiltInButton = DesktopUiTheme.CreateButton("ReturnBuiltInBtn", slotActions, theme, "Built-In Wardrobe", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, null, 24f, true, out _);
             view.WardrobeReturnBuiltInButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            view.WardrobeStatusText = DesktopUiTheme.CreateText("WardrobeStatus", rt, theme, "Active: Academy Honor Uniform (Built-in)", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
+            view.WardrobeStatusText = DesktopUiTheme.CreateText("WardrobeStatus", body, theme, "Active: Academy Honor Uniform (Built-in)", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
             view.WardrobeStatusText.gameObject.AddComponent<LayoutElement>().preferredHeight = 16f;
 
-            ScrollRect slotsScroll = DesktopUiTheme.CreateScrollView("WardrobeSlotsScroll", rt, theme, DesktopUiTheme.InputBg, out view.WardrobeSlotsContent);
-            LayoutElement scrollLe = slotsScroll.gameObject.AddComponent<LayoutElement>();
-            scrollLe.flexibleHeight = 1f;
-            scrollLe.minHeight = 90f;
+            view.WardrobeSlotsContent = DesktopUiTheme.CreateColumn("WardrobeSlotsColumn", body, 4f);
 
             view.WardrobeModalRoot = rootGo;
             view.WardrobeModalRect = rt;

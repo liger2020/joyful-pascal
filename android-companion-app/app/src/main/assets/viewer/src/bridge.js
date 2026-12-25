@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (52 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (56 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -81,6 +81,13 @@ import {
   setSpeechArticulationFrame,
   clearSpeechArticulationTarget,
 } from './lipSyncCoarticulation.js';
+import {
+  setFabricStudioProfile,
+  setModularAccessory,
+  clearModularAccessory,
+  setDeskChairCollidersEnabled,
+  applyWardrobeStudioThermalProfile,
+} from './wardrobeStudio.js';
 
 export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS, VALID_KEEPSAKE_SLOTS, VALID_TEACUP_STYLES };
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
@@ -227,7 +234,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 52-method `CompanionBridge` API object (keeping all prior 51 methods intact).
+ * Creates the 56-method `CompanionBridge` API object (keeping all prior 52 methods intact).
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -643,6 +650,7 @@ export function createCompanionBridge() {
       viewerState.gestureMirrorAllowed = profile.gestureMirrorAllowed;
       applyInteractiveThermalProfile();
       applyDeskPhotoWallThermalProfile();
+      applyWardrobeStudioThermalProfile();
       applyEffectivePixelRatio();
     },
 
@@ -692,6 +700,22 @@ export function createCompanionBridge() {
 
     setSpeechArticulationFrame(frameJson) {
       return setSpeechArticulationFrame(frameJson);
+    },
+
+    setFabricStudioProfile(profileJson) {
+      return setFabricStudioProfile(profileJson);
+    },
+
+    setModularAccessory(slot, idOrUrl) {
+      return setModularAccessory(slot, idOrUrl);
+    },
+
+    clearModularAccessory(slot) {
+      return clearModularAccessory(slot);
+    },
+
+    setDeskChairCollidersEnabled(enabled) {
+      return setDeskChairCollidersEnabled(enabled);
     },
   };
 }

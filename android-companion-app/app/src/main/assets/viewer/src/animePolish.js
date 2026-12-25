@@ -8,6 +8,16 @@ import { viewerState } from './state.js';
 
 let cachedHairMatcapTexture = null;
 
+function isModularWardrobeSubtree(obj) {
+  let cur = obj;
+  while (cur) {
+    if (cur.userData && cur.userData.isModularWardrobeLayer) return true;
+    if (typeof cur.name === 'string' && cur.name.startsWith('MiyukiModularLayer_')) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /**
  * Returns true if the texture is a viewer-wide shared singleton that must NOT be disposed
  * when unloading an individual avatar root via `VRMUtils.deepDispose`.
@@ -67,7 +77,7 @@ export function isShibaMiyukiAvatar(root, displayName = '') {
   if (!root || typeof root.traverse !== 'function') return false;
   let found = false;
   root.traverse((obj) => {
-    if (found || !obj) return;
+    if (found || !obj || isModularWardrobeSubtree(obj)) return;
     const objName = String(obj.name || '').toLowerCase();
     if (objName.includes('miyuki')) {
       found = true;
@@ -329,6 +339,7 @@ export function applyWorkPeriodAnimeShadeTint(
 
   root.traverse((obj) => {
     if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    if (isModularWardrobeSubtree(obj)) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m) => {
       if (!m || !m.isMToonMaterial) return;
@@ -365,6 +376,9 @@ export function applyWorkPeriodAnimeShadeTint(
         }
         const entry = shadePal[surf] || shadePal.clothing;
         m.shadeColorFactor.lerp(new THREE.Color(entry.hex), entry.mix);
+        if (typeof m.shadeColorFactor.clone === 'function') {
+          m.userData._workPeriodShadeColorFactor = m.shadeColorFactor.clone();
+        }
       }
     });
   });
@@ -385,6 +399,7 @@ export function applyAnimePolishToRoot(root, displayName = '') {
 
   root.traverse((obj) => {
     if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    if (isModularWardrobeSubtree(obj)) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     const meshLower = String(obj.name || '').toLowerCase();
 

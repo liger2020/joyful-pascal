@@ -1710,6 +1710,57 @@ namespace JoyfulPascal.Companion
                 out _activeRenderProfile,
                 out _lastStyleDetectionReport);
             ExpressionController.SetRenderProfile(_activeRenderProfile);
+            wardrobeController?.RefreshRenderStyleAndFabric(_activeRenderProfile);
+        }
+
+        public void SetFabricPreset(string presetId, bool playShimmerFx = true)
+        {
+            wardrobeController?.SetFabricPreset(presetId, playShimmerFx);
+        }
+
+        public void SetFabricProfile(FabricStudioProfile profile, bool playShimmerFx = false)
+        {
+            wardrobeController?.SetFabricProfile(profile, playShimmerFx);
+        }
+
+        public void ResetFabricProfile(bool playShimmerFx = false)
+        {
+            wardrobeController?.ResetFabricProfile(playShimmerFx);
+        }
+
+        public bool SetModularAccessory(string slotName, string accessoryId, bool playShimmerFx = false)
+        {
+            return wardrobeController != null && wardrobeController.SetModularAccessory(slotName, accessoryId, playShimmerFx);
+        }
+
+        public System.Threading.Tasks.Task<ModularAccessoryLoadResult> ImportModularGlbAccessoryAsync(
+            WardrobeLayerSlot slot,
+            string glbPath,
+            System.Threading.CancellationToken ct = default)
+        {
+            if (wardrobeController == null)
+            {
+                return System.Threading.Tasks.Task.FromResult(ModularAccessoryLoadResult.Fail(slot, "Wardrobe controller unavailable."));
+            }
+            return wardrobeController.ImportModularGlbAccessoryAsync(slot, glbPath, ct);
+        }
+
+        public void ClearModularAccessory(string slotName)
+        {
+            wardrobeController?.ClearModularAccessory(slotName);
+        }
+
+        public void SetDeskChairCollidersEnabled(bool enabled)
+        {
+            PoseCompositor.DeskChairCollidersEnabled = enabled;
+            wardrobeController?.SetDeskChairCollidersEnabled(enabled);
+        }
+
+        public WardrobeStudioDiagnostics GetWardrobeStudioDiagnostics()
+        {
+            return wardrobeController != null
+                ? wardrobeController.GetWardrobeStudioDiagnostics()
+                : new WardrobeStudioDiagnostics("HonorAcademy", "Smooth", true, 0, 0, 0, 0, PoseCompositor.DeskChairCollidersEnabled, PoseCompositor.StageColliderGroupCount);
         }
 
         public void ApplyAvatarCalibration(AvatarCalibrationProfile profile)

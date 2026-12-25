@@ -33,6 +33,7 @@ internal class ChatAndMemoryStore(
   private val rosterStore: RosterStore,
   private val ragStoreManager: RagKnowledgeStoreManager,
   private val photoDiaryStoreManager: PhotoDiaryStoreManager,
+  private val wardrobeStoreManager: WardrobeStoreManager,
   private val creatorPackStoreManager: CreatorPackStoreManager,
   private val assistantVaultStoreManager: AssistantVaultStoreManager,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -695,6 +696,7 @@ internal class ChatAndMemoryStore(
     val exportedAssistantVault = assistantVaultStoreManager.exportForSyncLocked()
     val bondState = settingsStore.loadCompanionBondStateLocked()
     val photoWallState = photoDiaryStoreManager.loadPhotoWallStateLocked()
+    val wardrobeStudioState = wardrobeStoreManager.loadStateLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -713,7 +715,8 @@ internal class ChatAndMemoryStore(
       quickNotes = exportedAssistantVault.quickNotes,
       companionBondState = bondState,
       fsrsCards = ragStore.fsrsCards,
-      photoWallState = photoWallState
+      photoWallState = photoWallState,
+      wardrobeStudioState = wardrobeStudioState
     )
   }
 
@@ -800,6 +803,7 @@ internal class ChatAndMemoryStore(
       prev == null || card.updatedAtUtcMs > prev.updatedAtUtcMs || card != prev
     }
     val photoWallChanged = currentLocal.photoWallState != exportedLocalBundle.photoWallState
+    val wardrobeChanged = currentLocal.wardrobeStudioState != exportedLocalBundle.wardrobeStudioState
 
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
@@ -814,7 +818,8 @@ internal class ChatAndMemoryStore(
       newQuickNotes.isNotEmpty() ||
       bondChanged ||
       newFsrsCards.isNotEmpty() ||
-      photoWallChanged
+      photoWallChanged ||
+      wardrobeChanged
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -834,7 +839,8 @@ internal class ChatAndMemoryStore(
         quickNotes = newQuickNotes,
         companionBondState = if (bondChanged) currentLocal.companionBondState else null,
         fsrsCards = newFsrsCards,
-        photoWallState = if (photoWallChanged) currentLocal.photoWallState else null
+        photoWallState = if (photoWallChanged) currentLocal.photoWallState else null,
+        wardrobeStudioState = if (wardrobeChanged) currentLocal.wardrobeStudioState else null
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -892,6 +898,11 @@ internal class ChatAndMemoryStore(
       val existingWall = photoDiaryStoreManager.loadPhotoWallStateLocked()
       val mergedWall = LanSyncMergeEngine.mergePhotoWallStates(existingWall, incomingWall)
       photoDiaryStoreManager.savePhotoWallStateLocked(mergedWall)
+    }
+    merged.wardrobeStudioState?.let { incomingWardrobe ->
+      val existingWardrobe = wardrobeStoreManager.loadStateLocked()
+      val mergedWardrobe = LanSyncMergeEngine.mergeWardrobeStudioStates(existingWardrobe, incomingWardrobe)
+      wardrobeStoreManager.saveStateLocked(mergedWardrobe)
     }
 
     val currentPacks = creatorPackStoreManager.loadStoreLocked()

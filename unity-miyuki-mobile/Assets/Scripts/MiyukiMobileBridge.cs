@@ -169,6 +169,18 @@ namespace JoyfulPascal.Mobile
                 case "setActivity":
                     _bootstrap.SetActivity(env.strArg);
                     break;
+                case "setFabricStudioProfile":
+                    _bootstrap.SetFabricStudioProfile(env.strArg);
+                    break;
+                case "setModularAccessory":
+                    _bootstrap.SetModularAccessory(env.strArg, env.strArg2);
+                    break;
+                case "clearModularAccessory":
+                    _bootstrap.ClearModularAccessory(env.strArg);
+                    break;
+                case "setDeskChairCollidersEnabled":
+                    _bootstrap.SetDeskChairCollidersEnabled(env.b0);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":

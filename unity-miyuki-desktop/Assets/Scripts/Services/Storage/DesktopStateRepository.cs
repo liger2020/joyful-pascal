@@ -37,6 +37,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string QuickNotesFileName = "quick_notes.dat";
         public const string CompanionBondStateFileName = "companion_bond_state.dat";
         public const string PhotoWallStateFileName = "photo_wall_state.dat";
+        public const string WardrobeStudioStateFileName = "wardrobe_studio_v2.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -929,6 +930,28 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public WardrobeStudioStateDto LoadWardrobeStudioState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(WardrobeStudioStateFileName, out WardrobeStudioStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeWardrobeStudioState(loaded);
+                }
+
+                return WardrobeStudioStateDto.CreateDefault();
+            }
+        }
+
+        public void SaveWardrobeStudioState(WardrobeStudioStateDto state)
+        {
+            WardrobeStudioStateDto safe = CompanionBackupSerializer.SanitizeWardrobeStudioState(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(WardrobeStudioStateFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -1039,7 +1062,8 @@ namespace JoyfulPascal.Desktop.Storage
                     creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs),
                     companionBondState = LoadCompanionBondState(),
                     fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards),
-                    photoWallState = LoadPhotoWallState()
+                    photoWallState = LoadPhotoWallState(),
+                    wardrobeStudioState = LoadWardrobeStudioState()
                 });
             }
         }
@@ -1056,6 +1080,7 @@ namespace JoyfulPascal.Desktop.Storage
             List<QuickNoteDto> mergedNotes;
             RagKnowledgeStoreDto updatedRagStore = null;
             PhotoWallStateDto mergedPhotoWall = null;
+            WardrobeStudioStateDto mergedWardrobeStudio = null;
 
             lock (_gate)
             {
@@ -1191,6 +1216,14 @@ namespace JoyfulPascal.Desktop.Storage
                         WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe.desktopSettings);
                     }
                 }
+                if (safe.wardrobeStudioState != null)
+                {
+                    WardrobeStudioStateDto existingWardrobe = TryReadEncryptedJson(WardrobeStudioStateFileName, out WardrobeStudioStateDto loadedWardrobe) && loadedWardrobe != null
+                        ? CompanionBackupSerializer.SanitizeWardrobeStudioState(loadedWardrobe)
+                        : WardrobeStudioStateDto.CreateDefault();
+                    mergedWardrobeStudio = LanSyncMergeEngine.MergeWardrobeStudioStates(existingWardrobe, safe.wardrobeStudioState);
+                    WriteEncryptedJsonAtomic(WardrobeStudioStateFileName, mergedWardrobeStudio);
+                }
 
                 // Non-destructively merge remote RAG summaries & FSRS review schedules while preserving all local chunks
                 RagKnowledgeStoreDto existingRag = TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) && loadedRag != null
@@ -1255,6 +1288,13 @@ namespace JoyfulPascal.Desktop.Storage
                     _eventBus?.Publish(new Creative.PhotoWallStateUpdatedEvent(
                         mergedPhotoWall.Clone(),
                         "Synced Living Photo-Wall state.",
+                        isExternalSync: true));
+                }
+                if (mergedWardrobeStudio != null)
+                {
+                    _eventBus?.Publish(new WardrobeStudioStateUpdatedEvent(
+                        mergedWardrobeStudio.Clone(),
+                        "Synced Wardrobe 2.0 & Live Fabric Studio state.",
                         isExternalSync: true));
                 }
                 if (updatedRagStore != null)

@@ -902,6 +902,64 @@ namespace JoyfulPascal.Desktop.Storage
     }
 
     /// <summary>
+    /// Portable Wardrobe 2.0 &amp; Live Fabric Studio preferences synced across Desktop &amp; Android via DTO v2.
+    /// Device-local custom .glb file paths remain local and are never transmitted over LAN sync.
+    /// </summary>
+    [Serializable]
+    public sealed class WardrobeStudioStateDto
+    {
+        public string fabricPresetId = "HonorAcademy";
+        public string weaveMode = "Smooth";
+        public string primaryTintHex = "#FFFFFF";
+        public string accentTintHex = "#FFFFFF";
+        public float roughness01 = 0.72f;
+        public float sheen01 = 0.0f;
+        public float metallicTrim01 = 0.0f;
+        public string eyewearId = "None";
+        public string headwearId = "None";
+        public string neckwearId = "None";
+        public string shouldersId = "None";
+        public bool deskChairCollidersEnabled = true;
+        public long updatedAtUtcMs;
+
+        public static WardrobeStudioStateDto CreateDefault() => new WardrobeStudioStateDto();
+
+        public WardrobeStudioStateDto Clone()
+        {
+            return new WardrobeStudioStateDto
+            {
+                fabricPresetId = fabricPresetId,
+                weaveMode = weaveMode,
+                primaryTintHex = primaryTintHex,
+                accentTintHex = accentTintHex,
+                roughness01 = roughness01,
+                sheen01 = sheen01,
+                metallicTrim01 = metallicTrim01,
+                eyewearId = eyewearId,
+                headwearId = headwearId,
+                neckwearId = neckwearId,
+                shouldersId = shouldersId,
+                deskChairCollidersEnabled = deskChairCollidersEnabled,
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+        }
+
+        public FabricStudioProfile ToFabricProfile()
+        {
+            return new FabricStudioProfile
+            {
+                presetId = fabricPresetId,
+                weaveMode = weaveMode,
+                primaryTintHex = primaryTintHex,
+                accentTintHex = accentTintHex,
+                roughness01 = roughness01,
+                sheen01 = sheen01,
+                metallicTrim01 = metallicTrim01
+            };
+        }
+    }
+
+    /// <summary>
     /// Portable JSON backup bundle compatible with Android CompanionModels exports.
     /// </summary>
     [Serializable]
@@ -926,6 +984,7 @@ namespace JoyfulPascal.Desktop.Storage
         public CompanionBondStateDto companionBondState = CompanionBondStateDto.CreateDefault();
         public List<FsrsCardStateDto> fsrsCards = new List<FsrsCardStateDto>();
         public PhotoWallStateDto photoWallState = PhotoWallStateDto.CreateDefault();
+        public WardrobeStudioStateDto wardrobeStudioState = WardrobeStudioStateDto.CreateDefault();
     }
 
     /// <summary>
@@ -1048,6 +1107,26 @@ namespace JoyfulPascal.Desktop.Storage
         {
             State = state;
             ActiveRoutineSlot = activeRoutineSlot ?? string.Empty;
+            IsExternalSync = isExternalSync;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Wardrobe 2.0 &amp; Live Fabric Studio state updates or syncs.
+    /// </summary>
+    public readonly struct WardrobeStudioStateUpdatedEvent
+    {
+        public readonly WardrobeStudioStateDto State;
+        public readonly string StatusNote;
+        public readonly bool IsExternalSync;
+
+        public WardrobeStudioStateUpdatedEvent(
+            WardrobeStudioStateDto state,
+            string statusNote = null,
+            bool isExternalSync = false)
+        {
+            State = state;
+            StatusNote = statusNote ?? string.Empty;
             IsExternalSync = isExternalSync;
         }
     }

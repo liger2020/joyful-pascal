@@ -61,6 +61,9 @@ export function clearCurrentModel() {
   if (typeof viewerState.resetLipSyncCoarticulationFn === 'function') {
     viewerState.resetLipSyncCoarticulationFn();
   }
+  if (typeof viewerState.detachWardrobeStudioFn === 'function') {
+    viewerState.detachWardrobeStudioFn();
+  }
   if (typeof viewerState.stopGroupDanceFn === 'function') {
     viewerState.stopGroupDanceFn(true);
   }
@@ -91,18 +94,24 @@ export function clearCurrentModel() {
           list.forEach((m) => {
             if (m) {
               m.envMap = null;
+              if (m.bumpMap && m.bumpMap.userData && m.bumpMap.userData.isSharedWardrobeWeaveTexture) {
+                m.bumpMap = null;
+              }
               if (typeof m.dispose === 'function') m.dispose();
             }
           });
           obj.userData._pbrDualStyleMat = null;
         }
-        // Detach shared HDRI envMaps and singleton hair matcap before VRMUtils.deepDispose
+        // Detach shared HDRI envMaps, singleton hair matcap, and shared weave textures before VRMUtils.deepDispose
         const origMats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
         origMats.forEach((m) => {
           if (!m) return;
           if (m.envMap) m.envMap = null;
           if (m.matcapTexture && isSharedAnimePolishTexture(m.matcapTexture)) {
             m.matcapTexture = null;
+          }
+          if (m.bumpMap && m.bumpMap.userData && m.bumpMap.userData.isSharedWardrobeWeaveTexture) {
+            m.bumpMap = null;
           }
         });
       }
@@ -404,6 +413,9 @@ export function setupLoadedGLTF(gltf, displayName) {
         joint.colliderGroups.push(touchGroup);
       }
     }
+  }
+  if (typeof viewerState.onAvatarLoadedWardrobeFn === 'function') {
+    viewerState.onAvatarLoadedWardrobeFn();
   }
   loadSkeletalAnimations(vrm || gltf);
 

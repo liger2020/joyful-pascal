@@ -393,6 +393,9 @@ function applyMixedStyleArbitration(forceRebuild = false) {
       scene.environmentIntensity = 0.85;
     }
   }
+  if (typeof viewerState.onWardrobeRenderStyleRefreshFn === 'function') {
+    viewerState.onWardrobeRenderStyleRefreshFn();
+  }
 }
 
 /**

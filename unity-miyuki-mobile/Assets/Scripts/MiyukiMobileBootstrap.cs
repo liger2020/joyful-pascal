@@ -76,6 +76,12 @@ namespace JoyfulPascal.Mobile
         private readonly SpeechArticulationDamper _speechDamper = new SpeechArticulationDamper();
         private float _speechArticulationExpiry;
         private bool _hasSpeechArticulation;
+        private readonly LiveFabricStudioController _fabricStudio = new LiveFabricStudioController();
+        private readonly ModularWardrobeLayerManager _modularLayers = new ModularWardrobeLayerManager();
+        private bool _deskChairCollidersEnabled = true;
+        private GameObject _mobileStageCollidersRoot;
+        private VRM10SpringBoneColliderGroup _mobileDeskColliderGroup;
+        private VRM10SpringBoneColliderGroup _mobileChairColliderGroup;
         private bool _isSpeaking;
         private bool _isListening;
         private bool _isThinking;
@@ -154,7 +160,14 @@ namespace JoyfulPascal.Mobile
             CancelModelLoad();
             CancelVrmaLoad();
             DisposeActiveVrma();
-            DisposeActiveVrm();
+            DisposeActiveVrm(clearModularLayers: true);
+            _modularLayers.Dispose();
+            _fabricStudio.Dispose();
+            if (_mobileStageCollidersRoot != null)
+            {
+                Destroy(_mobileStageCollidersRoot);
+                _mobileStageCollidersRoot = null;
+            }
             if (_backdropMat != null)
             {
                 Destroy(_backdropMat);
@@ -466,14 +479,17 @@ namespace JoyfulPascal.Mobile
                 }
 
                 DisposeActiveVrma();
-                DisposeActiveVrm();
+                DisposeActiveVrm(clearModularLayers: false);
                 _activeVrm = instance;
                 _avatarRoot = instance.transform;
                 _avatarRoot.position = Vector3.zero;
                 _avatarRoot.rotation = Quaternion.identity;
 
                 CacheHumanoidBones();
+                _modularLayers.BindAvatarRoot(_avatarRoot.gameObject, _resolvedRenderProfile);
+                _modularLayers.SetAsmrRestActive(string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase));
                 ApplyCurrentRenderStyle();
+                AttachMobileStageCollidersToActiveVrm();
                 UpdateHeadSdfShaderGlobals();
 
                 int triCount = CountTriangles(_avatarRoot.gameObject);
@@ -541,6 +557,9 @@ namespace JoyfulPascal.Mobile
                 MiyukiPbrMaterialUtility.RestoreAnimeToonProfile(_avatarRoot.gameObject);
                 MiyukiOutlineRenderFeature.SuppressOutlines = !_outlineEnabled;
             }
+            _modularLayers.OnRenderStyleChanged(_resolvedRenderProfile);
+            _fabricStudio.OnRenderStyleApplied(_avatarRoot.gameObject, _resolvedRenderProfile);
+            _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
         }
 
         private void UpdateHeadSdfShaderGlobals()
@@ -828,9 +847,217 @@ namespace JoyfulPascal.Mobile
             public float aa, ih, ou, ee, oh;
         }
 
+        [Serializable]
+        [Preserve]
+        private sealed class MobileFabricStudioPayload
+        {
+            public string presetId = "HonorAcademy";
+            public string weaveMode = "Smooth";
+            public string primaryTintHex = "#FFFFFF";
+            public string accentTintHex = "#FFFFFF";
+            public float roughness01 = 0.72f;
+            public float sheen01 = 0.0f;
+            public float metallicTrim01 = 0.0f;
+        }
+
         public void SetActivity(string activity)
         {
             _activity = string.IsNullOrWhiteSpace(activity) ? "SeatedIdle" : activity.Trim();
+            _modularLayers.SetAsmrRestActive(string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase));
+            UpdateMobileStageColliderPlacement();
+        }
+
+        public void SetFabricStudioProfile(string profileJson)
+        {
+            if (string.IsNullOrWhiteSpace(profileJson) || profileJson.Length > 2048) return;
+            try
+            {
+                var p = new MobileFabricStudioPayload();
+                JsonUtility.FromJsonOverwrite(profileJson, p);
+                var profile = new FabricStudioProfile
+                {
+                    presetId = string.IsNullOrWhiteSpace(p.presetId) ? "HonorAcademy" : p.presetId.Trim(),
+                    weaveMode = string.IsNullOrWhiteSpace(p.weaveMode) ? "Smooth" : p.weaveMode.Trim(),
+                    primaryTintHex = WardrobeStudioCatalog.NormalizeHexColor(p.primaryTintHex, "#FFFFFF"),
+                    accentTintHex = WardrobeStudioCatalog.NormalizeHexColor(p.accentTintHex, "#FFFFFF"),
+                    roughness01 = Mathf.Clamp01(p.roughness01),
+                    sheen01 = Mathf.Clamp01(p.sheen01),
+                    metallicTrim01 = Mathf.Clamp01(p.metallicTrim01)
+                };
+                _fabricStudio.ApplyProfile(_avatarRoot != null ? _avatarRoot.gameObject : null, profile, _resolvedRenderProfile);
+                _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Invalid fabric profile JSON: {ex.Message}");
+            }
+        }
+
+        public void SetModularAccessory(string slotStr, string idOrPath)
+        {
+            if (!TryParseLayerSlot(slotStr, out WardrobeLayerSlot slot)) return;
+            string trimmed = (idOrPath ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(trimmed) || string.Equals(trimmed, "None", StringComparison.OrdinalIgnoreCase))
+            {
+                _modularLayers.ClearSlot(slot);
+                return;
+            }
+            BuiltInAccessoryId builtInId = WardrobeStudioCatalog.NormalizeAccessoryForSlot(slot, trimmed);
+            if (builtInId != BuiltInAccessoryId.None)
+            {
+                if (_modularLayers.EquipBuiltInAccessory(slot, builtInId))
+                {
+                    _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+                }
+                return;
+            }
+            string validated = ValidateLocalFilePath(trimmed, ".glb");
+            if (validated != null)
+            {
+                _ = EquipCustomGlbAccessoryAsync(slot, validated);
+            }
+        }
+
+        private async Task EquipCustomGlbAccessoryAsync(WardrobeLayerSlot slot, string glbPath)
+        {
+            try
+            {
+                ModularAccessoryLoadResult res = await _modularLayers.EquipCustomGlbAsync(slot, glbPath);
+                if (this != null && res.Success)
+                {
+                    _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Modular .glb load failed: {ex.Message}");
+            }
+        }
+
+        public void ClearModularAccessory(string slotStr)
+        {
+            if (!TryParseLayerSlot(slotStr, out WardrobeLayerSlot slot)) return;
+            _modularLayers.ClearSlot(slot);
+        }
+
+        public void SetDeskChairCollidersEnabled(bool enabled)
+        {
+            _deskChairCollidersEnabled = enabled;
+            UpdateMobileStageColliderPlacement();
+        }
+
+        private void EnsureMobileStageCollidersCreated()
+        {
+            if (_mobileStageCollidersRoot != null) return;
+            _mobileStageCollidersRoot = new GameObject("MiyukiMobileStageColliders");
+            _mobileStageCollidersRoot.transform.position = new Vector3(0f, -20f, 0f);
+
+            var deskGroupGo = new GameObject("CG_StageDeskSurface");
+            deskGroupGo.transform.SetParent(_mobileStageCollidersRoot.transform, false);
+            _mobileDeskColliderGroup = deskGroupGo.AddComponent<VRM10SpringBoneColliderGroup>();
+            _mobileDeskColliderGroup.Name = "CG_StageDeskSurface";
+            _mobileDeskColliderGroup.Colliders ??= new List<VRM10SpringBoneCollider>();
+            _mobileDeskColliderGroup.Colliders.Add(CreateMobileCapsule(deskGroupGo.transform, "DeskEdge", new Vector3(-0.72f, 0.675f, 0.255f), new Vector3(0.72f, 0.675f, 0.255f), 0.040f));
+
+            var chairGroupGo = new GameObject("CG_StageChairBack");
+            chairGroupGo.transform.SetParent(_mobileStageCollidersRoot.transform, false);
+            _mobileChairColliderGroup = chairGroupGo.AddComponent<VRM10SpringBoneColliderGroup>();
+            _mobileChairColliderGroup.Name = "CG_StageChairBack";
+            _mobileChairColliderGroup.Colliders ??= new List<VRM10SpringBoneCollider>();
+            _mobileChairColliderGroup.Colliders.Add(CreateMobileCapsule(chairGroupGo.transform, "ChairBackLow", new Vector3(-0.18f, 0.68f, -0.255f), new Vector3(0.18f, 0.68f, -0.255f), 0.068f));
+            _mobileChairColliderGroup.Colliders.Add(CreateMobileCapsule(chairGroupGo.transform, "ChairBackHigh", new Vector3(-0.18f, 0.90f, -0.280f), new Vector3(0.18f, 0.90f, -0.280f), 0.068f));
+            _mobileChairColliderGroup.Colliders.Add(CreateMobileCapsule(chairGroupGo.transform, "ChairSeat", new Vector3(-0.20f, 0.415f, -0.05f), new Vector3(0.20f, 0.415f, -0.05f), 0.035f));
+            _mobileChairColliderGroup.Colliders.Add(CreateMobileCapsule(chairGroupGo.transform, "ChairArmL", new Vector3(0.265f, 0.640f, -0.24f), new Vector3(0.265f, 0.640f, 0.02f), 0.042f));
+            _mobileChairColliderGroup.Colliders.Add(CreateMobileCapsule(chairGroupGo.transform, "ChairArmR", new Vector3(-0.265f, 0.640f, -0.24f), new Vector3(-0.265f, 0.640f, 0.02f), 0.042f));
+        }
+
+        private static VRM10SpringBoneCollider CreateMobileCapsule(Transform parent, string name, Vector3 offset, Vector3 tail, float radius)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var col = go.AddComponent<VRM10SpringBoneCollider>();
+            col.ColliderType = VRM10SpringBoneColliderTypes.Capsule;
+            col.Offset = offset;
+            col.Tail = tail;
+            col.Radius = radius;
+            return col;
+        }
+
+        private void AttachMobileStageCollidersToActiveVrm()
+        {
+            if (_activeVrm == null || _activeVrm.SpringBone == null) return;
+            EnsureMobileStageCollidersCreated();
+            if (!_activeVrm.SpringBone.ColliderGroups.Contains(_mobileDeskColliderGroup))
+            {
+                _activeVrm.SpringBone.ColliderGroups.Add(_mobileDeskColliderGroup);
+            }
+            if (!_activeVrm.SpringBone.ColliderGroups.Contains(_mobileChairColliderGroup))
+            {
+                _activeVrm.SpringBone.ColliderGroups.Add(_mobileChairColliderGroup);
+            }
+            bool modified = false;
+            var springs = _activeVrm.SpringBone.Springs;
+            for (int i = 0; i < springs.Count; i++)
+            {
+                var spring = springs[i];
+                if (spring == null || spring.ColliderGroups == null) continue;
+                string lower = (spring.Name ?? string.Empty).ToLowerInvariant();
+                bool isBang = lower.Contains("bang") || lower.Contains("ahoge");
+                bool isClothOrHair = lower.Contains("skirt") || lower.Contains("ribbon") || lower.Contains("tie") ||
+                                     lower.Contains("cord") || lower.Contains("hair") || lower.Contains("cape") ||
+                                     lower.Contains("scarf") || lower.Contains("cloth");
+                if (!isClothOrHair) continue;
+                if (!spring.ColliderGroups.Contains(_mobileDeskColliderGroup))
+                {
+                    spring.ColliderGroups.Add(_mobileDeskColliderGroup);
+                    modified = true;
+                }
+                if (!isBang && !spring.ColliderGroups.Contains(_mobileChairColliderGroup))
+                {
+                    spring.ColliderGroups.Add(_mobileChairColliderGroup);
+                    modified = true;
+                }
+            }
+            if (modified)
+            {
+                try
+                {
+                    _activeVrm.Runtime?.SpringBone?.ReconstructSpringBone();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[MiyukiMobileBootstrap] SpringBone reconstruct failed: {ex.Message}");
+                }
+            }
+            UpdateMobileStageColliderPlacement();
+        }
+
+        private void UpdateMobileStageColliderPlacement()
+        {
+            if (_mobileStageCollidersRoot == null) return;
+            bool seatedActivity =
+                string.Equals(_activity, "SeatedIdle", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activity, "WorkingFocus", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activity, "SippingTea", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activity, "ChatListening", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
+            bool engaged = _deskChairCollidersEnabled && !_arPassthrough && _activeVrma == null &&
+                           string.Equals(_roomStage, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase) &&
+                           seatedActivity;
+            _mobileStageCollidersRoot.transform.position = engaged ? Vector3.zero : new Vector3(0f, -20f, 0f);
+        }
+
+        private static bool TryParseLayerSlot(string raw, out WardrobeLayerSlot slot)
+        {
+            string norm = (raw ?? string.Empty).Trim().Replace("_", string.Empty).Replace("-", string.Empty).Replace(" ", string.Empty).ToLowerInvariant();
+            switch (norm)
+            {
+                case "eyewear": slot = WardrobeLayerSlot.Eyewear; return true;
+                case "headwear": slot = WardrobeLayerSlot.Headwear; return true;
+                case "neckwear": slot = WardrobeLayerSlot.Neckwear; return true;
+                case "shoulders": slot = WardrobeLayerSlot.Shoulders; return true;
+                default: slot = WardrobeLayerSlot.Headwear; return false;
+            }
         }
 
         public void SetSpeechArticulationFrame(string frameJson)
@@ -918,7 +1145,11 @@ namespace JoyfulPascal.Mobile
             _outlineEnabled = enabled;
             ApplyCurrentRenderStyle();
         }
-        public void SetRoomStage(string stage) => _roomStage = string.IsNullOrWhiteSpace(stage) ? "Cozy Study Desk" : stage.Trim();
+        public void SetRoomStage(string stage)
+        {
+            _roomStage = string.IsNullOrWhiteSpace(stage) ? "Cozy Study Desk" : stage.Trim();
+            UpdateMobileStageColliderPlacement();
+        }
         public void SetRoomRealismBlend(float blend01) => Shader.SetGlobalFloat(RoomRealismBlendId, Mathf.Clamp01(blend01));
 
         public void SetWorkPeriod(string period)
@@ -1086,6 +1317,7 @@ namespace JoyfulPascal.Mobile
             {
                 ApplyPresetLighting(_environmentPreset);
             }
+            UpdateMobileStageColliderPlacement();
         }
 
         public void ApplyEnvironmentPreset(string preset)
@@ -1141,6 +1373,7 @@ namespace JoyfulPascal.Mobile
                 _vrmaLoop = loop;
                 _vrmaTime = 0f;
                 _vrmaDisplayName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(validated) : displayName;
+                UpdateMobileStageColliderPlacement();
                 _bridge?.NotifyVrmaDanceStateChanged(true, _vrmaDisplayName);
             }
             catch (OperationCanceledException)
@@ -1158,6 +1391,7 @@ namespace JoyfulPascal.Mobile
             CancelVrmaLoad();
             DisposeActiveVrma();
             RestoreRestPose();
+            UpdateMobileStageColliderPlacement();
             _bridge?.NotifyVrmaDanceStateChanged(false, string.Empty);
         }
 
@@ -1254,13 +1488,18 @@ namespace JoyfulPascal.Mobile
             _vrmaTime = 0f;
         }
 
-        private void DisposeActiveVrm()
+        private void DisposeActiveVrm(bool clearModularLayers = true)
         {
             _speechDamper.Reset();
             _hasSpeechArticulation = false;
             _speechArticulationExpiry = 0f;
             _activeViseme = null;
             _visemeWeight = 0f;
+            if (clearModularLayers)
+            {
+                _modularLayers.ClearAllLayers();
+            }
+            _fabricStudio.RebindAvatarRoot(null, _resolvedRenderProfile);
             if (_activeVrm != null)
             {
                 Destroy(_activeVrm.gameObject);

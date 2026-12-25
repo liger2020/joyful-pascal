@@ -25,6 +25,7 @@ object ViewerTestBundle {
     "arWalk.js",
     "interactivePlay.js",
     "deskPhotoWall.js",
+    "wardrobeStudio.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

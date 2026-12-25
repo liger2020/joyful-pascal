@@ -137,6 +137,16 @@
           "type": "null"
         }
       ]
+    },
+    "wardrobeStudioState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/WardrobeStudioState"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -1690,6 +1700,110 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "WardrobeStudioState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fabricPresetId",
+        "weaveMode",
+        "primaryTintHex",
+        "accentTintHex",
+        "roughness01",
+        "sheen01",
+        "metallicTrim01",
+        "eyewearId",
+        "headwearId",
+        "neckwearId",
+        "shouldersId",
+        "deskChairCollidersEnabled",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "fabricPresetId": {
+          "type": "string",
+          "enum": [
+            "HonorAcademy",
+            "MidnightVelvet",
+            "SakuraSilk",
+            "SnowflakeSatin",
+            "CozyKnitWarm",
+            "CyberNeon",
+            "Custom"
+          ]
+        },
+        "weaveMode": {
+          "type": "string",
+          "enum": [
+            "Smooth",
+            "CottonTwill",
+            "CozyKnit",
+            "SilkSatin",
+            "VelvetSheen"
+          ]
+        },
+        "primaryTintHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "accentTintHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "roughness01": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "sheen01": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "metallicTrim01": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "eyewearId": {
+          "type": "string",
+          "enum": [
+            "None",
+            "ScholarGlasses",
+            "StarlightVisor"
+          ]
+        },
+        "headwearId": {
+          "type": "string",
+          "enum": [
+            "None",
+            "VelvetRibbonBow",
+            "WinterBeret"
+          ]
+        },
+        "neckwearId": {
+          "type": "string",
+          "enum": [
+            "None",
+            "SilkScarf",
+            "CrystalChoker"
+          ]
+        },
+        "shouldersId": {
+          "type": "string",
+          "enum": [
+            "None",
+            "FrostCapelet"
+          ]
+        },
+        "deskChairCollidersEnabled": {
+          "type": "boolean"
         },
         "updatedAtUtcMs": {
           "type": "integer",

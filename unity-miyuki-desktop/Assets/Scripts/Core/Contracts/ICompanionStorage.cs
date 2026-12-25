@@ -73,6 +73,9 @@ namespace JoyfulPascal.Desktop.Storage
         PhotoWallStateDto LoadPhotoWallState();
         void SavePhotoWallState(PhotoWallStateDto state);
 
+        WardrobeStudioStateDto LoadWardrobeStudioState();
+        void SaveWardrobeStudioState(WardrobeStudioStateDto state);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

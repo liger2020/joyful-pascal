@@ -85,6 +85,7 @@ namespace JoyfulPascal.Desktop.Sync
             List<FsrsCardStateDto> mergedFsrsCards = MergeFsrsCards(local.fsrsCards, remote.fsrsCards);
             report.FsrsCardsMerged = mergedFsrsCards.Count;
             PhotoWallStateDto mergedPhotoWall = MergePhotoWallStates(local.photoWallState, remote.photoWallState);
+            WardrobeStudioStateDto mergedWardrobeStudio = MergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState);
             if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && mergedDesktop != null)
             {
                 mergedDesktop.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
@@ -118,7 +119,8 @@ namespace JoyfulPascal.Desktop.Sync
                 creatorPacks = mergedPacks,
                 companionBondState = mergedBond,
                 fsrsCards = mergedFsrsCards,
-                photoWallState = mergedPhotoWall
+                photoWallState = mergedPhotoWall,
+                wardrobeStudioState = mergedWardrobeStudio
             });
         }
 
@@ -1041,6 +1043,58 @@ namespace JoyfulPascal.Desktop.Sync
             cmp = string.CompareOrdinal(a.pendingOfferMemoryId, b.pendingOfferMemoryId);
             if (cmp != 0) return cmp;
             return string.CompareOrdinal(a.framedMemoryQuote, b.framedMemoryQuote);
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, associative, and idempotent LWW join-semilattice merge
+        /// for WardrobeStudioStateDto matching Android LanSyncMergeEngine.mergeWardrobeStudioStates 1:1.
+        /// </summary>
+        public static WardrobeStudioStateDto MergeWardrobeStudioStates(
+            WardrobeStudioStateDto localState,
+            WardrobeStudioStateDto remoteState)
+        {
+            if (localState == null && remoteState == null) return WardrobeStudioStateDto.CreateDefault();
+            if (localState == null) return CompanionBackupSerializer.SanitizeWardrobeStudioState(remoteState);
+            if (remoteState == null) return CompanionBackupSerializer.SanitizeWardrobeStudioState(localState);
+
+            WardrobeStudioStateDto l = CompanionBackupSerializer.SanitizeWardrobeStudioState(localState);
+            WardrobeStudioStateDto r = CompanionBackupSerializer.SanitizeWardrobeStudioState(remoteState);
+            return CompareWardrobeStudioTuple(l, r) >= 0 ? l.Clone() : r.Clone();
+        }
+
+        private static int CompareWardrobeStudioTuple(WardrobeStudioStateDto a, WardrobeStudioStateDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.fabricPresetId, b.fabricPresetId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.weaveMode, b.weaveMode);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.primaryTintHex, b.primaryTintHex);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.accentTintHex, b.accentTintHex);
+            if (cmp != 0) return cmp;
+            long aRough = (long)Math.Floor((double)a.roughness01 * 10000.0 + 0.5);
+            long bRough = (long)Math.Floor((double)b.roughness01 * 10000.0 + 0.5);
+            cmp = aRough.CompareTo(bRough);
+            if (cmp != 0) return cmp;
+            long aSheen = (long)Math.Floor((double)a.sheen01 * 10000.0 + 0.5);
+            long bSheen = (long)Math.Floor((double)b.sheen01 * 10000.0 + 0.5);
+            cmp = aSheen.CompareTo(bSheen);
+            if (cmp != 0) return cmp;
+            long aMetal = (long)Math.Floor((double)a.metallicTrim01 * 10000.0 + 0.5);
+            long bMetal = (long)Math.Floor((double)b.metallicTrim01 * 10000.0 + 0.5);
+            cmp = aMetal.CompareTo(bMetal);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.eyewearId, b.eyewearId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.headwearId, b.headwearId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.neckwearId, b.neckwearId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.shouldersId, b.shouldersId);
+            if (cmp != 0) return cmp;
+            return a.deskChairCollidersEnabled.CompareTo(b.deskChairCollidersEnabled);
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

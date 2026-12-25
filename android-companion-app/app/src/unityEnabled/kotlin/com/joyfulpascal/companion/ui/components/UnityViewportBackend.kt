@@ -311,6 +311,27 @@ class UnityViewportBackend(
     sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetSpeechArticulationFrame(frameJson))
   }
 
+  override fun setFabricStudioProfile(profileJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetFabricStudioProfile(profileJson))
+
+  override fun setModularAccessory(slot: String, idOrUrl: String) {
+    val cleanSlot = MiyukiBridgeScriptBuilder.normalizeWardrobeSlot(slot) ?: return
+    val trimmed = idOrUrl.trim()
+    val builtIn = MiyukiBridgeScriptBuilder.normalizeBuiltInAccessory(trimmed)
+    val resolvedTarget = builtIn
+      ?: UnityCommandEnvelopeBuilder.resolveUnityAssetPath(trimmed, filesDir)
+      ?: return
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetModularAccessory(cleanSlot, resolvedTarget))
+  }
+
+  override fun clearModularAccessory(slot: String) {
+    val cleanSlot = MiyukiBridgeScriptBuilder.normalizeWardrobeSlot(slot) ?: return
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearModularAccessory(cleanSlot))
+  }
+
+  override fun setDeskChairCollidersEnabled(enabled: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDeskChairCollidersEnabled(enabled))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
 import com.joyfulpascal.companion.data.BodyProportions
 import com.joyfulpascal.companion.data.ModelStats
+import com.joyfulpascal.companion.data.WardrobeStudioState
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.WeakReference
@@ -127,6 +128,22 @@ object MiyukiBridgeScriptBuilder {
   const val CUSTOM_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/custom-models/"
   const val CUSTOM_DANCE_URL_PREFIX = "https://appassets.androidplatform.net/custom-dances/"
   const val CUSTOM_SPLAT_URL_PREFIX = "https://appassets.androidplatform.net/custom-splats/"
+  const val CUSTOM_ACCESSORY_URL_PREFIX = "https://appassets.androidplatform.net/custom-accessories/"
+  val VALID_WARDROBE_SLOTS = setOf("Eyewear", "Headwear", "Neckwear", "Shoulders")
+  val VALID_BUILT_IN_ACCESSORIES = setOf(
+    "None", "ScholarGlasses", "StarlightVisor", "VelvetRibbonBow",
+    "WinterBeret", "SilkScarf", "CrystalChoker", "FrostCapelet"
+  )
+  private val BUILT_IN_TO_SLOT = mapOf(
+    "ScholarGlasses" to "Eyewear",
+    "StarlightVisor" to "Eyewear",
+    "VelvetRibbonBow" to "Headwear",
+    "WinterBeret" to "Headwear",
+    "SilkScarf" to "Neckwear",
+    "CrystalChoker" to "Neckwear",
+    "FrostCapelet" to "Shoulders"
+  )
+  const val MAX_FABRIC_PROFILE_JSON_CHARS = 2048
   const val MAX_BRIDGE_CALLBACK_CHARS = 65_536
   const val MAX_BRIDGE_SNAPSHOT_CHARS = 12 * 1024 * 1024
   private val payloadJson = Json { ignoreUnknownKeys = true }
@@ -135,6 +152,7 @@ object MiyukiBridgeScriptBuilder {
   private val SAFE_MODEL_CACHE_QUERY_REGEX = Regex("^\\?t=\\d{1,20}$")
   private val SAFE_CUSTOM_DANCE_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.vrma$", RegexOption.IGNORE_CASE)
   private val SAFE_CUSTOM_SPLAT_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(splat|ply)$", RegexOption.IGNORE_CASE)
+  private val SAFE_CUSTOM_ACCESSORY_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.glb$", RegexOption.IGNORE_CASE)
   private val VALID_WALL_ART_DATA_URL_REGEX = Regex("^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
 
   fun isValidCustomModelUrl(url: String?): Boolean {
@@ -663,6 +681,124 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(safeJson)
     return "window.CompanionBridge && window.CompanionBridge.setSpeechArticulationFrame($quoted);"
   }
+
+  fun isValidCustomAccessoryUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    if (!url.startsWith(CUSTOM_ACCESSORY_URL_PREFIX)) return false
+    if (url.contains("..") || url.contains('#') || url.contains('\\') || url.contains('%')) return false
+    if (url.any { it.isWhitespace() || it.code < 32 }) return false
+    val remainder = url.removePrefix(CUSTOM_ACCESSORY_URL_PREFIX)
+    val qIdx = remainder.indexOf('?')
+    val filePart = if (qIdx >= 0) {
+      val query = remainder.substring(qIdx)
+      if (!SAFE_MODEL_CACHE_QUERY_REGEX.matches(query)) return false
+      remainder.substring(0, qIdx)
+    } else {
+      remainder
+    }
+    return filePart.isNotEmpty() && !filePart.contains('/') && SAFE_CUSTOM_ACCESSORY_FILE_REGEX.matches(filePart)
+  }
+
+  fun normalizeWardrobeSlot(raw: String?): String? {
+    return when (normalizeEnumToken(raw ?: "")) {
+      "eyewear", "glasses", "visor" -> "Eyewear"
+      "headwear", "hat", "bow", "beret" -> "Headwear"
+      "neckwear", "neck", "scarf", "choker" -> "Neckwear"
+      "shoulders", "shoulder", "capelet", "cape" -> "Shoulders"
+      else -> null
+    }
+  }
+
+  fun normalizeBuiltInAccessory(raw: String?): String? {
+    val norm = normalizeEnumToken(raw ?: "")
+    if (norm.isEmpty() || norm == "none" || norm == "clear" || norm == "off") return "None"
+    return VALID_BUILT_IN_ACCESSORIES.firstOrNull { normalizeEnumToken(it) == norm }
+  }
+
+  fun isBuiltInAllowedForSlot(slot: String, builtInId: String): Boolean {
+    if (builtInId == "None") return true
+    return BUILT_IN_TO_SLOT[builtInId] == slot
+  }
+
+  fun sanitizeFabricStudioProfileJson(profileJson: String?): String {
+    val def = WardrobeStudioState.createDefault()
+    if (profileJson.isNullOrBlank() || profileJson.length > MAX_FABRIC_PROFILE_JSON_CHARS ||
+      profileJson.contains('<') || profileJson.contains('>')
+    ) {
+      return buildCanonicalFabricJson(def)
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(profileJson.trim()) }.getOrNull() as? JsonObject
+      ?: return buildCanonicalFabricJson(def)
+    fun strField(vararg keys: String): String {
+      for (k in keys) {
+        val prim = parsed[k] as? JsonPrimitive
+        if (prim != null && prim.isString) return prim.content
+      }
+      return ""
+    }
+    fun fltField(key: String, fallback: Float): Float {
+      val prim = parsed[key] as? JsonPrimitive ?: return fallback
+      if (prim.isString) return fallback
+      val num = prim.floatOrNull ?: return fallback
+      return if (num.isFinite()) num.coerceIn(0f, 1f) else fallback
+    }
+    val sanitized = WardrobeStudioState.sanitize(
+      WardrobeStudioState(
+        fabricPresetId = strField("presetId", "fabricPresetId").ifBlank { def.fabricPresetId },
+        weaveMode = strField("weaveMode").ifBlank { def.weaveMode },
+        primaryTintHex = strField("primaryTintHex").ifBlank { def.primaryTintHex },
+        accentTintHex = strField("accentTintHex").ifBlank { def.accentTintHex },
+        roughness01 = fltField("roughness01", def.roughness01),
+        sheen01 = fltField("sheen01", def.sheen01),
+        metallicTrim01 = fltField("metallicTrim01", def.metallicTrim01)
+      )
+    )
+    return buildCanonicalFabricJson(sanitized)
+  }
+
+  private fun buildCanonicalFabricJson(state: WardrobeStudioState): String {
+    val r = String.format(java.util.Locale.US, "%.3f", state.roughness01)
+    val s = String.format(java.util.Locale.US, "%.3f", state.sheen01)
+    val m = String.format(java.util.Locale.US, "%.3f", state.metallicTrim01)
+    return "{\"presetId\":${quote(state.fabricPresetId)},\"weaveMode\":${quote(state.weaveMode)},\"primaryTintHex\":${quote(state.primaryTintHex)},\"accentTintHex\":${quote(state.accentTintHex)},\"roughness01\":$r,\"sheen01\":$s,\"metallicTrim01\":$m}"
+  }
+
+  fun buildSetFabricStudioProfile(profileJson: String): String {
+    val safeJson = sanitizeFabricStudioProfileJson(profileJson)
+    val quoted = quote(safeJson)
+    return "window.CompanionBridge && window.CompanionBridge.setFabricStudioProfile($quoted);"
+  }
+
+  fun buildSetModularAccessory(slot: String, idOrUrl: String): String {
+    val cleanSlot = normalizeWardrobeSlot(slot)
+      ?: throw IllegalArgumentException("Unsupported wardrobe slot: $slot")
+    val trimmed = idOrUrl.trim()
+    val builtIn = normalizeBuiltInAccessory(trimmed)
+    val safeTarget = when {
+      builtIn != null -> {
+        require(isBuiltInAllowedForSlot(cleanSlot, builtIn)) {
+          "Accessory $builtIn does not belong to slot $cleanSlot."
+        }
+        builtIn
+      }
+      isValidCustomAccessoryUrl(trimmed) -> trimmed
+      else -> throw IllegalArgumentException("Invalid modular accessory ID or URL.")
+    }
+    val qSlot = quote(cleanSlot)
+    val qTarget = quote(safeTarget)
+    return "window.CompanionBridge && window.CompanionBridge.setModularAccessory($qSlot, $qTarget);"
+  }
+
+  fun buildClearModularAccessory(slot: String): String {
+    val cleanSlot = normalizeWardrobeSlot(slot)
+      ?: throw IllegalArgumentException("Unsupported wardrobe slot: $slot")
+    val qSlot = quote(cleanSlot)
+    return "window.CompanionBridge && window.CompanionBridge.clearModularAccessory($qSlot);"
+  }
+
+  fun buildSetDeskChairCollidersEnabled(enabled: Boolean): String {
+    return "window.CompanionBridge && window.CompanionBridge.setDeskChairCollidersEnabled($enabled);"
+  }
 }
 
 @Serializable
@@ -1161,6 +1297,39 @@ class VrmViewportController {
     if (!ready) return
     evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetSpeechArticulationFrame(frameJson))
   }
+
+  fun setFabricStudioProfile(profileJson: String) {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeFabricStudioProfileJson(profileJson)
+    currentBackend()?.let { it.setFabricStudioProfile(safeJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetFabricStudioProfile(safeJson))
+  }
+
+  fun setModularAccessory(slot: String, idOrUrl: String) {
+    val cleanSlot = MiyukiBridgeScriptBuilder.normalizeWardrobeSlot(slot) ?: return
+    val trimmed = idOrUrl.trim()
+    val builtIn = MiyukiBridgeScriptBuilder.normalizeBuiltInAccessory(trimmed)
+    val safeTarget = when {
+      builtIn != null -> {
+        if (!MiyukiBridgeScriptBuilder.isBuiltInAllowedForSlot(cleanSlot, builtIn)) return
+        builtIn
+      }
+      MiyukiBridgeScriptBuilder.isValidCustomAccessoryUrl(trimmed) -> trimmed
+      else -> return
+    }
+    currentBackend()?.let { it.setModularAccessory(cleanSlot, safeTarget); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetModularAccessory(cleanSlot, safeTarget))
+  }
+
+  fun clearModularAccessory(slot: String) {
+    val cleanSlot = MiyukiBridgeScriptBuilder.normalizeWardrobeSlot(slot) ?: return
+    currentBackend()?.let { it.clearModularAccessory(cleanSlot); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildClearModularAccessory(cleanSlot))
+  }
+
+  fun setDeskChairCollidersEnabled(enabled: Boolean) {
+    currentBackend()?.let { it.setDeskChairCollidersEnabled(enabled); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetDeskChairCollidersEnabled(enabled))
+  }
 }
 
 internal class MiyukiAndroidBridge(
@@ -1318,6 +1487,7 @@ fun VrmWebViewViewport(
         val customModelsDir = File(context.filesDir, "custom_models").apply { mkdirs() }
         val customDancesDir = File(context.filesDir, "custom_dances").apply { mkdirs() }
         val customSplatsDir = File(context.filesDir, "custom_splats").apply { mkdirs() }
+        val customAccessoriesDir = File(context.filesDir, "custom_accessories").apply { mkdirs() }
         val assetLoader = WebViewAssetLoader.Builder()
           .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
           .addPathHandler(
@@ -1331,6 +1501,10 @@ fun VrmWebViewViewport(
           .addPathHandler(
             "/custom-splats/",
             WebViewAssetLoader.InternalStoragePathHandler(context, customSplatsDir)
+          )
+          .addPathHandler(
+            "/custom-accessories/",
+            WebViewAssetLoader.InternalStoragePathHandler(context, customAccessoriesDir)
           )
           .build()
 
@@ -1406,7 +1580,17 @@ fun VrmWebViewViewport(
                 else -> null
               }
               return if (fixedMime != null) {
-                WebResourceResponse(fixedMime, null, response.data)
+                WebResourceResponse(
+                  fixedMime,
+                  null,
+                  200,
+                  "OK",
+                  mapOf(
+                    "X-Content-Type-Options" to "nosniff",
+                    "Cache-Control" to "no-store"
+                  ),
+                  response.data
+                )
               } else {
                 response
               }

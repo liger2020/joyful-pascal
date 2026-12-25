@@ -190,6 +190,13 @@ CS_DESK_SLOT_HELPER_PATH = (
     / "Stages"
     / "DeskSlotHelper.cs"
 )
+CS_WARDROBE_TYPES_PATH = (
+    REPO_ROOT
+    / "packages-shared"
+    / "com.joyfulpascal.miyuki.core"
+    / "Runtime"
+    / "WardrobeStudioTypes.cs"
+)
 
 
 def _load_schema() -> Dict[str, Any]:
@@ -336,6 +343,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "CompanionBondState",
         "FsrsCardState",
         "PhotoWallState",
+        "WardrobeStudioState",
     ):
         out = {"object"}
     else:
@@ -611,6 +619,21 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
             "recollectionCount": 2,
             "updatedAtUtcMs": 1765500015000,
         },
+        "wardrobeStudioState": {
+            "fabricPresetId": "MidnightVelvet",
+            "weaveMode": "VelvetSheen",
+            "primaryTintHex": "#343B66",
+            "accentTintHex": "#B898E8",
+            "roughness01": 0.84,
+            "sheen01": 0.78,
+            "metallicTrim01": 0.45,
+            "eyewearId": "ScholarGlasses",
+            "headwearId": "WinterBeret",
+            "neckwearId": "SilkScarf",
+            "shouldersId": "FrostCapelet",
+            "deskChairCollidersEnabled": True,
+            "updatedAtUtcMs": 1765500020000,
+        },
     }
 
 
@@ -741,6 +764,21 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
             "recollectionCount": 0,
             "updatedAtUtcMs": 1765500012000,
         },
+        "wardrobeStudioState": {
+            "fabricPresetId": "HonorAcademy",
+            "weaveMode": "Smooth",
+            "primaryTintHex": "#FFFFFF",
+            "accentTintHex": "#FFFFFF",
+            "roughness01": 0.72,
+            "sheen01": 0.0,
+            "metallicTrim01": 0.0,
+            "eyewearId": "None",
+            "headwearId": "None",
+            "neckwearId": "None",
+            "shouldersId": "None",
+            "deskChairCollidersEnabled": True,
+            "updatedAtUtcMs": 1765500012000,
+        },
     }
     validator.validate(android_bundle)
 
@@ -792,6 +830,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     kt_rag_store = KT_RAG_STORE_PATH.read_text(encoding="utf-8")
     kt_photo_store = KT_PHOTO_STORE_PATH.read_text(encoding="utf-8")
     cs_desk_helper = CS_DESK_SLOT_HELPER_PATH.read_text(encoding="utf-8")
+    cs_wardrobe_types = CS_WARDROBE_TYPES_PATH.read_text(encoding="utf-8")
 
     # 1. Top-level bundle fields (CompanionBackupSerializer + DesktopModels.cs + CompanionModels.kt)
     cs_export_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "public static string ExportJson("))
@@ -999,6 +1038,22 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_pw_types.keys())
     )
 
+    # 9i. WardrobeStudioState (13 fields — U1 Layered Modular glTF Wardrobe 2.0 & Live Fabric Studio)
+    cs_ws_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeWardrobeStudioState(")
+    )
+    cs_dto_ws_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class WardrobeStudioStateDto")
+    )
+    kt_ws_types = _extract_kt_data_class_field_types(kt_models, "WardrobeStudioState")
+    assert len(cs_dto_ws_types) == 13
+    assert (
+        cs_ws_ser_keys
+        == set(cs_dto_ws_types.keys())
+        == set(defs["WardrobeStudioState"]["properties"].keys())
+        == set(kt_ws_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -1024,6 +1079,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["CompanionBondState"]["properties"], cs_dto_bond_types, kt_bond_types),
         (defs["FsrsCardState"]["properties"], cs_dto_fsrs_types, kt_fsrs_types),
         (defs["PhotoWallState"]["properties"], cs_dto_pw_types, kt_pw_types),
+        (defs["WardrobeStudioState"]["properties"], cs_dto_ws_types, kt_ws_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1046,6 +1102,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert "null" in _schema_allowed_types(schema["properties"]["companionBondState"], defs)
     assert kt_bundle_types["photoWallState"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["photoWallState"], defs)
+    assert kt_bundle_types["wardrobeStudioState"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["wardrobeStudioState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
     # 11a. weatherPreset (9-form union)
@@ -1247,6 +1305,38 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     schema_teacup_vals = set(defs["PhotoWallState"]["properties"]["activeTeacupStyle"]["enum"])
     assert len(schema_teacup_vals) == 6
     assert cs_teacup_vals == kt_teacup_vals == schema_teacup_vals
+
+    # 11x. WardrobeStudioState enums (U1 Wardrobe 2.0 & Live Fabric Studio)
+    cs_fabric_preset_vals = _extract_enum_members(cs_wardrobe_types, "public enum FabricPresetId")
+    kt_fabric_preset_line = re.search(r"val\s+VALID_FABRIC_PRESETS\s*=\s*setOf\(([^)]+)\)", kt_models)
+    assert kt_fabric_preset_line is not None
+    kt_fabric_preset_vals = set(re.findall(r'"([^"]+)"', kt_fabric_preset_line.group(1)))
+    schema_fabric_preset_vals = set(defs["WardrobeStudioState"]["properties"]["fabricPresetId"]["enum"])
+    assert len(schema_fabric_preset_vals) == 7
+    assert cs_fabric_preset_vals == kt_fabric_preset_vals == schema_fabric_preset_vals
+
+    cs_weave_vals = _extract_enum_members(cs_wardrobe_types, "public enum FabricWeaveMode")
+    kt_weave_line = re.search(r"val\s+VALID_WEAVE_MODES\s*=\s*setOf\(([^)]+)\)", kt_models)
+    assert kt_weave_line is not None
+    kt_weave_vals = set(re.findall(r'"([^"]+)"', kt_weave_line.group(1)))
+    schema_weave_vals = set(defs["WardrobeStudioState"]["properties"]["weaveMode"]["enum"])
+    assert len(schema_weave_vals) == 5
+    assert cs_weave_vals == kt_weave_vals == schema_weave_vals
+
+    cs_acc_vals = _extract_enum_members(cs_wardrobe_types, "public enum BuiltInAccessoryId")
+    kt_acc_union = set()
+    for const_name in ("VALID_EYEWEAR_IDS", "VALID_HEADWEAR_IDS", "VALID_NECKWEAR_IDS", "VALID_SHOULDERS_IDS"):
+        m = re.search(rf"val\s+{const_name}\s*=\s*setOf\(([^)]+)\)", kt_models)
+        assert m is not None
+        kt_acc_union |= set(re.findall(r'"([^"]+)"', m.group(1)))
+    schema_acc_union = (
+        set(defs["WardrobeStudioState"]["properties"]["eyewearId"]["enum"])
+        | set(defs["WardrobeStudioState"]["properties"]["headwearId"]["enum"])
+        | set(defs["WardrobeStudioState"]["properties"]["neckwearId"]["enum"])
+        | set(defs["WardrobeStudioState"]["properties"]["shouldersId"]["enum"])
+    )
+    assert len(schema_acc_union) == 8
+    assert cs_acc_vals == kt_acc_union == schema_acc_union
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -1485,10 +1575,11 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_fsrs_missing_due)
 
-    # Legacy v2 bundle omitting optional fsrsCards & photoWallState remains valid
+    # Legacy v2 bundle omitting optional fsrsCards, photoWallState & wardrobeStudioState remains valid
     legacy_no_fsrs = _make_full_desktop_bundle()
     del legacy_no_fsrs["fsrsCards"]
     del legacy_no_fsrs["photoWallState"]
+    del legacy_no_fsrs["wardrobeStudioState"]
     validator.validate(legacy_no_fsrs)
 
     # Invalid PhotoWallState enum, extra property, negative recollectionCount, missing required field
@@ -1516,3 +1607,34 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     del bad_pw_missing_req["photoWallState"]["updatedAtUtcMs"]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_pw_missing_req)
+
+    # Invalid WardrobeStudioState enums, hex pattern, bounds, extra property, missing required field
+    bad_ws_preset = _make_full_desktop_bundle()
+    bad_ws_preset["wardrobeStudioState"]["fabricPresetId"] = "GoldenArmor"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_ws_preset)
+
+    bad_ws_weave = _make_full_desktop_bundle()
+    bad_ws_weave["wardrobeStudioState"]["weaveMode"] = "Chainmail"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_ws_weave)
+
+    bad_ws_hex = _make_full_desktop_bundle()
+    bad_ws_hex["wardrobeStudioState"]["primaryTintHex"] = "red"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_ws_hex)
+
+    bad_ws_slot = _make_full_desktop_bundle()
+    bad_ws_slot["wardrobeStudioState"]["eyewearId"] = "FrostCapelet"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_ws_slot)
+
+    bad_ws_extra = _make_full_desktop_bundle()
+    bad_ws_extra["wardrobeStudioState"]["customGlbPath"] = "C:\\secret\\hat.glb"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_ws_extra)
+
+    bad_ws_missing_req = _make_full_desktop_bundle()
+    del bad_ws_missing_req["wardrobeStudioState"]["deskChairCollidersEnabled"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_ws_missing_req)

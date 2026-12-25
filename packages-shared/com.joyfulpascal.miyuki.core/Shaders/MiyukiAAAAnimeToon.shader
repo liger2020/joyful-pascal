@@ -37,6 +37,14 @@ Shader "JoyfulPascal/AAAAnimeToon"
         _OutlineColor ("Outline Color", Color) = (0.08, 0.20, 0.22, 1)
         _OutlineAlbedoTint ("Outline Albedo Tint", Range(0, 1)) = 0.78
         _OutlineTintPower ("Outline Albedo Tint Power", Range(0.25, 3.0)) = 1.15
+
+        _MiyukiFabricTint ("Live Fabric Tint", Color) = (1, 1, 1, 1)
+        _MiyukiFabricShadeTint ("Live Fabric Shade Tint", Color) = (1, 1, 1, 1)
+        _MiyukiFabricWeaveMode ("Live Fabric Weave Mode (0=Smooth,1=Twill,2=Knit,3=Satin,4=Velvet)", Range(0, 4)) = 0.0
+        _MiyukiFabricWeaveScale ("Live Fabric Weave UV Scale", Range(4, 96)) = 24.0
+        _MiyukiFabricWeaveStrength ("Live Fabric Weave Strength", Range(0, 1)) = 0.0
+        _MiyukiFabricSheen ("Live Fabric Sheen", Range(0, 1)) = 0.0
+        _MiyukiFabricMetallicBoost ("Live Fabric Metallic Boost", Range(0, 1)) = 0.0
     }
 
     SubShader
@@ -106,6 +114,13 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 half4 _OutlineColor;
                 half _OutlineAlbedoTint;
                 half _OutlineTintPower;
+                half4 _MiyukiFabricTint;
+                half4 _MiyukiFabricShadeTint;
+                half _MiyukiFabricWeaveMode;
+                half _MiyukiFabricWeaveScale;
+                half _MiyukiFabricWeaveStrength;
+                half _MiyukiFabricSheen;
+                half _MiyukiFabricMetallicBoost;
             CBUFFER_END
 
             struct Attributes
@@ -150,8 +165,38 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 half4 baseTex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Color;
                 half3 shadeTex = SAMPLE_TEXTURE2D(_ShadeTex, sampler_ShadeTex, input.uv).rgb * _ShadeColor.rgb;
-                half3 litCol = baseTex.rgb;
-                half3 shadeCol = min(litCol, litCol * _ShadeColor.rgb * 0.55h + shadeTex * 0.45h);
+                half3 litCol = baseTex.rgb * _MiyukiFabricTint.rgb;
+                half3 shadeCol = min(litCol, (baseTex.rgb * _ShadeColor.rgb * 0.55h + shadeTex * 0.45h) * _MiyukiFabricShadeTint.rgb);
+
+                if (_MiyukiFabricWeaveStrength > 0.005h && _MiyukiFabricWeaveMode > 0.5h)
+                {
+                    float2 wUv = input.uv * max(4.0, _MiyukiFabricWeaveScale);
+                    half weavePattern = 0.0h;
+                    if (_MiyukiFabricWeaveMode < 1.5h)
+                    {
+                        // CottonTwill: crisp diagonal twill ribs
+                        weavePattern = (half)(sin((wUv.x + wUv.y) * 6.2831853) * 0.5 + sin((wUv.x - wUv.y * 0.25) * 12.56637) * 0.25);
+                    }
+                    else if (_MiyukiFabricWeaveMode < 2.5h)
+                    {
+                        // CozyKnit: chunky vertical knit columns + chevron V-stitch
+                        float chev = abs(frac(wUv.x) - 0.5) * 2.0;
+                        weavePattern = (half)(sin(wUv.x * 6.2831853) * 0.55 + sin((wUv.y + chev * 0.65) * 6.2831853) * 0.45);
+                    }
+                    else if (_MiyukiFabricWeaveMode < 3.5h)
+                    {
+                        // SilkSatin: fine diagonal anisotropic weave ripple
+                        weavePattern = (half)(sin((wUv.x * 1.5 + wUv.y * 0.65) * 9.424778) * 0.6 + cos(wUv.y * 12.56637) * 0.25);
+                    }
+                    else
+                    {
+                        // VelvetSheen: soft fine micro-nap variation
+                        weavePattern = (half)(sin(wUv.x * 15.70796) * cos(wUv.y * 15.70796));
+                    }
+                    half weaveMod = 1.0h + weavePattern * saturate(_MiyukiFabricWeaveStrength) * 0.14h;
+                    litCol *= weaveMod;
+                    shadeCol *= weaveMod;
+                }
 
                 float3 N_geo = normalize(input.normalWS) * IS_FRONT_VFACE(facing, 1.0h, -1.0h);
                 float3 N = N_geo;
@@ -212,16 +257,16 @@ Shader "JoyfulPascal/AAAAnimeToon"
                     half rampU = saturate(lerp(halfLambert, rawShadeStep, 0.45h) - castShadowPull);
                     half3 rampTint = EvaluateMiyukiAnimeRamp(rampU, effectiveRampRow);
                     half3 rampShadowTint = EvaluateMiyukiAnimeRamp(min(rampU, 0.22h), effectiveRampRow);
-                    half3 rampShadeDetail = min(litCol, litCol * rampShadowTint * 0.82h + shadeTex * 0.18h);
+                    half3 rampShadeDetail = min(litCol, litCol * rampShadowTint * 0.82h + (shadeTex * _MiyukiFabricShadeTint.rgb) * 0.18h);
                     half3 rampSurface = lerp(rampShadeDetail, litCol * rampTint, shadeStep);
                     surfaceCol = lerp(legacySurface, rampSurface, saturate(_UseRampLut));
                 }
                 surfaceCol *= lerp(1.0h, creaseAo, 0.45h);
 
                 // Optional pearl-pink clearcoat (3D fingernails) or ZZZ crisp metallic/enamel/crystal specular
-                half effMetal = lerp(_MetallicSpecStrength, max(_MetallicSpecStrength, maskMetal * 1.15h), maskInfluence);
+                half effMetal = lerp(_MetallicSpecStrength, max(_MetallicSpecStrength, maskMetal * 1.15h), maskInfluence) + saturate(_MiyukiFabricMetallicBoost) * 0.72h;
                 half effCoat = lerp(_ClearCoatStrength, max(_ClearCoatStrength, maskGloss * 0.72h), maskInfluence);
-                if (effCoat > 0.01h || effMetal > 0.01h)
+                if (effCoat > 0.01h || effMetal > 0.01h || _MiyukiFabricSheen > 0.005h)
                 {
                     float3 H = SafeNormalize(L + V);
                     half ndoth = saturate(dot(N, H));
@@ -233,6 +278,15 @@ Shader "JoyfulPascal/AAAAnimeToon"
                     half3 metalTint = lerp(_SpecColor.rgb, max(_SpecColor.rgb, litCol * 1.25h), maskInfluence * maskMetal * 0.65h);
                     surfaceCol += _SpecColor.rgb * (coat * mainLight.color);
                     surfaceCol += metalTint * ((metalBand + metalFres) * effMetal) * mainLight.color;
+                    if (_MiyukiFabricSheen > 0.005h)
+                    {
+                        half sheenPow = (_MiyukiFabricWeaveMode > 3.5h) ? 2.1h : 3.4h;
+                        half sheenBase = max(1e-4h, saturate(1.0h - saturate(dot(N, V))));
+                        half sheenFres = pow(sheenBase, sheenPow);
+                        half satinGlint = (_MiyukiFabricWeaveMode > 2.5h && _MiyukiFabricWeaveMode < 3.5h) ? pow(max(1e-4h, ndoth), 14.0h) * 0.35h : 0.0h;
+                        half3 sheenTint = lerp(litCol * 1.35h + half3(0.18h, 0.18h, 0.22h), half3(1.0h, 0.98h, 1.0h), 0.35h);
+                        surfaceCol += sheenTint * ((sheenFres * 0.38h + satinGlint) * saturate(_MiyukiFabricSheen)) * mainLight.color;
+                    }
                 }
 
                 half3 sh = SampleSH(N);
@@ -322,6 +376,13 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 half4 _OutlineColor;
                 half _OutlineAlbedoTint;
                 half _OutlineTintPower;
+                half4 _MiyukiFabricTint;
+                half4 _MiyukiFabricShadeTint;
+                half _MiyukiFabricWeaveMode;
+                half _MiyukiFabricWeaveScale;
+                half _MiyukiFabricWeaveStrength;
+                half _MiyukiFabricSheen;
+                half _MiyukiFabricMetallicBoost;
             CBUFFER_END
 
             struct Attributes
@@ -347,7 +408,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             half4 fragOutline(Varyings input) : SV_Target
             {
                 if (input.widthWeight <= 0.02) discard;
-                half3 baseAlbedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).rgb * _Color.rgb;
+                half3 baseAlbedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).rgb * _Color.rgb * _MiyukiFabricTint.rgb;
                 half3 outlineCol = ComputeTintedMiyukiOutlineColor(baseAlbedo, _OutlineColor.rgb, _OutlineAlbedoTint, _OutlineTintPower);
                 return half4(MixFog(outlineCol, input.fogCoord), 1.0h);
             }

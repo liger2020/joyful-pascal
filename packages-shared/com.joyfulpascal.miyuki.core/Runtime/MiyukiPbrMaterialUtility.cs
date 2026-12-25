@@ -33,8 +33,12 @@ namespace JoyfulPascal.Miyuki.Core
             public Color baseColor;
             public bool hasColor;
             public Color color;
+            public bool hasShadeColor;
+            public Color shadeColor;
             public bool hasBumpScale;
             public float bumpScale;
+            public Vector2 bumpMapScale = Vector2.one;
+            public Vector2 bumpMapOffset = Vector2.zero;
             public bool hasCutoff;
             public float cutoff;
             public bool hasEmissionColor;
@@ -105,6 +109,10 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     continue;
                 }
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(rend.transform, targetRoot.transform))
+                {
+                    continue;
+                }
 
                 if (!_renderers.ContainsKey(rend))
                 {
@@ -137,8 +145,12 @@ namespace JoyfulPascal.Miyuki.Core
                         baseColor = mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : Color.white,
                         hasColor = mat.HasProperty("_Color"),
                         color = mat.HasProperty("_Color") ? mat.GetColor("_Color") : Color.white,
+                        hasShadeColor = mat.HasProperty("_ShadeColor"),
+                        shadeColor = mat.HasProperty("_ShadeColor") ? mat.GetColor("_ShadeColor") : Color.white,
                         hasBumpScale = mat.HasProperty("_BumpScale"),
                         bumpScale = mat.HasProperty("_BumpScale") ? mat.GetFloat("_BumpScale") : 1f,
+                        bumpMapScale = mat.HasProperty("_BumpMap") ? mat.GetTextureScale("_BumpMap") : Vector2.one,
+                        bumpMapOffset = mat.HasProperty("_BumpMap") ? mat.GetTextureOffset("_BumpMap") : Vector2.zero,
                         hasCutoff = mat.HasProperty("_Cutoff"),
                         cutoff = mat.HasProperty("_Cutoff") ? mat.GetFloat("_Cutoff") : 0.5f,
                         hasEmissionColor = mat.HasProperty("_EmissionColor"),
@@ -210,6 +222,7 @@ namespace JoyfulPascal.Miyuki.Core
 
                 if (entry.hasBaseColor && mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", entry.baseColor);
                 if (entry.hasColor && mat.HasProperty("_Color")) mat.SetColor("_Color", entry.color);
+                if (entry.hasShadeColor && mat.HasProperty("_ShadeColor")) mat.SetColor("_ShadeColor", entry.shadeColor);
                 if (entry.hasBumpScale && mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", entry.bumpScale);
                 if (entry.hasCutoff && mat.HasProperty("_Cutoff")) mat.SetFloat("_Cutoff", entry.cutoff);
                 if (entry.hasEmissionColor && mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", entry.emissionColor);
@@ -225,7 +238,12 @@ namespace JoyfulPascal.Miyuki.Core
                     mat.SetTextureScale("_BaseMap", entry.baseMapScale);
                     mat.SetTextureOffset("_BaseMap", entry.baseMapOffset);
                 }
-                if (entry.hasBumpMap && mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", entry.bumpMap);
+                if (entry.hasBumpMap && mat.HasProperty("_BumpMap"))
+                {
+                    mat.SetTexture("_BumpMap", entry.bumpMap);
+                    mat.SetTextureScale("_BumpMap", entry.bumpMapScale);
+                    mat.SetTextureOffset("_BumpMap", entry.bumpMapOffset);
+                }
                 if (entry.hasMetallicGlossMap && mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", entry.metallicGlossMap);
                 if (entry.hasOcclusionMap && mat.HasProperty("_OcclusionMap")) mat.SetTexture("_OcclusionMap", entry.occlusionMap);
                 if (entry.hasEmissionMap && mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", entry.emissionMap);
@@ -271,6 +289,10 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Renderer rend = renderers[r];
                 if (rend == null || !(rend is MeshRenderer || rend is SkinnedMeshRenderer))
+                {
+                    continue;
+                }
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(rend.transform, targetRoot.transform))
                 {
                     continue;
                 }

@@ -25,6 +25,7 @@ import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.data.StoryArcProgress
+import com.joyfulpascal.companion.data.WardrobeStudioState
 
 import java.util.UUID
 import kotlin.math.floor
@@ -88,6 +89,7 @@ object LanSyncMergeEngine {
     val mergedBond = mergeBondStates(local.companionBondState, remote.companionBondState)
     val mergedFsrsCards = mergeFsrsCards(local.fsrsCards, remote.fsrsCards)
     val mergedPhotoWall = mergePhotoWallStates(local.photoWallState, remote.photoWallState)
+    val mergedWardrobeStudio = mergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -106,7 +108,8 @@ object LanSyncMergeEngine {
       quickNotes = mergedNotes,
       companionBondState = mergedBond,
       fsrsCards = mergedFsrsCards,
-      photoWallState = mergedPhotoWall
+      photoWallState = mergedPhotoWall,
+      wardrobeStudioState = mergedWardrobeStudio
     )
 
     val report = LanSyncMergeReport(
@@ -788,6 +791,57 @@ object LanSyncMergeEngine {
     cmp = a.pendingOfferMemoryId.compareTo(b.pendingOfferMemoryId)
     if (cmp != 0) return cmp
     return a.framedMemoryQuote.compareTo(b.framedMemoryQuote)
+  }
+
+  /**
+   * Deterministic, commutative, associative, and idempotent LWW join-semilattice merge
+   * for WardrobeStudioState matching Desktop LanSyncMergeEngine.MergeWardrobeStudioStates 1:1.
+   */
+  fun mergeWardrobeStudioStates(
+    local: WardrobeStudioState?,
+    remote: WardrobeStudioState?
+  ): WardrobeStudioState {
+    if (local == null && remote == null) return WardrobeStudioState.createDefault()
+    if (local == null) return WardrobeStudioState.sanitize(remote)
+    if (remote == null) return WardrobeStudioState.sanitize(local)
+
+    val l = WardrobeStudioState.sanitize(local)
+    val r = WardrobeStudioState.sanitize(remote)
+    return if (compareWardrobeStudioTuple(l, r) >= 0) l else r
+  }
+
+  private fun compareWardrobeStudioTuple(a: WardrobeStudioState, b: WardrobeStudioState): Int {
+    var cmp = a.updatedAtUtcMs.compareTo(b.updatedAtUtcMs)
+    if (cmp != 0) return cmp
+    cmp = a.fabricPresetId.compareTo(b.fabricPresetId)
+    if (cmp != 0) return cmp
+    cmp = a.weaveMode.compareTo(b.weaveMode)
+    if (cmp != 0) return cmp
+    cmp = a.primaryTintHex.compareTo(b.primaryTintHex)
+    if (cmp != 0) return cmp
+    cmp = a.accentTintHex.compareTo(b.accentTintHex)
+    if (cmp != 0) return cmp
+    val aRough = floor(a.roughness01.toDouble() * 10000.0 + 0.5).toLong()
+    val bRough = floor(b.roughness01.toDouble() * 10000.0 + 0.5).toLong()
+    cmp = aRough.compareTo(bRough)
+    if (cmp != 0) return cmp
+    val aSheen = floor(a.sheen01.toDouble() * 10000.0 + 0.5).toLong()
+    val bSheen = floor(b.sheen01.toDouble() * 10000.0 + 0.5).toLong()
+    cmp = aSheen.compareTo(bSheen)
+    if (cmp != 0) return cmp
+    val aMetal = floor(a.metallicTrim01.toDouble() * 10000.0 + 0.5).toLong()
+    val bMetal = floor(b.metallicTrim01.toDouble() * 10000.0 + 0.5).toLong()
+    cmp = aMetal.compareTo(bMetal)
+    if (cmp != 0) return cmp
+    cmp = a.eyewearId.compareTo(b.eyewearId)
+    if (cmp != 0) return cmp
+    cmp = a.headwearId.compareTo(b.headwearId)
+    if (cmp != 0) return cmp
+    cmp = a.neckwearId.compareTo(b.neckwearId)
+    if (cmp != 0) return cmp
+    cmp = a.shouldersId.compareTo(b.shouldersId)
+    if (cmp != 0) return cmp
+    return a.deskChairCollidersEnabled.compareTo(b.deskChairCollidersEnabled)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

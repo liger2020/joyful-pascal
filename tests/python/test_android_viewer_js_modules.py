@@ -81,6 +81,10 @@ EXPECTED_BRIDGE_METHODS = [
     "setDeskKeepsakeVisual",
     "setDeskTeacupStyle",
     "setSpeechArticulationFrame",
+    "setFabricStudioProfile",
+    "setModularAccessory",
+    "clearModularAccessory",
+    "setDeskChairCollidersEnabled",
 ]
 
 IMPORT_RE = re.compile(
@@ -150,6 +154,8 @@ class _QuietViewerHandler(http.server.SimpleHTTPRequestHandler):
             payload = self.virtual_routes[route_path]
             if route_path.endswith((".vrma", ".splat", ".ply")):
                 content_type = "application/octet-stream"
+            elif route_path.endswith(".glb"):
+                content_type = "model/gltf-binary"
             elif route_path.endswith(".js"):
                 content_type = "application/javascript; charset=utf-8"
             else:
@@ -488,10 +494,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (52 methods: 51 prior + U8 setSpeechArticulationFrame + sanitization/clamping)
+      // 5. bridge.js (56 methods: 52 prior + U1 Wardrobe 2.0 & Colliders + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 52, String(expectedMethods.length));
+      check('bridge_method_count', expectedMethods.length === 56, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -2537,4 +2543,366 @@ def test_v8_u8_arkit52_lipsync_coarticulation_3tier_and_golden_vectors() -> None
     payload = _extract_pre_json(dom, "u8-results")
     assert payload["failures"] == [], f"U8 ARKit-52 Lip-Sync V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 25
+
+
+def _build_minimal_test_accessory_glb() -> bytes:
+    # Valid single-triangle GLB v2 accessory with a named PBR material
+    positions = struct.pack("<9f", -0.05, 0.0, 0.0, 0.05, 0.0, 0.0, 0.0, 0.08, 0.0)
+    gltf_json = json.dumps(
+        {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "TestAccessoryMesh", "mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+            "materials": [
+                {
+                    "name": "HatCloth",
+                    "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "roughnessFactor": 0.7},
+                }
+            ],
+            "buffers": [{"byteLength": len(positions)}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(positions), "target": 34962}],
+            "accessors": [
+                {
+                    "bufferView": 0,
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                    "min": [-0.05, 0.0, 0.0],
+                    "max": [0.05, 0.08, 0.0],
+                }
+            ],
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    pad = (4 - (len(gltf_json) % 4)) % 4
+    json_chunk = gltf_json + (b" " * pad)
+    bin_pad = (4 - (len(positions) % 4)) % 4
+    bin_chunk = positions + (b"\x00" * bin_pad)
+    total_len = 12 + 8 + len(json_chunk) + 8 + len(bin_chunk)
+    return (
+        struct.pack("<3I", 0x46546C67, 2, total_len)
+        + struct.pack("<2I", len(json_chunk), 0x4E4F534A)
+        + json_chunk
+        + struct.pack("<2I", len(bin_chunk), 0x004E4942)
+        + bin_chunk
+    )
+
+
+def test_v8_u1_wardrobe20_fabric_studio_modular_layers_and_colliders() -> None:
+    golden_path = REPO_ROOT / "tests" / "golden" / "u1_wardrobe_fabric_vectors.json"
+    golden_json_str = json.dumps(json.loads(golden_path.read_text(encoding="utf-8")))
+    test_glb = _build_minimal_test_accessory_glb()
+
+    runner_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {{
+      "imports": {{
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }}
+    }}
+  </script>
+</head>
+<body>
+  <pre id="u1-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState, boneMap, boneWorldQuats }} from './src/state.js';
+    import {{ sceneContext }} from './src/scene.js';
+    import {{ applyRenderStyleProfile, detectRenderProfile }} from './src/pbrStyle.js';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+    import {{
+      BUILT_IN_ACCESSORIES,
+      FABRIC_PRESETS,
+      classifyWardrobeMaterialSlot,
+      isNeutralFabricProfile,
+      isValidModularAccessoryUrl,
+      isSharedWardrobeTexture,
+      isModularWardrobeLayerObject,
+      registerWardrobeStudioHooks,
+      stepWardrobeStudioColliders,
+      detachWardrobeStudioFromCurrentAvatar,
+      reattachWardrobeStudioToCurrentAvatar,
+      getWardrobeStudioDiagnostics,
+    }} from './src/wardrobeStudio.js';
+
+    const GOLDEN = {golden_json_str};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(`${{name}}${{detail ? ': ' + detail : ''}}`);
+    }}
+
+    async function run() {{
+      try {{
+        registerWardrobeStudioHooks();
+        const bridge = createCompanionBridge();
+
+        // 1. Golden vector material classification parity (including _PBR suffix)
+        for (const prot of GOLDEN.protectedMaterials) {{
+          check(`prot_${{prot}}`, classifyWardrobeMaterialSlot(prot) === 'Protected');
+          check(`prot_pbr_${{prot}}`, classifyWardrobeMaterialSlot(prot + '_PBR') === 'Protected');
+        }}
+        for (const item of GOLDEN.customizableMaterials) {{
+          const got = classifyWardrobeMaterialSlot(item.name);
+          check(`cust_${{item.name}}`, got === item.role, `expected=${{item.role}} got=${{got}}`);
+          const gotPbr = classifyWardrobeMaterialSlot(item.name + '_PBR');
+          check(`cust_pbr_${{item.name}}`, gotPbr === item.role, `expected=${{item.role}} got=${{gotPbr}}`);
+        }}
+
+        // 2. Presets, sanitization & URL security allowlist
+        check('u1_preset_count', Object.keys(FABRIC_PRESETS).length === GOLDEN.fabricPresets.length);
+        check('u1_builtin_count', Object.keys(BUILT_IN_ACCESSORIES).length === GOLDEN.builtInAccessories.length);
+        check('u1_reject_xss_profile', bridge.setFabricStudioProfile('{{"presetId":"<script>"}}') === false);
+        check('u1_reject_ext_url', isValidModularAccessoryUrl('https://evil.example/hat.glb') === false);
+        check('u1_reject_traversal_url', isValidModularAccessoryUrl('https://appassets.androidplatform.net/custom-accessories/../evil.glb') === false);
+        check('u1_reject_vrm_url', isValidModularAccessoryUrl('https://appassets.androidplatform.net/custom-accessories/avatar.vrm') === false);
+        check('u1_accept_android_acc_url', isValidModularAccessoryUrl('https://appassets.androidplatform.net/custom-accessories/hat_1.glb?t=12345') === true);
+
+        // 3. Build mock VRM avatar with protected skin/hair + customizable uniform/trim + SpringBone joints
+        sceneContext.scene = new THREE.Scene();
+        const avatarRoot = new THREE.Group();
+        avatarRoot.name = 'MockMiyukiRoot';
+        const headBone = new THREE.Group(); headBone.name = 'J_Bip_C_Head'; headBone.position.set(0, 1.437, 0);
+        const neckBone = new THREE.Group(); neckBone.name = 'J_Bip_C_Neck'; neckBone.position.set(0, 1.356, 0);
+        const chestBone = new THREE.Group(); chestBone.name = 'J_Bip_C_UpperChest'; chestBone.position.set(0, 1.238, 0);
+        avatarRoot.add(headBone, neckBone, chestBone);
+
+        const skinMat = new THREE.MeshPhysicalMaterial({{ name: 'miyuki.face_skin_iris', color: new THREE.Color(0xffe0d0), roughness: 0.48 }});
+        skinMat.isMToonMaterial = true;
+        skinMat.shadeColorFactor = new THREE.Color(0xe6b8a8);
+        const hairMat = new THREE.MeshPhysicalMaterial({{ name: 'miyuki.hair_main', color: new THREE.Color(0x1f2847), roughness: 0.40 }});
+        hairMat.isMToonMaterial = true;
+        const uniformMat = new THREE.MeshPhysicalMaterial({{
+          name: 'miyuki.uniform',
+          color: new THREE.Color(0xffffff),
+          roughness: 0.72,
+          metalness: 0.0,
+          sheen: 0.25,
+          emissive: new THREE.Color(0x4e525a),
+          emissiveIntensity: 0.28,
+        }});
+        uniformMat.isMToonMaterial = true;
+        uniformMat.shadeColorFactor = new THREE.Color(0xd0d8ea);
+        const trimMat = new THREE.MeshPhysicalMaterial({{ name: 'miyuki.crest_metallic', color: new THREE.Color(0xf0d080), roughness: 0.30, metalness: 0.65 }});
+        trimMat.isMToonMaterial = true;
+
+        const skinMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), skinMat); skinMesh.name = 'Face';
+        const hairMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), hairMat); hairMesh.name = 'Hair';
+        const uniformMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), uniformMat); uniformMesh.name = 'Uniform';
+        const trimMesh = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), trimMat); trimMesh.name = 'Crest';
+        avatarRoot.add(skinMesh, hairMesh, uniformMesh, trimMesh);
+        sceneContext.scene.add(avatarRoot);
+        avatarRoot.updateMatrixWorld(true);
+
+        boneMap.head = headBone; boneMap.neck = neckBone; boneMap.upperChest = chestBone;
+        boneWorldQuats.head = new THREE.Quaternion();
+        boneWorldQuats.neck = new THREE.Quaternion();
+        boneWorldQuats.upperChest = new THREE.Quaternion();
+
+        const skirtJoint = {{ bone: {{ name: 'J_Sec_Skirt_01' }}, child: {{ name: 'J_Sec_Skirt_02' }}, colliderGroups: [] }};
+        const hairBackJoint = {{ bone: {{ name: 'J_Sec_HairBack_01' }}, child: {{ name: 'J_Sec_HairBack_02' }}, colliderGroups: [] }};
+        const hairBangJoint = {{ bone: {{ name: 'J_Sec_HairBang_01' }}, child: {{ name: 'J_Sec_HairBang_02' }}, colliderGroups: [] }};
+        const mockVrm = {{
+          scene: avatarRoot,
+          meta: {{ metaVersion: '1' }},
+          springBoneManager: {{ joints: [skirtJoint, hairBackJoint, hairBangJoint] }},
+        }};
+
+        viewerState.currentModelRoot = avatarRoot;
+        viewerState.currentVRM = mockVrm;
+        viewerState.currentRoomStage = 'Cozy Study Desk';
+        viewerState.currentEnvironmentPreset = 'Studio Dark';
+        viewerState.isArPassthrough = false;
+        viewerState.hasExplicitActivity = true;
+        viewerState.currentActivity = 'SeatedIdle';
+        viewerState.performanceTier = 'nominal';
+        viewerState.propShadows = true;
+        reattachWardrobeStudioToCurrentAvatar();
+
+        // 4. Live Fabric Studio in AnimeToon + SemiRealisticPBR lossless round-trip, C-2 no-double-tint, H-1 work-period shade, M-3 sheer tint
+        const origSkinHex = skinMat.color.getHex();
+        const origHairHex = hairMat.color.getHex();
+        const origUniHex = uniformMat.color.getHex();
+        const sheerMat = new THREE.MeshPhysicalMaterial({{ name: 'miyuki.sheer_gown', color: new THREE.Color(0xffffff), roughness: 0.45 }});
+        sheerMat.isMToonMaterial = true;
+        const sheerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), sheerMat); sheerMesh.name = 'Sheer';
+        avatarRoot.add(sheerMesh);
+
+        check('u1_apply_midnight_velvet', bridge.setFabricStudioProfile(JSON.stringify(FABRIC_PRESETS.MidnightVelvet)) === true);
+        check('u1_skin_hair_untouched_anime', skinMat.color.getHex() === origSkinHex && hairMat.color.getHex() === origHairHex);
+        check('u1_uniform_tinted_anime', uniformMat.color.getHex() !== origUniHex);
+        const singleTintedHex = uniformMat.color.getHex();
+
+        // H-1: Switching Work Period while tinted must NOT clobber tint on shadeColorFactor, and later neutral reset must preserve Sunset shade!
+        bridge.setWorkPeriod('Night');
+        const nightShadeTinted = uniformMat.shadeColorFactor.getHex();
+        bridge.setWorkPeriod('Sunset');
+        const sunsetShadeTinted = uniformMat.shadeColorFactor.getHex();
+        check('u1_h1_work_period_keeps_fabric_tint', sunsetShadeTinted !== 0xd0d8ea && sunsetShadeTinted !== nightShadeTinted,
+          `night=${{nightShadeTinted.toString(16)}} sunset=${{sunsetShadeTinted.toString(16)}}`);
+
+        // C-2: Switch to SemiRealisticPBR while tinted -> MUST NOT double-multiply tint!
+        applyRenderStyleProfile('SemiRealisticPBR');
+        const pbrUniMat = uniformMesh.material;
+        const pbrSkinMat = skinMesh.material;
+        check('u1_c2_no_double_tint_in_pbr', pbrUniMat.color.getHex() === singleTintedHex,
+          `expected=${{singleTintedHex.toString(16)}} got=${{pbrUniMat.color.getHex().toString(16)}}`);
+        check('u1_pbr_weave_shared_texture', isSharedWardrobeTexture(pbrUniMat.bumpMap) === true);
+        const sharedWeaveTexRef = pbrUniMat.bumpMap;
+        check('u1_pbr_emissive_scaled_with_tint', pbrUniMat.emissive.r < pbrUniMat.emissive.b, `r=${{pbrUniMat.emissive.r}} b=${{pbrUniMat.emissive.b}}`);
+        check('u1_pbr_skin_untouched', pbrSkinMat.bumpMap === null && Math.abs(pbrSkinMat.color.r - skinMat.color.r) < 1e-3);
+
+        // M-3: CyberNeon sheer fabric tints toward accentTintHex (#48F0FF cyan), not primaryTintHex (#293954 navy)
+        bridge.setFabricStudioProfile(JSON.stringify(FABRIC_PRESETS.CyberNeon));
+        const pbrSheerMat = sheerMesh.material;
+        check('u1_m3_sheer_uses_accent_tint', pbrSheerMat.color.g > 0.75 && pbrSheerMat.color.b > 0.85,
+          `sheerRGB=(${{pbrSheerMat.color.r.toFixed(2)}},${{pbrSheerMat.color.g.toFixed(2)}},${{pbrSheerMat.color.b.toFixed(2)}})`);
+
+        // Severe thermal tier zeroes fabric sheen & detaches weave bump
+        bridge.setFabricStudioProfile(JSON.stringify(FABRIC_PRESETS.MidnightVelvet));
+        bridge.setPerformanceTier('severe');
+        check('u1_severe_clears_sheen_and_weave', pbrUniMat.sheen === 0 && pbrUniMat.bumpMap === null);
+        bridge.setPerformanceTier('nominal');
+        check('u1_nominal_restores_sheen_and_weave', pbrUniMat.sheen > 0.5 && isSharedWardrobeTexture(pbrUniMat.bumpMap));
+
+        // C-2: Reset to HonorAcademy inside SemiRealisticPBR must restore pure white (no permanent PBR stain!)
+        bridge.setFabricStudioProfile('HonorAcademy');
+        check('u1_c2_pbr_lossless_reset_no_stain', pbrUniMat.color.getHex() === origUniHex,
+          `got=${{pbrUniMat.color.getHex().toString(16)}}`);
+
+        // H-1: Switch back to AnimeToon -> lossless base color + preserves current Sunset work-period shade (not stale Night shade)
+        applyRenderStyleProfile('AnimeToon');
+        const sunsetNeutralShade = uniformMat.shadeColorFactor.getHex();
+        bridge.setWorkPeriod('Night');
+        const nightNeutralShade = uniformMat.shadeColorFactor.getHex();
+        check('u1_lossless_reset_anime', uniformMat.color.getHex() === origUniHex && getWardrobeStudioDiagnostics().isFabricNeutral === true);
+        check('u1_h1_neutral_preserves_live_work_period_shade', sunsetNeutralShade !== nightNeutralShade,
+          `sunset=${{sunsetNeutralShade.toString(16)}} night=${{nightNeutralShade.toString(16)}}`);
+        // Verify shared weave texture was NOT disposed
+        check('u1_shared_weave_undisposed', sharedWeaveTexRef && sharedWeaveTexRef.userData.isSharedWardrobeWeaveTexture === true);
+
+        // 5. All 7 built-in procedural accessories + ASMR obstruction hiding + Auto PBR detection isolation
+        check('u1_equip_glasses', bridge.setModularAccessory('Eyewear', 'ScholarGlasses') === true);
+        check('u1_equip_beret', bridge.setModularAccessory('Headwear', 'WinterBeret') === true);
+        check('u1_equip_scarf', bridge.setModularAccessory('Neckwear', 'SilkScarf') === true);
+        check('u1_equip_capelet', bridge.setModularAccessory('Shoulders', 'FrostCapelet') === true);
+        check('u1_4_active_layers', getWardrobeStudioDiagnostics().activeLayerCount === 4);
+        check('u1_auto_profile_ignores_modular_pbr', detectRenderProfile(null, mockVrm, 'Auto', avatarRoot) === 'AnimeToon');
+
+        // ASMR hides WinterBeret/SilkScarf/FrostCapelet while keeping ScholarGlasses visible
+        bridge.setActivity('AsmrHeadRest');
+        let glassesVis = null, beretVis = null, scarfVis = null, capeVis = null;
+        avatarRoot.traverse((o) => {{
+          if (o.name === 'MiyukiModularLayer_Eyewear_ScholarGlasses') glassesVis = o.visible;
+          if (o.name === 'MiyukiModularLayer_Headwear_WinterBeret') beretVis = o.visible;
+          if (o.name === 'MiyukiModularLayer_Neckwear_SilkScarf') scarfVis = o.visible;
+          if (o.name === 'MiyukiModularLayer_Shoulders_FrostCapelet') capeVis = o.visible;
+        }});
+        check('u1_asmr_obstruction_visibility', glassesVis === true && beretVis === false && scarfVis === false && capeVis === false,
+          JSON.stringify({{ glassesVis, beretVis, scarfVis, capeVis }}));
+        bridge.setActivity('SeatedIdle');
+
+        // Also test remaining 3 built-ins (StarlightVisor, VelvetRibbonBow, CrystalChoker)
+        check('u1_equip_visor', bridge.setModularAccessory('Eyewear', 'StarlightVisor') === true);
+        check('u1_equip_bow', bridge.setModularAccessory('Headwear', 'VelvetRibbonBow') === true);
+        check('u1_equip_choker', bridge.setModularAccessory('Neckwear', 'CrystalChoker') === true);
+        check('u1_swap_disposed_previous', getWardrobeStudioDiagnostics().disposeCount >= 3);
+
+        // 6. Real validated .glb custom accessory load, bounds normalization, async race safety & deterministic disposal
+        const glbLoaded = await bridge.setModularAccessory('Headwear', '/__test_accessory.glb');
+        check('u1_custom_glb_loaded', glbLoaded === true && getWardrobeStudioDiagnostics().activeSlotIds.Headwear === '/__test_accessory.glb');
+        // Async race test: start .glb load then immediately supersede with VelvetRibbonBow -> bow must win and superseded .glb must dispose
+        const dispBeforeRace = getWardrobeStudioDiagnostics().disposeCount;
+        const racedLoadPromise = bridge.setModularAccessory('Headwear', '/__test_accessory.glb');
+        check('u1_supersede_with_bow', bridge.setModularAccessory('Headwear', 'VelvetRibbonBow') === true);
+        const racedOk = await racedLoadPromise;
+        check('u1_raced_glb_rejected_and_disposed',
+          racedOk === false &&
+          getWardrobeStudioDiagnostics().activeSlotIds.Headwear === 'VelvetRibbonBow' &&
+          getWardrobeStudioDiagnostics().disposeCount >= dispBeforeRace + 2,
+          `racedOk=${{racedOk}} slot=${{getWardrobeStudioDiagnostics().activeSlotIds.Headwear}} disp=${{getWardrobeStudioDiagnostics().disposeCount}}`);
+        const dispBeforeClear = getWardrobeStudioDiagnostics().disposeCount;
+        check('u1_clear_headwear_disposes', bridge.clearModularAccessory('Headwear') === true && getWardrobeStudioDiagnostics().disposeCount === dispBeforeClear + 1);
+
+        // 7. Analytical seated Desk & Chair VRMSpringBoneCollider Capsules & colliderMatrix updates (H-2 cold-start & standing safety)
+        viewerState.hasExplicitActivity = false;
+        viewerState.currentActionName = 'Idle';
+        viewerState.activeGesture = 'Idle';
+        stepWardrobeStudioColliders(true);
+        check('u1_h2_colliders_parked_on_cold_start_idle', getWardrobeStudioDiagnostics().collidersCurrentlyEngaged === false);
+
+        viewerState.hasExplicitActivity = true;
+        viewerState.currentActivity = 'SeatedIdle';
+        viewerState.activeGesture = 'Wave';
+        stepWardrobeStudioColliders(true);
+        check('u1_h2_colliders_parked_during_standing_wave', getWardrobeStudioDiagnostics().collidersCurrentlyEngaged === false);
+
+        viewerState.activeGesture = 'Idle';
+        stepWardrobeStudioColliders(true);
+        const dSeated = getWardrobeStudioDiagnostics();
+        check('u1_colliders_engaged_seated',
+          dSeated.collidersCurrentlyEngaged === true &&
+          dSeated.colliderCount === 6 &&
+          Math.abs(dSeated.deskColliderMatrixY - 0.675) < 1e-4 &&
+          Math.abs(dSeated.deskColliderMatrixZ - 0.255) < 1e-4,
+          JSON.stringify(dSeated));
+        check('u1_chair_forbids_hairbang',
+          skirtJoint.colliderGroups.length === 2 &&
+          hairBackJoint.colliderGroups.length === 2 &&
+          hairBangJoint.colliderGroups.length === 1,
+          `skirt=${{skirtJoint.colliderGroups.length}} back=${{hairBackJoint.colliderGroups.length}} bang=${{hairBangJoint.colliderGroups.length}}`);
+
+        // Standing/AR/Toggle-Off parks colliders and updates colliderMatrix via updateWorldMatrix(true, false)
+        bridge.setDeskChairCollidersEnabled(false);
+        const dDisabled = getWardrobeStudioDiagnostics();
+        check('u1_colliders_parked_when_disabled', dDisabled.collidersCurrentlyEngaged === false && dDisabled.deskColliderMatrixY < -10.0, JSON.stringify(dDisabled));
+        bridge.setDeskChairCollidersEnabled(true);
+        bridge.setArPassthrough(true);
+        stepWardrobeStudioColliders(true);
+        check('u1_colliders_parked_in_ar', getWardrobeStudioDiagnostics().collidersCurrentlyEngaged === false);
+        bridge.setArPassthrough(false);
+
+        // Detach before avatar unload cleans up all layers & collider groups
+        detachWardrobeStudioFromCurrentAvatar();
+        check('u1_detach_cleans_all',
+          getWardrobeStudioDiagnostics().activeLayerCount === 0 &&
+          skirtJoint.colliderGroups.length === 0 &&
+          hairBackJoint.colliderGroups.length === 0 &&
+          hairBangJoint.colliderGroups.length === 0);
+
+        viewerState.currentVRM = null;
+        viewerState.currentModelRoot = null;
+      }} catch (err) {{
+        results.total++;
+        results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+      }}
+      document.getElementById('u1-results').textContent = JSON.stringify(results);
+    }}
+
+    run();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u1_runner.html",
+        {
+            "/__u1_runner.html": runner_html.encode("utf-8"),
+            "/__test_accessory.glb": test_glb,
+        },
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "u1-results")
+    assert payload["failures"] == [], f"U1 Wardrobe 2.0 V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 85
+
 

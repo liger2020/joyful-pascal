@@ -82,6 +82,7 @@ namespace JoyfulPascal.Desktop
         public WebcamPoseMirrorService WebcamPoseMirrorService { get; private set; }
         public PhotoModeDiaryService PhotoModeDiaryService { get; private set; }
         public LivingPhotoWallService LivingPhotoWallService { get; private set; }
+        public WardrobeStudioService WardrobeStudioService { get; private set; }
         public FullDuplexVoiceService FullDuplexVoiceService { get; private set; }
         public MiyukiSingingService SingingService { get; private set; }
         public VirtualCameraOutputService VirtualCameraService { get; private set; }
@@ -264,6 +265,7 @@ namespace JoyfulPascal.Desktop
             WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock);
             PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
             LivingPhotoWallService = new LivingPhotoWallService(Storage, PhotoModeDiaryService, bridge, LlmProvider, BondAndRoutineService, eventBus, clock);
+            WardrobeStudioService = new WardrobeStudioService(Storage, bridge, eventBus, clock, storageRoot);
             CompanionUi = new DesktopCompanionUi();
             FullDuplexVoiceService = new FullDuplexVoiceService(
                 bridge,
@@ -310,6 +312,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(WebcamPoseMirrorService);
             Context.RegisterService(PhotoModeDiaryService);
             Context.RegisterService(LivingPhotoWallService);
+            Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
             Context.RegisterService(SingingService);
             Context.RegisterService(VirtualCameraService);
@@ -420,6 +423,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(StudyTriviaService);
             DisposeSafe(DoodleActivityService);
             DisposeSafe(RpsActivityService);
+            DisposeSafe(WardrobeStudioService);
             DisposeSafe(LivingPhotoWallService);
             DisposeSafe(BondAndRoutineService);
             DisposeSafe(InteractiveRoomService);
@@ -548,6 +552,7 @@ namespace JoyfulPascal.Desktop
                 Context.Bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = desktop.quietCompanionReactionsEnabled;
             }
             Context?.Bridge?.SetAvatarRenderStyle(companion.avatarRenderStyle);
+            WardrobeStudioService?.ApplyPersistedStateToBridge();
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),
                 desktop.autoManageVoiceEngines,

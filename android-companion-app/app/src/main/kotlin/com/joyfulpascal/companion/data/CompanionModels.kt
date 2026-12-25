@@ -410,6 +410,75 @@ data class CompanionBondState(
 }
 
 @Serializable
+data class WardrobeStudioState(
+  val fabricPresetId: String = "HonorAcademy",
+  val weaveMode: String = "Smooth",
+  val primaryTintHex: String = "#FFFFFF",
+  val accentTintHex: String = "#FFFFFF",
+  val roughness01: Float = 0.72f,
+  val sheen01: Float = 0.0f,
+  val metallicTrim01: Float = 0.0f,
+  val eyewearId: String = "None",
+  val headwearId: String = "None",
+  val neckwearId: String = "None",
+  val shouldersId: String = "None",
+  val deskChairCollidersEnabled: Boolean = true,
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    val VALID_FABRIC_PRESETS = setOf(
+      "HonorAcademy", "MidnightVelvet", "SakuraSilk", "SnowflakeSatin", "CozyKnitWarm", "CyberNeon", "Custom"
+    )
+    val VALID_WEAVE_MODES = setOf(
+      "Smooth", "CottonTwill", "CozyKnit", "SilkSatin", "VelvetSheen"
+    )
+    val VALID_EYEWEAR_IDS = setOf("None", "ScholarGlasses", "StarlightVisor")
+    val VALID_HEADWEAR_IDS = setOf("None", "VelvetRibbonBow", "WinterBeret")
+    val VALID_NECKWEAR_IDS = setOf("None", "SilkScarf", "CrystalChoker")
+    val VALID_SHOULDERS_IDS = setOf("None", "FrostCapelet")
+    private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
+
+    fun createDefault(): WardrobeStudioState = WardrobeStudioState()
+
+    fun normalizeHexColor(raw: String?, fallback: String = "#FFFFFF"): String {
+      val s = raw?.trim().orEmpty()
+      val prefixed = if (s.startsWith("#")) s else "#$s"
+      return if (HEX_COLOR_REGEX.matches(prefixed)) prefixed.uppercase() else fallback
+    }
+
+    fun sanitize(input: WardrobeStudioState?): WardrobeStudioState {
+      val src = input ?: return createDefault()
+      fun matchCanonical(raw: String?, valid: Set<String>, fallback: String): String {
+        val token = raw?.trim()?.replace("_", "")?.replace("-", "")?.replace(" ", "")?.lowercase().orEmpty()
+        return valid.firstOrNull { it.lowercase() == token } ?: fallback
+      }
+      val preset = matchCanonical(src.fabricPresetId, VALID_FABRIC_PRESETS, "HonorAcademy")
+      val weave = matchCanonical(src.weaveMode, VALID_WEAVE_MODES, "Smooth")
+      val eyewear = matchCanonical(src.eyewearId, VALID_EYEWEAR_IDS, "None")
+      val headwear = matchCanonical(src.headwearId, VALID_HEADWEAR_IDS, "None")
+      val neckwear = matchCanonical(src.neckwearId, VALID_NECKWEAR_IDS, "None")
+      val shoulders = matchCanonical(src.shouldersId, VALID_SHOULDERS_IDS, "None")
+      fun safe01(v: Float, def: Float): Float = if (v.isNaN() || v.isInfinite()) def else v.coerceIn(0f, 1f)
+      return WardrobeStudioState(
+        fabricPresetId = preset,
+        weaveMode = weave,
+        primaryTintHex = normalizeHexColor(src.primaryTintHex, "#FFFFFF"),
+        accentTintHex = normalizeHexColor(src.accentTintHex, "#FFFFFF"),
+        roughness01 = safe01(src.roughness01, 0.72f),
+        sheen01 = safe01(src.sheen01, 0.0f),
+        metallicTrim01 = safe01(src.metallicTrim01, 0.0f),
+        eyewearId = eyewear,
+        headwearId = headwear,
+        neckwearId = neckwear,
+        shouldersId = shoulders,
+        deskChairCollidersEnabled = src.deskChairCollidersEnabled,
+        updatedAtUtcMs = src.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
+  }
+}
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -428,7 +497,8 @@ data class CompanionSyncBundle(
   val quickNotes: List<QuickNoteItem> = emptyList(),
   val companionBondState: CompanionBondState? = null,
   val fsrsCards: List<FsrsCardState> = emptyList(),
-  val photoWallState: PhotoWallState? = null
+  val photoWallState: PhotoWallState? = null,
+  val wardrobeStudioState: WardrobeStudioState? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

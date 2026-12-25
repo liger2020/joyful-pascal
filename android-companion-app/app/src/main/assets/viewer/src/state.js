@@ -179,6 +179,12 @@ export const viewerState = {
   onDeskMemorySlotTapFn: null,
   onDeskPhotoWallThermalRefreshFn: null,
   resetLipSyncCoarticulationFn: null,
+  detachWardrobeStudioFn: null,
+  onAvatarLoadedWardrobeFn: null,
+  onWardrobeRenderStyleRefreshFn: null,
+  onWardrobeActivityChangedFn: null,
+  onWardrobeThermalRefreshFn: null,
+  wardrobeDeskChairCollidersEnabled: true,
 
   // AR Desk tap-to-walk state
   arWalk: {

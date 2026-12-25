@@ -55,6 +55,7 @@ import {
   getSpeechMicroAccents,
   getActiveArkitSpeechWeights,
 } from './lipSyncCoarticulation.js';
+import { stepWardrobeStudioColliders } from './wardrobeStudio.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -750,6 +751,7 @@ export function updateProceduralAnimation(dt) {
   }
 
   if (currentVRM) {
+    stepWardrobeStudioColliders();
     currentVRM.update(dt);
   }
 

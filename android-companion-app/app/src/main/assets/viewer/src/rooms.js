@@ -246,6 +246,9 @@ export function applyActivityState(activity) {
     morphTargetsGoal['Sit_Chair_Drape'] = cfg.sitDrape;
     morphTargetsGoal['Lean_Desk_Drape'] = cfg.leanDrape;
   }
+  if (typeof viewerState.onWardrobeActivityChangedFn === 'function') {
+    viewerState.onWardrobeActivityChangedFn();
+  }
 }
 
 function cloneLightingState(src) {
@@ -386,6 +389,9 @@ function syncAnimeWorkPeriodShadeOnActiveModels() {
         viewerState.currentEnvironmentPreset
       );
     }
+  }
+  if (typeof viewerState.onWardrobeRenderStyleRefreshFn === 'function') {
+    viewerState.onWardrobeRenderStyleRefreshFn();
   }
 }
 

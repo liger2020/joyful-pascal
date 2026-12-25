@@ -21,6 +21,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private readonly List<Texture2D> _wardrobeThumbnailTextures = new List<Texture2D>();
+        private readonly WardrobeFabricAndLayersSection _fabricAndLayers = new WardrobeFabricAndLayersSection();
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Wardrobe;
         public GameObject RootObject => _ctx?.View?.WardrobeModalRoot;
@@ -41,22 +42,32 @@ namespace JoyfulPascal.Desktop.UI
             view.WardrobeAutoAttireButton?.onClick.AddListener(OnToggleSmartAutoAttireClicked);
             view.WardrobeImportVrmButton?.onClick.AddListener(() => OnImportWardrobeSlotClickedAsync().SafeFireAndForget(nameof(OnImportWardrobeSlotClickedAsync)));
             view.WardrobeReturnBuiltInButton?.onClick.AddListener(OnReturnBuiltInWardrobeClicked);
+            _fabricAndLayers.Bind(context);
         }
 
         public void OnActivated()
         {
             UpdateWardrobeControls();
+            _fabricAndLayers.SyncControls();
             RebuildWardrobeSlotsList();
             _ctx?.View?.WardrobeModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         }
 
-        public void SyncFromState() => UpdateWardrobeControls();
-        public void Tick(float dt) { }
+        public void SyncFromState()
+        {
+            UpdateWardrobeControls();
+            _fabricAndLayers.SyncControls();
+        }
+        public void Tick(float dt) => _fabricAndLayers.Tick(dt);
 
         /// <summary>
         /// Releases all dynamically loaded wardrobe slot thumbnail textures.
         /// </summary>
-        public void Dispose() => DisposeWardrobeThumbnailTextures();
+        public void Dispose()
+        {
+            _fabricAndLayers.Dispose();
+            DisposeWardrobeThumbnailTextures();
+        }
 
         public void HandleWardrobeChanged(WardrobeChangedEvent evt)
         {

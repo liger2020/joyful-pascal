@@ -88,6 +88,12 @@ interface MiyukiViewportBackend {
   // Audio-Driven ARKit-52 Lip-Sync & Micro-Expression Co-Articulation (U8)
   fun setSpeechArticulationFrame(frameJson: String) {}
 
+  // Layered Modular glTF Wardrobe 2.0, Live Fabric Studio & SpringBone Colliders (U1)
+  fun setFabricStudioProfile(profileJson: String) {}
+  fun setModularAccessory(slot: String, idOrUrl: String) {}
+  fun clearModularAccessory(slot: String) {}
+  fun setDeskChairCollidersEnabled(enabled: Boolean) {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -317,6 +323,10 @@ object UnityCommandEnvelopeBuilder {
       val fileName = url.removePrefix(MiyukiBridgeScriptBuilder.CUSTOM_SPLAT_URL_PREFIX)
       return File(File(filesDir, "custom_splats"), fileName).absolutePath
     }
+    if (MiyukiBridgeScriptBuilder.isValidCustomAccessoryUrl(url) && filesDir != null) {
+      val fileName = url.removePrefix(MiyukiBridgeScriptBuilder.CUSTOM_ACCESSORY_URL_PREFIX).substringBefore('?')
+      return File(File(filesDir, "custom_accessories"), fileName).absolutePath
+    }
     return null
   }
 
@@ -448,5 +458,26 @@ object UnityCommandEnvelopeBuilder {
   fun buildSetSpeechArticulationFrame(frameJson: String): String {
     val safeJson = MiyukiBridgeScriptBuilder.sanitizeSpeechArticulationJson(frameJson)
     return buildEnvelope("setSpeechArticulationFrame", strArg = safeJson)
+  }
+
+  fun buildSetFabricStudioProfile(profileJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeFabricStudioProfileJson(profileJson)
+    return buildEnvelope("setFabricStudioProfile", strArg = safeJson)
+  }
+
+  fun buildSetModularAccessory(slot: String, idOrPath: String): String {
+    val cleanSlot = MiyukiBridgeScriptBuilder.normalizeWardrobeSlot(slot)
+      ?: throw IllegalArgumentException("Unsupported wardrobe slot: $slot")
+    return buildEnvelope("setModularAccessory", strArg = cleanSlot, strArg2 = idOrPath.trim())
+  }
+
+  fun buildClearModularAccessory(slot: String): String {
+    val cleanSlot = MiyukiBridgeScriptBuilder.normalizeWardrobeSlot(slot)
+      ?: throw IllegalArgumentException("Unsupported wardrobe slot: $slot")
+    return buildEnvelope("clearModularAccessory", strArg = cleanSlot)
+  }
+
+  fun buildSetDeskChairCollidersEnabled(enabled: Boolean): String {
+    return buildEnvelope("setDeskChairCollidersEnabled", b0 = enabled)
   }
 }

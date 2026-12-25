@@ -69,12 +69,14 @@ fun StudioBottomSheetModal(
   onRequestArDeskMode: (Boolean) -> Unit,
   onPickGaussianSplat: () -> Unit = {},
   onPickCreatorPack: () -> Unit = {},
+  onPickCustomAccessoryGlb: (String) -> Unit = {},
   onRequestGestureMirrorToggle: (Boolean) -> Unit = { viewModel.interactivePlay.setFrontCameraGestureMirrorEnabled(it) }
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
   val cozyState by viewModel.cozyActivities.state.collectAsStateWithLifecycle()
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   val photoWallState by viewModel.photoWall.state.collectAsStateWithLifecycle()
+  val wardrobeState by viewModel.wardrobe.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -135,7 +137,20 @@ fun StudioBottomSheetModal(
           onSelectRenderStyle = viewModel::setAvatarRenderStyle,
           onSelectRoomStage = viewModel::setRoomStage,
           onRoomRealismBlendChanged = viewModel::setRoomRealismBlend,
-          onPickGaussianSplat = onPickGaussianSplat
+          onPickGaussianSplat = onPickGaussianSplat,
+          wardrobeState = wardrobeState,
+          onSelectFabricPreset = viewModel.wardrobe::selectFabricPreset,
+          onSelectWeaveMode = viewModel.wardrobe::setWeaveMode,
+          onSelectPrimaryTint = viewModel.wardrobe::setPrimaryTintHex,
+          onSelectAccentTint = viewModel.wardrobe::setAccentTintHex,
+          onRoughnessChanged = viewModel.wardrobe::setRoughness,
+          onSheenChanged = viewModel.wardrobe::setSheen,
+          onMetallicTrimChanged = viewModel.wardrobe::setMetallicTrim,
+          onResetFabric = viewModel.wardrobe::resetFabricProfile,
+          onSelectBuiltInAccessory = viewModel.wardrobe::selectBuiltInAccessory,
+          onPickCustomAccessoryGlb = onPickCustomAccessoryGlb,
+          onClearModularSlot = viewModel.wardrobe::clearModularSlot,
+          onToggleDeskChairColliders = viewModel.wardrobe::setDeskChairCollidersEnabled
         )
         1 -> StudioRigTab(
           state = state,

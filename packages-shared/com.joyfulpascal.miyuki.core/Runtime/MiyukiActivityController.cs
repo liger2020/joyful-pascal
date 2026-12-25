@@ -51,6 +51,8 @@ namespace JoyfulPascal.Miyuki.Core
         private Quaternion _teacupRestWorldRot;
         private bool _chairRestCaptured;
         private Vector3 _chairRestLocalPos;
+        private float _currentChairPushbackMeters;
+        public float ChairPushbackMeters => _currentChairPushbackMeters;
 
         private bool _hasSipGripOffset;
         private Vector3 _sipGripLocalPos;
@@ -402,6 +404,7 @@ namespace JoyfulPascal.Miyuki.Core
                 ResetChairToRest();
             }
             UpdateHoloKeyboardVisibility(activity);
+            _wardrobeController?.SetAsmrPreviewVisualState(activity == MiyukiActivityState.AsmrHeadRest);
 
             if (activity == MiyukiActivityState.SippingTea)
             {
@@ -518,6 +521,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void UpdateChairPushback(float standEnv01)
         {
+            _currentChairPushbackMeters = 0.34f * Mathf.Clamp01(standEnv01);
             if (deskChairTransform == null) return;
             if (!_chairRestCaptured)
             {
@@ -526,17 +530,18 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (deskChairTransform.parent != null)
             {
-                Vector3 localBack = deskChairTransform.parent.InverseTransformVector(Vector3.back * (0.34f * Mathf.Clamp01(standEnv01)));
+                Vector3 localBack = deskChairTransform.parent.InverseTransformVector(Vector3.back * _currentChairPushbackMeters);
                 deskChairTransform.localPosition = _chairRestLocalPos + localBack;
             }
             else
             {
-                deskChairTransform.localPosition = _chairRestLocalPos + Vector3.back * (0.34f * Mathf.Clamp01(standEnv01));
+                deskChairTransform.localPosition = _chairRestLocalPos + Vector3.back * _currentChairPushbackMeters;
             }
         }
 
         private void ResetChairToRest()
         {
+            _currentChairPushbackMeters = 0f;
             if (deskChairTransform != null && _chairRestCaptured)
             {
                 deskChairTransform.localPosition = _chairRestLocalPos;

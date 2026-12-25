@@ -12,6 +12,13 @@ Shader "JoyfulPascal/AAAAnimeSheer"
         _GiEqualization ("GI Equalization", Range(0, 1)) = 0.45
         _RimColor ("Rim Color", Color) = (0.55, 0.88, 0.96, 1)
         _RimFresnelPower ("Rim Fresnel Power", Range(1, 16)) = 3.8
+        _MiyukiFabricTint ("Live Fabric Tint", Color) = (1, 1, 1, 1)
+        _MiyukiFabricShadeTint ("Live Fabric Shade Tint", Color) = (1, 1, 1, 1)
+        _MiyukiFabricWeaveMode ("Live Fabric Weave Mode", Range(0, 4)) = 0.0
+        _MiyukiFabricWeaveScale ("Live Fabric Weave UV Scale", Range(4, 96)) = 24.0
+        _MiyukiFabricWeaveStrength ("Live Fabric Weave Strength", Range(0, 1)) = 0.0
+        _MiyukiFabricSheen ("Live Fabric Sheen", Range(0, 1)) = 0.0
+        _MiyukiFabricMetallicBoost ("Live Fabric Metallic Boost", Range(0, 1)) = 0.0
     }
 
     SubShader
@@ -54,6 +61,13 @@ Shader "JoyfulPascal/AAAAnimeSheer"
                 half _GiEqualization;
                 half4 _RimColor;
                 half _RimFresnelPower;
+                half4 _MiyukiFabricTint;
+                half4 _MiyukiFabricShadeTint;
+                half _MiyukiFabricWeaveMode;
+                half _MiyukiFabricWeaveScale;
+                half _MiyukiFabricWeaveStrength;
+                half _MiyukiFabricSheen;
+                half _MiyukiFabricMetallicBoost;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -109,6 +123,13 @@ Shader "JoyfulPascal/AAAAnimeSheer"
                 half _GiEqualization;
                 half4 _RimColor;
                 half _RimFresnelPower;
+                half4 _MiyukiFabricTint;
+                half4 _MiyukiFabricShadeTint;
+                half _MiyukiFabricWeaveMode;
+                half _MiyukiFabricWeaveScale;
+                half _MiyukiFabricWeaveStrength;
+                half _MiyukiFabricSheen;
+                half _MiyukiFabricMetallicBoost;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -141,8 +162,15 @@ Shader "JoyfulPascal/AAAAnimeSheer"
                 half4 baseTex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Color;
                 if (baseTex.a <= _Cutoff) discard;
                 half3 shadeTex = SAMPLE_TEXTURE2D(_ShadeTex, sampler_ShadeTex, input.uv).rgb * _ShadeColor.rgb;
-                half3 litCol = baseTex.rgb;
-                half3 shadeCol = min(litCol, litCol * _ShadeColor.rgb * 0.65h + shadeTex * 0.35h);
+                half3 litCol = baseTex.rgb * _MiyukiFabricTint.rgb;
+                half3 shadeCol = min(litCol, (baseTex.rgb * _ShadeColor.rgb * 0.65h + shadeTex * 0.35h) * _MiyukiFabricShadeTint.rgb);
+                if (_MiyukiFabricWeaveStrength > 0.005h && _MiyukiFabricWeaveMode > 0.5h)
+                {
+                    float2 wUv = input.uv * max(4.0, _MiyukiFabricWeaveScale);
+                    half weaveMod = 1.0h + (half)(sin((wUv.x + wUv.y) * 6.2831853) * 0.5) * saturate(_MiyukiFabricWeaveStrength) * 0.12h;
+                    litCol *= weaveMod;
+                    shadeCol *= weaveMod;
+                }
 
                 float3 N = normalize(input.normalWS) * IS_FRONT_VFACE(facing, 1.0h, -1.0h);
                 float3 V = normalize(input.viewDirWS);
@@ -171,7 +199,7 @@ Shader "JoyfulPascal/AAAAnimeSheer"
                 half laceGlint = pow(saturate(dot(N, H)), 24.0h) * smoothstep(0.35h, 0.85h, baseTex.a) * 0.28h;
 
                 half3 col = surfaceCol * (mainLight.color * 0.78h + indirect * 0.68h)
-                    + rimTint * (fresnel * 0.44h)
+                    + rimTint * (fresnel * (0.44h + saturate(_MiyukiFabricSheen) * 0.22h))
                     + iridC * (laceGlint * mainLight.color);
                 col = MixFog(col, input.fogCoord);
                 return half4(col, saturate(baseTex.a));

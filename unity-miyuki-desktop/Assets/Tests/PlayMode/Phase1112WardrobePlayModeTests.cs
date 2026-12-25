@@ -251,6 +251,113 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
             wardrobe.SetAccessories(false, false);
         }
 
+        [UnityTest]
+        public IEnumerator Wardrobe20_LiveFabric_ModularLayers_PbrRoundTrip_AndRoundU1Captures()
+        {
+            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            var app = UnityEngine.Object.FindAnyObjectByType<DesktopCompanionApp>();
+            var bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            Assert.That(app, Is.Not.Null);
+            Assert.That(bridge, Is.Not.Null);
+            Assert.That(bridge.WardrobeController, Is.Not.Null);
+            Assert.That(app.WardrobeStudioService, Is.Not.Null);
+
+            app.WindowController.SetMode(DesktopWindowMode.Studio);
+            yield return null;
+            yield return null;
+
+            Camera cam = Camera.main;
+            Assert.That(cam, Is.Not.Null);
+
+            string roundU1Dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "renders", "round_u1"));
+            Directory.CreateDirectory(roundU1Dir);
+
+            GameObject studioHud = app.CompanionUi.View.StudioHudRoot;
+            bool prevHudActive = studioHud != null && studioHud.activeSelf;
+            if (studioHud != null) studioHud.SetActive(false);
+
+            MiyukiWardrobeController wardrobe = bridge.WardrobeController;
+            bridge.SetBackdropPreset("Cozy Study Desk");
+            bridge.ActivityController.SetActivity(MiyukiActivityState.SeatedIdle, syncCamera: false);
+            bridge.SetSeatedMode(true);
+            bridge.SetAvatarRenderStyle("AnimeToon");
+            wardrobe.SetOutfit(MiyukiOutfitId.HonorUniform, playShimmerFx: false);
+            wardrobe.SetAccessories(false, false);
+
+            // 1. AnimeToon + MidnightVelvet Live Fabric + 4 Modular Layers (ScholarGlasses + WinterBeret + SilkScarf + FrostCapelet)
+            app.WardrobeStudioService.SelectFabricPreset("MidnightVelvet", playShimmerFx: false);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Eyewear, BuiltInAccessoryId.ScholarGlasses, playShimmerFx: false);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Headwear, BuiltInAccessoryId.WinterBeret, playShimmerFx: false);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Neckwear, BuiltInAccessoryId.SilkScarf, playShimmerFx: false);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Shoulders, BuiltInAccessoryId.FrostCapelet, playShimmerFx: false);
+            app.WardrobeStudioService.SetDeskChairCollidersEnabled(true);
+
+            WardrobeStudioDiagnostics animeDiag = bridge.GetWardrobeStudioDiagnostics();
+            Assert.That(animeDiag.ActiveFabricPresetId, Is.EqualTo("MidnightVelvet"));
+            Assert.That(animeDiag.ActiveModularLayerCount, Is.EqualTo(4));
+            Assert.That(animeDiag.StageColliderGroupCount, Is.EqualTo(7));
+            Assert.That(animeDiag.ProtectedMaterialCount, Is.GreaterThanOrEqualTo(8));
+            Assert.That(animeDiag.CustomMaterialCount, Is.GreaterThanOrEqualTo(6));
+
+            bridge.CameraDirector.SetView(CameraViewAngle.FrontSeated, "upper", immediate: true);
+            yield return new WaitForSeconds(0.22f);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(roundU1Dir, "wardrobe_u1_layered_anime_studio.png"));
+
+            // 2. SemiRealisticPBR + SakuraSilk Live Fabric + VelvetRibbonBow + CrystalChoker
+            bridge.SetAvatarRenderStyle("SemiRealisticPBR");
+            app.WardrobeStudioService.SelectFabricPreset("SakuraSilk", playShimmerFx: false);
+            app.WardrobeStudioService.ClearLayer(WardrobeLayerSlot.Eyewear);
+            app.WardrobeStudioService.ClearLayer(WardrobeLayerSlot.Shoulders);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Headwear, BuiltInAccessoryId.VelvetRibbonBow, playShimmerFx: false);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Neckwear, BuiltInAccessoryId.CrystalChoker, playShimmerFx: false);
+            yield return new WaitForSeconds(0.22f);
+            for (int f = 0; f < 5; f++) yield return null;
+
+            Assert.That(bridge.ActiveRenderProfile, Is.EqualTo(ResolvedAvatarRenderProfile.SemiRealisticPbr));
+            Assert.That(bridge.GetWardrobeStudioDiagnostics().ActiveFabricPresetId, Is.EqualTo("SakuraSilk"));
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(roundU1Dir, "wardrobe_u1_layered_pbr_studio.png"));
+
+            // 3. Option 1 Visible-Hands ASMR hides obstructing layers cleanly without throwing
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Headwear, BuiltInAccessoryId.WinterBeret, playShimmerFx: false);
+            app.WardrobeStudioService.SelectBuiltInLayer(WardrobeLayerSlot.Neckwear, BuiltInAccessoryId.SilkScarf, playShimmerFx: false);
+            bridge.ActivityController.SetActivity(MiyukiActivityState.AsmrHeadRest, syncCamera: false);
+            yield return null;
+            Assert.That(wardrobe.ModularLayers.IsLayerVisible(WardrobeLayerSlot.Headwear), Is.False);
+            Assert.That(wardrobe.ModularLayers.IsLayerVisible(WardrobeLayerSlot.Neckwear), Is.False);
+
+            // 4. Wardrobe 2.0 & Live Fabric Studio Modal UI Capture in AnimeToon
+            bridge.ActivityController.SetActivity(MiyukiActivityState.SeatedIdle, syncCamera: false);
+            bridge.SetAvatarRenderStyle("AnimeToon");
+            app.WardrobeStudioService.SelectFabricPreset("SnowflakeSatin", playShimmerFx: false);
+            if (studioHud != null) studioHud.SetActive(prevHudActive);
+            bridge.CameraDirector.SetView(CameraViewAngle.FrontSeated, "upper", immediate: true);
+            app.CompanionUi.OpenWardrobeModal();
+            Canvas.ForceUpdateCanvases();
+            if (app.CompanionUi.View.WardrobeStudioView?.MainScrollRect != null)
+            {
+                app.CompanionUi.View.WardrobeStudioView.MainScrollRect.verticalNormalizedPosition = 0.62f;
+            }
+            yield return new WaitForSeconds(0.45f);
+            for (int f = 0; f < 5; f++) yield return null;
+            Assert.That(app.CompanionUi.View.WardrobeModalRoot.activeSelf, Is.True);
+            yield return CaptureAndSave(cam, 1280, 720, Path.Combine(roundU1Dir, "wardrobe_u1_modal_ui_studio.png"));
+
+            // Clean restore to neutral defaults
+            app.CompanionUi.CloseAllDrawers();
+            app.WardrobeStudioService.ClearLayer(WardrobeLayerSlot.Eyewear);
+            app.WardrobeStudioService.ClearLayer(WardrobeLayerSlot.Headwear);
+            app.WardrobeStudioService.ClearLayer(WardrobeLayerSlot.Neckwear);
+            app.WardrobeStudioService.ClearLayer(WardrobeLayerSlot.Shoulders);
+            app.WardrobeStudioService.ResetFabricProfile(playShimmerFx: false);
+            app.WardrobeStudioService.SetDeskChairCollidersEnabled(true);
+            bridge.SetAvatarRenderStyle("AnimeToon");
+        }
+
         private static IEnumerator CaptureAndSave(Camera cam, int width, int height, string outPath)
         {
             Canvas.ForceUpdateCanvases();

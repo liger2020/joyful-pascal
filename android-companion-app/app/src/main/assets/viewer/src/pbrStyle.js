@@ -22,6 +22,16 @@ let pmremGenerator = null;
 let rgbeLoader = null;
 const hdriInFlightPromises = new Map();
 
+function isModularWardrobeSubtree(obj) {
+  let cur = obj;
+  while (cur) {
+    if (cur.userData && cur.userData.isModularWardrobeLayer) return true;
+    if (typeof cur.name === 'string' && cur.name.startsWith('MiyukiModularLayer_')) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 function getPmremGenerator(renderer) {
   if (!renderer || typeof renderer.getContext !== 'function') return null;
   if (!pmremGenerator) {
@@ -342,6 +352,7 @@ export function detectRenderProfile(gltf, vrm, mode, rootOverride = null) {
   if (root && typeof root.traverse === 'function') {
     root.traverse((obj) => {
       if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+      if (isModularWardrobeSubtree(obj)) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       mats.forEach((m) => {
         if (!m) return;
@@ -412,7 +423,11 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
   if (srcMat.isOutline || surface === 'outline') {
     return new THREE.MeshBasicMaterial({ visible: false });
   }
-  const baseColor = srcMat.color ? srcMat.color.clone() : new THREE.Color(0xffffff);
+  // Source untinted base color/emissive when Live Fabric Studio has mutated srcMat in place
+  const fabricSnap = srcMat.userData && srcMat.userData._fabricBaseSnapshot;
+  const srcBaseColor = (fabricSnap && fabricSnap.color) ? fabricSnap.color : srcMat.color;
+  const srcBaseEmissive = (fabricSnap && fabricSnap.emissive) ? fabricSnap.emissive : srcMat.emissive;
+  const baseColor = srcBaseColor ? srcBaseColor.clone() : new THREE.Color(0xffffff);
   const srcAlpha = (srcMat.uniforms && srcMat.uniforms.colorAlpha && srcMat.uniforms.colorAlpha.value !== undefined)
     ? srcMat.uniforms.colorAlpha.value
     : (srcMat.opacity !== undefined ? srcMat.opacity : 1.0);
@@ -425,7 +440,7 @@ export function createPhysicalMaterialFromSource(srcMat, meshName) {
     roughnessMap: srcMat.roughnessMap || null,
     metalnessMap: srcMat.metalnessMap || null,
     aoMap: srcMat.aoMap || null,
-    emissive: srcMat.emissive ? srcMat.emissive.clone() : new THREE.Color(0x000000),
+    emissive: srcBaseEmissive ? srcBaseEmissive.clone() : new THREE.Color(0x000000),
     emissiveMap: srcMat.emissiveMap || null,
     emissiveIntensity: srcMat.emissiveIntensity !== undefined ? srcMat.emissiveIntensity : 1.0,
     transparent: Boolean(srcMat.transparent),
@@ -544,6 +559,7 @@ export function applyAnimeMToonRimDefaults(rootOverride = viewerState.currentMod
   const isMiyuki = isShibaMiyukiAvatar(rootOverride, displayName);
   rootOverride.traverse((obj) => {
     if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    if (isModularWardrobeSubtree(obj)) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m) => {
       if (m && m.isMToonMaterial) {
@@ -581,6 +597,7 @@ export function updateModelRootOutlines(root, allowOutlines) {
   if (!root || typeof root.traverse !== 'function') return;
   root.traverse((obj) => {
     if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+    if (isModularWardrobeSubtree(obj)) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m) => {
       if (m && m.isMToonMaterial) {
@@ -620,6 +637,7 @@ export function applyRenderStyleToModelRoot(
   if (root && typeof root.traverse === 'function') {
     root.traverse((obj) => {
       if (!obj || (!obj.isMesh && !obj.isSkinnedMesh) || !obj.material) return;
+      if (isModularWardrobeSubtree(obj)) return;
       if (!obj.userData) obj.userData = {};
       if (!obj.userData._origDualStyleMat) {
         obj.userData._origDualStyleMat = obj.material;
@@ -716,5 +734,8 @@ export function applyRenderStyleProfile(mode) {
       renderer.toneMappingExposure = 1.05;
     }
     ensurePbrEnvironment(false);
+  }
+  if (typeof viewerState.onWardrobeRenderStyleRefreshFn === 'function') {
+    viewerState.onWardrobeRenderStyleRefreshFn();
   }
 }

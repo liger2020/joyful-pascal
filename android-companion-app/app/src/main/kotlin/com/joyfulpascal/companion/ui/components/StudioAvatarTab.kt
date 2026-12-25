@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.WardrobeStudioUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -66,7 +67,20 @@ fun StudioAvatarTab(
   onSelectRenderStyle: (String) -> Unit,
   onSelectRoomStage: (String) -> Unit,
   onRoomRealismBlendChanged: (Float) -> Unit,
-  onPickGaussianSplat: () -> Unit = {}
+  onPickGaussianSplat: () -> Unit = {},
+  wardrobeState: WardrobeStudioUiState = WardrobeStudioUiState(),
+  onSelectFabricPreset: (String) -> Unit = {},
+  onSelectWeaveMode: (String) -> Unit = {},
+  onSelectPrimaryTint: (String) -> Unit = {},
+  onSelectAccentTint: (String) -> Unit = {},
+  onRoughnessChanged: (Float) -> Unit = {},
+  onSheenChanged: (Float) -> Unit = {},
+  onMetallicTrimChanged: (Float) -> Unit = {},
+  onResetFabric: () -> Unit = {},
+  onSelectBuiltInAccessory: (String, String) -> Unit = { _, _ -> },
+  onPickCustomAccessoryGlb: (String) -> Unit = {},
+  onClearModularSlot: (String) -> Unit = {},
+  onToggleDeskChairColliders: (Boolean) -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -156,6 +170,22 @@ fun StudioAvatarTab(
       }
     }
   }
+
+  StudioWardrobeCard(
+    wardrobeState = wardrobeState,
+    onSelectFabricPreset = onSelectFabricPreset,
+    onSelectWeaveMode = onSelectWeaveMode,
+    onSelectPrimaryTint = onSelectPrimaryTint,
+    onSelectAccentTint = onSelectAccentTint,
+    onRoughnessChanged = onRoughnessChanged,
+    onSheenChanged = onSheenChanged,
+    onMetallicTrimChanged = onMetallicTrimChanged,
+    onResetFabric = onResetFabric,
+    onSelectBuiltInAccessory = onSelectBuiltInAccessory,
+    onPickCustomAccessoryGlb = onPickCustomAccessoryGlb,
+    onClearModularSlot = onClearModularSlot,
+    onToggleDeskChairColliders = onToggleDeskChairColliders
+  )
 
   Surface(
     color = GlassCardBg,

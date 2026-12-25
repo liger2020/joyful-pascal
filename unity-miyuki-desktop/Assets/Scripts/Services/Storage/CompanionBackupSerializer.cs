@@ -88,6 +88,7 @@ namespace JoyfulPascal.Desktop.Storage
             root["companionBondState"] = SerializeCompanionBondState(safe.companionBondState);
             root["fsrsCards"] = SerializeFsrsCards(safe.fsrsCards);
             root["photoWallState"] = safe.photoWallState != null ? (object)SerializePhotoWallState(safe.photoWallState) : null;
+            root["wardrobeStudioState"] = safe.wardrobeStudioState != null ? (object)SerializeWardrobeStudioState(safe.wardrobeStudioState) : null;
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -149,7 +150,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("quickNotes") ||
                                         root.ContainsKey("companionBondState") ||
                                         root.ContainsKey("fsrsCards") ||
-                                        root.ContainsKey("photoWallState");
+                                        root.ContainsKey("photoWallState") ||
+                                        root.ContainsKey("wardrobeStudioState");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -182,7 +184,8 @@ namespace JoyfulPascal.Desktop.Storage
                 creatorPacks = ParseModPacks(GetArray(root, "creatorPacks")),
                 companionBondState = ParseCompanionBondState(GetObject(root, "companionBondState")),
                 fsrsCards = ParseFsrsCards(GetArray(root, "fsrsCards")),
-                photoWallState = ParsePhotoWallState(GetObject(root, "photoWallState"))
+                photoWallState = ParsePhotoWallState(GetObject(root, "photoWallState")),
+                wardrobeStudioState = ParseWardrobeStudioState(GetObject(root, "wardrobeStudioState"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -244,7 +247,8 @@ namespace JoyfulPascal.Desktop.Storage
                 creatorPacks = SanitizeModPacks(src.creatorPacks),
                 companionBondState = SanitizeCompanionBondState(src.companionBondState),
                 fsrsCards = SanitizeFsrsCards(src.fsrsCards),
-                photoWallState = src.photoWallState != null ? SanitizePhotoWallState(src.photoWallState) : null
+                photoWallState = src.photoWallState != null ? SanitizePhotoWallState(src.photoWallState) : null,
+                wardrobeStudioState = src.wardrobeStudioState != null ? SanitizeWardrobeStudioState(src.wardrobeStudioState) : null
             };
         }
 
@@ -2600,6 +2604,69 @@ namespace JoyfulPascal.Desktop.Storage
                 if (!ok) return string.Empty;
             }
             return s;
+        }
+
+        public static WardrobeStudioStateDto ParseWardrobeStudioState(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            return SanitizeWardrobeStudioState(new WardrobeStudioStateDto
+            {
+                fabricPresetId = ReadString(obj, "fabricPresetId", "HonorAcademy"),
+                weaveMode = ReadString(obj, "weaveMode", "Smooth"),
+                primaryTintHex = ReadString(obj, "primaryTintHex", "#FFFFFF"),
+                accentTintHex = ReadString(obj, "accentTintHex", "#FFFFFF"),
+                roughness01 = ReadFloat(obj, "roughness01", 0.72f),
+                sheen01 = ReadFloat(obj, "sheen01", 0.0f),
+                metallicTrim01 = ReadFloat(obj, "metallicTrim01", 0.0f),
+                eyewearId = ReadString(obj, "eyewearId", "None"),
+                headwearId = ReadString(obj, "headwearId", "None"),
+                neckwearId = ReadString(obj, "neckwearId", "None"),
+                shouldersId = ReadString(obj, "shouldersId", "None"),
+                deskChairCollidersEnabled = ReadBool(obj, "deskChairCollidersEnabled", true),
+                updatedAtUtcMs = ReadLong(obj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+            });
+        }
+
+        public static WardrobeStudioStateDto SanitizeWardrobeStudioState(WardrobeStudioStateDto input)
+        {
+            WardrobeStudioStateDto src = input ?? WardrobeStudioStateDto.CreateDefault();
+            return new WardrobeStudioStateDto
+            {
+                fabricPresetId = WardrobeStudioCatalog.ToPresetIdString(WardrobeStudioCatalog.ParsePresetId(src.fabricPresetId)),
+                weaveMode = WardrobeStudioCatalog.ToWeaveModeString(WardrobeStudioCatalog.ParseWeaveMode(src.weaveMode)),
+                primaryTintHex = WardrobeStudioCatalog.NormalizeHexColor(src.primaryTintHex, "#FFFFFF"),
+                accentTintHex = WardrobeStudioCatalog.NormalizeHexColor(src.accentTintHex, "#FFFFFF"),
+                roughness01 = SanitizeFloat(src.roughness01, 0.72f, 0f, 1f),
+                sheen01 = SanitizeFloat(src.sheen01, 0.0f, 0f, 1f),
+                metallicTrim01 = SanitizeFloat(src.metallicTrim01, 0.0f, 0f, 1f),
+                eyewearId = WardrobeStudioCatalog.ToAccessoryIdString(WardrobeStudioCatalog.NormalizeAccessoryForSlot(WardrobeLayerSlot.Eyewear, src.eyewearId)),
+                headwearId = WardrobeStudioCatalog.ToAccessoryIdString(WardrobeStudioCatalog.NormalizeAccessoryForSlot(WardrobeLayerSlot.Headwear, src.headwearId)),
+                neckwearId = WardrobeStudioCatalog.ToAccessoryIdString(WardrobeStudioCatalog.NormalizeAccessoryForSlot(WardrobeLayerSlot.Neckwear, src.neckwearId)),
+                shouldersId = WardrobeStudioCatalog.ToAccessoryIdString(WardrobeStudioCatalog.NormalizeAccessoryForSlot(WardrobeLayerSlot.Shoulders, src.shouldersId)),
+                deskChairCollidersEnabled = src.deskChairCollidersEnabled,
+                updatedAtUtcMs = Math.Max(0L, src.updatedAtUtcMs)
+            };
+        }
+
+        public static Dictionary<string, object> SerializeWardrobeStudioState(WardrobeStudioStateDto input)
+        {
+            WardrobeStudioStateDto safe = SanitizeWardrobeStudioState(input);
+            return new Dictionary<string, object>
+            {
+                { "fabricPresetId", safe.fabricPresetId },
+                { "weaveMode", safe.weaveMode },
+                { "primaryTintHex", safe.primaryTintHex },
+                { "accentTintHex", safe.accentTintHex },
+                { "roughness01", Math.Round(safe.roughness01, 4, MidpointRounding.AwayFromZero) },
+                { "sheen01", Math.Round(safe.sheen01, 4, MidpointRounding.AwayFromZero) },
+                { "metallicTrim01", Math.Round(safe.metallicTrim01, 4, MidpointRounding.AwayFromZero) },
+                { "eyewearId", safe.eyewearId },
+                { "headwearId", safe.headwearId },
+                { "neckwearId", safe.neckwearId },
+                { "shouldersId", safe.shouldersId },
+                { "deskChairCollidersEnabled", safe.deskChairCollidersEnabled },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
         }
     }
 }

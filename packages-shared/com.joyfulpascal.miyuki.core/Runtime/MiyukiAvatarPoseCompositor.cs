@@ -135,8 +135,12 @@ namespace JoyfulPascal.Miyuki.Core
         private Transform _deskSpringColliderTransform;
         private Transform _deskTopPlaneColliderTransform;
         private Transform _chairBackSpringColliderTransform;
+        private Transform _chairSeatSpringColliderTransform;
+        private Transform _chairArmrestsSpringColliderTransform;
         private Transform _asmrArmBolsterColliderTransform;
         private Transform _asmrWristCuffGuardTransform;
+        private bool _deskChairCollidersEnabled = true;
+        private int _stageColliderGroupCount;
         private Transform _touchSpringColliderTransform;
         private VRM10SpringBoneCollider _touchSpringCollider;
         private VRM10SpringBoneColliderGroup _touchSpringColliderGroup;
@@ -246,6 +250,17 @@ namespace JoyfulPascal.Miyuki.Core
         public bool LastAppliedVmdRightToeIkActive => _lastVmdRightToeIkActive;
         public int TurnSafeColliderGroupCount => _turnSafeColliderGroupCount;
         public float CurrentHairTurnDamping01 => _currentHairTurnDamping01;
+        public bool DeskChairCollidersEnabled
+        {
+            get => _deskChairCollidersEnabled;
+            set => _deskChairCollidersEnabled = value;
+        }
+        public int StageColliderGroupCount => _stageColliderGroupCount;
+        public Transform DeskSpringColliderTransform => _deskSpringColliderTransform;
+        public Transform DeskTopPlaneColliderTransform => _deskTopPlaneColliderTransform;
+        public Transform ChairBackSpringColliderTransform => _chairBackSpringColliderTransform;
+        public Transform ChairSeatSpringColliderTransform => _chairSeatSpringColliderTransform;
+        public Transform ChairArmrestsSpringColliderTransform => _chairArmrestsSpringColliderTransform;
         public float CurrentFootScaleRatio(Transform rootTf)
         {
             if (rootTf == null) return 1.0f;
@@ -597,6 +612,7 @@ namespace JoyfulPascal.Miyuki.Core
                     continue;
                 }
                 if (string.Equals(tf.name, TouchSpringColliderObjectName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (ModularWardrobeLayerManager.IsInsideModularLayerSubtree(tf, rootTf)) continue;
                 if (tf.GetComponent<SkinnedMeshRenderer>() != null) continue;
 
                 // Restrict rest-pose capture/restore to the _hipsBone skeletal subtree plus any explicit
@@ -2517,15 +2533,101 @@ namespace JoyfulPascal.Miyuki.Core
                 return grp;
             }
 
-            VRM10SpringBoneColliderGroup deskGrp = CreateStageCollider(
+            // Analytical Cozy Study Desk & Chair SpringBone Colliders (Wardrobe 2.0 U1):
+            // Preserves CG_StageDeskSurface, CG_StageDeskTopPlane (Y<=0.715m), CG_StageChairBack (Z<=-0.187m),
+            // CG_StageAsmrArmBolster, and CG_StageAsmrWristCuffGuard while upgrading desk/backrest to multi-capsule
+            // geometry and adding CG_StageChairSeat (Y<=0.450m) & CG_StageChairArmrests (X=+-0.265m).
+            VRM10SpringBoneColliderGroup CreateStageColliderChain(
+                string objName,
+                string groupName,
+                Vector3 initialLocalPos,
+                Vector3[] offsets,
+                Vector3[] tails,
+                float[] radii,
+                VRM10SpringBoneColliderTypes[] types,
+                out Transform tfOut)
+            {
+                Transform existing = FindDescendantRecursive(rootTf, objName);
+                GameObject go = existing != null ? existing.gameObject : new GameObject(objName);
+                if (existing == null)
+                {
+                    go.transform.SetParent(rootTf, false);
+                    go.transform.localPosition = initialLocalPos;
+                }
+                tfOut = go.transform;
+
+                var grp = go.GetComponent<VRM10SpringBoneColliderGroup>() ?? go.AddComponent<VRM10SpringBoneColliderGroup>();
+                grp.Name = groupName;
+                grp.Colliders ??= new List<VRM10SpringBoneCollider>();
+
+                VRM10SpringBoneCollider[] existingCols = go.GetComponents<VRM10SpringBoneCollider>();
+                for (int i = 0; i < offsets.Length; i++)
+                {
+                    VRM10SpringBoneCollider col = i < existingCols.Length
+                        ? existingCols[i]
+                        : go.AddComponent<VRM10SpringBoneCollider>();
+                    col.ColliderType = types[i];
+                    col.Offset = offsets[i];
+                    if (types[i] == VRM10SpringBoneColliderTypes.Plane)
+                    {
+                        col.Normal = tails[i].normalized;
+                    }
+                    else
+                    {
+                        col.Tail = tails[i];
+                    }
+                    col.Radius = radii[i];
+                    if (!grp.Colliders.Contains(col)) grp.Colliders.Add(col);
+                }
+
+                if (!vrmInstance.SpringBone.ColliderGroups.Contains(grp)) vrmInstance.SpringBone.ColliderGroups.Add(grp);
+                return grp;
+            }
+
+            // Desk front-edge capsule + tabletop slab capsule (top Y = 0.675 + 0.040 = 0.715m, never protrudes above 0.715m)
+            VRM10SpringBoneColliderGroup deskGrp = CreateStageColliderChain(
                 "MiyukiDeskSurfaceCollider", "CG_StageDeskSurface",
-                VRM10SpringBoneColliderTypes.Sphere, 0.16f, new Vector3(0f, 12f, 0f), Vector3.zero, out _deskSpringColliderTransform);
+                new Vector3(0f, 12f, 0f),
+                new[] { new Vector3(-0.72f, 0f, 0f), new Vector3(-0.72f, -0.025f, 0.14f) },
+                new[] { new Vector3(0.72f, 0f, 0f), new Vector3(0.72f, -0.025f, 0.14f) },
+                new[] { 0.040f, 0.040f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule },
+                out _deskSpringColliderTransform);
+
             VRM10SpringBoneColliderGroup deskPlaneGrp = CreateStageCollider(
                 "MiyukiDeskTopPlaneCollider", "CG_StageDeskTopPlane",
                 VRM10SpringBoneColliderTypes.Plane, 0.0f, new Vector3(0f, -10f, 0f), Vector3.up, out _deskTopPlaneColliderTransform);
-            VRM10SpringBoneColliderGroup chairGrp = CreateStageCollider(
+
+            // Chair backrest dual capsules (lower Y=0.68 front=-0.187m; upper Y=0.90 recessed 2.5cm so back hair settles cleanly behind shoulders after ASMR)
+            VRM10SpringBoneColliderGroup chairGrp = CreateStageColliderChain(
                 "MiyukiChairBackCollider", "CG_StageChairBack",
-                VRM10SpringBoneColliderTypes.Sphere, 0.16f, new Vector3(0f, 12f, 0f), Vector3.zero, out _chairBackSpringColliderTransform);
+                new Vector3(0f, 12f, 0f),
+                new[] { new Vector3(-0.18f, -0.06f, 0f), new Vector3(-0.18f, 0.16f, -0.025f) },
+                new[] { new Vector3(0.18f, -0.06f, 0f), new Vector3(0.18f, 0.16f, -0.025f) },
+                new[] { 0.068f, 0.068f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule },
+                out _chairBackSpringColliderTransform);
+
+            // Chair seat cushion capsule (top Y = 0.415 + 0.035 = 0.450m)
+            VRM10SpringBoneColliderGroup chairSeatGrp = CreateStageColliderChain(
+                "MiyukiChairSeatCollider", "CG_StageChairSeat",
+                new Vector3(0f, 12f, 0f),
+                new[] { new Vector3(-0.18f, 0f, 0f) },
+                new[] { new Vector3(0.18f, 0f, 0f) },
+                new[] { 0.035f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule },
+                out _chairSeatSpringColliderTransform);
+
+            // Chair left & right armrests (X = +-0.265m, Y = 0.640m, Z = [-0.24, +0.02], radius = 0.042m)
+            VRM10SpringBoneColliderGroup chairArmrestsGrp = CreateStageColliderChain(
+                "MiyukiChairArmrestsCollider", "CG_StageChairArmrests",
+                new Vector3(0f, 12f, 0f),
+                new[] { new Vector3(-0.265f, 0f, -0.13f), new Vector3(0.265f, 0f, -0.13f) },
+                new[] { new Vector3(-0.265f, 0f, 0.13f), new Vector3(0.265f, 0f, 0.13f) },
+                new[] { 0.042f, 0.042f },
+                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule },
+                out _chairArmrestsSpringColliderTransform);
+
             VRM10SpringBoneColliderGroup asmrArmBolsterGrp = CreateStageCollider(
                 "MiyukiAsmrArmBolsterCollider", "CG_StageAsmrArmBolster",
                 VRM10SpringBoneColliderTypes.Capsule, 0.072f, new Vector3(0f, 12f, 0f), new Vector3(0.28f, 0f, 0f), out _asmrArmBolsterColliderTransform);
@@ -2550,6 +2652,7 @@ namespace JoyfulPascal.Miyuki.Core
                     cuffCol.Tail = new Vector3(0.08f, 0f, 0f);
                 }
             }
+            _stageColliderGroupCount = 7;
 
             _bodyHairGroupsScratch.Clear();
             void AddBodyChain(VRM10SpringBoneColliderGroup g) { if (g != null) _bodyHairGroupsScratch.Add(g); }
@@ -2870,14 +2973,23 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                 }
 
-                if (sName.IndexOf("Skirt", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("Tie", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                bool isSkirtOrRibbon =
+                    sName.IndexOf("Skirt", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("IdolRibbon", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("Tie", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isRearOrSideHair =
                     sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    hasCordJoint)
+                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isBangOrAhoge =
+                    sName.IndexOf("HairBang", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    sName.IndexOf("HairAhoge", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (!isBangOrAhoge && (isSkirtOrRibbon || isRearOrSideHair || hasCordJoint))
                 {
                     if (!spring.ColliderGroups.Contains(deskGrp)) spring.ColliderGroups.Add(deskGrp);
                     if (!spring.ColliderGroups.Contains(chairGrp)) spring.ColliderGroups.Add(chairGrp);
+                    if (chairSeatGrp != null && !spring.ColliderGroups.Contains(chairSeatGrp)) spring.ColliderGroups.Add(chairSeatGrp);
+                    if (chairArmrestsGrp != null && !spring.ColliderGroups.Contains(chairArmrestsGrp)) spring.ColliderGroups.Add(chairArmrestsGrp);
                 }
             }
         }
@@ -2988,17 +3100,23 @@ namespace JoyfulPascal.Miyuki.Core
         public void StepSeatedStageColliders(Transform rootTf, bool isSeatedMode)
         {
             if (rootTf == null) return;
+            bool collidersActive = isSeatedMode && _deskChairCollidersEnabled;
             bool isAsmrHeadRest = isSeatedMode && IsAsmrHeadRestPoseActive;
+            float chairPushbackZ = _context?.ActivityController != null
+                ? Mathf.Clamp(_context.ActivityController.ChairPushbackMeters, 0f, 0.50f)
+                : 0f;
+
             if (_deskSpringColliderTransform != null)
             {
-                _deskSpringColliderTransform.position = isSeatedMode
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.65f, 0.34f))
+                _deskSpringColliderTransform.position = collidersActive
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.675f, 0.258f))
                     : rootTf.position + new Vector3(0f, 12f, 0f);
+                _deskSpringColliderTransform.rotation = rootTf.rotation;
             }
             if (_deskTopPlaneColliderTransform != null)
             {
                 // Keep desk-top plane at true desk surface (0.715m) so back hair drapes naturally behind chair/shoulders.
-                _deskTopPlaneColliderTransform.position = isSeatedMode
+                _deskTopPlaneColliderTransform.position = collidersActive
                     ? rootTf.TransformPoint(new Vector3(0f, 0.715f, 0.36f))
                     : rootTf.position + new Vector3(0f, -10f, 0f);
                 _deskTopPlaneColliderTransform.rotation = Quaternion.identity;
@@ -3019,9 +3137,24 @@ namespace JoyfulPascal.Miyuki.Core
             }
             if (_chairBackSpringColliderTransform != null)
             {
-                _chairBackSpringColliderTransform.position = isSeatedMode
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.74f, -0.24f))
+                _chairBackSpringColliderTransform.position = collidersActive
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.74f, -0.255f - chairPushbackZ))
                     : rootTf.position + new Vector3(0f, 12f, 0f);
+                _chairBackSpringColliderTransform.rotation = rootTf.rotation;
+            }
+            if (_chairSeatSpringColliderTransform != null)
+            {
+                _chairSeatSpringColliderTransform.position = collidersActive
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.415f, -0.10f - chairPushbackZ))
+                    : rootTf.position + new Vector3(0f, 12f, 0f);
+                _chairSeatSpringColliderTransform.rotation = rootTf.rotation;
+            }
+            if (_chairArmrestsSpringColliderTransform != null)
+            {
+                _chairArmrestsSpringColliderTransform.position = collidersActive
+                    ? rootTf.TransformPoint(new Vector3(0f, 0.640f, -0.11f - chairPushbackZ))
+                    : rootTf.position + new Vector3(0f, 12f, 0f);
+                _chairArmrestsSpringColliderTransform.rotation = rootTf.rotation;
             }
         }
 

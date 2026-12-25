@@ -89,9 +89,10 @@ namespace JoyfulPascal.Companion.Tests.PlayMode
                 Assert.That(extMeshes.Length, Is.GreaterThan(0));
                 Assert.That(extMeshes[0].sharedMesh, Is.Not.Null, "External VRM mesh must NOT be destroyed when RuntimeGltfInstance is stripped.");
 
-                // Let LateUpdate run several frames with live AudioSettings.dspTime clock + Vrm10Instance SpringBones
+                // Let LateUpdate run across at least one real WASAPI DSP buffer (~21.3ms) + Vrm10Instance SpringBones
                 float startMaster = director.MasterElapsedSeconds;
-                for (int f = 0; f < 10; f++) yield return null;
+                yield return new WaitForSecondsRealtime(0.08f);
+                for (int f = 0; f < 6; f++) yield return null;
                 Assert.That(director.MasterElapsedSeconds, Is.GreaterThan(startMaster), "DSP master clock must advance in PlayMode LateUpdate.");
 
                 // Slot 0 contact shadow must stay active when dancing

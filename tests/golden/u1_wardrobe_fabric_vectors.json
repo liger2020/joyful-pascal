@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "feature": "U1_Wardrobe20_LiveFabric_SpringBoneColliders",
+  "protectedMaterials": [
+    "miyuki.body_skin",
+    "miyuki.body_nails",
+    "miyuki.face_skin_iris",
+    "face_eyelash_alpha",
+    "miyuki.face_brow_lash",
+    "miyuki.eye_highlight",
+    "miyuki.mouth_interior",
+    "miyuki.face_eye",
+    "miyuki.cheek_blush",
+    "miyuki.hair_main",
+    "miyuki.hair_bangs",
+    "miyuki.acc_glasses_lens",
+    "F00_000_00_Face_00_SKIN",
+    "N00_000_Hair_00_HAIR",
+    "Mat_EyeIris",
+    "Mat_Eyelash"
+  ],
+  "customizableMaterials": [
+    { "name": "miyuki.uniform", "role": "PrimaryFabric" },
+    { "name": "miyuki.outfit_dress_shirt", "role": "PrimaryFabric" },
+    { "name": "miyuki.outfit_cozy_knit", "role": "PrimaryFabric" },
+    { "name": "miyuki.outfit_crystal_idol", "role": "PrimaryFabric" },
+    { "name": "miyuki.sheer_gown", "role": "SheerFabric" },
+    { "name": "miyuki.outfit_crystal_ribbon", "role": "SheerFabric" },
+    { "name": "miyuki.boots_leather", "role": "AccentFabric" },
+    { "name": "miyuki.acc_glasses_frame", "role": "MetallicTrim" },
+    { "name": "miyuki.acc_headphones_body", "role": "AccentFabric" },
+    { "name": "miyuki.acc_headphones_emblem", "role": "MetallicTrim" },
+    { "name": "miyuki.crest_metallic", "role": "MetallicTrim" },
+    { "name": "miyuki.tassel_metallic", "role": "MetallicTrim" },
+    { "name": "miyuki.hairpin_metallic", "role": "MetallicTrim" },
+    { "name": "miyuki.outfit_crystal_brooch", "role": "MetallicTrim" },
+    { "name": "MiyukiModularLayer_SilkScarf", "role": "AccentFabric" },
+    { "name": "Outfit_Jacket_Cloth", "role": "PrimaryFabric" }
+  ],
+  "fabricPresets": [
+    {
+      "presetId": "HonorAcademy",
+      "displayName": "Honor Academy",
+      "weaveMode": "Smooth",
+      "primaryTintHex": "#FFFFFF",
+      "accentTintHex": "#FFFFFF",
+      "roughness01": 0.72,
+      "sheen01": 0.0,
+      "metallicTrim01": 0.0,
+      "isNeutralDefault": true
+    },
+    {
+      "presetId": "MidnightVelvet",
+      "displayName": "Midnight Velvet",
+      "weaveMode": "VelvetSheen",
+      "primaryTintHex": "#343B66",
+      "accentTintHex": "#B898E8",
+      "roughness01": 0.84,
+      "sheen01": 0.78,
+      "metallicTrim01": 0.45,
+      "isNeutralDefault": false
+    },
+    {
+      "presetId": "SakuraSilk",
+      "displayName": "Sakura Silk",
+      "weaveMode": "SilkSatin",
+      "primaryTintHex": "#F7C8DA",
+      "accentTintHex": "#FFEAF2",
+      "roughness01": 0.34,
+      "sheen01": 0.62,
+      "metallicTrim01": 0.25,
+      "isNeutralDefault": false
+    },
+    {
+      "presetId": "SnowflakeSatin",
+      "displayName": "Snowflake Satin",
+      "weaveMode": "SilkSatin",
+      "primaryTintHex": "#CFEFFF",
+      "accentTintHex": "#9AD9FF",
+      "roughness01": 0.30,
+      "sheen01": 0.72,
+      "metallicTrim01": 0.55,
+      "isNeutralDefault": false
+    },
+    {
+      "presetId": "CozyKnitWarm",
+      "displayName": "Cozy Knit Warm",
+      "weaveMode": "CozyKnit",
+      "primaryTintHex": "#E6CCB2",
+      "accentTintHex": "#C99A74",
+      "roughness01": 0.90,
+      "sheen01": 0.28,
+      "metallicTrim01": 0.05,
+      "isNeutralDefault": false
+    },
+    {
+      "presetId": "CyberNeon",
+      "displayName": "Cyber Neon",
+      "weaveMode": "CottonTwill",
+      "primaryTintHex": "#293954",
+      "accentTintHex": "#48F0FF",
+      "roughness01": 0.42,
+      "sheen01": 0.50,
+      "metallicTrim01": 0.88,
+      "isNeutralDefault": false
+    }
+  ],
+  "builtInAccessories": [
+    { "id": "ScholarGlasses", "slot": "Eyewear", "displayName": "Scholar Glasses", "bone": "Head", "hideInAsmr": false },
+    { "id": "StarlightVisor", "slot": "Eyewear", "displayName": "Starlight Visor", "bone": "Head", "hideInAsmr": true },
+    { "id": "VelvetRibbonBow", "slot": "Headwear", "displayName": "Velvet Ribbon Bow", "bone": "Head", "hideInAsmr": false },
+    { "id": "WinterBeret", "slot": "Headwear", "displayName": "Winter Beret", "bone": "Head", "hideInAsmr": true },
+    { "id": "SilkScarf", "slot": "Neckwear", "displayName": "Silk Scarf", "bone": "Neck", "hideInAsmr": true },
+    { "id": "CrystalChoker", "slot": "Neckwear", "displayName": "Crystal Choker", "bone": "Neck", "hideInAsmr": false },
+    { "id": "FrostCapelet", "slot": "Shoulders", "displayName": "Frost Capelet", "bone": "UpperChest", "hideInAsmr": true }
+  ],
+  "glbSecurityLimits": {
+    "maxFileBytes": 16777216,
+    "glbMagicHex": "46546C67",
+    "glbVersion": 2,
+    "blockedExtensions": [".vrm", ".gltf", ".exe", ".dll", ".obj", ".fbx"],
+    "blockedPaths": [
+      "\\\\server\\share\\hat.glb",
+      "//server/share/hat.glb",
+      "..\\evil.glb",
+      "../evil.glb"
+    ]
+  },
+  "analyticalDeskChairColliders": {
+    "deskTopMaxY": 0.715,
+    "deskFrontEdgeZ": 0.218,
+    "chairBackFrontMaxZ": -0.187,
+    "chairSeatTopMaxY": 0.450,
+    "chairArmrestAbsXMin": 0.220,
+    "chairArmrestAbsXMax": 0.312,
+    "asmrWristClearanceMinY": 0.720,
+    "preservedGroupNames": [
+      "CG_StageDeskSurface",
+      "CG_StageDeskTopPlane",
+      "CG_StageChairBack",
+      "CG_StageChairSeat",
+      "CG_StageChairArmrests",
+      "CG_StageAsmrArmBolster",
+      "CG_StageAsmrWristCuffGuard"
+    ],
+    "forbiddenChairSprings": ["HairBang", "HairAhoge"],
+    "forbiddenWristGuardSprings": ["HairBack"]
+  }
+}

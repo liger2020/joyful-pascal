@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace JoyfulPascal.Miyuki.Core
@@ -43,6 +45,10 @@ namespace JoyfulPascal.Miyuki.Core
         private IMiyukiWardrobeBridgeHost _bridgeHost;
         private MiyukiAvatarContext _context;
         private readonly Dictionary<string, GameObject> _meshObjects = new Dictionary<string, GameObject>(StringComparer.OrdinalIgnoreCase);
+        private readonly LiveFabricStudioController _fabricStudio = new LiveFabricStudioController();
+        private readonly ModularWardrobeLayerManager _modularLayers = new ModularWardrobeLayerManager();
+        private ResolvedAvatarRenderProfile _activeRenderProfile = ResolvedAvatarRenderProfile.AnimeToon;
+        private bool _deskChairCollidersEnabled = true;
 
         private ParticleSystem _shimmerParticles;
         private Material _shimmerParticleMat;
@@ -64,6 +70,7 @@ namespace JoyfulPascal.Miyuki.Core
         private IMiyukiWardrobeBridgeHost BridgeHost => _bridgeHost ??= bridge as IMiyukiWardrobeBridgeHost;
 
         public event Action<MiyukiOutfitId, bool, bool, bool> OnWardrobeChanged;
+        public event Action OnWardrobeStudioChanged;
         public event Action<MiyukiFoleyKind, float> OnShimmerFoleyRequested;
 
         public MiyukiOutfitId CurrentOutfit => currentOutfit;
@@ -78,6 +85,10 @@ namespace JoyfulPascal.Miyuki.Core
         public bool BondCrownAuraEnabled => _bondCrownAuraEnabled;
         public GameObject BondVelvetRibbonAccentObject => _bondVelvetRibbonAccentGo;
         public ParticleSystem BondCrownAuraParticles => _bondCrownAuraParticles;
+        public LiveFabricStudioController FabricStudio => _fabricStudio;
+        public ModularWardrobeLayerManager ModularLayers => _modularLayers;
+        public FabricStudioProfile ActiveFabricProfile => _fabricStudio.ActiveProfile;
+        public bool DeskChairCollidersEnabled => _deskChairCollidersEnabled;
 
         /// <summary>
         /// Toggles the additive Lv.6 Bond Velvet Starlight Ribbon wardrobe charm.
@@ -117,6 +128,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void OnDestroy()
         {
+            _fabricStudio.Dispose();
+            _modularLayers.Dispose();
             CleanupShimmerResources();
         }
 
@@ -136,6 +149,16 @@ namespace JoyfulPascal.Miyuki.Core
                 _meshObjects.Clear();
             }
             ResolveReferences();
+            if (_context.PoseCompositor != null)
+            {
+                _context.PoseCompositor.DeskChairCollidersEnabled = _deskChairCollidersEnabled;
+            }
+            if (avatarRoot != null)
+            {
+                _modularLayers.BindAvatarRoot(avatarRoot, _activeRenderProfile);
+                _fabricStudio.ApplyProfile(avatarRoot, _fabricStudio.ActiveProfile, _activeRenderProfile);
+                _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+            }
             ApplyWardrobeVisibilityImmediate();
         }
 
@@ -186,7 +209,178 @@ namespace JoyfulPascal.Miyuki.Core
             avatarRoot = newAvatarRoot;
             _meshObjects.Clear();
             CacheMeshObjects();
+            _modularLayers.BindAvatarRoot(avatarRoot, _activeRenderProfile);
+            _fabricStudio.RebindAvatarRoot(avatarRoot, _activeRenderProfile);
+            _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
             ApplyWardrobeVisibilityImmediate();
+        }
+
+        public void RefreshRenderStyleAndFabric(ResolvedAvatarRenderProfile renderProfile)
+        {
+            ResolveReferences();
+            _activeRenderProfile = renderProfile;
+            _modularLayers.OnRenderStyleChanged(renderProfile);
+            if (avatarRoot != null)
+            {
+                _fabricStudio.OnRenderStyleApplied(avatarRoot, renderProfile);
+                _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+            }
+        }
+
+        public void SetFabricPreset(string presetId, bool playShimmerFx = true)
+        {
+            SetFabricPreset(WardrobeStudioCatalog.ParsePresetId(presetId), playShimmerFx);
+        }
+
+        public void SetFabricPreset(FabricPresetId preset, bool playShimmerFx = true)
+        {
+            SetFabricProfile(WardrobeStudioCatalog.CreatePresetProfile(preset), playShimmerFx);
+        }
+
+        public void SetFabricProfile(FabricStudioProfile profile, bool playShimmerFx = false)
+        {
+            ResolveReferences();
+            FabricStudioProfile clean = WardrobeStudioCatalog.SanitizeProfile(profile);
+            if (avatarRoot != null)
+            {
+                _modularLayers.BindAvatarRoot(avatarRoot, _activeRenderProfile);
+                _fabricStudio.ApplyProfile(avatarRoot, clean, _activeRenderProfile);
+                _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+            }
+            else
+            {
+                _fabricStudio.ApplyProfile(null, clean, _activeRenderProfile);
+            }
+            if (playShimmerFx)
+            {
+                TriggerFrostShimmerFx();
+            }
+            OnWardrobeStudioChanged?.Invoke();
+        }
+
+        public void ResetFabricProfile(bool playShimmerFx = false)
+        {
+            ResolveReferences();
+            _fabricStudio.ResetToDefault(avatarRoot, _activeRenderProfile);
+            _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+            if (playShimmerFx)
+            {
+                TriggerFrostShimmerFx();
+            }
+            OnWardrobeStudioChanged?.Invoke();
+        }
+
+        public bool SetModularAccessory(string slotName, string accessoryId, bool playShimmerFx = false)
+        {
+            WardrobeLayerSlot slot = WardrobeStudioCatalog.ParseLayerSlot(slotName);
+            BuiltInAccessoryId id = WardrobeStudioCatalog.NormalizeAccessoryForSlot(slot, accessoryId);
+            return SetModularAccessory(slot, id, playShimmerFx);
+        }
+
+        public bool SetModularAccessory(WardrobeLayerSlot slot, BuiltInAccessoryId accessoryId, bool playShimmerFx = false)
+        {
+            ResolveReferences();
+            if (avatarRoot != null)
+            {
+                _modularLayers.BindAvatarRoot(avatarRoot, _activeRenderProfile);
+            }
+            bool ok = _modularLayers.EquipBuiltInAccessory(slot, accessoryId);
+            if (ok)
+            {
+                _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+                if (playShimmerFx && accessoryId != BuiltInAccessoryId.None)
+                {
+                    TriggerFrostShimmerFx();
+                }
+                OnWardrobeStudioChanged?.Invoke();
+            }
+            return ok;
+        }
+
+        public Task<ModularAccessoryLoadResult> ImportModularGlbAccessoryAsync(
+            WardrobeLayerSlot slot,
+            string glbPath,
+            CancellationToken ct = default)
+        {
+            ResolveReferences();
+            if (avatarRoot != null)
+            {
+                _modularLayers.BindAvatarRoot(avatarRoot, _activeRenderProfile);
+            }
+            return FinishModularGlbImportAsync(_modularLayers.EquipCustomGlbAsync(slot, glbPath, ct));
+        }
+
+        public Task<ModularAccessoryLoadResult> ImportValidatedModularGlbBytesAsync(
+            WardrobeLayerSlot slot,
+            string sourcePathForLabel,
+            byte[] validatedGlbBytes,
+            string displayNameOverride = null,
+            CancellationToken ct = default)
+        {
+            ResolveReferences();
+            if (avatarRoot != null)
+            {
+                _modularLayers.BindAvatarRoot(avatarRoot, _activeRenderProfile);
+            }
+            return FinishModularGlbImportAsync(_modularLayers.EquipValidatedGlbBytesAsync(
+                slot,
+                sourcePathForLabel,
+                validatedGlbBytes,
+                displayNameOverride,
+                ct));
+        }
+
+        private async Task<ModularAccessoryLoadResult> FinishModularGlbImportAsync(Task<ModularAccessoryLoadResult> loadTask)
+        {
+            ModularAccessoryLoadResult res = await loadTask;
+            if (res.Success)
+            {
+                _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+                TriggerFrostShimmerFx();
+                OnWardrobeStudioChanged?.Invoke();
+            }
+            return res;
+        }
+
+        public void ClearModularAccessory(string slotName)
+        {
+            ClearModularAccessory(WardrobeStudioCatalog.ParseLayerSlot(slotName));
+        }
+
+        public void ClearModularAccessory(WardrobeLayerSlot slot)
+        {
+            _modularLayers.ClearSlot(slot);
+            OnWardrobeStudioChanged?.Invoke();
+        }
+
+        public void SetDeskChairCollidersEnabled(bool enabled)
+        {
+            _deskChairCollidersEnabled = enabled;
+            if (_context?.PoseCompositor != null)
+            {
+                _context.PoseCompositor.DeskChairCollidersEnabled = enabled;
+                if (avatarRoot != null && _context.PoseHost != null)
+                {
+                    _context.PoseCompositor.StepSeatedStageColliders(avatarRoot.transform, _context.PoseHost.IsSeatedMode);
+                }
+            }
+            OnWardrobeStudioChanged?.Invoke();
+        }
+
+        public WardrobeStudioDiagnostics GetWardrobeStudioDiagnostics()
+        {
+            FabricStudioProfile active = _fabricStudio.ActiveProfile;
+            int stageGroups = _context?.PoseCompositor != null ? _context.PoseCompositor.StageColliderGroupCount : 0;
+            return new WardrobeStudioDiagnostics(
+                active.presetId,
+                active.weaveMode,
+                _fabricStudio.IsNeutralDefault,
+                _fabricStudio.LastCustomMaterialCount,
+                _fabricStudio.LastProtectedMaterialCount,
+                _modularLayers.ActiveLayerCount,
+                _modularLayers.DisposedLayerCount,
+                _deskChairCollidersEnabled,
+                stageGroups);
         }
 
         public static MiyukiOutfitId ParseOutfitId(string raw)
@@ -318,9 +512,17 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        public void SetAsmrPreviewVisualState(bool isAsmrRestActive)
+        {
+            _isAsmrRestActive = isAsmrRestActive;
+            _modularLayers.SetAsmrRestActive(isAsmrRestActive);
+            SyncBondRewardVisuals();
+        }
+
         public void NotifyActivityChanged(MiyukiActivityState activity)
         {
             _isAsmrRestActive = activity == MiyukiActivityState.AsmrHeadRest;
+            _modularLayers.SetAsmrRestActive(_isAsmrRestActive);
             SyncBondRewardVisuals();
             if (smartAutoAttireEnabled)
             {
@@ -643,11 +845,26 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 Renderer r = renderers[i];
                 if (r == null || r.gameObject == null) continue;
+                if (IsInsideModularLayerSubtree(r.transform, avatarRoot.transform)) continue;
                 if (!_meshObjects.ContainsKey(r.gameObject.name))
                 {
                     _meshObjects[r.gameObject.name] = r.gameObject;
                 }
             }
+        }
+
+        private static bool IsInsideModularLayerSubtree(Transform candidate, Transform stopAt)
+        {
+            Transform cur = candidate;
+            while (cur != null && cur != stopAt)
+            {
+                if (cur.name.StartsWith(ModularWardrobeLayerManager.LayerRootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                cur = cur.parent;
+            }
+            return false;
         }
 
         private void SetMeshExactActive(string exactName, bool active)

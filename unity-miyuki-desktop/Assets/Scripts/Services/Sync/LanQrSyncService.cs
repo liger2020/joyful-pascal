@@ -496,6 +496,11 @@ namespace JoyfulPascal.Desktop.Sync
                                         syncedPhotoWall.Clone(),
                                         "Synced Living Photo-Wall state.",
                                         isExternalSync: true));
+                                    WardrobeStudioStateDto syncedWardrobe = _storage.LoadWardrobeStudioState();
+                                    _eventBus.Publish(new WardrobeStudioStateUpdatedEvent(
+                                        syncedWardrobe.Clone(),
+                                        "Synced Wardrobe 2.0 & Live Fabric Studio state.",
+                                        isExternalSync: true));
                                 }
 
                                 PublishStateChanged();
