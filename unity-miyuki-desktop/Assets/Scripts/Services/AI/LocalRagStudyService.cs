@@ -42,7 +42,10 @@ namespace JoyfulPascal.Desktop.AI
         private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
         private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
+        private readonly object _storeWriteGate = new object();
         private int _quizCursor;
+        private string _lastQuizFilterDocId = string.Empty;
+        private string _lastReviewedCardKey = string.Empty;
         private bool _disposed;
 
         public bool IsRagChatContextEnabled => _storage?.LoadRagKnowledgeStore()?.ragChatContextEnabled ?? true;
@@ -72,7 +75,7 @@ namespace JoyfulPascal.Desktop.AI
             RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
             if (store.ragChatContextEnabled == enabled) return;
             store.ragChatContextEnabled = enabled;
-            _storage.SaveRagKnowledgeStore(store);
+            _storage.SaveRagKnowledgeStore(store);;
             PublishIndexUpdated(store, enabled ? "RAG chat context enabled." : "RAG chat context paused.");
         }
 
@@ -140,20 +143,28 @@ namespace JoyfulPascal.Desktop.AI
 
         public bool RemoveDocument(string docId)
         {
-            if (string.IsNullOrWhiteSpace(docId)) return false;
-            RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
-            for (int i = 0; i < store.documents.Count; i++)
+            if (_disposed || string.IsNullOrWhiteSpace(docId)) return false;
+            string cleanDocId = docId.Trim();
+            lock (_storeWriteGate)
             {
-                if (string.Equals(store.documents[i]?.docId, docId.Trim(), StringComparison.Ordinal))
+                RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+                for (int i = 0; i < store.documents.Count; i++)
                 {
-                    string removedName = store.documents[i].fileName;
-                    store.documents.RemoveAt(i);
-                    _storage.SaveRagKnowledgeStore(store);
-                    PublishIndexUpdated(store, $"Removed {removedName}.");
-                    return true;
+                    if (string.Equals(store.documents[i]?.docId, cleanDocId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string removedName = store.documents[i].fileName;
+                        store.documents.RemoveAt(i);
+                        if (store.fsrsCards != null)
+                        {
+                            store.fsrsCards.RemoveAll(c => c != null && string.Equals(c.docId, cleanDocId, StringComparison.OrdinalIgnoreCase));
+                        }
+                        _storage.SaveRagKnowledgeStore(store);
+                        PublishIndexUpdated(store, $"Removed {removedName}.");
+                        return true;
+                    }
                 }
+                return false;
             }
-            return false;
         }
 
         public const double MinChatInjectionBm25 = 0.35;
@@ -398,11 +409,39 @@ namespace JoyfulPascal.Desktop.AI
             return new LlmChatResponse(offlineSummary, offlineSummary, "relaxed", "Think", true, "Offline summary", 0f, "rag_extractive");
         }
 
+        public void ResetQuizCursor()
+        {
+            lock (_storeWriteGate)
+            {
+                _quizCursor = 0;
+            }
+        }
+
         public RagQuizCardDto GenerateQuizCard(string docId = null)
         {
+            if (_disposed) return null;
             RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
-            var candidates = new List<RagChunkDto>();
+            long nowUtcMs = _clock.UtcNowMs;
+            string filterDocId = string.IsNullOrWhiteSpace(docId) ? string.Empty : docId.Trim();
+
+            var fsrsByKey = new Dictionary<string, FsrsCardStateDto>(StringComparer.OrdinalIgnoreCase);
+            if (store.fsrsCards != null)
+            {
+                for (int i = 0; i < store.fsrsCards.Count; i++)
+                {
+                    FsrsCardStateDto fc = store.fsrsCards[i];
+                    if (fc == null) continue;
+                    string key = CompanionBackupSerializer.SanitizeFsrsCardKey(fc.cardKey);
+                    if (key.Length > 0 && !fsrsByKey.ContainsKey(key))
+                    {
+                        fsrsByKey[key] = fc;
+                    }
+                }
+            }
+
+            var candidates = new List<(RagChunkDto Chunk, FsrsCardStateDto Fsrs, int Order)>();
             var vocab = new List<string>();
+            int order = 0;
             for (int d = 0; d < store.documents.Count; d++)
             {
                 RagDocumentRecordDto doc = store.documents[d];
@@ -411,14 +450,62 @@ namespace JoyfulPascal.Desktop.AI
                 {
                     RagChunkDto ch = doc.chunks[c];
                     if (ch == null || string.IsNullOrWhiteSpace(ch.text)) continue;
-                    if (string.IsNullOrWhiteSpace(docId) || string.Equals(doc.docId, docId, StringComparison.Ordinal)) candidates.Add(ch);
                     CollectVocabTerms(ch.text, vocab);
+                    if (filterDocId.Length == 0 || string.Equals(doc.docId, filterDocId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string chKey = CompanionBackupSerializer.SanitizeFsrsCardKey(ch.chunkId);
+                        FsrsCardStateDto fsrs = chKey.Length > 0 && fsrsByKey.TryGetValue(chKey, out FsrsCardStateDto found)
+                            ? found
+                            : null;
+                        candidates.Add((ch, fsrs, order++));
+                    }
                 }
             }
             if (candidates.Count == 0) return null;
 
-            int idx = Math.Abs(_quizCursor++) % candidates.Count;
-            RagChunkDto picked = candidates[idx];
+            candidates.Sort((a, b) =>
+            {
+                int bucketA = a.Fsrs == null ? 1 : (a.Fsrs.dueUtcMs <= nowUtcMs ? 0 : 2);
+                int bucketB = b.Fsrs == null ? 1 : (b.Fsrs.dueUtcMs <= nowUtcMs ? 0 : 2);
+                int bucketCmp = bucketA.CompareTo(bucketB);
+                if (bucketCmp != 0) return bucketCmp;
+
+                if (bucketA == 0 || bucketA == 2)
+                {
+                    int dueCmp = a.Fsrs.dueUtcMs.CompareTo(b.Fsrs.dueUtcMs);
+                    if (dueCmp != 0) return dueCmp;
+                }
+                return a.Order.CompareTo(b.Order);
+            });
+
+            int idx;
+            lock (_storeWriteGate)
+            {
+                if (!string.Equals(_lastQuizFilterDocId, filterDocId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _quizCursor = 0;
+                    _lastQuizFilterDocId = filterDocId;
+                }
+                int rawStep = _quizCursor & int.MaxValue;
+                _quizCursor = (rawStep + 1) & int.MaxValue;
+                idx = rawStep % candidates.Count;
+
+                // Prevent study-ahead trap: when all top candidates are future-scheduled (bucket 2),
+                // avoid repeating the card that was just reviewed if another candidate exists.
+                if (candidates.Count > 1 && !string.IsNullOrEmpty(_lastReviewedCardKey))
+                {
+                    var chosen = candidates[idx];
+                    bool chosenIsFuture = chosen.Fsrs != null && chosen.Fsrs.dueUtcMs > nowUtcMs;
+                    string chosenKey = CompanionBackupSerializer.SanitizeFsrsCardKey(chosen.Chunk.chunkId);
+                    if (chosenIsFuture && string.Equals(chosenKey, _lastReviewedCardKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        idx = (idx + 1) % candidates.Count;
+                        _quizCursor = ((_quizCursor & int.MaxValue) + 1) & int.MaxValue;
+                    }
+                }
+            }
+
+            RagChunkDto picked = candidates[idx].Chunk;
             ExtractQuestionAndAnswer(picked, out string question, out string answer);
 
             var options = new List<string>(4) { answer };
@@ -433,22 +520,200 @@ namespace JoyfulPascal.Desktop.AI
 
             return new RagQuizCardDto
             {
-                cardId = Guid.NewGuid().ToString("N"), docId = picked.docId, fileName = picked.fileName,
-                sectionHeading = picked.sectionHeading, question = question, answer = answer,
-                hint = $"Source: {picked.FormatCitation()}", options = options
+                cardId = Guid.NewGuid().ToString("N"),
+                chunkId = picked.chunkId ?? string.Empty,
+                docId = picked.docId,
+                fileName = picked.fileName,
+                sectionHeading = picked.sectionHeading,
+                question = question,
+                answer = answer,
+                hint = $"Source: {picked.FormatCitation()}",
+                options = options
             };
+        }
+
+        public FsrsCardStateDto ReviewQuizCard(RagQuizCardDto card, FsrsRating rating)
+        {
+            if (_disposed || card == null) return null;
+            string rawKey = !string.IsNullOrWhiteSpace(card.chunkId) ? card.chunkId : card.cardId;
+            string cardKey = CompanionBackupSerializer.SanitizeFsrsCardKey(rawKey);
+            if (cardKey.Length == 0) return null;
+
+            lock (_storeWriteGate)
+            {
+                if (_disposed) return null;
+                RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+                if (store.fsrsCards == null) store.fsrsCards = new List<FsrsCardStateDto>();
+
+                int keyIndex = -1;
+                for (int i = 0; i < store.fsrsCards.Count; i++)
+                {
+                    FsrsCardStateDto existing = store.fsrsCards[i];
+                    if (existing != null && string.Equals(
+                        CompanionBackupSerializer.SanitizeFsrsCardKey(existing.cardKey),
+                        cardKey,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        keyIndex = i;
+                        break;
+                    }
+                }
+
+                string cleanDocId = CompanionBackupSerializer.SanitizeFsrsCardKey(card.docId);
+                FsrsCardStateDto baseline = keyIndex >= 0
+                    ? store.fsrsCards[keyIndex]
+                    : new FsrsCardStateDto { cardKey = cardKey, docId = cleanDocId };
+
+                FsrsCardStateDto scheduled = FsrsSpacedRepetitionScheduler.ScheduleReview(baseline, rating, _clock.UtcNowMs);
+                scheduled.cardKey = cardKey;
+                if (string.IsNullOrWhiteSpace(scheduled.docId) && cleanDocId.Length > 0)
+                {
+                    scheduled.docId = cleanDocId;
+                }
+
+                if (keyIndex >= 0)
+                {
+                    store.fsrsCards[keyIndex] = scheduled;
+                }
+                else
+                {
+                    if (store.fsrsCards.Count >= MaxTotalChunks)
+                    {
+                        EvictOneFsrsCardForCapacity(store);
+                    }
+                    store.fsrsCards.Add(scheduled);
+                }
+
+                store.quizTotalCount++;
+                if (rating != FsrsRating.Again) store.quizCorrectCount++;
+                _quizCursor = 0;
+                _lastReviewedCardKey = cardKey;
+                _storage.SaveRagKnowledgeStore(store);
+                return scheduled.Clone();
+            }
+        }
+
+        private static void EvictOneFsrsCardForCapacity(RagKnowledgeStoreDto store)
+        {
+            if (store?.fsrsCards == null || store.fsrsCards.Count == 0) return;
+
+            var activeChunkKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (store.documents != null)
+            {
+                for (int d = 0; d < store.documents.Count; d++)
+                {
+                    RagDocumentRecordDto doc = store.documents[d];
+                    if (doc?.chunks == null) continue;
+                    for (int c = 0; c < doc.chunks.Count; c++)
+                    {
+                        string k = CompanionBackupSerializer.SanitizeFsrsCardKey(doc.chunks[c]?.chunkId);
+                        if (k.Length > 0) activeChunkKeys.Add(k);
+                    }
+                }
+            }
+
+            // Prefer evicting stale cards whose cardKey does not match any active chunk.
+            int evictIdx = -1;
+            long oldestUpdated = long.MaxValue;
+            for (int i = 0; i < store.fsrsCards.Count; i++)
+            {
+                FsrsCardStateDto fc = store.fsrsCards[i];
+                if (fc == null) { evictIdx = i; break; }
+                string k = CompanionBackupSerializer.SanitizeFsrsCardKey(fc.cardKey);
+                if (!activeChunkKeys.Contains(k) && fc.updatedAtUtcMs < oldestUpdated)
+                {
+                    oldestUpdated = fc.updatedAtUtcMs;
+                    evictIdx = i;
+                }
+            }
+
+            if (evictIdx < 0)
+            {
+                oldestUpdated = long.MaxValue;
+                for (int i = 0; i < store.fsrsCards.Count; i++)
+                {
+                    long ts = store.fsrsCards[i]?.updatedAtUtcMs ?? 0L;
+                    if (ts < oldestUpdated)
+                    {
+                        oldestUpdated = ts;
+                        evictIdx = i;
+                    }
+                }
+            }
+
+            if (evictIdx >= 0 && evictIdx < store.fsrsCards.Count)
+            {
+                store.fsrsCards.RemoveAt(evictIdx);
+            }
         }
 
         public bool EvaluateQuizAnswer(RagQuizCardDto card, string selectedAnswer)
         {
-            if (card == null || string.IsNullOrWhiteSpace(card.answer)) return false;
-            bool correct = !string.IsNullOrWhiteSpace(selectedAnswer) && string.Equals(selectedAnswer.Trim(), card.answer.Trim(), StringComparison.OrdinalIgnoreCase);
-            RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
-            store.quizTotalCount++;
-            if (correct) store.quizCorrectCount++;
-            _storage.SaveRagKnowledgeStore(store);
+            if (_disposed || card == null || string.IsNullOrWhiteSpace(card.answer)) return false;
+            bool correct = !string.IsNullOrWhiteSpace(selectedAnswer) &&
+                           string.Equals(selectedAnswer.Trim(), card.answer.Trim(), StringComparison.OrdinalIgnoreCase);
+            FsrsCardStateDto updated = ReviewQuizCard(card, correct ? FsrsRating.Good : FsrsRating.Again);
+            if (updated == null && !_disposed)
+            {
+                lock (_storeWriteGate)
+                {
+                    if (!_disposed)
+                    {
+                        RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+                        store.quizTotalCount++;
+                        if (correct) store.quizCorrectCount++;
+                        _storage.SaveRagKnowledgeStore(store);
+                    }
+                }
+            }
             return correct;
         }
+
+        public int GetDueCardCount(string docId = null)
+        {
+            if (_disposed) return 0;
+            RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+            long nowUtcMs = _clock.UtcNowMs;
+            string filterDocId = string.IsNullOrWhiteSpace(docId) ? string.Empty : docId.Trim();
+
+            var fsrsByKey = new Dictionary<string, FsrsCardStateDto>(StringComparer.OrdinalIgnoreCase);
+            if (store.fsrsCards != null)
+            {
+                for (int i = 0; i < store.fsrsCards.Count; i++)
+                {
+                    FsrsCardStateDto fc = store.fsrsCards[i];
+                    if (fc == null) continue;
+                    string key = CompanionBackupSerializer.SanitizeFsrsCardKey(fc.cardKey);
+                    if (key.Length > 0 && !fsrsByKey.ContainsKey(key))
+                    {
+                        fsrsByKey[key] = fc;
+                    }
+                }
+            }
+
+            int dueCount = 0;
+            for (int d = 0; d < store.documents.Count; d++)
+            {
+                RagDocumentRecordDto doc = store.documents[d];
+                if (doc?.chunks == null) continue;
+                if (filterDocId.Length > 0 && !string.Equals(doc.docId, filterDocId, StringComparison.OrdinalIgnoreCase)) continue;
+                for (int c = 0; c < doc.chunks.Count; c++)
+                {
+                    RagChunkDto ch = doc.chunks[c];
+                    if (ch == null || string.IsNullOrWhiteSpace(ch.text)) continue;
+                    string chKey = CompanionBackupSerializer.SanitizeFsrsCardKey(ch.chunkId);
+                    FsrsCardStateDto fsrs = chKey.Length > 0 && fsrsByKey.TryGetValue(chKey, out FsrsCardStateDto found)
+                        ? found
+                        : null;
+                    if (FsrsSpacedRepetitionScheduler.IsDue(fsrs, nowUtcMs))
+                    {
+                        dueCount++;
+                    }
+                }
+            }
+            return dueCount;
+        }
+
 
         public void Dispose() { if (_disposed) return; _disposed = true; _disposeCts.Cancel(); _disposeCts.Dispose(); }
 

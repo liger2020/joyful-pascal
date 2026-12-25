@@ -240,13 +240,28 @@ data class RagDocumentRecord(
 }
 
 @Serializable
+data class FsrsCardState(
+  val cardKey: String = "",
+  val docId: String = "",
+  val stabilityDays: Float = 0f,
+  val difficulty: Float = 5.0f,
+  val reps: Int = 0,
+  val lapses: Int = 0,
+  val state: String = "New",
+  val lastReviewUtcMs: Long = 0L,
+  val dueUtcMs: Long = 0L,
+  val updatedAtUtcMs: Long = 0L
+)
+
+@Serializable
 data class RagKnowledgeStore(
   val version: Int = 1,
   val ragChatContextEnabled: Boolean = true,
   val quizCorrectCount: Int = 0,
   val quizTotalCount: Int = 0,
   val documents: List<RagDocumentRecord> = emptyList(),
-  val syncedRemoteSummaries: List<RagDocumentSummary> = emptyList()
+  val syncedRemoteSummaries: List<RagDocumentSummary> = emptyList(),
+  val fsrsCards: List<FsrsCardState> = emptyList()
 )
 
 @Serializable
@@ -274,7 +289,8 @@ data class RagQuizCard(
   val question: String = "",
   val answer: String = "",
   val hint: String = "",
-  val options: List<String> = emptyList()
+  val options: List<String> = emptyList(),
+  val chunkId: String = ""
 )
 
 @Serializable

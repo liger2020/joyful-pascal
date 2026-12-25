@@ -222,13 +222,17 @@ class CozyActivitiesSessionController(
     val safeDur = durationSec.coerceIn(MIN_TRIVIA_DURATION_SEC, MAX_TRIVIA_DURATION_SEC)
     val built = ArrayList<BlitzEntry>(QUESTIONS_PER_BLITZ)
 
+    ragStudyEngine.resetQuizCursor()
     val seenQuestions = HashSet<String>()
-    val maxRagAttempts = QUESTIONS_PER_BLITZ * 2
+    val seenChunks = HashSet<String>()
+    val maxRagAttempts = QUESTIONS_PER_BLITZ * 3
     for (i in 0 until maxRagAttempts) {
       if (built.size >= QUESTIONS_PER_BLITZ) break
       val ragCard = ragStudyEngine.generateQuizCard(docIdFilter) ?: break
-      val dedupKey = ragCard.question.trim().lowercase().ifEmpty { ragCard.cardId }
-      if (!seenQuestions.add(dedupKey)) break
+      val chunkKey = ragCard.chunkId.trim().lowercase().ifEmpty { ragCard.cardId.lowercase() }
+      if (!seenChunks.add(chunkKey)) break
+      val dedupKey = ragCard.question.trim().lowercase().ifEmpty { chunkKey }
+      if (!seenQuestions.add(dedupKey)) continue
       built.add(BlitzEntry(ragCard, fromRag = true))
     }
     val usedFallback = built.isEmpty()

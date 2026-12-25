@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.data.FsrsCardState
 import com.joyfulpascal.companion.data.RagChunk
 import com.joyfulpascal.companion.data.RagDocumentRecord
 import com.joyfulpascal.companion.data.RagKnowledgeStore
@@ -73,8 +74,17 @@ class LocalRagStudyEngine(
   }
 
   private val quizCursor = AtomicInteger(0)
+  private val quizStateLock = Any()
+  private var lastQuizFilterDocId: String = ""
+  private var lastReviewedCardKey: String = ""
 
   fun loadStore(): RagKnowledgeStore = repository.loadRagKnowledgeStore()
+
+  fun resetQuizCursor() {
+    synchronized(quizStateLock) {
+      quizCursor.set(0)
+    }
+  }
 
   fun setRagChatContextEnabled(enabled: Boolean): RagKnowledgeStore =
     repository.updateRagKnowledgeStore { it.copy(ragChatContextEnabled = enabled) }
@@ -84,9 +94,14 @@ class LocalRagStudyEngine(
     if (cleanId.isEmpty()) return false
     var removed = false
     repository.updateRagKnowledgeStore { store ->
-      val nextDocs = store.documents.filterNot { (it.docId == cleanId).also { m -> if (m) removed = true } }
-      val nextRemote = store.syncedRemoteSummaries.filterNot { (it.docId == cleanId).also { m -> if (m) removed = true } }
-      store.copy(documents = nextDocs, syncedRemoteSummaries = nextRemote)
+      val nextDocs = store.documents.filterNot {
+        it.docId.equals(cleanId, ignoreCase = true).also { m -> if (m) removed = true }
+      }
+      val nextRemote = store.syncedRemoteSummaries.filterNot {
+        it.docId.equals(cleanId, ignoreCase = true).also { m -> if (m) removed = true }
+      }
+      val nextFsrs = store.fsrsCards.filterNot { it.docId.equals(cleanId, ignoreCase = true) }
+      store.copy(documents = nextDocs, syncedRemoteSummaries = nextRemote, fsrsCards = nextFsrs)
     }
     return removed
   }
@@ -282,33 +297,245 @@ class LocalRagStudyEngine(
     return if (raw.length > 340) raw.take(337).trimEnd() + "..." else raw
   }
 
+  private data class PrioritizedQuizCandidate(
+    val chunk: RagChunk,
+    val fsrs: FsrsCardState?,
+    val order: Int
+  )
+
   fun generateQuizCard(docId: String? = null): RagQuizCard? {
     val store = repository.loadRagKnowledgeStore()
-    val candidates = ArrayList<RagChunk>(); val vocab = ArrayList<String>()
-    for (doc in store.documents) for (ch in doc.chunks) if (ch.text.isNotBlank()) {
-      if (docId.isNullOrBlank() || doc.docId == docId) candidates.add(ch)
-      collectVocabTerms(ch.text, vocab)
+    val nowUtcMs = nowMsProvider()
+    val filterDocId = docId?.trim().orEmpty()
+    val fsrsByKey = HashMap<String, FsrsCardState>(store.fsrsCards.size)
+    for (fc in store.fsrsCards) {
+      val cleanKey = RagKnowledgeStoreManager.cleanString(
+        fc.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+      ).lowercase()
+      if (cleanKey.isNotEmpty() && !fsrsByKey.containsKey(cleanKey)) {
+        fsrsByKey[cleanKey] = fc
+      }
+    }
+
+    val candidates = ArrayList<PrioritizedQuizCandidate>()
+    val vocab = ArrayList<String>()
+    var order = 0
+    for (doc in store.documents) {
+      for (ch in doc.chunks) {
+        if (ch.text.isBlank()) continue
+        collectVocabTerms(ch.text, vocab)
+        if (filterDocId.isEmpty() || doc.docId.equals(filterDocId, ignoreCase = true)) {
+          val chKey = RagKnowledgeStoreManager.cleanString(
+            ch.chunkId, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+          ).lowercase()
+          val fsrs = chKey.takeIf { it.isNotEmpty() }?.let { fsrsByKey[it] }
+          candidates.add(PrioritizedQuizCandidate(ch, fsrs, order++))
+        }
+      }
     }
     if (candidates.isEmpty()) return null
-    val idx = (quizCursor.getAndIncrement() and Int.MAX_VALUE) % candidates.size
-    val picked = candidates[idx]; val (question, answer) = extractQuestionAndAnswer(picked)
-    val options = ArrayList<String>(4).apply { add(answer) }; val used = HashSet<String>().apply { add(answer.lowercase()) }
-    for (i in vocab.indices) { if (options.size >= 4) break; val c = vocab[(i + idx * 3) % vocab.size]; if (used.add(c.lowercase())) options.add(c) }
-    for (d in FALLBACK_DISTRACTORS) { if (options.size >= 4) break; if (used.add(d.lowercase())) options.add(d) }
+
+    candidates.sortWith { a, b ->
+      val bucketA = when {
+        a.fsrs == null -> 1
+        a.fsrs.dueUtcMs <= nowUtcMs -> 0
+        else -> 2
+      }
+      val bucketB = when {
+        b.fsrs == null -> 1
+        b.fsrs.dueUtcMs <= nowUtcMs -> 0
+        else -> 2
+      }
+      val bucketCmp = bucketA.compareTo(bucketB)
+      if (bucketCmp != 0) return@sortWith bucketCmp
+      if (bucketA == 0 || bucketA == 2) {
+        val dueCmp = (a.fsrs?.dueUtcMs ?: 0L).compareTo(b.fsrs?.dueUtcMs ?: 0L)
+        if (dueCmp != 0) return@sortWith dueCmp
+      }
+      a.order.compareTo(b.order)
+    }
+
+    val idx = synchronized(quizStateLock) {
+      if (!lastQuizFilterDocId.equals(filterDocId, ignoreCase = true)) {
+        quizCursor.set(0)
+        lastQuizFilterDocId = filterDocId
+      }
+      val rawStep = quizCursor.getAndIncrement() and Int.MAX_VALUE
+      var selected = rawStep % candidates.size
+      if (candidates.size > 1 && lastReviewedCardKey.isNotEmpty()) {
+        val chosen = candidates[selected]
+        val chosenIsFuture = chosen.fsrs != null && chosen.fsrs.dueUtcMs > nowUtcMs
+        val chosenKey = RagKnowledgeStoreManager.cleanString(
+          chosen.chunk.chunkId, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+        )
+        if (chosenIsFuture && chosenKey.equals(lastReviewedCardKey, ignoreCase = true)) {
+          selected = (selected + 1) % candidates.size
+          quizCursor.incrementAndGet()
+        }
+      }
+      selected
+    }
+
+    val picked = candidates[idx].chunk
+    val (question, answer) = extractQuestionAndAnswer(picked)
+    val options = ArrayList<String>(4).apply { add(answer) }
+    val used = HashSet<String>().apply { add(answer.lowercase()) }
+    for (i in vocab.indices) {
+      if (options.size >= 4) break
+      val c = vocab[(i + idx * 3) % vocab.size]
+      if (used.add(c.lowercase())) options.add(c)
+    }
+    for (d in FALLBACK_DISTRACTORS) {
+      if (options.size >= 4) break
+      if (used.add(d.lowercase())) options.add(d)
+    }
     val rotate = idx % options.size
-    if (rotate > 0) { val first = options[0]; options[0] = options[rotate]; options[rotate] = first }
+    if (rotate > 0) {
+      val first = options[0]
+      options[0] = options[rotate]
+      options[rotate] = first
+    }
     return RagQuizCard(
-      cardId = UUID.randomUUID().toString().replace("-", ""), docId = picked.docId, fileName = picked.fileName,
-      sectionHeading = picked.sectionHeading, question = question, answer = answer,
-      hint = "Source: ${picked.formatCitation()}", options = options
+      cardId = UUID.randomUUID().toString().replace("-", ""),
+      docId = picked.docId,
+      fileName = picked.fileName,
+      sectionHeading = picked.sectionHeading,
+      question = question,
+      answer = answer,
+      hint = "Source: ${picked.formatCitation()}",
+      options = options,
+      chunkId = picked.chunkId
     )
+  }
+
+  fun reviewQuizCard(card: RagQuizCard?, rating: FsrsRating): FsrsCardState? {
+    if (card == null) return null
+    val rawKey = card.chunkId.trim().ifEmpty { card.cardId.trim() }
+    val cardKey = RagKnowledgeStoreManager.cleanString(
+      rawKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+    )
+    if (cardKey.isEmpty()) return null
+    val cleanDocId = RagKnowledgeStoreManager.cleanString(
+      card.docId, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+    )
+
+    val nowUtcMs = nowMsProvider()
+    var scheduledResult: FsrsCardState? = null
+    repository.updateRagKnowledgeStore { store ->
+      val existingIdx = store.fsrsCards.indexOfFirst { existing ->
+        RagKnowledgeStoreManager.cleanString(
+          existing.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+        ).equals(cardKey, ignoreCase = true)
+      }
+      val baseline = if (existingIdx >= 0) {
+        store.fsrsCards[existingIdx]
+      } else {
+        FsrsCardState(cardKey = cardKey, docId = cleanDocId)
+      }
+      val scheduled = FsrsSpacedRepetitionScheduler.scheduleReview(baseline, rating, nowUtcMs).let { next ->
+        val resolvedDocId = next.docId.ifBlank { cleanDocId }
+        next.copy(cardKey = cardKey, docId = resolvedDocId)
+      }
+      scheduledResult = scheduled
+      val nextCards = ArrayList(store.fsrsCards)
+      if (existingIdx >= 0) {
+        nextCards[existingIdx] = scheduled
+      } else {
+        if (nextCards.size >= MAX_TOTAL_CHUNKS) {
+          evictOneFsrsCardForCapacity(store, nextCards)
+        }
+        nextCards.add(scheduled)
+      }
+      synchronized(quizStateLock) {
+        quizCursor.set(0)
+        lastReviewedCardKey = cardKey
+      }
+      store.copy(
+        quizTotalCount = store.quizTotalCount + 1,
+        quizCorrectCount = store.quizCorrectCount + if (rating != FsrsRating.AGAIN) 1 else 0,
+        fsrsCards = nextCards
+      )
+    }
+    return scheduledResult
+  }
+
+  private fun evictOneFsrsCardForCapacity(store: RagKnowledgeStore, cards: MutableList<FsrsCardState>) {
+    if (cards.isEmpty()) return
+    val activeChunkKeys = HashSet<String>()
+    for (doc in store.documents) {
+      for (ch in doc.chunks) {
+        val k = RagKnowledgeStoreManager.cleanString(
+          ch.chunkId, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+        ).lowercase()
+        if (k.isNotEmpty()) activeChunkKeys.add(k)
+      }
+    }
+    var evictIdx = -1
+    var oldestUpdated = Long.MAX_VALUE
+    for (i in cards.indices) {
+      val fc = cards[i]
+      val k = RagKnowledgeStoreManager.cleanString(
+        fc.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+      ).lowercase()
+      if (k !in activeChunkKeys && fc.updatedAtUtcMs < oldestUpdated) {
+        oldestUpdated = fc.updatedAtUtcMs
+        evictIdx = i
+      }
+    }
+    if (evictIdx < 0) {
+      oldestUpdated = Long.MAX_VALUE
+      for (i in cards.indices) {
+        val ts = cards[i].updatedAtUtcMs
+        if (ts < oldestUpdated) {
+          oldestUpdated = ts
+          evictIdx = i
+        }
+      }
+    }
+    if (evictIdx in cards.indices) {
+      cards.removeAt(evictIdx)
+    }
   }
 
   fun evaluateQuizAnswer(card: RagQuizCard?, selectedAnswer: String): Boolean {
     if (card == null || card.answer.isBlank()) return false
     val correct = selectedAnswer.trim().equals(card.answer.trim(), ignoreCase = true)
-    markQuizResult(correct)
+    val updated = reviewQuizCard(card, if (correct) FsrsRating.GOOD else FsrsRating.AGAIN)
+    if (updated == null) {
+      markQuizResult(correct)
+    }
     return correct
+  }
+
+  fun getDueCardCount(docId: String? = null): Int {
+    val store = repository.loadRagKnowledgeStore()
+    val nowUtcMs = nowMsProvider()
+    val filterDocId = docId?.trim().orEmpty()
+    val fsrsByKey = HashMap<String, FsrsCardState>(store.fsrsCards.size)
+    for (fc in store.fsrsCards) {
+      val cleanKey = RagKnowledgeStoreManager.cleanString(
+        fc.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+      ).lowercase()
+      if (cleanKey.isNotEmpty() && !fsrsByKey.containsKey(cleanKey)) {
+        fsrsByKey[cleanKey] = fc
+      }
+    }
+
+    var dueCount = 0
+    for (doc in store.documents) {
+      if (filterDocId.isNotEmpty() && !doc.docId.equals(filterDocId, ignoreCase = true)) continue
+      for (ch in doc.chunks) {
+        if (ch.text.isBlank()) continue
+        val chKey = RagKnowledgeStoreManager.cleanString(
+          ch.chunkId, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+        ).lowercase()
+        val fsrs = chKey.takeIf { it.isNotEmpty() }?.let { fsrsByKey[it] }
+        if (FsrsSpacedRepetitionScheduler.isDue(fsrs, nowUtcMs)) {
+          dueCount++
+        }
+      }
+    }
+    return dueCount
   }
 
   fun markQuizResult(correct: Boolean): RagKnowledgeStore = repository.updateRagKnowledgeStore { store ->

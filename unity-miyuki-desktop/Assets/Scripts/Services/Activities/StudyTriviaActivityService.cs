@@ -262,16 +262,23 @@ namespace JoyfulPascal.Desktop.Activities
             int ragGenerated = 0;
             if (_ragService != null)
             {
+                _ragService.ResetQuizCursor();
                 var seenQuestions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                int maxAttempts = QuestionsPerBlitz * 2;
+                var seenChunks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int maxAttempts = QuestionsPerBlitz * 3;
                 for (int i = 0; i < maxAttempts && _blitzCards.Count < QuestionsPerBlitz; i++)
                 {
                     RagQuizCardDto card = _ragService.GenerateQuizCard(docIdFilter);
                     if (card == null) break;
-                    string dedupKey = string.IsNullOrWhiteSpace(card.question) ? card.cardId : card.question.Trim();
-                    if (!seenQuestions.Add(dedupKey))
+                    string chunkKey = !string.IsNullOrWhiteSpace(card.chunkId) ? card.chunkId.Trim() : card.cardId;
+                    if (!seenChunks.Add(chunkKey))
                     {
                         break;
+                    }
+                    string dedupKey = string.IsNullOrWhiteSpace(card.question) ? chunkKey : card.question.Trim();
+                    if (!seenQuestions.Add(dedupKey))
+                    {
+                        continue;
                     }
                     _blitzCards.Add((card, true));
                     ragGenerated++;

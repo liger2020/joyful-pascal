@@ -1911,61 +1911,121 @@ namespace JoyfulPascal.Desktop.Storage
                 safe.quizCorrectCount = safe.quizTotalCount;
             }
 
-            if (src.documents == null) return safe;
-
             var seenDocIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seenHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int totalChunks = 0;
 
-            for (int i = 0; i < src.documents.Count && safe.documents.Count < MaxRagDocuments && totalChunks < MaxRagChunks; i++)
+            if (src.documents != null)
             {
-                RagDocumentRecordDto raw = src.documents[i];
-                if (raw == null) continue;
-
-                string docId = CleanString(raw.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
-                string fileName = CleanString(raw.fileName, string.Empty, MaxTitleLength, allowNewlines: false);
-                if (docId.Length == 0 || fileName.Length == 0 || !seenDocIds.Add(docId)) continue;
-
-                string hash = CleanString(raw.contentHash, string.Empty, 128, allowNewlines: false);
-                if (hash.Length > 0 && !seenHashes.Add(hash)) continue;
-
-                var chunks = new List<RagChunkDto>();
-                if (raw.chunks != null)
+                for (int i = 0; i < src.documents.Count && safe.documents.Count < MaxRagDocuments && totalChunks < MaxRagChunks; i++)
                 {
-                    for (int c = 0; c < raw.chunks.Count && totalChunks < MaxRagChunks; c++)
+                    RagDocumentRecordDto raw = src.documents[i];
+                    if (raw == null) continue;
+
+                    string docId = CleanString(raw.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    string fileName = CleanString(raw.fileName, string.Empty, MaxTitleLength, allowNewlines: false);
+                    if (docId.Length == 0 || fileName.Length == 0 || !seenDocIds.Add(docId)) continue;
+
+                    string hash = CleanString(raw.contentHash, string.Empty, 128, allowNewlines: false);
+                    if (hash.Length > 0 && !seenHashes.Add(hash)) continue;
+
+                    var chunks = new List<RagChunkDto>();
+                    if (raw.chunks != null)
                     {
-                        RagChunkDto rc = raw.chunks[c];
-                        if (rc == null) continue;
-                        string text = CleanString(rc.text, string.Empty, MaxLongTextLength, allowNewlines: true);
-                        if (text.Length == 0) continue;
-
-                        chunks.Add(new RagChunkDto
+                        for (int c = 0; c < raw.chunks.Count && totalChunks < MaxRagChunks; c++)
                         {
-                            chunkId = CleanString(rc.chunkId, $"{docId}_c{chunks.Count}", MaxShortStringLength, allowNewlines: false),
-                            docId = docId,
-                            fileName = fileName,
-                            sectionHeading = CleanString(rc.sectionHeading, string.Empty, MaxTitleLength, allowNewlines: false),
-                            chunkIndex = Math.Max(0, rc.chunkIndex),
-                            text = text
-                        });
-                        totalChunks++;
-                    }
-                }
+                            RagChunkDto rc = raw.chunks[c];
+                            if (rc == null) continue;
+                            string text = CleanString(rc.text, string.Empty, MaxLongTextLength, allowNewlines: true);
+                            if (text.Length == 0) continue;
 
-                safe.documents.Add(new RagDocumentRecordDto
+                            string fallbackChunkId = $"{docId}_c{chunks.Count}";
+                            if (fallbackChunkId.Length > MaxShortStringLength)
+                            {
+                                fallbackChunkId = fallbackChunkId.Substring(0, MaxShortStringLength);
+                            }
+
+                            chunks.Add(new RagChunkDto
+                            {
+                                chunkId = CleanString(rc.chunkId, fallbackChunkId, MaxShortStringLength, allowNewlines: false),
+                                docId = docId,
+                                fileName = fileName,
+                                sectionHeading = CleanString(rc.sectionHeading, string.Empty, MaxTitleLength, allowNewlines: false),
+                                chunkIndex = Math.Max(0, rc.chunkIndex),
+                                text = text
+                            });
+                            totalChunks++;
+                        }
+                    }
+
+                    safe.documents.Add(new RagDocumentRecordDto
+                    {
+                        docId = docId,
+                        fileName = fileName,
+                        contentHash = hash,
+                        sourceKind = CleanString(raw.sourceKind, "txt", 32, allowNewlines: false),
+                        charCount = Math.Max(0, raw.charCount),
+                        chunkCount = chunks.Count,
+                        indexedAtMs = Math.Max(0L, raw.indexedAtMs),
+                        chunks = chunks
+                    });
+                }
+            }
+
+            if (src.fsrsCards != null)
+            {
+                var seenCardKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < src.fsrsCards.Count && safe.fsrsCards.Count < MaxRagChunks; i++)
                 {
-                    docId = docId,
-                    fileName = fileName,
-                    contentHash = hash,
-                    sourceKind = CleanString(raw.sourceKind, "txt", 32, allowNewlines: false),
-                    charCount = Math.Max(0, raw.charCount),
-                    chunkCount = chunks.Count,
-                    indexedAtMs = Math.Max(0L, raw.indexedAtMs),
-                    chunks = chunks
-                });
+                    FsrsCardStateDto rawCard = src.fsrsCards[i];
+                    if (rawCard == null) continue;
+
+                    string cardKey = SanitizeFsrsCardKey(rawCard.cardKey);
+                    if (cardKey.Length == 0 || !seenCardKeys.Add(cardKey)) continue;
+
+                    string cardDocId = CleanString(rawCard.docId, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    if (cardDocId.Length > 0 && !seenDocIds.Contains(cardDocId)) continue;
+
+                    float stability = float.IsNaN(rawCard.stabilityDays) || float.IsInfinity(rawCard.stabilityDays)
+                        ? 0f
+                        : Math.Clamp(rawCard.stabilityDays, 0f, 3650.0f);
+                    float difficulty = float.IsNaN(rawCard.difficulty) || float.IsInfinity(rawCard.difficulty)
+                        ? 5.0f
+                        : Math.Clamp(rawCard.difficulty, 1.0f, 10.0f);
+                    string state = NormalizeFsrsState(rawCard.state);
+
+                    safe.fsrsCards.Add(new FsrsCardStateDto
+                    {
+                        cardKey = cardKey,
+                        docId = cardDocId,
+                        stabilityDays = stability,
+                        difficulty = difficulty,
+                        reps = Math.Max(0, rawCard.reps),
+                        lapses = Math.Max(0, rawCard.lapses),
+                        state = state,
+                        lastReviewUtcMs = Math.Max(0L, rawCard.lastReviewUtcMs),
+                        dueUtcMs = Math.Max(0L, rawCard.dueUtcMs),
+                        updatedAtUtcMs = Math.Max(0L, rawCard.updatedAtUtcMs)
+                    });
+                }
             }
 
             return safe;
+        }
+
+        public static string SanitizeFsrsCardKey(string rawKey)
+        {
+            return CleanString(rawKey, string.Empty, MaxShortStringLength, allowNewlines: false);
+        }
+
+        private static string NormalizeFsrsState(string rawState)
+        {
+            if (string.IsNullOrWhiteSpace(rawState)) return "New";
+            string trimmed = rawState.Trim();
+            if (string.Equals(trimmed, "Learning", StringComparison.OrdinalIgnoreCase)) return "Learning";
+            if (string.Equals(trimmed, "Review", StringComparison.OrdinalIgnoreCase)) return "Review";
+            if (string.Equals(trimmed, "Relearning", StringComparison.OrdinalIgnoreCase)) return "Relearning";
+            return "New";
         }
 
         public static List<RagDocumentSummaryDto> SanitizeRagDocumentSummaries(IEnumerable<RagDocumentSummaryDto> input)

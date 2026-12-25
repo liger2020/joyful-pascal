@@ -374,6 +374,44 @@ namespace JoyfulPascal.Desktop.Storage
     }
 
     [Serializable]
+    public sealed class FsrsCardStateDto
+    {
+        public string cardKey = string.Empty;
+        public string docId = string.Empty;
+        public float stabilityDays = 0f;
+        public float difficulty = 5.0f;
+        public int reps = 0;
+        public int lapses = 0;
+        public string state = "New";
+        public long lastReviewUtcMs = 0L;
+        public long dueUtcMs = 0L;
+        public long updatedAtUtcMs = 0L;
+
+        public FsrsCardStateDto Clone()
+        {
+            float safeStability = float.IsNaN(stabilityDays) || float.IsInfinity(stabilityDays)
+                ? 0f
+                : Math.Clamp(stabilityDays, 0f, 3650.0f);
+            float safeDifficulty = float.IsNaN(difficulty) || float.IsInfinity(difficulty)
+                ? 5.0f
+                : Math.Clamp(difficulty, 1.0f, 10.0f);
+            return new FsrsCardStateDto
+            {
+                cardKey = cardKey ?? string.Empty,
+                docId = docId ?? string.Empty,
+                stabilityDays = safeStability,
+                difficulty = safeDifficulty,
+                reps = Math.Max(0, reps),
+                lapses = Math.Max(0, lapses),
+                state = string.IsNullOrWhiteSpace(state) ? "New" : state.Trim(),
+                lastReviewUtcMs = Math.Max(0L, lastReviewUtcMs),
+                dueUtcMs = Math.Max(0L, dueUtcMs),
+                updatedAtUtcMs = Math.Max(0L, updatedAtUtcMs)
+            };
+        }
+    }
+
+    [Serializable]
     public sealed class RagKnowledgeStoreDto
     {
         public int version = 1;
@@ -381,6 +419,7 @@ namespace JoyfulPascal.Desktop.Storage
         public int quizCorrectCount;
         public int quizTotalCount;
         public List<RagDocumentRecordDto> documents = new List<RagDocumentRecordDto>();
+        public List<FsrsCardStateDto> fsrsCards = new List<FsrsCardStateDto>();
 
         public RagKnowledgeStoreDto Clone()
         {
@@ -390,13 +429,21 @@ namespace JoyfulPascal.Desktop.Storage
                 ragChatContextEnabled = ragChatContextEnabled,
                 quizCorrectCount = quizCorrectCount,
                 quizTotalCount = quizTotalCount,
-                documents = new List<RagDocumentRecordDto>(documents != null ? documents.Count : 0)
+                documents = new List<RagDocumentRecordDto>(documents != null ? documents.Count : 0),
+                fsrsCards = new List<FsrsCardStateDto>(fsrsCards != null ? fsrsCards.Count : 0)
             };
             if (documents != null)
             {
                 for (int i = 0; i < documents.Count; i++)
                 {
                     if (documents[i] != null) copy.documents.Add(documents[i].Clone());
+                }
+            }
+            if (fsrsCards != null)
+            {
+                for (int i = 0; i < fsrsCards.Count; i++)
+                {
+                    if (fsrsCards[i] != null) copy.fsrsCards.Add(fsrsCards[i].Clone());
                 }
             }
             return copy;
@@ -426,6 +473,7 @@ namespace JoyfulPascal.Desktop.Storage
     public sealed class RagQuizCardDto
     {
         public string cardId = string.Empty;
+        public string chunkId = string.Empty;
         public string docId = string.Empty;
         public string fileName = string.Empty;
         public string sectionHeading = string.Empty;

@@ -136,14 +136,56 @@ internal class RagKnowledgeStoreManager(
         }
       }
 
+      val seenCardKeys = HashSet<String>()
+      val cleanFsrsCards = ArrayList<FsrsCardState>(minOf(input.fsrsCards.size, MAX_RAG_CHUNKS))
+      for (rawCard in input.fsrsCards) {
+        if (cleanFsrsCards.size >= MAX_RAG_CHUNKS) break
+        val cardKey = cleanString(rawCard.cardKey, "", MAX_DOC_ID_LEN, allowNewlines = false)
+        if (cardKey.isEmpty() || !seenCardKeys.add(cardKey.lowercase())) continue
+        val cardDocId = cleanString(rawCard.docId, "", MAX_DOC_ID_LEN, allowNewlines = false)
+        if (cardDocId.isNotEmpty() && cardDocId.lowercase() !in seenDocIds) continue
+        val safeStability = if (rawCard.stabilityDays.isNaN() || rawCard.stabilityDays.isInfinite()) {
+          0f
+        } else {
+          rawCard.stabilityDays.coerceIn(0f, 3650.0f)
+        }
+        val safeDifficulty = if (rawCard.difficulty.isNaN() || rawCard.difficulty.isInfinite()) {
+          5.0f
+        } else {
+          rawCard.difficulty.coerceIn(1.0f, 10.0f)
+        }
+        cleanFsrsCards.add(
+          FsrsCardState(
+            cardKey = cardKey,
+            docId = cardDocId,
+            stabilityDays = safeStability,
+            difficulty = safeDifficulty,
+            reps = rawCard.reps.coerceAtLeast(0),
+            lapses = rawCard.lapses.coerceAtLeast(0),
+            state = normalizeFsrsState(rawCard.state),
+            lastReviewUtcMs = rawCard.lastReviewUtcMs.coerceAtLeast(0L),
+            dueUtcMs = rawCard.dueUtcMs.coerceAtLeast(0L),
+            updatedAtUtcMs = rawCard.updatedAtUtcMs.coerceAtLeast(0L)
+          )
+        )
+      }
+
       return RagKnowledgeStore(
         version = input.version.coerceAtLeast(1),
         ragChatContextEnabled = input.ragChatContextEnabled,
         quizCorrectCount = safeCorrectQuiz,
         quizTotalCount = safeTotalQuiz,
         documents = cleanDocs,
-        syncedRemoteSummaries = cleanRemote
+        syncedRemoteSummaries = cleanRemote,
+        fsrsCards = cleanFsrsCards
       )
+    }
+
+    private fun normalizeFsrsState(rawState: String): String = when (rawState.trim().lowercase()) {
+      "learning" -> "Learning"
+      "review" -> "Review"
+      "relearning" -> "Relearning"
+      else -> "New"
     }
   }
 

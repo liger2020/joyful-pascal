@@ -3,6 +3,7 @@ package com.joyfulpascal.companion.ui.main
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.StudyImageDecoder
@@ -133,8 +134,16 @@ internal class StudyCoachDelegate(
 
   fun recordRagQuizAttempt(correct: Boolean) {
     scope.launch {
-      val store = withContext(ioDispatcher) { ragStudyEngine.markQuizResult(correct) }
-      val nextCard = withContext(ioDispatcher) { ragStudyEngine.generateQuizCard(uiState.value.activeQuizCard?.docId) }
+      val activeCard = uiState.value.activeQuizCard
+      val store = withContext(ioDispatcher) {
+        val rating = if (correct) FsrsRating.GOOD else FsrsRating.AGAIN
+        if (ragStudyEngine.reviewQuizCard(activeCard, rating) == null) {
+          ragStudyEngine.markQuizResult(correct)
+        } else {
+          ragStudyEngine.loadStore()
+        }
+      }
+      val nextCard = withContext(ioDispatcher) { ragStudyEngine.generateQuizCard(activeCard?.docId) }
       applyRagStore(store)
       uiState.update { it.copy(activeQuizCard = nextCard, isQuizAnswerRevealed = false) }
     }
