@@ -47,6 +47,7 @@ import {
 } from './groupDance.js';
 import { updateArWalk } from './arWalk.js';
 import { updateInteractivePlay } from './interactivePlay.js';
+import { updateDeskPhotoWallPulse } from './deskPhotoWall.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -794,6 +795,7 @@ export function animate(nowMs) {
   lastRenderTimestampMs = ts;
   const dt = Math.min(clock.getDelta(), 0.1);
   updateProceduralAnimation(dt);
+  updateDeskPhotoWallPulse(dt);
   updateContactShadows();
   if (sceneContext.controls) {
     sceneContext.controls.update();

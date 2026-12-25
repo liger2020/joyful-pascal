@@ -230,6 +230,7 @@ fun MainScreen(
       onModelLoaded = viewModel::onModelLoaded,
       onModelError = viewModel::onModelError,
       onAvatarTouched = viewModel::onAvatarTouched,
+      onDeskMemorySlotTapped = viewModel.photoWall::onDeskMemorySlotTapped,
       modifier = Modifier.fillMaxSize(),
       isTransparent = isArDeskMode
     )

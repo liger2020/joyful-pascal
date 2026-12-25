@@ -309,11 +309,19 @@ class MainScreenViewModel(
   val interactivePlay = InteractivePlayDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,
     viewportController = viewportController, haptics = PixelHapticsFeedback(application.applicationContext),
-    onApplyCompanionReaction = { em, g, dur, b -> setEmotion(em); setGesture(g, dur); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } },
+    onApplyCompanionReaction = { em, g, dur, b -> setEmotion(em); if (g.isNotEmpty()) setGesture(g, dur); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } },
     onRecordBondInteraction = { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) },
     onExitArDeskForGestureMirror = { if (_uiState.value.settings.environmentPreset == "AR Desk Mode") setEnvironmentPreset("Studio Dark") },
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
     isBlockedByHigherPriority = { isHigherPriorityThanActivities() || cozyActivities.state.value.let { (it.rps.isActive && !it.rps.isComplete) || (it.trivia.isActive && !it.trivia.isComplete) } }
+  )
+  val photoWall = LivingPhotoWallDelegate(
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController,
+    geminiNanoEngine = geminiNanoEngine, voiceManager = voiceManager, uiState = _uiState,
+    onApplyCompanionReaction = { em, g, dur, b -> setEmotion(em); if (g.isNotEmpty()) setGesture(g, dur); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } },
+    onRecordBondInteraction = { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) },
+    onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
+    onBeforeSpeak = { singingController.stopSinging() }
   )
 
   init {
@@ -451,19 +459,11 @@ class MainScreenViewModel(
         )
       }
       syncWidgetSummaryCache()
+      photoWall.hydrateFromDisk(blocks)
     }
 
-    viewModelScope.launch {
-      soundscapeEngine.uiState.collect { sState ->
-        _uiState.update { it.copy(soundscapeState = sState) }
-      }
-    }
-
-    viewModelScope.launch {
-      storyEngine.uiState.collect { stState ->
-        _uiState.update { it.copy(storyState = stState) }
-      }
-    }
+    viewModelScope.launch { soundscapeEngine.uiState.collect { sState -> _uiState.update { it.copy(soundscapeState = sState) } } }
+    viewModelScope.launch { storyEngine.uiState.collect { stState -> _uiState.update { it.copy(storyState = stState) } } }
 
     refreshGeminiNanoStatus()
   }
@@ -516,6 +516,7 @@ class MainScreenViewModel(
     }
     viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled || state.singingState.isSinging)
     interactivePlay.reapplyStateToViewport()
+    photoWall.reapplyVisualsToViewport()
     viewModelScope.launch(ioDispatcher) {
       val splatUrl = repository.resolveActiveSplatUrl()
       if (splatUrl != null) {
@@ -1084,6 +1085,7 @@ class MainScreenViewModel(
       val updated = repository.addPinnedMemory(fact)
       val blocks = withContext(ioDispatcher) { repository.loadMemoryBlocks() }
       _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks) }
+      photoWall.processMemories(blocks)
     }
   }
 
@@ -1092,6 +1094,7 @@ class MainScreenViewModel(
       val updated = repository.removePinnedMemory(fact)
       val blocks = withContext(ioDispatcher) { repository.loadMemoryBlocks() }
       _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks) }
+      photoWall.reconcileMemories(blocks)
     }
   }
 
@@ -1102,83 +1105,33 @@ class MainScreenViewModel(
       if (!fact.isNullOrBlank()) {
         val updated = repository.addPinnedMemory(fact)
         val blocks = withContext(ioDispatcher) { repository.loadMemoryBlocks() }
-        _uiState.update {
-          it.copy(
-            pinnedMemories = updated,
-            memoryBlocks = blocks,
-            statusBannerMessage = "Pinned new memory: $fact"
-          )
-        }
+        _uiState.update { it.copy(pinnedMemories = updated, memoryBlocks = blocks, statusBannerMessage = "Pinned new memory: $fact") }
+        photoWall.processMemories(blocks)
       } else {
-        _uiState.update {
-          it.copy(
-            statusBannerMessage = "Send a message first so Miyuki can extract a memory fact."
-          )
-        }
+        _uiState.update { it.copy(statusBannerMessage = "Send a message first so Miyuki can extract a memory fact.") }
       }
     }
   }
 
   fun clearChatHistory() {
-    viewModelScope.launch {
-      voiceManager.stopSpeaking()
-      generationJob?.cancel()
-      val fresh = repository.clearChatHistory()
-      _uiState.update { it.copy(messages = fresh) }
-    }
+    viewModelScope.launch { voiceManager.stopSpeaking(); generationJob?.cancel(); val fresh = repository.clearChatHistory(); _uiState.update { it.copy(messages = fresh) } }
   }
 
-  fun setChatExpanded(expanded: Boolean) {
-    _uiState.update { it.copy(isChatExpanded = expanded) }
-  }
+  fun setChatExpanded(expanded: Boolean) = _uiState.update { it.copy(isChatExpanded = expanded) }
+  fun togglePureAvatarMode() = _uiState.update { it.copy(isPureAvatarMode = !it.isPureAvatarMode) }
+  fun setStudioSheetOpen(open: Boolean, tabIndex: Int = _uiState.value.selectedStudioTab) = _uiState.update { it.copy(isStudioSheetOpen = open, selectedStudioTab = tabIndex) }
+  fun dismissStatusBanner() = _uiState.update { it.copy(statusBannerMessage = null) }
 
-  fun togglePureAvatarMode() {
-    _uiState.update { it.copy(isPureAvatarMode = !it.isPureAvatarMode) }
-  }
-
-  fun setStudioSheetOpen(open: Boolean, tabIndex: Int = _uiState.value.selectedStudioTab) {
-    _uiState.update { it.copy(isStudioSheetOpen = open, selectedStudioTab = tabIndex) }
-  }
-
-  fun dismissStatusBanner() {
-    _uiState.update { it.copy(statusBannerMessage = null) }
-  }
-
-  // ---------------------------------------------------------------------------
   // Round 2.4-B Soundscape Mixer Controls
-  // ---------------------------------------------------------------------------
-
-  fun toggleSoundscapePlayPause() {
-    hasUserToggledSoundscape = true
-    soundscapeEngine.togglePlayPause()
-    _uiState.update { it.copy(soundscapeState = soundscapeEngine.uiState.value) }
-    syncWidgetSummaryCache()
-  }
-
-  fun selectSoundscapeTrack(trackId: String) {
-    hasUserToggledSoundscape = true
-    soundscapeEngine.selectTrack(trackId, autoPlay = true)
-    _uiState.update { it.copy(soundscapeState = soundscapeEngine.uiState.value) }
-    syncWidgetSummaryCache()
-  }
-
-  fun setSoundscapeMasterVolume(volume: Float) {
-    soundscapeEngine.setMasterVolume(volume)
-  }
-
+  fun toggleSoundscapePlayPause() { hasUserToggledSoundscape = true; soundscapeEngine.togglePlayPause(); _uiState.update { it.copy(soundscapeState = soundscapeEngine.uiState.value) }; syncWidgetSummaryCache() }
+  fun selectSoundscapeTrack(trackId: String) { hasUserToggledSoundscape = true; soundscapeEngine.selectTrack(trackId, autoPlay = true); _uiState.update { it.copy(soundscapeState = soundscapeEngine.uiState.value) }; syncWidgetSummaryCache() }
+  fun setSoundscapeMasterVolume(volume: Float) = soundscapeEngine.setMasterVolume(volume)
   fun setSoundscapeAmbientVolumes(
     rain: Float = _uiState.value.soundscapeState.settings.rainVolume,
     snowWind: Float = _uiState.value.soundscapeState.settings.snowWindVolume,
     windChimes: Float = _uiState.value.soundscapeState.settings.windChimesVolume,
     nightAmbience: Float = _uiState.value.soundscapeState.settings.nightAmbienceVolume
-  ) {
-    soundscapeEngine.setAmbientVolumes(
-      rain = rain,
-      snowWind = snowWind,
-      windChimes = windChimes,
-      nightAmbience = nightAmbience
-    )
-  }
+  ) = soundscapeEngine.setAmbientVolumes(rain = rain, snowWind = snowWind, windChimes = windChimes, nightAmbience = nightAmbience)
 
   // ---------------------------------------------------------------------------
   // Round 2.4-B Bilingual Story & 3-Day Arc Controls
@@ -1340,6 +1293,7 @@ class MainScreenViewModel(
           )
         }
         syncWidgetSummaryCache()
+        photoWall.applySyncedState(merged.photoWallState, merged.memoryBlocks)
         viewportController.applyBodyProportions(merged.settings.bodyProportions)
         viewportController.setOutline(merged.settings.outlineEnabled)
         viewportController.setWorkPeriod(merged.settings.workPeriod)
@@ -1470,7 +1424,7 @@ class MainScreenViewModel(
     timeoutMs: Long = 6000L
   ) = creativeAndPackDelegate.snapPhotoDiaryEntry(customTitle, customCaption, timeoutMs)
   internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) = creativeAndPackDelegate.onSnapshotPayloadReceived(payload)
-  fun deletePhotoDiaryEntry(entryId: String) = creativeAndPackDelegate.deletePhotoDiaryEntry(entryId)
+  fun deletePhotoDiaryEntry(entryId: String) { creativeAndPackDelegate.deletePhotoDiaryEntry(entryId); photoWall.reconcileAfterPhotoDeleted(entryId) }
   fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = creativeAndPackDelegate.loadPhotoDiaryBitmapBytes(entryId)
   fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) = creativeAndPackDelegate.onArLightEstimateChanged(luxNormalized, r, g, b)
   fun importGaussianSplatFromUri(uri: Uri) = creativeAndPackDelegate.importGaussianSplatFromUri(uri)
@@ -1535,12 +1489,12 @@ class MainScreenViewModel(
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel(); lanSyncJob?.cancel()
-    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown()
+    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null; viewportController.onVrmaDanceErrorListener = null
     viewportController.onGroupDanceClearedListener = null; viewportController.onSnapshotCapturedListener = null
-    viewportController.onViewportPausedListener = null; viewportController.onArWalkStateChangedListener = null
+    viewportController.onViewportPausedListener = null; viewportController.onArWalkStateChangedListener = null; viewportController.onDeskMemorySlotTappedListener = null
     viewportController.detachWebView()
   }
 }

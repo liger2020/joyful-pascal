@@ -56,6 +56,7 @@ namespace JoyfulPascal.Desktop.UI
         public MusicVideoDirectorService MusicVideoDirectorService;
         public WebcamPoseMirrorService WebcamPoseMirrorService;
         public PhotoModeDiaryService PhotoModeDiaryService;
+        public LivingPhotoWallService LivingPhotoWallService;
         public FullDuplexVoiceService FullDuplexVoiceService;
         public MiyukiSingingService SingingService;
         public VirtualCameraOutputService VirtualCameraService;
@@ -157,6 +158,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.MusicVideoDirectorService);
             context.TryGetService(out ctx.WebcamPoseMirrorService);
             context.TryGetService(out ctx.PhotoModeDiaryService);
+            context.TryGetService(out ctx.LivingPhotoWallService);
             context.TryGetService(out ctx.FullDuplexVoiceService);
             context.TryGetService(out ctx.SingingService);
             context.TryGetService(out ctx.VirtualCameraService);

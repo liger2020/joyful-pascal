@@ -68,6 +68,51 @@ namespace JoyfulPascal.Desktop.Storage
             return copy;
         }
     }
+
+    /// <summary>
+    /// Portable Living Photo-Wall &amp; Keepsake Memory Trigger state (exact 11 fields matching DTO v2 schema).
+    /// </summary>
+    [Serializable]
+    public sealed class PhotoWallStateDto
+    {
+        public string framedPhotoEntryId = string.Empty;
+        public string framedMemoryBlockId = string.Empty;
+        public string framedMemoryQuote = string.Empty;
+        public string activeKeepsakeSlot = "CrystalSnowflake";
+        public string activeTeacupStyle = "PorcelainSnowflake";
+        public List<string> unlockedKeepsakeIds = new List<string>(DeskSlotHelper.DefaultUnlockedKeepsakeIds);
+        public List<string> unlockedTeacupIds = new List<string>(DeskSlotHelper.DefaultUnlockedTeacupIds);
+        public List<string> seenMilestoneMemoryIds = new List<string>();
+        public string pendingOfferMemoryId = string.Empty;
+        public int recollectionCount;
+        public long updatedAtUtcMs;
+
+        public static PhotoWallStateDto CreateDefault() => new PhotoWallStateDto();
+
+        public PhotoWallStateDto Clone()
+        {
+            return new PhotoWallStateDto
+            {
+                framedPhotoEntryId = framedPhotoEntryId ?? string.Empty,
+                framedMemoryBlockId = framedMemoryBlockId ?? string.Empty,
+                framedMemoryQuote = framedMemoryQuote ?? string.Empty,
+                activeKeepsakeSlot = activeKeepsakeSlot ?? "CrystalSnowflake",
+                activeTeacupStyle = activeTeacupStyle ?? "PorcelainSnowflake",
+                unlockedKeepsakeIds = unlockedKeepsakeIds != null
+                    ? new List<string>(unlockedKeepsakeIds)
+                    : new List<string>(DeskSlotHelper.DefaultUnlockedKeepsakeIds),
+                unlockedTeacupIds = unlockedTeacupIds != null
+                    ? new List<string>(unlockedTeacupIds)
+                    : new List<string>(DeskSlotHelper.DefaultUnlockedTeacupIds),
+                seenMilestoneMemoryIds = seenMilestoneMemoryIds != null
+                    ? new List<string>(seenMilestoneMemoryIds)
+                    : new List<string>(),
+                pendingOfferMemoryId = pendingOfferMemoryId ?? string.Empty,
+                recollectionCount = recollectionCount,
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+        }
+    }
 }
 
 namespace JoyfulPascal.Desktop.Creative
@@ -210,6 +255,23 @@ namespace JoyfulPascal.Desktop.Creative
         public CreativeStudioStateChangedEvent(string statusNote = null)
         {
             StatusNote = statusNote ?? string.Empty;
+        }
+    }
+
+    public readonly struct PhotoWallStateUpdatedEvent
+    {
+        public readonly Storage.PhotoWallStateDto State;
+        public readonly string StatusNote;
+        public readonly bool IsExternalSync;
+
+        public PhotoWallStateUpdatedEvent(
+            Storage.PhotoWallStateDto state,
+            string statusNote = null,
+            bool isExternalSync = false)
+        {
+            State = state;
+            StatusNote = statusNote ?? string.Empty;
+            IsExternalSync = isExternalSync;
         }
     }
 }

@@ -765,6 +765,87 @@ class MainScreenComposeTest {
   }
 
   @Test
+  fun studioPhotoDiaryTab_c4LivingPhotoWall_rendersOfferChipsAndActions() {
+    var framedPair: Pair<String, String?>? = null
+    var recalledEntryId: String? = "unset"
+    var recalledKeepsake = false
+    var selectedKeepsake = ""
+    var selectedTeacup = ""
+    var offerDismissed = false
+
+    val localEntry = PhotoDiaryEntrySummary(
+      entryId = "pd_c4_1",
+      title = "Graduation Milestone",
+      caption = "Celebrated shipping v1!",
+      mood = "happy",
+      stagePreset = "Cozy Study Desk",
+      capturedAtMs = 1765600000000L,
+      sourceDevice = "Android"
+    )
+    val offerBlock = com.joyfulpascal.companion.data.MemoryBlock(
+      id = "mem_ms_1",
+      category = com.joyfulpascal.companion.data.MemoryCategory.Milestones,
+      content = "Graduated with honors",
+      confidence = 0.95f,
+      createdAtMs = 1765600000000L
+    )
+    val wallState = PhotoWallUiState(
+      state = com.joyfulpascal.companion.data.PhotoWallState(
+        framedPhotoEntryId = "pd_c4_1",
+        activeKeepsakeSlot = "CrystalSnowflake",
+        activeTeacupStyle = "PorcelainSnowflake",
+        unlockedKeepsakeIds = com.joyfulpascal.companion.data.PhotoWallState.DEFAULT_UNLOCKED_KEEPSAKES + "MilestoneLantern",
+        unlockedTeacupIds = com.joyfulpascal.companion.data.PhotoWallState.DEFAULT_UNLOCKED_TEACUPS + "AuroraGlaze",
+        pendingOfferMemoryId = "mem_ms_1",
+        recollectionCount = 2
+      ),
+      pendingOfferMemory = offerBlock,
+      lastRecollectionText = "I still smile thinking about Graduation Milestone!"
+    )
+    val state = CompanionUiState(photoDiaryEntries = listOf(localEntry))
+
+    composeRule.setContent {
+      MiyukiCompanionTheme(darkTheme = true, dynamicColor = false) {
+        Column(modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
+          StudioPhotoDiaryTab(
+            state = state,
+            onTogglePoseFreeze = {},
+            onSnapPhoto = { _, _ -> },
+            onDeletePhoto = {},
+            photoWallState = wallState,
+            onFramePhoto = { id, memId -> framedPair = id to memId },
+            onRecallPhoto = { recalledEntryId = it },
+            onRecallKeepsake = { recalledKeepsake = true },
+            onSelectKeepsake = { selectedKeepsake = it },
+            onSelectTeacupStyle = { selectedTeacup = it },
+            onDismissMilestoneOffer = { offerDismissed = true }
+          )
+        }
+      }
+    }
+
+    composeRule.onNodeWithText("Milestone Memory Offer").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Graduated with honors").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("Frame Latest Photo").performScrollTo().performClick()
+    assertEquals("pd_c4_1" to "mem_ms_1", framedPair)
+
+    composeRule.onNodeWithText("Dismiss").performScrollTo().performClick()
+    assertTrue(offerDismissed)
+
+    composeRule.onNodeWithText("Milestone Lantern ★").performScrollTo().performClick()
+    assertEquals("MilestoneLantern", selectedKeepsake)
+
+    composeRule.onNodeWithText("Aurora Glaze ★").performScrollTo().performClick()
+    assertEquals("AuroraGlaze", selectedTeacup)
+
+    composeRule.onNodeWithText("Recall Keepsake").performScrollTo().performClick()
+    assertTrue(recalledKeepsake)
+
+    composeRule.onNodeWithContentDescription("Recall photo Graduation Milestone").performScrollTo().performClick()
+    assertEquals("pd_c4_1", recalledEntryId)
+  }
+
+  @Test
   fun dancePracticeOverlay_rendersCountInAndTempoControls() {
     var selectedTempo = 0f
     var mirrored: Boolean? = null

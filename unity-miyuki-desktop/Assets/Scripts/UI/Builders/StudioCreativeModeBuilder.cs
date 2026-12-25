@@ -93,6 +93,10 @@ namespace JoyfulPascal.Desktop.UI
         public Button PhotoResetBokehButton;
         public Slider PhotoApertureSlider;
         public TextMeshProUGUI PhotoApertureValueText;
+        public GameObject PhotoMilestoneOfferRoot;
+        public TextMeshProUGUI PhotoMilestoneOfferText;
+        public Button PhotoMilestoneFrameLatestButton;
+        public Button PhotoMilestoneDismissButton;
         public Slider PhotoFocusDistSlider;
         public TextMeshProUGUI PhotoFocusDistValueText;
         public Slider PhotoFocalLenSlider;
@@ -421,6 +425,34 @@ namespace JoyfulPascal.Desktop.UI
             v.PhotoClearLightButton = DesktopUiTheme.CreateButton("ClearLightBtn", snapRow, theme, "Reset Light", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.5f, 78f, 24f, false, out _);
 
             v.PhotoStatusText = DesktopUiTheme.CreateText("PhotoStatusText", col, theme, "Encrypted Photo Diary (DPAPI)", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
+
+            Image offerCard = DesktopUiTheme.CreatePanel(
+                "PhotoMilestoneOfferCard", col, theme.RoundedPanelSprite, new Color(0.11f, 0.16f, 0.28f, 0.94f),
+                theme.RoundedBorderSprite, DesktopUiTheme.AccentAmber, raycastTarget: true);
+            offerCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
+            var offerHlg = offerCard.gameObject.AddComponent<HorizontalLayoutGroup>();
+            offerHlg.padding = new RectOffset(6, 5, 3, 3);
+            offerHlg.spacing = 4f;
+            offerHlg.childAlignment = TextAnchor.MiddleLeft;
+            offerHlg.childForceExpandWidth = false;
+            offerHlg.childForceExpandHeight = false;
+            offerHlg.childControlWidth = true;
+            offerHlg.childControlHeight = true;
+            v.PhotoMilestoneOfferText = DesktopUiTheme.CreateText(
+                "PhotoMilestoneOfferText", offerCard.transform, theme,
+                "Milestone reached! Frame a photo on Miyuki's desk?",
+                8.6f, DesktopUiTheme.AccentAmber, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, wrap: true);
+            v.PhotoMilestoneOfferText.overflowMode = TextOverflowModes.Truncate;
+            v.PhotoMilestoneOfferText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.PhotoMilestoneFrameLatestButton = DesktopUiTheme.CreateButton(
+                "MilestoneFrameBtn", offerCard.transform, theme, "Frame", DesktopUiTheme.ButtonActiveBg,
+                DesktopUiTheme.AccentEmerald, 8.8f, 48f, 22f, pill: true, out _);
+            v.PhotoMilestoneDismissButton = DesktopUiTheme.CreateButton(
+                "MilestoneDismissBtn", offerCard.transform, theme, "x", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.TextMuted, 8.8f, 22f, 22f, pill: true, out _);
+            offerCard.gameObject.SetActive(false);
+            v.PhotoMilestoneOfferRoot = offerCard.gameObject;
+
             ScrollRect diaryScroll = DesktopUiTheme.CreateScrollView("DiaryScroll", col, theme, DesktopUiTheme.InputBg, out v.DiaryListContent);
             LayoutElement dl = diaryScroll.gameObject.AddComponent<LayoutElement>();
             dl.flexibleHeight = 1f;

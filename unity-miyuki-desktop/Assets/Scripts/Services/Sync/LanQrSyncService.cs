@@ -491,6 +491,11 @@ namespace JoyfulPascal.Desktop.Sync
                                         totalChunks,
                                         ragStore.ragChatContextEnabled,
                                         $"Synced {ragStore.fsrsCards.Count} FSRS cards."));
+                                    PhotoWallStateDto syncedPhotoWall = _storage.LoadPhotoWallState();
+                                    _eventBus.Publish(new Creative.PhotoWallStateUpdatedEvent(
+                                        syncedPhotoWall.Clone(),
+                                        "Synced Living Photo-Wall state.",
+                                        isExternalSync: true));
                                 }
 
                                 PublishStateChanged();

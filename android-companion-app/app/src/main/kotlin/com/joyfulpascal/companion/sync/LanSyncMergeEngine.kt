@@ -20,6 +20,7 @@ import com.joyfulpascal.companion.data.MemoryBlock
 import com.joyfulpascal.companion.data.ModPackSummary
 import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.data.PhotoDiaryStoreManager
+import com.joyfulpascal.companion.data.PhotoWallState
 import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RosterStore
@@ -86,6 +87,7 @@ object LanSyncMergeEngine {
     val mergedNotes = mergeQuickNotes(local.quickNotes, remote.quickNotes)
     val mergedBond = mergeBondStates(local.companionBondState, remote.companionBondState)
     val mergedFsrsCards = mergeFsrsCards(local.fsrsCards, remote.fsrsCards)
+    val mergedPhotoWall = mergePhotoWallStates(local.photoWallState, remote.photoWallState)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -103,7 +105,8 @@ object LanSyncMergeEngine {
       reminders = mergedReminders,
       quickNotes = mergedNotes,
       companionBondState = mergedBond,
-      fsrsCards = mergedFsrsCards
+      fsrsCards = mergedFsrsCards,
+      photoWallState = mergedPhotoWall
     )
 
     val report = LanSyncMergeReport(
@@ -736,6 +739,55 @@ object LanSyncMergeEngine {
     cmp = a.state.compareTo(b.state)
     if (cmp != 0) return cmp
     return a.cardKey.compareTo(b.cardKey)
+  }
+
+  /**
+   * Deterministic, commutative, associative, and idempotent join-semilattice merge
+   * for PhotoWallState matching Desktop LanSyncMergeEngine.MergePhotoWallStates 1:1.
+   */
+  fun mergePhotoWallStates(
+    local: PhotoWallState?,
+    remote: PhotoWallState?
+  ): PhotoWallState {
+    if (local == null && remote == null) return PhotoWallState.createDefault()
+    if (local == null) return PhotoDiaryStoreManager.sanitizePhotoWallState(remote)
+    if (remote == null) return PhotoDiaryStoreManager.sanitizePhotoWallState(local)
+
+    val l = PhotoDiaryStoreManager.sanitizePhotoWallState(local)
+    val r = PhotoDiaryStoreManager.sanitizePhotoWallState(remote)
+    val winner = if (comparePhotoWallSelectionTuple(l, r) >= 0) l else r
+
+    return PhotoDiaryStoreManager.sanitizePhotoWallState(
+      PhotoWallState(
+        framedPhotoEntryId = winner.framedPhotoEntryId,
+        framedMemoryBlockId = winner.framedMemoryBlockId,
+        framedMemoryQuote = winner.framedMemoryQuote,
+        activeKeepsakeSlot = winner.activeKeepsakeSlot,
+        activeTeacupStyle = winner.activeTeacupStyle,
+        unlockedKeepsakeIds = l.unlockedKeepsakeIds + r.unlockedKeepsakeIds,
+        unlockedTeacupIds = l.unlockedTeacupIds + r.unlockedTeacupIds,
+        seenMilestoneMemoryIds = l.seenMilestoneMemoryIds + r.seenMilestoneMemoryIds,
+        pendingOfferMemoryId = winner.pendingOfferMemoryId,
+        recollectionCount = maxOf(l.recollectionCount, r.recollectionCount),
+        updatedAtUtcMs = winner.updatedAtUtcMs
+      )
+    )
+  }
+
+  private fun comparePhotoWallSelectionTuple(a: PhotoWallState, b: PhotoWallState): Int {
+    var cmp = a.updatedAtUtcMs.compareTo(b.updatedAtUtcMs)
+    if (cmp != 0) return cmp
+    cmp = a.framedPhotoEntryId.compareTo(b.framedPhotoEntryId)
+    if (cmp != 0) return cmp
+    cmp = a.framedMemoryBlockId.compareTo(b.framedMemoryBlockId)
+    if (cmp != 0) return cmp
+    cmp = a.activeKeepsakeSlot.compareTo(b.activeKeepsakeSlot)
+    if (cmp != 0) return cmp
+    cmp = a.activeTeacupStyle.compareTo(b.activeTeacupStyle)
+    if (cmp != 0) return cmp
+    cmp = a.pendingOfferMemoryId.compareTo(b.pendingOfferMemoryId)
+    if (cmp != 0) return cmp
+    return a.framedMemoryQuote.compareTo(b.framedMemoryQuote)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

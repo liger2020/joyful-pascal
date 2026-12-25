@@ -89,10 +89,20 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     if (_ctx != null && !_ctx.IsShutdown) SyncFromState();
                 };
+                Action<PhotoWallStateUpdatedEvent> onPhotoWall = _ =>
+                {
+                    if (_ctx != null && !_ctx.IsShutdown)
+                    {
+                        bool photoTabVisible = _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && _activeTab == 2;
+                        _photoSection?.SyncPhotoControls(rebuildDiary: photoTabVisible);
+                    }
+                };
                 _ctx.EventBus.Subscribe(onDiary);
                 _ctx.EventBus.Subscribe(onState);
+                _ctx.EventBus.Subscribe(onPhotoWall);
                 _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onDiary));
                 _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onState));
+                _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onPhotoWall));
             }
         }
 

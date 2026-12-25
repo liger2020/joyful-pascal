@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Creative;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -94,6 +95,14 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx?.PhotoModeDiaryService?.ClearLightingOverride();
                 SyncPhotoControls(rebuildDiary: false);
             });
+            v.PhotoMilestoneFrameLatestButton?.onClick.AddListener(() =>
+                OnFrameLatestForMilestoneAsync().SafeFireAndForget(nameof(OnFrameLatestForMilestoneAsync)));
+            v.PhotoMilestoneDismissButton?.onClick.AddListener(() =>
+            {
+                _ctx?.ResetPointerIdle();
+                _ctx?.LivingPhotoWallService?.DismissPendingOffer();
+                SyncPhotoControls(rebuildDiary: false);
+            });
 
             if (v.PhotoCaptionInput != null)
             {
@@ -154,6 +163,18 @@ namespace JoyfulPascal.Desktop.UI
             finally
             {
                 _ctx.SuppressUiEvents = prevSuppress;
+            }
+
+            if (v.PhotoMilestoneOfferRoot != null)
+            {
+                MemoryBlockDto pending = _ctx.LivingPhotoWallService?.GetPendingOfferMemory();
+                bool hasOffer = pending != null;
+                v.PhotoMilestoneOfferRoot.SetActive(hasOffer);
+                if (hasOffer && v.PhotoMilestoneOfferText != null)
+                {
+                    string quote = pending.content.Length > 44 ? pending.content.Substring(0, 41) + "..." : pending.content;
+                    v.PhotoMilestoneOfferText.text = $"Milestone: \"{quote}\"";
+                }
             }
 
             if (rebuildDiary) RebuildDiaryListAsync().SafeFireAndForget(nameof(RebuildDiaryListAsync));
@@ -274,37 +295,57 @@ namespace JoyfulPascal.Desktop.UI
                 return;
             }
 
+            PhotoWallStateDto wallState = _ctx.LivingPhotoWallService?.GetState();
+            string framedId = wallState?.framedPhotoEntryId ?? string.Empty;
+
             var thumbTargets = new List<(string entryId, RawImage rawImg)>(entries.Count);
             for (int i = 0; i < entries.Count; i++)
             {
                 PhotoDiaryEntrySummaryDto e = entries[i];
                 if (e == null) continue;
+                bool isFramed = !string.IsNullOrEmpty(framedId) &&
+                    string.Equals(e.entryId, framedId, StringComparison.OrdinalIgnoreCase);
 
-                RectTransform row = DesktopUiTheme.CreateRow($"DiaryRow_{i}", v.DiaryListContent, 6f, 44f);
+                RectTransform row = DesktopUiTheme.CreateRow($"DiaryRow_{i}", v.DiaryListContent, 4f, 44f);
                 HorizontalLayoutGroup hlg = row.GetComponent<HorizontalLayoutGroup>();
                 if (hlg != null) hlg.padding = new RectOffset(4, 4, 3, 3);
                 Image bg = row.gameObject.AddComponent<Image>();
                 bg.sprite = _ctx.Theme.RoundedPanelSprite;
                 bg.type = Image.Type.Sliced;
-                bg.color = DesktopUiTheme.PanelCardBg;
+                bg.color = isFramed ? new Color(0.10f, 0.22f, 0.28f, 0.92f) : DesktopUiTheme.PanelCardBg;
 
                 RectTransform thumbRt = DesktopUiTheme.CreateRect("Thumb", row);
                 LayoutElement thumbLe = thumbRt.gameObject.AddComponent<LayoutElement>();
-                thumbLe.preferredWidth = 64f;
-                thumbLe.preferredHeight = 36f;
+                thumbLe.preferredWidth = 56f;
+                thumbLe.preferredHeight = 34f;
                 RawImage rawImg = thumbRt.gameObject.AddComponent<RawImage>();
                 rawImg.color = new Color(0.18f, 0.24f, 0.36f, 1f);
                 thumbTargets.Add((e.entryId, rawImg));
 
-                string meta = $"{e.title}\n{e.stagePreset} • {e.mood} • {e.weather}";
+                string framedPrefix = isFramed ? "[Framed] " : string.Empty;
+                string meta = $"{framedPrefix}{e.title}\n{e.stagePreset} • {e.mood}";
                 TextMeshProUGUI infoTxt = DesktopUiTheme.CreateText(
-                    "Meta", row, _ctx.Theme, meta, 9f, DesktopUiTheme.TextPrimary,
-                    TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+                    "Meta", row, _ctx.Theme, meta, 8.8f,
+                    isFramed ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.TextPrimary,
+                    TextAlignmentOptions.MidlineLeft, isFramed ? FontStyles.Bold : FontStyles.Normal, wrap: true);
                 infoTxt.overflowMode = TextOverflowModes.Truncate;
                 infoTxt.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
                 string entryId = e.entryId;
-                Button delBtn = DesktopUiTheme.CreateButton("DelBtn", row, _ctx.Theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9f, 22f, 22f, false, out _);
+                Button frameBtn = DesktopUiTheme.CreateButton(
+                    "FrameBtn", row, _ctx.Theme, isFramed ? "Framed" : "Frame",
+                    isFramed ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg,
+                    isFramed ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentCyan,
+                    8.5f, 44f, 22f, true, out _);
+                frameBtn.onClick.AddListener(() => OnFrameEntryClickedAsync(entryId).SafeFireAndForget(nameof(OnFrameEntryClickedAsync)));
+
+                Button recallBtn = DesktopUiTheme.CreateButton(
+                    "RecallBtn", row, _ctx.Theme, "Recall",
+                    DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber,
+                    8.5f, 42f, 22f, true, out _);
+                recallBtn.onClick.AddListener(() => OnRecallEntryClickedAsync(entryId).SafeFireAndForget(nameof(OnRecallEntryClickedAsync)));
+
+                Button delBtn = DesktopUiTheme.CreateButton("DelBtn", row, _ctx.Theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 9f, 20f, 22f, false, out _);
                 delBtn.onClick.AddListener(() =>
                 {
                     svc.DeleteEntry(entryId);
@@ -333,6 +374,68 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     DestroyTexSafe(tex);
                 }
+            }
+        }
+
+        private async Task OnFrameEntryClickedAsync(string entryId)
+        {
+            LivingPhotoWallService wall = _ctx?.LivingPhotoWallService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (wall == null || _ctx.IsShutdown || _disposed) return;
+
+            _ctx.ResetPointerIdle();
+            bool ok = await wall.FramePhotoOnDeskAsync(entryId, ct: _ctx.ShutdownToken);
+            if (_ctx.IsShutdown || _disposed || v == null) return;
+            if (v.PhotoStatusText != null)
+            {
+                v.PhotoStatusText.text = ok ? "Framed photo memory on Miyuki's desk!" : "Could not frame photo on desk.";
+                v.PhotoStatusText.color = ok ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentDanger;
+            }
+            if (_ctx.EventBus == null) SyncPhotoControls(rebuildDiary: true);
+        }
+
+        private async Task OnFrameLatestForMilestoneAsync()
+        {
+            PhotoModeDiaryService diary = _ctx?.PhotoModeDiaryService;
+            LivingPhotoWallService wall = _ctx?.LivingPhotoWallService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (diary == null || wall == null || _ctx.IsShutdown || _disposed) return;
+
+            IReadOnlyList<PhotoDiaryEntrySummaryDto> entries = diary.ListEntries();
+            if (entries.Count == 0)
+            {
+                if (v?.PhotoStatusText != null)
+                {
+                    v.PhotoStatusText.text = "Snap a Photo Diary shot first to frame this milestone!";
+                    v.PhotoStatusText.color = DesktopUiTheme.AccentAmber;
+                }
+                return;
+            }
+
+            MemoryBlockDto pending = wall.GetPendingOfferMemory();
+            bool ok = await wall.FramePhotoOnDeskAsync(entries[0].entryId, pending?.id, _ctx.ShutdownToken);
+            if (_ctx.IsShutdown || _disposed || v == null) return;
+            if (v.PhotoStatusText != null && ok)
+            {
+                v.PhotoStatusText.text = $"Framed milestone memory '{entries[0].title}' on desk!";
+                v.PhotoStatusText.color = DesktopUiTheme.AccentEmerald;
+            }
+            if (_ctx.EventBus == null) SyncPhotoControls(rebuildDiary: true);
+        }
+
+        private async Task OnRecallEntryClickedAsync(string entryId)
+        {
+            LivingPhotoWallService wall = _ctx?.LivingPhotoWallService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (wall == null || _ctx.IsShutdown || _disposed) return;
+
+            _ctx.ResetPointerIdle();
+            string line = await wall.TriggerVoicedRecollectionAsync(DeskMemorySlotKind.WallArtFrame, entryId, _ctx.ShutdownToken);
+            if (_ctx.IsShutdown || _disposed || v?.PhotoStatusText == null) return;
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                v.PhotoStatusText.text = line.Length > 72 ? line.Substring(0, 69) + "..." : line;
+                v.PhotoStatusText.color = DesktopUiTheme.AccentCyan;
             }
         }
 

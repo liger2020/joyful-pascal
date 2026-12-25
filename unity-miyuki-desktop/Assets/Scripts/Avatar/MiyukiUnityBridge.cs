@@ -121,6 +121,7 @@ namespace JoyfulPascal.Desktop.Avatar
         public event Action<CursorToyKind, Vector3, int> OnCursorToyCaught;
         public event Action<InteractivePropKind> OnInteractivePropHandedOff;
         public event Action<ClickableRoomObjectKind, string> OnRoomObjectInteracted;
+        public event Action<DeskMemorySlotKind, Vector3> OnDeskMemorySlotInteracted;
         public event Action<RoomAnchorKind> OnRoomAnchorArrived;
         public event Action OnRadioRoomObjectToggled;
         public event Action<MiyukiFoleyKind, float> OnInteractiveFoleyRequested;
@@ -136,7 +137,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public bool IsPresentingHandSign => _handPoseController != null && _handPoseController.IsActive;
         public bool IsAsmrHeadRestActive =>
             PoseCompositor.IsAsmrHeadRestPoseActive ||
-            (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
+            (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest) ||
+            string.Equals(CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
 
         private MiyukiAvatarContext _avatarContext;
         private bool _hasExternalAvatarContext;
@@ -1823,6 +1825,19 @@ namespace JoyfulPascal.Desktop.Avatar
             return backdropController != null && backdropController.SetDeskWallArt(presetId, customImagePath);
         }
 
+        public bool SetDeskWallArtFromImageBytes(
+            byte[] encodedBytes,
+            string sourceKey,
+            int maxDimPx = DeskSlotHelper.MaxLivingWallArtDimPx)
+        {
+            return backdropController != null && backdropController.SetDeskWallArtFromImageBytes(encodedBytes, sourceKey, maxDimPx);
+        }
+
+        public void SetDeskWallArtMemoryPlaceholder(string title, string mood, string sourceKey = null)
+        {
+            backdropController?.SetDeskWallArtMemoryPlaceholder(title, mood, sourceKey);
+        }
+
         public void CycleBackdropPreset()
         {
             string cur = CurrentBackdropPreset;
@@ -2618,6 +2633,43 @@ namespace JoyfulPascal.Desktop.Avatar
             ClickableRoomObjectController.SetOverlayHidden(_isOverlayMode);
             bool modeHidden = IsBlockedByDanceOrRhythm() || isArPassthrough || IsAsmrHeadRestActive;
             ClickableRoomObjectController.SetModeHidden(modeHidden);
+            backdropController?.SetDeskMemoryRaycastHidden(_isOverlayMode || modeHidden);
+        }
+
+        public bool TryRaycastDeskMemorySlot(Ray ray, out DeskMemorySlotKind slotKind, out Vector3 hitPoint)
+        {
+            slotKind = DeskMemorySlotKind.None;
+            hitPoint = Vector3.zero;
+            if (backdropController == null || _isOverlayMode || isArPassthrough || IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm())
+            {
+                return false;
+            }
+            backdropController.SetDeskMemoryRaycastHidden(false);
+            return backdropController.TryRaycastDeskMemorySlot(ray, 50f, out slotKind, out hitPoint);
+        }
+
+        public bool InteractWithDeskMemorySlot(DeskMemorySlotKind slotKind, Vector3? hitWorldPos = null)
+        {
+            if (slotKind == DeskMemorySlotKind.None || _isOverlayMode || isArPassthrough || IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm())
+            {
+                return false;
+            }
+            Vector3 focusWorld = hitWorldPos ?? Vector3.zero;
+            if (focusWorld.sqrMagnitude <= 1e-4f && backdropController != null)
+            {
+                backdropController.TryGetDeskMemorySlotWorldPosition(slotKind, out focusWorld);
+            }
+            if (ikController != null && focusWorld.sqrMagnitude > 1e-4f)
+            {
+                Vector3 glancePos = new Vector3(focusWorld.x, Mathf.Max(focusWorld.y, 0.98f), focusWorld.z);
+                ikController.SetLookAtPosition(glancePos, true);
+            }
+            MiyukiFoleyKind foley = slotKind == DeskMemorySlotKind.DeskKeepsake
+                ? MiyukiFoleyKind.TeacupClink
+                : MiyukiFoleyKind.WardrobeShimmer;
+            OnInteractiveFoleyRequested?.Invoke(foley, 0.36f);
+            OnDeskMemorySlotInteracted?.Invoke(slotKind, focusWorld);
+            return true;
         }
 
         public bool TryRaycastClickableRoomObject(Ray ray, out ClickableRoomObjectKind kind, out Vector3 hitPoint)

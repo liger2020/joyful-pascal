@@ -105,4 +105,14 @@ object MiyukiUnityReceiver {
       activeCallbacks?.onSnapshotCaptured?.invoke(payloadJson)
     }
   }
+
+  @JvmStatic
+  fun onDeskMemorySlotTapped(slotKind: String) {
+    if (slotKind.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    val clean = MiyukiBridgeScriptBuilder.normalizeDeskMemorySlotKind(slotKind) ?: return
+    mainHandler.post {
+      activeController?.notifyDeskMemorySlotTapped(clean)
+      activeCallbacks?.onDeskMemorySlotTapped?.invoke(clean)
+    }
+  }
 }

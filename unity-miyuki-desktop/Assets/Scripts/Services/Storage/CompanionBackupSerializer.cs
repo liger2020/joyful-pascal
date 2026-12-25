@@ -87,6 +87,7 @@ namespace JoyfulPascal.Desktop.Storage
             root["creatorPacks"] = SerializeModPacks(safe.creatorPacks);
             root["companionBondState"] = SerializeCompanionBondState(safe.companionBondState);
             root["fsrsCards"] = SerializeFsrsCards(safe.fsrsCards);
+            root["photoWallState"] = safe.photoWallState != null ? (object)SerializePhotoWallState(safe.photoWallState) : null;
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -147,7 +148,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("reminders") ||
                                         root.ContainsKey("quickNotes") ||
                                         root.ContainsKey("companionBondState") ||
-                                        root.ContainsKey("fsrsCards");
+                                        root.ContainsKey("fsrsCards") ||
+                                        root.ContainsKey("photoWallState");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -179,7 +181,8 @@ namespace JoyfulPascal.Desktop.Storage
                 photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries")),
                 creatorPacks = ParseModPacks(GetArray(root, "creatorPacks")),
                 companionBondState = ParseCompanionBondState(GetObject(root, "companionBondState")),
-                fsrsCards = ParseFsrsCards(GetArray(root, "fsrsCards"))
+                fsrsCards = ParseFsrsCards(GetArray(root, "fsrsCards")),
+                photoWallState = ParsePhotoWallState(GetObject(root, "photoWallState"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -240,7 +243,8 @@ namespace JoyfulPascal.Desktop.Storage
                 photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries),
                 creatorPacks = SanitizeModPacks(src.creatorPacks),
                 companionBondState = SanitizeCompanionBondState(src.companionBondState),
-                fsrsCards = SanitizeFsrsCards(src.fsrsCards)
+                fsrsCards = SanitizeFsrsCards(src.fsrsCards),
+                photoWallState = src.photoWallState != null ? SanitizePhotoWallState(src.photoWallState) : null
             };
         }
 
@@ -2468,6 +2472,134 @@ namespace JoyfulPascal.Desktop.Storage
                 { "unlockedRewardIds", rewards },
                 { "routineOverride", safe.routineOverride }
             };
+        }
+
+        public static PhotoWallStateDto ParsePhotoWallState(Dictionary<string, object> obj)
+        {
+            if (obj == null)
+            {
+                return null;
+            }
+
+            return SanitizePhotoWallState(new PhotoWallStateDto
+            {
+                framedPhotoEntryId = ReadString(obj, "framedPhotoEntryId", string.Empty),
+                framedMemoryBlockId = ReadString(obj, "framedMemoryBlockId", string.Empty),
+                framedMemoryQuote = ReadString(obj, "framedMemoryQuote", string.Empty),
+                activeKeepsakeSlot = ReadString(obj, "activeKeepsakeSlot", "CrystalSnowflake"),
+                activeTeacupStyle = ReadString(obj, "activeTeacupStyle", "PorcelainSnowflake"),
+                unlockedKeepsakeIds = ParseStringList(GetArray(obj, "unlockedKeepsakeIds")),
+                unlockedTeacupIds = ParseStringList(GetArray(obj, "unlockedTeacupIds")),
+                seenMilestoneMemoryIds = ParseStringList(GetArray(obj, "seenMilestoneMemoryIds")),
+                pendingOfferMemoryId = ReadString(obj, "pendingOfferMemoryId", string.Empty),
+                recollectionCount = ReadInt(obj, "recollectionCount", 0, 0, 1_000_000),
+                updatedAtUtcMs = ReadLong(obj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+            });
+        }
+
+        public static PhotoWallStateDto SanitizePhotoWallState(PhotoWallStateDto input)
+        {
+            PhotoWallStateDto src = input ?? PhotoWallStateDto.CreateDefault();
+            string framedEntry = CleanPhotoEntryId(src.framedPhotoEntryId);
+            string framedMemId = CleanString(src.framedMemoryBlockId, string.Empty, MaxShortStringLength, allowNewlines: false);
+            string framedQuote = CleanString(src.framedMemoryQuote, string.Empty, 240, allowNewlines: false);
+            string activeKeepsake = DeskSlotHelper.ToKeepsakeId(DeskSlotHelper.ParseKeepsake(src.activeKeepsakeSlot));
+            string activeTeacup = DeskSlotHelper.ToTeacupStyleId(DeskSlotHelper.ParseTeacupStyle(src.activeTeacupStyle));
+
+            var keepsakeSet = new HashSet<string>(DeskSlotHelper.DefaultUnlockedKeepsakeIds, StringComparer.Ordinal);
+            if (src.unlockedKeepsakeIds != null)
+            {
+                for (int i = 0; i < src.unlockedKeepsakeIds.Count; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(src.unlockedKeepsakeIds[i])) continue;
+                    keepsakeSet.Add(DeskSlotHelper.ToKeepsakeId(DeskSlotHelper.ParseKeepsake(src.unlockedKeepsakeIds[i])));
+                }
+            }
+            keepsakeSet.Add(activeKeepsake);
+            var cleanKeepsakes = new List<string>(keepsakeSet);
+            cleanKeepsakes.Sort(StringComparer.Ordinal);
+            if (cleanKeepsakes.Count > 16) cleanKeepsakes.RemoveRange(16, cleanKeepsakes.Count - 16);
+
+            var teacupSet = new HashSet<string>(DeskSlotHelper.DefaultUnlockedTeacupIds, StringComparer.Ordinal);
+            if (src.unlockedTeacupIds != null)
+            {
+                for (int i = 0; i < src.unlockedTeacupIds.Count; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(src.unlockedTeacupIds[i])) continue;
+                    teacupSet.Add(DeskSlotHelper.ToTeacupStyleId(DeskSlotHelper.ParseTeacupStyle(src.unlockedTeacupIds[i])));
+                }
+            }
+            teacupSet.Add(activeTeacup);
+            var cleanTeacups = new List<string>(teacupSet);
+            cleanTeacups.Sort(StringComparer.Ordinal);
+            if (cleanTeacups.Count > 16) cleanTeacups.RemoveRange(16, cleanTeacups.Count - 16);
+
+            var seenSet = new HashSet<string>(StringComparer.Ordinal);
+            if (src.seenMilestoneMemoryIds != null)
+            {
+                for (int i = 0; i < src.seenMilestoneMemoryIds.Count; i++)
+                {
+                    string cleanId = CleanString(src.seenMilestoneMemoryIds[i], string.Empty, MaxShortStringLength, allowNewlines: false);
+                    if (cleanId.Length > 0) seenSet.Add(cleanId);
+                }
+            }
+            var cleanSeen = new List<string>(seenSet);
+            cleanSeen.Sort(StringComparer.Ordinal);
+            if (cleanSeen.Count > 64) cleanSeen.RemoveRange(64, cleanSeen.Count - 64);
+
+            return new PhotoWallStateDto
+            {
+                framedPhotoEntryId = framedEntry,
+                framedMemoryBlockId = framedMemId,
+                framedMemoryQuote = framedQuote,
+                activeKeepsakeSlot = activeKeepsake,
+                activeTeacupStyle = activeTeacup,
+                unlockedKeepsakeIds = cleanKeepsakes,
+                unlockedTeacupIds = cleanTeacups,
+                seenMilestoneMemoryIds = cleanSeen,
+                pendingOfferMemoryId = CleanString(src.pendingOfferMemoryId, string.Empty, MaxShortStringLength, allowNewlines: false),
+                recollectionCount = Math.Clamp(src.recollectionCount, 0, 1_000_000),
+                updatedAtUtcMs = Math.Max(0L, src.updatedAtUtcMs)
+            };
+        }
+
+        public static Dictionary<string, object> SerializePhotoWallState(PhotoWallStateDto input)
+        {
+            PhotoWallStateDto safe = SanitizePhotoWallState(input);
+            var keepsakes = new List<object>(safe.unlockedKeepsakeIds.Count);
+            for (int i = 0; i < safe.unlockedKeepsakeIds.Count; i++) keepsakes.Add(safe.unlockedKeepsakeIds[i]);
+            var teacups = new List<object>(safe.unlockedTeacupIds.Count);
+            for (int i = 0; i < safe.unlockedTeacupIds.Count; i++) teacups.Add(safe.unlockedTeacupIds[i]);
+            var seen = new List<object>(safe.seenMilestoneMemoryIds.Count);
+            for (int i = 0; i < safe.seenMilestoneMemoryIds.Count; i++) seen.Add(safe.seenMilestoneMemoryIds[i]);
+
+            return new Dictionary<string, object>
+            {
+                { "framedPhotoEntryId", safe.framedPhotoEntryId },
+                { "framedMemoryBlockId", safe.framedMemoryBlockId },
+                { "framedMemoryQuote", safe.framedMemoryQuote },
+                { "activeKeepsakeSlot", safe.activeKeepsakeSlot },
+                { "activeTeacupStyle", safe.activeTeacupStyle },
+                { "unlockedKeepsakeIds", keepsakes },
+                { "unlockedTeacupIds", teacups },
+                { "seenMilestoneMemoryIds", seen },
+                { "pendingOfferMemoryId", safe.pendingOfferMemoryId },
+                { "recollectionCount", safe.recollectionCount },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        private static string CleanPhotoEntryId(string raw)
+        {
+            string s = CleanString(raw, string.Empty, MaxShortStringLength, allowNewlines: false);
+            if (s.Length == 0) return string.Empty;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+                if (!ok) return string.Empty;
+            }
+            return s;
         }
     }
 }

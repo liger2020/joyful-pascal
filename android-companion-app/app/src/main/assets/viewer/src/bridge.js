@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (48 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (51 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -69,8 +69,16 @@ import {
   applyInteractiveThermalProfile,
   clearTransientInteractivePlay,
 } from './interactivePlay.js';
+import {
+  VALID_KEEPSAKE_SLOTS,
+  VALID_TEACUP_STYLES,
+  setDeskWallArtDataUrl,
+  setDeskKeepsakeVisual,
+  setDeskTeacupStyle,
+  applyDeskPhotoWallThermalProfile,
+} from './deskPhotoWall.js';
 
-export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS };
+export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS, VALID_KEEPSAKE_SLOTS, VALID_TEACUP_STYLES };
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
 export const VALID_THEMES = ['magic-academy', 'twilight-shrine', 'pure-dark'];
 export const VALID_PERFORMANCE_TIERS = ['nominal', 'moderate', 'moderate_30', 'severe'];
@@ -215,7 +223,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 48-method `CompanionBridge` API object (keeping all 9 canonical & 40 prior methods intact).
+ * Creates the 51-method `CompanionBridge` API object (keeping all prior 48 methods intact).
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -629,6 +637,7 @@ export function createCompanionBridge() {
       viewerState.propShadows = profile.propShadows;
       viewerState.gestureMirrorAllowed = profile.gestureMirrorAllowed;
       applyInteractiveThermalProfile();
+      applyDeskPhotoWallThermalProfile();
       applyEffectivePixelRatio();
     },
 
@@ -662,6 +671,18 @@ export function createCompanionBridge() {
 
     triggerPhoneShake(intensity = 0.7) {
       triggerPhoneShake(intensity);
+    },
+
+    setDeskWallArtDataUrl(dataUrl) {
+      return setDeskWallArtDataUrl(dataUrl);
+    },
+
+    setDeskKeepsakeVisual(slotId) {
+      return setDeskKeepsakeVisual(slotId);
+    },
+
+    setDeskTeacupStyle(styleId) {
+      return setDeskTeacupStyle(styleId);
     },
   };
 }

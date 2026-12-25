@@ -925,6 +925,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<ModPackSummaryDto> creatorPacks = new List<ModPackSummaryDto>();
         public CompanionBondStateDto companionBondState = CompanionBondStateDto.CreateDefault();
         public List<FsrsCardStateDto> fsrsCards = new List<FsrsCardStateDto>();
+        public PhotoWallStateDto photoWallState = PhotoWallStateDto.CreateDefault();
     }
 
     /// <summary>

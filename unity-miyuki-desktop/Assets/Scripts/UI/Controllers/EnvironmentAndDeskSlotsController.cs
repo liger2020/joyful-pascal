@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
@@ -143,9 +144,17 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.Bridge.BackdropController.SetSnowflakeKeepsakeUnlocked(unlocked);
             _ctx.Bridge.BackdropController.SetDeskKeepsake(keepsakeSlot, sessions);
             _ctx.Bridge.BackdropController.SetDeskTeacupStyle(ds != null ? ds.deskTeacupStyle : "PorcelainSnowflake");
-            _ctx.Bridge.BackdropController.SetDeskWallArt(
-                ds != null ? ds.deskWallArtPreset : "AcademyCrestArt",
-                ds?.deskWallArtCustomPath);
+            DeskWallArtPreset wallPreset = DeskSlotHelper.ParseWallArtPreset(ds != null ? ds.deskWallArtPreset : "AcademyCrestArt");
+            if (wallPreset == DeskWallArtPreset.PhotoDiaryMemory && _ctx.LivingPhotoWallService != null)
+            {
+                _ctx.LivingPhotoWallService.ApplyPersistedStateToDeskAsync().SafeFireAndForget(nameof(Creative.LivingPhotoWallService.ApplyPersistedStateToDeskAsync));
+            }
+            else
+            {
+                _ctx.Bridge.BackdropController.SetDeskWallArt(
+                    ds != null ? ds.deskWallArtPreset : "AcademyCrestArt",
+                    ds?.deskWallArtCustomPath);
+            }
         }
 
         public void UpdateStudioEnvButtons()
@@ -228,9 +237,14 @@ namespace JoyfulPascal.Desktop.UI
         private void OnCycleDeskKeepsakeClicked()
         {
             if (_ctx.DesktopSettings == null) return;
-            DeskKeepsakeKind next = DeskSlotHelper.CycleNextKeepsake(_ctx.DesktopSettings.deskKeepsakeSlot);
-            _ctx.DesktopSettings.deskKeepsakeSlot = DeskSlotHelper.ToKeepsakeId(next);
-            _ctx.SaveDesktopSettings();
+            PhotoWallStateDto wall = _ctx.LivingPhotoWallService?.GetState();
+            DeskKeepsakeKind next = wall != null
+                ? DeskSlotHelper.CycleNextUnlockedKeepsake(_ctx.DesktopSettings.deskKeepsakeSlot, wall.unlockedKeepsakeIds)
+                : DeskSlotHelper.CycleNextKeepsake(_ctx.DesktopSettings.deskKeepsakeSlot);
+            string id = DeskSlotHelper.ToKeepsakeId(next);
+            _ctx.DesktopSettings.deskKeepsakeSlot = id;
+            if (_ctx.LivingPhotoWallService != null) _ctx.LivingPhotoWallService.SelectKeepsake(id);
+            else _ctx.SaveDesktopSettings();
             SyncBackdropCustomizations();
             UpdateDeskSlotControls();
         }
@@ -238,9 +252,14 @@ namespace JoyfulPascal.Desktop.UI
         private void OnCycleDeskTeacupClicked()
         {
             if (_ctx.DesktopSettings == null) return;
-            DeskTeacupStyle next = DeskSlotHelper.CycleNextTeacupStyle(_ctx.DesktopSettings.deskTeacupStyle);
-            _ctx.DesktopSettings.deskTeacupStyle = DeskSlotHelper.ToTeacupStyleId(next);
-            _ctx.SaveDesktopSettings();
+            PhotoWallStateDto wall = _ctx.LivingPhotoWallService?.GetState();
+            DeskTeacupStyle next = wall != null
+                ? DeskSlotHelper.CycleNextUnlockedTeacupStyle(_ctx.DesktopSettings.deskTeacupStyle, wall.unlockedTeacupIds)
+                : DeskSlotHelper.CycleNextTeacupStyle(_ctx.DesktopSettings.deskTeacupStyle);
+            string id = DeskSlotHelper.ToTeacupStyleId(next);
+            _ctx.DesktopSettings.deskTeacupStyle = id;
+            if (_ctx.LivingPhotoWallService != null) _ctx.LivingPhotoWallService.SelectTeacupStyle(id);
+            else _ctx.SaveDesktopSettings();
             SyncBackdropCustomizations();
             UpdateDeskSlotControls();
         }
@@ -251,6 +270,7 @@ namespace JoyfulPascal.Desktop.UI
             DeskWallArtPreset next = DeskSlotHelper.CycleNextWallArtPreset(_ctx.DesktopSettings.deskWallArtPreset);
             _ctx.DesktopSettings.deskWallArtPreset = DeskSlotHelper.ToWallArtPresetId(next);
             _ctx.DesktopSettings.deskWallArtCustomPath = string.Empty;
+            _ctx.LivingPhotoWallService?.ClearFramedPhoto();
             _ctx.SaveDesktopSettings();
             SyncBackdropCustomizations();
             UpdateDeskSlotControls();
@@ -265,6 +285,7 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _ctx.DesktopSettings.deskWallArtPreset = "CustomImage";
                 _ctx.DesktopSettings.deskWallArtCustomPath = canonical;
+                _ctx.LivingPhotoWallService?.ClearFramedPhoto();
                 _ctx.SaveDesktopSettings();
                 SyncBackdropCustomizations();
                 UpdateDeskSlotControls();

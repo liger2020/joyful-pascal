@@ -36,6 +36,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string FocusArchiveFileName = "focus_archive.dat";
         public const string QuickNotesFileName = "quick_notes.dat";
         public const string CompanionBondStateFileName = "companion_bond_state.dat";
+        public const string PhotoWallStateFileName = "photo_wall_state.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -906,6 +907,28 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public PhotoWallStateDto LoadPhotoWallState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizePhotoWallState(loaded);
+                }
+
+                return PhotoWallStateDto.CreateDefault();
+            }
+        }
+
+        public void SavePhotoWallState(PhotoWallStateDto state)
+        {
+            PhotoWallStateDto safe = CompanionBackupSerializer.SanitizePhotoWallState(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(PhotoWallStateFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -1015,7 +1038,8 @@ namespace JoyfulPascal.Desktop.Storage
                     photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
                     creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs),
                     companionBondState = LoadCompanionBondState(),
-                    fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards)
+                    fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards),
+                    photoWallState = LoadPhotoWallState()
                 });
             }
         }
@@ -1031,6 +1055,7 @@ namespace JoyfulPascal.Desktop.Storage
             TasksAndRemindersStateDto mergedTasks;
             List<QuickNoteDto> mergedNotes;
             RagKnowledgeStoreDto updatedRagStore = null;
+            PhotoWallStateDto mergedPhotoWall = null;
 
             lock (_gate)
             {
@@ -1143,6 +1168,29 @@ namespace JoyfulPascal.Desktop.Storage
                 {
                     WriteEncryptedJsonAtomic(CompanionBondStateFileName, safe.companionBondState);
                 }
+                if (safe.photoWallState != null)
+                {
+                    PhotoWallStateDto existingPhotoWall = TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto loadedPhotoWall) && loadedPhotoWall != null
+                        ? CompanionBackupSerializer.SanitizePhotoWallState(loadedPhotoWall)
+                        : PhotoWallStateDto.CreateDefault();
+                    mergedPhotoWall = LanSyncMergeEngine.MergePhotoWallStates(existingPhotoWall, safe.photoWallState);
+                    WriteEncryptedJsonAtomic(PhotoWallStateFileName, mergedPhotoWall);
+                    if (mergedPhotoWall.updatedAtUtcMs > 0 && safe.desktopSettings != null)
+                    {
+                        safe.desktopSettings.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
+                        safe.desktopSettings.deskTeacupStyle = mergedPhotoWall.activeTeacupStyle;
+                        if (!string.IsNullOrWhiteSpace(mergedPhotoWall.framedPhotoEntryId))
+                        {
+                            safe.desktopSettings.deskWallArtPreset = JoyfulPascal.Miyuki.Core.DeskSlotHelper.ToWallArtPresetId(JoyfulPascal.Miyuki.Core.DeskWallArtPreset.PhotoDiaryMemory);
+                            safe.desktopSettings.deskWallArtCustomPath = string.Empty;
+                        }
+                        else if (JoyfulPascal.Miyuki.Core.DeskSlotHelper.ParseWallArtPreset(safe.desktopSettings.deskWallArtPreset) == JoyfulPascal.Miyuki.Core.DeskWallArtPreset.PhotoDiaryMemory)
+                        {
+                            safe.desktopSettings.deskWallArtPreset = JoyfulPascal.Miyuki.Core.DeskSlotHelper.ToWallArtPresetId(JoyfulPascal.Miyuki.Core.DeskWallArtPreset.AcademyCrestArt);
+                        }
+                        WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe.desktopSettings);
+                    }
+                }
 
                 // Non-destructively merge remote RAG summaries & FSRS review schedules while preserving all local chunks
                 RagKnowledgeStoreDto existingRag = TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) && loadedRag != null
@@ -1201,6 +1249,13 @@ namespace JoyfulPascal.Desktop.Storage
                 if (safe.companionBondState != null)
                 {
                     _eventBus?.Publish(new CompanionBondStateChangedEvent(safe.companionBondState.Clone(), isExternalSync: true));
+                }
+                if (mergedPhotoWall != null)
+                {
+                    _eventBus?.Publish(new Creative.PhotoWallStateUpdatedEvent(
+                        mergedPhotoWall.Clone(),
+                        "Synced Living Photo-Wall state.",
+                        isExternalSync: true));
                 }
                 if (updatedRagStore != null)
                 {

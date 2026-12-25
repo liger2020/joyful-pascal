@@ -694,6 +694,7 @@ internal class ChatAndMemoryStore(
     )
     val exportedAssistantVault = assistantVaultStoreManager.exportForSyncLocked()
     val bondState = settingsStore.loadCompanionBondStateLocked()
+    val photoWallState = photoDiaryStoreManager.loadPhotoWallStateLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -711,7 +712,8 @@ internal class ChatAndMemoryStore(
       reminders = exportedAssistantVault.reminders,
       quickNotes = exportedAssistantVault.quickNotes,
       companionBondState = bondState,
-      fsrsCards = ragStore.fsrsCards
+      fsrsCards = ragStore.fsrsCards,
+      photoWallState = photoWallState
     )
   }
 
@@ -797,6 +799,7 @@ internal class ChatAndMemoryStore(
       val prev = exportedFsrsByKey[key]
       prev == null || card.updatedAtUtcMs > prev.updatedAtUtcMs || card != prev
     }
+    val photoWallChanged = currentLocal.photoWallState != exportedLocalBundle.photoWallState
 
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
@@ -810,7 +813,8 @@ internal class ChatAndMemoryStore(
       newReminders.isNotEmpty() ||
       newQuickNotes.isNotEmpty() ||
       bondChanged ||
-      newFsrsCards.isNotEmpty()
+      newFsrsCards.isNotEmpty() ||
+      photoWallChanged
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -829,7 +833,8 @@ internal class ChatAndMemoryStore(
         reminders = newReminders,
         quickNotes = newQuickNotes,
         companionBondState = if (bondChanged) currentLocal.companionBondState else null,
-        fsrsCards = newFsrsCards
+        fsrsCards = newFsrsCards,
+        photoWallState = if (photoWallChanged) currentLocal.photoWallState else null
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -883,6 +888,11 @@ internal class ChatAndMemoryStore(
       id !in localPhotoIds && (hash.isEmpty() || hash !in localPhotoHashes)
     }
     photoDiaryStoreManager.saveStoreLocked(currentPhotos.copy(syncedRemoteSummaries = remoteOnlyPhotos))
+    merged.photoWallState?.let { incomingWall ->
+      val existingWall = photoDiaryStoreManager.loadPhotoWallStateLocked()
+      val mergedWall = LanSyncMergeEngine.mergePhotoWallStates(existingWall, incomingWall)
+      photoDiaryStoreManager.savePhotoWallStateLocked(mergedWall)
+    }
 
     val currentPacks = creatorPackStoreManager.loadStoreLocked()
     val localPackIds = currentPacks.packs.mapTo(HashSet()) { it.packId.trim().lowercase() }

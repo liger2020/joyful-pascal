@@ -27,10 +27,95 @@ internal class PhotoDiaryStoreManager(
   companion object {
     private const val TAG = "PhotoDiaryStoreManager"
     const val KEY_PHOTO_DIARY_STORE_ENCRYPTED = "photo_diary_store_encrypted"
+    const val KEY_PHOTO_WALL_STATE_ENCRYPTED = "photo_wall_state_encrypted"
     const val PHOTO_DIARY_DIR_NAME = "photo_diary"
     const val MAX_PHOTO_DIARY_ENTRIES = 32
     const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     val VALID_ENTRY_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+    val VALID_KEEPSAKE_SLOTS = setOf(
+      "CrystalSnowflake",
+      "SakuraPrism",
+      "StarlightOrrery",
+      "AcademyCrest",
+      "MilestoneLantern",
+      "MemoryHourglass"
+    )
+    val VALID_TEACUP_STYLES = setOf(
+      "PorcelainSnowflake",
+      "SakuraBlush",
+      "MidnightGold",
+      "MatchaCeramic",
+      "AuroraGlaze",
+      "KintsugiGold"
+    )
+
+    fun normalizeKeepsakeSlot(raw: String): String {
+      val n = raw.trim().lowercase(java.util.Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "")
+      return when {
+        "lantern" in n -> "MilestoneLantern"
+        "hourglass" in n -> "MemoryHourglass"
+        "sakura" in n || "prism" in n -> "SakuraPrism"
+        "starlight" in n || "orrery" in n -> "StarlightOrrery"
+        "academy" in n || "crest" in n -> "AcademyCrest"
+        else -> "CrystalSnowflake"
+      }
+    }
+
+    fun normalizeTeacupStyle(raw: String): String {
+      val n = raw.trim().lowercase(java.util.Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "")
+      return when {
+        "aurora" in n -> "AuroraGlaze"
+        "kintsugi" in n -> "KintsugiGold"
+        "sakura" in n || "blush" in n -> "SakuraBlush"
+        "midnight" in n || "gold" in n -> "MidnightGold"
+        "matcha" in n || "ceramic" in n -> "MatchaCeramic"
+        else -> "PorcelainSnowflake"
+      }
+    }
+
+    fun sanitizePhotoWallState(input: PhotoWallState?): PhotoWallState {
+      val src = input ?: return PhotoWallState.createDefault()
+      val framedEntry = sanitizeEntryId(src.framedPhotoEntryId).orEmpty()
+      val framedMemId = cleanString(src.framedMemoryBlockId, "", 64, allowNewlines = false)
+      val framedQuote = cleanString(src.framedMemoryQuote, "", 240, allowNewlines = false)
+      val activeKeepsake = normalizeKeepsakeSlot(src.activeKeepsakeSlot)
+      val activeTeacup = normalizeTeacupStyle(src.activeTeacupStyle)
+
+      val keepsakeSet = LinkedHashSet<String>(PhotoWallState.DEFAULT_UNLOCKED_KEEPSAKES)
+      for (rawId in src.unlockedKeepsakeIds) {
+        if (rawId.isNotBlank()) keepsakeSet.add(normalizeKeepsakeSlot(rawId))
+      }
+      keepsakeSet.add(activeKeepsake)
+      val cleanKeepsakes = keepsakeSet.sorted().take(16)
+
+      val teacupSet = LinkedHashSet<String>(PhotoWallState.DEFAULT_UNLOCKED_TEACUPS)
+      for (rawId in src.unlockedTeacupIds) {
+        if (rawId.isNotBlank()) teacupSet.add(normalizeTeacupStyle(rawId))
+      }
+      teacupSet.add(activeTeacup)
+      val cleanTeacups = teacupSet.sorted().take(16)
+
+      val seenSet = LinkedHashSet<String>()
+      for (rawId in src.seenMilestoneMemoryIds) {
+        val cleanId = cleanString(rawId, "", 64, allowNewlines = false)
+        if (cleanId.isNotEmpty()) seenSet.add(cleanId)
+      }
+      val cleanSeen = seenSet.sorted().take(64)
+
+      return PhotoWallState(
+        framedPhotoEntryId = framedEntry,
+        framedMemoryBlockId = framedMemId,
+        framedMemoryQuote = framedQuote,
+        activeKeepsakeSlot = activeKeepsake,
+        activeTeacupStyle = activeTeacup,
+        unlockedKeepsakeIds = cleanKeepsakes,
+        unlockedTeacupIds = cleanTeacups,
+        seenMilestoneMemoryIds = cleanSeen,
+        pendingOfferMemoryId = cleanString(src.pendingOfferMemoryId, "", 64, allowNewlines = false),
+        recollectionCount = src.recollectionCount.coerceIn(0, 1_000_000),
+        updatedAtUtcMs = src.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
 
     internal fun cleanString(raw: String, fallback: String, maxLen: Int, allowNewlines: Boolean): String {
       if (raw.isEmpty()) return fallback
@@ -264,5 +349,34 @@ internal class PhotoDiaryStoreManager(
       syncedRemoteSummaries = current.syncedRemoteSummaries.filterNot { it.entryId.equals(safeId, ignoreCase = true) }
     )
     saveStoreLocked(updated)
+  }
+
+  fun loadPhotoWallState(): PhotoWallState = synchronized(repoLock) { loadPhotoWallStateLocked() }
+
+  internal fun loadPhotoWallStateLocked(): PhotoWallState {
+    val encrypted = prefs.getString(KEY_PHOTO_WALL_STATE_ENCRYPTED, null) ?: return PhotoWallState.createDefault()
+    return runCatching {
+      val decrypted = cryptoManager.decrypt(encrypted)
+      if (cryptoManager.isEncrypted(decrypted)) {
+        PhotoWallState.createDefault()
+      } else {
+        sanitizePhotoWallState(json.decodeFromString<PhotoWallState>(decrypted))
+      }
+    }.getOrElse { e ->
+      safeRepoLogW(TAG, "Failed to decode encrypted PhotoWallState; returning default", e)
+      PhotoWallState.createDefault()
+    }
+  }
+
+  fun savePhotoWallState(state: PhotoWallState): PhotoWallState = synchronized(repoLock) {
+    savePhotoWallStateLocked(state)
+  }
+
+  internal fun savePhotoWallStateLocked(state: PhotoWallState): PhotoWallState {
+    val safe = sanitizePhotoWallState(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed metadata encryption failed for PhotoWallState")
+    prefs.edit { putString(KEY_PHOTO_WALL_STATE_ENCRYPTED, encrypted) }
+    return safe
   }
 }

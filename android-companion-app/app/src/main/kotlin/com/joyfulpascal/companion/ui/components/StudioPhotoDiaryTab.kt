@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,15 +17,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.LivingPhotoWallDelegate
+import com.joyfulpascal.companion.ui.main.PhotoWallUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -66,16 +75,266 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val ORDERED_KEEPSAKES = listOf(
+  "CrystalSnowflake",
+  "SakuraPrism",
+  "StarlightOrrery",
+  "AcademyCrest",
+  "MilestoneLantern",
+  "MemoryHourglass"
+)
+
+private val ORDERED_TEACUPS = listOf(
+  "PorcelainSnowflake",
+  "SakuraBlush",
+  "MidnightGold",
+  "MatchaCeramic",
+  "AuroraGlaze",
+  "KintsugiGold"
+)
+
 @Composable
 fun StudioPhotoDiaryTab(
   state: CompanionUiState,
   onTogglePoseFreeze: (Boolean) -> Unit,
   onSnapPhoto: (title: String, caption: String) -> Unit,
   onDeletePhoto: (entryId: String) -> Unit,
-  loadDecryptedImageBytes: suspend (entryId: String) -> ByteArray? = { null }
+  loadDecryptedImageBytes: suspend (entryId: String) -> ByteArray? = { null },
+  photoWallState: PhotoWallUiState = PhotoWallUiState(),
+  onFramePhoto: (entryId: String, memoryBlockId: String?) -> Unit = { _, _ -> },
+  onClearFramedPhoto: () -> Unit = {},
+  onRecallPhoto: (entryId: String?) -> Unit = {},
+  onRecallKeepsake: () -> Unit = {},
+  onSelectKeepsake: (slotId: String) -> Unit = {},
+  onSelectTeacupStyle: (styleId: String) -> Unit = {},
+  onDismissMilestoneOffer: () -> Unit = {}
 ) {
   var titleDraft by remember { mutableStateOf("") }
   var captionDraft by remember { mutableStateOf("") }
+  val wall = photoWallState.state
+  val pendingOffer = photoWallState.pendingOfferMemory
+
+  if (pendingOffer != null) {
+    val latestPhoto = state.photoDiaryEntries.firstOrNull() ?: state.photoDiaryRemoteSummaries.firstOrNull()
+    Surface(
+      color = Color(0xFF1A2540),
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.2.dp, MintAccent.copy(alpha = 0.65f))
+    ) {
+      Column(
+        modifier = Modifier.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MintAccent, modifier = Modifier.size(18.dp))
+          Text(
+            text = "Milestone Memory Offer",
+            color = MintAccent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+          )
+        }
+        Text(
+          text = pendingOffer.content,
+          color = TextPrimary,
+          fontSize = 12.sp,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          if (latestPhoto != null) {
+            Button(
+              onClick = { onFramePhoto(latestPhoto.entryId, pendingOffer.id) },
+              colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+              modifier = Modifier
+                .weight(1.3f)
+                .defaultMinSize(minHeight = 48.dp)
+            ) {
+              Text("Frame Latest Photo", fontSize = 11.5.sp)
+            }
+          } else {
+            Text(
+              text = "Snap a 3D photo below to frame this milestone!",
+              color = TextMuted,
+              fontSize = 11.sp,
+              modifier = Modifier
+                .weight(1.3f)
+                .align(Alignment.CenterVertically)
+            )
+          }
+          OutlinedButton(
+            onClick = onDismissMilestoneOffer,
+            modifier = Modifier
+              .weight(0.7f)
+              .defaultMinSize(minHeight = 48.dp)
+          ) {
+            Text("Dismiss", color = TextMuted, fontSize = 11.5.sp)
+          }
+        }
+      }
+    }
+  }
+
+  // Living Photo-Wall & Desk Keepsake / Teacup Slot Controls
+  Surface(
+    color = GlassCardBg,
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.28f))
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Living Photo-Wall & Desk Keepsakes",
+            color = TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+          )
+          Text(
+            text = if (wall.framedPhotoEntryId.isNotBlank()) {
+              "Wall framed • Tap frame or keepsake in 3D to recall (${wall.recollectionCount} recalled)"
+            } else {
+              "Tap Frame on any card below to mount it on Miyuki's study wall"
+            },
+            color = TextMuted,
+            fontSize = 11.sp
+          )
+        }
+        if (wall.framedPhotoEntryId.isNotBlank()) {
+          OutlinedButton(
+            onClick = onClearFramedPhoto,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+          ) {
+            Text("Clear", color = TextMuted, fontSize = 11.sp)
+          }
+        }
+      }
+
+      if (!photoWallState.lastRecollectionText.isNullOrBlank()) {
+        Surface(
+          color = Color(0xFF0E172A),
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.35f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Text(
+            text = "“${photoWallState.lastRecollectionText}”",
+            color = MintAccent,
+            fontSize = 11.5.sp,
+            modifier = Modifier.padding(10.dp)
+          )
+        }
+      }
+
+      Text("Desk Keepsake", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        ORDERED_KEEPSAKES.forEach { slotId ->
+          val unlocked = slotId in wall.unlockedKeepsakeIds
+          val selected = wall.activeKeepsakeSlot.equals(slotId, ignoreCase = true)
+          val label = LivingPhotoWallDelegate.displayNameForKeepsake(slotId)
+          FilterChip(
+            selected = selected,
+            enabled = unlocked,
+            onClick = { onSelectKeepsake(slotId) },
+            label = {
+              Text(
+                text = if (unlocked) label else "$label 🔒",
+                fontSize = 11.sp,
+                maxLines = 1
+              )
+            },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = RoyalBlue,
+              selectedLabelColor = Color.White,
+              labelColor = TextPrimary
+            ),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+          )
+        }
+      }
+
+      Text("Teacup Glaze", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        ORDERED_TEACUPS.forEach { styleId ->
+          val unlocked = styleId in wall.unlockedTeacupIds
+          val selected = wall.activeTeacupStyle.equals(styleId, ignoreCase = true)
+          val label = LivingPhotoWallDelegate.displayNameForTeacup(styleId)
+          FilterChip(
+            selected = selected,
+            enabled = unlocked,
+            onClick = { onSelectTeacupStyle(styleId) },
+            label = {
+              Text(
+                text = if (unlocked) label else "$label 🔒",
+                fontSize = 11.sp,
+                maxLines = 1
+              )
+            },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = RoyalBlue,
+              selectedLabelColor = Color.White,
+              labelColor = TextPrimary
+            ),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        OutlinedButton(
+          onClick = { onRecallPhoto(null) },
+          enabled = !photoWallState.isRecollecting,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier = Modifier
+            .weight(1f)
+            .defaultMinSize(minHeight = 48.dp)
+        ) {
+          Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MintAccent, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Recall Wall", color = MintAccent, fontSize = 11.5.sp)
+        }
+        OutlinedButton(
+          onClick = onRecallKeepsake,
+          enabled = !photoWallState.isRecollecting,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier = Modifier
+            .weight(1f)
+            .defaultMinSize(minHeight = 48.dp)
+        ) {
+          Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MintAccent, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Recall Keepsake", color = MintAccent, fontSize = 11.5.sp)
+        }
+      }
+    }
+  }
 
   Surface(
     color = GlassCardBg,
@@ -220,9 +479,14 @@ fun StudioPhotoDiaryTab(
         )
       } else {
         state.photoDiaryEntries.forEach { entry ->
+          val isFramed = wall.framedPhotoEntryId.equals(entry.entryId, ignoreCase = true)
           PhotoDiaryCardRow(
             entry = entry,
+            isFramed = isFramed,
+            isRecollecting = photoWallState.isRecollecting,
             loadDecryptedImageBytes = loadDecryptedImageBytes,
+            onFrame = { onFramePhoto(entry.entryId, pendingOffer?.id) },
+            onRecall = { onRecallPhoto(entry.entryId) },
             onDelete = { onDeletePhoto(entry.entryId) }
           )
         }
@@ -247,13 +511,14 @@ fun StudioPhotoDiaryTab(
           fontWeight = FontWeight.Bold
         )
         state.photoDiaryRemoteSummaries.forEach { remote ->
+          val isFramed = wall.framedPhotoEntryId.equals(remote.entryId, ignoreCase = true)
           Surface(
             color = Color(0xFF0F172A),
             shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+            border = BorderStroke(1.dp, if (isFramed) MintAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)),
             modifier = Modifier.fillMaxWidth()
           ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
               Text(
                 text = remote.title.ifBlank { "Photo Moment" },
                 color = TextPrimary,
@@ -270,6 +535,36 @@ fun StudioPhotoDiaryTab(
                 color = MintAccent.copy(alpha = 0.85f),
                 fontSize = 10.5.sp
               )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                OutlinedButton(
+                  onClick = { onFramePhoto(remote.entryId, pendingOffer?.id) },
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .semantics { contentDescription = "Frame photo ${remote.title}" }
+                ) {
+                  Icon(Icons.Default.Photo, contentDescription = null, tint = MintAccent, modifier = Modifier.size(15.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text(if (isFramed) "Framed" else "Frame", color = MintAccent, fontSize = 11.5.sp)
+                }
+                OutlinedButton(
+                  onClick = { onRecallPhoto(remote.entryId) },
+                  enabled = !photoWallState.isRecollecting,
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .semantics { contentDescription = "Recall photo ${remote.title}" }
+                ) {
+                  Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(15.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("Recall", color = TextPrimary, fontSize = 11.5.sp)
+                }
+              }
             }
           }
         }
@@ -281,7 +576,11 @@ fun StudioPhotoDiaryTab(
 @Composable
 private fun PhotoDiaryCardRow(
   entry: PhotoDiaryEntrySummary,
+  isFramed: Boolean,
+  isRecollecting: Boolean,
   loadDecryptedImageBytes: suspend (String) -> ByteArray?,
+  onFrame: () -> Unit,
+  onRecall: () -> Unit,
   onDelete: () -> Unit
 ) {
   val bitmapState by produceState<ImageBitmap?>(
@@ -304,7 +603,7 @@ private fun PhotoDiaryCardRow(
   Surface(
     color = Color(0xFF0F172A),
     shape = RoundedCornerShape(12.dp),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+    border = BorderStroke(1.dp, if (isFramed) MintAccent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f)),
     modifier = Modifier.fillMaxWidth()
   ) {
     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -371,6 +670,40 @@ private fun PhotoDiaryCardRow(
             tint = TextMuted,
             modifier = Modifier.size(18.dp)
           )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Button(
+          onClick = onFrame,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (isFramed) MintAccent.copy(alpha = 0.25f) else RoyalBlue
+          ),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier
+            .weight(1f)
+            .defaultMinSize(minHeight = 48.dp)
+            .semantics { contentDescription = "Frame photo ${entry.title}" }
+        ) {
+          Icon(Icons.Default.Photo, contentDescription = null, tint = if (isFramed) MintAccent else Color.White, modifier = Modifier.size(15.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(if (isFramed) "Framed" else "Frame", color = if (isFramed) MintAccent else Color.White, fontSize = 11.5.sp)
+        }
+        OutlinedButton(
+          onClick = onRecall,
+          enabled = !isRecollecting,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier
+            .weight(1f)
+            .defaultMinSize(minHeight = 48.dp)
+            .semantics { contentDescription = "Recall photo ${entry.title}" }
+        ) {
+          Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MintAccent, modifier = Modifier.size(15.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Recall", color = MintAccent, fontSize = 11.5.sp)
         }
       }
     }

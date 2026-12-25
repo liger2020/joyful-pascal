@@ -26,7 +26,8 @@ fun MiyukiViewportHost(
   preferUnityBackend: Boolean = UnityViewportBackendFactory.IS_UNITY_COMPILED_IN,
   onVrmaDanceStateChanged: (String) -> Unit = {},
   onVrmaDanceError: (String) -> Unit = {},
-  onSnapshotCaptured: (String) -> Unit = {}
+  onSnapshotCaptured: (String) -> Unit = {},
+  onDeskMemorySlotTapped: (String) -> Unit = {}
 ) {
   val useUnity = UnityViewportBackendFactory.IS_UNITY_COMPILED_IN && preferUnityBackend
   if (!useUnity) {
@@ -43,7 +44,8 @@ fun MiyukiViewportHost(
       isTransparent = isTransparent,
       onVrmaDanceStateChanged = onVrmaDanceStateChanged,
       onVrmaDanceError = onVrmaDanceError,
-      onSnapshotCaptured = onSnapshotCaptured
+      onSnapshotCaptured = onSnapshotCaptured,
+      onDeskMemorySlotTapped = onDeskMemorySlotTapped
     )
     return
   }
@@ -55,6 +57,7 @@ fun MiyukiViewportHost(
   val currentOnVrmaState = rememberUpdatedState(onVrmaDanceStateChanged)
   val currentOnVrmaError = rememberUpdatedState(onVrmaDanceError)
   val currentOnSnapshot = rememberUpdatedState(onSnapshotCaptured)
+  val currentOnDeskMemorySlotTapped = rememberUpdatedState(onDeskMemorySlotTapped)
 
   val callbacks = remember {
     MiyukiViewportCallbacks(
@@ -63,7 +66,8 @@ fun MiyukiViewportHost(
       onAvatarTouched = { currentOnAvatarTouched.value(it) },
       onVrmaDanceStateChanged = { currentOnVrmaState.value(it) },
       onVrmaDanceError = { currentOnVrmaError.value(it) },
-      onSnapshotCaptured = { currentOnSnapshot.value(it) }
+      onSnapshotCaptured = { currentOnSnapshot.value(it) },
+      onDeskMemorySlotTapped = { currentOnDeskMemorySlotTapped.value(it) }
     )
   }
 
@@ -89,7 +93,8 @@ fun MiyukiViewportHost(
       isTransparent = isTransparent,
       onVrmaDanceStateChanged = onVrmaDanceStateChanged,
       onVrmaDanceError = onVrmaDanceError,
-      onSnapshotCaptured = onSnapshotCaptured
+      onSnapshotCaptured = onSnapshotCaptured,
+      onDeskMemorySlotTapped = onDeskMemorySlotTapped
     )
     return
   }

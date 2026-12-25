@@ -296,6 +296,15 @@ class UnityViewportBackend(
   override fun triggerPhoneShake(intensity: Float) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildTriggerPhoneShake(intensity))
 
+  override fun setDeskWallArtDataUrl(dataUrl: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDeskWallArtDataUrl(dataUrl))
+
+  override fun setDeskKeepsakeVisual(slotId: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDeskKeepsakeVisual(slotId))
+
+  override fun setDeskTeacupStyle(styleId: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDeskTeacupStyle(styleId))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

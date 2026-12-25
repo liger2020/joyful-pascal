@@ -31,6 +31,8 @@ namespace JoyfulPascal.Miyuki.Core
             "Keepsake_SakuraPrism",
             "Keepsake_StarlightOrrery",
             "Keepsake_AcademyCrest",
+            "Keepsake_MilestoneLantern",
+            "Keepsake_MemoryHourglass",
             "Prop_FramedWallArt",
             "ForearmShadow_L",
             "ForearmShadow_R",

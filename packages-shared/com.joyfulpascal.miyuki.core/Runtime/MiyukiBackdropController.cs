@@ -363,6 +363,25 @@ namespace JoyfulPascal.Miyuki.Core
 
         public bool SetDeskWallArt(string presetId, string customImagePath = null) => DeskSlots.SetDeskWallArt(presetId, customImagePath);
 
+        public bool SetDeskWallArtFromImageBytes(
+            byte[] encodedBytes,
+            string sourceKey,
+            int maxDimPx = DeskSlotHelper.MaxLivingWallArtDimPx)
+            => DeskSlots.SetDeskWallArtFromImageBytes(encodedBytes, sourceKey, maxDimPx);
+
+        public void SetDeskWallArtMemoryPlaceholder(string title, string mood, string sourceKey = null)
+            => DeskSlots.SetDeskWallArtMemoryPlaceholder(title, mood, sourceKey);
+
+        public void SetDeskMemoryRaycastHidden(bool hidden) => DeskSlots.SetDeskMemoryRaycastHidden(hidden);
+
+        public bool TryRaycastDeskMemorySlot(Ray ray, float maxDistance, out DeskMemorySlotKind slotKind, out Vector3 hitPoint)
+            => DeskSlots.TryRaycastDeskMemorySlot(ray, maxDistance, out slotKind, out hitPoint);
+
+        public bool TryGetDeskMemorySlotWorldPosition(DeskMemorySlotKind slotKind, out Vector3 worldPos)
+            => DeskSlots.TryGetDeskMemorySlotWorldPosition(slotKind, out worldPos);
+
+        public Texture2D ActiveWallArtTexture => DeskSlots.ActiveWallArtTexture;
+
         public static StudioBackdropPreset ParsePreset(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return StudioBackdropPreset.CozyStudyDesk;
@@ -664,7 +683,9 @@ namespace JoyfulPascal.Miyuki.Core
             CozyDeskStage.ApplyCozyOpenFloorDeskVisibility(cozyStudyDeskRoot, showCozyOpenFloorDance);
             bool isAsmr = _avatarContext?.ActivityController != null &&
                           _avatarContext.ActivityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest;
-            _avatarContext?.ClickableRoomObjectController?.SetModeHidden(_isDanceMode || hiddenForArPassthrough || isAsmr);
+            bool hideRoomInteractables = _isDanceMode || hiddenForArPassthrough || isAsmr;
+            _avatarContext?.ClickableRoomObjectController?.SetModeHidden(hideRoomInteractables);
+            DeskSlots.SetDeskMemoryRaycastHidden(hideRoomInteractables);
 
             if (showCozy && deskAmbientParticles != null && !deskAmbientParticles.isPlaying) deskAmbientParticles.Play(true);
             if (showRoom && roomBokehParticles != null && !roomBokehParticles.isPlaying) roomBokehParticles.Play(true);

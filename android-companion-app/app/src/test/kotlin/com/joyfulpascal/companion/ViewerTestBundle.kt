@@ -23,6 +23,7 @@ object ViewerTestBundle {
     "groupDance.js",
     "arWalk.js",
     "interactivePlay.js",
+    "deskPhotoWall.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

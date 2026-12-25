@@ -315,6 +315,40 @@ data class PhotoDiaryStore(
 )
 
 @Serializable
+data class PhotoWallState(
+  val framedPhotoEntryId: String = "",
+  val framedMemoryBlockId: String = "",
+  val framedMemoryQuote: String = "",
+  val activeKeepsakeSlot: String = "CrystalSnowflake",
+  val activeTeacupStyle: String = "PorcelainSnowflake",
+  val unlockedKeepsakeIds: List<String> = DEFAULT_UNLOCKED_KEEPSAKES,
+  val unlockedTeacupIds: List<String> = DEFAULT_UNLOCKED_TEACUPS,
+  val seenMilestoneMemoryIds: List<String> = emptyList(),
+  val pendingOfferMemoryId: String = "",
+  val recollectionCount: Int = 0,
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    val DEFAULT_UNLOCKED_KEEPSAKES = listOf(
+      "AcademyCrest",
+      "CrystalSnowflake",
+      "SakuraPrism",
+      "StarlightOrrery"
+    )
+    val DEFAULT_UNLOCKED_TEACUPS = listOf(
+      "MatchaCeramic",
+      "MidnightGold",
+      "PorcelainSnowflake",
+      "SakuraBlush"
+    )
+    val MILESTONE_KEEPSAKE_ORDER = listOf("MilestoneLantern", "MemoryHourglass")
+    val MILESTONE_TEACUP_ORDER = listOf("AuroraGlaze", "KintsugiGold")
+
+    fun createDefault(): PhotoWallState = PhotoWallState()
+  }
+}
+
+@Serializable
 data class ModPackSummary(
   val packId: String = "",
   val name: String = "",
@@ -393,7 +427,8 @@ data class CompanionSyncBundle(
   val reminders: List<CompanionReminder> = emptyList(),
   val quickNotes: List<QuickNoteItem> = emptyList(),
   val companionBondState: CompanionBondState? = null,
-  val fsrsCards: List<FsrsCardState> = emptyList()
+  val fsrsCards: List<FsrsCardState> = emptyList(),
+  val photoWallState: PhotoWallState? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

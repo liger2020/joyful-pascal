@@ -653,6 +653,10 @@ export function attachPointerListeners(renderer) {
         if (viewerState.onArGroundTapFn(pointerNDC.x, pointerNDC.y, dist, elapsed, wasMultiTouch)) {
           spawnTouchRipple(e.clientX, e.clientY);
         }
+      } else if (!viewerState.isArPassthrough && typeof viewerState.onDeskMemorySlotTapFn === 'function') {
+        if (viewerState.onDeskMemorySlotTapFn(pointerNDC.x, pointerNDC.y)) {
+          spawnTouchRipple(e.clientX, e.clientY);
+        }
       }
       return;
     }

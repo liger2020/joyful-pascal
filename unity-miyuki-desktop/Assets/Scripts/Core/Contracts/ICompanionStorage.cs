@@ -70,6 +70,9 @@ namespace JoyfulPascal.Desktop.Storage
         CompanionBondStateDto LoadCompanionBondState();
         void SaveCompanionBondState(CompanionBondStateDto state);
 
+        PhotoWallStateDto LoadPhotoWallState();
+        void SavePhotoWallState(PhotoWallStateDto state);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

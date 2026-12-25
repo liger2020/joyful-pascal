@@ -94,6 +94,8 @@ object MiyukiBridgeScriptBuilder {
   val VALID_TOUCH_ZONES = setOf("headpat", "cheekLeft", "cheekRight", "noseBoop", "handLeft", "handRight", "hairRibbon", "bodyTap")
   val VALID_TOY_KINDS = setOf("none", "firefly", "paperPlane", "floatingPen")
   val VALID_PROP_KINDS = setOf("none", "teacup", "snack", "plushie", "notebook", "umbrella")
+  val VALID_DESK_MEMORY_SLOTS = setOf("WallArtFrame", "DeskKeepsake")
+  const val MAX_WALL_ART_DATA_URL_CHARS = 140_000
   const val AR_WALK_MAX_X = 1.2f
   const val AR_WALK_MAX_Z = 0.8f
   const val BUNDLED_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/assets/models/"
@@ -108,6 +110,7 @@ object MiyukiBridgeScriptBuilder {
   private val SAFE_MODEL_CACHE_QUERY_REGEX = Regex("^\\?t=\\d{1,20}$")
   private val SAFE_CUSTOM_DANCE_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.vrma$", RegexOption.IGNORE_CASE)
   private val SAFE_CUSTOM_SPLAT_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(splat|ply)$", RegexOption.IGNORE_CASE)
+  private val VALID_WALL_ART_DATA_URL_REGEX = Regex("^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
 
   fun isValidCustomModelUrl(url: String?): Boolean {
     return isValidModelUrlWithPrefix(url, CUSTOM_MODEL_URL_PREFIX, allowCacheQuery = true)
@@ -540,6 +543,63 @@ object MiyukiBridgeScriptBuilder {
     val safeIntensity = sanitizeFloat(intensity, 0.1f, 1.0f, 0.7f)
     return "window.CompanionBridge && window.CompanionBridge.triggerPhoneShake($safeIntensity);"
   }
+
+  fun isValidWallArtDataUrl(dataUrl: String?): Boolean {
+    if (dataUrl == null) return false
+    val clean = dataUrl.trim()
+    if (clean.isEmpty()) return true
+    if (clean.length > MAX_WALL_ART_DATA_URL_CHARS) return false
+    return VALID_WALL_ART_DATA_URL_REGEX.matches(clean)
+  }
+
+  fun normalizeKeepsakeSlot(raw: String?): String {
+    val n = normalizeEnumToken(raw ?: "")
+    return when {
+      "lantern" in n -> "MilestoneLantern"
+      "hourglass" in n -> "MemoryHourglass"
+      "sakura" in n || "prism" in n -> "SakuraPrism"
+      "starlight" in n || "orrery" in n -> "StarlightOrrery"
+      "academy" in n || "crest" in n -> "AcademyCrest"
+      else -> "CrystalSnowflake"
+    }
+  }
+
+  fun normalizeTeacupStyle(raw: String?): String {
+    val n = normalizeEnumToken(raw ?: "")
+    return when {
+      "aurora" in n -> "AuroraGlaze"
+      "kintsugi" in n -> "KintsugiGold"
+      "sakura" in n || "blush" in n -> "SakuraBlush"
+      "midnight" in n || "gold" in n -> "MidnightGold"
+      "matcha" in n || "ceramic" in n -> "MatchaCeramic"
+      else -> "PorcelainSnowflake"
+    }
+  }
+
+  fun normalizeDeskMemorySlotKind(raw: String?): String? {
+    return when (normalizeEnumToken(raw ?: "")) {
+      "wallartframe", "wallart", "frame" -> "WallArtFrame"
+      "deskkeepsake", "keepsake" -> "DeskKeepsake"
+      else -> null
+    }
+  }
+
+  fun buildSetDeskWallArtDataUrl(dataUrl: String): String {
+    val clean = dataUrl.trim()
+    val safe = if (isValidWallArtDataUrl(clean)) clean else ""
+    val quoted = quote(safe)
+    return "window.CompanionBridge && window.CompanionBridge.setDeskWallArtDataUrl($quoted);"
+  }
+
+  fun buildSetDeskKeepsakeVisual(slotId: String): String {
+    val quoted = quote(normalizeKeepsakeSlot(slotId))
+    return "window.CompanionBridge && window.CompanionBridge.setDeskKeepsakeVisual($quoted);"
+  }
+
+  fun buildSetDeskTeacupStyle(styleId: String): String {
+    val quoted = quote(normalizeTeacupStyle(styleId))
+    return "window.CompanionBridge && window.CompanionBridge.setDeskTeacupStyle($quoted);"
+  }
 }
 
 @Serializable
@@ -582,6 +642,12 @@ class VrmViewportController {
   @Volatile var onSnapshotCapturedListener: ((SnapshotCapturedPayload) -> Unit)? = null
   @Volatile var onViewportPausedListener: (() -> Unit)? = null
   @Volatile var onArWalkStateChangedListener: ((state: String, x: Float, z: Float) -> Unit)? = null
+  @Volatile var onDeskMemorySlotTappedListener: ((slotKind: String) -> Unit)? = null
+
+  fun notifyDeskMemorySlotTapped(slotKind: String) {
+    val clean = MiyukiBridgeScriptBuilder.normalizeDeskMemorySlotKind(slotKind) ?: return
+    onDeskMemorySlotTappedListener?.invoke(clean)
+  }
 
   fun notifyGroupDanceCleared() {
     onGroupDanceClearedListener?.invoke()
@@ -1005,6 +1071,25 @@ class VrmViewportController {
     currentBackend()?.let { it.triggerPhoneShake(intensity); return }
     evalJs(MiyukiBridgeScriptBuilder.buildTriggerPhoneShake(intensity))
   }
+
+  fun setDeskWallArtDataUrl(dataUrl: String) {
+    val clean = dataUrl.trim()
+    if (!MiyukiBridgeScriptBuilder.isValidWallArtDataUrl(clean)) return
+    currentBackend()?.let { it.setDeskWallArtDataUrl(clean); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetDeskWallArtDataUrl(clean))
+  }
+
+  fun setDeskKeepsakeVisual(slotId: String) {
+    val clean = MiyukiBridgeScriptBuilder.normalizeKeepsakeSlot(slotId)
+    currentBackend()?.let { it.setDeskKeepsakeVisual(clean); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetDeskKeepsakeVisual(clean))
+  }
+
+  fun setDeskTeacupStyle(styleId: String) {
+    val clean = MiyukiBridgeScriptBuilder.normalizeTeacupStyle(styleId)
+    currentBackend()?.let { it.setDeskTeacupStyle(clean); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetDeskTeacupStyle(clean))
+  }
 }
 
 internal class MiyukiAndroidBridge(
@@ -1016,7 +1101,8 @@ internal class MiyukiAndroidBridge(
   private val onAvatarTouched: (String) -> Unit,
   private val onVrmaDanceStateChanged: (String) -> Unit = {},
   private val onVrmaDanceError: (String) -> Unit = {},
-  private val onSnapshotCaptured: (String) -> Unit = {}
+  private val onSnapshotCaptured: (String) -> Unit = {},
+  private val onDeskMemorySlotTapped: (String) -> Unit = {}
 ) {
   @JavascriptInterface
   @JvmOverloads
@@ -1094,6 +1180,17 @@ internal class MiyukiAndroidBridge(
       onSnapshotCaptured(payloadJson)
     }
   }
+
+  @JavascriptInterface
+  @JvmOverloads
+  fun onDeskMemorySlotTapped(slotKind: String = "") {
+    if (slotKind.length > MiyukiBridgeScriptBuilder.MAX_BRIDGE_CALLBACK_CHARS) return
+    val clean = MiyukiBridgeScriptBuilder.normalizeDeskMemorySlotKind(slotKind) ?: return
+    mainHandler.post {
+      controller.notifyDeskMemorySlotTapped(clean)
+      onDeskMemorySlotTapped(clean)
+    }
+  }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -1107,7 +1204,8 @@ fun VrmWebViewViewport(
   isTransparent: Boolean = false,
   onVrmaDanceStateChanged: (String) -> Unit = {},
   onVrmaDanceError: (String) -> Unit = {},
-  onSnapshotCaptured: (String) -> Unit = {}
+  onSnapshotCaptured: (String) -> Unit = {},
+  onDeskMemorySlotTapped: (String) -> Unit = {}
 ) {
   val json = remember { Json { ignoreUnknownKeys = true } }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -1119,6 +1217,7 @@ fun VrmWebViewViewport(
   val currentOnVrmaDanceStateChanged by rememberUpdatedState(onVrmaDanceStateChanged)
   val currentOnVrmaDanceError by rememberUpdatedState(onVrmaDanceError)
   val currentOnSnapshotCaptured by rememberUpdatedState(onSnapshotCaptured)
+  val currentOnDeskMemorySlotTapped by rememberUpdatedState(onDeskMemorySlotTapped)
 
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner, controller) {
@@ -1190,7 +1289,8 @@ fun VrmWebViewViewport(
               onAvatarTouched = { currentOnAvatarTouched(it) },
               onVrmaDanceStateChanged = { currentOnVrmaDanceStateChanged(it) },
               onVrmaDanceError = { currentOnVrmaDanceError(it) },
-              onSnapshotCaptured = { currentOnSnapshotCaptured(it) }
+              onSnapshotCaptured = { currentOnSnapshotCaptured(it) },
+              onDeskMemorySlotTapped = { currentOnDeskMemorySlotTapped(it) }
             ),
             "AndroidBridge"
           )

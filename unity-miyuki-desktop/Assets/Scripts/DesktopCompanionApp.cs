@@ -14,6 +14,7 @@ using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop
@@ -80,6 +81,7 @@ namespace JoyfulPascal.Desktop
         public MusicVideoDirectorService MusicVideoDirectorService { get; private set; }
         public WebcamPoseMirrorService WebcamPoseMirrorService { get; private set; }
         public PhotoModeDiaryService PhotoModeDiaryService { get; private set; }
+        public LivingPhotoWallService LivingPhotoWallService { get; private set; }
         public FullDuplexVoiceService FullDuplexVoiceService { get; private set; }
         public MiyukiSingingService SingingService { get; private set; }
         public VirtualCameraOutputService VirtualCameraService { get; private set; }
@@ -261,6 +263,7 @@ namespace JoyfulPascal.Desktop
             MusicVideoDirectorService = new MusicVideoDirectorService(bridge, SoundscapeMixer, eventBus);
             WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock);
             PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
+            LivingPhotoWallService = new LivingPhotoWallService(Storage, PhotoModeDiaryService, bridge, LlmProvider, BondAndRoutineService, eventBus, clock);
             CompanionUi = new DesktopCompanionUi();
             FullDuplexVoiceService = new FullDuplexVoiceService(
                 bridge,
@@ -306,6 +309,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(MusicVideoDirectorService);
             Context.RegisterService(WebcamPoseMirrorService);
             Context.RegisterService(PhotoModeDiaryService);
+            Context.RegisterService(LivingPhotoWallService);
             Context.RegisterService(FullDuplexVoiceService);
             Context.RegisterService(SingingService);
             Context.RegisterService(VirtualCameraService);
@@ -416,6 +420,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(StudyTriviaService);
             DisposeSafe(DoodleActivityService);
             DisposeSafe(RpsActivityService);
+            DisposeSafe(LivingPhotoWallService);
             DisposeSafe(BondAndRoutineService);
             DisposeSafe(InteractiveRoomService);
             DisposeSafe(TactileReactionService);
@@ -532,8 +537,12 @@ namespace JoyfulPascal.Desktop
             {
                 Context.Bridge.BackdropController.SetDeskKeepsake(desktop.deskKeepsakeSlot, desktop.totalFocusSessions);
                 Context.Bridge.BackdropController.SetDeskTeacupStyle(desktop.deskTeacupStyle);
-                Context.Bridge.BackdropController.SetDeskWallArt(desktop.deskWallArtPreset, desktop.deskWallArtCustomPath);
+                if (DeskSlotHelper.ParseWallArtPreset(desktop.deskWallArtPreset) != DeskWallArtPreset.PhotoDiaryMemory)
+                {
+                    Context.Bridge.BackdropController.SetDeskWallArt(desktop.deskWallArtPreset, desktop.deskWallArtCustomPath);
+                }
             }
+            LivingPhotoWallService?.ApplyPersistedStateToDeskAsync().SafeFireAndForget(nameof(LivingPhotoWallService.ApplyPersistedStateToDeskAsync));
             if (Context?.Bridge?.EnvironmentDirector != null)
             {
                 Context.Bridge.EnvironmentDirector.QuietLateNightWarmthEnabled = desktop.quietCompanionReactionsEnabled;

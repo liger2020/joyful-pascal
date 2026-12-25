@@ -808,6 +808,9 @@ export async function loadStudioRoom() {
       sceneContext.scene.add(viewerState.studioRoomRoot);
     }
     syncRoomStageVisibility();
+    if (typeof viewerState.onStudioRoomLoadedFn === 'function') {
+      viewerState.onStudioRoomLoadedFn();
+    }
     console.log('[Room] Successfully loaded miyuki_studio_room.glb');
   } catch (err) {
     console.warn('[Room] Failed to load miyuki_studio_room.glb:', err);

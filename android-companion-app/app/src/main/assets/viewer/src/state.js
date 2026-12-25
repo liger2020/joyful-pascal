@@ -173,6 +173,9 @@ export const viewerState = {
   onInteractivePointerUpFn: null,
   onInteractiveTouchHitFn: null,
   detachInteractivePropFn: null,
+  onStudioRoomLoadedFn: null,
+  onDeskMemorySlotTapFn: null,
+  onDeskPhotoWallThermalRefreshFn: null,
 
   // AR Desk tap-to-walk state
   arWalk: {

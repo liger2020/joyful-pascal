@@ -541,6 +541,11 @@ namespace JoyfulPascal.Desktop.Behavior
             Camera cam = ResolveActiveCamera();
             if (cam == null) return;
             Ray ray = BuildCameraRay(cam, unityPos, cw, ch);
+            if (_bridge.TryRaycastDeskMemorySlot(ray, out DeskMemorySlotKind slotKind, out Vector3 slotHitPt) &&
+                _bridge.InteractWithDeskMemorySlot(slotKind, slotHitPt))
+            {
+                return;
+            }
             if (_interactiveRoomService != null) _interactiveRoomService.TryHandleRoomObjectClick(ray);
             else if (_bridge.TryRaycastClickableRoomObject(ray, out ClickableRoomObjectKind kind, out Vector3 hitPt)) _bridge.InteractWithRoomObject(kind, hitPt);
         }
@@ -562,7 +567,9 @@ namespace JoyfulPascal.Desktop.Behavior
                 Collider col = _physicsHitsBuffer[i].collider;
                 if (col == null) continue;
                 if (col.GetComponent<MiyukiRoomInteractableMarker>() != null ||
-                    col.GetComponentInParent<MiyukiRoomInteractableMarker>() != null) continue;
+                    col.GetComponentInParent<MiyukiRoomInteractableMarker>() != null ||
+                    col.GetComponent<DeskMemorySlotColliderMarker>() != null ||
+                    col.GetComponentInParent<DeskMemorySlotColliderMarker>() != null) continue;
                 bool isAvatar = (avatarTf != null && _physicsHitsBuffer[i].transform != null && _physicsHitsBuffer[i].transform.IsChildOf(avatarTf));
                 if (!isAvatar)
                 {

@@ -308,6 +308,8 @@ class DataRepository(
   fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> = photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
   fun loadPhotoDiaryImageBytes(entryId: String): ByteArray? = photoDiaryStoreManager.loadPhotoBytes(entryId)
   fun deletePhotoDiaryEntry(entryId: String): PhotoDiaryStore = photoDiaryStoreManager.deletePhotoEntry(entryId)
+  fun loadPhotoWallState(): PhotoWallState = photoDiaryStoreManager.loadPhotoWallState()
+  fun savePhotoWallState(state: PhotoWallState): PhotoWallState = photoDiaryStoreManager.savePhotoWallState(state)
   fun loadModPackStore(): ModPackStore = creatorPackStoreManager.loadStore()
   fun importCreatorPackUri(uri: Uri): Result<ModPackSummary> = creatorPackStoreManager.importPackUri(uri)
   fun removeCreatorPack(packId: String): ModPackStore = creatorPackStoreManager.removePack(packId)

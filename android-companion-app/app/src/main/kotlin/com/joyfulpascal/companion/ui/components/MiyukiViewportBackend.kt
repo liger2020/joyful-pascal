@@ -19,7 +19,8 @@ data class MiyukiViewportCallbacks(
   val onAvatarTouched: (String) -> Unit,
   val onVrmaDanceStateChanged: (String) -> Unit = {},
   val onVrmaDanceError: (String) -> Unit = {},
-  val onSnapshotCaptured: (String) -> Unit = {}
+  val onSnapshotCaptured: (String) -> Unit = {},
+  val onDeskMemorySlotTapped: (String) -> Unit = {}
 )
 
 /**
@@ -78,6 +79,11 @@ interface MiyukiViewportBackend {
   fun cancelArWalk() {}
   fun setDeviceTilt(tiltX: Float, tiltY: Float) {}
   fun triggerPhoneShake(intensity: Float = 0.7f) {}
+
+  // Living Photo-Wall & Keepsake Memory Triggers (C4)
+  fun setDeskWallArtDataUrl(dataUrl: String) {}
+  fun setDeskKeepsakeVisual(slotId: String) {}
+  fun setDeskTeacupStyle(styleId: String) {}
 
   fun onHostPause() {}
   fun onHostResume() {}
@@ -420,5 +426,19 @@ object UnityCommandEnvelopeBuilder {
       "triggerPhoneShake",
       f0 = MiyukiBridgeScriptBuilder.sanitizeFloat(intensity, 0.1f, 1.0f, 0.7f)
     )
+  }
+
+  fun buildSetDeskWallArtDataUrl(dataUrl: String): String {
+    val clean = dataUrl.trim()
+    val safe = if (MiyukiBridgeScriptBuilder.isValidWallArtDataUrl(clean)) clean else ""
+    return buildEnvelope("setDeskWallArtDataUrl", strArg = safe)
+  }
+
+  fun buildSetDeskKeepsakeVisual(slotId: String): String {
+    return buildEnvelope("setDeskKeepsakeVisual", strArg = MiyukiBridgeScriptBuilder.normalizeKeepsakeSlot(slotId))
+  }
+
+  fun buildSetDeskTeacupStyle(styleId: String): String {
+    return buildEnvelope("setDeskTeacupStyle", strArg = MiyukiBridgeScriptBuilder.normalizeTeacupStyle(styleId))
   }
 }

@@ -127,6 +127,16 @@
       "items": {
         "$ref": "#/$defs/FsrsCardState"
       }
+    },
+    "photoWallState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PhotoWallState"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -1590,6 +1600,96 @@
         "dueUtcMs": {
           "type": "integer",
           "minimum": 0
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "PhotoWallState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "framedPhotoEntryId",
+        "framedMemoryBlockId",
+        "framedMemoryQuote",
+        "activeKeepsakeSlot",
+        "activeTeacupStyle",
+        "unlockedKeepsakeIds",
+        "unlockedTeacupIds",
+        "seenMilestoneMemoryIds",
+        "pendingOfferMemoryId",
+        "recollectionCount",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "framedPhotoEntryId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "framedMemoryBlockId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "framedMemoryQuote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "activeKeepsakeSlot": {
+          "type": "string",
+          "enum": [
+            "CrystalSnowflake",
+            "SakuraPrism",
+            "StarlightOrrery",
+            "AcademyCrest",
+            "MilestoneLantern",
+            "MemoryHourglass"
+          ]
+        },
+        "activeTeacupStyle": {
+          "type": "string",
+          "enum": [
+            "PorcelainSnowflake",
+            "SakuraBlush",
+            "MidnightGold",
+            "MatchaCeramic",
+            "AuroraGlaze",
+            "KintsugiGold"
+          ]
+        },
+        "unlockedKeepsakeIds": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "unlockedTeacupIds": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "seenMilestoneMemoryIds": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "pendingOfferMemoryId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "recollectionCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         },
         "updatedAtUtcMs": {
           "type": "integer",

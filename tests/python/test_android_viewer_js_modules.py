@@ -77,6 +77,9 @@ EXPECTED_BRIDGE_METHODS = [
     "cancelArWalk",
     "setDeviceTilt",
     "triggerPhoneShake",
+    "setDeskWallArtDataUrl",
+    "setDeskKeepsakeVisual",
+    "setDeskTeacupStyle",
 ]
 
 IMPORT_RE = re.compile(
@@ -484,10 +487,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (48 methods: 40 prior + 8 Phase 3A interactive methods + sanitization/clamping)
+      // 5. bridge.js (51 methods: 48 prior + 3 C4 Living Photo-Wall methods + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 48, String(expectedMethods.length));
+      check('bridge_method_count', expectedMethods.length === 51, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -2069,4 +2072,234 @@ def test_phase3a_interactive_play_and_ar_walk_contracts() -> None:
     payload = _extract_pre_json(dom, "p3a-results")
     assert payload["failures"] == [], f"Phase 3A V8 ES module checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 30
+
+
+def test_v8_living_photo_wall_c4_contracts() -> None:
+    # Minimal valid 1x1 JPEG data URL (generated deterministically via canvas inside Chrome too)
+    runner_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <pre id="c4-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { viewerState } from './src/state.js';
+    import { sceneContext } from './src/scene.js';
+    import { createCompanionBridge } from './src/bridge.js';
+    import {
+      MAX_WALL_ART_DATA_URL_CHARS,
+      VALID_KEEPSAKE_SLOTS,
+      VALID_TEACUP_STYLES,
+      isValidWallArtDataUrl,
+      normalizeKeepsakeSlot,
+      normalizeTeacupStyle,
+      registerDeskPhotoWallHooks,
+      tryHandleDeskMemorySlotTap,
+      updateDeskPhotoWallPulse,
+      disposeDeskPhotoWallResources,
+      getDeskPhotoWallDiagnostics,
+    } from './src/deskPhotoWall.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) {
+        results.passed++;
+      } else {
+        results.failures.push(`${name}${detail ? ': ' + detail : ''}`);
+      }
+    }
+
+    async function run() {
+      const tappedSlots = [];
+      window.AndroidBridge = {
+        onDeskMemorySlotTapped(slotKind) { tappedSlots.push(slotKind); },
+      };
+
+      try {
+        registerDeskPhotoWallHooks();
+        const bridge = createCompanionBridge();
+
+        // 1. Canonical enum normalization & data URL security guards
+        check('c4_keepsake_count', VALID_KEEPSAKE_SLOTS.length === 6);
+        check('c4_teacup_count', VALID_TEACUP_STYLES.length === 6);
+        check('c4_norm_lantern', normalizeKeepsakeSlot('milestone_lantern') === 'MilestoneLantern');
+        check('c4_norm_hourglass', normalizeKeepsakeSlot('Memory-Hourglass') === 'MemoryHourglass');
+        check('c4_norm_aurora', normalizeTeacupStyle('aurora_glaze') === 'AuroraGlaze');
+        check('c4_norm_kintsugi', normalizeTeacupStyle('Kintsugi Gold') === 'KintsugiGold');
+        check('c4_reject_js_url', isValidWallArtDataUrl('javascript:alert(1)') === false);
+        check('c4_reject_svg_url', isValidWallArtDataUrl('data:image/svg+xml;base64,PHN2Zz4=') === false);
+        check('c4_reject_png_url', isValidWallArtDataUrl('data:image/png;base64,AAAA') === false);
+        check('c4_reject_oversize', isValidWallArtDataUrl('data:image/jpeg;base64,' + 'A'.repeat(MAX_WALL_ART_DATA_URL_CHARS)) === false);
+        check('c4_accept_empty_clear', isValidWallArtDataUrl('') === true);
+
+        // Generate two real 16x9 and 4x6 JPEG data URLs via offscreen canvas
+        const c1 = document.createElement('canvas');
+        c1.width = 64; c1.height = 36;
+        const ctx1 = c1.getContext('2d');
+        ctx1.fillStyle = '#38bdf8'; ctx1.fillRect(0, 0, 64, 36);
+        const jpegWide = c1.toDataURL('image/jpeg', 0.85);
+
+        const c2 = document.createElement('canvas');
+        c2.width = 32; c2.height = 48;
+        const ctx2 = c2.getContext('2d');
+        ctx2.fillStyle = '#f59e0b'; ctx2.fillRect(0, 0, 32, 48);
+        const jpegTall = c2.toDataURL('image/jpeg', 0.85);
+
+        check('c4_accept_valid_jpeg', isValidWallArtDataUrl(jpegWide) === true);
+
+        // 2. Queue wall art/keepsake/teacup BEFORE studioRoomRoot loads -> replays on onStudioRoomLoadedFn
+        bridge.setDeskKeepsakeVisual('MilestoneLantern');
+        bridge.setDeskTeacupStyle('KintsugiGold');
+        check('c4_queue_valid_wall_art', bridge.setDeskWallArtDataUrl(jpegWide) === true);
+        check('c4_reject_bad_bridge_wall_art', bridge.setDeskWallArtDataUrl('https://evil.example/a.jpg') === false);
+
+        // Mount mock studio room matching miyuki_studio_room.glb mesh names and coordinates
+        const mockRoom = new THREE.Group();
+        const origTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+        const wallArtMat = new THREE.MeshStandardMaterial({ color: 0xdddddd, map: origTex });
+        const wallArt = new THREE.Mesh(new THREE.PlaneGeometry(0.80, 0.70), wallArtMat);
+        wallArt.name = 'Room_WallArt';
+        wallArt.position.set(1.15, 1.85, -2.395);
+        const wallFrame = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.80, 0.04), new THREE.MeshStandardMaterial());
+        wallFrame.name = 'Room_WallFrame';
+        wallFrame.position.set(1.15, 1.85, -2.42);
+        const teacupMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.05 });
+        const teacup = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.07, 12), teacupMat);
+        teacup.name = 'Room_Teacup';
+        teacup.position.set(0.64, 0.80, -1.70);
+        mockRoom.add(wallArt, wallFrame, teacup);
+        mockRoom.updateMatrixWorld(true);
+
+        const prevRoom = viewerState.studioRoomRoot;
+        const prevCam = sceneContext.camera;
+        viewerState.studioRoomRoot = mockRoom;
+        viewerState.isArPassthrough = false;
+        viewerState.currentEnvironmentPreset = 'Studio Dark';
+        viewerState.currentActivity = 'SeatedIdle';
+        viewerState.groupDance.isActive = false;
+
+        viewerState.onStudioRoomLoadedFn();
+        await new Promise((r) => setTimeout(r, 120));
+
+        const diag1 = getDeskPhotoWallDiagnostics();
+        check(
+          'c4_replay_mounts_keepsake_teacup_and_wall_art',
+          diag1.keepsakePresent === true &&
+            diag1.pendingKeepsakeSlot === 'MilestoneLantern' &&
+            diag1.pendingTeacupStyle === 'KintsugiGold' &&
+            Math.abs(diag1.keepsakePosition.y - 0.77) < 1e-4 &&
+            diag1.hasRuntimeWallArtTexture === true &&
+            wallArtMat.map !== origTex &&
+            wallArtMat.map.flipY === true &&
+            wallArtMat.map.repeat.x < 0.75 &&
+            teacupMat.metalness > 0.4,
+          JSON.stringify(diag1)
+        );
+
+        // 3. Swap photo -> previous texture disposed; swap keepsake -> previous group disposed; clear -> restores origTex
+        bridge.setDeskWallArtDataUrl(jpegTall);
+        await new Promise((r) => setTimeout(r, 120));
+        const diagSwap = getDeskPhotoWallDiagnostics();
+        check(
+          'c4_swap_disposes_prior_texture_and_crops_tall',
+          diagSwap.wallArtDisposeCount >= 1 && wallArtMat.map.repeat.y < 0.75,
+          JSON.stringify(diagSwap)
+        );
+
+        bridge.setDeskKeepsakeVisual('MemoryHourglass');
+        bridge.setDeskTeacupStyle('AuroraGlaze');
+        const diagKeep = getDeskPhotoWallDiagnostics();
+        check(
+          'c4_keepsake_swap_disposes_and_aurora_applied',
+          diagKeep.keepsakeDisposeCount >= 1 &&
+            diagKeep.pendingKeepsakeSlot === 'MemoryHourglass' &&
+            teacupMat.emissiveIntensity > 0.1,
+          JSON.stringify(diagKeep)
+        );
+
+        // 4. Severe thermal tier disables keepsake shadows & emissives
+        bridge.setPerformanceTier('severe');
+        check('c4_severe_zeroes_teacup_emissive', teacupMat.emissiveIntensity === 0.0);
+        bridge.setPerformanceTier('nominal');
+        check('c4_nominal_restores_teacup_emissive', teacupMat.emissiveIntensity > 0.1);
+
+        // 5. Tap raycasts WallArtFrame & DeskKeepsake, blocked in AsmrHeadRest / AR / GroupDance
+        const cam = new THREE.PerspectiveCamera(45, 1.0, 0.05, 30);
+        cam.position.set(1.15, 1.85, 0.5);
+        cam.lookAt(1.15, 1.85, -2.395);
+        cam.updateMatrixWorld(true);
+        sceneContext.camera = cam;
+        mockRoom.updateMatrixWorld(true);
+
+        const wallHit = tryHandleDeskMemorySlotTap(0.0, 0.0);
+        check('c4_tap_wall_art_dispatches', wallHit === 'WallArtFrame' && tappedSlots[tappedSlots.length - 1] === 'WallArtFrame', String(wallHit));
+
+        cam.position.set(0.56, 0.90, -1.20);
+        cam.lookAt(0.56, 0.84, -2.04);
+        cam.updateMatrixWorld(true);
+        const keepsakeHit = tryHandleDeskMemorySlotTap(0.0, 0.0);
+        check('c4_tap_keepsake_dispatches', keepsakeHit === 'DeskKeepsake' && tappedSlots[tappedSlots.length - 1] === 'DeskKeepsake', String(keepsakeHit));
+        updateDeskPhotoWallPulse(0.05);
+
+        viewerState.currentActivity = 'AsmrHeadRest';
+        check('c4_tap_blocked_in_asmr', tryHandleDeskMemorySlotTap(0.0, 0.0) === null);
+        viewerState.currentActivity = 'SeatedIdle';
+
+        viewerState.isArPassthrough = true;
+        check('c4_tap_blocked_in_ar', tryHandleDeskMemorySlotTap(0.0, 0.0) === null);
+        viewerState.isArPassthrough = false;
+
+        viewerState.groupDance.isActive = true;
+        check('c4_tap_blocked_in_group_dance', tryHandleDeskMemorySlotTap(0.0, 0.0) === null);
+        viewerState.groupDance.isActive = false;
+
+        // 6. Clear wall art restores original map and disposes runtime texture
+        bridge.setDeskWallArtDataUrl('');
+        const diagClear = getDeskPhotoWallDiagnostics();
+        check(
+          'c4_clear_restores_original_and_disposes',
+          diagClear.hasRuntimeWallArtTexture === false &&
+            diagClear.wallArtDisposeCount >= 2 &&
+            wallArtMat.map === origTex,
+          JSON.stringify(diagClear)
+        );
+
+        disposeDeskPhotoWallResources();
+        origTex.dispose();
+        viewerState.studioRoomRoot = prevRoom;
+        sceneContext.camera = prevCam;
+      } catch (err) {
+        results.total++;
+        results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+      }
+
+      document.getElementById('c4-results').textContent = JSON.stringify(results);
+    }
+
+    run();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__c4_runner.html",
+        {"/__c4_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "c4-results")
+    assert payload["failures"] == [], f"C4 Living Photo-Wall V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 20
 

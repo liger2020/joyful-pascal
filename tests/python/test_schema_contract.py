@@ -169,6 +169,27 @@ KT_RAG_STORE_PATH = (
     / "data"
     / "RagKnowledgeStoreManager.kt"
 )
+KT_PHOTO_STORE_PATH = (
+    REPO_ROOT
+    / "android-companion-app"
+    / "app"
+    / "src"
+    / "main"
+    / "kotlin"
+    / "com"
+    / "joyfulpascal"
+    / "companion"
+    / "data"
+    / "PhotoDiaryStoreManager.kt"
+)
+CS_DESK_SLOT_HELPER_PATH = (
+    REPO_ROOT
+    / "packages-shared"
+    / "com.joyfulpascal.miyuki.core"
+    / "Runtime"
+    / "Stages"
+    / "DeskSlotHelper.cs"
+)
 
 
 def _load_schema() -> Dict[str, Any]:
@@ -314,6 +335,7 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "ModPackSummary",
         "CompanionBondState",
         "FsrsCardState",
+        "PhotoWallState",
     ):
         out = {"object"}
     else:
@@ -576,6 +598,19 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 "updatedAtUtcMs": 1765500004000,
             }
         ],
+        "photoWallState": {
+            "framedPhotoEntryId": "pd_desktop_001",
+            "framedMemoryBlockId": "mem-1",
+            "framedMemoryQuote": "Prefer calm, concise replies.",
+            "activeKeepsakeSlot": "MilestoneLantern",
+            "activeTeacupStyle": "AuroraGlaze",
+            "unlockedKeepsakeIds": ["AcademyCrest", "CrystalSnowflake", "MilestoneLantern", "SakuraPrism", "StarlightOrrery"],
+            "unlockedTeacupIds": ["AuroraGlaze", "MatchaCeramic", "MidnightGold", "PorcelainSnowflake", "SakuraBlush"],
+            "seenMilestoneMemoryIds": ["mem-1"],
+            "pendingOfferMemoryId": "",
+            "recollectionCount": 2,
+            "updatedAtUtcMs": 1765500015000,
+        },
     }
 
 
@@ -693,6 +728,19 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
                 "updatedAtUtcMs": 1765500006000,
             }
         ],
+        "photoWallState": {
+            "framedPhotoEntryId": "pd_android_001",
+            "framedMemoryBlockId": "",
+            "framedMemoryQuote": "",
+            "activeKeepsakeSlot": "CrystalSnowflake",
+            "activeTeacupStyle": "PorcelainSnowflake",
+            "unlockedKeepsakeIds": ["AcademyCrest", "CrystalSnowflake", "SakuraPrism", "StarlightOrrery"],
+            "unlockedTeacupIds": ["MatchaCeramic", "MidnightGold", "PorcelainSnowflake", "SakuraBlush"],
+            "seenMilestoneMemoryIds": [],
+            "pendingOfferMemoryId": "",
+            "recollectionCount": 0,
+            "updatedAtUtcMs": 1765500012000,
+        },
     }
     validator.validate(android_bundle)
 
@@ -742,6 +790,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     kt_roster = KT_ROSTER_STORE_PATH.read_text(encoding="utf-8")
     kt_creator_packs = KT_CREATOR_PACK_STORE_PATH.read_text(encoding="utf-8")
     kt_rag_store = KT_RAG_STORE_PATH.read_text(encoding="utf-8")
+    kt_photo_store = KT_PHOTO_STORE_PATH.read_text(encoding="utf-8")
+    cs_desk_helper = CS_DESK_SLOT_HELPER_PATH.read_text(encoding="utf-8")
 
     # 1. Top-level bundle fields (CompanionBackupSerializer + DesktopModels.cs + CompanionModels.kt)
     cs_export_keys = _extract_cs_dict_keys(_extract_brace_block(cs_ser, "public static string ExportJson("))
@@ -933,6 +983,22 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_fsrs_types.keys())
     )
 
+    # 9h. PhotoWallState (11 fields — C4 Living Photo-Wall & Keepsakes)
+    cs_pw_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializePhotoWallState(")
+    )
+    cs_dto_pw_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_creative_models, "public sealed class PhotoWallStateDto")
+    )
+    kt_pw_types = _extract_kt_data_class_field_types(kt_models, "PhotoWallState")
+    assert len(cs_dto_pw_types) == 11
+    assert (
+        cs_pw_ser_keys
+        == set(cs_dto_pw_types.keys())
+        == set(defs["PhotoWallState"]["properties"].keys())
+        == set(kt_pw_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -957,6 +1023,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["ModPackSummary"]["properties"], cs_dto_modpack_types, kt_modpack_types),
         (defs["CompanionBondState"]["properties"], cs_dto_bond_types, kt_bond_types),
         (defs["FsrsCardState"]["properties"], cs_dto_fsrs_types, kt_fsrs_types),
+        (defs["PhotoWallState"]["properties"], cs_dto_pw_types, kt_pw_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -977,6 +1044,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert "null" in _schema_allowed_types(schema["properties"]["characterRoster"], defs)
     assert kt_bundle_types["companionBondState"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["companionBondState"], defs)
+    assert kt_bundle_types["photoWallState"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["photoWallState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
     # 11a. weatherPreset (9-form union)
@@ -1161,6 +1230,23 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     schema_fsrs_state_vals = set(defs["FsrsCardState"]["properties"]["state"]["enum"])
     assert len(schema_fsrs_state_vals) == 4
     assert cs_fsrs_state_vals == kt_fsrs_state_vals == schema_fsrs_state_vals
+
+    # 11w. PhotoWallState.activeKeepsakeSlot & activeTeacupStyle (C4 Living Photo-Wall)
+    cs_keepsake_vals = _extract_enum_members(cs_desk_helper, "public enum DeskKeepsakeKind")
+    kt_keepsake_line = re.search(r"val\s+VALID_KEEPSAKE_SLOTS\s*=\s*setOf\(([^)]+)\)", kt_photo_store)
+    assert kt_keepsake_line is not None
+    kt_keepsake_vals = set(re.findall(r'"([^"]+)"', kt_keepsake_line.group(1)))
+    schema_keepsake_vals = set(defs["PhotoWallState"]["properties"]["activeKeepsakeSlot"]["enum"])
+    assert len(schema_keepsake_vals) == 6
+    assert cs_keepsake_vals == kt_keepsake_vals == schema_keepsake_vals
+
+    cs_teacup_vals = _extract_enum_members(cs_desk_helper, "public enum DeskTeacupStyle")
+    kt_teacup_line = re.search(r"val\s+VALID_TEACUP_STYLES\s*=\s*setOf\(([^)]+)\)", kt_photo_store)
+    assert kt_teacup_line is not None
+    kt_teacup_vals = set(re.findall(r'"([^"]+)"', kt_teacup_line.group(1)))
+    schema_teacup_vals = set(defs["PhotoWallState"]["properties"]["activeTeacupStyle"]["enum"])
+    assert len(schema_teacup_vals) == 6
+    assert cs_teacup_vals == kt_teacup_vals == schema_teacup_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -1399,7 +1485,34 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_fsrs_missing_due)
 
-    # Legacy v2 bundle omitting optional fsrsCards remains valid
+    # Legacy v2 bundle omitting optional fsrsCards & photoWallState remains valid
     legacy_no_fsrs = _make_full_desktop_bundle()
     del legacy_no_fsrs["fsrsCards"]
+    del legacy_no_fsrs["photoWallState"]
     validator.validate(legacy_no_fsrs)
+
+    # Invalid PhotoWallState enum, extra property, negative recollectionCount, missing required field
+    bad_pw_keepsake = _make_full_desktop_bundle()
+    bad_pw_keepsake["photoWallState"]["activeKeepsakeSlot"] = "DiamondTrophy"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pw_keepsake)
+
+    bad_pw_teacup = _make_full_desktop_bundle()
+    bad_pw_teacup["photoWallState"]["activeTeacupStyle"] = "PlasticCup"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pw_teacup)
+
+    bad_pw_extra = _make_full_desktop_bundle()
+    bad_pw_extra["photoWallState"]["unexpectedKey"] = True
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pw_extra)
+
+    bad_pw_neg_count = _make_full_desktop_bundle()
+    bad_pw_neg_count["photoWallState"]["recollectionCount"] = -1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pw_neg_count)
+
+    bad_pw_missing_req = _make_full_desktop_bundle()
+    del bad_pw_missing_req["photoWallState"]["updatedAtUtcMs"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_pw_missing_req)

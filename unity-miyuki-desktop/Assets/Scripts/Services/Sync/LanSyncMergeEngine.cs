@@ -84,6 +84,21 @@ namespace JoyfulPascal.Desktop.Sync
             CompanionBondStateDto mergedBond = MergeBondStates(local.companionBondState, remote.companionBondState);
             List<FsrsCardStateDto> mergedFsrsCards = MergeFsrsCards(local.fsrsCards, remote.fsrsCards);
             report.FsrsCardsMerged = mergedFsrsCards.Count;
+            PhotoWallStateDto mergedPhotoWall = MergePhotoWallStates(local.photoWallState, remote.photoWallState);
+            if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && mergedDesktop != null)
+            {
+                mergedDesktop.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
+                mergedDesktop.deskTeacupStyle = mergedPhotoWall.activeTeacupStyle;
+                if (!string.IsNullOrWhiteSpace(mergedPhotoWall.framedPhotoEntryId))
+                {
+                    mergedDesktop.deskWallArtPreset = DeskSlotHelper.ToWallArtPresetId(DeskWallArtPreset.PhotoDiaryMemory);
+                    mergedDesktop.deskWallArtCustomPath = string.Empty;
+                }
+                else if (DeskSlotHelper.ParseWallArtPreset(mergedDesktop.deskWallArtPreset) == DeskWallArtPreset.PhotoDiaryMemory)
+                {
+                    mergedDesktop.deskWallArtPreset = DeskSlotHelper.ToWallArtPresetId(DeskWallArtPreset.AcademyCrestArt);
+                }
+            }
 
             return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
             {
@@ -102,7 +117,8 @@ namespace JoyfulPascal.Desktop.Sync
                 photoDiaryEntries = mergedPhotos,
                 creatorPacks = mergedPacks,
                 companionBondState = mergedBond,
-                fsrsCards = mergedFsrsCards
+                fsrsCards = mergedFsrsCards,
+                photoWallState = mergedPhotoWall
             });
         }
 
@@ -963,6 +979,68 @@ namespace JoyfulPascal.Desktop.Sync
             cmp = string.CompareOrdinal(a.state, b.state);
             if (cmp != 0) return cmp;
             return string.CompareOrdinal(a.cardKey, b.cardKey);
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, associative, and idempotent join-semilattice merge
+        /// for PhotoWallStateDto matching Android LanSyncMergeEngine.mergePhotoWallStates 1:1.
+        /// </summary>
+        public static PhotoWallStateDto MergePhotoWallStates(
+            PhotoWallStateDto localState,
+            PhotoWallStateDto remoteState)
+        {
+            if (localState == null && remoteState == null) return PhotoWallStateDto.CreateDefault();
+            if (localState == null) return CompanionBackupSerializer.SanitizePhotoWallState(remoteState);
+            if (remoteState == null) return CompanionBackupSerializer.SanitizePhotoWallState(localState);
+
+            PhotoWallStateDto l = CompanionBackupSerializer.SanitizePhotoWallState(localState);
+            PhotoWallStateDto r = CompanionBackupSerializer.SanitizePhotoWallState(remoteState);
+
+            PhotoWallStateDto winner = ComparePhotoWallSelectionTuple(l, r) >= 0 ? l : r;
+
+            var mergedKeepsakes = new List<string>(l.unlockedKeepsakeIds.Count + r.unlockedKeepsakeIds.Count);
+            mergedKeepsakes.AddRange(l.unlockedKeepsakeIds);
+            mergedKeepsakes.AddRange(r.unlockedKeepsakeIds);
+
+            var mergedTeacups = new List<string>(l.unlockedTeacupIds.Count + r.unlockedTeacupIds.Count);
+            mergedTeacups.AddRange(l.unlockedTeacupIds);
+            mergedTeacups.AddRange(r.unlockedTeacupIds);
+
+            var mergedSeen = new List<string>(l.seenMilestoneMemoryIds.Count + r.seenMilestoneMemoryIds.Count);
+            mergedSeen.AddRange(l.seenMilestoneMemoryIds);
+            mergedSeen.AddRange(r.seenMilestoneMemoryIds);
+
+            return CompanionBackupSerializer.SanitizePhotoWallState(new PhotoWallStateDto
+            {
+                framedPhotoEntryId = winner.framedPhotoEntryId,
+                framedMemoryBlockId = winner.framedMemoryBlockId,
+                framedMemoryQuote = winner.framedMemoryQuote,
+                activeKeepsakeSlot = winner.activeKeepsakeSlot,
+                activeTeacupStyle = winner.activeTeacupStyle,
+                unlockedKeepsakeIds = mergedKeepsakes,
+                unlockedTeacupIds = mergedTeacups,
+                seenMilestoneMemoryIds = mergedSeen,
+                pendingOfferMemoryId = winner.pendingOfferMemoryId,
+                recollectionCount = Math.Max(l.recollectionCount, r.recollectionCount),
+                updatedAtUtcMs = winner.updatedAtUtcMs
+            });
+        }
+
+        private static int ComparePhotoWallSelectionTuple(PhotoWallStateDto a, PhotoWallStateDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.framedPhotoEntryId, b.framedPhotoEntryId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.framedMemoryBlockId, b.framedMemoryBlockId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.activeKeepsakeSlot, b.activeKeepsakeSlot);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.activeTeacupStyle, b.activeTeacupStyle);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.pendingOfferMemoryId, b.pendingOfferMemoryId);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.framedMemoryQuote, b.framedMemoryQuote);
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

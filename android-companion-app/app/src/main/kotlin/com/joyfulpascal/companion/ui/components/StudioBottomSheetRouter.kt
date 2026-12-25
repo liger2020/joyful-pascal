@@ -74,6 +74,7 @@ fun StudioBottomSheetModal(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
   val cozyState by viewModel.cozyActivities.state.collectAsStateWithLifecycle()
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
+  val photoWallState by viewModel.photoWall.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -234,7 +235,15 @@ fun StudioBottomSheetModal(
           onTogglePoseFreeze = viewModel::setPoseFrozen,
           onSnapPhoto = viewModel::snapPhotoDiaryEntry,
           onDeletePhoto = viewModel::deletePhotoDiaryEntry,
-          loadDecryptedImageBytes = viewModel::loadPhotoDiaryBitmapBytes
+          loadDecryptedImageBytes = viewModel::loadPhotoDiaryBitmapBytes,
+          photoWallState = photoWallState,
+          onFramePhoto = { entryId, memId -> viewModel.photoWall.framePhotoOnDesk(entryId, memoryBlockId = memId) },
+          onClearFramedPhoto = viewModel.photoWall::clearFramedPhoto,
+          onRecallPhoto = { entryId -> viewModel.photoWall.recollectMemory(slotKind = "WallArtFrame", explicitEntryId = entryId) },
+          onRecallKeepsake = { viewModel.photoWall.recollectMemory(slotKind = "DeskKeepsake") },
+          onSelectKeepsake = viewModel.photoWall::selectKeepsake,
+          onSelectTeacupStyle = viewModel.photoWall::selectTeacupStyle,
+          onDismissMilestoneOffer = viewModel.photoWall::dismissPendingOffer
         )
         8 -> StudioCreatorPacksTab(
           state = state,

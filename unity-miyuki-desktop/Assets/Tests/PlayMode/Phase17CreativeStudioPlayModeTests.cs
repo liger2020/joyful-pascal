@@ -367,9 +367,54 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 photoSvc.ClearLightingOverride();
                 yield return null;
                 Assert.That(view.CreativeStudioView.PhotoToolbarRoot.activeSelf, Is.True);
+
+                // 6. C4 Living Photo-Wall: Milestone unlock -> Offer banner -> Frame encrypted photo -> 3D Desk Recollection
+                string c4RendersDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "renders", "round_c4"));
+                Directory.CreateDirectory(c4RendersDir);
+                bridge.DanceController.ExitDanceMode();
+                bridge.SetBackdropPreset("Cozy Study Desk");
+                bridge.SetCameraPreset("StudioDefault");
+                yield return null;
+
+                var c4Milestone = new MemoryBlockDto
+                {
+                    id = "mem_c4_playmode",
+                    category = "Milestones",
+                    content = "Shipped Living Photo-Wall & Keepsake Gallery!",
+                    confidence = 0.96f,
+                    createdAtMs = app.Context.Clock.UtcNowMs,
+                    updatedAtMs = app.Context.Clock.UtcNowMs,
+                    isPinned = true
+                };
+                app.Storage.SaveMemoryBlocks(new[] { c4Milestone });
+                app.LivingPhotoWallService.SelectKeepsake("MilestoneLantern");
+                app.LivingPhotoWallService.SelectTeacupStyle("AuroraGlaze");
+                app.CompanionUi.OpenCreativeStudioModal(2);
+                app.CompanionUi.ResetPointerIdle();
+                for (int i = 0; i < 6; i++) yield return null;
+                Assert.That(view.CreativeStudioView.PhotoMilestoneOfferRoot.activeSelf, Is.True);
+                yield return CaptureAndSave(cam, 1280, 720, Path.Combine(c4RendersDir, "living_photo_wall_diary_modal_studio.png"));
+
+                view.CreativeStudioView.PhotoMilestoneFrameLatestButton.onClick.Invoke();
+                dl = Time.realtimeSinceStartup + 8f;
+                while (Time.realtimeSinceStartup < dl &&
+                       string.IsNullOrEmpty(app.LivingPhotoWallService.GetState().framedPhotoEntryId))
+                {
+                    yield return null;
+                }
+                Assert.That(app.LivingPhotoWallService.GetState().framedPhotoEntryId, Is.EqualTo(saveTask.Result.entryId));
+                Assert.That(bridge.BackdropController.ActiveWallArtTexture, Is.Not.Null);
+                Assert.That(bridge.BackdropController.ActiveWallArtTexture.width, Is.LessThanOrEqualTo(512));
+
                 app.CompanionUi.CloseAllDrawers();
                 yield return null;
                 Assert.That(view.CreativeStudioView.PhotoToolbarRoot.activeSelf, Is.False, "PhotoModeToolbar must hide when Creative Studio closes and pose is not frozen.");
+
+                Assert.That(bridge.InteractWithDeskMemorySlot(DeskMemorySlotKind.WallArtFrame), Is.True);
+                for (int i = 0; i < 8; i++) yield return null;
+                Assert.That(app.LivingPhotoWallService.GetState().recollectionCount, Is.GreaterThanOrEqualTo(1));
+                yield return CaptureAndSave(cam, 1280, 720, Path.Combine(c4RendersDir, "living_photo_wall_desk_studio.png"));
+
                 for (int i = 0; i < 3; i++) yield return null;
                 Vector3 hipsPos = bridge.GetHipsWorldPosition();
                 Assert.That(float.IsNaN(hipsPos.x) || float.IsNaN(hipsPos.y) || float.IsNaN(hipsPos.z), Is.False);
