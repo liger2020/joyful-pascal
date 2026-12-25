@@ -105,6 +105,8 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         private readonly VisemeCoarticulationDamper _visemeDamper = new VisemeCoarticulationDamper(ValidVisemes);
+        private readonly SpeechArticulationDamper _speechDamper = new SpeechArticulationDamper();
+        private readonly FacialBlendArbiter _facialArbiter = new FacialBlendArbiter();
         private readonly Dictionary<string, float> _visemeWeightsOut = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _currentEmotionWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _currentVisemeWeights = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
@@ -112,7 +114,9 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<string, float> _effectiveMicroExpressionWeights = new Dictionary<string, float>(8, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _arkitMicroInputScratch = new Dictionary<string, float>(8, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _arkitMicroWeightsBuffer = new Dictionary<string, float>(16, StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _arkitSpeechWeightsBuffer = new Dictionary<string, float>(32, StringComparer.Ordinal);
         private readonly HashSet<string> _hybridArkitMicroTouchedShapes = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _hybridArkitSpeechTouchedShapes = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, bool> _nativeCustomExprPresenceCache = new Dictionary<string, bool>(8, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _arkitWeightsBuffer = new Dictionary<string, float>(64, StringComparer.Ordinal);
 
@@ -137,6 +141,17 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly List<string> _activeExtraDanceCustomExprs = new List<string>(8);
 
         private bool _useCoarticulatedVisemes;
+        private bool _useSpeechArticulation;
+        private SpeechArticulationFrame _activeSpeechFrame;
+        private ResolvedAvatarRenderProfile _renderProfile = ResolvedAvatarRenderProfile.AnimeToon;
+        private bool _appliedSpeechSurprisedBoostLastFrame;
+        private bool _appliedSpeechMicroAccentLastFrame;
+        private bool _appliedSpeechOrCoupledMicroLastFrame;
+        private bool _pendingSpeechCleanupOnLegacySwitch;
+        private float _livePoseDirectSpeechBlend = -1f;
+        private float _speechPoutAccent;
+        private float _speechBreathYawnAccent;
+        private float _speechSurprisedAccent;
         private float _expressionBlendSeconds = 0.16f;
         private float _currentBlinkWeight;
         private float _currentBlinkLeftExtra;
@@ -221,6 +236,14 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsVrmCacheBuilt => _vrmCacheBuilt;
         public bool HasArkit52Fallback => _hasArkit52Fallback;
         public int DetectedArkit52Count => _detectedArkit52Count;
+        public ResolvedAvatarRenderProfile RenderProfile => _renderProfile;
+        public SpeechArticulationFrame CurrentSpeechArticulationFrame => _activeSpeechFrame;
+        public float WebcamSpeechDominance => _facialArbiter.SpeechDominance01;
+
+        public void SetRenderProfile(ResolvedAvatarRenderProfile profile)
+        {
+            _renderProfile = profile;
+        }
 
         public void InitializeEmotionWeights(string currentEmotion)
         {
@@ -247,6 +270,7 @@ namespace JoyfulPascal.Miyuki.Core
             _meshArkitIndexCache.Clear();
             _nativeCustomExprPresenceCache.Clear();
             _hybridArkitMicroTouchedShapes.Clear();
+            _hybridArkitSpeechTouchedShapes.Clear();
         }
 
         public static bool IsVrmRuntimeReady(Vrm10Instance vrmInstance)
@@ -592,6 +616,12 @@ namespace JoyfulPascal.Miyuki.Core
             SkinnedMeshRenderer[] characterMeshes)
         {
             _useCoarticulatedVisemes = false;
+            _useSpeechArticulation = false;
+            _pendingSpeechCleanupOnLegacySwitch = false;
+            _speechDamper.Reset();
+            _activeSpeechFrame = default;
+            ClearTier3SpeechProsodyAccents(vrmInstance, characterMesh, characterMeshes);
+            ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
             string cleanVowel = NormalizeVisemeName(vowel);
             float safeWeight = (!float.IsNaN(weight) && !float.IsInfinity(weight))
                 ? Mathf.Clamp01(weight)
@@ -603,12 +633,37 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void SetCoarticulatedVisemeTarget(string vowel, float weight = 0.85f)
         {
+            if (_useSpeechArticulation || !_activeSpeechFrame.IsNearZero() ||
+                _hybridArkitSpeechTouchedShapes.Count > 0 ||
+                _appliedSpeechMicroAccentLastFrame || _appliedSpeechSurprisedBoostLastFrame)
+            {
+                _speechDamper.Reset();
+                _activeSpeechFrame = default;
+                _speechSurprisedAccent = 0f;
+                _speechPoutAccent = 0f;
+                _speechBreathYawnAccent = 0f;
+                _pendingSpeechCleanupOnLegacySwitch = true;
+            }
+            _useSpeechArticulation = false;
+            _speechDamper.ClearTarget();
             string cleanVowel = NormalizeVisemeName(vowel);
             float safeWeight = (!float.IsNaN(weight) && !float.IsInfinity(weight))
                 ? Mathf.Clamp01(weight)
                 : 0.85f;
             _visemeDamper.SetTarget(cleanVowel, cleanVowel != null ? safeWeight : 0f);
             _useCoarticulatedVisemes = true;
+        }
+
+        /// <summary>
+        /// Sets the active 23-channel ARKit-52 speech &amp; micro-expression co-articulation target (U8).
+        /// </summary>
+        public void SetSpeechArticulationTarget(in SpeechArticulationFrame frame)
+        {
+            _useCoarticulatedVisemes = false;
+            _pendingSpeechCleanupOnLegacySwitch = false;
+            _visemeDamper.SetTarget(null, 0f);
+            _speechDamper.SetTarget(in frame);
+            _useSpeechArticulation = true;
         }
 
         public void OnSpeakingChanged(
@@ -621,7 +676,8 @@ namespace JoyfulPascal.Miyuki.Core
             if (!isSpeaking)
             {
                 _visemeDamper.SetTarget(null, 0f);
-                if (!_useCoarticulatedVisemes)
+                _speechDamper.ClearTarget();
+                if (!_useCoarticulatedVisemes && !_useSpeechArticulation)
                 {
                     SetViseme(null, 0f, currentEmotion, false, vrmInstance, characterMesh, characterMeshes);
                 }
@@ -664,9 +720,26 @@ namespace JoyfulPascal.Miyuki.Core
             bool isSpeaking,
             Vrm10Instance vrmInstance,
             SkinnedMeshRenderer characterMesh,
-            SkinnedMeshRenderer[] characterMeshes)
+            SkinnedMeshRenderer[] characterMeshes,
+            bool isAsmrHeadRest = false)
         {
-            if (!_useCoarticulatedVisemes || dt <= 1e-6f) return;
+            if (dt <= 1e-6f) return;
+
+            if (_useSpeechArticulation)
+            {
+                StepArkit52SpeechCoarticulation(dt, currentEmotion, isSpeaking, isAsmrHeadRest, vrmInstance, characterMesh, characterMeshes);
+                return;
+            }
+
+            if (_pendingSpeechCleanupOnLegacySwitch)
+            {
+                _pendingSpeechCleanupOnLegacySwitch = false;
+                ClearTier3SpeechProsodyAccents(vrmInstance, characterMesh, characterMeshes);
+                ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
+                FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
+            }
+
+            if (!_useCoarticulatedVisemes) return;
 
             _visemeDamper.Step(dt, _visemeWeightsOut);
             bool anyActive = false;
@@ -698,41 +771,309 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private void StepArkit52SpeechCoarticulation(
+            float dt,
+            string currentEmotion,
+            bool isSpeaking,
+            bool isAsmrHeadRest,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            SpeechArticulationFrame raw = _speechDamper.Step(dt);
+            SpeechArticulationFrame scaled = SpeechArticulationFrame.ScaleForProfile(in raw, _renderProfile, isAsmrHeadRest, currentEmotion);
+            _activeSpeechFrame = scaled;
+
+            EnsureArkit52FallbackDetection(vrmInstance, characterMesh, characterMeshes);
+            bool hasHybridArkitSpeech = !_hasArkit52Fallback && _detectedArkit52Count > 0 &&
+                                        HasAnyArkitSpeechMouthShape(characterMesh, characterMeshes);
+
+            _currentVisemeWeights["aa"] = scaled.Aa;
+            _currentVisemeWeights["ih"] = scaled.Ih;
+            _currentVisemeWeights["ou"] = scaled.Ou;
+            _currentVisemeWeights["ee"] = scaled.Ee;
+            _currentVisemeWeights["oh"] = scaled.Oh;
+
+            if (_hasArkit52Fallback)
+            {
+                // Tier 1: Pure ARKit-52 avatar — FlushArkit52FallbackIfActive writes all 23 speech+prosody channels directly
+                FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
+            }
+            else if (hasHybridArkitSpeech)
+            {
+                // Tier 2: Hybrid VRM10 + ARKit-52 avatar — zero VRM10 vowels to avoid double-driving and flush ARKit speech shapes
+                foreach (var kvp in VisemeBlendShapeMap)
+                {
+                    ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, 0f, vrmInstance, characterMesh, characterMeshes);
+                }
+                FlushHybridArkit52Speech(in scaled, vrmInstance, characterMesh, characterMeshes);
+            }
+            else
+            {
+                // Tier 3: VRM10 + Custom Micro-Expressions (shiba_miyuki.vrm) — simultaneous multi-vowel chord + subtle prosody accents
+                foreach (var kvp in VisemeBlendShapeMap)
+                {
+                    float w01 = _currentVisemeWeights.TryGetValue(kvp.Key, out float val) ? val : 0f;
+                    ApplyPresetExpressionWeight(kvp.Value.preset, kvp.Value.shapeNames, w01, vrmInstance, characterMesh, characterMeshes);
+                }
+                ApplyTier3SpeechProsodyAccents(in scaled, currentEmotion, isAsmrHeadRest, vrmInstance, characterMesh, characterMeshes);
+            }
+
+            bool negativeMood = string.Equals(currentEmotion, "angry", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(currentEmotion, "sad", StringComparison.OrdinalIgnoreCase);
+            _coupledJawOpenWeight = (isSpeaking || !scaled.IsNearZero()) ? scaled.JawOpen * 0.16f : 0f;
+            _coupledCheekSmileWeight = ((isSpeaking || !scaled.IsNearZero()) && !negativeMood) ? scaled.CheekSquint * 0.40f : 0f;
+
+            if (!isSpeaking && raw.IsNearZero())
+            {
+                _useSpeechArticulation = false;
+                _activeSpeechFrame = default;
+                _coupledJawOpenWeight = 0f;
+                _coupledCheekSmileWeight = 0f;
+                ClearTier3SpeechProsodyAccents(vrmInstance, characterMesh, characterMeshes);
+                ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
+                if (_hasArkit52Fallback)
+                {
+                    FlushArkit52FallbackIfActive(vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+        }
+
+        private void ApplyTier3SpeechProsodyAccents(
+            in SpeechArticulationFrame scaled,
+            string currentEmotion,
+            bool isAsmrHeadRest,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            bool negativeMood = string.Equals(currentEmotion, "angry", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(currentEmotion, "sad", StringComparison.OrdinalIgnoreCase);
+
+            // Subtle brow/eye emphasis on stressed syllables & questions (suppressed in ASMR or negative mood)
+            _speechSurprisedAccent = (!isAsmrHeadRest && !negativeMood)
+                ? Mathf.Min(0.16f, Mathf.Max(scaled.BrowInnerUp, scaled.BrowOuterUp) * 0.38f)
+                : 0f;
+            if (_speechSurprisedAccent > 0.005f)
+            {
+                float baseSurprised = _currentEmotionWeights.TryGetValue("surprised", out float sw) ? sw : 0f;
+                float effSurprised = Mathf.Max(baseSurprised, _speechSurprisedAccent);
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["surprised"].preset, EmotionBlendShapeMap["surprised"].shapeNames, effSurprised, vrmInstance, characterMesh, characterMeshes);
+                _appliedSpeechSurprisedBoostLastFrame = true;
+            }
+            else if (_appliedSpeechSurprisedBoostLastFrame)
+            {
+                float baseSurprised = _currentEmotionWeights.TryGetValue("surprised", out float sw) ? sw : 0f;
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["surprised"].preset, EmotionBlendShapeMap["surprised"].shapeNames, baseSurprised, vrmInstance, characterMesh, characterMeshes);
+                _appliedSpeechSurprisedBoostLastFrame = false;
+            }
+
+            // Custom micro-expression co-articulation (read raw base from _microExpressionWeights so decay never latches!)
+            float speechSmile = !negativeMood ? Mathf.Min(0.35f, scaled.CheekSquint * 0.65f) : 0f;
+            _speechPoutAccent = !isAsmrHeadRest ? Mathf.Min(0.24f, Mathf.Max(scaled.MouthPress * 0.25f, scaled.MouthRollLower * 0.34f)) : 0f;
+            _speechBreathYawnAccent = Mathf.Min(0.14f, scaled.BreathInhale * 0.18f);
+
+            if (speechSmile > 0.005f || _speechPoutAccent > 0.005f || _speechBreathYawnAccent > 0.005f)
+            {
+                float baseSmile = _microExpressionWeights.TryGetValue("softCatSmile", out float bs) ? bs : 0f;
+                float basePout = _microExpressionWeights.TryGetValue("curiousPout", out float bp) ? bp : 0f;
+                float baseYawn = _microExpressionWeights.TryGetValue("yawnOpen", out float by) ? by : 0f;
+                ApplyCustomExpressionWeight("softCatSmile", Mathf.Max(baseSmile, speechSmile), vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("curiousPout", Mathf.Max(basePout, _speechPoutAccent), vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("yawnOpen", Mathf.Max(baseYawn, _speechBreathYawnAccent), vrmInstance, characterMesh, characterMeshes);
+                _appliedSpeechMicroAccentLastFrame = true;
+            }
+            else if (_appliedSpeechMicroAccentLastFrame)
+            {
+                ClearTier3SpeechProsodyAccents(vrmInstance, characterMesh, characterMeshes);
+            }
+        }
+
+        private void ClearTier3SpeechProsodyAccents(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            _speechSurprisedAccent = 0f;
+            _speechPoutAccent = 0f;
+            _speechBreathYawnAccent = 0f;
+            if (_appliedSpeechSurprisedBoostLastFrame)
+            {
+                float baseSurprised = _currentEmotionWeights.TryGetValue("surprised", out float sw) ? sw : 0f;
+                ApplyPresetExpressionWeight(EmotionBlendShapeMap["surprised"].preset, EmotionBlendShapeMap["surprised"].shapeNames, baseSurprised, vrmInstance, characterMesh, characterMeshes);
+                _appliedSpeechSurprisedBoostLastFrame = false;
+            }
+            if (_appliedSpeechMicroAccentLastFrame)
+            {
+                float baseSmile = _microExpressionWeights.TryGetValue("softCatSmile", out float bs) ? bs : 0f;
+                float basePout = _microExpressionWeights.TryGetValue("curiousPout", out float bp) ? bp : 0f;
+                float baseYawn = _microExpressionWeights.TryGetValue("yawnOpen", out float by) ? by : 0f;
+                ApplyCustomExpressionWeight("softCatSmile", baseSmile, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("curiousPout", basePout, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("yawnOpen", baseYawn, vrmInstance, characterMesh, characterMeshes);
+                _appliedSpeechMicroAccentLastFrame = false;
+            }
+        }
+
+        /// <summary>
+        /// Deterministic blend arbiter between Webcam face mocap (U5) and live TTS/Singing speech (U8).
+        /// </summary>
+        public void ArbitrateLivePoseWithSpeech(
+            float dt,
+            Dictionary<string, float> webcamWeights,
+            string currentEmotion,
+            bool isSpeaking,
+            bool isAsmrHeadRest,
+            Dictionary<string, float> outBlendedWeights,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            SpeechArticulationFrame speechFrame = default;
+            if (_useSpeechArticulation)
+            {
+                SpeechArticulationFrame raw = _speechDamper.Step(dt);
+                speechFrame = SpeechArticulationFrame.ScaleForProfile(in raw, _renderProfile, isAsmrHeadRest, currentEmotion);
+                _activeSpeechFrame = speechFrame;
+                if (!isSpeaking && raw.IsNearZero())
+                {
+                    _useSpeechArticulation = false;
+                    _activeSpeechFrame = default;
+                }
+            }
+            else if (_useCoarticulatedVisemes)
+            {
+                _visemeDamper.Step(dt, _visemeWeightsOut);
+                speechFrame = new SpeechArticulationFrame
+                {
+                    Aa = _visemeWeightsOut.TryGetValue("aa", out float vAa) ? vAa : 0f,
+                    Ih = _visemeWeightsOut.TryGetValue("ih", out float vIh) ? vIh : 0f,
+                    Ou = _visemeWeightsOut.TryGetValue("ou", out float vOu) ? vOu : 0f,
+                    Ee = _visemeWeightsOut.TryGetValue("ee", out float vEe) ? vEe : 0f,
+                    Oh = _visemeWeightsOut.TryGetValue("oh", out float vOh) ? vOh : 0f
+                };
+                speechFrame.JawOpen = Mathf.Clamp01(speechFrame.Aa * 0.78f + speechFrame.Oh * 0.50f);
+                _activeSpeechFrame = speechFrame;
+                if (!isSpeaking && speechFrame.IsNearZero())
+                {
+                    _useCoarticulatedVisemes = false;
+                    _activeSpeechFrame = default;
+                }
+            }
+
+            _facialArbiter.ArbitrateWebcamWithSpeech(webcamWeights, in speechFrame, dt, isSpeaking, outBlendedWeights);
+            float dom = _facialArbiter.SpeechDominance01;
+
+            EnsureArkit52FallbackDetection(vrmInstance, characterMesh, characterMeshes);
+            bool hasHybridArkitSpeech = !_hasArkit52Fallback && _detectedArkit52Count > 0 &&
+                                        HasAnyArkitSpeechMouthShape(characterMesh, characterMeshes);
+            bool driveHybridSpeech = hasHybridArkitSpeech && dom > 0.01f && !speechFrame.IsNearZero();
+
+            // Prevent Tier 2 double-driving: attenuate VRM10 vowels inversely with ARKit speech dominance
+            if (driveHybridSpeech && outBlendedWeights != null)
+            {
+                float vrmScale = 1f - dom;
+                if (outBlendedWeights.TryGetValue("aa", out float bAa)) outBlendedWeights["aa"] = bAa * vrmScale;
+                if (outBlendedWeights.TryGetValue("ih", out float bIh)) outBlendedWeights["ih"] = bIh * vrmScale;
+                if (outBlendedWeights.TryGetValue("ou", out float bOu)) outBlendedWeights["ou"] = bOu * vrmScale;
+                if (outBlendedWeights.TryGetValue("ee", out float bEe)) outBlendedWeights["ee"] = bEe * vrmScale;
+                if (outBlendedWeights.TryGetValue("oh", out float bOh)) outBlendedWeights["oh"] = bOh * vrmScale;
+            }
+
+            _livePoseDirectSpeechBlend = dom;
+            try
+            {
+                ApplyDanceFacialWeights(outBlendedWeights, vrmInstance, characterMesh, characterMeshes);
+            }
+            finally
+            {
+                _livePoseDirectSpeechBlend = -1f;
+            }
+
+            if (hasHybridArkitSpeech)
+            {
+                if (driveHybridSpeech)
+                {
+                    SpeechArticulationFrame domScaled = SpeechArticulationFrame.ScaleAll(in speechFrame, dom);
+                    FlushHybridArkit52Speech(in domScaled, vrmInstance, characterMesh, characterMeshes);
+                }
+                else
+                {
+                    ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
+                }
+            }
+        }
+
         public bool SampleActiveSpeechVisemesForDance(
             float dt,
             Dictionary<string, float> outWeights,
             string currentEmotion,
             bool isSpeaking,
-            MiyukiAvatarPoseCompositor poseCompositor)
+            MiyukiAvatarPoseCompositor poseCompositor,
+            Vrm10Instance vrmInstance = null,
+            SkinnedMeshRenderer characterMesh = null,
+            SkinnedMeshRenderer[] characterMeshes = null)
         {
             if (outWeights == null) return false;
             outWeights.Clear();
-            if (!isSpeaking && !_useCoarticulatedVisemes)
+            if (_hybridArkitSpeechTouchedShapes.Count > 0)
+            {
+                ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
+            }
+            if (!isSpeaking && !_useCoarticulatedVisemes && !_useSpeechArticulation)
             {
                 return false;
             }
 
-            _visemeDamper.Step(dt, outWeights);
+            float aa, ih, ou, ee, oh;
             bool anyActive = isSpeaking;
-            float aa = outWeights.TryGetValue("aa", out float vAa) ? vAa : 0f;
-            float ih = outWeights.TryGetValue("ih", out float vIh) ? vIh : 0f;
-            float ou = outWeights.TryGetValue("ou", out float vOu) ? vOu : 0f;
-            float ee = outWeights.TryGetValue("ee", out float vEe) ? vEe : 0f;
-            float oh = outWeights.TryGetValue("oh", out float vOh) ? vOh : 0f;
-            if (aa > 0.002f || ih > 0.002f || ou > 0.002f || ee > 0.002f || oh > 0.002f)
+            if (_useSpeechArticulation)
             {
-                anyActive = true;
+                SpeechArticulationFrame raw = _speechDamper.Step(dt);
+                SpeechArticulationFrame scaled = SpeechArticulationFrame.ScaleForProfile(in raw, _renderProfile, isAsmrWhisper: false, currentEmotion);
+                _activeSpeechFrame = scaled;
+                aa = scaled.Aa; ih = scaled.Ih; ou = scaled.Ou; ee = scaled.Ee; oh = scaled.Oh;
+                outWeights["aa"] = aa;
+                outWeights["ih"] = ih;
+                outWeights["ou"] = ou;
+                outWeights["ee"] = ee;
+                outWeights["oh"] = oh;
+                if (!raw.IsNearZero())
+                {
+                    anyActive = true;
+                }
+                else if (!isSpeaking)
+                {
+                    _useSpeechArticulation = false;
+                    _activeSpeechFrame = default;
+                    _coupledJawOpenWeight = 0f;
+                    _coupledCheekSmileWeight = 0f;
+                    return false;
+                }
             }
-            else if (!isSpeaking)
+            else
             {
-                _useCoarticulatedVisemes = false;
-                _coupledJawOpenWeight = 0f;
-                _coupledCheekSmileWeight = 0f;
-                return false;
+                _visemeDamper.Step(dt, outWeights);
+                aa = outWeights.TryGetValue("aa", out float vAa) ? vAa : 0f;
+                ih = outWeights.TryGetValue("ih", out float vIh) ? vIh : 0f;
+                ou = outWeights.TryGetValue("ou", out float vOu) ? vOu : 0f;
+                ee = outWeights.TryGetValue("ee", out float vEe) ? vEe : 0f;
+                oh = outWeights.TryGetValue("oh", out float vOh) ? vOh : 0f;
+                if (aa > 0.002f || ih > 0.002f || ou > 0.002f || ee > 0.002f || oh > 0.002f)
+                {
+                    anyActive = true;
+                }
+                else if (!isSpeaking)
+                {
+                    _useCoarticulatedVisemes = false;
+                    _coupledJawOpenWeight = 0f;
+                    _coupledCheekSmileWeight = 0f;
+                    return false;
+                }
             }
 
             UpdateCoupledJawAndCheekWeights(aa, ih, ou, ee, oh, currentEmotion, isSpeaking);
-            ApplyCoupledJawAndHeadSyllableMotion(poseCompositor);
+            ApplyCoupledJawAndHeadSyllableMotion(poseCompositor, isAsmrHeadRest: false);
             return anyActive;
         }
 
@@ -751,16 +1092,18 @@ namespace JoyfulPascal.Miyuki.Core
             _coupledCheekSmileWeight = (isSpeaking && !negativeMood) ? smileEnergy * 0.24f : 0f;
         }
 
-        public void ApplyCoupledJawAndHeadSyllableMotion(MiyukiAvatarPoseCompositor poseCompositor)
+        public void ApplyCoupledJawAndHeadSyllableMotion(MiyukiAvatarPoseCompositor poseCompositor, bool isAsmrHeadRest = false)
         {
             if (poseCompositor == null) return;
+            float jawScale = isAsmrHeadRest ? 0.55f : 1.0f;
+            float headScale = isAsmrHeadRest ? 0.12f : 1.0f;
             if (poseCompositor.JawBone != null && _coupledJawOpenWeight > 0.001f)
             {
-                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.JawBone, _coupledJawOpenWeight * 22f, 0f);
+                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.JawBone, _coupledJawOpenWeight * 22f * jawScale, 0f);
             }
             if (poseCompositor.HeadBone != null && _coupledJawOpenWeight > 0.002f)
             {
-                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.HeadBone, _coupledJawOpenWeight * 5.2f, 0f);
+                poseCompositor.ApplyWorldAlignedDeltaRotation(poseCompositor.HeadBone, _coupledJawOpenWeight * 5.2f * headScale, 0f);
             }
         }
 
@@ -986,14 +1329,19 @@ namespace JoyfulPascal.Miyuki.Core
             float baseYawn = _microExpressionWeights.TryGetValue("yawnOpen", out float yo) ? yo : 0f;
             float baseBlush = _microExpressionWeights.TryGetValue("cheekBlush", out float cb) ? cb : 0f;
 
+            // Avoid double-driving ARKit jaw/cheek or injecting yawnOpen eyeBlink on Tier 1/2 direct ARKit speech
+            bool directArkitSpeech = _useSpeechArticulation && (_hasArkit52Fallback || _hybridArkitSpeechTouchedShapes.Count > 0);
+            float coupledCheekForMicro = directArkitSpeech ? 0f : (_coupledCheekSmileWeight > 0.002f ? _coupledCheekSmileWeight : 0f);
+            float coupledJawForMicro = directArkitSpeech ? 0f : (_coupledJawOpenWeight > 0.002f ? _coupledJawOpenWeight : 0f);
+
             float effSoftCat = Mathf.Clamp01(Mathf.Max(
-                _coupledCheekSmileWeight > 0.002f ? Mathf.Clamp01(baseSoftCat + _coupledCheekSmileWeight) : baseSoftCat,
+                coupledCheekForMicro > 0.002f ? Mathf.Clamp01(baseSoftCat + coupledCheekForMicro) : baseSoftCat,
                 Mathf.Max(tactileOverlay.SoftCatSmile, _moodSoftCatSmileBias)));
             float effSleepy = Mathf.Max(
                 headpatDynamicsWeight > 0.002f ? Mathf.Max(baseSleepy, headpatDynamicsWeight * 0.48f) : baseSleepy,
                 _moodSleepyHalfLidBias);
-            float effPout = Mathf.Max(basePout, tactileOverlay.CuriousPout);
-            float effYawn = _coupledJawOpenWeight > 0.002f ? Mathf.Max(baseYawn, _coupledJawOpenWeight) : baseYawn;
+            float effPout = Mathf.Max(basePout, Mathf.Max(tactileOverlay.CuriousPout, _speechPoutAccent));
+            float effYawn = Mathf.Max(baseYawn, Mathf.Max(coupledJawForMicro, _speechBreathYawnAccent));
             float effBlush = Mathf.Max(
                 baseBlush,
                 Mathf.Max(headpatDynamicsWeight * 0.65f, Mathf.Max(tactileOverlay.CheekBlush, _moodCheekBlushBias)));
@@ -1032,7 +1380,9 @@ namespace JoyfulPascal.Miyuki.Core
 
             bool hasMoodMicro = _moodSleepyHalfLidBias > 0.002f || _moodSoftCatSmileBias > 0.002f || _moodCheekBlushBias > 0.002f;
             bool hasTactileMicro = tactileOverlay.CheekBlush > 0.002f || tactileOverlay.CuriousPout > 0.002f || tactileOverlay.SoftCatSmile > 0.002f;
-            if ((effSoftCat > 0.002f || _appliedTactileMicroLastFrame || _appliedMoodMicroLastFrame) && !_microExpressionWeights.ContainsKey("softCatSmile"))
+            bool hasSpeechOrCoupledMicro = coupledCheekForMicro > 0.002f || coupledJawForMicro > 0.002f ||
+                                           _speechPoutAccent > 0.002f || _speechBreathYawnAccent > 0.002f;
+            if ((effSoftCat > 0.002f || _appliedTactileMicroLastFrame || _appliedMoodMicroLastFrame || _appliedSpeechOrCoupledMicroLastFrame) && !_microExpressionWeights.ContainsKey("softCatSmile"))
             {
                 ApplyCustomExpressionWeight("softCatSmile", effSoftCat, vrmInstance, characterMesh, characterMeshes);
             }
@@ -1040,11 +1390,11 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 ApplyCustomExpressionWeight("sleepyHalfLid", effSleepy, vrmInstance, characterMesh, characterMeshes);
             }
-            if (_coupledJawOpenWeight > 0.002f && !_microExpressionWeights.ContainsKey("yawnOpen"))
+            if ((effYawn > 0.002f || _appliedSpeechOrCoupledMicroLastFrame) && !_microExpressionWeights.ContainsKey("yawnOpen"))
             {
-                ApplyCustomExpressionWeight("yawnOpen", _coupledJawOpenWeight, vrmInstance, characterMesh, characterMeshes);
+                ApplyCustomExpressionWeight("yawnOpen", effYawn, vrmInstance, characterMesh, characterMeshes);
             }
-            if ((effPout > 0.002f || _appliedTactileMicroLastFrame) && !_microExpressionWeights.ContainsKey("curiousPout"))
+            if ((effPout > 0.002f || _appliedTactileMicroLastFrame || _appliedSpeechOrCoupledMicroLastFrame) && !_microExpressionWeights.ContainsKey("curiousPout"))
             {
                 ApplyCustomExpressionWeight("curiousPout", effPout, vrmInstance, characterMesh, characterMeshes);
             }
@@ -1054,13 +1404,14 @@ namespace JoyfulPascal.Miyuki.Core
             }
             _appliedMoodMicroLastFrame = hasMoodMicro;
             _appliedTactileMicroLastFrame = hasTactileMicro;
+            _appliedSpeechOrCoupledMicroLastFrame = hasSpeechOrCoupledMicro;
 
-            bool hasEmotionBoost = tactileOverlay.SurprisedBoost > 0.002f || tactileOverlay.HappyBoost > 0.002f;
+            bool hasEmotionBoost = tactileOverlay.SurprisedBoost > 0.002f || tactileOverlay.HappyBoost > 0.002f || _speechSurprisedAccent > 0.002f;
             if (hasEmotionBoost || _appliedTactileEmotionBoostLastFrame)
             {
                 float baseSurprised = _currentEmotionWeights.TryGetValue("surprised", out float sw) ? sw : 0f;
                 float baseHappy = _currentEmotionWeights.TryGetValue("happy", out float hw) ? hw : 0f;
-                float effSurprised = Mathf.Max(baseSurprised, tactileOverlay.SurprisedBoost);
+                float effSurprised = Mathf.Max(baseSurprised, Mathf.Max(tactileOverlay.SurprisedBoost, _speechSurprisedAccent));
                 float effHappy = Mathf.Max(baseHappy, tactileOverlay.HappyBoost);
                 ApplyPresetExpressionWeight(EmotionBlendShapeMap["surprised"].preset, EmotionBlendShapeMap["surprised"].shapeNames, effSurprised, vrmInstance, characterMesh, characterMeshes);
                 ApplyPresetExpressionWeight(EmotionBlendShapeMap["happy"].preset, EmotionBlendShapeMap["happy"].shapeNames, effHappy, vrmInstance, characterMesh, characterMeshes);
@@ -1068,6 +1419,10 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             FlushArkit52MicroExpressions(vrmInstance, characterMesh, characterMeshes);
+            if (_useSpeechArticulation && _hybridArkitSpeechTouchedShapes.Count > 0)
+            {
+                FlushHybridArkit52Speech(in _activeSpeechFrame, vrmInstance, characterMesh, characterMeshes);
+            }
             if (isSeatedMode || _sitChairDrapeWeight > 0.001f || _leanDeskDrapeWeight > 0.001f)
             {
                 ApplyCustomExpressionWeight("Sit_Chair_Drape", _sitChairDrapeWeight, vrmInstance, characterMesh, characterMeshes);
@@ -1341,6 +1696,8 @@ namespace JoyfulPascal.Miyuki.Core
                 string microKey = Arkit52BlendShapeRemapper.RemappableMicroExpressionNames[i];
                 _effectiveMicroExpressionWeights[microKey] = _microExpressionWeights.TryGetValue(microKey, out float saved) ? saved : 0f;
             }
+            _facialArbiter.Reset();
+            ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
             ApplyDanceVrmaLookAt(null, vrmInstance, poseCompositor);
             SetViseme(null, 0f, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
             ApplyAllEmotionWeightsImmediate(NormalizeEmotionName(currentEmotion), vrmInstance, characterMesh, characterMeshes);
@@ -1688,6 +2045,150 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private bool HasAnyArkitSpeechMouthShape(SkinnedMeshRenderer characterMesh, SkinnedMeshRenderer[] characterMeshes)
+        {
+            bool CheckRenderer(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.sharedMesh == null) return false;
+                if (!_meshArkitIndexCache.TryGetValue(smr, out Dictionary<string, int> arkitMap))
+                {
+                    arkitMap = Arkit52BlendShapeRemapper.BuildMeshArkitIndexMap(smr);
+                    _meshArkitIndexCache[smr] = arkitMap;
+                }
+                return arkitMap.ContainsKey("jawOpen") || arkitMap.ContainsKey("mouthClose") ||
+                       arkitMap.ContainsKey("mouthFunnel") || arkitMap.ContainsKey("mouthPucker");
+            }
+
+            if (CheckRenderer(characterMesh)) return true;
+            if (characterMeshes != null)
+            {
+                for (int i = 0; i < characterMeshes.Length; i++)
+                {
+                    if (CheckRenderer(characterMeshes[i])) return true;
+                }
+            }
+            return false;
+        }
+
+        private void FlushHybridArkit52Speech(
+            in SpeechArticulationFrame frame,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            Arkit52BlendShapeRemapper.EvaluateSpeechCoarticulationArkit52Weights(in frame, _arkitSpeechWeightsBuffer);
+            ApplyArkitSpeechWeightMapToMeshes(_arkitSpeechWeightsBuffer, vrmInstance, characterMesh, characterMeshes);
+
+            for (int i = 0; i < Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames.Length; i++)
+            {
+                string shape = Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames[i];
+                float w01 = _arkitSpeechWeightsBuffer.TryGetValue(shape, out float val) ? val : 0f;
+                if (w01 > 0.0001f) _hybridArkitSpeechTouchedShapes.Add(shape);
+                else _hybridArkitSpeechTouchedShapes.Remove(shape);
+            }
+        }
+
+        /// <summary>
+        /// Re-applies active Tier 2 Hybrid ARKit-52 raw mesh blendshape weights after UniVRM10's
+        /// MorphTargetBindingMerger (LateUpdate order 11000) so VRM10 never zeroes raw ARKit speech shapes.
+        /// </summary>
+        public void ReapplyHybridArkitSpeechPostVrmIfActive(
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (_hasArkit52Fallback || _hybridArkitSpeechTouchedShapes.Count == 0) return;
+            ApplyArkitSpeechWeightMapToMeshes(_arkitSpeechWeightsBuffer, vrmInstance: null, characterMesh, characterMeshes);
+        }
+
+        private void ClearHybridArkitSpeechIfTouched(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (_hybridArkitSpeechTouchedShapes.Count == 0) return;
+            for (int i = 0; i < Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames.Length; i++)
+            {
+                _arkitSpeechWeightsBuffer[Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames[i]] = 0f;
+            }
+            ApplyArkitSpeechWeightMapToMeshes(_arkitSpeechWeightsBuffer, vrmInstance, characterMesh, characterMeshes);
+            _hybridArkitSpeechTouchedShapes.Clear();
+        }
+
+        private void ApplyArkitSpeechWeightMapToMeshes(
+            Dictionary<string, float> weightMap,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            // Write via Vrm10RuntimeExpression when a PerfectSync avatar registers ARKit-52 shapes as VRM10 custom clips
+            if (IsVrmRuntimeReady(vrmInstance))
+            {
+                EnsureVrmExpressionCache(vrmInstance);
+                for (int i = 0; i < Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames.Length; i++)
+                {
+                    string shape = Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames[i];
+                    ExpressionKey customKey = GetOrCreateCustomExpressionKey(shape);
+                    if (!_vrmRuntimeExpressionKeys.Contains(customKey)) continue;
+                    float w01 = weightMap.TryGetValue(shape, out float val) ? val : 0f;
+                    if (_hybridArkitMicroTouchedShapes.Contains(shape) && _arkitMicroWeightsBuffer.TryGetValue(shape, out float microW))
+                    {
+                        w01 = Mathf.Max(w01, microW);
+                    }
+                    if (w01 > 0.0001f || _hybridArkitSpeechTouchedShapes.Contains(shape))
+                    {
+                        vrmInstance.Runtime.Expression.SetWeight(customKey, Mathf.Clamp01(w01));
+                    }
+                }
+            }
+
+            void ApplyToMesh(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.sharedMesh == null) return;
+                if (!_meshArkitIndexCache.TryGetValue(smr, out Dictionary<string, int> arkitMap))
+                {
+                    arkitMap = Arkit52BlendShapeRemapper.BuildMeshArkitIndexMap(smr);
+                    _meshArkitIndexCache[smr] = arkitMap;
+                }
+                if (arkitMap.Count == 0) return;
+
+                for (int i = 0; i < Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames.Length; i++)
+                {
+                    string shape = Arkit52BlendShapeRemapper.SpeechArkit52ShapeNames[i];
+                    if (!arkitMap.TryGetValue(shape, out int idx)) continue;
+                    float w01 = weightMap.TryGetValue(shape, out float val) ? val : 0f;
+                    if (_hybridArkitMicroTouchedShapes.Contains(shape) && _arkitMicroWeightsBuffer.TryGetValue(shape, out float microW))
+                    {
+                        w01 = Mathf.Max(w01, microW);
+                    }
+                    if (w01 > 0.0001f)
+                    {
+                        smr.SetBlendShapeWeight(idx, Mathf.Clamp(w01 * 100f, 0f, 100f));
+                    }
+                    else if (_hybridArkitSpeechTouchedShapes.Contains(shape))
+                    {
+                        smr.SetBlendShapeWeight(idx, 0f);
+                    }
+                }
+            }
+
+            if (characterMeshes != null)
+            {
+                for (int i = 0; i < characterMeshes.Length; i++) ApplyToMesh(characterMeshes[i]);
+            }
+            if (characterMesh != null)
+            {
+                bool dup = false;
+                if (characterMeshes != null)
+                {
+                    for (int i = 0; i < characterMeshes.Length; i++)
+                    {
+                        if (characterMeshes[i] == characterMesh) { dup = true; break; }
+                    }
+                }
+                if (!dup) ApplyToMesh(characterMesh);
+            }
+        }
+
         private void FlushArkit52FallbackIfActive(
             Vrm10Instance vrmInstance,
             SkinnedMeshRenderer characterMesh,
@@ -1703,6 +2204,8 @@ namespace JoyfulPascal.Miyuki.Core
 
             PopulateArkitMicroInput(vrmInstance, characterMesh, characterMeshes);
 
+            float speechBlend = _livePoseDirectSpeechBlend >= 0f ? _livePoseDirectSpeechBlend : 1f;
+            bool useDirectSpeech = speechBlend > 0.001f && (_useSpeechArticulation || !_activeSpeechFrame.IsNearZero());
             Arkit52BlendShapeRemapper.EvaluateCompositeArkit52Weights(
                 _currentEmotionWeights,
                 _currentVisemeWeights,
@@ -1714,7 +2217,10 @@ namespace JoyfulPascal.Miyuki.Core
                 _currentLookLeftWeight,
                 _currentLookRightWeight,
                 _arkitMicroInputScratch,
-                _arkitWeightsBuffer);
+                hasDirectSpeechArticulation: useDirectSpeech,
+                speechArticulation: in _activeSpeechFrame,
+                _arkitWeightsBuffer,
+                directSpeechBlend01: speechBlend);
 
             ApplyArkitWeightMapToMeshes(_arkitWeightsBuffer, onlyActiveOrTouched: false, characterMesh, characterMeshes);
         }

@@ -48,6 +48,13 @@ import {
 import { updateArWalk } from './arWalk.js';
 import { updateInteractivePlay } from './interactivePlay.js';
 import { updateDeskPhotoWallPulse } from './deskPhotoWall.js';
+import {
+  stepLipSyncCoarticulation,
+  applyPostVrmArkitSpeech,
+  isSpeechArticulationActive,
+  getSpeechMicroAccents,
+  getActiveArkitSpeechWeights,
+} from './lipSyncCoarticulation.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -397,13 +404,18 @@ export function updateProceduralAnimation(dt) {
     );
 
     if (viewerState.speakingBlend > 0.01) {
+      const isAsmrSpeaking = (viewerState.hasExplicitActivity && viewerState.currentActivity === 'AsmrHeadRest') ||
+        viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop';
+      const asmrHeadScale = isAsmrSpeaking ? 0.12 : 1.0;
       const spk = viewerState.speakingBlend * liveliness;
-      const beatHeadPitch = (Math.sin(t * 5.3) * 0.022 + Math.sin(t * 3.1) * 0.015) * spk;
-      const beatHeadRoll = Math.sin(t * 2.41) * 0.025 * spk;
-      applyAdditiveWorldDelta('chest', Math.sin(t * 3.7) * 0.012 * spk, 0, 0);
-      applyAdditiveWorldDelta('head', beatHeadPitch, Math.sin(t * 1.9) * 0.018 * spk, beatHeadRoll);
-      applyAdditiveWorldDelta('rightUpperArm', -0.04 * spk, 0, Math.sin(t * 3.2) * 0.03 * spk);
-      applyAdditiveWorldDelta('rightLowerArm', -0.05 * spk, Math.sin(t * 3.2 + 0.5) * 0.035 * spk, 0);
+      const beatHeadPitch = (Math.sin(t * 5.3) * 0.022 + Math.sin(t * 3.1) * 0.015) * spk * asmrHeadScale;
+      const beatHeadRoll = Math.sin(t * 2.41) * 0.025 * spk * asmrHeadScale;
+      applyAdditiveWorldDelta('chest', Math.sin(t * 3.7) * 0.012 * spk * (isAsmrSpeaking ? 0.35 : 1.0), 0, 0);
+      applyAdditiveWorldDelta('head', beatHeadPitch, Math.sin(t * 1.9) * 0.018 * spk * asmrHeadScale, beatHeadRoll);
+      if (!isAsmrSpeaking) {
+        applyAdditiveWorldDelta('rightUpperArm', -0.04 * spk, 0, Math.sin(t * 3.2) * 0.03 * spk);
+        applyAdditiveWorldDelta('rightLowerArm', -0.05 * spk, Math.sin(t * 3.2 + 0.5) * 0.035 * spk, 0);
+      }
     }
 
     if (viewerState.listeningIntensityCurrent > 0.01 || viewerState.isListening) {
@@ -631,7 +643,19 @@ export function updateProceduralAnimation(dt) {
     morphTargetsGoal['blink'] = 0.0;
   }
 
-  if (viewerState.isSpeaking && viewerState.explicitVisemeTimer <= 0 && t >= nextTalkStep) {
+  const isGroupActive = Boolean(viewerState.groupDance && viewerState.groupDance.isActive);
+  const isHeadpat = viewerState.headPatTimer > 0 || viewerState.activeGesture === 'Headpat_React';
+  const isAsmr = !isGroupActive && ((viewerState.hasExplicitActivity && viewerState.currentActivity === 'AsmrHeadRest') ||
+    viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop');
+  const isBreakStretch = !isGroupActive && (viewerState.currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
+    (viewerState.hasExplicitActivity && viewerState.currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']));
+
+  // Advance U8 audio/phoneme-driven ARKit-52 co-articulation before expression & VRM updates
+  stepLipSyncCoarticulation(dt, isAsmr);
+  const u8SpeechActive = isSpeechArticulationActive();
+  const speechAccents = getSpeechMicroAccents();
+
+  if (viewerState.isSpeaking && !u8SpeechActive && viewerState.explicitVisemeTimer <= 0 && t >= nextTalkStep) {
     nextTalkStep = t + 0.10 + Math.random() * 0.08;
     const pick = VISEMES[Math.floor(Math.random() * VISEMES.length)];
     const weight = 0.45 + Math.random() * 0.50;
@@ -640,12 +664,6 @@ export function updateProceduralAnimation(dt) {
     });
   }
 
-  const isGroupActive = Boolean(viewerState.groupDance && viewerState.groupDance.isActive);
-  const isHeadpat = viewerState.headPatTimer > 0 || viewerState.activeGesture === 'Headpat_React';
-  const isAsmr = !isGroupActive && ((viewerState.hasExplicitActivity && viewerState.currentActivity === 'AsmrHeadRest') ||
-    viewerState.currentActionName === 'Desk_HeadRest_ASMR_Loop');
-  const isBreakStretch = !isGroupActive && (viewerState.currentActionName === 'Seated_Overhead_Stretch_Yawn' ||
-    (viewerState.hasExplicitActivity && viewerState.currentActivity === 'BreakStretch' && !animationActions['Seated_Overhead_Stretch_Yawn']));
   _proceduralMicro.cheekBlush = isHeadpat ? 0.65 : (viewerState.activeEmotion === 'happy' || isAsmr) ? 0.38 : (viewerState.activeEmotion === 'relaxed' || viewerState.activeEmotion === 'surprised') ? 0.18 : 0.0;
   _proceduralMicro.softCatSmile = isHeadpat ? 0.55 : (viewerState.activeEmotion === 'happy') ? 0.45 : (viewerState.activeEmotion === 'relaxed' || isAsmr) ? 0.30 : 0.0;
   _proceduralMicro.sleepyHalfLid = isAsmr ? 0.55 : isBreakStretch ? 0.45 : (viewerState.activeEmotion === 'relaxed') ? 0.25 : 0.0;
@@ -659,22 +677,25 @@ export function updateProceduralAnimation(dt) {
     const mName = MICRO_EXPRESSIONS[i];
     const baseVal = _proceduralMicro[mName];
     const interactiveVal = (ipBoosts && Number.isFinite(ipBoosts[mName])) ? ipBoosts[mName] : 0.0;
+    const speechVal = (u8SpeechActive && Number.isFinite(speechAccents[mName])) ? speechAccents[mName] : 0.0;
     const arVal = mName === 'softCatSmile' ? arArrivalSmile : 0.0;
     morphTargetsGoal[mName] = microExpressionOverrides[mName] !== undefined
       ? microExpressionOverrides[mName]
-      : Math.max(baseVal, interactiveVal, arVal);
+      : Math.max(baseVal, interactiveVal, speechVal, arVal);
   }
-  if (ipBoosts && ipBoosts.surprised > 0.01 && viewerState.activeEmotion !== 'surprised') {
-    morphTargetsGoal['surprised'] = Math.max(morphTargetsGoal['surprised'] || 0.0, ipBoosts.surprised);
-  } else if (viewerState.activeEmotion !== 'surprised' && !viewerState.isVrmaDanceActive) {
-    morphTargetsGoal['surprised'] = 0.0;
+  const combinedSurprisedBoost = Math.max(
+    (ipBoosts && Number.isFinite(ipBoosts.surprised)) ? ipBoosts.surprised : 0.0,
+    u8SpeechActive ? speechAccents.surprised : 0.0
+  );
+  if (viewerState.activeEmotion !== 'surprised') {
+    morphTargetsGoal['surprised'] = combinedSurprisedBoost > 0.005 ? combinedSurprisedBoost : 0.0;
   }
 
   if (viewerState.isVrmaDanceActive && viewerState.vrmaExprEntries.length > 0) {
     for (let i = 0; i < viewerState.vrmaExprEntries.length; i++) {
       const exprEntry = viewerState.vrmaExprEntries[i];
       const w = THREE.MathUtils.clamp(exprEntry.node.position.x, 0.0, 1.0);
-      if (VISEMES.includes(exprEntry.name) && (viewerState.isSpeaking || viewerState.explicitVisemeTimer > 0)) {
+      if (VISEMES.includes(exprEntry.name) && (viewerState.isSpeaking || viewerState.explicitVisemeTimer > 0 || u8SpeechActive)) {
         continue;
       }
       if (exprEntry.name === 'blinkLeft' || exprEntry.name === 'blinkRight') {
@@ -692,6 +713,8 @@ export function updateProceduralAnimation(dt) {
   const visemeCloseLerp = Math.min(1.0, dt * 11.8);
   for (const key in morphTargetsGoal) {
     if (!Object.prototype.hasOwnProperty.call(morphTargetsGoal, key)) continue;
+    // Skip legacy viseme lerp while U8 asymmetric co-articulation damper owns the mouth
+    if (u8SpeechActive && VISEMES.includes(key)) continue;
     const rate = VISEMES.includes(key)
       ? (morphTargetsGoal[key] > morphTargetsCurrent[key] ? visemeOpenLerp : visemeCloseLerp)
       : morphLerp;
@@ -731,7 +754,7 @@ export function updateProceduralAnimation(dt) {
   }
 
   if (viewerState.hasArkit52Fallback) {
-    applyArkit52FallbackWeights();
+    applyArkit52FallbackWeights(u8SpeechActive ? getActiveArkitSpeechWeights() : null);
   } else if (!currentVRM) {
     for (let m = 0; m < skinnedMeshes.length; m++) {
       const mesh = skinnedMeshes[m];
@@ -758,6 +781,7 @@ export function updateProceduralAnimation(dt) {
       }
     }
   }
+  applyPostVrmArkitSpeech();
 }
 
 let lastRenderTimestampMs = 0;

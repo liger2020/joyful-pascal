@@ -49,6 +49,33 @@ namespace JoyfulPascal.Miyuki.Core
             "browInnerUp", "jawOpen"
         };
 
+        public static readonly string[] SpeechArkit52ShapeNames =
+        {
+            "jawOpen",
+            "mouthClose",
+            "mouthFunnel",
+            "mouthPucker",
+            "mouthRollLower",
+            "mouthRollUpper",
+            "mouthPressLeft",
+            "mouthPressRight",
+            "mouthStretchLeft",
+            "mouthStretchRight",
+            "mouthSmileLeft",
+            "mouthSmileRight",
+            "mouthLowerDownLeft",
+            "mouthLowerDownRight",
+            "mouthUpperUpLeft",
+            "mouthUpperUpRight",
+            "mouthShrugUpper",
+            "tongueOut",
+            "browInnerUp",
+            "browOuterUpLeft",
+            "browOuterUpRight",
+            "cheekSquintLeft",
+            "cheekSquintRight"
+        };
+
         private static readonly Dictionary<string, string> NormalizedToCanonicalMap = BuildNormalizedLookup();
 
         private static Dictionary<string, string> BuildNormalizedLookup()
@@ -248,6 +275,42 @@ namespace JoyfulPascal.Miyuki.Core
             IReadOnlyDictionary<string, float> microExpressionWeights,
             Dictionary<string, float> outWeights)
         {
+            EvaluateCompositeArkit52Weights(
+                emotionWeights,
+                visemeWeights,
+                blinkWeight,
+                blinkLeftExtra,
+                blinkRightExtra,
+                lookUpWeight,
+                lookDownWeight,
+                lookLeftWeight,
+                lookRightWeight,
+                microExpressionWeights,
+                hasDirectSpeechArticulation: false,
+                speechArticulation: default,
+                outWeights);
+        }
+
+        /// <summary>
+        /// Evaluates composite Apple ARKit 52 blendshape weights [0..1] with optional direct 23-channel
+        /// audio-driven speech &amp; micro-expression co-articulation (U8), avoiding double-driving VRM vowels.
+        /// </summary>
+        public static void EvaluateCompositeArkit52Weights(
+            IReadOnlyDictionary<string, float> emotionWeights,
+            IReadOnlyDictionary<string, float> visemeWeights,
+            float blinkWeight,
+            float blinkLeftExtra,
+            float blinkRightExtra,
+            float lookUpWeight,
+            float lookDownWeight,
+            float lookLeftWeight,
+            float lookRightWeight,
+            IReadOnlyDictionary<string, float> microExpressionWeights,
+            bool hasDirectSpeechArticulation,
+            in SpeechArticulationFrame speechArticulation,
+            Dictionary<string, float> outWeights,
+            float directSpeechBlend01 = 1f)
+        {
             if (outWeights == null) return;
 
             for (int i = 0; i < CanonicalArkit52ShapeNames.Length; i++)
@@ -328,49 +391,59 @@ namespace JoyfulPascal.Miyuki.Core
                 Add("jawOpen", surprised * 0.38f);
             }
 
-            // 2. Lip-sync visemes
-            float aa = Read(visemeWeights, "aa");
-            if (aa > 0f)
+            // 2. Lip-sync visemes (or direct U8 23-channel ARKit-52 co-articulation with smooth cross-fade blend)
+            float speechBlend = hasDirectSpeechArticulation ? SpeechArticulationFrame.ClampSafe01(directSpeechBlend01) : 0f;
+            float visemeScale = 1f - speechBlend;
+            if (speechBlend > 0.001f)
             {
-                Add("jawOpen", aa * 0.78f);
-                Add("mouthLowerDownLeft", aa * 0.35f);
-                Add("mouthLowerDownRight", aa * 0.35f);
+                SpeechArticulationFrame scaledSpeech = SpeechArticulationFrame.ScaleAll(in speechArticulation, speechBlend);
+                AccumulateSpeechArticulationWeights(in scaledSpeech, outWeights);
             }
-
-            float ih = Read(visemeWeights, "ih");
-            if (ih > 0f)
+            if (visemeScale > 0.001f)
             {
-                Add("mouthStretchLeft", ih * 0.55f);
-                Add("mouthStretchRight", ih * 0.55f);
-                Add("mouthUpperUpLeft", ih * 0.25f);
-                Add("mouthUpperUpRight", ih * 0.25f);
-                Add("jawOpen", ih * 0.22f);
-            }
+                float aa = Read(visemeWeights, "aa") * visemeScale;
+                if (aa > 0f)
+                {
+                    Add("jawOpen", aa * 0.78f);
+                    Add("mouthLowerDownLeft", aa * 0.35f);
+                    Add("mouthLowerDownRight", aa * 0.35f);
+                }
 
-            float ou = Read(visemeWeights, "ou");
-            if (ou > 0f)
-            {
-                Add("mouthPucker", ou * 0.82f);
-                Add("mouthFunnel", ou * 0.45f);
-                Add("jawOpen", ou * 0.25f);
-            }
+                float ih = Read(visemeWeights, "ih") * visemeScale;
+                if (ih > 0f)
+                {
+                    Add("mouthStretchLeft", ih * 0.55f);
+                    Add("mouthStretchRight", ih * 0.55f);
+                    Add("mouthUpperUpLeft", ih * 0.25f);
+                    Add("mouthUpperUpRight", ih * 0.25f);
+                    Add("jawOpen", ih * 0.22f);
+                }
 
-            float ee = Read(visemeWeights, "ee");
-            if (ee > 0f)
-            {
-                Add("mouthStretchLeft", ee * 0.65f);
-                Add("mouthStretchRight", ee * 0.65f);
-                Add("mouthSmileLeft", ee * 0.30f);
-                Add("mouthSmileRight", ee * 0.30f);
-                Add("jawOpen", ee * 0.20f);
-            }
+                float ou = Read(visemeWeights, "ou") * visemeScale;
+                if (ou > 0f)
+                {
+                    Add("mouthPucker", ou * 0.82f);
+                    Add("mouthFunnel", ou * 0.45f);
+                    Add("jawOpen", ou * 0.25f);
+                }
 
-            float oh = Read(visemeWeights, "oh");
-            if (oh > 0f)
-            {
-                Add("mouthFunnel", oh * 0.82f);
-                Add("jawOpen", oh * 0.52f);
-                Add("mouthPucker", oh * 0.35f);
+                float ee = Read(visemeWeights, "ee") * visemeScale;
+                if (ee > 0f)
+                {
+                    Add("mouthStretchLeft", ee * 0.65f);
+                    Add("mouthStretchRight", ee * 0.65f);
+                    Add("mouthSmileLeft", ee * 0.30f);
+                    Add("mouthSmileRight", ee * 0.30f);
+                    Add("jawOpen", ee * 0.20f);
+                }
+
+                float oh = Read(visemeWeights, "oh") * visemeScale;
+                if (oh > 0f)
+                {
+                    Add("mouthFunnel", oh * 0.82f);
+                    Add("jawOpen", oh * 0.52f);
+                    Add("mouthPucker", oh * 0.35f);
+                }
             }
 
             // 3. Blink
@@ -428,6 +501,59 @@ namespace JoyfulPascal.Miyuki.Core
             AccumulateMicroExpressionWeights(microExpressionWeights, outWeights);
         }
 
+        /// <summary>
+        /// Evaluates ONLY the 23 ARKit 52 speech &amp; prosody shapes for hybrid VRM10+ARKit52 avatars.
+        /// </summary>
+        public static void EvaluateSpeechCoarticulationArkit52Weights(
+            in SpeechArticulationFrame frame,
+            Dictionary<string, float> outWeights)
+        {
+            if (outWeights == null) return;
+            for (int i = 0; i < SpeechArkit52ShapeNames.Length; i++)
+            {
+                outWeights[SpeechArkit52ShapeNames[i]] = 0f;
+            }
+            AccumulateSpeechArticulationWeights(in frame, outWeights);
+        }
+
+        private static void AccumulateSpeechArticulationWeights(
+            in SpeechArticulationFrame frame,
+            Dictionary<string, float> outWeights)
+        {
+            if (outWeights == null) return;
+
+            void Add(string shape, float delta)
+            {
+                if (delta <= 0.0001f || float.IsNaN(delta) || float.IsInfinity(delta)) return;
+                outWeights.TryGetValue(shape, out float cur);
+                outWeights[shape] = Mathf.Clamp01(cur + delta);
+            }
+
+            Add("jawOpen", frame.JawOpen);
+            Add("mouthClose", frame.MouthClose);
+            Add("mouthFunnel", frame.MouthFunnel);
+            Add("mouthPucker", frame.MouthPucker);
+            Add("mouthRollLower", frame.MouthRollLower);
+            Add("mouthRollUpper", frame.MouthRollUpper);
+            Add("mouthPressLeft", frame.MouthPress);
+            Add("mouthPressRight", frame.MouthPress);
+            Add("mouthStretchLeft", frame.MouthStretch);
+            Add("mouthStretchRight", frame.MouthStretch);
+            Add("mouthSmileLeft", frame.MouthSmile);
+            Add("mouthSmileRight", frame.MouthSmile);
+            Add("mouthLowerDownLeft", frame.MouthLowerDown);
+            Add("mouthLowerDownRight", frame.MouthLowerDown);
+            Add("mouthUpperUpLeft", frame.MouthUpperUp);
+            Add("mouthUpperUpRight", frame.MouthUpperUp);
+            Add("mouthShrugUpper", frame.MouthShrugUpper);
+            Add("tongueOut", frame.TongueOut);
+            Add("browInnerUp", frame.BrowInnerUp);
+            Add("browOuterUpLeft", frame.BrowOuterUp);
+            Add("browOuterUpRight", frame.BrowOuterUp);
+            Add("cheekSquintLeft", frame.CheekSquint);
+            Add("cheekSquintRight", frame.CheekSquint);
+        }
+
         private static void AccumulateMicroExpressionWeights(
             IReadOnlyDictionary<string, float> microExpressionWeights,
             Dictionary<string, float> outWeights)
@@ -446,27 +572,42 @@ namespace JoyfulPascal.Miyuki.Core
             float curiousPout = 0f;
             float yawnOpen = 0f;
 
-            foreach (var kvp in microExpressionWeights)
+            void AccumulateEntry(string key, float rawVal)
             {
-                if (string.IsNullOrEmpty(kvp.Key)) continue;
-                float val = (!float.IsNaN(kvp.Value) && !float.IsInfinity(kvp.Value)) ? Mathf.Clamp01(kvp.Value) : 0f;
-                if (val <= 0f) continue;
+                if (string.IsNullOrEmpty(key)) return;
+                float val = (!float.IsNaN(rawVal) && !float.IsInfinity(rawVal)) ? Mathf.Clamp01(rawVal) : 0f;
+                if (val <= 0f) return;
 
-                if (string.Equals(kvp.Key, "softCatSmile", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(key, "softCatSmile", StringComparison.OrdinalIgnoreCase))
                 {
                     softCatSmile = Mathf.Max(softCatSmile, val);
                 }
-                else if (string.Equals(kvp.Key, "sleepyHalfLid", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(key, "sleepyHalfLid", StringComparison.OrdinalIgnoreCase))
                 {
                     sleepyHalfLid = Mathf.Max(sleepyHalfLid, val);
                 }
-                else if (string.Equals(kvp.Key, "curiousPout", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(key, "curiousPout", StringComparison.OrdinalIgnoreCase))
                 {
                     curiousPout = Mathf.Max(curiousPout, val);
                 }
-                else if (string.Equals(kvp.Key, "yawnOpen", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(key, "yawnOpen", StringComparison.OrdinalIgnoreCase))
                 {
                     yawnOpen = Mathf.Max(yawnOpen, val);
+                }
+            }
+
+            if (microExpressionWeights is Dictionary<string, float> concreteMicro)
+            {
+                foreach (var kvp in concreteMicro)
+                {
+                    AccumulateEntry(kvp.Key, kvp.Value);
+                }
+            }
+            else
+            {
+                foreach (var kvp in microExpressionWeights)
+                {
+                    AccumulateEntry(kvp.Key, kvp.Value);
                 }
             }
 

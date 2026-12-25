@@ -148,5 +148,106 @@ namespace JoyfulPascal.Desktop.Tests.PlayMode
                 UnityEngine.Object.Destroy(emitterGo);
             }
         }
+
+        [UnityTest]
+        public IEnumerator DesktopCompanion_U8Arkit52LipSyncCoarticulation_RendersBilabialAndOpenVowelFrames()
+        {
+            SceneManager.LoadScene("DesktopCompanion", LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            MiyukiUnityBridge bridge = UnityEngine.Object.FindAnyObjectByType<MiyukiUnityBridge>();
+            MiyukiActivityController activity = UnityEngine.Object.FindAnyObjectByType<MiyukiActivityController>();
+            Assert.That(bridge, Is.Not.Null, "DesktopCompanion scene must contain MiyukiUnityBridge.");
+
+            string outDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..", "renders", "round_u8"));
+            System.IO.Directory.CreateDirectory(outDir);
+            string bilabialPath = System.IO.Path.Combine(outDir, "lipsync_coarticulation_bilabial_studio.png");
+            string openVowelPath = System.IO.Path.Combine(outDir, "lipsync_coarticulation_open_vowel_studio.png");
+
+            try
+            {
+                bridge.SetDesktopOverlayMode(false);
+                if (activity != null)
+                {
+                    activity.SetActivity(MiyukiActivityState.SeatedIdle, syncCamera: false);
+                }
+                bridge.SetExpression("neutral");
+                bridge.SetCameraPreset("Front Seated");
+                bridge.CameraDirector?.SetView(CameraViewAngle.FrontSeated, "upper", immediate: true);
+                bridge.SetSpeaking(true);
+
+                // 1. Bilabial M/P/B closure capture
+                SpeechArticulationFrame bilabialTarget = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                    ArticulationPhonemeClass.Bilabial,
+                    intensity01: 0.95f,
+                    nextRoundness01: 0f,
+                    nextOpenness01: 0f,
+                    prosodyBoost01: 0.15f,
+                    isQuestion: false);
+                bridge.SetSpeechArticulationTarget(in bilabialTarget);
+                float elapsed = 0f;
+                int frames = 0;
+                while (elapsed < 0.28f && frames < 120)
+                {
+                    elapsed += Time.deltaTime;
+                    frames++;
+                    yield return null;
+                }
+
+                SpeechArticulationFrame bilabialActive = bridge.CurrentSpeechArticulationFrame;
+                Assert.That(bilabialActive.MouthClose, Is.GreaterThan(0.45f),
+                    "Bilabial articulation should sustain strong MouthClose closure.");
+                Assert.That(bilabialActive.Aa, Is.LessThan(0.15f),
+                    "Bilabial articulation must keep open vowel Aa suppressed.");
+
+                byte[] bilabialPng = bridge.CaptureCleanFrameBytes(1280, 720, CleanCaptureBackgroundMode.Studio, encodePng: true);
+                Assert.That(bilabialPng, Is.Not.Null);
+                Assert.That(bilabialPng.Length, Is.GreaterThan(10000), "Bilabial Studio PNG should be non-empty 1280x720 output.");
+                System.IO.File.WriteAllBytes(bilabialPath, bilabialPng);
+
+                // 2. Open Vowel AA + Question Brow-Lift Prosody capture
+                SpeechArticulationFrame openTarget = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                    ArticulationPhonemeClass.VowelAa,
+                    intensity01: 0.95f,
+                    nextRoundness01: 0f,
+                    nextOpenness01: 0.25f,
+                    prosodyBoost01: 0.45f,
+                    isQuestion: true);
+                bridge.SetSpeechArticulationTarget(in openTarget);
+                elapsed = 0f;
+                frames = 0;
+                while (elapsed < 0.28f && frames < 120)
+                {
+                    elapsed += Time.deltaTime;
+                    frames++;
+                    yield return null;
+                }
+
+                SpeechArticulationFrame openActive = bridge.CurrentSpeechArticulationFrame;
+                Assert.That(openActive.JawOpen, Is.GreaterThan(0.50f),
+                    "Open vowel AA articulation should drive clear JawOpen opening.");
+                Assert.That(openActive.Aa, Is.GreaterThan(0.50f),
+                    "Open vowel AA articulation should drive VRM10 Aa expression.");
+                Assert.That(openActive.BrowInnerUp, Is.GreaterThan(0.20f),
+                    "Question prosody should lift BrowInnerUp.");
+
+                byte[] openPng = bridge.CaptureCleanFrameBytes(1280, 720, CleanCaptureBackgroundMode.Studio, encodePng: true);
+                Assert.That(openPng, Is.Not.Null);
+                Assert.That(openPng.Length, Is.GreaterThan(10000), "Open-vowel Studio PNG should be non-empty 1280x720 output.");
+                System.IO.File.WriteAllBytes(openVowelPath, openPng);
+
+                Assert.That(System.IO.File.Exists(bilabialPath), Is.True);
+                Assert.That(System.IO.File.Exists(openVowelPath), Is.True);
+                Assert.That(bilabialPng, Is.Not.EqualTo(openPng),
+                    "Bilabial closure and open-vowel AA frames must render visibly distinct frames.");
+            }
+            finally
+            {
+                bridge.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
+                bridge.SetSpeaking(false);
+            }
+        }
     }
 }

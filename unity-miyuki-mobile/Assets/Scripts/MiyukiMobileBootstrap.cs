@@ -73,6 +73,9 @@ namespace JoyfulPascal.Mobile
         private string _emotion = "neutral";
         private string _activeViseme;
         private float _visemeWeight;
+        private readonly SpeechArticulationDamper _speechDamper = new SpeechArticulationDamper();
+        private float _speechArticulationExpiry;
+        private bool _hasSpeechArticulation;
         private bool _isSpeaking;
         private bool _isListening;
         private bool _isThinking;
@@ -86,6 +89,8 @@ namespace JoyfulPascal.Mobile
 
         public string ActivePerformanceTier => _performanceTier;
         private string _renderStyle = AvatarStyleProfileHelper.ModeAuto;
+        private ResolvedAvatarRenderProfile _resolvedRenderProfile = ResolvedAvatarRenderProfile.AnimeToon;
+        private string _activity = "SeatedIdle";
         private string _gesture = "Idle";
         private float _gestureRemaining;
         private Vector2 _lookAtNorm = Vector2.zero;
@@ -525,6 +530,7 @@ namespace JoyfulPascal.Mobile
             MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(_avatarRoot.gameObject);
             AvatarRenderStyleMode req = AvatarStyleProfileHelper.ParseMode(_renderStyle);
             AvatarStyleDetectionReport report = AvatarStyleDetector.DetectRenderProfile(_avatarRoot.gameObject, req);
+            _resolvedRenderProfile = report.ResolvedProfile;
             if (report.ResolvedProfile == ResolvedAvatarRenderProfile.SemiRealisticPbr)
             {
                 MiyukiPbrMaterialUtility.ApplySemiRealisticPbrProfile(_avatarRoot.gameObject);
@@ -614,17 +620,55 @@ namespace JoyfulPascal.Mobile
                 expr.SetWeight(ExpressionKey.CreateFromPreset(p), targetW);
             }
 
-            // Active lip-sync viseme
-            ExpressionPreset? activeVisemePreset = MapVisemePreset(_activeViseme);
-            for (int i = 0; i < VisemePresets.Length; i++)
+            // Active lip-sync viseme (U8 damped multi-vowel + prosody articulation takes priority when active)
+            if (_speechArticulationExpiry > 0f)
             {
-                ExpressionPreset vp = VisemePresets[i];
-                float w = (activeVisemePreset.HasValue && activeVisemePreset.Value == vp) ? _visemeWeight : 0f;
-                if (!activeVisemePreset.HasValue && _isSpeaking && vp == ExpressionPreset.aa)
+                _speechArticulationExpiry = Mathf.Max(0f, _speechArticulationExpiry - dt);
+                if (_speechArticulationExpiry <= 0f)
                 {
-                    w = Mathf.Abs(Mathf.Sin(Time.time * 13.5f)) * 0.45f;
+                    _speechDamper.ClearTarget();
                 }
-                expr.SetWeight(ExpressionKey.CreateFromPreset(vp), w);
+            }
+
+            if (_hasSpeechArticulation)
+            {
+                SpeechArticulationFrame rawArt = _speechDamper.Step(dt);
+                bool isAsmrWhisper = string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
+                SpeechArticulationFrame scaledArt = SpeechArticulationFrame.ScaleForProfile(in rawArt, _resolvedRenderProfile, isAsmrWhisper, _emotion);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.aa), scaledArt.Aa);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.ih), scaledArt.Ih);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.ou), scaledArt.Ou);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.ee), scaledArt.Ee);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.oh), scaledArt.Oh);
+                bool negativeMood = string.Equals(_emotion, "angry", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(_emotion, "sad", StringComparison.OrdinalIgnoreCase);
+                float peakBrow = Mathf.Max(scaledArt.BrowInnerUp, scaledArt.BrowOuterUp);
+                if (activePreset != ExpressionPreset.surprised && !negativeMood && !isAsmrWhisper && peakBrow > 0.02f &&
+                    !string.Equals(_performanceTier, "severe", StringComparison.OrdinalIgnoreCase))
+                {
+                    float browBoost = Mathf.Min(0.16f, peakBrow * 0.38f);
+                    expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.surprised), browBoost);
+                }
+                if (_speechArticulationExpiry <= 0f && rawArt.IsNearZero())
+                {
+                    _hasSpeechArticulation = false;
+                    _activeViseme = null;
+                    _visemeWeight = 0f;
+                }
+            }
+            else
+            {
+                ExpressionPreset? activeVisemePreset = MapVisemePreset(_activeViseme);
+                for (int i = 0; i < VisemePresets.Length; i++)
+                {
+                    ExpressionPreset vp = VisemePresets[i];
+                    float w = (activeVisemePreset.HasValue && activeVisemePreset.Value == vp) ? _visemeWeight : 0f;
+                    if (!activeVisemePreset.HasValue && _isSpeaking && vp == ExpressionPreset.aa)
+                    {
+                        w = Mathf.Abs(Mathf.Sin(Time.time * 13.5f)) * 0.45f;
+                    }
+                    expr.SetWeight(ExpressionKey.CreateFromPreset(vp), w);
+                }
             }
 
             // Overlay optional VRMA facial expression weights when a VRMA dance is playing
@@ -637,6 +681,8 @@ namespace JoyfulPascal.Mobile
                     if (weight <= 0.001f) continue;
                     if (Enum.TryParse(kvp.Key, ignoreCase: true, out ExpressionPreset vrmaPreset))
                     {
+                        // Never allow VRMA dance visemes to overwrite live speech articulation
+                        if ((_hasSpeechArticulation || _isSpeaking) && IsVisemePreset(vrmaPreset)) continue;
                         expr.SetWeight(ExpressionKey.CreateFromPreset(vrmaPreset), weight);
                     }
                     else
@@ -645,6 +691,13 @@ namespace JoyfulPascal.Mobile
                     }
                 }
             }
+        }
+
+        private static bool IsVisemePreset(ExpressionPreset preset)
+        {
+            return preset == ExpressionPreset.aa || preset == ExpressionPreset.ih ||
+                   preset == ExpressionPreset.ou || preset == ExpressionPreset.ee ||
+                   preset == ExpressionPreset.oh;
         }
 
         private void StepVrmaPlayback(float dt)
@@ -766,12 +819,97 @@ namespace JoyfulPascal.Mobile
             _gesture = string.IsNullOrWhiteSpace(gesture) ? "Idle" : gesture.Trim();
             _gestureRemaining = Mathf.Clamp(durationSec, 0f, 60f);
         }
+        [Serializable]
+        [Preserve]
+        private struct MobileSpeechArticulationPayload
+        {
+            public float jo, mc, mf, mp, mrl, mru, mpr, mst, msm, mld, muu, msu, to;
+            public float biu, bou, cs, br, ss, rms;
+            public float aa, ih, ou, ee, oh;
+        }
+
+        public void SetActivity(string activity)
+        {
+            _activity = string.IsNullOrWhiteSpace(activity) ? "SeatedIdle" : activity.Trim();
+        }
+
+        public void SetSpeechArticulationFrame(string frameJson)
+        {
+            if (string.IsNullOrWhiteSpace(frameJson) || frameJson.Length > 1024)
+            {
+                _speechDamper.ClearTarget();
+                _speechArticulationExpiry = 0f;
+                return;
+            }
+            try
+            {
+                var p = JsonUtility.FromJson<MobileSpeechArticulationPayload>(frameJson);
+                var frame = new SpeechArticulationFrame
+                {
+                    JawOpen = p.jo,
+                    MouthClose = p.mc,
+                    MouthFunnel = p.mf,
+                    MouthPucker = p.mp,
+                    MouthRollLower = p.mrl,
+                    MouthRollUpper = p.mru,
+                    MouthPress = p.mpr,
+                    MouthStretch = p.mst,
+                    MouthSmile = p.msm,
+                    MouthLowerDown = p.mld,
+                    MouthUpperUp = p.muu,
+                    MouthShrugUpper = p.msu,
+                    TongueOut = p.to,
+                    BrowInnerUp = p.biu,
+                    BrowOuterUp = p.bou,
+                    CheekSquint = p.cs,
+                    BreathInhale = p.br,
+                    SyllableStress = p.ss,
+                    AudioRms = p.rms,
+                    Aa = p.aa,
+                    Ih = p.ih,
+                    Ou = p.ou,
+                    Ee = p.ee,
+                    Oh = p.oh
+                };
+                frame.ClampAll();
+                if (frame.IsNearZero())
+                {
+                    _speechDamper.ClearTarget();
+                    _speechArticulationExpiry = 0f;
+                }
+                else
+                {
+                    _speechDamper.SetTarget(in frame);
+                    _speechArticulationExpiry = 0.35f;
+                    _hasSpeechArticulation = true;
+                    _activeViseme = null;
+                    _visemeWeight = 0f;
+                }
+            }
+            catch (Exception)
+            {
+                _speechDamper.ClearTarget();
+                _speechArticulationExpiry = 0f;
+            }
+        }
+
         public void SetViseme(string vowel, float weight)
         {
+            if (_hasSpeechArticulation && _speechArticulationExpiry > 0f) return;
             _activeViseme = string.IsNullOrWhiteSpace(vowel) ? null : vowel.Trim().ToLowerInvariant();
             _visemeWeight = Mathf.Clamp01(weight);
         }
-        public void SetSpeaking(bool speaking) => _isSpeaking = speaking;
+        public void SetSpeaking(bool speaking)
+        {
+            _isSpeaking = speaking;
+            if (!speaking)
+            {
+                _speechDamper.ClearTarget();
+                _speechArticulationExpiry = 0f;
+                _activeViseme = null;
+                _visemeWeight = 0f;
+            }
+        }
         public void SetListening(bool listening, float intensity) => _isListening = listening;
         public void SetThinking(bool thinking) => _isThinking = thinking;
         public void SetPoseFrozen(bool frozen) => _poseFrozen = frozen;
@@ -1118,6 +1256,11 @@ namespace JoyfulPascal.Mobile
 
         private void DisposeActiveVrm()
         {
+            _speechDamper.Reset();
+            _hasSpeechArticulation = false;
+            _speechArticulationExpiry = 0f;
+            _activeViseme = null;
+            _visemeWeight = 0f;
             if (_activeVrm != null)
             {
                 Destroy(_activeVrm.gameObject);

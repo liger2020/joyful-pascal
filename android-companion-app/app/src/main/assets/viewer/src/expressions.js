@@ -96,12 +96,33 @@ export function detectArkit52FallbackAvailability() {
     );
     hasVrm1Presets = names.has('happy') || names.has('aa') || names.has('blink');
   }
+  const vrmBoundByMesh = new Map();
+  if (currentVRM && currentVRM.expressionManager && Array.isArray(currentVRM.expressionManager.expressions)) {
+    for (const expr of currentVRM.expressionManager.expressions) {
+      const binds = expr && (expr.binds || expr._binds);
+      if (!Array.isArray(binds)) continue;
+      for (const bind of binds) {
+        const prims = bind && bind.primitives;
+        const bindIdx = bind && bind.index;
+        if (!Array.isArray(prims) || typeof bindIdx !== 'number') continue;
+        for (const prim of prims) {
+          let set = vrmBoundByMesh.get(prim);
+          if (!set) {
+            set = new Set();
+            vrmBoundByMesh.set(prim, set);
+          }
+          set.add(bindIdx);
+        }
+      }
+    }
+  }
   let hasNativeFclOrVrm = false;
   const seenArkit = new Set();
   for (const mesh of skinnedMeshes) {
     const dict = mesh.morphTargetDictionary;
     if (!dict) continue;
     mesh.userData._arkit52Map = {};
+    mesh.userData._vrmBoundMorphSet = vrmBoundByMesh.get(mesh) || null;
     for (const [shapeName, idx] of Object.entries(dict)) {
       if (
         shapeName === 'Face.M_F00_000_00_Fcl_ALL_Joy' ||
@@ -120,17 +141,26 @@ export function detectArkit52FallbackAvailability() {
         seenArkit.add(canonical);
       }
     }
+    mesh.userData._arkit52Entries = Object.entries(mesh.userData._arkit52Map);
   }
   const arkitCount = seenArkit.size;
+  viewerState.arkit52MorphCount = arkitCount;
   viewerState.hasArkit52Fallback = !hasVrm1Presets && !hasNativeFclOrVrm && arkitCount > 0;
 }
 
+const _arkitCompositeScratch = Object.fromEntries(ARKIT52_CANONICAL_NAMES.map((n) => [n, 0.0]));
+
 /**
- * Applies synthesized ARKit-52 blendshape weights from current emotion/viseme/eye look-at state.
+ * Applies synthesized ARKit-52 blendshape weights from current emotion/viseme/eye look-at state,
+ * or direct U8 23-channel speech & prosody weights when provided (avoiding vowel double-driving).
+ * @param {Record<string, number>|null} [directSpeechWeights]
  */
-export function applyArkit52FallbackWeights() {
+export function applyArkit52FallbackWeights(directSpeechWeights = null) {
   if (!viewerState.hasArkit52Fallback || skinnedMeshes.length === 0) return;
-  const w = Object.fromEntries(ARKIT52_CANONICAL_NAMES.map((n) => [n, 0.0]));
+  const w = _arkitCompositeScratch;
+  for (let i = 0; i < ARKIT52_CANONICAL_NAMES.length; i++) {
+    w[ARKIT52_CANONICAL_NAMES[i]] = 0.0;
+  }
   const add = (name, delta) => {
     if (delta > 0) w[name] = Math.min(1.0, (w[name] || 0.0) + delta);
   };
@@ -175,16 +205,26 @@ export function applyArkit52FallbackWeights() {
     add('jawOpen', surprised * 0.38);
   }
 
-  const aa = Math.max(0, morphTargetsCurrent['aa'] || 0);
-  const ih = Math.max(0, morphTargetsCurrent['ih'] || 0);
-  const ou = Math.max(0, morphTargetsCurrent['ou'] || 0);
-  const ee = Math.max(0, morphTargetsCurrent['ee'] || 0);
-  const oh = Math.max(0, morphTargetsCurrent['oh'] || 0);
-  if (aa > 0) { add('jawOpen', aa * 0.78); add('mouthLowerDownLeft', aa * 0.35); add('mouthLowerDownRight', aa * 0.35); }
-  if (ih > 0) { add('mouthStretchLeft', ih * 0.55); add('mouthStretchRight', ih * 0.55); add('jawOpen', ih * 0.22); }
-  if (ou > 0) { add('mouthPucker', ou * 0.82); add('mouthFunnel', ou * 0.45); add('jawOpen', ou * 0.25); }
-  if (ee > 0) { add('mouthStretchLeft', ee * 0.65); add('mouthStretchRight', ee * 0.65); add('mouthSmileLeft', ee * 0.30); add('mouthSmileRight', ee * 0.30); }
-  if (oh > 0) { add('mouthFunnel', oh * 0.82); add('jawOpen', oh * 0.52); }
+  if (directSpeechWeights) {
+    for (let i = 0; i < ARKIT52_CANONICAL_NAMES.length; i++) {
+      const shapeName = ARKIT52_CANONICAL_NAMES[i];
+      const val = directSpeechWeights[shapeName];
+      if (val > 0.0005) {
+        add(shapeName, val);
+      }
+    }
+  } else {
+    const aa = Math.max(0, morphTargetsCurrent['aa'] || 0);
+    const ih = Math.max(0, morphTargetsCurrent['ih'] || 0);
+    const ou = Math.max(0, morphTargetsCurrent['ou'] || 0);
+    const ee = Math.max(0, morphTargetsCurrent['ee'] || 0);
+    const oh = Math.max(0, morphTargetsCurrent['oh'] || 0);
+    if (aa > 0) { add('jawOpen', aa * 0.78); add('mouthLowerDownLeft', aa * 0.35); add('mouthLowerDownRight', aa * 0.35); }
+    if (ih > 0) { add('mouthStretchLeft', ih * 0.55); add('mouthStretchRight', ih * 0.55); add('jawOpen', ih * 0.22); }
+    if (ou > 0) { add('mouthPucker', ou * 0.82); add('mouthFunnel', ou * 0.45); add('jawOpen', ou * 0.25); }
+    if (ee > 0) { add('mouthStretchLeft', ee * 0.65); add('mouthStretchRight', ee * 0.65); add('mouthSmileLeft', ee * 0.30); add('mouthSmileRight', ee * 0.30); }
+    if (oh > 0) { add('mouthFunnel', oh * 0.82); add('jawOpen', oh * 0.52); }
+  }
 
   const blink = Math.max(0, morphTargetsCurrent['blink'] || 0);
   add('eyeBlinkLeft', blink);
@@ -203,12 +243,14 @@ export function applyArkit52FallbackWeights() {
   add('eyeLookInLeft', lookRightAmt);
   add('eyeLookOutRight', lookRightAmt);
 
-  for (const mesh of skinnedMeshes) {
-    const map = mesh.userData && mesh.userData._arkit52Map;
+  for (let m = 0; m < skinnedMeshes.length; m++) {
+    const mesh = skinnedMeshes[m];
+    const entries = mesh.userData && mesh.userData._arkit52Entries;
     const infl = mesh.morphTargetInfluences;
-    if (!map || !infl) continue;
-    for (const [canonical, idx] of Object.entries(map)) {
-      infl[idx] = w[canonical] || 0.0;
+    if (!entries || !infl) continue;
+    for (let e = 0; e < entries.length; e++) {
+      const pair = entries[e];
+      infl[pair[1]] = w[pair[0]] || 0.0;
     }
   }
 }

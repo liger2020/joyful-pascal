@@ -80,6 +80,7 @@ EXPECTED_BRIDGE_METHODS = [
     "setDeskWallArtDataUrl",
     "setDeskKeepsakeVisual",
     "setDeskTeacupStyle",
+    "setSpeechArticulationFrame",
 ]
 
 IMPORT_RE = re.compile(
@@ -487,10 +488,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (51 methods: 48 prior + 3 C4 Living Photo-Wall methods + sanitization/clamping)
+      // 5. bridge.js (52 methods: 51 prior + U8 setSpeechArticulationFrame + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 51, String(expectedMethods.length));
+      check('bridge_method_count', expectedMethods.length === 52, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -2302,4 +2303,238 @@ def test_v8_living_photo_wall_c4_contracts() -> None:
     payload = _extract_pre_json(dom, "c4-results")
     assert payload["failures"] == [], f"C4 Living Photo-Wall V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 20
+
+
+def test_v8_u8_arkit52_lipsync_coarticulation_3tier_and_golden_vectors() -> None:
+    golden_path = REPO_ROOT / "tests" / "golden" / "u8_arkit52_lipsync_vectors.json"
+    golden_json_str = json.dumps(json.loads(golden_path.read_text(encoding="utf-8")))
+
+    runner_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {{
+      "imports": {{
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }}
+    }}
+  </script>
+</head>
+<body>
+  <pre id="u8-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState, morphTargetsCurrent, morphTargetsGoal, skinnedMeshes }} from './src/state.js';
+    import {{
+      detectArkit52FallbackAvailability,
+      applyArkit52FallbackWeights,
+    }} from './src/expressions.js';
+    import {{
+      setSpeechArticulationFrame,
+      stepLipSyncCoarticulation,
+      applyPostVrmArkitSpeech,
+      resetLipSyncCoarticulation,
+      isSpeechArticulationActive,
+      getCurrentScaledSpeechFrame,
+      getSpeechMicroAccents,
+      getActiveArkitSpeechWeights,
+      scaleSpeechFrameForProfile,
+      evaluateAcousticFrameForTest,
+    }} from './src/lipSyncCoarticulation.js';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+
+    const GOLDEN = {golden_json_str};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(`${{name}}${{detail ? ': ' + detail : ''}}`);
+    }}
+
+    function makeMockMesh(shapeNames) {{
+      const dict = {{}};
+      shapeNames.forEach((n, idx) => {{ dict[n] = idx; }});
+      return {{
+        morphTargetDictionary: dict,
+        morphTargetInfluences: new Array(shapeNames.length).fill(0),
+        userData: {{}},
+      }};
+    }}
+
+    try {{
+      const bridge = createCompanionBridge();
+
+      // 1. Cross-language acoustic golden vectors parity
+      for (const vec of GOLDEN.acousticVectors) {{
+        const sr = vec.sampleRate;
+        const buf = new Float32Array(512);
+        if (vec.kind === 'sine_sum') {{
+          for (let i = 0; i < 512; i++) {{
+            const t = i / sr;
+            let s = 0;
+            for (let k = 0; k < vec.freqsHz.length; k++) {{
+              s += vec.amps[k] * Math.sin(2 * Math.PI * vec.freqsHz[k] * t);
+            }}
+            buf[i] = s;
+          }}
+        }}
+        const f = evaluateAcousticFrameForTest(buf, sr, 0, 'neutral');
+        if (vec.expectMaxJawOpen !== undefined) check(`gold_${{vec.id}}_max_jaw`, f.jawOpen <= vec.expectMaxJawOpen, String(f.jawOpen));
+        if (vec.expectMinJawOpen !== undefined) check(`gold_${{vec.id}}_min_jaw`, f.jawOpen >= vec.expectMinJawOpen, String(f.jawOpen));
+        if (vec.expectMaxAa !== undefined) check(`gold_${{vec.id}}_max_aa`, f.aa <= vec.expectMaxAa, String(f.aa));
+        if (vec.expectMinAa !== undefined) check(`gold_${{vec.id}}_min_aa`, f.aa >= vec.expectMinAa, String(f.aa));
+        if (vec.expectMinMouthPucker !== undefined) check(`gold_${{vec.id}}_min_pucker`, f.mouthPucker >= vec.expectMinMouthPucker, String(f.mouthPucker));
+        if (vec.expectMinOuOrOh !== undefined) check(`gold_${{vec.id}}_min_ou_oh`, Math.max(f.ou, f.oh) >= vec.expectMinOuOrOh);
+        if (vec.expectMinMouthStretch !== undefined) check(`gold_${{vec.id}}_min_stretch`, f.mouthStretch >= vec.expectMinMouthStretch, String(f.mouthStretch));
+        if (vec.expectMinIhOrEe !== undefined) check(`gold_${{vec.id}}_min_ih_ee`, Math.max(f.ih, f.ee) >= vec.expectMinIhOrEe);
+      }}
+
+      // 2. Sanitization & rejection of malformed/XSS/oversize/non-numeric inputs
+      check('u8_reject_xss', bridge.setSpeechArticulationFrame('{{"jo":0.5,"x":"<script>"}}') === false);
+      check('u8_reject_oversize', bridge.setSpeechArticulationFrame('{{' + '"jo":0.5,'.repeat(200) + '"aa":0.5}}') === false);
+      check('u8_accept_compact', bridge.setSpeechArticulationFrame('{{"jo":1.8,"mc":0.9}}') === true);
+      resetLipSyncCoarticulation();
+      bridge.setSpeechArticulationFrame('{{"jo":true,"mc":"0.9"}}');
+      check('u8_ignore_non_numeric_values', !isSpeechArticulationActive());
+
+      // 3. Profile scaling: AnimeToon vs SemiRealisticPBR vs ASMR Whisper vs severe thermal tier
+      const fullIn = {{ jawOpen: 1, mouthClose: 1, mouthFunnel: 1, mouthPucker: 1, mouthRollLower: 1, mouthRollUpper: 1, mouthPress: 1, mouthStretch: 1, mouthSmile: 1, mouthLowerDown: 1, mouthUpperUp: 1, mouthShrugUpper: 1, tongueOut: 1, browInnerUp: 1, browOuterUp: 1, cheekSquint: 1, breathInhale: 1, syllableStress: 1, audioRms: 1, aa: 1, ih: 1, ou: 1, ee: 1, oh: 1 }};
+      const outScale = {{ ...fullIn }};
+      const expScale = GOLDEN.profileScalingExpectations;
+      scaleSpeechFrameForProfile(fullIn, outScale, 'AnimeToon', false, 'happy', 'nominal');
+      check('u8_scale_anime_jaw', outScale.jawOpen <= expScale.animeJawScaleMax, String(outScale.jawOpen));
+      scaleSpeechFrameForProfile(fullIn, outScale, 'SemiRealisticPBR', false, 'happy', 'nominal');
+      check('u8_scale_pbr_jaw', outScale.jawOpen >= expScale.pbrJawScaleMin, String(outScale.jawOpen));
+      scaleSpeechFrameForProfile(fullIn, outScale, 'AnimeToon', true, 'relaxed', 'nominal');
+      check('u8_scale_asmr_jaw_brow', outScale.jawOpen <= expScale.asmrWhisperJawScaleMax && outScale.browInnerUp <= expScale.asmrWhisperBrowMax);
+      scaleSpeechFrameForProfile(fullIn, outScale, 'AnimeToon', false, 'happy', 'severe');
+      check('u8_scale_severe_disables_prosody_keeps_mouth', outScale.browInnerUp === 0 && outScale.cheekSquint === 0 && outScale.jawOpen > 0.7);
+
+      // 4. Tier 1: Pure ARKit-52 mesh
+      resetLipSyncCoarticulation();
+      skinnedMeshes.length = 0;
+      viewerState.currentVRM = null;
+      viewerState.resolvedRenderProfile = 'SemiRealisticPBR';
+      viewerState.activeEmotion = 'neutral';
+      viewerState.performanceTier = 'nominal';
+      const pureMesh = makeMockMesh(['jawOpen', 'mouthClose', 'mouthPressLeft', 'mouthPressRight', 'browInnerUp', 'eyeBlinkLeft']);
+      skinnedMeshes.push(pureMesh);
+      detectArkit52FallbackAvailability();
+      check('u8_tier1_detected', viewerState.hasArkit52Fallback === true && viewerState.arkit52MorphCount === 6);
+
+      bridge.setSpeaking(true);
+      bridge.setSpeechArticulationFrame('{{"mc":0.88,"mpr":0.76,"jo":0.0}}');
+      // Co-emission contract: calling setViseme right after must NOT clobber active U8 bilabial closure!
+      bridge.setViseme('aa', 0.90);
+      for (let i = 0; i < 8; i++) {{
+        stepLipSyncCoarticulation(0.02, false);
+        applyArkit52FallbackWeights(isSpeechArticulationActive() ? getActiveArkitSpeechWeights() : null);
+      }}
+      check('u8_tier1_bilabial_and_no_viseme_clobber',
+        pureMesh.morphTargetInfluences[1] > 0.55 && pureMesh.morphTargetInfluences[0] < 0.02,
+        JSON.stringify(pureMesh.morphTargetInfluences));
+
+      // 5. Tier 2: Hybrid VRM10 + ARKit-52 mesh (arkit52MorphCount > 0, hasArkit52Fallback === false)
+      // Verify VRM-bound emotion smile is preserved while unbound speech mouthLowerDownLeft decays smoothly (no peak-ratchet!)
+      resetLipSyncCoarticulation();
+      skinnedMeshes.length = 0;
+      const hybridMesh = makeMockMesh(['Face.M_F00_000_00_Fcl_MTH_A', 'jawOpen', 'mouthClose', 'browInnerUp', 'mouthSmileLeft', 'mouthLowerDownLeft']);
+      viewerState.currentVRM = {{
+        expressionManager: {{
+          expressions: [
+            {{ expressionName: 'happy', binds: [{{ primitives: [hybridMesh], index: 4 }}] }},
+          ],
+        }},
+      }};
+      skinnedMeshes.push(hybridMesh);
+      detectArkit52FallbackAvailability();
+      check('u8_tier2_detected_separate_from_fallback', viewerState.hasArkit52Fallback === false && viewerState.arkit52MorphCount === 5);
+
+      // Simulate VRM happy emotion setting mouthSmileLeft = 0.70 each frame
+      bridge.setSpeechArticulationFrame('{{"jo":0.80,"biu":0.36,"mld":0.80,"msm":0.20,"aa":0.92}}');
+      for (let i = 0; i < 10; i++) {{
+        hybridMesh.morphTargetInfluences[4] = 0.70;
+        stepLipSyncCoarticulation(0.02, false);
+        applyPostVrmArkitSpeech();
+      }}
+      const peakLowerDown = hybridMesh.morphTargetInfluences[5];
+      check('u8_tier2_no_double_drive_preserves_vrm_smile',
+        morphTargetsCurrent.aa === 0 &&
+          hybridMesh.morphTargetInfluences[1] > 0.50 &&
+          hybridMesh.morphTargetInfluences[3] > 0.20 &&
+          Math.abs(hybridMesh.morphTargetInfluences[4] - 0.70) < 0.01 &&
+          peakLowerDown > 0.50,
+        `vrmAa=${{morphTargetsCurrent.aa}} infl=${{JSON.stringify(hybridMesh.morphTargetInfluences)}}`);
+
+      // Drop mouthLowerDownLeft target to 0.20 -> unbound shape must smoothly decay (no peak-ratchet!)
+      bridge.setSpeechArticulationFrame('{{"jo":0.30,"mld":0.20}}');
+      for (let i = 0; i < 8; i++) {{
+        hybridMesh.morphTargetInfluences[4] = 0.70;
+        stepLipSyncCoarticulation(0.02, false);
+        applyPostVrmArkitSpeech();
+      }}
+      check('u8_tier2_unbound_decays_without_ratchet', hybridMesh.morphTargetInfluences[5] < peakLowerDown - 0.15,
+        `before=${{peakLowerDown}} after=${{hybridMesh.morphTargetInfluences[5]}}`);
+
+      // Decay back to 0 when speaking stops: unbound jawOpen -> 0, VRM-bound mouthSmileLeft stays 0.70!
+      bridge.setSpeaking(false);
+      for (let i = 0; i < 40; i++) {{
+        hybridMesh.morphTargetInfluences[4] = 0.70;
+        stepLipSyncCoarticulation(0.025, false);
+        applyPostVrmArkitSpeech();
+      }}
+      check('u8_tier2_cleans_unbound_and_keeps_vrm_emotion',
+        hybridMesh.morphTargetInfluences[1] < 0.01 &&
+          Math.abs(hybridMesh.morphTargetInfluences[4] - 0.70) < 0.01 &&
+          !isSpeechArticulationActive());
+      viewerState.currentVRM = null;
+
+      // 6. Tier 3: Bundled VRM10 (shiba_miyuki.vrm / shiba_miyuki_v2_mobile.vrm) multi-vowel chord + bilabial closure + zero latch
+      resetLipSyncCoarticulation();
+      skinnedMeshes.length = 0;
+      viewerState.resolvedRenderProfile = 'AnimeToon';
+      const vrm10Mesh = makeMockMesh(['Face.M_F00_000_00_Fcl_MTH_A', 'Face.M_F00_000_00_Fcl_MTH_O']);
+      skinnedMeshes.push(vrm10Mesh);
+      detectArkit52FallbackAvailability();
+      check('u8_tier3_detected', viewerState.hasArkit52Fallback === false && viewerState.arkit52MorphCount === 0);
+
+      bridge.setSpeaking(true);
+      bridge.setSpeechArticulationFrame('{{"jo":0.80,"aa":0.92,"oh":0.22,"biu":0.36}}');
+      for (let i = 0; i < 10; i++) stepLipSyncCoarticulation(0.02, false);
+      check('u8_tier3_multi_vowel_and_prosody',
+        morphTargetsCurrent.aa > 0.50 && morphTargetsCurrent.oh > 0.08 && getSpeechMicroAccents().surprised > 0.05 && getSpeechMicroAccents().surprised <= 0.16);
+
+      // Bilabial snap closes VRM10 mouth rapidly
+      bridge.setSpeechArticulationFrame('{{"mc":0.88,"mpr":0.76,"mrl":0.42}}');
+      for (let i = 0; i < 6; i++) stepLipSyncCoarticulation(0.02, false);
+      check('u8_tier3_bilabial_closure_and_pout', morphTargetsCurrent.aa < 0.12 && getSpeechMicroAccents().curiousPout > 0.05);
+
+      // Expiry / stop clears accents cleanly with zero latching
+      bridge.setSpeaking(false);
+      for (let i = 0; i < 40; i++) stepLipSyncCoarticulation(0.025, false);
+      check('u8_tier3_zero_latch', morphTargetsCurrent.aa === 0 && getSpeechMicroAccents().curiousPout === 0 && getSpeechMicroAccents().surprised === 0);
+
+      resetLipSyncCoarticulation();
+      skinnedMeshes.length = 0;
+    }} catch (err) {{
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }}
+    document.getElementById('u8-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u8_runner.html",
+        {"/__u8_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "u8-results")
+    assert payload["failures"] == [], f"U8 ARKit-52 Lip-Sync V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 25
 

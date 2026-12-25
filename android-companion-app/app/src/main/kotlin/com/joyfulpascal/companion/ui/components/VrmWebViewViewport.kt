@@ -37,6 +37,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.floatOrNull
 import org.json.JSONObject
 
 object MiyukiWebViewOriginGuard {
@@ -96,6 +98,29 @@ object MiyukiBridgeScriptBuilder {
   val VALID_PROP_KINDS = setOf("none", "teacup", "snack", "plushie", "notebook", "umbrella")
   val VALID_DESK_MEMORY_SLOTS = setOf("WallArtFrame", "DeskKeepsake")
   const val MAX_WALL_ART_DATA_URL_CHARS = 140_000
+  const val MAX_SPEECH_ARTICULATION_JSON_CHARS = 1024
+  private val SPEECH_KEY_TO_COMPACT = mapOf(
+    "jo" to "jo", "jawOpen" to "jo",
+    "mc" to "mc", "mouthClose" to "mc",
+    "mf" to "mf", "mouthFunnel" to "mf",
+    "mp" to "mp", "mouthPucker" to "mp",
+    "mrl" to "mrl", "mouthRollLower" to "mrl",
+    "mru" to "mru", "mouthRollUpper" to "mru",
+    "mpr" to "mpr", "mouthPress" to "mpr",
+    "mst" to "mst", "mouthStretch" to "mst",
+    "msm" to "msm", "mouthSmile" to "msm",
+    "mld" to "mld", "mouthLowerDown" to "mld",
+    "muu" to "muu", "mouthUpperUp" to "muu",
+    "msu" to "msu", "mouthShrugUpper" to "msu",
+    "to" to "to", "tongueOut" to "to",
+    "biu" to "biu", "browInnerUp" to "biu",
+    "bou" to "bou", "browOuterUp" to "bou",
+    "cs" to "cs", "cheekSquint" to "cs",
+    "br" to "br", "breathInhale" to "br",
+    "ss" to "ss", "syllableStress" to "ss",
+    "rms" to "rms", "audioRms" to "rms",
+    "aa" to "aa", "ih" to "ih", "ou" to "ou", "ee" to "ee", "oh" to "oh"
+  )
   const val AR_WALK_MAX_X = 1.2f
   const val AR_WALK_MAX_Z = 0.8f
   const val BUNDLED_MODEL_URL_PREFIX = "https://appassets.androidplatform.net/assets/models/"
@@ -600,6 +625,44 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(normalizeTeacupStyle(styleId))
     return "window.CompanionBridge && window.CompanionBridge.setDeskTeacupStyle($quoted);"
   }
+
+  fun sanitizeSpeechArticulationJson(frameJson: String?): String {
+    if (frameJson.isNullOrBlank()) return "{}"
+    val trimmed = frameJson.trim()
+    if (trimmed.length > MAX_SPEECH_ARTICULATION_JSON_CHARS || trimmed.contains('<') || trimmed.contains('>')) {
+      return "{}"
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject ?: return "{}"
+    val canonicalValues = LinkedHashMap<String, Float>(parsed.size)
+    for ((k, v) in parsed) {
+      val compactKey = SPEECH_KEY_TO_COMPACT[k] ?: continue
+      val prim = v as? JsonPrimitive ?: continue
+      if (prim.isString) continue
+      val num = prim.floatOrNull ?: continue
+      if (!num.isFinite()) continue
+      val clamped = num.coerceIn(0f, 1f)
+      if (clamped <= 0.0005f) continue
+      val prev = canonicalValues[compactKey] ?: 0f
+      if (clamped > prev) canonicalValues[compactKey] = clamped
+    }
+    if (canonicalValues.isEmpty()) return "{}"
+    val sb = StringBuilder(trimmed.length.coerceAtMost(320))
+    sb.append('{')
+    var first = true
+    for ((k, clamped) in canonicalValues) {
+      if (!first) sb.append(',')
+      first = false
+      sb.append('"').append(k).append("\":").append(String.format(java.util.Locale.US, "%.3f", clamped))
+    }
+    sb.append('}')
+    return sb.toString()
+  }
+
+  fun buildSetSpeechArticulationFrame(frameJson: String): String {
+    val safeJson = sanitizeSpeechArticulationJson(frameJson)
+    val quoted = quote(safeJson)
+    return "window.CompanionBridge && window.CompanionBridge.setSpeechArticulationFrame($quoted);"
+  }
 }
 
 @Serializable
@@ -1089,6 +1152,14 @@ class VrmViewportController {
     val clean = MiyukiBridgeScriptBuilder.normalizeTeacupStyle(styleId)
     currentBackend()?.let { it.setDeskTeacupStyle(clean); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetDeskTeacupStyle(clean))
+  }
+
+  fun setSpeechArticulationFrame(frameJson: String) {
+    currentBackend()?.let { it.setSpeechArticulationFrame(frameJson); return }
+    // Check readiness BEFORE sanitizing/building JS so unready 20-30Hz frames incur zero JSON parse work
+    val ready = synchronized(lock) { webViewRef?.get() != null && isPageLoaded }
+    if (!ready) return
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetSpeechArticulationFrame(frameJson))
   }
 }
 

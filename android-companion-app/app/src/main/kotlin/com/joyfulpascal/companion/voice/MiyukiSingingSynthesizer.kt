@@ -3,6 +3,9 @@ package com.joyfulpascal.companion.voice
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -236,20 +239,25 @@ class MiyukiSingingController(
   private val onVisemeChanged: (String?, Float) -> Unit = { _, _ -> },
   private val onDuckSoundscape: (Boolean) -> Unit = {},
   private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
-  private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main
+  private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+  private val onSpeechArticulationFrame: (SpeechArticulationFrame?) -> Unit = {}
 ) {
   private val _uiState = MutableStateFlow(SingingUiState())
   val uiState: StateFlow<SingingUiState> = _uiState.asStateFlow()
 
   private var singingJob: Job? = null
   @Volatile private var isShutdown: Boolean = false
-  @Volatile private var activeGeneration: Long = 0L
+  private val activeGeneration = AtomicLong(0L)
+  private val latestSpeechFrame = AtomicReference<SpeechArticulationFrame?>(null)
+  private val speechDispatchPending = AtomicBoolean(false)
 
   fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) {
     if (isShutdown) return
     stopSinging()
 
-    val gen = ++activeGeneration
+    val gen = activeGeneration.incrementAndGet()
+    latestSpeechFrame.set(null)
+    speechDispatchPending.set(false)
     val song = SingingPcmSynthesizer.findSong(songId)
     val initialState = SingingUiState(
       isSinging = true,
@@ -272,15 +280,36 @@ class MiyukiSingingController(
       var lastViseme: String? = null
       var lastLyric = ""
       var lastVisemeEmitSec = -1f
+      var prevChunkRms = 0f
       var completedNaturally = false
       try {
         var offset = 0
-        while (isActive && !isShutdown && activeGeneration == gen && offset < pcm.size) {
+        while (isActive && !isShutdown && activeGeneration.get() == gen && offset < pcm.size) {
+          val len = minOf(chunkSize, pcm.size - offset)
           val elapsedSec = offset.toFloat() / SingingPcmSynthesizer.SAMPLE_RATE.toFloat()
           val (viseme, lyric) = SingingPcmSynthesizer.resolveActiveVisemeAndLyric(song, elapsedSec)
           val stateChanged = viseme != lastViseme || lyric != lastLyric
           // Refresh active singing viseme every ~0.20s so bridge.js explicitVisemeTimer (0.35s) never expires mid-note
           val needsVisemeKeepAlive = viseme != null && (elapsedSec - lastVisemeEmitSec) >= 0.20f
+
+          // Live 22.05 kHz vocal PCM acoustic analysis + note syllable consonant/vowel co-articulation (~21.5 Hz)
+          val acousticFeat = AcousticFeatureExtractor.extractFromPcm16(pcm, offset, len, SingingPcmSynthesizer.SAMPLE_RATE)
+          val acousticFrame = AcousticFeatureExtractor.evaluateFrameFromAcoustics(acousticFeat, prevChunkRms, "happy")
+          prevChunkRms = acousticFeat.rms
+          val singingArtFrame = buildSingingArticulationFrame(song, elapsedSec, acousticFrame)
+
+          // Coalesced non-blocking speech articulation dispatch so audioTrack.write never stalls on Main thread
+          latestSpeechFrame.set(singingArtFrame)
+          if (speechDispatchPending.compareAndSet(false, true)) {
+            scope.launch(mainDispatcher) {
+              speechDispatchPending.set(false)
+              val pendingFrame = latestSpeechFrame.getAndSet(null)
+              if (pendingFrame != null && !isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
+                onSpeechArticulationFrame(pendingFrame)
+              }
+            }
+          }
+
           if (stateChanged || needsVisemeKeepAlive) {
             lastViseme = viseme
             lastLyric = lyric
@@ -295,8 +324,8 @@ class MiyukiSingingController(
             if (stateChanged) {
               _uiState.value = next
             }
-            withContext(mainDispatcher) {
-              if (!isShutdown && activeGeneration == gen && _uiState.value.isSinging) {
+            scope.launch(mainDispatcher) {
+              if (!isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
                 if (stateChanged) {
                   onSingingStateChanged(next)
                 }
@@ -304,7 +333,6 @@ class MiyukiSingingController(
               }
             }
           }
-          val len = minOf(chunkSize, pcm.size - offset)
           if (audioTrack != null) {
             runCatching {
               audioTrack.write(pcm, offset, len, AudioTrack.WRITE_BLOCKING)
@@ -315,7 +343,7 @@ class MiyukiSingingController(
           }
           offset += len
         }
-        completedNaturally = isActive && !isShutdown && activeGeneration == gen
+        completedNaturally = isActive && !isShutdown && activeGeneration.get() == gen
       } finally {
         if (audioTrack != null) {
           runCatching {
@@ -328,8 +356,10 @@ class MiyukiSingingController(
           val stopped = _uiState.value.copy(isSinging = false, activeViseme = null)
           _uiState.value = stopped
           withContext(mainDispatcher) {
-            if (!isShutdown && activeGeneration == gen) {
+            if (!isShutdown && activeGeneration.get() == gen) {
+              latestSpeechFrame.set(null)
               onDuckSoundscape(false)
+              onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
               onVisemeChanged(null, 0f)
               onSingingStateChanged(stopped)
             }
@@ -339,8 +369,46 @@ class MiyukiSingingController(
     }
   }
 
+  internal fun buildSingingArticulationFrame(
+    song: SingingSongPreset,
+    elapsedSec: Float,
+    acousticFrame: SpeechArticulationFrame
+  ): SpeechArticulationFrame {
+    val noteIdx = song.notes.indexOfFirst {
+      elapsedSec >= it.startSeconds && elapsedSec < (it.startSeconds + it.durationSeconds)
+    }
+    if (noteIdx < 0) return SpeechArticulationFrame.ZERO
+    val note = song.notes[noteIdx]
+    val nextCls = if (noteIdx + 1 < song.notes.size) {
+      SpeechPhonemeCoarticulator.mapVisemeToken(SingingPcmSynthesizer.normalizeVowel(song.notes[noteIdx + 1].vowel))
+    } else {
+      ArticulationPhonemeClass.Silence
+    }
+    val localT = elapsedSec - note.startSeconds
+    var cls = SpeechPhonemeCoarticulator.mapVisemeToken(SingingPcmSynthesizer.normalizeVowel(note.vowel))
+    if (localT < 0.055f && note.syllable.isNotBlank()) {
+      val onset = SpeechPhonemeCoarticulator.extractTextCoarticulationSequence(note.syllable).firstOrNull()?.phonemeClass
+      if (onset != null && !SpeechPhonemeCoarticulator.isVowelClass(onset) && onset != ArticulationPhonemeClass.Silence) {
+        cls = onset
+      }
+    }
+    val pitchBoost = ((note.midiNote - 69).coerceAtLeast(0) / 14f).coerceIn(0f, 0.45f)
+    val phonemeFrame = SpeechPhonemeCoarticulator.buildFrameForPhoneme(
+      cls = cls,
+      intensity01 = 0.88f,
+      nextRoundness01 = SpeechPhonemeCoarticulator.getClassRoundness(nextCls),
+      nextOpenness01 = SpeechPhonemeCoarticulator.getClassOpenness(nextCls),
+      prosodyBoost01 = maxOf(pitchBoost, acousticFrame.syllableStress),
+      isQuestion = false,
+      isExclamation = pitchBoost >= 0.30f
+    )
+    return SpeechPhonemeCoarticulator.fusePhonemeWithAcoustics(phonemeFrame, acousticFrame, acousticWeight01 = 0.40f)
+  }
+
   fun stopSinging() {
-    activeGeneration++
+    val stopGen = activeGeneration.incrementAndGet()
+    latestSpeechFrame.set(null)
+    speechDispatchPending.set(false)
     val wasSinging = _uiState.value.isSinging || singingJob?.isActive == true
     singingJob?.cancel()
     singingJob = null
@@ -348,8 +416,16 @@ class MiyukiSingingController(
       val stopped = _uiState.value.copy(isSinging = false, activeViseme = null)
       _uiState.value = stopped
       onDuckSoundscape(false)
+      onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
       onVisemeChanged(null, 0f)
       onSingingStateChanged(stopped)
+      if (!isShutdown) {
+        scope.launch(mainDispatcher) {
+          if (!isShutdown && activeGeneration.get() == stopGen && !_uiState.value.isSinging) {
+            onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
+          }
+        }
+      }
     }
   }
 

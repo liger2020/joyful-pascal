@@ -16,7 +16,7 @@ namespace JoyfulPascal.Desktop.Voice
     /// on a dedicated STA worker thread in standalone Windows builds, and a silent no-op stub
     /// in the Unity Editor and headless tests.
     /// </summary>
-    public sealed class WindowsSapiVoice : IPitchVoiceProvider
+    public sealed class WindowsSapiVoice : IPitchVoiceProvider, IVisemeVoiceProvider
     {
         public const string PreferredVoiceName = "Microsoft Zira Desktop";
 
@@ -138,8 +138,11 @@ namespace JoyfulPascal.Desktop.Voice
         private volatile string _activeVoiceName;
         private bool _disposed;
 
+        private volatile int _currentVisemeId = -1;
+
         public bool IsSpeaking => _isSpeaking;
         public string ActiveVoiceName => _activeVoiceName;
+        public int CurrentVisemeId => _currentVisemeId;
 
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         private enum CommandKind
@@ -275,7 +278,11 @@ namespace JoyfulPascal.Desktop.Voice
 
             _commandGate.TryReplaceAndSignal(
                 new VoiceCommand(CommandKind.Speak, text.Trim(), rate, volume, pitch),
-                () => _isSpeaking = true);
+                () =>
+                {
+                    _currentVisemeId = -1;
+                    _isSpeaking = true;
+                });
         }
 
         public void Stop()
@@ -284,7 +291,11 @@ namespace JoyfulPascal.Desktop.Voice
 
             _commandGate.TryReplaceAndSignal(
                 new VoiceCommand(CommandKind.Stop),
-                () => _isSpeaking = false);
+                () =>
+                {
+                    _currentVisemeId = -1;
+                    _isSpeaking = false;
+                });
         }
 
         public void Dispose()
@@ -294,6 +305,7 @@ namespace JoyfulPascal.Desktop.Voice
                 () =>
                 {
                     _disposed = true;
+                    _currentVisemeId = -1;
                     _isSpeaking = false;
                 });
             if (!initiated) return;
@@ -370,11 +382,12 @@ namespace JoyfulPascal.Desktop.Voice
                 if (!hasCmd)
                 {
                     if (_commandGate.IsDisposed) return;
-                    int waitMs = _isSpeaking ? 40 : Timeout.Infinite;
+                    int waitMs = _isSpeaking ? 22 : Timeout.Infinite;
                     _commandGate.WaitOneSafe(waitMs);
 
-                    if (_isSpeaking && voice != null && !HasPendingCommands() && IsComVoiceDone(voice))
+                    if (_isSpeaking && voice != null && !HasPendingCommands() && PollComVoiceDone(voice))
                     {
+                        _currentVisemeId = -1;
                         SetSpeakingIfQueueEmpty(false);
                     }
                     continue;
@@ -382,12 +395,14 @@ namespace JoyfulPascal.Desktop.Voice
 
                 if (cmd.Kind == CommandKind.Quit)
                 {
+                    _currentVisemeId = -1;
                     _isSpeaking = false;
                     return;
                 }
 
                 if (voice == null)
                 {
+                    _currentVisemeId = -1;
                     SetSpeakingIfQueueEmpty(false);
                     continue;
                 }
@@ -395,6 +410,7 @@ namespace JoyfulPascal.Desktop.Voice
                 if (cmd.Kind == CommandKind.Stop)
                 {
                     voice.Speak(null, SpfAsync | SpfPurgeBeforeSpeak, out _);
+                    _currentVisemeId = -1;
                     SetSpeakingIfQueueEmpty(false);
                     continue;
                 }
@@ -415,6 +431,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void ExecuteSpeakCommand(ISpVoice voice, VoiceCommand cmd)
         {
+            _currentVisemeId = -1;
             int sapiRate = ConvertRateToSapiSpeed(cmd.Rate);
             ushort sapiVolume = ConvertVolumeToSapiPercent(cmd.Volume);
             int sapiPitch = ConvertPitchToSapiMiddle(cmd.Pitch);
@@ -443,7 +460,7 @@ namespace JoyfulPascal.Desktop.Voice
             SetSpeakingIfQueueEmpty(hr >= 0);
         }
 
-        private static bool IsComVoiceDone(ISpVoice voice)
+        private bool PollComVoiceDone(ISpVoice voice)
         {
             int hr = voice.GetStatus(out SpVoiceStatus status, out IntPtr bookmarkPtr);
             if (bookmarkPtr != IntPtr.Zero)
@@ -451,13 +468,16 @@ namespace JoyfulPascal.Desktop.Voice
                 Marshal.FreeCoTaskMem(bookmarkPtr);
             }
 
-            return hr < 0 || status.dwRunningState == SprsDone;
+            bool done = hr < 0 || status.dwRunningState == SprsDone;
+            _currentVisemeId = done ? -1 : status.VisemeId;
+            return done;
         }
 #else
         public WindowsSapiVoice()
         {
             _activeVoiceName = "Windows SAPI (Editor Stub)";
             _isSpeaking = false;
+            _currentVisemeId = -1;
         }
 
         public void Speak(string text, float rate, float volume)
@@ -469,17 +489,20 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_disposed) return;
             _isSpeaking = false;
+            _currentVisemeId = -1;
         }
 
         public void Stop()
         {
             _isSpeaking = false;
+            _currentVisemeId = -1;
         }
 
         public void Dispose()
         {
             _disposed = true;
             _isSpeaking = false;
+            _currentVisemeId = -1;
         }
 #endif
 

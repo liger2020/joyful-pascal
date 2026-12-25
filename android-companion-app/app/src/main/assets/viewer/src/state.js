@@ -66,6 +66,7 @@ export const viewerState = {
   outlineEnabled: true,
   isTPoseBind: true,
   hasArkit52Fallback: false,
+  arkit52MorphCount: 0,
 
   // Render profile, PostFX & PMREM HDRI IBL
   activeRenderStyleMode: 'Auto',
@@ -92,6 +93,7 @@ export const viewerState = {
   headPatTimer: 0,
   isSpeaking: false,
   explicitVisemeTimer: 0,
+  speechArticulationTimer: 0,
   livelinessPreset: 'natural',
   isListening: false,
   listeningIntensity: 0.0,
@@ -176,6 +178,7 @@ export const viewerState = {
   onStudioRoomLoadedFn: null,
   onDeskMemorySlotTapFn: null,
   onDeskPhotoWallThermalRefreshFn: null,
+  resetLipSyncCoarticulationFn: null,
 
   // AR Desk tap-to-walk state
   arWalk: {

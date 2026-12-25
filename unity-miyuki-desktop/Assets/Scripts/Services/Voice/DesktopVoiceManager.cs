@@ -87,6 +87,7 @@ namespace JoyfulPascal.Desktop.Voice
         private bool _lastPlaybackUsedSapiFallback;
         private string _lastBundledLineId = string.Empty;
         private readonly List<string> _vowelCadence = new List<string>(32);
+        private readonly List<CoarticulationCue> _coarticulationCues = new List<CoarticulationCue>(160);
         private readonly Queue<SpeechQueueItem> _speechQueue = new Queue<SpeechQueueItem>();
         private PrefetchedSpeechClip _prefetch;
         private long _queueGeneration;
@@ -141,6 +142,10 @@ namespace JoyfulPascal.Desktop.Voice
         private AudioClip _activeAudioClip;
         private float[] _activeClipSamples;
         private int _activeChannels;
+        private int _activeSampleRate = 24000;
+        private float _prevAcousticRms;
+        private string _activeSpeechEmotion = "neutral";
+        private bool _sawNonZeroSapiViseme;
         private PhonemeVisemeTimeline _activePhonemeTimeline;
 
         private bool _hasCompanionMoodProsody;
@@ -622,12 +627,13 @@ namespace JoyfulPascal.Desktop.Voice
             _preUtteranceBreathRemaining = 0f;
             _preUtteranceStartedAudio = false;
             _isSapiActive = false;
+            _sawNonZeroSapiViseme = false;
             _currentSpeechIsAmbient = false;
 
             _voiceProvider?.Stop();
             if (keepSpeakingChain)
             {
-                _bridge?.SetCoarticulatedVisemeTarget(null, 0f);
+                _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                 _bridge?.SetSpeaking(true);
             }
             else
@@ -714,7 +720,7 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 if (!AdvanceSpeechQueue())
                 {
-                    _bridge?.SetCoarticulatedVisemeTarget(null, 0f);
+                    _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                     _bridge?.SetSpeaking(false);
                 }
                 return;
@@ -738,7 +744,7 @@ namespace JoyfulPascal.Desktop.Voice
                 (CuratedVoiceCatalog.TryFindByLineId(curatedLineId, out CuratedVoiceEntry byIdCurated) ||
                  CuratedVoiceCatalog.TryMatchText(cleanEnglish, cleanJapanese, out byIdCurated)))
             {
-                TryStartBundledCuratedPlayback(byIdCurated, effectiveVolume, isAmbient, keepSpeakingChain);
+                TryStartBundledCuratedPlayback(byIdCurated, effectiveVolume, isAmbient, keepSpeakingChain, safeEmotion);
                 return;
             }
 
@@ -1131,6 +1137,9 @@ namespace JoyfulPascal.Desktop.Voice
             _ownsActiveAudioClip = true;
             _activeClipSamples = samples;
             _activeChannels = channels;
+            _activeSampleRate = Math.Max(8000, sampleRate);
+            _prevAcousticRms = 0f;
+            _activeSpeechEmotion = string.IsNullOrWhiteSpace(_pendingEmotion) ? "neutral" : _pendingEmotion;
             _activePhonemeTimeline = attachPhonemeTimeline ? _pendingPhonemeTimeline : null;
             _lastPlaybackUsedBundledClip = false;
             _lastPlaybackUsedSapiFallback = false;
@@ -1149,7 +1158,7 @@ namespace JoyfulPascal.Desktop.Voice
             _isNeuralAudioActive = true;
             _cadenceTimer = 0f;
             _bridge?.SetSpeaking(true);
-            _bridge?.SetCoarticulatedVisemeTarget("ou", 0.28f);
+            _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.CreateBreathInhale(0.45f));
 
             ClearPendingMetadata();
             TryStartNextPrefetch();
@@ -1159,7 +1168,8 @@ namespace JoyfulPascal.Desktop.Voice
             CuratedVoiceEntry curated,
             float effectiveVolume,
             bool isAmbient,
-            bool keepSpeakingChain)
+            bool keepSpeakingChain,
+            string emotion = "neutral")
         {
             if (curated == null) return false;
 
@@ -1185,8 +1195,13 @@ namespace JoyfulPascal.Desktop.Voice
             _currentSpeechIsAmbient = isAmbient;
             _activeAudioClip = clip;
             _ownsActiveAudioClip = false;
-            _activeClipSamples = null;
+            _activeClipSamples = TryExtractReadableClipSamples(clip);
             _activeChannels = Math.Max(1, clip.channels);
+            _activeSampleRate = Math.Max(8000, clip.frequency);
+            _prevAcousticRms = 0f;
+            _activeSpeechEmotion = !string.IsNullOrWhiteSpace(emotion)
+                ? emotion
+                : (string.IsNullOrWhiteSpace(_pendingEmotion) ? "neutral" : _pendingEmotion);
             _activePhonemeTimeline = timeline;
             _lastPlaybackUsedBundledClip = true;
             _lastPlaybackUsedSapiFallback = false;
@@ -1205,7 +1220,7 @@ namespace JoyfulPascal.Desktop.Voice
             _isNeuralAudioActive = true;
             _cadenceTimer = 0f;
             _bridge?.SetSpeaking(true);
-            _bridge?.SetCoarticulatedVisemeTarget("ou", 0.28f);
+            _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.CreateBreathInhale(0.45f));
             ClearPendingMetadata();
             return true;
         }
@@ -1234,6 +1249,7 @@ namespace JoyfulPascal.Desktop.Voice
             BuildVowelCadence(text);
             _cadenceTimer = 0f;
             _sapiElapsed = 0f;
+            _sawNonZeroSapiViseme = false;
             _lastPlaybackUsedBundledClip = false;
             _lastPlaybackUsedSapiFallback = true;
             _lastBundledLineId = string.Empty;
@@ -1271,6 +1287,67 @@ namespace JoyfulPascal.Desktop.Voice
             _sapiElapsed += dt;
             _cadenceTimer += dt;
 
+            if (_voiceProvider is IVisemeVoiceProvider visemeProvider && visemeProvider.CurrentVisemeId >= 0)
+            {
+                int visId = visemeProvider.CurrentVisemeId;
+                if (visId > 0) _sawNonZeroSapiViseme = true;
+                if (_sawNonZeroSapiViseme)
+                {
+                    ArticulationPhonemeClass sapiCls = SpeechPhonemeCoarticulator.MapSapiVisemeId(visId);
+                    if (sapiCls == ArticulationPhonemeClass.Silence)
+                    {
+                        _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
+                        return;
+                    }
+                    float env = 0.72f + 0.24f * Mathf.Abs(Mathf.Sin(_sapiElapsed * 12f));
+                    bool cueQuestion = false;
+                    bool cueExclaim = false;
+                    float prosody = 0f;
+                    if (_coarticulationCues.Count > 0)
+                    {
+                        int pIdx = Mathf.FloorToInt(_cadenceTimer / (SapiCadenceStepSeconds * 0.85f)) % _coarticulationCues.Count;
+                        CoarticulationCue pc = _coarticulationCues[pIdx];
+                        cueQuestion = pc.IsQuestion;
+                        cueExclaim = pc.IsExclamation;
+                        prosody = pc.ProsodyBoost;
+                    }
+                    SpeechArticulationFrame sapiFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                        sapiCls, env, 0f, 0f, prosody, cueQuestion, cueExclaim);
+                    _bridge?.SetSpeechArticulationTarget(in sapiFrame);
+                    return;
+                }
+            }
+
+            if (_coarticulationCues.Count > 0)
+            {
+                int cueIdx = Mathf.FloorToInt(_cadenceTimer / (SapiCadenceStepSeconds * 0.85f)) % _coarticulationCues.Count;
+                CoarticulationCue cue = _coarticulationCues[cueIdx];
+                if (cue.Class == ArticulationPhonemeClass.Silence)
+                {
+                    _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
+                    return;
+                }
+                float nextRound = 0f;
+                float nextOpen = 0f;
+                if (cueIdx + 1 < _coarticulationCues.Count)
+                {
+                    ArticulationPhonemeClass nextCls = _coarticulationCues[cueIdx + 1].Class;
+                    nextRound = SpeechPhonemeCoarticulator.GetClassRoundness(nextCls);
+                    nextOpen = SpeechPhonemeCoarticulator.GetClassOpenness(nextCls);
+                }
+                float envelope = 0.62f + 0.30f * Mathf.Abs(Mathf.Sin(_sapiElapsed * 14f));
+                SpeechArticulationFrame cueFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                    cue.Class,
+                    cue.Intensity * envelope,
+                    nextRound,
+                    nextOpen,
+                    cue.ProsodyBoost,
+                    cue.IsQuestion,
+                    cue.IsExclamation);
+                _bridge?.SetSpeechArticulationTarget(in cueFrame);
+                return;
+            }
+
             int index = _vowelCadence.Count > 0
                 ? Mathf.FloorToInt(_cadenceTimer / SapiCadenceStepSeconds) % _vowelCadence.Count
                 : 0;
@@ -1278,12 +1355,13 @@ namespace JoyfulPascal.Desktop.Voice
 
             if (string.IsNullOrEmpty(vowel))
             {
-                _bridge?.SetCoarticulatedVisemeTarget(null, 0f);
+                _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                 return;
             }
 
-            float envelope = 0.55f + 0.35f * Mathf.Abs(Mathf.Sin(_sapiElapsed * 14f));
-            _bridge?.SetCoarticulatedVisemeTarget(vowel, envelope);
+            float fallbackEnv = 0.55f + 0.35f * Mathf.Abs(Mathf.Sin(_sapiElapsed * 14f));
+            SpeechArticulationFrame fallbackFrame = SpeechArticulationFrame.FromSingleViseme(vowel, fallbackEnv);
+            _bridge?.SetSpeechArticulationTarget(in fallbackFrame);
         }
 
         private void TickNeuralLipSync(float dt)
@@ -1292,8 +1370,8 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 _preUtteranceBreathRemaining = Mathf.Max(0f, _preUtteranceBreathRemaining - dt);
                 float norm = 1f - (_preUtteranceBreathRemaining / PreUtteranceBreathSeconds);
-                float breathWeight = 0.22f + 0.12f * Mathf.Sin(Mathf.Clamp01(norm) * Mathf.PI);
-                _bridge?.SetCoarticulatedVisemeTarget("ou", breathWeight);
+                float breathWeight = 0.36f + 0.24f * Mathf.Sin(Mathf.Clamp01(norm) * Mathf.PI);
+                _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.CreateBreathInhale(breathWeight));
                 if (_preUtteranceBreathRemaining <= 0f)
                 {
                     _preUtteranceStartedAudio = true;
@@ -1328,63 +1406,80 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _cadenceTimer += dt;
-            ComputeActiveAcousticFeatures(out float rms, out float zcr, out float hfRatio);
+            AcousticSpeechFeatures features = _activeClipSamples != null && _activeClipSamples.Length > 0
+                ? AcousticFeatureExtractor.ExtractFromPcm(_activeClipSamples, _audioSource.timeSamples, _activeChannels, _activeSampleRate)
+                : default;
+            SpeechArticulationFrame acousticFrame = AcousticFeatureExtractor.EvaluateFrameFromAcoustics(in features, _prevAcousticRms, _activeSpeechEmotion);
+            _prevAcousticRms = features.Rms;
 
             if (_activePhonemeTimeline != null && _activePhonemeTimeline.Count > 0)
             {
-                if (_activePhonemeTimeline.SampleAt(_audioSource.time, out string viseme, out float baseWeight) &&
-                    !string.IsNullOrEmpty(viseme) &&
-                    baseWeight > 0f)
+                if (_activePhonemeTimeline.SampleAtWithConsonant(_audioSource.time, out string viseme, out string consonant, out float baseWeight, out string nextViseme))
                 {
-                    float rmsFactor = _activeClipSamples != null
-                        ? Mathf.Lerp(0.65f, 1.0f, Mathf.Clamp01(rms * 4.5f))
-                        : 1.0f;
-                    _bridge?.SetCoarticulatedVisemeTarget(viseme, Mathf.Clamp01(baseWeight * rmsFactor));
+                    ArticulationPhonemeClass cls = !string.IsNullOrEmpty(viseme) && baseWeight > 0f
+                        ? SpeechPhonemeCoarticulator.MapVisemeToken(viseme)
+                        : SpeechPhonemeCoarticulator.MapVoiceVoxConsonant(consonant);
+                    ArticulationPhonemeClass nextCls = SpeechPhonemeCoarticulator.MapVisemeToken(nextViseme);
+                    float nextRound = SpeechPhonemeCoarticulator.GetClassRoundness(nextCls);
+                    float nextOpen = SpeechPhonemeCoarticulator.GetClassOpenness(nextCls);
+                    float effIntensity = !string.IsNullOrEmpty(viseme) && baseWeight > 0f ? baseWeight : 0.78f;
+                    SpeechArticulationFrame phonemeFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                        cls,
+                        effIntensity,
+                        nextRound,
+                        nextOpen,
+                        acousticFrame.SyllableStress);
+                    SpeechArticulationFrame fused = _activeClipSamples != null
+                        ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in phonemeFrame, in acousticFrame, acousticWeight01: 0.35f)
+                        : phonemeFrame;
+                    _bridge?.SetSpeechArticulationTarget(in fused);
                 }
                 else
                 {
-                    _bridge?.SetCoarticulatedVisemeTarget(null, 0f);
+                    _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                 }
                 return;
             }
 
-            if (rms < 0.015f)
+            if (_activeClipSamples != null && features.Rms < 0.014f)
             {
-                _bridge?.SetCoarticulatedVisemeTarget(null, 0f);
+                _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                 return;
             }
 
-            float weight = Mathf.Clamp01(rms * 4.5f);
-            string vowel;
-            if (rms > 0.16f && zcr < 0.14f)
+            // Live EN Kokoro PCM: fuse 6-band spectral acoustics with text phoneme co-articulation (bilabials, f/v, ?/! prosody)
+            if (_coarticulationCues.Count > 0 && _activeAudioClip.length > 0.05f)
             {
-                vowel = "aa";
-            }
-            else if (hfRatio > 0.45f || zcr > 0.22f)
-            {
-                int brightIdx = Mathf.FloorToInt(_cadenceTimer / 0.10f) % 2;
-                vowel = brightIdx == 0 ? "ih" : "ee";
-            }
-            else if (rms > 0.06f && zcr < 0.085f)
-            {
-                vowel = "oh";
-            }
-            else if (zcr < 0.06f)
-            {
-                vowel = "ou";
-            }
-            else if (_vowelCadence.Count > 0)
-            {
-                int cadIdx = Mathf.FloorToInt(_cadenceTimer / 0.11f) % _vowelCadence.Count;
-                vowel = string.IsNullOrEmpty(_vowelCadence[cadIdx]) ? "oh" : _vowelCadence[cadIdx];
-            }
-            else
-            {
-                int vowelIdx = Mathf.FloorToInt(_cadenceTimer / 0.11f) % VisemeCycle.Length;
-                vowel = VisemeCycle[vowelIdx];
+                float progress = Mathf.Clamp01(_audioSource.time / _activeAudioClip.length);
+                int cueIdx = Math.Clamp((int)(progress * _coarticulationCues.Count), 0, _coarticulationCues.Count - 1);
+                CoarticulationCue cue = _coarticulationCues[cueIdx];
+                if (cue.Class != ArticulationPhonemeClass.Silence)
+                {
+                    float nextRound = 0f;
+                    float nextOpen = 0f;
+                    if (cueIdx + 1 < _coarticulationCues.Count)
+                    {
+                        ArticulationPhonemeClass nextCls = _coarticulationCues[cueIdx + 1].Class;
+                        nextRound = SpeechPhonemeCoarticulator.GetClassRoundness(nextCls);
+                        nextOpen = SpeechPhonemeCoarticulator.GetClassOpenness(nextCls);
+                    }
+                    SpeechArticulationFrame cueFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                        cue.Class,
+                        cue.Intensity,
+                        nextRound,
+                        nextOpen,
+                        Mathf.Max(cue.ProsodyBoost, acousticFrame.SyllableStress),
+                        cue.IsQuestion,
+                        cue.IsExclamation);
+                    SpeechArticulationFrame fused = _activeClipSamples != null
+                        ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in cueFrame, in acousticFrame, acousticWeight01: 0.55f)
+                        : cueFrame;
+                    _bridge?.SetSpeechArticulationTarget(in fused);
+                    return;
+                }
             }
 
-            _bridge?.SetCoarticulatedVisemeTarget(vowel, weight);
+            _bridge?.SetSpeechArticulationTarget(in acousticFrame);
         }
 
         private void HandleUtteranceFinished()
@@ -1395,7 +1490,7 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _currentSpeechIsAmbient = false;
-            _bridge?.SetCoarticulatedVisemeTarget(null, 0f);
+            _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
             _bridge?.SetSpeaking(false);
         }
 
@@ -1424,6 +1519,9 @@ namespace JoyfulPascal.Desktop.Voice
                             _ownsActiveAudioClip = true;
                             _activeClipSamples = ready.Samples;
                             _activeChannels = ready.Channels;
+                            _activeSampleRate = ready.Clip != null ? Math.Max(8000, ready.Clip.frequency) : 24000;
+                            _prevAcousticRms = 0f;
+                            _activeSpeechEmotion = string.IsNullOrWhiteSpace(next.Emotion) ? "neutral" : next.Emotion;
                             _activePhonemeTimeline = ready.IsVoiceVox ? ready.PhonemeTimeline : null;
                             _preUtteranceBreathRemaining = 0f;
                             _preUtteranceStartedAudio = true;
@@ -1685,54 +1783,28 @@ namespace JoyfulPascal.Desktop.Voice
             _prefetch = null;
         }
 
-        private void ComputeActiveAcousticFeatures(out float rms, out float zcr, out float hfRatio)
+        private static float[] TryExtractReadableClipSamples(AudioClip clip)
         {
-            rms = 0f;
-            zcr = 0f;
-            hfRatio = 0f;
-            if (_activeClipSamples == null || _activeClipSamples.Length == 0 || _audioSource == null)
+            if (clip == null || clip.samples <= 0 || clip.channels <= 0) return null;
+            if (clip.loadType != AudioClipLoadType.DecompressOnLoad) return null;
+            if (clip.loadState != AudioDataLoadState.Loaded) return null;
+            long totalSamples = (long)clip.samples * clip.channels;
+            if (totalSamples <= 0 || totalSamples > 2_400_000L) return null;
+            try
             {
-                return;
+                var buffer = new float[(int)totalSamples];
+                return clip.GetData(buffer, 0) ? buffer : null;
             }
-
-            int channels = Math.Max(1, _activeChannels);
-            int startSample = Math.Clamp(_audioSource.timeSamples * channels, 0, _activeClipSamples.Length - 1);
-            int window = Math.Min(512 * channels, _activeClipSamples.Length - startSample);
-            if (window <= 0) return;
-
-            double sumSquares = 0d;
-            double sumAbs = 0d;
-            double sumDiff = 0d;
-            int crossings = 0;
-            int sampleCount = 0;
-            float prev = _activeClipSamples[startSample];
-
-            for (int i = 0; i < window; i += channels)
+            catch (Exception)
             {
-                float s = _activeClipSamples[startSample + i];
-                sumSquares += s * s;
-                sumAbs += Math.Abs(s);
-                if (sampleCount > 0)
-                {
-                    sumDiff += Math.Abs(s - prev);
-                    if ((s >= 0f && prev < 0f) || (s < 0f && prev >= 0f))
-                    {
-                        crossings++;
-                    }
-                }
-                prev = s;
-                sampleCount++;
+                return null;
             }
-
-            if (sampleCount <= 0) return;
-            rms = Mathf.Sqrt((float)(sumSquares / sampleCount));
-            zcr = sampleCount > 1 ? crossings / (float)(sampleCount - 1) : 0f;
-            hfRatio = sumAbs > 1e-6d ? (float)(sumDiff / sumAbs) : 0f;
         }
 
         private void BuildVowelCadence(string text)
         {
             _vowelCadence.Clear();
+            SpeechPhonemeCoarticulator.ExtractTextCoarticulationSequence(text, _coarticulationCues);
             if (string.IsNullOrEmpty(text))
             {
                 _vowelCadence.Add("aa");
@@ -1898,6 +1970,7 @@ namespace JoyfulPascal.Desktop.Voice
             _ownsActiveAudioClip = false;
             _activeClipSamples = null;
             _activeChannels = 0;
+            _prevAcousticRms = 0f;
         }
 
         private static string NormalizeSpokenText(string rawText)

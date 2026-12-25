@@ -11,6 +11,7 @@ import { loadStudioRoom } from './rooms.js';
 import { registerArWalkHooks } from './arWalk.js';
 import { registerInteractivePlayHooks } from './interactivePlay.js';
 import { registerDeskPhotoWallHooks } from './deskPhotoWall.js';
+import { resetLipSyncCoarticulation } from './lipSyncCoarticulation.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -19,6 +20,7 @@ viewerState.fadeToActionFn = fadeToAction;
 registerArWalkHooks();
 registerInteractivePlayHooks();
 registerDeskPhotoWallHooks();
+viewerState.resetLipSyncCoarticulationFn = resetLipSyncCoarticulation;
 installCompanionBridge();
 attachPointerListeners(renderer);
 attachResizeListener();

@@ -374,6 +374,10 @@ namespace JoyfulPascal.Desktop.Voice
         private GameObject _vocalHostGo;
         private AudioSource _vocalAudioSource;
         private AudioClip _activeVocalClip;
+        private float[] _activeVocalSamples;
+        private int _activeVocalChannels = 1;
+        private int _activeVocalSampleRate = 24000;
+        private float _prevVocalRms;
         private SingingSongPreset _activeSong;
         private PhonemeVisemeTimeline _activeTimeline = PhonemeVisemeTimeline.Empty;
         private string _loopbackEndpointUrl = string.Empty;
@@ -530,6 +534,10 @@ namespace JoyfulPascal.Desktop.Voice
             int frameCount = synth.Samples.Length / channels;
             _activeVocalClip = AudioClip.Create($"MiyukiVocal_{song.SongId}", frameCount, channels, synth.SampleRate, false);
             _activeVocalClip.SetData(synth.Samples, 0);
+            _activeVocalSamples = synth.Samples;
+            _activeVocalChannels = channels;
+            _activeVocalSampleRate = Math.Max(8000, synth.SampleRate);
+            _prevVocalRms = 0f;
 
             _activeTimeline = synth.Timeline ?? PhonemeVisemeTimeline.Empty;
             _state.IsSinging = true;
@@ -787,20 +795,45 @@ namespace JoyfulPascal.Desktop.Voice
                 _state.NextLyricLine = next;
             }
 
-            if (_activeTimeline != null && _activeTimeline.SampleAt(timeSec, out string vowel, out float weight))
+            AcousticSpeechFeatures vocalFeat = _activeVocalSamples != null && _activeVocalSamples.Length > 0
+                ? AcousticFeatureExtractor.ExtractFromPcm(
+                    _activeVocalSamples,
+                    (int)(Math.Max(0f, timeSec) * _activeVocalSampleRate),
+                    _activeVocalChannels,
+                    _activeVocalSampleRate)
+                : default;
+            SpeechArticulationFrame acousticFrame = AcousticFeatureExtractor.EvaluateFrameFromAcoustics(in vocalFeat, _prevVocalRms, "happy");
+            _prevVocalRms = vocalFeat.Rms;
+
+            if (_activeTimeline != null && _activeTimeline.SampleAtWithConsonant(timeSec, out string vowel, out string consonant, out float weight, out string nextVowel))
             {
                 float pulse = 0.85f + 0.15f * Mathf.Sin(timeSec * 11f);
                 float finalWeight = Mathf.Clamp01(weight * pulse);
-                _state.ActiveViseme = vowel;
+                _state.ActiveViseme = vowel ?? string.Empty;
                 _state.ActiveVisemeWeight = finalWeight;
                 _bridge?.SetSpeaking(true);
-                _bridge?.SetCoarticulatedVisemeTarget(vowel, finalWeight);
+
+                ArticulationPhonemeClass cls = !string.IsNullOrEmpty(vowel) && weight > 0f
+                    ? SpeechPhonemeCoarticulator.MapVisemeToken(vowel)
+                    : SpeechPhonemeCoarticulator.MapVoiceVoxConsonant(consonant);
+                ArticulationPhonemeClass nextCls = SpeechPhonemeCoarticulator.MapVisemeToken(nextVowel);
+                SpeechArticulationFrame noteFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                    cls,
+                    Math.Max(finalWeight, 0.72f),
+                    SpeechPhonemeCoarticulator.GetClassRoundness(nextCls),
+                    SpeechPhonemeCoarticulator.GetClassOpenness(nextCls),
+                    prosodyBoost01: 0.22f);
+                SpeechArticulationFrame fused = _activeVocalSamples != null
+                    ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in noteFrame, in acousticFrame, acousticWeight01: 0.35f)
+                    : noteFrame;
+                _bridge?.SetSpeechArticulationTarget(in fused);
             }
             else
             {
                 _state.ActiveViseme = string.Empty;
                 _state.ActiveVisemeWeight = 0f;
-                _bridge?.SetCoarticulatedVisemeTarget("aa", 0.08f);
+                SpeechArticulationFrame restBreath = SpeechArticulationFrame.CreateBreathInhale(0.24f);
+                _bridge?.SetSpeechArticulationTarget(in restBreath);
             }
 
             // Singing micro-expressions: upbeat softCatSmile or lullaby sleepyHalfLid
@@ -859,7 +892,7 @@ namespace JoyfulPascal.Desktop.Voice
                 _bridge.SetMicroExpression("sleepyHalfLid", 0f);
                 if (clearBridgeSpeech && !_isTtsSpeakingProbe())
                 {
-                    _bridge.SetCoarticulatedVisemeTarget("aa", 0f);
+                    _bridge.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                     _bridge.SetSpeaking(false);
                 }
             }
@@ -907,6 +940,8 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void ReleaseActiveClip()
         {
+            _activeVocalSamples = null;
+            _prevVocalRms = 0f;
             if (_activeVocalClip == null) return;
             if (Application.isPlaying) UnityEngine.Object.Destroy(_activeVocalClip);
             else UnityEngine.Object.DestroyImmediate(_activeVocalClip);

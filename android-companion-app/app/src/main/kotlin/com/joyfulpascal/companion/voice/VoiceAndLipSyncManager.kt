@@ -44,7 +44,8 @@ class VoiceAndLipSyncManager(
   private val onPartialTranscript: (String) -> Unit,
   private val onFinalTranscript: (String) -> Unit,
   private val onVoiceError: (String) -> Unit,
-  private val onListeningRmsChanged: (Float) -> Unit = {}
+  private val onListeningRmsChanged: (Float) -> Unit = {},
+  private val onSpeechArticulationFrame: (SpeechArticulationFrame?) -> Unit = {}
 ) {
 
   companion object {
@@ -71,6 +72,73 @@ class VoiceAndLipSyncManager(
     ): CompanionVoiceProsodyModifiers {
       return CompanionBondAndRoutineEngine.computeVoiceProsodyModifiers(mood, energy01)
     }
+
+    internal fun buildWordCoarticulationFrames(
+      fullText: String,
+      start: Int,
+      end: Int
+    ): List<SpeechArticulationFrame> {
+      if (fullText.isEmpty() || start !in 0 until fullText.length) {
+        return listOf(SpeechArticulationFrame.ZERO)
+      }
+      val safeEnd = end.coerceIn(start + 1, fullText.length)
+      var scanEnd = safeEnd
+      while (scanEnd < fullText.length && fullText[scanEnd] in "?!？！.,。、…") {
+        scanEnd++
+      }
+      val snippet = fullText.substring(start, scanEnd)
+      val cues = SpeechPhonemeCoarticulator.extractTextCoarticulationSequence(snippet)
+      if (cues.isEmpty()) {
+        if (snippet.none { it.isLetterOrDigit() }) {
+          return listOf(SpeechArticulationFrame.ZERO)
+        }
+        val lower = fullText.substring(start, safeEnd).lowercase(Locale.US)
+        val dom = when {
+          lower.contains("oo") || lower.contains("ou") || lower.contains("u") || lower.contains("w") -> "ou"
+          lower.contains("ee") || lower.contains("ea") || lower.contains("i") || lower.contains("y") -> "ih"
+          lower.contains("oh") || lower.contains("oa") || lower.contains("o") -> "oh"
+          lower.contains("a") -> "aa"
+          lower.contains("e") -> "ee"
+          else -> "aa"
+        }
+        return listOf(
+          SpeechPhonemeCoarticulator.buildFrameForPhoneme(
+            SpeechPhonemeCoarticulator.mapVisemeToken(dom),
+            intensity01 = 0.85f
+          )
+        )
+      }
+      val bounded = if (cues.size <= 6) {
+        cues
+      } else {
+        // Stride-sample long words while preserving both onset consonant and trailing sentence prosody
+        val sampled = ArrayList<CoarticulationCue>(6)
+        val lastIdx = cues.lastIndex
+        for (slot in 0 until 6) {
+          val srcIdx = ((slot.toFloat() / 5f) * lastIdx).toInt().coerceIn(0, lastIdx)
+          sampled.add(cues[srcIdx])
+        }
+        sampled
+      }
+      val out = ArrayList<SpeechArticulationFrame>(bounded.size)
+      for (i in bounded.indices) {
+        val cue = bounded[i]
+        val nextCls = if (i + 1 < bounded.size) bounded[i + 1].phonemeClass else ArticulationPhonemeClass.Silence
+        val intensity = if (i == 0) (cue.intensity * 1.06f).coerceIn(0f, 1f) else cue.intensity
+        out.add(
+          SpeechPhonemeCoarticulator.buildFrameForPhoneme(
+            cls = cue.phonemeClass,
+            intensity01 = intensity,
+            nextRoundness01 = SpeechPhonemeCoarticulator.getClassRoundness(nextCls),
+            nextOpenness01 = SpeechPhonemeCoarticulator.getClassOpenness(nextCls),
+            prosodyBoost01 = cue.prosodyBoost,
+            isQuestion = cue.isQuestion,
+            isExclamation = cue.isExclamation
+          )
+        )
+      }
+      return out
+    }
   }
 
   private data class QueuedSpeech(
@@ -93,9 +161,14 @@ class VoiceAndLipSyncManager(
   @Volatile private var isShutdown = false
   @Volatile private var isStoppingRecognitionManually = false
   private val speechGeneration = AtomicLong(0L)
+  private data class UtteranceEntry(
+    val text: String,
+    val generation: Long
+  )
+
   private val pendingSpeechLock = Any()
   private val pendingSpeechQueue = ArrayDeque<QueuedSpeech>()
-  private val activeUtterances = ConcurrentHashMap<String, String>()
+  private val activeUtterances = ConcurrentHashMap<String, UtteranceEntry>()
   private val lipSyncFallbackJob = AtomicReference<Job?>(null)
   private val wordSubStepJob = AtomicReference<Job?>(null)
   @Volatile private var lastRangeVisemeTimestampMs: Long = 0L
@@ -162,36 +235,39 @@ class VoiceAndLipSyncManager(
         applyActiveVoiceToTtsEngine()
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
           override fun onStart(utteranceId: String?) {
-            val gen = speechGeneration.get()
+            val entry = utteranceId?.let { activeUtterances[it] } ?: return
+            val gen = entry.generation
+            if (isShutdown || speechGeneration.get() != gen) return
             wordSubStepJob.getAndSet(null)?.cancel()
             scope.launch(Dispatchers.Main) {
               if (!isShutdown && speechGeneration.get() == gen) {
                 onSpeakingStateChanged(true)
+                onSpeechArticulationFrame(SpeechArticulationFrame.createBreathInhale(0.45f))
               }
             }
-            val text = utteranceId?.let { activeUtterances[it] }.orEmpty()
-            startPhonemeCadenceJob(text, generation = gen)
+            startPhonemeCadenceJob(entry.text, generation = gen, initialBreathDelayMs = 48L)
           }
 
           override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-            val gen = speechGeneration.get()
-            val fullText = utteranceId?.let { activeUtterances[it] } ?: return
-            if (isShutdown) return
+            val entry = utteranceId?.let { activeUtterances[it] } ?: return
+            val gen = entry.generation
+            val fullText = entry.text
+            if (isShutdown || speechGeneration.get() != gen) return
             if (start in 0 until fullText.length) {
               val safeEnd = end.coerceIn(start + 1, fullText.length)
-              val word = fullText.substring(start, safeEnd)
-              val stepVowels = extractWordVowelSequence(word)
+              val stepFrames = buildWordCoarticulationFrames(fullText, start, safeEnd)
               lastRangeVisemeTimestampMs = System.currentTimeMillis()
               val subJob = scope.launch(Dispatchers.Main) {
-                for ((idx, vowel) in stepVowels.withIndex()) {
+                for ((idx, artFrame) in stepFrames.withIndex()) {
                   if (!isActive || isShutdown || speechGeneration.get() != gen || !activeUtterances.containsKey(utteranceId)) {
                     break
                   }
                   lastRangeVisemeTimestampMs = System.currentTimeMillis()
-                  val weight = if (idx == 0) 0.90f else 0.78f
-                  onVisemeChanged(vowel, weight)
-                  if (idx < stepVowels.lastIndex) {
-                    delay(65L)
+                  val (domVowel, domWeight) = artFrame.dominantViseme()
+                  onSpeechArticulationFrame(artFrame)
+                  onVisemeChanged(domVowel, if (domVowel != null) domWeight.coerceAtLeast(0.55f) else 0f)
+                  if (idx < stepFrames.lastIndex) {
+                    delay(42L)
                   }
                 }
               }
@@ -205,10 +281,10 @@ class VoiceAndLipSyncManager(
           override fun onDone(utteranceId: String?) {
             utteranceId?.let { activeUtterances.remove(it) }
             if (activeUtterances.isEmpty()) {
-              speechGeneration.incrementAndGet()
+              val nextGen = speechGeneration.incrementAndGet()
               wordSubStepJob.getAndSet(null)?.cancel()
               abandonAudioFocus()
-              stopPhonemeCadenceJob()
+              stopPhonemeCadenceJob(nextGen)
             }
           }
 
@@ -216,20 +292,20 @@ class VoiceAndLipSyncManager(
           override fun onError(utteranceId: String?) {
             utteranceId?.let { activeUtterances.remove(it) }
             if (activeUtterances.isEmpty()) {
-              speechGeneration.incrementAndGet()
+              val nextGen = speechGeneration.incrementAndGet()
               wordSubStepJob.getAndSet(null)?.cancel()
               abandonAudioFocus()
-              stopPhonemeCadenceJob()
+              stopPhonemeCadenceJob(nextGen)
             }
           }
 
           override fun onStop(utteranceId: String?, interrupted: Boolean) {
             utteranceId?.let { activeUtterances.remove(it) }
             if (activeUtterances.isEmpty()) {
-              speechGeneration.incrementAndGet()
+              val nextGen = speechGeneration.incrementAndGet()
               wordSubStepJob.getAndSet(null)?.cancel()
               abandonAudioFocus()
-              stopPhonemeCadenceJob()
+              stopPhonemeCadenceJob(nextGen)
             }
           }
         })
@@ -361,20 +437,21 @@ class VoiceAndLipSyncManager(
 
     tts?.setSpeechRate((rate * activeRateScale * activeMoodRateMultiplier).coerceIn(0.6f, 1.8f))
     tts?.setPitch((pitch * activePitchScale * activeMoodPitchMultiplier).coerceIn(0.6f, 1.6f))
+    val utteranceGen = speechGeneration.get()
     val utteranceId = "utt_${UUID.randomUUID()}"
-    activeUtterances[utteranceId] = clean
+    activeUtterances[utteranceId] = UtteranceEntry(clean, utteranceGen)
     val queueMode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
     val result = tts?.speak(clean, queueMode, null, utteranceId) ?: TextToSpeech.ERROR
     if (result == TextToSpeech.ERROR) {
       activeUtterances.remove(utteranceId)
       if (activeUtterances.isEmpty()) {
-        startPhonemeCadenceJob(clean, autoStopAfterMs = autoStopMs, generation = speechGeneration.get())
+        startPhonemeCadenceJob(clean, autoStopAfterMs = autoStopMs, generation = utteranceGen)
       }
     }
   }
 
   fun stopSpeaking() {
-    speechGeneration.incrementAndGet()
+    val nextGen = speechGeneration.incrementAndGet()
     synchronized(pendingSpeechLock) {
       pendingSpeechQueue.clear()
     }
@@ -382,19 +459,24 @@ class VoiceAndLipSyncManager(
     runCatching { tts?.stop() }
     activeUtterances.clear()
     abandonAudioFocus()
-    stopPhonemeCadenceJob()
+    stopPhonemeCadenceJob(nextGen)
   }
 
   private fun startPhonemeCadenceJob(
     text: String,
     autoStopAfterMs: Long? = null,
-    generation: Long = speechGeneration.get()
+    generation: Long = speechGeneration.get(),
+    initialBreathDelayMs: Long = 0L
   ) {
     lastRangeVisemeTimestampMs = 0L
+    val cues = SpeechPhonemeCoarticulator.extractTextCoarticulationSequence(text)
     val vowels = extractVowelSequence(text)
     val newJob = scope.launch(Dispatchers.Main) {
       if (isShutdown || speechGeneration.get() != generation) return@launch
       onSpeakingStateChanged(true)
+      if (initialBreathDelayMs > 0L) {
+        delay(initialBreathDelayMs)
+      }
       val startTime = System.currentTimeMillis()
       var idx = 0
       while (isActive && !isShutdown && speechGeneration.get() == generation) {
@@ -406,14 +488,39 @@ class VoiceAndLipSyncManager(
         // The synthetic cadence loop only emits if no onRangeStart event occurred recently (>= 300ms)
         // or if onRangeStart is not supported by the platform TTS (lastRangeVisemeTimestampMs == 0L).
         if (lastRangeVisemeTimestampMs == 0L || timeSinceLastRangeViseme >= 300L) {
-          val v = vowels[idx % vowels.size]
-          val weight = 0.55f + (idx % 3) * 0.16f
-          onVisemeChanged(v, weight)
+          if (cues.isNotEmpty()) {
+            val cueIdx = idx % cues.size
+            val cue = cues[cueIdx]
+            val nextCls = if (cueIdx + 1 < cues.size) cues[cueIdx + 1].phonemeClass else ArticulationPhonemeClass.Silence
+            val env = 0.72f + (idx % 3) * 0.10f
+            val artFrame = SpeechPhonemeCoarticulator.buildFrameForPhoneme(
+              cls = cue.phonemeClass,
+              intensity01 = (cue.intensity * env).coerceIn(0f, 1f),
+              nextRoundness01 = SpeechPhonemeCoarticulator.getClassRoundness(nextCls),
+              nextOpenness01 = SpeechPhonemeCoarticulator.getClassOpenness(nextCls),
+              prosodyBoost01 = cue.prosodyBoost,
+              isQuestion = cue.isQuestion,
+              isExclamation = cue.isExclamation
+            )
+            val (domVowel, domWeight) = artFrame.dominantViseme()
+            onSpeechArticulationFrame(artFrame)
+            onVisemeChanged(domVowel, domWeight)
+          } else {
+            val v = vowels[idx % vowels.size]
+            val weight = 0.55f + (idx % 3) * 0.16f
+            val artFrame = SpeechPhonemeCoarticulator.buildFrameForPhoneme(
+              SpeechPhonemeCoarticulator.mapVisemeToken(v),
+              intensity01 = weight
+            )
+            onSpeechArticulationFrame(artFrame)
+            onVisemeChanged(v, weight)
+          }
           idx++
         }
-        delay(95L)
+        delay(68L)
       }
-      if (activeUtterances.isEmpty() && speechGeneration.get() == generation) {
+      if (activeUtterances.isEmpty() && !isShutdown && speechGeneration.get() == generation) {
+        onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
         onVisemeChanged(null, 0f)
         onSpeakingStateChanged(false)
         abandonAudioFocus()
@@ -421,52 +528,27 @@ class VoiceAndLipSyncManager(
     }
     val previousJob = lipSyncFallbackJob.getAndSet(newJob)
     previousJob?.cancel()
+    if (isShutdown || speechGeneration.get() != generation) {
+      newJob.cancel()
+    }
   }
 
-  private fun stopPhonemeCadenceJob() {
+  private fun stopPhonemeCadenceJob(expectedGen: Long) {
     val job = lipSyncFallbackJob.getAndSet(null)
     job?.cancel()
     lastRangeVisemeTimestampMs = 0L
     scope.launch(Dispatchers.Main) {
-      onVisemeChanged(null, 0f)
-      onSpeakingStateChanged(false)
-    }
-  }
-
-  private fun extractDominantViseme(word: String): String {
-    val lower = word.lowercase()
-    return when {
-      lower.contains("oo") || lower.contains("ou") || lower.contains("u") || lower.contains("w") -> "ou"
-      lower.contains("ee") || lower.contains("ea") || lower.contains("i") || lower.contains("y") -> "ih"
-      lower.contains("oh") || lower.contains("oa") || lower.contains("o") -> "oh"
-      lower.contains("a") -> "aa"
-      lower.contains("e") -> "ee"
-      else -> "aa"
-    }
-  }
-
-  private fun extractWordVowelSequence(word: String): List<String> {
-    val result = mutableListOf<String>()
-    for (ch in word.lowercase()) {
-      val v = when (ch) {
-        'a' -> "aa"
-        'i', 'y' -> "ih"
-        'u', 'w' -> "ou"
-        'e' -> "ee"
-        'o' -> "oh"
-        else -> null
-      }
-      if (v != null && result.lastOrNull() != v) {
-        result.add(v)
-        if (result.size >= 3) break
+      if (!isShutdown && speechGeneration.get() == expectedGen) {
+        onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
+        onVisemeChanged(null, 0f)
+        onSpeakingStateChanged(false)
       }
     }
-    return if (result.isEmpty()) listOf(extractDominantViseme(word)) else result
   }
 
   private fun extractVowelSequence(text: String): List<String> {
     val result = mutableListOf<String>()
-    for (ch in text.lowercase()) {
+    for (ch in text.lowercase(Locale.US)) {
       when (ch) {
         'a' -> result.add("aa")
         'i', 'y' -> result.add("ih")
@@ -584,6 +666,7 @@ class VoiceAndLipSyncManager(
   }
 
   fun shutdown() {
+    val wasActive = activeUtterances.isNotEmpty() || lipSyncFallbackJob.get()?.isActive == true
     isShutdown = true
     isTtsInitialized = false
     speechGeneration.incrementAndGet()
@@ -595,6 +678,13 @@ class VoiceAndLipSyncManager(
     job?.cancel()
     lastRangeVisemeTimestampMs = 0L
     activeUtterances.clear()
+    if (wasActive) {
+      runCatching {
+        onSpeechArticulationFrame(SpeechArticulationFrame.ZERO)
+        onVisemeChanged(null, 0f)
+        onSpeakingStateChanged(false)
+      }
+    }
     abandonAudioFocus()
     val sr = speechRecognizer
     speechRecognizer = null

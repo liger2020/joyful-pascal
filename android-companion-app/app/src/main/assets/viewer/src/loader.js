@@ -58,6 +58,9 @@ export function clearCurrentModel() {
   if (typeof viewerState.detachInteractivePropFn === 'function') {
     viewerState.detachInteractivePropFn();
   }
+  if (typeof viewerState.resetLipSyncCoarticulationFn === 'function') {
+    viewerState.resetLipSyncCoarticulationFn();
+  }
   if (typeof viewerState.stopGroupDanceFn === 'function') {
     viewerState.stopGroupDanceFn(true);
   }
@@ -113,6 +116,7 @@ export function clearCurrentModel() {
   viewerState.currentVRM = null;
   viewerState.currentGLTF = null;
   viewerState.hasArkit52Fallback = false;
+  viewerState.arkit52MorphCount = 0;
   skinnedMeshes.length = 0;
   sculptableBodyMeshes.length = 0;
   mtoonOutlineMaterials.length = 0;

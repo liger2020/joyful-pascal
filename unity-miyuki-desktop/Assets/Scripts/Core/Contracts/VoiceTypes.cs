@@ -116,7 +116,7 @@ namespace JoyfulPascal.Desktop.Voice
     }
 
     /// <summary>
-    /// Time-bounded phoneme viseme slice derived from VOICEVOX mora timings.
+    /// Time-bounded phoneme viseme slice derived from VOICEVOX mora timings (including optional consonant token).
     /// </summary>
     public readonly struct PhonemeVisemeSlice
     {
@@ -124,13 +124,15 @@ namespace JoyfulPascal.Desktop.Voice
         public readonly float EndTimeSeconds;
         public readonly string Viseme;
         public readonly float Weight;
+        public readonly string Consonant;
 
-        public PhonemeVisemeSlice(float startTimeSeconds, float endTimeSeconds, string viseme, float weight)
+        public PhonemeVisemeSlice(float startTimeSeconds, float endTimeSeconds, string viseme, float weight, string consonant = "")
         {
             StartTimeSeconds = startTimeSeconds;
             EndTimeSeconds = endTimeSeconds;
             Viseme = viseme ?? string.Empty;
             Weight = weight;
+            Consonant = consonant ?? string.Empty;
         }
     }
 
@@ -216,6 +218,58 @@ namespace JoyfulPascal.Desktop.Voice
 
             viseme = null;
             weight = 0f;
+            return false;
+        }
+
+        /// <summary>
+        /// Samples both vowel viseme AND consonant phoneme token plus lookahead next vowel at <paramref name="timeSec"/>.
+        /// Returns true whenever either a vowel or a consonant slice is active.
+        /// </summary>
+        public bool SampleAtWithConsonant(
+            float timeSec,
+            out string viseme,
+            out string consonant,
+            out float weight,
+            out string nextViseme)
+        {
+            viseme = null;
+            consonant = null;
+            weight = 0f;
+            nextViseme = null;
+
+            if (float.IsNaN(timeSec) || float.IsInfinity(timeSec) ||
+                timeSec < 0f || timeSec >= TotalDurationSeconds || _slices.Length == 0)
+            {
+                return false;
+            }
+
+            int lo = 0;
+            int hi = _slices.Length - 1;
+            while (lo <= hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                PhonemeVisemeSlice slice = _slices[mid];
+                if (timeSec < slice.StartTimeSeconds)
+                {
+                    hi = mid - 1;
+                }
+                else if (timeSec >= slice.EndTimeSeconds)
+                {
+                    lo = mid + 1;
+                }
+                else
+                {
+                    viseme = slice.Viseme;
+                    consonant = slice.Consonant;
+                    weight = slice.Weight;
+                    if (mid + 1 < _slices.Length)
+                    {
+                        nextViseme = _slices[mid + 1].Viseme;
+                    }
+                    return (!string.IsNullOrEmpty(viseme) && weight > 0f) || !string.IsNullOrEmpty(consonant);
+                }
+            }
+
             return false;
         }
     }

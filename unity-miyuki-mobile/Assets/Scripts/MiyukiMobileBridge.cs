@@ -100,6 +100,9 @@ namespace JoyfulPascal.Mobile
                 case "setViseme":
                     _bootstrap.SetViseme(string.IsNullOrEmpty(env.strArg) ? null : env.strArg, env.f0);
                     break;
+                case "setSpeechArticulationFrame":
+                    _bootstrap.SetSpeechArticulationFrame(env.strArg);
+                    break;
                 case "setSpeaking":
                     _bootstrap.SetSpeaking(env.b0);
                     break;
@@ -163,12 +166,14 @@ namespace JoyfulPascal.Mobile
                 case "setWorkPeriod":
                     _bootstrap.SetWorkPeriod(env.strArg);
                     break;
+                case "setActivity":
+                    _bootstrap.SetActivity(env.strArg);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":
                 case "resetBodyMorphs":
                 case "setWeatherPreset":
-                case "setActivity":
                 case "setTheme":
                 case "setGroupDanceSquad":
                 case "setGroupFormation":

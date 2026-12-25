@@ -305,6 +305,12 @@ class UnityViewportBackend(
   override fun setDeskTeacupStyle(styleId: String) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDeskTeacupStyle(styleId))
 
+  override fun setSpeechArticulationFrame(frameJson: String) {
+    // Check readiness BEFORE sanitizing/building envelope so unready 20-30Hz frames incur zero JSON parse work
+    if (!synchronized(lock) { bridgeReady }) return
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetSpeechArticulationFrame(frameJson))
+  }
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (51 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (52 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -77,6 +77,10 @@ import {
   setDeskTeacupStyle,
   applyDeskPhotoWallThermalProfile,
 } from './deskPhotoWall.js';
+import {
+  setSpeechArticulationFrame,
+  clearSpeechArticulationTarget,
+} from './lipSyncCoarticulation.js';
 
 export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS, VALID_KEEPSAKE_SLOTS, VALID_TEACUP_STYLES };
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
@@ -223,7 +227,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 51-method `CompanionBridge` API object (keeping all prior 48 methods intact).
+ * Creates the 52-method `CompanionBridge` API object (keeping all prior 51 methods intact).
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -260,6 +264,7 @@ export function createCompanionBridge() {
     setSpeaking(speaking) {
       viewerState.isSpeaking = Boolean(speaking);
       if (!viewerState.isSpeaking) {
+        clearSpeechArticulationTarget();
         VISEMES.forEach((v) => {
           morphTargetsGoal[v] = 0.0;
         });
@@ -683,6 +688,10 @@ export function createCompanionBridge() {
 
     setDeskTeacupStyle(styleId) {
       return setDeskTeacupStyle(styleId);
+    },
+
+    setSpeechArticulationFrame(frameJson) {
+      return setSpeechArticulationFrame(frameJson);
     },
   };
 }

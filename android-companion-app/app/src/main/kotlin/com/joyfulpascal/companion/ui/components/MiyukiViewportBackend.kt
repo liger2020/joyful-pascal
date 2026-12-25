@@ -85,6 +85,9 @@ interface MiyukiViewportBackend {
   fun setDeskKeepsakeVisual(slotId: String) {}
   fun setDeskTeacupStyle(styleId: String) {}
 
+  // Audio-Driven ARKit-52 Lip-Sync & Micro-Expression Co-Articulation (U8)
+  fun setSpeechArticulationFrame(frameJson: String) {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -440,5 +443,10 @@ object UnityCommandEnvelopeBuilder {
 
   fun buildSetDeskTeacupStyle(styleId: String): String {
     return buildEnvelope("setDeskTeacupStyle", strArg = MiyukiBridgeScriptBuilder.normalizeTeacupStyle(styleId))
+  }
+
+  fun buildSetSpeechArticulationFrame(frameJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeSpeechArticulationJson(frameJson)
+    return buildEnvelope("setSpeechArticulationFrame", strArg = safeJson)
   }
 }

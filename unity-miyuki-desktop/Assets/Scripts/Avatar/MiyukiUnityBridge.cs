@@ -139,6 +139,8 @@ namespace JoyfulPascal.Desktop.Avatar
             PoseCompositor.IsAsmrHeadRestPoseActive ||
             (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest) ||
             string.Equals(CurrentGesture, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
+        public SpeechArticulationFrame CurrentSpeechArticulationFrame => ExpressionController.CurrentSpeechArticulationFrame;
+        public float WebcamSpeechDominance => ExpressionController.WebcamSpeechDominance;
 
         private MiyukiAvatarContext _avatarContext;
         private bool _hasExternalAvatarContext;
@@ -156,6 +158,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private readonly List<MiyukiRuntimeGestureClip> _runtimeGestureClips = new List<MiyukiRuntimeGestureClip>();
         private readonly List<Transform> _extraTrackTransformsScratch = new List<Transform>();
+        private readonly Dictionary<string, float> _livePoseBlendedExprScratch = new Dictionary<string, float>(24, StringComparer.OrdinalIgnoreCase);
 
         private float _gestureTimer;
         private float _listeningIntensity;
@@ -405,9 +408,11 @@ namespace JoyfulPascal.Desktop.Avatar
 
             if (_isPoseFrozen)
             {
+                bool frozenAsmr = PoseCompositor.IsAsmrHeadRestPoseActive ||
+                                  (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
                 RestoreFrozenBoneSnapshot();
                 ExpressionController.StepExpressionBlending(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
-                ExpressionController.StepVisemeCoarticulation(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
+                ExpressionController.StepVisemeCoarticulation(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes, frozenAsmr);
                 ExpressionController.StepMicroAndDrapeExpressions(isSeatedMode, PoseCompositor.HeadpatDynamicsWeight, vrmInstance, characterMesh, characterMeshes);
                 ApplyFrozenEyeGazeOverlay(rootTf);
                 UpdateContactShadowsPublic();
@@ -462,7 +467,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
                 ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
                 ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
-                ApplyLivePoseOverrideFrame(rootTf, livePoseFrame);
+                ApplyLivePoseOverrideFrame(rootTf, livePoseFrame, dt, isAsmrHeadRest);
             }
             else
             {
@@ -534,8 +539,8 @@ namespace JoyfulPascal.Desktop.Avatar
                 }
                 ExpressionController.StepExpressionBlending(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
                 ExpressionController.StepSaccadeMicroBlinkOverlay(ikController, currentEmotion, vrmInstance, characterMesh, characterMeshes);
-                ExpressionController.StepVisemeCoarticulation(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
-                ExpressionController.ApplyCoupledJawAndHeadSyllableMotion(PoseCompositor);
+                ExpressionController.StepVisemeCoarticulation(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes, isAsmrHeadRest);
+                ExpressionController.ApplyCoupledJawAndHeadSyllableMotion(PoseCompositor, isAsmrHeadRest);
                 TactileFacialOverlay interactiveFacial = ComputeCombinedTactileFacialOverlay();
                 ExpressionController.StepMicroAndDrapeExpressions(isSeatedMode, PoseCompositor.HeadpatDynamicsWeight, in interactiveFacial, vrmInstance, characterMesh, characterMeshes);
                 if (_rhythmCheerController != null && _rhythmCheerController.IsActive && !isAsmrHeadRest && !groupDancing)
@@ -746,6 +751,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 ApplyAnimeMToonPolish(targetRoot);
             }
             ExpressionController.EnsureVrmExpressionCache(vrmInstance);
+            ExpressionController.SetRenderProfile(_activeRenderProfile);
             wardrobeController?.ApplyWardrobeVisibilityImmediate();
             PoseCompositor.EnsureTouchSpringCollider(vrmInstance);
             ikController?.RebindCharacter(targetRoot.transform, characterAnimator, PoseCompositor.HeadBone);
@@ -784,6 +790,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
             PoseCompositor.BindContext(_avatarContext);
             ExpressionController.BindContext(_avatarContext);
+            ExpressionController.SetRenderProfile(_activeRenderProfile);
             LightRig.BindContext(_avatarContext);
             ShaderGlobals.BindContext(_avatarContext);
             activityController?.BindContext(_avatarContext);
@@ -1187,7 +1194,38 @@ namespace JoyfulPascal.Desktop.Avatar
 
         public bool SampleActiveSpeechVisemesForDance(float dt, Dictionary<string, float> outWeights)
         {
-            return ExpressionController.SampleActiveSpeechVisemesForDance(dt, outWeights, currentEmotion, isSpeaking, PoseCompositor);
+            return ExpressionController.SampleActiveSpeechVisemesForDance(
+                dt, outWeights, currentEmotion, isSpeaking, PoseCompositor,
+                vrmInstance, characterMesh, characterMeshes);
+        }
+
+        /// <summary>
+        /// Deterministic EditMode/PlayMode test helper that steps speech articulation, micro-expressions,
+        /// and live-pose arbitration with an explicit deltaTime (independent of Unity EditMode Time.deltaTime == 0).
+        /// </summary>
+        public void StepSpeechAndLivePoseForTest(float dt)
+        {
+            float safeDt = (!float.IsNaN(dt) && !float.IsInfinity(dt)) ? Mathf.Clamp(dt, 0f, 0.1f) : 0f;
+            Transform rootTf = AvatarRoot.transform;
+            bool isAsmrHeadRest = PoseCompositor.IsAsmrHeadRestPoseActive ||
+                                  (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest);
+            if (_livePoseOverrideProvider != null &&
+                _livePoseOverrideProvider.IsLivePoseOverrideActive &&
+                _livePoseOverrideProvider.TrySampleLivePose(out LivePoseFrame livePoseFrame) &&
+                livePoseFrame != null)
+            {
+                _wasLivePoseOverrideActive = true;
+                ApplyLivePoseOverrideFrame(rootTf, livePoseFrame, safeDt, isAsmrHeadRest);
+                return;
+            }
+            if (_wasLivePoseOverrideActive)
+            {
+                _wasLivePoseOverrideActive = false;
+                ClearDanceFacialOverrides();
+            }
+            ExpressionController.StepExpressionBlending(safeDt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
+            ExpressionController.StepVisemeCoarticulation(safeDt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes, isAsmrHeadRest);
+            ExpressionController.StepMicroAndDrapeExpressions(isSeatedMode, PoseCompositor.HeadpatDynamicsWeight, vrmInstance, characterMesh, characterMeshes);
         }
 
         public void ApplyDanceVrmaLookAt(LookAtInput? lookAt)
@@ -1219,6 +1257,14 @@ namespace JoyfulPascal.Desktop.Avatar
         public void SetCoarticulatedVisemeTarget(string vowel, float weight = 0.85f)
         {
             ExpressionController.SetCoarticulatedVisemeTarget(vowel, weight);
+        }
+
+        /// <summary>
+        /// Sets the active 23-channel ARKit-52 speech &amp; micro-expression co-articulation target (U8).
+        /// </summary>
+        public void SetSpeechArticulationTarget(in SpeechArticulationFrame frame)
+        {
+            ExpressionController.SetSpeechArticulationTarget(in frame);
         }
 
         // ---------------------------------------------------------------------
@@ -1729,6 +1775,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 out _activeRenderStyleMode,
                 out _activeRenderProfile,
                 out _lastStyleDetectionReport);
+            ExpressionController.SetRenderProfile(_activeRenderProfile);
         }
 
         public void ApplyAvatarCalibration(AvatarCalibrationProfile profile)
@@ -2099,6 +2146,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void HandleBeginCameraRendering(ScriptableRenderContext context, Camera cam)
         {
+            ExpressionController.ReapplyHybridArkitSpeechPostVrmIfActive(characterMesh, characterMeshes);
             MiyukiBridgeSharedHelpers.RenderOverlaySsaa(
                 mainCamera,
                 cam,
@@ -2339,7 +2387,7 @@ namespace JoyfulPascal.Desktop.Avatar
             }
         }
 
-        private void ApplyLivePoseOverrideFrame(Transform rootTf, LivePoseFrame frame)
+        private void ApplyLivePoseOverrideFrame(Transform rootTf, LivePoseFrame frame, float dt = 0.016f, bool isAsmrHeadRest = false)
         {
             ResetHumanoidNonFingerBonesToVrmaTPose();
             Vector3 safeHipsOffset = (!float.IsNaN(frame.HipsOffset.x) && !float.IsInfinity(frame.HipsOffset.x) &&
@@ -2367,7 +2415,16 @@ namespace JoyfulPascal.Desktop.Avatar
             }
             EnsureDanceFeetAboveFloor(0.002f);
             frame.CopyExpressionsTo(_livePoseExprScratch);
-            ApplyDanceFacialWeights(_livePoseExprScratch);
+            ExpressionController.ArbitrateLivePoseWithSpeech(
+                dt,
+                _livePoseExprScratch,
+                currentEmotion,
+                isSpeaking,
+                isAsmrHeadRest,
+                _livePoseBlendedExprScratch,
+                vrmInstance,
+                characterMesh,
+                characterMeshes);
         }
 
         public byte[] CaptureCleanRenderTextureRgb24(int width, int height)

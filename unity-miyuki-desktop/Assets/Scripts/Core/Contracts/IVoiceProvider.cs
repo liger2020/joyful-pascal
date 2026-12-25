@@ -21,4 +21,12 @@ namespace JoyfulPascal.Desktop.Voice
     {
         void Speak(string text, float rate, float volume, float pitch);
     }
+
+    /// <summary>
+    /// Optional extension exposing live SAPI-5 viseme IDs (0..21, or -1 when idle) for phoneme-accurate lip-sync.
+    /// </summary>
+    public interface IVisemeVoiceProvider : IVoiceProvider
+    {
+        int CurrentVisemeId { get; }
+    }
 }

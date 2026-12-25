@@ -141,7 +141,8 @@ namespace JoyfulPascal.Desktop.Voice
                         float consonantSec = Math.Max(0f, ReadFloat(moraObj, "consonant_length", 0f)) * timeScale;
                         if (consonantSec > MinSliceSeconds)
                         {
-                            slices.Add(new PhonemeVisemeSlice(cursor, cursor + consonantSec, string.Empty, 0f));
+                            string consonant = ReadString(moraObj, "consonant");
+                            slices.Add(new PhonemeVisemeSlice(cursor, cursor + consonantSec, string.Empty, 0f, consonant));
                             cursor += consonantSec;
                         }
 

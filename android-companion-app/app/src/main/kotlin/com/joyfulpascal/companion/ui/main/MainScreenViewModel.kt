@@ -231,7 +231,8 @@ class MainScreenViewModel(
     },
     onListeningRmsChanged = { rms ->
       viewportController.setListening(_uiState.value.isListeningVoice, rms)
-    }
+    },
+    onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
   )
 
   private val singingController = MiyukiSingingController(
@@ -251,7 +252,8 @@ class MainScreenViewModel(
     },
     onDuckSoundscape = { _ ->
       // Singing layers directly over the ambient soundscape without triggering TTS ducking.
-    }
+    },
+    onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
   )
 
   private val studyCoachDelegate = StudyCoachDelegate(

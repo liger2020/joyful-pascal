@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "description": "Cross-language golden contract vectors for Roadmap #3 (U8) Audio-Driven ARKit-52 Lip-Sync & Micro-Expression Co-Articulation (verified identically in C# EditMode, Kotlin JUnit, and Three.js Chrome V8).",
+  "acousticVectors": [
+    {
+      "id": "silence_zero",
+      "sampleRate": 24000,
+      "kind": "silence",
+      "expectMaxJawOpen": 0.01,
+      "expectMaxAa": 0.01,
+      "expectMaxAudioRms": 0.01
+    },
+    {
+      "id": "open_vowel_aa_formant",
+      "sampleRate": 24000,
+      "kind": "sine_sum",
+      "freqsHz": [780.0, 1220.0],
+      "amps": [0.42, 0.22],
+      "expectMinJawOpen": 0.35,
+      "expectMinAa": 0.35,
+      "expectMaxMouthClose": 0.05
+    },
+    {
+      "id": "rounded_vowel_ou_formant",
+      "sampleRate": 24000,
+      "kind": "sine_sum",
+      "freqsHz": [360.0, 900.0],
+      "amps": [0.40, 0.14],
+      "expectMinMouthPucker": 0.25,
+      "expectMinOuOrOh": 0.25
+    },
+    {
+      "id": "spread_vowel_ih_ee_formant",
+      "sampleRate": 24000,
+      "kind": "sine_sum",
+      "freqsHz": [380.0, 2250.0],
+      "amps": [0.22, 0.38],
+      "expectMinMouthStretch": 0.25,
+      "expectMinIhOrEe": 0.25
+    },
+    {
+      "id": "fricative_high_freq",
+      "sampleRate": 24000,
+      "kind": "sine_sum",
+      "freqsHz": [4800.0, 6200.0],
+      "amps": [0.26, 0.22],
+      "expectMinMouthStretch": 0.20,
+      "expectMaxJawOpen": 0.35
+    }
+  ],
+  "phonemeTextVectors": [
+    {
+      "id": "en_bilabial_please",
+      "text": "please",
+      "expectClassesPresent": ["Bilabial", "DentalAlveolar", "VowelEe", "Sibilant"]
+    },
+    {
+      "id": "en_labiodental_very",
+      "text": "very",
+      "expectClassesPresent": ["Labiodental", "VowelEe", "DentalAlveolar"]
+    },
+    {
+      "id": "en_question_prosody",
+      "text": "really?",
+      "expectHasQuestion": true,
+      "expectMinPeakBrowInnerUp": 0.20
+    },
+    {
+      "id": "en_exclamation_stress",
+      "text": "amazing!",
+      "expectHasExclamation": true,
+      "expectMinPeakCheekSquint": 0.15
+    },
+    {
+      "id": "ja_arigatou",
+      "text": "ありがとう",
+      "expectClassesPresent": ["VowelAa", "DentalAlveolar", "VowelIh", "Velar", "VowelOh", "VowelOu"]
+    }
+  ],
+  "sapiVisemeVectors": [
+    { "visemeId": 0, "expectedClass": "Silence" },
+    { "visemeId": 21, "expectedClass": "Bilabial" },
+    { "visemeId": 18, "expectedClass": "Labiodental" },
+    { "visemeId": 15, "expectedClass": "Sibilant" },
+    { "visemeId": 16, "expectedClass": "Sibilant" },
+    { "visemeId": 17, "expectedClass": "DentalAlveolar" },
+    { "visemeId": 14, "expectedClass": "DentalAlveolar" },
+    { "visemeId": 19, "expectedClass": "DentalAlveolar" },
+    { "visemeId": 7, "expectedClass": "VowelOu" },
+    { "visemeId": 8, "expectedClass": "VowelOh" },
+    { "visemeId": 2, "expectedClass": "VowelAa" },
+    { "visemeId": 4, "expectedClass": "VowelEe" },
+    { "visemeId": 6, "expectedClass": "VowelIh" }
+  ],
+  "voiceVoxConsonantVectors": [
+    { "consonant": "p", "expectedClass": "Bilabial" },
+    { "consonant": "b", "expectedClass": "Bilabial" },
+    { "consonant": "m", "expectedClass": "Bilabial" },
+    { "consonant": "f", "expectedClass": "Labiodental" },
+    { "consonant": "v", "expectedClass": "Labiodental" },
+    { "consonant": "s", "expectedClass": "Sibilant" },
+    { "consonant": "sh", "expectedClass": "Sibilant" },
+    { "consonant": "ch", "expectedClass": "Sibilant" },
+    { "consonant": "t", "expectedClass": "DentalAlveolar" },
+    { "consonant": "r", "expectedClass": "DentalAlveolar" },
+    { "consonant": "k", "expectedClass": "Velar" },
+    { "consonant": "w", "expectedClass": "VowelOu" }
+  ],
+  "profileScalingExpectations": {
+    "animeJawScaleMax": 0.88,
+    "pbrJawScaleMin": 0.92,
+    "asmrWhisperJawScaleMax": 0.60,
+    "asmrWhisperBrowMax": 0.16
+  }
+}

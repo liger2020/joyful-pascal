@@ -11,6 +11,7 @@ object ViewerTestBundle {
   val MODULE_ORDER = listOf(
     "state.js",
     "expressions.js",
+    "lipSyncCoarticulation.js",
     "scene.js",
     "postfx.js",
     "animePolish.js",
