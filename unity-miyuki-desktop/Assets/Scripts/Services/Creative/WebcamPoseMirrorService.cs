@@ -178,18 +178,46 @@ namespace JoyfulPascal.Desktop.Creative
             _isRunning = false;
             _boundPort = 0;
             _sessionToken = string.Empty;
-            if (_cts != null)
+
+            CancellationTokenSource cts = _cts;
+            _cts = null;
+            UdpClient udp = _udp;
+            _udp = null;
+            Task recvTask = _recvTask;
+            _recvTask = null;
+
+            if (cts != null)
             {
-                try { _cts.Cancel(); }
+                try { cts.Cancel(); }
                 catch (ObjectDisposedException) { /* Already disposed */ }
-                _cts.Dispose();
-                _cts = null;
             }
-            if (_udp != null)
+            if (udp != null)
             {
-                SafeExecution.TryBestEffort(() => _udp.Close());
-                _udp.Dispose();
-                _udp = null;
+                SafeExecution.TryBestEffort(() => udp.Close());
+                udp.Dispose();
+            }
+            if (recvTask != null)
+            {
+                try
+                {
+                    recvTask.Wait(TimeSpan.FromMilliseconds(500));
+                }
+                catch (AggregateException)
+                {
+                    // Expected on cancellation / socket close
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected on cancellation
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Task or wait handle already torn down
+                }
+            }
+            if (cts != null)
+            {
+                SafeExecution.TryBestEffort(() => cts.Dispose());
             }
             if (_process != null)
             {
@@ -587,9 +615,18 @@ namespace JoyfulPascal.Desktop.Creative
                 mirrorFlip = _mirrorState.MirrorFlip;
                 _activeRecordNpzPath = recordNpzPath;
             }
-            _provider.MirrorFlip = mirrorFlip;
-
-            bool started = _provider.Start(source, clampedFps, recordNpzPath);
+            bool started = false;
+            string startExceptionMsg = null;
+            try
+            {
+                _provider.MirrorFlip = mirrorFlip;
+                started = _provider.Start(source, clampedFps, recordNpzPath);
+            }
+            catch (Exception ex)
+            {
+                startExceptionMsg = ex.Message;
+                started = false;
+            }
             bool abortedMidStart = false;
             string statusMsg;
             lock (_mirrorGate)
@@ -609,7 +646,9 @@ namespace JoyfulPascal.Desktop.Creative
                     _mirrorState.VramBurstLeaseActive = started && _activeVramLease != null;
                     if (!started)
                     {
-                        _mirrorState.LastError = _provider.LastError;
+                        _mirrorState.LastError = !string.IsNullOrEmpty(startExceptionMsg)
+                            ? startExceptionMsg
+                            : _provider.LastError;
                     }
                     statusMsg = started ? "Webcam mirror live (30-Finger + ARKit-52)." : _mirrorState.LastError;
                 }
@@ -665,11 +704,13 @@ namespace JoyfulPascal.Desktop.Creative
                 }
                 try
                 {
+                    // Resume on caller's SynchronizationContext (Unity main thread) so _provider.Start
+                    // (Application.dataPath) and _eventBus.Publish (uGUI/TMP UI updates) never run off-thread.
                     acquiredLease = await _vramScheduler.AcquireSlot3BurstAsync(
                         ownerTag: "WebcamMocap2",
                         estimatedGb: VramBurstLeaseEstimatedGb,
                         priority: VramLeasePriority.High,
-                        ct: leaseToken).ConfigureAwait(false);
+                        ct: leaseToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -715,9 +756,20 @@ namespace JoyfulPascal.Desktop.Creative
                 }
             }
 
-            _provider.MirrorFlip = mirrorFlip;
+            bool started = false;
+            string startExceptionMsg = null;
+            try
+            {
+                _provider.MirrorFlip = mirrorFlip;
+                started = _provider.Start(source, clampedFps, recordNpzPath);
+            }
+            catch (Exception ex)
+            {
+                startExceptionMsg = ex.Message;
+                started = false;
+                ReleaseVramLeaseIfOwned(leaseCts);
+            }
 
-            bool started = _provider.Start(source, clampedFps, recordNpzPath);
             bool abortedMidStart = false;
             string statusMsg;
             lock (_mirrorGate)
@@ -737,7 +789,9 @@ namespace JoyfulPascal.Desktop.Creative
                     _mirrorState.VramBurstLeaseActive = started && _activeVramLease != null;
                     if (!started)
                     {
-                        _mirrorState.LastError = _provider.LastError;
+                        _mirrorState.LastError = !string.IsNullOrEmpty(startExceptionMsg)
+                            ? startExceptionMsg
+                            : _provider.LastError;
                     }
                     statusMsg = started ? "Webcam mirror live (30-Finger + ARKit-52)." : _mirrorState.LastError;
                 }
@@ -757,7 +811,7 @@ namespace JoyfulPascal.Desktop.Creative
             IVramLease acquired = null;
             try
             {
-                acquired = await leaseTask.ConfigureAwait(false);
+                acquired = await leaseTask;
             }
             catch (OperationCanceledException)
             {

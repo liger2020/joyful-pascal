@@ -57,10 +57,10 @@ internal class AssistantVaultStoreManager(
       val cleanNotes = ArrayList<QuickNoteItem>(minOf(input.quickNotes.size, MAX_QUICK_NOTES))
       for (n in input.quickNotes) {
         if (cleanNotes.size >= MAX_QUICK_NOTES) break
+        val rawTitle = PersonalAssistantActionParser.sanitizeSingleLine(n.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
         val body = PersonalAssistantActionParser.sanitizeMultiLine(n.body, PersonalAssistantActionParser.MAX_BODY_LEN)
-        if (body.isEmpty() && !n.deleted) continue
-        val title = PersonalAssistantActionParser.sanitizeSingleLine(n.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
-          .ifEmpty { if (n.deleted) "(Deleted)" else "Quick Note" }
+        if (rawTitle.isEmpty() && body.isEmpty() && !n.deleted) continue
+        val title = rawTitle.ifEmpty { if (n.deleted) "(Deleted)" else "Quick Note" }
         val id = PersonalAssistantActionParser.sanitizeSingleLine(n.id, 64).ifEmpty { UUID.randomUUID().toString() }
         if (!seenNoteIds.add(id)) continue
         val created = n.createdAtMs.coerceAtLeast(0L)
@@ -206,6 +206,27 @@ internal class AssistantVaultStoreManager(
         .sortedWith(compareByDescending<QuickNoteItem> { it.updatedAtMs }.thenByDescending { it.pinned }.thenBy { it.id })
         .take(limit)
     )
+  }
+
+  internal fun prepareMergeFromSyncLocked(
+    syncedReminders: List<CompanionReminder>,
+    syncedNotes: List<QuickNoteItem>
+  ): Pair<AssistantVaultStore, String> {
+    val current = loadRawFullStoreLocked()
+    val mergedReminders = com.joyfulpascal.companion.sync.LanSyncMergeEngine.mergeReminders(
+      current.reminders,
+      syncedReminders,
+      maxItems = MAX_REMINDERS
+    )
+    val mergedNotes = com.joyfulpascal.companion.sync.LanSyncMergeEngine.mergeQuickNotes(
+      current.quickNotes,
+      syncedNotes,
+      maxItems = MAX_QUICK_NOTES
+    )
+    val sanitized = sanitizeStore(AssistantVaultStore(reminders = mergedReminders, quickNotes = mergedNotes))
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(sanitized))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for AssistantVaultStore")
+    return sanitized to encrypted
   }
 
   internal fun mergeFromSyncLocked(

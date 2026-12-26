@@ -502,36 +502,59 @@ namespace JoyfulPascal.Miyuki.Core
                 throw new FileNotFoundException("VRMA file not found.", filePath);
             }
 
-            if (PathSecurityHelper.IsUncOrDevicePath(filePath))
+            string trimmed = filePath.Trim();
+            if (PathSecurityHelper.IsUncOrDevicePath(trimmed))
             {
                 throw new InvalidDataException("Refused UNC or device VRMA path.");
             }
 
-            if (!File.Exists(filePath))
+            if (trimmed.Contains("..", StringComparison.Ordinal))
             {
-                throw new FileNotFoundException("VRMA file not found.", filePath);
+                throw new InvalidDataException("Refused path traversal ('..') VRMA path.");
             }
 
-            if (PathSecurityHelper.HasReparsePointInPath(filePath))
-            {
-                throw new InvalidDataException("Refused symbolic link or junction VRMA path.");
-            }
-
-            string ext = Path.GetExtension(filePath);
+            string ext = Path.GetExtension(trimmed);
             if (!string.Equals(ext, ".vrma", StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException($"Unsupported animation extension '{ext}'. Expected .vrma.", nameof(filePath));
             }
 
-            var fileInfo = new FileInfo(filePath);
+            string fullPath = Path.GetFullPath(trimmed);
+            if (PathSecurityHelper.HasReparsePointInPath(fullPath))
+            {
+                throw new InvalidDataException("Refused symbolic link or junction VRMA path.");
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                throw new FileNotFoundException("VRMA file not found.", fullPath);
+            }
+
+            var fileInfo = new FileInfo(fullPath);
             if (fileInfo.Length <= 0 || fileInfo.Length > MaxVrmaFileSizeBytes)
             {
                 throw new InvalidDataException($"VRMA file size {fileInfo.Length} bytes exceeds allowed range (1..{MaxVrmaFileSizeBytes}).");
             }
 
+            // Single-read into memory + full GLB chunk & external-URI JSON AST validation before UniGLTF parse (zero TOCTOU).
+            byte[] validatedBytes = Application.isPlaying
+                ? await Task.Run(() => File.ReadAllBytes(fullPath), cancellationToken)
+                : File.ReadAllBytes(fullPath);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            ModularGlbValidationResult glbCheck = ModularGlbValidator.ValidateBytes(
+                validatedBytes,
+                (int)MaxVrmaFileSizeBytes,
+                "VRMA");
+            if (!glbCheck.IsValid)
+            {
+                throw new InvalidDataException($"Rejected unsafe or malformed VRMA payload: {glbCheck.ErrorMessage}");
+            }
+
             using GltfData data = Application.isPlaying
-                ? await Task.Run(() => new AutoGltfFileParser(filePath).Parse(), cancellationToken)
-                : new AutoGltfFileParser(filePath).Parse();
+                ? await Task.Run(() => new GlbLowLevelParser(fullPath, validatedBytes).Parse(), cancellationToken)
+                : new GlbLowLevelParser(fullPath, validatedBytes).Parse();
 
             cancellationToken.ThrowIfCancellationRequested();
 

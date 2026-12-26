@@ -30,6 +30,7 @@ namespace JoyfulPascal.Desktop.Voice
             public readonly float[] DirectRingBuffer = new float[RingBufferSampleCapacity];
             public uint DirectWritePos;
             public uint DirectReadPos;
+            public volatile int DirectChannels = 2;
             public readonly float[] InspectionBuffer = new float[InspectionCapacity];
             public int InspectionWritePos;
             public int InspectionCount;
@@ -387,11 +388,16 @@ namespace JoyfulPascal.Desktop.Voice
                 Volatile.Write(ref slot.LivePeak01, clampedPeak);
             }
 
+            int ch = channels > 0 ? channels : 2;
+            slot.DirectChannels = ch;
+
             uint w = Volatile.Read(ref slot.DirectWritePos);
             uint r = Volatile.Read(ref slot.DirectReadPos);
             uint free = unchecked((uint)RingBufferSampleCapacity - unchecked(w - r));
             if (free > (uint)RingBufferSampleCapacity) free = 0u;
-            int toWrite = length < (int)free ? length : (int)free;
+            int safeLength = length < interleavedSamples.Length ? length : interleavedSamples.Length;
+            int toWrite = safeLength < (int)free ? safeLength : (int)free;
+            toWrite = (toWrite / ch) * ch;
             float[] ring = slot.DirectRingBuffer;
 
             for (int i = 0; i < toWrite; i++)
@@ -638,23 +644,49 @@ namespace JoyfulPascal.Desktop.Voice
 
         private static int DequeueDirectRing(StemSlot slot, float[] destination, int maxCount)
         {
+            if (destination == null || maxCount <= 1) return 0;
+            int evenMax = Math.Min(maxCount, destination.Length) & ~1;
+            int srcChannels = slot.DirectChannels;
+            if (srcChannels <= 0) srcChannels = 2;
+
             uint w = Volatile.Read(ref slot.DirectWritePos);
             uint r = Volatile.Read(ref slot.DirectReadPos);
             uint avail = unchecked(w - r);
             if (avail == 0u) return 0;
             if (avail > (uint)RingBufferSampleCapacity)
             {
-                r = unchecked(w - (uint)RingBufferSampleCapacity);
                 avail = (uint)RingBufferSampleCapacity;
+                avail -= avail % (uint)srcChannels;
+                r = unchecked(w - avail);
             }
-            int toRead = (int)Math.Min(avail, (uint)Math.Min(maxCount, destination.Length));
+
             float[] ring = slot.DirectRingBuffer;
-            for (int i = 0; i < toRead; i++)
+            if (srcChannels == 2)
             {
-                destination[i] = ring[(int)((r + (uint)i) & RingIndexMask)];
+                int toRead = (int)Math.Min(avail, (uint)evenMax) & ~1;
+                for (int i = 0; i < toRead; i++)
+                {
+                    destination[i] = ring[(int)((r + (uint)i) & RingIndexMask)];
+                }
+                Volatile.Write(ref slot.DirectReadPos, unchecked(r + (uint)toRead));
+                return toRead;
             }
-            Volatile.Write(ref slot.DirectReadPos, unchecked(r + (uint)toRead));
-            return toRead;
+
+            int srcFramesAvail = (int)(avail / (uint)srcChannels);
+            int dstFramesMax = evenMax / 2;
+            int frames = Math.Min(srcFramesAvail, dstFramesMax);
+            if (frames <= 0) return 0;
+
+            for (int f = 0; f < frames; f++)
+            {
+                uint baseIdx = unchecked(r + (uint)(f * srcChannels));
+                float left = ring[(int)(baseIdx & RingIndexMask)];
+                float right = srcChannels > 1 ? ring[(int)((baseIdx + 1u) & RingIndexMask)] : left;
+                destination[f * 2] = left;
+                destination[f * 2 + 1] = right;
+            }
+            Volatile.Write(ref slot.DirectReadPos, unchecked(r + (uint)(frames * srcChannels)));
+            return frames * 2;
         }
 
         private string ResolveDeviceName(int deviceId)

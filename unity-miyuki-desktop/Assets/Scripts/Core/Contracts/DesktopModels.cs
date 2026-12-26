@@ -1152,6 +1152,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<TodoItemDto> todos = new List<TodoItemDto>();
         public List<CompanionReminderDto> reminders = new List<CompanionReminderDto>();
         public List<QuickNoteDto> quickNotes = new List<QuickNoteDto>();
+        public List<StoryArcProgressDto> storyArcs = new List<StoryArcProgressDto>();
         public CharacterRosterStoreDto characterRoster;
         public List<RagDocumentSummaryDto> ragDocuments = new List<RagDocumentSummaryDto>();
         public List<PhotoDiaryEntrySummaryDto> photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>();

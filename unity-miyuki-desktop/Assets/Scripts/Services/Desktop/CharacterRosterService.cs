@@ -114,8 +114,20 @@ namespace JoyfulPascal.Desktop.Desktop
             CharacterRosterEntryDto incoming = entry.Clone();
             if (string.IsNullOrWhiteSpace(incoming.characterId))
                 incoming.characterId = "char_" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            if (!string.IsNullOrWhiteSpace(incoming.vrmPath) && incoming.vrmPath.Contains("..", StringComparison.Ordinal))
-                incoming.vrmPath = string.Empty;
+            if (!string.IsNullOrWhiteSpace(incoming.vrmPath))
+            {
+                string trimmedVrm = incoming.vrmPath.Trim();
+                if (trimmedVrm.Contains("..", StringComparison.Ordinal) ||
+                    PathSecurityHelper.IsUncOrDevicePath(trimmedVrm) ||
+                    (Path.IsPathRooted(trimmedVrm) && PathSecurityHelper.HasReparsePointInPath(trimmedVrm)))
+                {
+                    incoming.vrmPath = string.Empty;
+                }
+                else
+                {
+                    incoming.vrmPath = trimmedVrm;
+                }
+            }
             incoming.heightScale = Mathf.Clamp(incoming.heightScale > 0.01f ? incoming.heightScale : 1.0f, 0.65f, 1.45f);
             incoming.updatedAtMs = _clock.UtcNowMs;
 
@@ -166,11 +178,17 @@ namespace JoyfulPascal.Desktop.Desktop
         private void TryDeleteOrphanedRosterVrm(string vrmPath, List<CharacterRosterEntryDto> remaining)
         {
             if (string.IsNullOrWhiteSpace(vrmPath)) return;
+            if (PathSecurityHelper.IsUncOrDevicePath(vrmPath) || vrmPath.Contains("..", StringComparison.Ordinal)) return;
             try
             {
                 string fullCandidate = Path.GetFullPath(vrmPath);
                 string fullRoot = Path.GetFullPath(_rosterVrmsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                if (!fullCandidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullCandidate)) return;
+                if (!fullCandidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ||
+                    PathSecurityHelper.HasReparsePointInPath(fullCandidate) ||
+                    !File.Exists(fullCandidate))
+                {
+                    return;
+                }
                 for (int i = 0; i < remaining.Count; i++)
                 {
                     if (!string.IsNullOrWhiteSpace(remaining[i].vrmPath) &&
@@ -248,8 +266,8 @@ namespace JoyfulPascal.Desktop.Desktop
             string renderStyleMode = "Auto",
             CancellationToken ct = default)
         {
-            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
-            if (!validation.IsValid)
+            VrmValidationResult validation = VrmModelValidator.ValidateFileAndReadBytes(sourceFilePath, out byte[] validatedBytes);
+            if (!validation.IsValid || validatedBytes == null)
             {
                 Debug.LogWarning($"[CharacterRosterService] Invalid .vrm import: {validation.ErrorMessage}");
                 return null;
@@ -262,9 +280,13 @@ namespace JoyfulPascal.Desktop.Desktop
             foreach (char invalid in Path.GetInvalidFileNameChars()) safeBase = safeBase.Replace(invalid, '_');
             string destPath = Path.GetFullPath(Path.Combine(_rosterVrmsDir, $"{id}_{safeBase}.vrm"));
             string fullRoot = Path.GetFullPath(_rosterVrmsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) return null;
+            if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ||
+                PathSecurityHelper.HasReparsePointInPath(destPath))
+            {
+                return null;
+            }
 
-            await Task.Run(() => File.Copy(sourceFilePath, destPath, overwrite: true), ct);
+            await Task.Run(() => File.WriteAllBytes(destPath, validatedBytes), ct);
             string resolvedName = !string.IsNullOrWhiteSpace(displayName) ? displayName.Trim() : safeBase;
             return UpsertCharacter(new CharacterRosterEntryDto
             {
@@ -290,9 +312,15 @@ namespace JoyfulPascal.Desktop.Desktop
 
             if (_avatarLoader != null)
             {
-                if (!string.IsNullOrWhiteSpace(entry.vrmPath) && File.Exists(entry.vrmPath))
+                string candidateVrm = entry.vrmPath;
+                bool hasSafeLocalVrm = !string.IsNullOrWhiteSpace(candidateVrm) &&
+                    !candidateVrm.Contains("..", StringComparison.Ordinal) &&
+                    !PathSecurityHelper.IsUncOrDevicePath(candidateVrm) &&
+                    !PathSecurityHelper.HasReparsePointInPath(candidateVrm) &&
+                    File.Exists(candidateVrm);
+                if (hasSafeLocalVrm)
                 {
-                    AvatarLoadResult loadRes = await _avatarLoader.LoadCustomVrmAsync(entry.vrmPath, ct);
+                    AvatarLoadResult loadRes = await _avatarLoader.LoadCustomVrmAsync(candidateVrm, ct);
                     if (!loadRes.Success) return false;
                 }
                 else if (_avatarLoader.IsCustomAvatarActive)

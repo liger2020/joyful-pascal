@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -562,12 +563,14 @@ namespace JoyfulPascal.Desktop.AI
 
             if (string.Equals(desc.ToolName, LocalStudyNotesAdapter.AppendNoteToolName, StringComparison.OrdinalIgnoreCase))
             {
-                string dir = args.TryGetValue("directory", out string d) && !string.IsNullOrWhiteSpace(d) ? d : desktop.mcpStudyNotesDir;
+                string requestedDir = args.TryGetValue("directory", out string d) ? d : null;
                 string file = args.TryGetValue("file", out string f) ? f : string.Empty;
                 string text = args.TryGetValue("text", out string t) ? t.Trim() : string.Empty;
-                string resolvedTarget = LocalStudyNotesAdapter.TryResolveSafeNotePath(dir, file, out string fullPath, out string pathErr)
-                    ? fullPath
-                    : $"[Blocked: {pathErr}]";
+                string resolvedTarget = TryResolveApprovedMcpTarget(desktop.mcpStudyNotesDir, requestedDir, isFileTarget: false, out string approvedDir, out string rootErr)
+                    ? (LocalStudyNotesAdapter.TryResolveSafeNotePath(approvedDir, file, out string fullPath, out string pathErr)
+                        ? fullPath
+                        : $"[Blocked: {pathErr}]")
+                    : $"[Blocked: {rootErr}]";
                 string stamp = now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 string previewText = text.Length > 120 ? text.Substring(0, 117) + "..." : text;
                 string diff = $"+ - [{stamp}] {previewText}";
@@ -583,12 +586,28 @@ namespace JoyfulPascal.Desktop.AI
                     wasTaintDowngraded: downgraded);
             }
 
-            string roTarget = desc.ToolName switch
+            string roTarget;
+            if (string.Equals(desc.ToolName, LocalIcsCalendarAdapter.ToolName, StringComparison.OrdinalIgnoreCase))
             {
-                LocalIcsCalendarAdapter.ToolName => args.TryGetValue("path", out string p) && !string.IsNullOrWhiteSpace(p) ? p : desktop.mcpCalendarIcsPath,
-                LocalGitAndBuildLogAdapter.ToolName => args.TryGetValue("directory", out string gd) && !string.IsNullOrWhiteSpace(gd) ? gd : desktop.mcpGitRepoPath,
-                _ => args.TryGetValue("directory", out string nd) && !string.IsNullOrWhiteSpace(nd) ? nd : desktop.mcpStudyNotesDir
-            };
+                string reqPath = args.TryGetValue("path", out string p) ? p : null;
+                roTarget = TryResolveApprovedMcpTarget(desktop.mcpCalendarIcsPath, reqPath, isFileTarget: true, out string approvedCal, out string calErr)
+                    ? approvedCal
+                    : $"[Blocked: {calErr}]";
+            }
+            else if (string.Equals(desc.ToolName, LocalGitAndBuildLogAdapter.ToolName, StringComparison.OrdinalIgnoreCase))
+            {
+                string reqDir = args.TryGetValue("directory", out string gd) ? gd : null;
+                roTarget = TryResolveApprovedMcpTarget(desktop.mcpGitRepoPath, reqDir, isFileTarget: false, out string approvedGit, out string gitErr)
+                    ? approvedGit
+                    : $"[Blocked: {gitErr}]";
+            }
+            else
+            {
+                string reqDir = args.TryGetValue("directory", out string nd) ? nd : null;
+                roTarget = TryResolveApprovedMcpTarget(desktop.mcpStudyNotesDir, reqDir, isFileTarget: false, out string approvedNotes, out string notesErr)
+                    ? approvedNotes
+                    : $"[Blocked: {notesErr}]";
+            }
 
             return new McpDryRunPreview(
                 desc.ToolName,
@@ -1011,6 +1030,126 @@ namespace JoyfulPascal.Desktop.AI
             return (ok, webRequest.responseCode, downloadHandler.text ?? string.Empty, reqErr);
         }
 
+        private static string NormalizeCanonicalPathPreserveDriveRoot(string fullPath)
+        {
+            string trimmed = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (trimmed.Length == 2 && trimmed[1] == ':')
+            {
+                return trimmed + Path.DirectorySeparatorChar;
+            }
+            return trimmed;
+        }
+
+        /// <summary>
+        /// Constrains caller-supplied MCP path/directory overrides strictly inside the user-configured
+        /// approved root (blocking unconfigured root bypasses, UNC/device paths, NTFS ADS streams,
+        /// drive-root relative escapes, reparse points, and directory escapes).
+        /// </summary>
+        public static bool TryResolveApprovedMcpTarget(
+            string configuredRoot,
+            string requestedOverride,
+            bool isFileTarget,
+            out string resolvedTarget,
+            out string error)
+        {
+            resolvedTarget = string.Empty;
+            error = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(configuredRoot))
+            {
+                error = "Approved MCP root path is not configured in Desktop Settings.";
+                return false;
+            }
+
+            string cleanRoot = configuredRoot.Trim();
+            if (cleanRoot.Contains("..", StringComparison.Ordinal) ||
+                LocalIcsCalendarAdapter.HasUnsafeColonOrAds(cleanRoot) ||
+                JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(cleanRoot))
+            {
+                error = "Configured MCP root path is unsafe.";
+                return false;
+            }
+
+            string canonicalRoot;
+            try
+            {
+                canonicalRoot = NormalizeCanonicalPathPreserveDriveRoot(Path.GetFullPath(cleanRoot));
+            }
+            catch (Exception ex)
+            {
+                error = $"Invalid configured MCP root: {ex.Message}";
+                return false;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(canonicalRoot))
+            {
+                error = "Configured MCP root contains a symbolic link or junction.";
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(requestedOverride))
+            {
+                resolvedTarget = canonicalRoot;
+                return true;
+            }
+
+            string cleanReq = requestedOverride.Trim();
+            if (cleanReq.Contains("..", StringComparison.Ordinal) ||
+                LocalIcsCalendarAdapter.HasUnsafeColonOrAds(cleanReq) ||
+                JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(cleanReq))
+            {
+                error = "Caller-supplied MCP path override is unsafe (UNC/device, NTFS ADS, or traversal blocked).";
+                return false;
+            }
+
+            string canonicalReq;
+            try
+            {
+                canonicalReq = Path.IsPathRooted(cleanReq)
+                    ? Path.GetFullPath(cleanReq)
+                    : Path.GetFullPath(Path.Combine(canonicalRoot, cleanReq));
+                canonicalReq = NormalizeCanonicalPathPreserveDriveRoot(canonicalReq);
+            }
+            catch (Exception ex)
+            {
+                error = $"Invalid MCP path override: {ex.Message}";
+                return false;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(canonicalReq))
+            {
+                error = "Caller-supplied MCP path override contains a symbolic link or junction.";
+                return false;
+            }
+
+            bool isExactMatch = string.Equals(canonicalReq, canonicalRoot, StringComparison.OrdinalIgnoreCase);
+            string rootPrefix = canonicalRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                ? canonicalRoot
+                : canonicalRoot + Path.DirectorySeparatorChar;
+            bool isStrictDescendant = canonicalReq.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+
+            if (isFileTarget)
+            {
+                bool rootIsDir = Directory.Exists(canonicalRoot);
+                if (!isExactMatch && !(rootIsDir && isStrictDescendant))
+                {
+                    error = "Caller-supplied MCP path override escapes the user-configured calendar file/root.";
+                    return false;
+                }
+            }
+            else
+            {
+                if (!isExactMatch && !isStrictDescendant)
+                {
+                    error = "Caller-supplied MCP directory override escapes the user-configured approved root.";
+                    return false;
+                }
+            }
+
+            resolvedTarget = canonicalReq;
+            return true;
+        }
+
         private McpToolExecutionResult ExecuteToolInternal(
             McpToolDescriptor desc,
             Dictionary<string, string> args,
@@ -1023,9 +1162,12 @@ namespace JoyfulPascal.Desktop.AI
 
             if (string.Equals(desc.ToolName, LocalIcsCalendarAdapter.ToolName, StringComparison.OrdinalIgnoreCase))
             {
-                string path = args.TryGetValue("path", out string p) && !string.IsNullOrWhiteSpace(p)
-                    ? p
-                    : desktop.mcpCalendarIcsPath;
+                string reqPath = args.TryGetValue("path", out string p) ? p : null;
+                if (!TryResolveApprovedMcpTarget(desktop.mcpCalendarIcsPath, reqPath, isFileTarget: true, out string path, out string scopeErr))
+                {
+                    RecordAudit(desc, decisionLabel, $"Blocked: {scopeErr}", safeTaint);
+                    return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, scopeErr);
+                }
                 int daysAhead = args.TryGetValue("daysAhead", out string dStr) && int.TryParse(dStr, out int dVal)
                     ? dVal
                     : 7;
@@ -1042,9 +1184,12 @@ namespace JoyfulPascal.Desktop.AI
 
             if (string.Equals(desc.ToolName, LocalGitAndBuildLogAdapter.ToolName, StringComparison.OrdinalIgnoreCase))
             {
-                string dir = args.TryGetValue("directory", out string d) && !string.IsNullOrWhiteSpace(d)
-                    ? d
-                    : desktop.mcpGitRepoPath;
+                string reqDir = args.TryGetValue("directory", out string d) ? d : null;
+                if (!TryResolveApprovedMcpTarget(desktop.mcpGitRepoPath, reqDir, isFileTarget: false, out string dir, out string scopeErr))
+                {
+                    RecordAudit(desc, decisionLabel, $"Blocked: {scopeErr}", safeTaint);
+                    return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, scopeErr);
+                }
 
                 if (LocalGitAndBuildLogAdapter.TrySummarizeWorkspace(dir, out string sum, out string err, _gitRunnerOverride))
                 {
@@ -1058,9 +1203,12 @@ namespace JoyfulPascal.Desktop.AI
 
             if (string.Equals(desc.ToolName, LocalStudyNotesAdapter.ListSearchToolName, StringComparison.OrdinalIgnoreCase))
             {
-                string dir = args.TryGetValue("directory", out string d) && !string.IsNullOrWhiteSpace(d)
-                    ? d
-                    : desktop.mcpStudyNotesDir;
+                string reqDir = args.TryGetValue("directory", out string d) ? d : null;
+                if (!TryResolveApprovedMcpTarget(desktop.mcpStudyNotesDir, reqDir, isFileTarget: false, out string dir, out string scopeErr))
+                {
+                    RecordAudit(desc, decisionLabel, $"Blocked: {scopeErr}", safeTaint);
+                    return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, scopeErr);
+                }
                 string query = args.TryGetValue("query", out string q) ? q : string.Empty;
 
                 if (LocalStudyNotesAdapter.TryListAndSearch(dir, query, out List<string> snippets, out string sum, out string err))
@@ -1075,9 +1223,12 @@ namespace JoyfulPascal.Desktop.AI
 
             if (string.Equals(desc.ToolName, LocalStudyNotesAdapter.AppendNoteToolName, StringComparison.OrdinalIgnoreCase))
             {
-                string dir = args.TryGetValue("directory", out string d) && !string.IsNullOrWhiteSpace(d)
-                    ? d
-                    : desktop.mcpStudyNotesDir;
+                string reqDir = args.TryGetValue("directory", out string d) ? d : null;
+                if (!TryResolveApprovedMcpTarget(desktop.mcpStudyNotesDir, reqDir, isFileTarget: false, out string dir, out string scopeErr))
+                {
+                    RecordAudit(desc, decisionLabel, $"Blocked: {scopeErr}", safeTaint);
+                    return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, scopeErr);
+                }
                 string file = args.TryGetValue("file", out string f) ? f : string.Empty;
                 string text = args.TryGetValue("text", out string t) ? t : string.Empty;
 

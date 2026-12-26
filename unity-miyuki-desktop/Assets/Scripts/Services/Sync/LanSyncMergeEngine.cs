@@ -73,6 +73,7 @@ namespace JoyfulPascal.Desktop.Sync
             bool adoptRemote = remote.exportedAtMs > local.exportedAtMs && remote.exportedAtMs > 0;
             report.AdoptedRemoteSettings = adoptRemote;
             CompanionSettingsDto mergedCompanion = MergeCompanionSettings(local.settings, remote.settings, adoptRemote);
+            List<StoryArcProgressDto> mergedStoryArcs = MergeStoryArcs(local.storyArcs, remote.storyArcs);
 
             long mergedExportedAt = Math.Max(local.exportedAtMs, remote.exportedAtMs);
             CharacterRosterStoreDto mergedRoster = MergeCharacterRosters(local.characterRoster, remote.characterRoster);
@@ -116,6 +117,7 @@ namespace JoyfulPascal.Desktop.Sync
                 todos = mergedTodos,
                 reminders = mergedReminders,
                 quickNotes = mergedQuickNotes,
+                storyArcs = mergedStoryArcs,
                 characterRoster = mergedRoster,
                 ragDocuments = mergedRagDocs,
                 photoDiaryEntries = mergedPhotos,
@@ -434,10 +436,96 @@ namespace JoyfulPascal.Desktop.Sync
             return merged;
         }
 
+        /// <summary>
+        /// Deterministic, commutative, and idempotent StoryArcProgress merge matching
+        /// Android LanSyncMergeEngine.mergeStoryArcs 1:1.
+        /// </summary>
+        public static List<StoryArcProgressDto> MergeStoryArcs(
+            List<StoryArcProgressDto> localArcs,
+            List<StoryArcProgressDto> remoteArcs)
+        {
+            var byId = new Dictionary<string, StoryArcProgressDto>(StringComparer.OrdinalIgnoreCase);
+
+            void Fold(List<StoryArcProgressDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    StoryArcProgressDto arc = list[i];
+                    if (arc == null || string.IsNullOrWhiteSpace(arc.arcId)) continue;
+                    string id = arc.arcId.Trim();
+                    if (!byId.TryGetValue(id, out StoryArcProgressDto existing))
+                    {
+                        StoryArcProgressDto copy = arc.Clone();
+                        copy.arcId = id;
+                        copy.completedChapterIds = DedupeSortedOrdinal(copy.completedChapterIds);
+                        copy.unlockedFlags = DedupeSortedOrdinal(copy.unlockedFlags);
+                        byId[id] = copy;
+                    }
+                    else
+                    {
+                        string latestDate = string.CompareOrdinal(existing.lastChapterDateIso ?? string.Empty, arc.lastChapterDateIso ?? string.Empty) >= 0
+                            ? (existing.lastChapterDateIso ?? string.Empty)
+                            : (arc.lastChapterDateIso ?? string.Empty);
+
+                        var combinedChapters = new List<string>(existing.completedChapterIds);
+                        if (arc.completedChapterIds != null) combinedChapters.AddRange(arc.completedChapterIds);
+                        var combinedFlags = new List<string>(existing.unlockedFlags);
+                        if (arc.unlockedFlags != null) combinedFlags.AddRange(arc.unlockedFlags);
+
+                        string canonicalArcId = string.CompareOrdinal(existing.arcId, id) <= 0 ? existing.arcId : id;
+                        byId[id] = new StoryArcProgressDto
+                        {
+                            arcId = canonicalArcId,
+                            currentChapterIndex = Math.Max(existing.currentChapterIndex, arc.currentChapterIndex),
+                            completedChapterIds = DedupeSortedOrdinal(combinedChapters),
+                            lastChapterDateIso = latestDate,
+                            unlockedFlags = DedupeSortedOrdinal(combinedFlags)
+                        };
+                    }
+                }
+            }
+
+            Fold(localArcs);
+            Fold(remoteArcs);
+
+            var merged = new List<StoryArcProgressDto>(byId.Values);
+            merged.Sort((a, b) => string.CompareOrdinal(a.arcId, b.arcId));
+            return CompanionBackupSerializer.SanitizeStoryArcProgress(merged);
+        }
+
+        private static List<string> DedupeSortedOrdinal(List<string> items)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            var list = new List<string>();
+            if (items != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    string s = items[i]?.Trim();
+                    if (!string.IsNullOrEmpty(s) && set.Add(s))
+                    {
+                        list.Add(s);
+                    }
+                }
+            }
+            list.Sort(StringComparer.Ordinal);
+            return list;
+        }
+
         private static CharacterRosterStoreDto MergeCharacterRosters(CharacterRosterStoreDto local, CharacterRosterStoreDto remote)
         {
             if (local == null && remote == null) return null;
-            if (local == null) return CompanionBackupSerializer.SanitizeCharacterRosterStore(remote);
+            if (local == null)
+            {
+                CharacterRosterStoreDto sanitizedRemote = CompanionBackupSerializer.SanitizeCharacterRosterStore(remote);
+                // Never adopt remote host-local vrmPath values onto this host.
+                for (int i = 0; i < sanitizedRemote.characters.Count; i++)
+                {
+                    sanitizedRemote.characters[i].vrmPath = string.Empty;
+                }
+                return sanitizedRemote;
+            }
             if (remote == null) return CompanionBackupSerializer.SanitizeCharacterRosterStore(local);
 
             CharacterRosterStoreDto merged = local.Clone();
@@ -456,19 +544,68 @@ namespace JoyfulPascal.Desktop.Sync
                     if (!byId.TryGetValue(r.characterId, out int idx))
                     {
                         byId[r.characterId] = merged.characters.Count;
-                        merged.characters.Add(r.Clone());
+                        CharacterRosterEntryDto added = r.Clone();
+                        // Never adopt remote host-local vrmPath for characters arriving from another device.
+                        added.vrmPath = string.Empty;
+                        merged.characters.Add(added);
                     }
                     else if (r.updatedAtMs > merged.characters[idx].updatedAtMs)
                     {
-                        string preservedPrimaryVrm = string.Equals(r.characterId, "miyuki_primary", StringComparison.OrdinalIgnoreCase)
-                            ? merged.characters[idx].vrmPath : r.vrmPath;
+                        string preservedLocalVrm = merged.characters[idx].vrmPath ?? string.Empty;
+                        bool isPrimary = string.Equals(r.characterId, "miyuki_primary", StringComparison.OrdinalIgnoreCase);
                         merged.characters[idx] = r.Clone();
-                        if (string.Equals(r.characterId, "miyuki_primary", StringComparison.OrdinalIgnoreCase))
-                            merged.characters[idx].vrmPath = preservedPrimaryVrm ?? string.Empty;
+                        // Always preserve host-local vrmPath across devices (never adopt remote vrmPath).
+                        merged.characters[idx].vrmPath = preservedLocalVrm;
+                        if (isPrimary) merged.characters[idx].isDefault = true;
                     }
                 }
             }
+
+            // Merge recentGroupTurns deterministically (1:1 parity with Android LanSyncMergeEngine.mergeCharacterRosters)
+            var turnsById = new Dictionary<string, GroupChatTurnDto>(StringComparer.Ordinal);
+            void FoldTurns(List<GroupChatTurnDto> turns)
+            {
+                if (turns == null) return;
+                for (int i = 0; i < turns.Count; i++)
+                {
+                    GroupChatTurnDto t = turns[i];
+                    if (t == null || string.IsNullOrWhiteSpace(t.text)) continue;
+                    string key = !string.IsNullOrWhiteSpace(t.turnId)
+                        ? t.turnId.Trim()
+                        : $"{t.speakerId}|{t.timestampMs}|{t.text}";
+                    if (!turnsById.TryGetValue(key, out GroupChatTurnDto cur) ||
+                        CompareGroupTurnWinner(t, cur) > 0)
+                    {
+                        turnsById[key] = t.Clone();
+                    }
+                }
+            }
+            FoldTurns(local.recentGroupTurns);
+            FoldTurns(remote.recentGroupTurns);
+            var mergedTurns = new List<GroupChatTurnDto>(turnsById.Values);
+            mergedTurns.Sort((a, b) =>
+            {
+                int tsCmp = a.timestampMs.CompareTo(b.timestampMs);
+                return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.turnId ?? string.Empty, b.turnId ?? string.Empty);
+            });
+            if (mergedTurns.Count > CompanionBackupSerializer.MaxRecentGroupTurns)
+            {
+                mergedTurns.RemoveRange(0, mergedTurns.Count - CompanionBackupSerializer.MaxRecentGroupTurns);
+            }
+            merged.recentGroupTurns = mergedTurns;
+
             return CompanionBackupSerializer.SanitizeCharacterRosterStore(merged);
+        }
+
+        private static int CompareGroupTurnWinner(GroupChatTurnDto a, GroupChatTurnDto b)
+        {
+            int cmp = a.timestampMs.CompareTo(b.timestampMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.text ?? string.Empty, b.text ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.speakerId ?? string.Empty, b.speakerId ?? string.Empty);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.turnId ?? string.Empty, b.turnId ?? string.Empty);
         }
 
         private static List<MemoryBlockDto> MergeMemoryBlocks(
@@ -606,7 +743,8 @@ namespace JoyfulPascal.Desktop.Sync
                     string key = !string.IsNullOrWhiteSpace(m.id)
                         ? m.id
                         : $"{m.role}|{m.timestampMs}|{m.text}";
-                    if (!byId.TryGetValue(key, out ChatMessageDto existing) || m.timestampMs > existing.timestampMs)
+                    if (!byId.TryGetValue(key, out ChatMessageDto existing) ||
+                        CompareChatMessageWinner(m, existing) > 0)
                     {
                         byId[key] = m.Clone();
                     }
@@ -628,6 +766,19 @@ namespace JoyfulPascal.Desktop.Sync
                 sorted.RemoveRange(0, sorted.Count - CompanionBackupSerializer.MaxChatMessages);
             }
             return sorted;
+        }
+
+        private static int CompareChatMessageWinner(ChatMessageDto a, ChatMessageDto b)
+        {
+            int cmp = a.timestampMs.CompareTo(b.timestampMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.text ?? string.Empty, b.text ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.role ?? string.Empty, b.role ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.emotion ?? string.Empty, b.emotion ?? string.Empty);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.gesture ?? string.Empty, b.gesture ?? string.Empty);
         }
 
         private static DesktopSettingsDto MergeDesktopSettings(
@@ -754,16 +905,21 @@ namespace JoyfulPascal.Desktop.Sync
                     CompanionReminderDto r = list[i];
                     if (r == null) continue;
                     if (string.IsNullOrWhiteSpace(r.title) && !r.deleted) continue;
-                    string id = !string.IsNullOrWhiteSpace(r.id) ? r.id.Trim() : r.title.Trim();
+                    string trimmedId = (r.id ?? string.Empty).Trim();
+                    string trimmedTitle = (r.title ?? string.Empty).Trim();
+                    string key = !string.IsNullOrEmpty(trimmedId)
+                        ? "id:" + trimmedId
+                        : "t:" + trimmedTitle.ToLowerInvariant();
+                    string id = !string.IsNullOrEmpty(trimmedId) ? trimmedId : trimmedTitle;
                     if (string.IsNullOrWhiteSpace(id)) continue;
 
                     CompanionReminderDto candidate = r.Clone();
                     candidate.id = id;
                     if (candidate.deleted) candidate.enabled = false;
 
-                    if (!byId.TryGetValue(id, out CompanionReminderDto existing))
+                    if (!byId.TryGetValue(key, out CompanionReminderDto existing))
                     {
-                        byId[id] = candidate;
+                        byId[key] = candidate;
                         continue;
                     }
 
@@ -776,14 +932,25 @@ namespace JoyfulPascal.Desktop.Sync
                     {
                         candidateWins = candidate.deleted;
                     }
-                    else
+                    else if (candidate.dueAtMs != existing.dueAtMs)
                     {
                         candidateWins = candidate.dueAtMs > existing.dueAtMs;
+                    }
+                    else if (candidate.enabled != existing.enabled)
+                    {
+                        candidateWins = candidate.enabled;
+                    }
+                    else
+                    {
+                        int titleCmp = string.CompareOrdinal(candidate.title ?? string.Empty, existing.title ?? string.Empty);
+                        candidateWins = titleCmp != 0
+                            ? titleCmp > 0
+                            : candidate.repeatIntervalMinutes > existing.repeatIntervalMinutes;
                     }
 
                     if (candidateWins)
                     {
-                        byId[id] = candidate;
+                        byId[key] = candidate;
                     }
                 }
             }
@@ -852,7 +1019,19 @@ namespace JoyfulPascal.Desktop.Sync
                     }
                     else
                     {
-                        candidateWins = (candidate.body?.Length ?? 0) > (existing.body?.Length ?? 0);
+                        int candBodyLen = candidate.body?.Length ?? 0;
+                        int existBodyLen = existing.body?.Length ?? 0;
+                        if (candBodyLen != existBodyLen)
+                        {
+                            candidateWins = candBodyLen > existBodyLen;
+                        }
+                        else
+                        {
+                            int bodyCmp = string.CompareOrdinal(candidate.body ?? string.Empty, existing.body ?? string.Empty);
+                            candidateWins = bodyCmp != 0
+                                ? bodyCmp > 0
+                                : string.CompareOrdinal(candidate.title ?? string.Empty, existing.title ?? string.Empty) > 0;
+                        }
                     }
 
                     QuickNoteDto winner = candidateWins ? candidate : existing;

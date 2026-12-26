@@ -196,13 +196,19 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(await svc.ImportExternalVrmEntryAsync(badFile), Is.Null);
 
             string vrmFile = Path.Combine(_tempDir, "test_companion.vrm");
+            byte[] jsonPayload = Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"2.0\"}}");
+            int paddedJsonLen = (jsonPayload.Length + 3) & ~3;
+            uint totalLen = (uint)(12 + 8 + paddedJsonLen);
             using (var fs = new FileStream(vrmFile, FileMode.Create, FileAccess.Write))
             using (var bw = new BinaryWriter(fs, Encoding.UTF8))
             {
                 bw.Write(VrmModelValidator.GltfBinaryMagic);
                 bw.Write(2u);
-                bw.Write(32u);
-                bw.Write(new byte[20]);
+                bw.Write(totalLen);
+                bw.Write((uint)paddedJsonLen);
+                bw.Write(0x4E4F534Au); // "JSON"
+                bw.Write(jsonPayload);
+                for (int i = jsonPayload.Length; i < paddedJsonLen; i++) bw.Write((byte)0x20);
             }
 
             CharacterRosterEntryDto imported = await svc.ImportExternalVrmEntryAsync(vrmFile, "Kira");

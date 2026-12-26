@@ -56,6 +56,8 @@ internal class ChatAndMemoryStore(
   }
 
   private val dbHelper = CompanionDatabaseHelper(context)
+  @Volatile
+  internal var sqliteSyncCommitOverrideForTest: ((List<String>, List<ContentValues>, List<ContentValues>, List<ContentValues>) -> Unit)? = null
 
   init {
     assistantVaultStoreManager.sqliteLoadHookLocked = { loadAssistantVaultFromSqliteLocked() }
@@ -262,11 +264,13 @@ internal class ChatAndMemoryStore(
     return AssistantVaultStore(reminders = reminders, quickNotes = notes)
   }
 
-  private fun persistAssistantVaultToSqliteLocked(store: AssistantVaultStore) {
-    val db = openWritableDbOrNull("persistAssistantVault") ?: return
+  private fun prepareAssistantVaultSqliteRowsOrThrow(
+    store: AssistantVaultStore
+  ): Pair<List<ContentValues>, List<ContentValues>> {
     val remRows = ArrayList<ContentValues>(store.reminders.size)
     for (r in store.reminders) {
-      val enc = cryptoManager.encryptOrNull(json.encodeToString(r)) ?: return
+      val enc = cryptoManager.encryptOrNull(json.encodeToString(r))
+        ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for assistant_reminders")
       remRows.add(
         ContentValues().apply {
           put("id", r.id)
@@ -279,7 +283,8 @@ internal class ChatAndMemoryStore(
     }
     val noteRows = ArrayList<ContentValues>(store.quickNotes.size)
     for (n in store.quickNotes) {
-      val enc = cryptoManager.encryptOrNull(json.encodeToString(n)) ?: return
+      val enc = cryptoManager.encryptOrNull(json.encodeToString(n))
+        ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for assistant_notes")
       noteRows.add(
         ContentValues().apply {
           put("id", n.id)
@@ -288,6 +293,17 @@ internal class ChatAndMemoryStore(
           put("deleted", if (n.deleted) 1 else 0)
         }
       )
+    }
+    return remRows to noteRows
+  }
+
+  private fun persistAssistantVaultToSqliteLocked(store: AssistantVaultStore) {
+    val db = openWritableDbOrNull("persistAssistantVault") ?: return
+    val (remRows, noteRows) = try {
+      prepareAssistantVaultSqliteRowsOrThrow(store)
+    } catch (e: IllegalStateException) {
+      safeRepoLogW(TAG, "Skipping assistant vault SQLite mirror: ${e.message}")
+      return
     }
     db.transaction {
       delete("assistant_reminders", null, null)
@@ -561,18 +577,45 @@ internal class ChatAndMemoryStore(
     loadMemoryBlocksLocked()
   }
 
-  private fun loadMemoryBlocksLocked(): List<MemoryBlock> {
+  private fun loadMemoryBlocksLocked(): List<MemoryBlock> = loadMemoryBlocksWithStatusLocked().first
+
+  /**
+   * Returns (blocks, transientDecryptFailed). When KEY_MEMORY_BLOCKS_ENCRYPTED exists on disk
+   * but transient AndroidKeyStore decryption fails, NEVER overwrites KEY_MEMORY_BLOCKS_ENCRYPTED
+   * with a legacy migration (which would permanently wipe all non-pinned memory blocks).
+   */
+  private fun loadMemoryBlocksWithStatusLocked(): Pair<List<MemoryBlock>, Boolean> {
     val encrypted = prefs.getString(KEY_MEMORY_BLOCKS_ENCRYPTED, null)
     if (encrypted != null) {
       val decoded = runCatching {
         val rawJson = cryptoManager.decrypt(encrypted)
+        if (cryptoManager.isEncrypted(rawJson) || rawJson.isBlank()) {
+          error("Decryption returned ciphertext or blank payload")
+        }
         json.decodeFromString<List<MemoryBlock>>(rawJson)
       }.onFailure { err ->
-        safeRepoLogW(TAG, "Failed decoding encrypted memory blocks; falling back to migration", err)
+        safeRepoLogW(TAG, "Transient failure decoding encrypted memory blocks; preserving ciphertext on disk", err)
       }.getOrNull()
       if (decoded != null) {
-        return decoded.take(MAX_MEMORY_BLOCKS)
+        return decoded.take(MAX_MEMORY_BLOCKS) to false
       }
+      val db = openWritableDbOrNull("sqliteAccess")
+      val legacyPinned = if (db != null) readAndMigratePinnedMemoriesLocked(db) else emptyList()
+      val now = System.currentTimeMillis()
+      val readOnlyFallback = legacyPinned.take(MAX_MEMORY_BLOCKS).map { text ->
+        MemoryBlock(
+          id = LanSyncMergeEngine.deterministicLegacyPinId(text),
+          category = DataRepository.inferMemoryCategory(text),
+          content = text,
+          confidence = 1.0f,
+          createdAtMs = now,
+          updatedAtMs = now,
+          sourceSessionId = "migrated",
+          isPinned = true
+        )
+      }
+      // Do NOT overwrite KEY_MEMORY_BLOCKS_ENCRYPTED when encrypted != null!
+      return readOnlyFallback to true
     }
 
     val db = openWritableDbOrNull("sqliteAccess")
@@ -580,7 +623,7 @@ internal class ChatAndMemoryStore(
     val now = System.currentTimeMillis()
     val migrated = legacyPinned.take(MAX_MEMORY_BLOCKS).map { text ->
       MemoryBlock(
-        id = UUID.randomUUID().toString(),
+        id = LanSyncMergeEngine.deterministicLegacyPinId(text),
         category = DataRepository.inferMemoryCategory(text),
         content = text,
         confidence = 1.0f,
@@ -590,10 +633,8 @@ internal class ChatAndMemoryStore(
         isPinned = true
       )
     }
-    if (migrated.isNotEmpty() || encrypted == null) {
-      saveMemoryBlocksPrefsLocked(migrated)
-    }
-    return migrated
+    saveMemoryBlocksPrefsLocked(migrated)
+    return migrated to false
   }
 
   fun saveMemoryBlocks(blocks: List<MemoryBlock>) = synchronized(repoLock) {
@@ -615,7 +656,12 @@ internal class ChatAndMemoryStore(
   private fun syncPinnedFactIntoMemoryBlocksLocked(fact: String, isPinned: Boolean) {
     val cleanFact = fact.trim()
     if (cleanFact.isBlank()) return
-    val current = loadMemoryBlocksLocked().toMutableList()
+    val (loadedBlocks, transientDecryptFailed) = loadMemoryBlocksWithStatusLocked()
+    if (transientDecryptFailed) {
+      safeRepoLogW(TAG, "Skipping memory-block overwrite during transient decryption failure to protect existing blocks")
+      return
+    }
+    val current = loadedBlocks.toMutableList()
     val now = System.currentTimeMillis()
     val idx = current.indexOfFirst { it.content.trim().equals(cleanFact, ignoreCase = true) }
     if (idx >= 0) {
@@ -627,7 +673,7 @@ internal class ChatAndMemoryStore(
     } else if (isPinned && current.size < MAX_MEMORY_BLOCKS) {
       current.add(
         MemoryBlock(
-          id = UUID.randomUUID().toString(),
+          id = LanSyncMergeEngine.deterministicLegacyPinId(cleanFact),
           category = DataRepository.inferMemoryCategory(cleanFact),
           content = cleanFact,
           confidence = 1.0f,
@@ -864,9 +910,10 @@ internal class ChatAndMemoryStore(
   }
 
   private fun applyMergedSyncBundleLocked(merged: CompanionSyncBundle) {
+    // Phase 1: Compute and pre-encrypt ALL target SharedPreferences + SQLite payloads BEFORE mutating any store.
+    // Fail-closed: if ANY store fails encryption, IllegalStateException aborts before any write occurs.
     val safeBlocks = merged.memoryBlocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)
-    // M4 + C2: Pre-compute merged Scrapbook & Photo-Wall with cross-device redaction reconciliation
-    // AND pre-flight fail-closed encryption BEFORE mutating any earlier stores!
+
     val existingScrapbook = scrapbookStoreManager.loadStateLocked()
     val rawMergedScrapbook = merged.scrapbookState?.let {
       LanSyncMergeEngine.mergeScrapbookStates(existingScrapbook, it)
@@ -882,24 +929,33 @@ internal class ChatAndMemoryStore(
       sourceA = existingScrapbook,
       sourceB = merged.scrapbookState
     )
-    val shouldWriteScrapbook = merged.scrapbookState != null || reconciledScrapbook != existingScrapbook
-    val preEncryptedScrapbook = if (shouldWriteScrapbook) {
-      scrapbookStoreManager.encryptOrThrow(reconciledScrapbook).second
-    } else {
-      null
+
+    val pendingPrefStrings = LinkedHashMap<String, String>(16)
+
+    pendingPrefStrings[SettingsStore.KEY_SETTINGS_ENCRYPTED] =
+      settingsStore.encryptSettingsOrThrow(merged.settings)
+
+    merged.characterRoster?.let { roster ->
+      pendingPrefStrings[RosterStore.KEY_CHARACTER_ROSTER_ENCRYPTED] =
+        rosterStore.encryptRosterStoreOrThrow(roster).second
     }
 
-    settingsStore.saveSettingsLocked(merged.settings)
-    merged.characterRoster?.let { rosterStore.saveRosterStoreLocked(it) }
+    val encMemoryBlocks = cryptoManager.encryptOrNull(json.encodeToString(safeBlocks))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for MemoryBlocks")
+    pendingPrefStrings[KEY_MEMORY_BLOCKS_ENCRYPTED] = encMemoryBlocks
 
-    saveMemoryBlocksPrefsLocked(safeBlocks)
-    syncPinnedMemoriesTableFromBlocksLocked(safeBlocks)
+    pendingPrefStrings[SettingsStore.KEY_DAILY_FOCUS_HISTORY_ENCRYPTED] =
+      settingsStore.encryptDailyFocusHistoryOrThrow(merged.resolveDailyFocusHistory())
 
-    settingsStore.saveDailyFocusHistoryLocked(merged.resolveDailyFocusHistory())
     if (merged.storyArcs.isNotEmpty()) {
-      settingsStore.saveStoryArcProgressLocked(merged.storyArcs)
+      pendingPrefStrings[SettingsStore.KEY_STORY_ARC_PROGRESS_ENCRYPTED] =
+        settingsStore.encryptStoryArcProgressOrThrow(merged.storyArcs)
     }
-    merged.companionBondState?.let { settingsStore.saveCompanionBondStateLocked(it) }
+
+    merged.companionBondState?.let { bond ->
+      pendingPrefStrings[SettingsStore.KEY_COMPANION_BOND_STATE_ENCRYPTED] =
+        settingsStore.encryptCompanionBondStateOrThrow(bond)
+    }
 
     val currentRag = ragStoreManager.loadStoreLocked()
     val localHashes = currentRag.documents.mapNotNullTo(HashSet()) {
@@ -912,12 +968,13 @@ internal class ChatAndMemoryStore(
       (hash.isEmpty() || hash !in localHashes) && id !in localIds
     }
     val mergedFsrsCards = LanSyncMergeEngine.mergeFsrsCards(currentRag.fsrsCards, merged.fsrsCards)
-    ragStoreManager.saveStoreLocked(
-      currentRag.copy(
-        syncedRemoteSummaries = remoteOnlySummaries,
-        fsrsCards = mergedFsrsCards
-      )
-    )
+    pendingPrefStrings[RagKnowledgeStoreManager.KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED] =
+      ragStoreManager.encryptStoreOrThrow(
+        currentRag.copy(
+          syncedRemoteSummaries = remoteOnlySummaries,
+          fsrsCards = mergedFsrsCards
+        )
+      ).second
 
     val currentPhotos = photoDiaryStoreManager.loadStoreLocked()
     val localPhotoIds = currentPhotos.entries.mapTo(HashSet()) { it.entryId.trim().lowercase() }
@@ -929,21 +986,37 @@ internal class ChatAndMemoryStore(
       val hash = summary.contentHash.trim().lowercase()
       id !in localPhotoIds && (hash.isEmpty() || hash !in localPhotoHashes)
     }
-    photoDiaryStoreManager.saveStoreLocked(currentPhotos.copy(syncedRemoteSummaries = remoteOnlyPhotos))
+    pendingPrefStrings[PhotoDiaryStoreManager.KEY_PHOTO_DIARY_STORE_ENCRYPTED] =
+      photoDiaryStoreManager.encryptStoreOrThrow(
+        currentPhotos.copy(syncedRemoteSummaries = remoteOnlyPhotos)
+      ).second
+
     if (merged.photoWallState != null || reconciledWall != existingWall) {
-      reconciledWall?.let { photoDiaryStoreManager.savePhotoWallStateLocked(it) }
+      reconciledWall?.let { wall ->
+        pendingPrefStrings[PhotoDiaryStoreManager.KEY_PHOTO_WALL_STATE_ENCRYPTED] =
+          photoDiaryStoreManager.encryptPhotoWallStateOrThrow(wall).second
+      }
     }
+
     merged.wardrobeStudioState?.let { incomingWardrobe ->
       val existingWardrobe = wardrobeStoreManager.loadStateLocked()
       val mergedWardrobe = LanSyncMergeEngine.mergeWardrobeStudioStates(existingWardrobe, incomingWardrobe)
-      wardrobeStoreManager.saveStateLocked(mergedWardrobe)
+      pendingPrefStrings[WardrobeStoreManager.KEY_WARDROBE_STUDIO_STATE_ENCRYPTED] =
+        wardrobeStoreManager.encryptStateOrThrow(mergedWardrobe).second
     }
+
     merged.socraticDebateState?.let { incomingDebate ->
       val existingDebate = socraticDebateStoreManager.loadStateLocked()
       val mergedDebate = LanSyncMergeEngine.mergeSocraticDebateStates(existingDebate, incomingDebate)
-      socraticDebateStoreManager.saveStateLocked(mergedDebate)
+      pendingPrefStrings[SocraticDebateStoreManager.KEY_SOCRATIC_DEBATE_STATE_ENCRYPTED] =
+        socraticDebateStoreManager.encryptStateOrThrow(mergedDebate).second
     }
-    preEncryptedScrapbook?.let { scrapbookStoreManager.writePreEncryptedLocked(it) }
+
+    val shouldWriteScrapbook = merged.scrapbookState != null || reconciledScrapbook != existingScrapbook
+    if (shouldWriteScrapbook) {
+      pendingPrefStrings[ScrapbookStoreManager.KEY_SCRAPBOOK_STATE_ENCRYPTED] =
+        scrapbookStoreManager.encryptOrThrow(reconciledScrapbook).second
+    }
 
     val currentPacks = creatorPackStoreManager.loadStoreLocked()
     val localPackIds = currentPacks.packs.mapTo(HashSet()) { it.packId.trim().lowercase() }
@@ -955,30 +1028,131 @@ internal class ChatAndMemoryStore(
       val hash = summary.contentHash.trim().lowercase()
       id !in localPackIds && (hash.isEmpty() || hash !in localPackHashes)
     }
-    creatorPackStoreManager.saveStoreLocked(currentPacks.copy(syncedRemotePacks = remoteOnlyPacks))
+    pendingPrefStrings[CreatorPackStoreManager.KEY_CREATOR_PACKS_STORE_ENCRYPTED] =
+      creatorPackStoreManager.encryptStoreOrThrow(
+        currentPacks.copy(syncedRemotePacks = remoteOnlyPacks)
+      ).second
 
+    var preparedAssistantVault: AssistantVaultStore? = null
     if (merged.reminders.isNotEmpty() || merged.quickNotes.isNotEmpty()) {
-      assistantVaultStoreManager.mergeFromSyncLocked(merged.reminders, merged.quickNotes)
+      val (sanitizedVault, encVault) = assistantVaultStoreManager.prepareMergeFromSyncLocked(
+        merged.reminders,
+        merged.quickNotes
+      )
+      preparedAssistantVault = sanitizedVault
+      pendingPrefStrings[AssistantVaultStoreManager.KEY_ASSISTANT_VAULT_ENCRYPTED] = encVault
     }
 
+    // Pre-encrypt ALL SQLite rows (pinned_memories, chat_messages, assistant_reminders, assistant_notes)
+    // BEFORE committing SharedPreferences so a crypto error cannot leave partial state.
     val db = openWritableDbOrNull("sqliteAccess")
-    if (db != null) {
+    val testCommitHook = sqliteSyncCommitOverrideForTest
+    val willCommitSqlite = db != null || testCommitHook != null
+    val pinnedFacts = safeBlocks.filter { it.isPinned }.map { it.content.trim() }.distinct().take(MAX_PINNED_MEMORIES)
+    val encryptedPinnedFacts = if (willCommitSqlite) {
+      pinnedFacts.map { fact ->
+        cryptoManager.encryptOrNull(fact)
+          ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for pinned_memories")
+      }
+    } else {
+      emptyList()
+    }
+    val encodedChatRows = if (willCommitSqlite) {
       val safeChat = merged.chatHistory
         .filter { it.text.isNotBlank() }
         .sortedBy { it.timestampMs }
         .takeLast(MAX_CHAT_HISTORY)
         .map { DataRepository.sanitizeImportedChatMessage(it) }
-      val encodedRows = safeChat.mapNotNull { msg -> buildMessageContentValues(msg) }
-      if (encodedRows.size == safeChat.size) {
+      safeChat.map { msg ->
+        buildMessageContentValues(msg)
+          ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for chat_messages")
+      }
+    } else {
+      emptyList()
+    }
+    val (encodedRemRows, encodedNoteRows) = if (willCommitSqlite && preparedAssistantVault != null) {
+      prepareAssistantVaultSqliteRowsOrThrow(preparedAssistantVault)
+    } else {
+      emptyList<ContentValues>() to emptyList<ContentValues>()
+    }
+
+    // Snapshot prior values of every SharedPreferences key touched in Phase 2 so Phase 3 SQLite failure rolls back cleanly.
+    val prevPrefStrings = LinkedHashMap<String, String?>(pendingPrefStrings.size)
+    for (key in pendingPrefStrings.keys) {
+      prevPrefStrings[key] = prefs.getString(key, null)
+    }
+    val prevLegacyJson = prefs.getString(SettingsStore.KEY_SETTINGS_LEGACY_JSON, null)
+    val prevDefaultSeeded: Boolean? = if (prefs.contains(KEY_DEFAULT_MEMORIES_SEEDED)) {
+      prefs.getBoolean(KEY_DEFAULT_MEMORIES_SEEDED, false)
+    } else {
+      null
+    }
+
+    // Phase 2: Atomic single-commit SharedPreferences batch write (with checked commit() return value).
+    val editor = prefs.edit()
+    for ((key, encValue) in pendingPrefStrings) {
+      editor.putString(key, encValue)
+    }
+    editor.remove(SettingsStore.KEY_SETTINGS_LEGACY_JSON)
+    if (willCommitSqlite) {
+      editor.putBoolean(KEY_DEFAULT_MEMORIES_SEEDED, true)
+    }
+    if (!editor.commit()) {
+      throw java.io.IOException("Failed to atomically commit SharedPreferences batch during sync apply")
+    }
+
+    // Phase 3: Single atomic SQLite transaction across ALL 4 tables; rollback SharedPreferences on any failure.
+    try {
+      if (testCommitHook != null) {
+        testCommitHook(encryptedPinnedFacts, encodedChatRows, encodedRemRows, encodedNoteRows)
+      } else if (db != null) {
+        val now = System.currentTimeMillis()
         db.transaction {
+          delete("pinned_memories", null, null)
+          for (encFact in encryptedPinnedFacts) {
+            val cv = ContentValues().apply {
+              put("fact", encFact)
+              put("created_at", now)
+            }
+            insertWithOnConflict("pinned_memories", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+          }
           // Non-destructive upsert preserves multi-year encrypted chat history older than the LAN sync window.
-          for (cv in encodedRows) {
+          for (cv in encodedChatRows) {
             insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
           }
+          if (preparedAssistantVault != null) {
+            delete("assistant_reminders", null, null)
+            for (cv in encodedRemRows) {
+              insertWithOnConflict("assistant_reminders", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            delete("assistant_notes", null, null)
+            for (cv in encodedNoteRows) {
+              insertWithOnConflict("assistant_notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+          }
         }
-      } else {
-        safeRepoLogW(TAG, "Refusing to persist merged chat history: encryption unavailable")
       }
+    } catch (t: Throwable) {
+      val rollbackEditor = prefs.edit()
+      for ((key, prevVal) in prevPrefStrings) {
+        if (prevVal == null) {
+          rollbackEditor.remove(key)
+        } else {
+          rollbackEditor.putString(key, prevVal)
+        }
+      }
+      if (prevLegacyJson == null) {
+        rollbackEditor.remove(SettingsStore.KEY_SETTINGS_LEGACY_JSON)
+      } else {
+        rollbackEditor.putString(SettingsStore.KEY_SETTINGS_LEGACY_JSON, prevLegacyJson)
+      }
+      if (prevDefaultSeeded == null) {
+        rollbackEditor.remove(KEY_DEFAULT_MEMORIES_SEEDED)
+      } else {
+        rollbackEditor.putBoolean(KEY_DEFAULT_MEMORIES_SEEDED, prevDefaultSeeded)
+      }
+      runCatching { rollbackEditor.commit() }
+      throw t
     }
   }
 

@@ -11,8 +11,10 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,61 +42,66 @@ internal class MediaImportStore(
   }
 
   suspend fun importCustomModel(uri: Uri): Pair<String, String>? = withContext(ioDispatcher) {
-    synchronized(repoLock) {
-      try {
-        var displayName = "custom_avatar.vrm"
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-          val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-          if (nameIndex >= 0 && cursor.moveToFirst()) {
-            val n = cursor.getString(nameIndex)
-            if (!n.isNullOrBlank()) displayName = n
-          }
+    val dir = File(context.filesDir, "custom_models").apply { mkdirs() }
+    val tempFile = File(dir, "import_${System.currentTimeMillis()}_${UUID.randomUUID()}.tmp")
+    try {
+      ensureActive()
+      var displayName = "custom_avatar.vrm"
+      context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (nameIndex >= 0 && cursor.moveToFirst()) {
+          val n = cursor.getString(nameIndex)
+          if (!n.isNullOrBlank()) displayName = n
         }
+      }
 
-        val ext = if (displayName.lowercase().endsWith(".glb")) "glb" else "vrm"
-        val safeFileName = "user_loaded_model.$ext"
-        val dir = File(context.filesDir, "custom_models").apply { mkdirs() }
-        val destFile = File(dir, safeFileName)
-        val tempFile = File(dir, "import_${System.currentTimeMillis()}_${UUID.randomUUID()}.tmp")
+      val ext = if (displayName.lowercase().endsWith(".glb")) "glb" else "vrm"
+      val safeFileName = "user_loaded_model.$ext"
+      val destFile = File(dir, safeFileName)
 
-        val inputStream = context.contentResolver.openInputStream(uri)
-        if (inputStream == null) {
-          safeRepoLogW(TAG, "Cannot open input stream for URI: $uri")
-          return@synchronized null
+      val inputStream = context.contentResolver.openInputStream(uri)
+      if (inputStream == null) {
+        safeRepoLogW(TAG, "Cannot open input stream for URI: $uri")
+        return@withContext null
+      }
+
+      // Stream & validate up to 100 MB SAF payload into temp staging OUTSIDE repoLock (prevents ANR).
+      val (accepted, totalBytes) = inputStream.use { input ->
+        tempFile.outputStream().use { output ->
+          DataRepository.copyAndValidateModelStream(input, output)
         }
+      }
 
-        try {
-          val (accepted, totalBytes) = inputStream.use { input ->
-            tempFile.outputStream().use { output ->
-              DataRepository.copyAndValidateModelStream(input, output)
-            }
-          }
+      ensureActive()
 
-          if (!accepted) {
-            safeRepoLogW(
-              TAG,
-              "Aborting model import: invalid glTF magic header or size ($totalBytes bytes) exceeds limit (${DataRepository.MAX_MODEL_BYTES} bytes)"
-            )
-            return@synchronized null
-          }
+      if (!accepted) {
+        safeRepoLogW(
+          TAG,
+          "Aborting model import: invalid glTF magic header or size ($totalBytes bytes) exceeds limit (${DataRepository.MAX_MODEL_BYTES} bytes)"
+        )
+        return@withContext null
+      }
 
-          File(dir, "user_loaded_model.vrm").delete()
-          File(dir, "user_loaded_model.glb").delete()
+      // Lock ONLY for the brief atomic swap into final storage.
+      synchronized(repoLock) {
+        File(dir, "user_loaded_model.vrm").delete()
+        File(dir, "user_loaded_model.glb").delete()
 
-          if (!tempFile.renameTo(destFile)) {
-            tempFile.copyTo(destFile, overwrite = true)
-          }
-        } finally {
-          if (tempFile.exists()) {
-            tempFile.delete()
-          }
+        if (!tempFile.renameTo(destFile)) {
+          tempFile.copyTo(destFile, overwrite = true)
         }
+      }
 
-        val webUrl = "https://appassets.androidplatform.net/custom-models/$safeFileName?t=${System.currentTimeMillis()}"
-        Pair(webUrl, displayName)
-      } catch (e: Exception) {
-        safeRepoLogW(TAG, "Failed to import custom model from URI: $uri", e)
-        null
+      val webUrl = "https://appassets.androidplatform.net/custom-models/$safeFileName?t=${System.currentTimeMillis()}"
+      Pair(webUrl, displayName)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      safeRepoLogW(TAG, "Failed to import custom model from URI: $uri", e)
+      null
+    } finally {
+      if (tempFile.exists()) {
+        runCatching { tempFile.delete() }
       }
     }
   }
@@ -142,7 +149,11 @@ internal class MediaImportStore(
   }
 
   suspend fun importVrmaDance(uri: Uri): Pair<ImportedVrmaDance, String>? = withContext(ioDispatcher) {
+    val dir = customDancesDirectory()
+    val nowMs = System.currentTimeMillis()
+    val tempFile = File(dir, "vrma_${nowMs}_${UUID.randomUUID()}.tmp")
     try {
+      ensureActive()
       var rawName = "custom_dance.vrma"
       context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -158,51 +169,49 @@ internal class MediaImportStore(
         .trim('_')
         .take(32)
         .ifEmpty { "custom_dance" }
-      val nowMs = System.currentTimeMillis()
-      val safeFileName = "dance_${nowMs}_$slug.vrma"
-      val dir = customDancesDirectory()
+      val shortUuid = UUID.randomUUID().toString().take(8)
+      val safeFileName = "dance_${nowMs}_${slug}_$shortUuid.vrma"
       val destFile = File(dir, safeFileName)
-      val tempFile = File(dir, "vrma_${nowMs}_${UUID.randomUUID()}.tmp")
 
       val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
-      var validatedBytes = 0L
-      try {
-        val result = inputStream.use { input ->
-          tempFile.outputStream().use { output ->
-            VrmaDanceValidator.validateVrmaStream(input, output)
-          }
+      val result = inputStream.use { input ->
+        tempFile.outputStream().use { output ->
+          VrmaDanceValidator.validateVrmaStream(input, output)
         }
-        if (!result.isValid) {
-          safeRepoLogW(TAG, "Aborting VRMA import: ${result.errorMessage}")
-          return@withContext null
-        }
-        validatedBytes = result.totalBytes
-        if (!tempFile.renameTo(destFile)) {
-          tempFile.copyTo(destFile, overwrite = true)
-        }
-      } finally {
-        if (tempFile.exists()) {
-          tempFile.delete()
-        }
+      }
+      ensureActive()
+
+      if (!result.isValid) {
+        safeRepoLogW(TAG, "Aborting VRMA import: ${result.errorMessage}")
+        return@withContext null
       }
 
       val entry = ImportedVrmaDance(
         id = UUID.randomUUID().toString(),
         displayName = baseLabel,
         fileName = safeFileName,
-        fileBytes = validatedBytes,
+        fileBytes = result.totalBytes,
         importedAtMs = nowMs
       )
 
       synchronized(repoLock) {
+        if (!tempFile.renameTo(destFile)) {
+          tempFile.copyTo(destFile, overwrite = true)
+        }
         val updated = (listOf(entry) + loadImportedVrmaDances()).distinctBy { it.fileName }
         saveImportedVrmaDancesLocked(updated)
       }
 
       Pair(entry, buildCustomDanceUrl(safeFileName))
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
       safeRepoLogW(TAG, "Failed to import VRMA dance from URI: $uri", e)
       null
+    } finally {
+      if (tempFile.exists()) {
+        runCatching { tempFile.delete() }
+      }
     }
   }
 

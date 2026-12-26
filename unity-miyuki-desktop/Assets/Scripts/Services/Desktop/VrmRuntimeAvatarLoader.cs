@@ -48,6 +48,7 @@ namespace JoyfulPascal.Desktop.Desktop
         private readonly GameObject _defaultAvatarRoot;
         private readonly Vrm10Instance _defaultVrmInstance;
         private readonly Func<string, CancellationToken, Task<Vrm10Instance>> _vrmLoadFunc;
+        private readonly bool _usesDefaultVrmLoader;
         private readonly List<WardrobeSlotEntry> _wardrobeSlots = new List<WardrobeSlotEntry>();
 
         private GameObject _activeCustomRoot;
@@ -74,6 +75,7 @@ namespace JoyfulPascal.Desktop.Desktop
                 ? _defaultAvatarRoot.GetComponentInChildren<Vrm10Instance>(true)
                 : bridge.ActiveVrmInstance;
             _vrmLoadFunc = customVrmLoader ?? DefaultLoadVrmAsync;
+            _usesDefaultVrmLoader = customVrmLoader == null;
 
             _storageDirectory = !string.IsNullOrWhiteSpace(customStorageDirectory)
                 ? customStorageDirectory
@@ -107,8 +109,8 @@ namespace JoyfulPascal.Desktop.Desktop
                 return new AvatarLoadResult(false, ActiveModelPath, "Another VRM load operation is already in progress.");
             }
 
-            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
-            if (!validation.IsValid)
+            VrmValidationResult validation = VrmModelValidator.ValidateFileAndReadBytes(sourceFilePath, out byte[] validatedBytes);
+            if (!validation.IsValid || validatedBytes == null)
             {
                 return new AvatarLoadResult(false, ActiveModelPath, validation.ErrorMessage);
             }
@@ -134,13 +136,15 @@ namespace JoyfulPascal.Desktop.Desktop
                 else
                 {
                     stagingPath = Path.Combine(_storageDirectory, $"staging_{Guid.NewGuid():N}.vrm");
-                    File.Copy(fullSrc, stagingPath, overwrite: true);
+                    File.WriteAllBytes(stagingPath, validatedBytes);
                     pathToLoad = stagingPath;
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                Vrm10Instance loadedVrm = await _vrmLoadFunc(pathToLoad, cancellationToken);
+                Vrm10Instance loadedVrm = _usesDefaultVrmLoader
+                    ? await DefaultLoadVrmBytesAsync(validatedBytes, cancellationToken)
+                    : await _vrmLoadFunc(pathToLoad, cancellationToken);
                 if (loadedVrm == null || loadedVrm.gameObject == null)
                 {
                     return new AvatarLoadResult(false, ActiveModelPath, "UniVRM returned a null Vrm10Instance.");
@@ -271,8 +275,8 @@ namespace JoyfulPascal.Desktop.Desktop
             bool activateImmediately = true,
             CancellationToken cancellationToken = default)
         {
-            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
-            if (!validation.IsValid)
+            VrmValidationResult validation = VrmModelValidator.ValidateFileAndReadBytes(sourceFilePath, out byte[] validatedBytes);
+            if (!validation.IsValid || validatedBytes == null)
             {
                 return new AvatarLoadResult(false, ActiveModelPath, validation.ErrorMessage);
             }
@@ -284,7 +288,7 @@ namespace JoyfulPascal.Desktop.Desktop
             string destVrmPath = Path.Combine(_wardrobeSlotsDirectory, vrmFileName);
             string destThumbPath = Path.Combine(_wardrobeSlotsDirectory, thumbFileName);
 
-            File.Copy(Path.GetFullPath(sourceFilePath), destVrmPath, overwrite: true);
+            File.WriteAllBytes(destVrmPath, validatedBytes);
             StudioUrpSidecarIngestUtility.CopySidecarAlongsideVrm(sourceFilePath, destVrmPath);
             WriteSlotThumbnailFile(destVrmPath, destThumbPath);
 
@@ -745,29 +749,39 @@ namespace JoyfulPascal.Desktop.Desktop
 
         public static async Task<GameObject> LoadExternalVrmRootAsync(string sourceFilePath, CancellationToken cancellationToken = default)
         {
-            VrmValidationResult validation = VrmModelValidator.ValidateFile(sourceFilePath);
-            if (!validation.IsValid)
+            VrmValidationResult validation = VrmModelValidator.ValidateFileAndReadBytes(sourceFilePath, out byte[] validatedBytes);
+            if (!validation.IsValid || validatedBytes == null)
             {
                 Debug.LogWarning($"[VrmRuntimeAvatarLoader] Rejected external VRM '{sourceFilePath}': {validation.ErrorMessage}");
                 return null;
             }
 
-            Vrm10Instance vrm = await DefaultLoadVrmAsync(sourceFilePath, cancellationToken);
+            Vrm10Instance vrm = await DefaultLoadVrmBytesAsync(validatedBytes, cancellationToken);
             return vrm != null ? vrm.gameObject : null;
         }
 
-        private static Task<Vrm10Instance> DefaultLoadVrmAsync(string path, CancellationToken ct)
+        private static Task<Vrm10Instance> DefaultLoadVrmBytesAsync(byte[] bytes, CancellationToken ct)
         {
             IMaterialDescriptorGenerator materialGenerator =
                 Vrm10MaterialDescriptorGeneratorUtility.GetValidVrm10MaterialDescriptorGenerator();
 
-            return Vrm10.LoadPathAsync(
-                path,
+            return Vrm10.LoadBytesAsync(
+                bytes,
                 canLoadVrm0X: true,
                 controlRigGenerationOption: ControlRigGenerationOption.None,
                 showMeshes: true,
                 materialGenerator: materialGenerator,
                 ct: ct);
+        }
+
+        private static Task<Vrm10Instance> DefaultLoadVrmAsync(string path, CancellationToken ct)
+        {
+            VrmValidationResult validation = VrmModelValidator.ValidateFileAndReadBytes(path, out byte[] validatedBytes);
+            if (!validation.IsValid || validatedBytes == null)
+            {
+                return Task.FromException<Vrm10Instance>(new InvalidDataException(validation.ErrorMessage));
+            }
+            return DefaultLoadVrmBytesAsync(validatedBytes, ct);
         }
 
         private static bool IsValidHumanoidRig(Transform rigRoot, Animator animator, Vrm10Instance vrm)

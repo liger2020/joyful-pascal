@@ -517,6 +517,15 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 "enabled": True,
             }
         ],
+        "storyArcs": [
+            {
+                "arcId": "winter_library",
+                "currentChapterIndex": 1,
+                "completedChapterIds": ["ch1"],
+                "lastChapterDateIso": "2026-12-13",
+                "unlockedFlags": ["tea_ceremony"],
+            }
+        ],
         "characterRoster": {
             "version": 1,
             "activeCharacterId": "miyuki_primary",
@@ -969,10 +978,14 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     kt_focus_types = _extract_kt_data_class_field_types(kt_models, "DailyFocusBucket")
     assert cs_focus_keys == set(cs_dto_focus_types.keys()) == set(defs["DailyFocusBucket"]["properties"].keys()) == set(kt_focus_types.keys())
 
-    # 7. StoryArcProgress
+    # 7. StoryArcProgress (exported by both Desktop C# and Android Kotlin)
+    cs_story_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "private static List<object> SerializeStoryArcProgress(")
+    )
     cs_dto_story_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class StoryArcProgressDto"))
     kt_story_types = _extract_kt_data_class_field_types(kt_models, "StoryArcProgress")
-    assert set(cs_dto_story_types.keys()) == set(defs["StoryArcProgress"]["properties"].keys()) == set(kt_story_types.keys())
+    assert "storyArcs" in cs_export_keys, "Desktop ExportJson must include storyArcs for cross-platform sync parity."
+    assert cs_story_ser_keys == set(cs_dto_story_types.keys()) == set(defs["StoryArcProgress"]["properties"].keys()) == set(kt_story_types.keys())
 
     # 8. TodoItem, CompanionReminder & QuickNoteItem
     cs_todo_keys = _extract_cs_dict_keys(

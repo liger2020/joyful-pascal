@@ -241,6 +241,13 @@ internal class RagKnowledgeStoreManager(
     saveStoreLocked(store)
   }
 
+  internal fun encryptStoreOrThrow(store: RagKnowledgeStore): Pair<RagKnowledgeStore, String> {
+    val safe = sanitizeStore(store)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for RagKnowledgeStore")
+    return safe to encrypted
+  }
+
   internal fun saveStoreLocked(store: RagKnowledgeStore): RagKnowledgeStore {
     val safe = sanitizeStore(store)
     val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))

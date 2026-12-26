@@ -78,18 +78,19 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (destination == null || maxStereoSamples <= 1) return 0;
             int evenMax = maxStereoSamples & ~1;
+            int srcChannels = _lastChannels;
+            if (srcChannels <= 0) srcChannels = 2;
+
             uint w = Volatile.Read(ref _writePos);
             uint r = Volatile.Read(ref _readPos);
             uint avail = unchecked(w - r);
             if (avail == 0u) return 0;
             if (avail > (uint)TapRingCapacity)
             {
-                r = unchecked(w - (uint)TapRingCapacity);
                 avail = (uint)TapRingCapacity;
+                avail -= avail % (uint)srcChannels;
+                r = unchecked(w - avail);
             }
-
-            int srcChannels = _lastChannels;
-            if (srcChannels <= 0) srcChannels = 2;
 
             if (srcChannels == 2)
             {
@@ -133,6 +134,7 @@ namespace JoyfulPascal.Desktop.Voice
             uint free = unchecked((uint)TapRingCapacity - unchecked(w - r));
             if (free > (uint)TapRingCapacity) free = 0u;
             int toWrite = data.Length < (int)free ? data.Length : (int)free;
+            toWrite = (toWrite / ch) * ch;
 
             for (int i = 0; i < data.Length; i++)
             {

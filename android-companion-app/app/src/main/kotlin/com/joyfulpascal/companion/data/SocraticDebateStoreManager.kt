@@ -43,6 +43,13 @@ internal class SocraticDebateStoreManager(
     saveStateLocked(state)
   }
 
+  internal fun encryptStateOrThrow(state: SocraticDebateState): Pair<SocraticDebateState, String> {
+    val safe = SocraticDebateState.sanitize(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed encryption failed for SocraticDebateState")
+    return safe to encrypted
+  }
+
   internal fun saveStateLocked(state: SocraticDebateState): SocraticDebateState {
     val safe = SocraticDebateState.sanitize(state)
     val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))

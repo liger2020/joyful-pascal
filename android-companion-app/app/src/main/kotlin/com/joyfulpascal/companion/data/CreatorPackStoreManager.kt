@@ -16,6 +16,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -236,6 +237,13 @@ internal class CreatorPackStoreManager(
 
   fun saveStore(store: ModPackStore): ModPackStore = synchronized(repoLock) { saveStoreLocked(store) }
 
+  internal fun encryptStoreOrThrow(store: ModPackStore): Pair<ModPackStore, String> {
+    val safe = sanitizeStore(store)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for CreatorPackStoreManager")
+    return safe to encrypted
+  }
+
   internal fun saveStoreLocked(store: ModPackStore): ModPackStore {
     val safe = sanitizeStore(store)
     val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
@@ -338,50 +346,69 @@ internal class CreatorPackStoreManager(
     inputStream: InputStream,
     sourceDisplayName: String = "pack.json",
     nowMs: Long = System.currentTimeMillis()
-  ): Result<ModPackSummary> = synchronized(repoLock) {
-    val rawBytes = readBoundedBytes(inputStream, MAX_MANIFEST_BYTES)
-      ?: return@synchronized Result.failure(IllegalArgumentException("Manifest exceeds 2 MB limit"))
-    if (rawBytes.isEmpty()) {
-      return@synchronized Result.failure(IllegalArgumentException("Manifest JSON is empty"))
-    }
-    val manifest = runCatching {
-      json.decodeFromString<ModPackManifest>(String(rawBytes, Charsets.UTF_8))
-    }.getOrElse {
-      return@synchronized Result.failure(IllegalArgumentException("Invalid pack.json manifest: ${it.message}"))
-    }
-    if (manifest.packId.isNotBlank() && sanitizePackId(manifest.packId) == null) {
-      return@synchronized Result.failure(IllegalArgumentException("Invalid packId '${manifest.packId}' in pack.json"))
-    }
-    val packId = sanitizePackId(manifest.packId) ?: deriveSafePackId(manifest.name.ifBlank { sourceDisplayName })
-    val destDir = resolvePackDir(packId)
-      ?: return@synchronized Result.failure(IllegalArgumentException("Invalid packId"))
-    destDir.mkdirs()
-    val manifestDest = File(destDir, "pack.json")
-    writeBytesAtomically(manifestDest, rawBytes)
+  ): Result<ModPackSummary> {
+    // Stream, parse, validate, SHA-256 hash, and stage manifest OUTSIDE repoLock (prevents ANR).
+    val rootDir = creatorPacksDir()
+    val stagedManifestTmp = File(rootDir, "_stage_manifest_${UUID.randomUUID().toString().take(8)}.tmp")
+    try {
+      val rawBytes = readBoundedBytes(inputStream, MAX_MANIFEST_BYTES)
+        ?: return Result.failure(IllegalArgumentException("Manifest exceeds 2 MB limit"))
+      if (rawBytes.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Manifest JSON is empty"))
+      }
+      val manifest = runCatching {
+        json.decodeFromString<ModPackManifest>(String(rawBytes, Charsets.UTF_8))
+      }.getOrElse {
+        return Result.failure(IllegalArgumentException("Invalid pack.json manifest: ${it.message}"))
+      }
+      if (manifest.packId.isNotBlank() && sanitizePackId(manifest.packId) == null) {
+        return Result.failure(IllegalArgumentException("Invalid packId '${manifest.packId}' in pack.json"))
+      }
+      val packId = sanitizePackId(manifest.packId) ?: deriveSafePackId(manifest.name.ifBlank { sourceDisplayName })
+      val destDir = resolvePackDir(packId)
+        ?: return Result.failure(IllegalArgumentException("Invalid packId"))
 
-    val summary = sanitizeSummary(
-      ModPackSummary(
-        packId = packId,
-        name = manifest.name.ifBlank { packId },
-        author = manifest.author.ifBlank { "Community Creator" },
-        version = manifest.version.ifBlank { "1.0.0" },
-        kind = normalizeKind(manifest.kind),
-        voicePresetId = manifest.voicePresetId,
-        entryCount = 1,
-        contentHash = computeSha256Hex(rawBytes),
-        installedAtMs = nowMs.coerceAtLeast(0L)
-      )
-    ) ?: return@synchronized Result.failure(IllegalStateException("Pack summary sanitization failed"))
+      val summary = sanitizeSummary(
+        ModPackSummary(
+          packId = packId,
+          name = manifest.name.ifBlank { packId },
+          author = manifest.author.ifBlank { "Community Creator" },
+          version = manifest.version.ifBlank { "1.0.0" },
+          kind = normalizeKind(manifest.kind),
+          voicePresetId = manifest.voicePresetId,
+          entryCount = 1,
+          contentHash = computeSha256Hex(rawBytes),
+          installedAtMs = nowMs.coerceAtLeast(0L)
+        )
+      ) ?: return Result.failure(IllegalStateException("Pack summary sanitization failed"))
 
-    persistInstalledPackLocked(summary)
-    Result.success(summary)
+      stagedManifestTmp.writeBytes(rawBytes)
+
+      // Acquire repoLock ONLY for atomic rename + index persist.
+      synchronized(repoLock) {
+        destDir.mkdirs()
+        val manifestDest = File(destDir, "pack.json")
+        moveFileAtomically(stagedManifestTmp, manifestDest)
+        persistInstalledPackLocked(summary)
+      }
+      return Result.success(summary)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      return Result.failure(e)
+    } finally {
+      if (stagedManifestTmp.exists()) {
+        runCatching { stagedManifestTmp.delete() }
+      }
+    }
   }
 
   fun importArchiveStream(
     inputStream: InputStream,
     sourceDisplayName: String = "pack.miyukipack",
     nowMs: Long = System.currentTimeMillis()
-  ): Result<ModPackSummary> = synchronized(repoLock) {
+  ): Result<ModPackSummary> {
+    // Stream, decompress, validate, and SHA-256 hash into temp staging OUTSIDE repoLock (prevents ANR).
     val rootDir = creatorPacksDir()
     val stagingDir = File(rootDir, "_stage_${UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
     val digest = MessageDigest.getInstance("SHA-256")
@@ -391,6 +418,7 @@ internal class CreatorPackStoreManager(
     val splatRelPaths = mutableListOf<String>()
     val seenRelPaths = HashSet<String>()
     val buf = ByteArray(8192)
+    var stagedSplatTmp: File? = null
 
     try {
       ZipInputStream(inputStream).use { zis ->
@@ -398,7 +426,7 @@ internal class CreatorPackStoreManager(
           val entry = zis.nextEntry ?: break
           if (entry.isDirectory) {
             if (!isSafeDirectoryEntryName(entry.name)) {
-              return@synchronized Result.failure(
+              return Result.failure(
                 SecurityException("Rejected unsafe directory entry in pack: ${entry.name}")
               )
             }
@@ -407,15 +435,15 @@ internal class CreatorPackStoreManager(
           }
           entryCount++
           if (entryCount > MAX_ENTRIES) {
-            return@synchronized Result.failure(IllegalArgumentException("Pack exceeds maximum $MAX_ENTRIES entries"))
+            return Result.failure(IllegalArgumentException("Pack exceeds maximum $MAX_ENTRIES entries"))
           }
           val safeFile = isSafeArchiveEntryPath(stagingDir, entry.name)
-            ?: return@synchronized Result.failure(
+            ?: return Result.failure(
               SecurityException("Rejected unsafe or disallowed pack entry: ${entry.name}")
             )
           val normName = entry.name.replace('\\', '/')
           if (!seenRelPaths.add(normName.lowercase())) {
-            return@synchronized Result.failure(
+            return Result.failure(
               SecurityException("Rejected duplicate pack entry: ${entry.name}")
             )
           }
@@ -431,7 +459,7 @@ internal class CreatorPackStoreManager(
               if (read <= 0) break
               totalBytes += read
               if (totalBytes > MAX_ARCHIVE_BYTES) {
-                return@synchronized Result.failure(
+                return Result.failure(
                   IllegalArgumentException("Pack decompressed size exceeds ${MAX_ARCHIVE_BYTES / (1024 * 1024)} MB limit")
                 )
               }
@@ -441,7 +469,7 @@ internal class CreatorPackStoreManager(
                 if (manifestCapture.size() + read <= MAX_MANIFEST_BYTES) {
                   manifestCapture.write(buf, 0, read)
                 } else {
-                  return@synchronized Result.failure(IllegalArgumentException("pack.json exceeds 2 MB limit"))
+                  return Result.failure(IllegalArgumentException("pack.json exceeds 2 MB limit"))
                 }
               }
             }
@@ -460,50 +488,39 @@ internal class CreatorPackStoreManager(
       }
 
       if (entryCount == 0) {
-        return@synchronized Result.failure(IllegalArgumentException("Archive contains no valid files"))
+        return Result.failure(IllegalArgumentException("Archive contains no valid files"))
       }
 
       val manifest = if (manifestBytes != null) {
         runCatching { json.decodeFromString<ModPackManifest>(String(manifestBytes, Charsets.UTF_8)) }
           .getOrElse {
-            return@synchronized Result.failure(IllegalArgumentException("Invalid pack.json manifest: ${it.message}"))
+            return Result.failure(IllegalArgumentException("Invalid pack.json manifest: ${it.message}"))
           }
       } else {
         null
       }
 
       if (manifest != null && manifest.packId.isNotBlank() && sanitizePackId(manifest.packId) == null) {
-        return@synchronized Result.failure(IllegalArgumentException("Invalid packId '${manifest.packId}' in pack.json"))
+        return Result.failure(IllegalArgumentException("Invalid packId '${manifest.packId}' in pack.json"))
       }
 
       val packId = sanitizePackId(manifest?.packId.orEmpty())
         ?: deriveSafePackId(manifest?.name?.ifBlank { sourceDisplayName } ?: sourceDisplayName)
       val finalDir = resolvePackDir(packId)
-        ?: return@synchronized Result.failure(IllegalArgumentException("Unsafe resolved packId"))
+        ?: return Result.failure(IllegalArgumentException("Unsafe resolved packId"))
 
-      if (finalDir.exists()) {
-        finalDir.deleteRecursively()
-      }
-      val moved = stagingDir.renameTo(finalDir)
-      if (!moved) {
-        stagingDir.copyRecursively(finalDir, overwrite = true)
-        stagingDir.deleteRecursively()
-      }
-
-      // Remove any previously staged splat owned by this exact packId before staging updated room
-      deleteOwnedPackSplatsLocked(packId)
-
-      // Stage any bundled .splat/.ply file (including safe subdirectories) into isolated filesDir/custom_splats/
+      // Validate and stage any bundled .splat/.ply file outside repoLock before atomic commit.
       val preferredSplatRel = manifest?.splatRoomFile?.trim().orEmpty()
       val chosenSplatSource = if (preferredSplatRel.isNotEmpty()) {
-        isSafeArchiveEntryPath(finalDir, preferredSplatRel)?.takeIf { it.isFile }
+        isSafeArchiveEntryPath(stagingDir, preferredSplatRel)?.takeIf { it.isFile }
       } else {
         null
       } ?: splatRelPaths.firstOrNull()?.let { rel ->
-        isSafeArchiveEntryPath(finalDir, rel)?.takeIf { it.isFile }
+        isSafeArchiveEntryPath(stagingDir, rel)?.takeIf { it.isFile }
       }
 
       var copiedSplatName = ""
+      var destSplatFile: File? = null
       if (chosenSplatSource != null && chosenSplatSource.isFile && chosenSplatSource.length() in 1L..MAX_SPLAT_BYTES) {
         val isPly = chosenSplatSource.name.endsWith(".ply", ignoreCase = true)
         val validSplat = if (isPly) {
@@ -516,20 +533,17 @@ internal class CreatorPackStoreManager(
         if (validSplat) {
           val ext = if (isPly) ".ply" else ".splat"
           val safeLeaf = "${packId}_room$ext"
-          val destSplat = File(customSplatsDir(), safeLeaf)
-          val tmpSplat = File(customSplatsDir(), "$safeLeaf.tmp.${UUID.randomUUID().toString().take(6)}")
-          try {
-            chosenSplatSource.inputStream().use { input ->
-              FileOutputStream(tmpSplat).use { fos ->
-                input.copyTo(fos, 8192)
-                fos.flush()
-              }
+          val splatsDir = customSplatsDir()
+          val tmpSplat = File(splatsDir, "$safeLeaf.tmp.${UUID.randomUUID().toString().take(6)}")
+          stagedSplatTmp = tmpSplat
+          chosenSplatSource.inputStream().use { input ->
+            FileOutputStream(tmpSplat).use { fos ->
+              input.copyTo(fos, 8192)
+              fos.flush()
             }
-            moveFileAtomically(tmpSplat, destSplat)
-            copiedSplatName = safeLeaf
-          } finally {
-            if (tmpSplat.exists()) runCatching { tmpSplat.delete() }
           }
+          copiedSplatName = safeLeaf
+          destSplatFile = File(splatsDir, safeLeaf)
         }
       }
 
@@ -553,13 +567,55 @@ internal class CreatorPackStoreManager(
           contentHash = contentHash,
           installedAtMs = nowMs.coerceAtLeast(0L)
         )
-      ) ?: return@synchronized Result.failure(IllegalStateException("Pack summary sanitization failed"))
+      ) ?: return Result.failure(IllegalStateException("Pack summary sanitization failed"))
 
-      persistInstalledPackLocked(summary, activeSplatNameOverride = copiedSplatName.ifEmpty { null })
-      Result.success(summary)
+      // Acquire repoLock ONLY for atomic rename + index persist (never run recursive delete/copy under repoLock!).
+      var trashDir: File? = null
+      try {
+        synchronized(repoLock) {
+          if (finalDir.exists()) {
+            val candidateTrash = File(rootDir, "_trash_${UUID.randomUUID().toString().take(8)}")
+            if (!finalDir.renameTo(candidateTrash)) {
+              return Result.failure(java.io.IOException("Could not atomically swap existing creator pack directory"))
+            }
+            trashDir = candidateTrash
+          }
+          if (!stagingDir.renameTo(finalDir)) {
+            // Roll back old pack directory if atomic rename failed
+            trashDir?.let { oldDir ->
+              if (oldDir.exists() && !finalDir.exists()) {
+                runCatching { oldDir.renameTo(finalDir) }
+              }
+            }
+            trashDir = null
+            return Result.failure(java.io.IOException("Could not atomically promote staged creator pack directory"))
+          }
+
+          deleteOwnedPackSplatsLocked(packId)
+          val tmpSplat = stagedSplatTmp
+          val destSplat = destSplatFile
+          if (tmpSplat != null && destSplat != null && tmpSplat.exists()) {
+            moveFileAtomically(tmpSplat, destSplat)
+            stagedSplatTmp = null
+          }
+
+          persistInstalledPackLocked(summary, activeSplatNameOverride = copiedSplatName.ifEmpty { null })
+        }
+      } finally {
+        // Recursively delete replaced pack directory strictly OUTSIDE repoLock.
+        trashDir?.let { oldDir ->
+          if (oldDir.exists()) {
+            runCatching { oldDir.deleteRecursively() }
+          }
+        }
+      }
+      return Result.success(summary)
+    } catch (e: CancellationException) {
+      throw e
     } catch (e: Exception) {
-      Result.failure(e)
+      return Result.failure(e)
     } finally {
+      stagedSplatTmp?.let { if (it.exists()) runCatching { it.delete() } }
       if (stagingDir.exists()) {
         runCatching { stagingDir.deleteRecursively() }
       }
@@ -575,59 +631,61 @@ internal class CreatorPackStoreManager(
     }
   }
 
-  fun importCustomSplatStream(inputStream: InputStream, fileName: String): Result<Pair<String, String>> =
-    synchronized(repoLock) {
-      val cleanDisplay = PhotoDiaryStoreManager.cleanString(
-        fileName.substringAfterLast('/').substringAfterLast('\\'),
-        "custom_room.splat",
-        120,
-        allowNewlines = false
-      )
-      val isPly = cleanDisplay.endsWith(".ply", ignoreCase = true)
-      val isSplat = cleanDisplay.endsWith(".splat", ignoreCase = true)
-      if (!isPly && !isSplat) {
-        return@synchronized Result.failure(IllegalArgumentException("Only .splat or binary little-endian .ply files are supported"))
+  fun importCustomSplatStream(inputStream: InputStream, fileName: String): Result<Pair<String, String>> {
+    val cleanDisplay = PhotoDiaryStoreManager.cleanString(
+      fileName.substringAfterLast('/').substringAfterLast('\\'),
+      "custom_room.splat",
+      120,
+      allowNewlines = false
+    )
+    val isPly = cleanDisplay.endsWith(".ply", ignoreCase = true)
+    val isSplat = cleanDisplay.endsWith(".splat", ignoreCase = true)
+    if (!isPly && !isSplat) {
+      return Result.failure(IllegalArgumentException("Only .splat or binary little-endian .ply files are supported"))
+    }
+
+    val splatDir = customSplatsDir()
+    val ext = if (isPly) "ply" else "splat"
+    val safeFileName = "splat_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.$ext"
+    val destFile = File(splatDir, safeFileName)
+    val tmpFile = File(splatDir, "$safeFileName.tmp")
+
+    try {
+      // Stream and validate up to 64 MB splat payload OUTSIDE repoLock (prevents ANR).
+      var totalBytes = 0L
+      val headerSample = ByteArray(4096)
+      var headerSampleLen = 0
+      val buf = ByteArray(8192)
+      FileOutputStream(tmpFile).use { fos ->
+        while (true) {
+          val read = inputStream.read(buf)
+          if (read <= 0) break
+          totalBytes += read
+          if (totalBytes > MAX_SPLAT_BYTES) {
+            return Result.failure(IllegalArgumentException("Splat file exceeds 64 MB limit"))
+          }
+          if (headerSampleLen < headerSample.size) {
+            val take = minOf(read, headerSample.size - headerSampleLen)
+            System.arraycopy(buf, 0, headerSample, headerSampleLen, take)
+            headerSampleLen += take
+          }
+          fos.write(buf, 0, read)
+        }
+        fos.flush()
       }
 
-      val splatDir = customSplatsDir()
-      val ext = if (isPly) "ply" else "splat"
-      val safeFileName = "splat_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.$ext"
-      val destFile = File(splatDir, safeFileName)
-      val tmpFile = File(splatDir, "$safeFileName.tmp")
+      if (totalBytes <= 0L) {
+        return Result.failure(IllegalArgumentException("Selected splat file is empty"))
+      }
+      if (isSplat && (totalBytes < SPLAT_RECORD_BYTES || (totalBytes % SPLAT_RECORD_BYTES) != 0L)) {
+        return Result.failure(IllegalArgumentException("Invalid .splat file (length must be multiple of 32 bytes)"))
+      }
+      if (isPly && !isValidPlyHeaderBytes(headerSample, headerSampleLen)) {
+        return Result.failure(IllegalArgumentException("Invalid .ply file (expected binary_little_endian 3DGS header)"))
+      }
 
-      try {
-        var totalBytes = 0L
-        val headerSample = ByteArray(4096)
-        var headerSampleLen = 0
-        val buf = ByteArray(8192)
-        FileOutputStream(tmpFile).use { fos ->
-          while (true) {
-            val read = inputStream.read(buf)
-            if (read <= 0) break
-            totalBytes += read
-            if (totalBytes > MAX_SPLAT_BYTES) {
-              return@synchronized Result.failure(IllegalArgumentException("Splat file exceeds 64 MB limit"))
-            }
-            if (headerSampleLen < headerSample.size) {
-              val take = minOf(read, headerSample.size - headerSampleLen)
-              System.arraycopy(buf, 0, headerSample, headerSampleLen, take)
-              headerSampleLen += take
-            }
-            fos.write(buf, 0, read)
-          }
-          fos.flush()
-        }
-
-        if (totalBytes <= 0L) {
-          return@synchronized Result.failure(IllegalArgumentException("Selected splat file is empty"))
-        }
-        if (isSplat && (totalBytes < SPLAT_RECORD_BYTES || (totalBytes % SPLAT_RECORD_BYTES) != 0L)) {
-          return@synchronized Result.failure(IllegalArgumentException("Invalid .splat file (length must be multiple of 32 bytes)"))
-        }
-        if (isPly && !isValidPlyHeaderBytes(headerSample, headerSampleLen)) {
-          return@synchronized Result.failure(IllegalArgumentException("Invalid .ply file (expected binary_little_endian 3DGS header)"))
-        }
-
+      // Acquire repoLock ONLY for atomic rename + index persist.
+      synchronized(repoLock) {
         moveFileAtomically(tmpFile, destFile)
 
         val current = loadStoreLocked()
@@ -636,17 +694,20 @@ internal class CreatorPackStoreManager(
           runCatching { File(splatDir, prevFileName).delete() }
         }
         saveStoreLocked(current.copy(activeSplatFileName = safeFileName))
+      }
 
-        val url = "${MiyukiBridgeScriptBuilder.CUSTOM_SPLAT_URL_PREFIX}$safeFileName"
-        Result.success(url to cleanDisplay)
-      } catch (e: Exception) {
-        Result.failure(e)
-      } finally {
-        if (tmpFile.exists()) {
-          runCatching { tmpFile.delete() }
-        }
+      val url = "${MiyukiBridgeScriptBuilder.CUSTOM_SPLAT_URL_PREFIX}$safeFileName"
+      return Result.success(url to cleanDisplay)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      return Result.failure(e)
+    } finally {
+      if (tmpFile.exists()) {
+        runCatching { tmpFile.delete() }
       }
     }
+  }
 
   fun removePack(packId: String): ModPackStore = synchronized(repoLock) {
     val safeId = sanitizePackId(packId) ?: return@synchronized loadStoreLocked()

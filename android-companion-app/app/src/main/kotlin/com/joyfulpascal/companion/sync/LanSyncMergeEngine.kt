@@ -31,6 +31,8 @@ import com.joyfulpascal.companion.data.SocraticDebateTakeaway
 import com.joyfulpascal.companion.data.StoryArcProgress
 import com.joyfulpascal.companion.data.WardrobeStudioState
 
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.floor
 
@@ -211,6 +213,20 @@ object LanSyncMergeEngine {
     return a.routineOverride.compareTo(b.routineOverride)
   }
 
+  /**
+   * Computes a deterministic cross-platform ID for legacy pinnedMemories promoted to MemoryBlock,
+   * matching Desktop CompanionBackupSerializer.ComputeDeterministicLegacyPinId 1:1.
+   */
+  fun deterministicLegacyPinId(content: String): String {
+    val normalized = "pinned:${content.trim().lowercase(Locale.ROOT)}"
+    val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+    val sb = StringBuilder(28).append("pin_")
+    for (i in 0 until 12) {
+      sb.append(String.format(Locale.ROOT, "%02x", digest[i]))
+    }
+    return sb.toString()
+  }
+
   fun mergeReminders(
     local: List<CompanionReminder>,
     remote: List<CompanionReminder>,
@@ -222,7 +238,7 @@ object LanSyncMergeEngine {
       val cleanTitle = PersonalAssistantActionParser.sanitizeSingleLine(src.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
       if (cleanTitle.isEmpty() && !src.deleted) return
       val id = PersonalAssistantActionParser.sanitizeSingleLine(src.id, 64)
-      val key = if (id.isNotEmpty()) "id:$id" else "t:${cleanTitle.lowercase()}"
+      val key = if (id.isNotEmpty()) "id:$id" else "t:${cleanTitle.lowercase(Locale.ROOT)}"
       val normalized = src.copy(
         id = id.ifEmpty { UUID.randomUUID().toString() },
         title = cleanTitle.ifEmpty { "(Deleted)" },
@@ -239,7 +255,12 @@ object LanSyncMergeEngine {
       val srcWins = when {
         normalized.updatedAtMs != existing.updatedAtMs -> normalized.updatedAtMs > existing.updatedAtMs
         normalized.deleted != existing.deleted -> normalized.deleted
-        else -> normalized.dueAtMs >= existing.dueAtMs
+        normalized.dueAtMs != existing.dueAtMs -> normalized.dueAtMs > existing.dueAtMs
+        normalized.enabled != existing.enabled -> normalized.enabled
+        else -> {
+          val titleCmp = normalized.title.compareTo(existing.title)
+          if (titleCmp != 0) titleCmp > 0 else normalized.repeatIntervalMinutes > existing.repeatIntervalMinutes
+        }
       }
       if (srcWins) {
         byKey[key] = normalized
@@ -265,10 +286,10 @@ object LanSyncMergeEngine {
     val byKey = LinkedHashMap<String, QuickNoteItem>()
 
     fun upsert(src: QuickNoteItem) {
+      val rawTitle = PersonalAssistantActionParser.sanitizeSingleLine(src.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
       val cleanBody = PersonalAssistantActionParser.sanitizeMultiLine(src.body, PersonalAssistantActionParser.MAX_BODY_LEN)
-      if (cleanBody.isEmpty() && !src.deleted) return
-      val cleanTitle = PersonalAssistantActionParser.sanitizeSingleLine(src.title, PersonalAssistantActionParser.MAX_TITLE_LEN)
-        .ifEmpty { if (src.deleted) "(Deleted)" else "Quick Note" }
+      if (rawTitle.isEmpty() && cleanBody.isEmpty() && !src.deleted) return
+      val cleanTitle = rawTitle.ifEmpty { if (src.deleted) "(Deleted)" else "Quick Note" }
       val id = PersonalAssistantActionParser.sanitizeSingleLine(src.id, 64)
       val key = if (id.isNotEmpty()) "id:$id" else "tb:${cleanTitle.lowercase()}|${cleanBody.take(64).lowercase()}"
       val created = src.createdAtMs.coerceAtLeast(0L)
@@ -289,7 +310,12 @@ object LanSyncMergeEngine {
       val srcWins = when {
         normalized.updatedAtMs != existing.updatedAtMs -> normalized.updatedAtMs > existing.updatedAtMs
         normalized.deleted != existing.deleted -> normalized.deleted
-        else -> normalized.pinned && !existing.pinned
+        normalized.pinned != existing.pinned -> normalized.pinned
+        normalized.body.length != existing.body.length -> normalized.body.length > existing.body.length
+        else -> {
+          val bodyCmp = normalized.body.compareTo(existing.body)
+          if (bodyCmp != 0) bodyCmp > 0 else normalized.title.compareTo(existing.title) > 0
+        }
       }
       val winner = if (srcWins) normalized else existing
       val mergedCreated = if (existing.createdAtMs > 0L && normalized.createdAtMs > 0L) {
@@ -367,7 +393,7 @@ object LanSyncMergeEngine {
       if (clean.isNotEmpty() && existingContents.add(clean.lowercase())) {
         val cat = DataRepository.inferMemoryCategory(clean)
         val block = MemoryBlock(
-          id = UUID.randomUUID().toString(),
+          id = deterministicLegacyPinId(clean),
           category = cat,
           content = clean,
           confidence = 1.0f,
@@ -418,7 +444,7 @@ object LanSyncMergeEngine {
         val sanitized = DataRepository.sanitizeImportedChatMessage(msg)
         val key = sanitized.id.ifBlank { "${sanitized.role.name}|${sanitized.timestampMs}|${sanitized.text}" }
         val existing = byId[key]
-        if (existing == null || sanitized.timestampMs >= existing.timestampMs) {
+        if (existing == null || compareChatMessageWinner(sanitized, existing) > 0) {
           byId[key] = sanitized
         }
       }
@@ -430,6 +456,18 @@ object LanSyncMergeEngine {
     return byId.values
       .sortedWith(compareBy<ChatMessage> { it.timestampMs }.thenBy { it.id })
       .takeLast(MAX_CHAT_MESSAGES)
+  }
+
+  private fun compareChatMessageWinner(a: ChatMessage, b: ChatMessage): Int {
+    var cmp = a.timestampMs.compareTo(b.timestampMs)
+    if (cmp != 0) return cmp
+    cmp = a.text.compareTo(b.text)
+    if (cmp != 0) return cmp
+    cmp = a.role.name.compareTo(b.role.name)
+    if (cmp != 0) return cmp
+    cmp = a.emotion.compareTo(b.emotion)
+    if (cmp != 0) return cmp
+    return a.gesture.compareTo(b.gesture)
   }
 
   private fun mergeDailyFocusHistory(
@@ -475,17 +513,25 @@ object LanSyncMergeEngine {
       for (arc in list) {
         val id = arc.arcId.trim()
         if (id.isEmpty()) continue
-        val existing = byId[id]
+        val key = id.lowercase(Locale.ROOT)
+        val existing = byId[key]
         if (existing == null) {
-          byId[id] = arc.copy(arcId = id)
+          byId[key] = arc.copy(
+            arcId = id,
+            completedChapterIds = arc.completedChapterIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
+            unlockedFlags = arc.unlockedFlags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+          )
         } else {
           val latestDate = maxOf(existing.lastChapterDateIso, arc.lastChapterDateIso)
-          byId[id] = StoryArcProgress(
-            arcId = id,
+          val canonicalArcId = if (existing.arcId <= id) existing.arcId else id
+          byId[key] = StoryArcProgress(
+            arcId = canonicalArcId,
             currentChapterIndex = maxOf(existing.currentChapterIndex, arc.currentChapterIndex),
-            completedChapterIds = (existing.completedChapterIds + arc.completedChapterIds).distinct(),
+            completedChapterIds = (existing.completedChapterIds + arc.completedChapterIds)
+              .map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
             lastChapterDateIso = latestDate,
-            unlockedFlags = (existing.unlockedFlags + arc.unlockedFlags).distinct()
+            unlockedFlags = (existing.unlockedFlags + arc.unlockedFlags)
+              .map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
           )
         }
       }
@@ -493,7 +539,7 @@ object LanSyncMergeEngine {
 
     fold(localArcs)
     fold(remoteArcs)
-    return byId.values.toList()
+    return byId.values.sortedBy { it.arcId }
   }
 
   private fun mergeSettings(
@@ -549,9 +595,9 @@ object LanSyncMergeEngine {
     val turnsById = LinkedHashMap<String, GroupChatTurn>()
     for (turn in local.recentGroupTurns + remote.recentGroupTurns) {
       if (turn.text.isBlank()) continue
-      val k = turn.turnId.ifBlank { "${turn.speakerId}|${turn.timestampMs}|${turn.text}" }
+      val k = turn.turnId.trim().ifEmpty { "${turn.speakerId}|${turn.timestampMs}|${turn.text}" }
       val cur = turnsById[k]
-      if (cur == null || turn.timestampMs >= cur.timestampMs) {
+      if (cur == null || compareGroupTurnWinner(turn, cur) > 0) {
         turnsById[k] = turn
       }
     }
@@ -565,6 +611,16 @@ object LanSyncMergeEngine {
         recentGroupTurns = mergedTurns
       )
     )
+  }
+
+  private fun compareGroupTurnWinner(a: GroupChatTurn, b: GroupChatTurn): Int {
+    var cmp = a.timestampMs.compareTo(b.timestampMs)
+    if (cmp != 0) return cmp
+    cmp = a.text.compareTo(b.text)
+    if (cmp != 0) return cmp
+    cmp = a.speakerId.compareTo(b.speakerId)
+    if (cmp != 0) return cmp
+    return a.turnId.compareTo(b.turnId)
   }
 
   fun mergeRagDocuments(

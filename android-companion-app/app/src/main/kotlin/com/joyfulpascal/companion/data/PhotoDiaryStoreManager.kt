@@ -247,6 +247,13 @@ internal class PhotoDiaryStoreManager(
     saveStoreLocked(store)
   }
 
+  internal fun encryptStoreOrThrow(store: PhotoDiaryStore): Pair<PhotoDiaryStore, String> {
+    val safe = sanitizeStore(store)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed metadata encryption failed for Photo Diary")
+    return safe to encrypted
+  }
+
   internal fun saveStoreLocked(store: PhotoDiaryStore): PhotoDiaryStore {
     val safe = sanitizeStore(store)
     val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
@@ -370,6 +377,13 @@ internal class PhotoDiaryStoreManager(
 
   fun savePhotoWallState(state: PhotoWallState): PhotoWallState = synchronized(repoLock) {
     savePhotoWallStateLocked(state)
+  }
+
+  internal fun encryptPhotoWallStateOrThrow(state: PhotoWallState): Pair<PhotoWallState, String> {
+    val safe = sanitizePhotoWallState(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed metadata encryption failed for PhotoWallState")
+    return safe to encrypted
   }
 
   internal fun savePhotoWallStateLocked(state: PhotoWallState): PhotoWallState {

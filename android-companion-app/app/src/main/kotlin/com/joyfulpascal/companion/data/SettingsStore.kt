@@ -32,12 +32,12 @@ internal class SettingsStore(
 
   companion object {
     private const val TAG = "SettingsStore"
-    private const val KEY_SETTINGS_ENCRYPTED = "companion_settings_encrypted"
-    private const val KEY_SETTINGS_LEGACY_JSON = "companion_settings_json"
-    private const val KEY_DAILY_FOCUS_HISTORY_ENCRYPTED = "daily_focus_history_encrypted"
-    private const val KEY_STORY_ARC_PROGRESS_ENCRYPTED = "story_arc_progress_encrypted"
+    internal const val KEY_SETTINGS_ENCRYPTED = "companion_settings_encrypted"
+    internal const val KEY_SETTINGS_LEGACY_JSON = "companion_settings_json"
+    internal const val KEY_DAILY_FOCUS_HISTORY_ENCRYPTED = "daily_focus_history_encrypted"
+    internal const val KEY_STORY_ARC_PROGRESS_ENCRYPTED = "story_arc_progress_encrypted"
     private const val KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED = "soundscape_settings_encrypted"
-    private const val KEY_COMPANION_BOND_STATE_ENCRYPTED = "companion_bond_state_encrypted"
+    internal const val KEY_COMPANION_BOND_STATE_ENCRYPTED = "companion_bond_state_encrypted"
     private const val KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED = "mobile_play_settings_encrypted"
     internal const val MAX_DAILY_FOCUS_DAYS = 28
   }
@@ -78,6 +78,29 @@ internal class SettingsStore(
 
   fun saveSettings(settings: CompanionSettings) = synchronized(repoLock) {
     saveSettingsLocked(settings)
+  }
+
+  internal fun encryptSettingsOrThrow(settings: CompanionSettings): String {
+    val normalized = normalizeSettings(settings)
+    return cryptoManager.encryptOrNull(json.encodeToString(normalized))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for CompanionSettings")
+  }
+
+  internal fun encryptDailyFocusHistoryOrThrow(history: List<DailyFocusBucket>): String {
+    val safe = normalizeDailyFocusHistory(history)
+    return cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for DailyFocusHistory")
+  }
+
+  internal fun encryptStoryArcProgressOrThrow(arcs: List<StoryArcProgress>): String {
+    return cryptoManager.encryptOrNull(json.encodeToString(arcs))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for StoryArcProgress")
+  }
+
+  internal fun encryptCompanionBondStateOrThrow(state: CompanionBondState): String {
+    val safe = CompanionBondAndRoutineEngine.sanitize(state)
+    return cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for CompanionBondState")
   }
 
   fun saveSettingsLocked(settings: CompanionSettings) {

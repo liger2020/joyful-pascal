@@ -316,7 +316,14 @@ namespace JoyfulPascal.Desktop.Sync
                 {
                     CompanionBackupBundleDto local = _storage.ExportBackupBundle();
                     CompanionBackupBundleDto merged = LanSyncMergeEngine.MergeBundles(local, remoteBundle, out report);
-                    _storage.ApplyBackupBundle(merged);
+                    if (_storage is DesktopStateRepository repo)
+                    {
+                        repo.ApplyBackupBundle(merged, publishEvents: true, resetMcpReadOnlyGrants: false);
+                    }
+                    else
+                    {
+                        _storage.ApplyBackupBundle(merged);
+                    }
                 }
 
                 _completedSyncCount++;
@@ -448,7 +455,7 @@ namespace JoyfulPascal.Desktop.Sync
                                 if (_storage is DesktopStateRepository repo)
                                 {
                                     // Persist atomically under repository lock without touching Unity UI on background thread
-                                    repo.ApplyBackupBundle(merged, publishEvents: false);
+                                    repo.ApplyBackupBundle(merged, publishEvents: false, resetMcpReadOnlyGrants: false);
                                 }
                                 else
                                 {

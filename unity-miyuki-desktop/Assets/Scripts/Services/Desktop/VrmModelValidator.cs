@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.Desktop
 {
@@ -23,6 +24,8 @@ namespace JoyfulPascal.Desktop.Desktop
 
     /// <summary>
     /// Pure C# validator for VRM 0.x/1.0 binary files before UniVRM loading.
+    /// Enforces UNC/device/reparse/traversal rejection before File.Exists, 100 MB size bounds,
+    /// and single-read GLB chunk + JSON AST external-URI validation via ModularGlbValidator.
     /// </summary>
     public static class VrmModelValidator
     {
@@ -30,58 +33,122 @@ namespace JoyfulPascal.Desktop.Desktop
         public const uint GltfBinaryMagic = 0x46546C67u; // "glTF" little-endian
 
         /// <summary>
-        /// Validates that <paramref name="filePath"/> points to a readable, size-bounded .vrm file
-        /// beginning with the binary glTF magic header.
+        /// Validates that <paramref name="filePath"/> points to a safe, size-bounded .vrm GLB file
+        /// free of UNC/device/reparse paths and external glTF URI references.
         /// </summary>
         public static VrmValidationResult ValidateFile(string filePath)
         {
+            return ValidateFileAndReadBytes(filePath, out _);
+        }
+
+        /// <summary>
+        /// Validates a .vrm path and reads its bytes once so callers can parse or stage directly
+        /// from the validated byte[] without a check-to-use TOCTOU window.
+        /// </summary>
+        public static VrmValidationResult ValidateFileAndReadBytes(string filePath, out byte[] validatedBytes)
+        {
+            validatedBytes = null;
             if (string.IsNullOrWhiteSpace(filePath))
             {
                 return VrmValidationResult.Invalid("VRM file path is empty.");
             }
 
-            string ext = Path.GetExtension(filePath);
+            string trimmed = filePath.Trim();
+            if (trimmed.Contains("..", StringComparison.Ordinal))
+            {
+                return VrmValidationResult.Invalid("Path traversal ('..') is blocked for VRM files.");
+            }
+
+            if (PathSecurityHelper.IsUncOrDevicePath(trimmed))
+            {
+                return VrmValidationResult.Invalid("UNC and Windows device paths are blocked for VRM files.");
+            }
+
+            string ext = Path.GetExtension(trimmed);
             if (!string.Equals(ext, ".vrm", StringComparison.OrdinalIgnoreCase))
             {
                 return VrmValidationResult.Invalid($"Unsupported extension '{ext}'. Only .vrm files are supported.");
             }
 
-            if (!File.Exists(filePath))
+            string fullPath;
+            try
             {
-                return VrmValidationResult.Invalid($"VRM file does not exist: {filePath}");
+                fullPath = Path.GetFullPath(trimmed);
+            }
+            catch (Exception ex)
+            {
+                return VrmValidationResult.Invalid($"Invalid VRM file path: {ex.Message}");
+            }
+
+            if (PathSecurityHelper.HasReparsePointInPath(fullPath))
+            {
+                return VrmValidationResult.Invalid("Symbolic links and NTFS junctions are blocked for VRM files.");
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                return VrmValidationResult.Invalid($"VRM file does not exist: {fullPath}");
             }
 
             try
             {
-                var info = new FileInfo(filePath);
+                var info = new FileInfo(fullPath);
                 VrmValidationResult sizeCheck = ValidateSize(info.Length);
                 if (!sizeCheck.IsValid)
                 {
                     return sizeCheck;
                 }
 
-                byte[] header = new byte[4];
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                byte[] bytes = File.ReadAllBytes(fullPath);
+                VrmValidationResult byteSizeCheck = ValidateSize(bytes.Length);
+                if (!byteSizeCheck.IsValid)
                 {
-                    int read = fs.Read(header, 0, 4);
-                    if (read < 4)
-                    {
-                        return VrmValidationResult.Invalid("VRM file is truncated (fewer than 4 bytes).");
-                    }
+                    return byteSizeCheck;
                 }
 
-                uint magic = (uint)(header[0] | (header[1] << 8) | (header[2] << 16) | (header[3] << 24));
-                if (magic != GltfBinaryMagic)
+                VrmValidationResult payloadCheck = ValidateBytes(bytes);
+                if (!payloadCheck.IsValid)
                 {
-                    return VrmValidationResult.Invalid($"Invalid VRM magic header 0x{magic:X8}; expected glTF binary 0x{GltfBinaryMagic:X8}.");
+                    return payloadCheck;
                 }
 
+                validatedBytes = bytes;
                 return VrmValidationResult.Valid();
             }
             catch (Exception ex)
             {
                 return VrmValidationResult.Invalid($"Failed to inspect VRM file: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Validates VRM binary GLB chunks and JSON AST (blocking external glTF URIs and malformed headers).
+        /// </summary>
+        public static VrmValidationResult ValidateBytes(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length <= 4)
+            {
+                return VrmValidationResult.Invalid($"VRM file is too small ({bytes?.Length ?? 0} bytes).");
+            }
+
+            uint magic = (uint)(bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24));
+            if (magic != GltfBinaryMagic)
+            {
+                return VrmValidationResult.Invalid($"Invalid VRM magic header 0x{magic:X8}; expected glTF binary 0x{GltfBinaryMagic:X8}.");
+            }
+
+            if (bytes.Length < ModularGlbValidator.GlbHeaderBytes + ModularGlbValidator.ChunkHeaderBytes)
+            {
+                return VrmValidationResult.Invalid($"VRM file is too small / truncated ({bytes.Length} bytes).");
+            }
+
+            ModularGlbValidationResult glb = ModularGlbValidator.ValidateBytes(bytes, (int)MaxVrmFileSizeBytes, "VRM");
+            if (!glb.IsValid)
+            {
+                return VrmValidationResult.Invalid(glb.ErrorMessage);
+            }
+
+            return VrmValidationResult.Valid();
         }
 
         /// <summary>

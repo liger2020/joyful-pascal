@@ -675,7 +675,6 @@ namespace JoyfulPascal.Desktop
             else if (AvatarLoader != null &&
                 !string.IsNullOrWhiteSpace(companion.activeModelSource) &&
                 !string.Equals(companion.activeModelSource, "shiba_miyuki.vrm", StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(companion.activeModelSource) &&
                 VrmModelValidator.ValidateFile(companion.activeModelSource).IsValid)
             {
                 _ = RestoreCustomAvatarAsync(companion.activeModelSource, _appCts.Token);

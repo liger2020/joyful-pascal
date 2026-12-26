@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using JoyfulPascal.Desktop.AI;
@@ -86,6 +87,7 @@ namespace JoyfulPascal.Desktop.Storage
                 { "todos", SerializeTodos(safe.todos) },
                 { "reminders", SerializeReminders(safe.reminders) },
                 { "quickNotes", SerializeQuickNotes(safe.quickNotes) },
+                { "storyArcs", SerializeStoryArcProgress(safe.storyArcs) },
                 { "ragDocuments", SerializeRagDocumentSummaries(safe.ragDocuments) },
                 { "photoDiaryEntries", SerializePhotoDiaryEntries(safe.photoDiaryEntries) }
             };
@@ -155,6 +157,7 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("desktopSettings") ||
                                         root.ContainsKey("reminders") ||
                                         root.ContainsKey("quickNotes") ||
+                                        root.ContainsKey("storyArcs") ||
                                         root.ContainsKey("companionBondState") ||
                                         root.ContainsKey("fsrsCards") ||
                                         root.ContainsKey("photoWallState") ||
@@ -187,6 +190,7 @@ namespace JoyfulPascal.Desktop.Storage
                 todos = ParseTodos(GetArray(root, "todos")),
                 reminders = ParseReminders(GetArray(root, "reminders")),
                 quickNotes = ParseQuickNotes(GetArray(root, "quickNotes")),
+                storyArcs = ParseStoryArcProgress(GetArray(root, "storyArcs")),
                 characterRoster = ParseCharacterRosterStore(GetObject(root, "characterRoster")),
                 ragDocuments = ParseRagDocumentSummaries(GetArray(root, "ragDocuments")),
                 photoDiaryEntries = ParsePhotoDiaryEntries(GetArray(root, "photoDiaryEntries")),
@@ -202,6 +206,28 @@ namespace JoyfulPascal.Desktop.Storage
             sanitizedBundle = SanitizeBundle(rawBundle);
             error = string.Empty;
             return true;
+        }
+
+        /// <summary>
+        /// Computes a deterministic cross-platform ID for legacy pinnedMemories promoted to MemoryBlockDto,
+        /// matching Android LanSyncMergeEngine.deterministicLegacyPinId 1:1 ("pin_" + first 24 hex chars of SHA-256).
+        /// </summary>
+        public static string ComputeDeterministicLegacyPinId(string content)
+        {
+            string normalized = "pinned:" + (content ?? string.Empty).Trim().ToLowerInvariant();
+            byte[] utf8 = Encoding.UTF8.GetBytes(normalized);
+            byte[] hash;
+            using (SHA256 sha = SHA256.Create())
+            {
+                hash = sha.ComputeHash(utf8);
+            }
+            var sb = new StringBuilder(28);
+            sb.Append("pin_");
+            for (int i = 0; i < 12; i++)
+            {
+                sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
         }
 
         public static CompanionBackupBundleDto SanitizeBundle(CompanionBackupBundleDto input)
@@ -228,13 +254,13 @@ namespace JoyfulPascal.Desktop.Storage
                 {
                     blocks.Add(new MemoryBlockDto
                     {
-                        id = Guid.NewGuid().ToString("N"),
+                        id = ComputeDeterministicLegacyPinId(pinned[i]),
                         category = MemoryCategoryHelper.ToDisplayString(MemoryCategoryHelper.InferCategoryFromText(pinned[i])),
                         content = pinned[i],
                         confidence = 1.0f,
                         createdAtMs = nowMs,
                         updatedAtMs = nowMs,
-                        sourceSessionId = "backup",
+                        sourceSessionId = "pinned",
                         isPinned = true
                     });
                 }
@@ -252,6 +278,7 @@ namespace JoyfulPascal.Desktop.Storage
                 todos = SanitizeTodos(src.todos),
                 reminders = SanitizeReminders(src.reminders),
                 quickNotes = SanitizeQuickNotes(src.quickNotes),
+                storyArcs = SanitizeStoryArcProgress(src.storyArcs),
                 characterRoster = src.characterRoster != null ? SanitizeCharacterRosterStore(src.characterRoster) : null,
                 ragDocuments = SanitizeRagDocumentSummaries(src.ragDocuments),
                 photoDiaryEntries = SanitizePhotoDiaryEntries(src.photoDiaryEntries),
@@ -286,7 +313,7 @@ namespace JoyfulPascal.Desktop.Storage
                 environmentPreset = NormalizeEnvironmentPreset(src.environmentPreset),
                 workPeriod = NormalizeWorkPeriod(src.workPeriod),
                 weatherPreset = NormalizeWeatherPreset(src.weatherPreset),
-                activeModelSource = CleanString(src.activeModelSource, "shiba_miyuki.vrm", 256, allowNewlines: false),
+                activeModelSource = SanitizeActiveModelSource(src.activeModelSource),
                 interactionLiveliness = InteractionLivelinessProfile.Normalize(src.interactionLiveliness),
                 avatarRenderStyle = AvatarStyleProfileHelper.NormalizeMode(src.avatarRenderStyle),
                 avatarSeatHeightOffset = SanitizeFloat(
@@ -825,6 +852,13 @@ namespace JoyfulPascal.Desktop.Storage
             return "AskBeforeRun";
         }
 
+        private static string SanitizeActiveModelSource(string raw)
+        {
+            string cleaned = CleanPathString(raw);
+            if (cleaned.Length > 256) cleaned = cleaned.Substring(0, 256);
+            return cleaned.Length > 0 ? cleaned : "shiba_miyuki.vrm";
+        }
+
         private static string CleanPathString(string raw)
         {
             string cleaned = CleanString(raw, string.Empty, MaxPathLength, allowNewlines: false);
@@ -1282,6 +1316,26 @@ namespace JoyfulPascal.Desktop.Storage
             return list;
         }
 
+        private static List<StoryArcProgressDto> ParseStoryArcProgress(List<object> arr)
+        {
+            var list = new List<StoryArcProgressDto>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is not Dictionary<string, object> item) continue;
+                list.Add(new StoryArcProgressDto
+                {
+                    arcId = ReadString(item, "arcId", string.Empty),
+                    currentChapterIndex = ReadInt(item, "currentChapterIndex", 0, 0, 50),
+                    completedChapterIds = ParseStringList(GetArray(item, "completedChapterIds")),
+                    lastChapterDateIso = ReadString(item, "lastChapterDateIso", string.Empty),
+                    unlockedFlags = ParseStringList(GetArray(item, "unlockedFlags"))
+                });
+            }
+            return list;
+        }
+
         private static List<string> ParseStringList(List<object> arr)
         {
             var list = new List<string>();
@@ -1680,6 +1734,26 @@ namespace JoyfulPascal.Desktop.Storage
             return list;
         }
 
+        private static List<object> SerializeStoryArcProgress(IReadOnlyList<StoryArcProgressDto> arcs)
+        {
+            var list = new List<object>(arcs != null ? arcs.Count : 0);
+            if (arcs == null) return list;
+            for (int i = 0; i < arcs.Count; i++)
+            {
+                StoryArcProgressDto a = arcs[i];
+                if (a == null || string.IsNullOrWhiteSpace(a.arcId)) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    { "arcId", a.arcId },
+                    { "currentChapterIndex", a.currentChapterIndex },
+                    { "completedChapterIds", new List<object>(a.completedChapterIds ?? new List<string>()) },
+                    { "lastChapterDateIso", a.lastChapterDateIso ?? string.Empty },
+                    { "unlockedFlags", new List<object>(a.unlockedFlags ?? new List<string>()) }
+                });
+            }
+            return list;
+        }
+
         private static List<object> SerializeTodos(IReadOnlyList<TodoItemDto> todos)
         {
             var list = new List<object>(todos.Count);
@@ -1719,8 +1793,7 @@ namespace JoyfulPascal.Desktop.Storage
                     string id = CleanString(raw.characterId, string.Empty, MaxShortStringLength, allowNewlines: false);
                     if (string.IsNullOrEmpty(id) || !seenIds.Add(id)) continue;
 
-                    string cleanVrmPath = CleanString(raw.vrmPath, string.Empty, MaxPathLength, allowNewlines: false);
-                    if (cleanVrmPath.Contains("..", StringComparison.Ordinal)) cleanVrmPath = string.Empty;
+                    string cleanVrmPath = CleanPathString(raw.vrmPath);
 
                     string style = CleanString(raw.renderStyleMode, "Auto", MaxShortStringLength, allowNewlines: false);
                     if (!string.Equals(style, "AnimeToon", StringComparison.OrdinalIgnoreCase) &&

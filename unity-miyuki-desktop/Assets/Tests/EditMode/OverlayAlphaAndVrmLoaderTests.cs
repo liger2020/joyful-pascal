@@ -105,17 +105,33 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             Assert.That(Quaternion.Angle(qChar, deltaWorldB), Is.LessThan(0.05f));
         }
 
+        private static byte[] BuildMinimalValidGlbVrm(string tag)
+        {
+            byte[] jsonBytes = System.Text.Encoding.UTF8.GetBytes($"{{\"asset\":{{\"version\":\"2.0\",\"generator\":\"{tag}\"}}}}");
+            int paddedJsonLen = (jsonBytes.Length + 3) & ~3;
+            int totalLen = 12 + 8 + paddedJsonLen;
+            var glb = new byte[totalLen];
+            glb[0] = (byte)'g'; glb[1] = (byte)'l'; glb[2] = (byte)'T'; glb[3] = (byte)'F';
+            BitConverter.GetBytes(2u).CopyTo(glb, 4);
+            BitConverter.GetBytes((uint)totalLen).CopyTo(glb, 8);
+            BitConverter.GetBytes((uint)paddedJsonLen).CopyTo(glb, 12);
+            glb[16] = (byte)'J'; glb[17] = (byte)'S'; glb[18] = (byte)'O'; glb[19] = (byte)'N';
+            Buffer.BlockCopy(jsonBytes, 0, glb, 20, jsonBytes.Length);
+            for (int i = jsonBytes.Length; i < paddedJsonLen; i++) glb[20 + i] = 0x20;
+            return glb;
+        }
+
         [Test]
         public void LoadCustomVrmAsync_FailedImport_PreservesExistingCachedModelAndCleansStaging()
         {
             string storageDir = Path.Combine(_tempDir, "custom_models");
             Directory.CreateDirectory(storageDir);
             string existingCachePath = Path.Combine(storageDir, VrmRuntimeAvatarLoader.CachedModelFileName);
-            byte[] originalCacheBytes = { (byte)'g', (byte)'l', (byte)'T', (byte)'F', 2, 0, 0, 0, 42, 99 };
+            byte[] originalCacheBytes = BuildMinimalValidGlbVrm("orig_cache_1");
             File.WriteAllBytes(existingCachePath, originalCacheBytes);
 
             string badIncomingPath = Path.Combine(_tempDir, "broken_avatar.vrm");
-            File.WriteAllBytes(badIncomingPath, new byte[] { (byte)'g', (byte)'l', (byte)'T', (byte)'F', 2, 0, 0, 0, 1, 2 });
+            File.WriteAllBytes(badIncomingPath, BuildMinimalValidGlbVrm("bad_incoming"));
 
             var hostObj = new GameObject("LoaderHost");
             var defaultAvatar = new GameObject("DefaultAvatar");
@@ -150,11 +166,11 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             string storageDir = Path.Combine(_tempDir, "custom_models");
             Directory.CreateDirectory(storageDir);
             string existingCachePath = Path.Combine(storageDir, VrmRuntimeAvatarLoader.CachedModelFileName);
-            byte[] originalCacheBytes = { (byte)'g', (byte)'l', (byte)'T', (byte)'F', 2, 0, 0, 0, 77 };
+            byte[] originalCacheBytes = BuildMinimalValidGlbVrm("orig_cache_2");
             File.WriteAllBytes(existingCachePath, originalCacheBytes);
 
             string incomingPath = Path.Combine(_tempDir, "non_humanoid.vrm");
-            File.WriteAllBytes(incomingPath, new byte[] { (byte)'g', (byte)'l', (byte)'T', (byte)'F', 2, 0, 0, 0, 9 });
+            File.WriteAllBytes(incomingPath, BuildMinimalValidGlbVrm("non_humanoid"));
 
             var hostObj = new GameObject("LoaderHost");
             var defaultAvatar = new GameObject("DefaultAvatar");

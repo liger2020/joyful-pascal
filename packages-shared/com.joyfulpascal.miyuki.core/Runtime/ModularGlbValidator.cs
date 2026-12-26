@@ -130,35 +130,43 @@ namespace JoyfulPascal.Miyuki.Core
 
         public static ModularGlbValidationResult ValidateBytes(byte[] bytes)
         {
+            return ValidateBytes(bytes, MaxGlbFileBytes, "GLB");
+        }
+
+        public static ModularGlbValidationResult ValidateBytes(byte[] bytes, int maxBytes, string assetLabel = "GLB")
+        {
+            string label = string.IsNullOrWhiteSpace(assetLabel) ? "GLB" : assetLabel;
+            int cap = maxBytes > 0 ? maxBytes : MaxGlbFileBytes;
+
             if (bytes == null || bytes.Length < GlbHeaderBytes + ChunkHeaderBytes)
             {
-                return ModularGlbValidationResult.Fail("GLB payload is empty or shorter than header.", bytes?.Length ?? 0);
+                return ModularGlbValidationResult.Fail($"{label} payload is empty or shorter than header.", bytes?.Length ?? 0);
             }
 
-            if (bytes.Length > MaxGlbFileBytes)
+            if (bytes.Length > cap)
             {
                 return ModularGlbValidationResult.Fail(
-                    $"GLB payload ({bytes.Length} bytes) exceeds 16 MB security cap.",
+                    $"{label} payload ({bytes.Length} bytes) exceeds {cap} byte security cap.",
                     bytes.Length);
             }
 
             uint magic = ReadUInt32LE(bytes, 0);
             if (magic != GlbMagic)
             {
-                return ModularGlbValidationResult.Fail($"Invalid GLB magic 0x{magic:X8} (expected 0x{GlbMagic:X8}).", bytes.Length);
+                return ModularGlbValidationResult.Fail($"Invalid {label} magic 0x{magic:X8} (expected 0x{GlbMagic:X8}).", bytes.Length);
             }
 
             uint version = ReadUInt32LE(bytes, 4);
             if (version != GlbVersion2)
             {
-                return ModularGlbValidationResult.Fail($"Unsupported GLB version {version} (expected 2).", bytes.Length);
+                return ModularGlbValidationResult.Fail($"Unsupported {label} version {version} (expected 2).", bytes.Length);
             }
 
             uint declaredLength = ReadUInt32LE(bytes, 8);
             if (declaredLength < GlbHeaderBytes + ChunkHeaderBytes || declaredLength > (uint)bytes.Length)
             {
                 return ModularGlbValidationResult.Fail(
-                    $"GLB declared length {declaredLength} is out of bounds for payload size {bytes.Length}.",
+                    $"{label} declared length {declaredLength} is out of bounds for payload size {bytes.Length}.",
                     bytes.Length);
             }
 
@@ -195,7 +203,16 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                     sawJsonChunk = true;
 
-                    string jsonText = Encoding.UTF8.GetString(bytes, offset, (int)chunkLength).TrimEnd('\0', ' ', '\t', '\r', '\n');
+                    string jsonText;
+                    try
+                    {
+                        var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                        jsonText = strictUtf8.GetString(bytes, offset, (int)chunkLength).TrimEnd('\0', ' ', '\t', '\r', '\n');
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        return ModularGlbValidationResult.Fail("GLB JSON chunk contains malformed UTF-8 byte sequences.", bytes.Length);
+                    }
                     if (!ValidateJsonChunkAst(jsonText, out string uriError))
                     {
                         return ModularGlbValidationResult.Fail(uriError, bytes.Length);
@@ -268,13 +285,16 @@ namespace JoyfulPascal.Miyuki.Core
                             error = "Non-string glTF uri field is forbidden.";
                             return false;
                         }
-                        string uri = (kv.Value.GetString() ?? string.Empty).Trim();
+                        string uri = kv.Value.GetString() ?? string.Empty;
                         if (uri.Length > 0)
                         {
-                            // Strictly match UniGLTF GltfData.GetBytesFromUri lowercase "data:" check + payload delimiter
-                            if (!uri.StartsWith("data:", StringComparison.Ordinal) || uri.IndexOf(',') < 0)
+                            // Strictly match UniGLTF GltfData.GetBytesFromUri (no trimming): reject leading whitespace,
+                            // non-lowercase "data:" prefix, or missing payload comma delimiter.
+                            if (char.IsWhiteSpace(uri[0]) ||
+                                !uri.StartsWith("data:", StringComparison.Ordinal) ||
+                                uri.IndexOf(',') < 5)
                             {
-                                error = $"External or non-lowercase-data glTF URI '{uri}' is forbidden; modular .glb accessories must be self-contained.";
+                                error = $"External, whitespace-padded, or non-lowercase-data glTF URI '{uri}' is forbidden; modular .glb accessories must be self-contained.";
                                 return false;
                             }
                         }

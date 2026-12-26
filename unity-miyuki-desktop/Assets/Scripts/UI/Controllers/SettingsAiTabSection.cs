@@ -539,7 +539,14 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (_ctx.WindowAdapter == null || _ctx.Storage == null) return;
             string path = _ctx.WindowAdapter.OpenFileDialog("Import Miyuki Companion Backup", "JSON Files (*.json)|*.json|All Files (*.*)|*.*", "json");
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+            if (string.IsNullOrWhiteSpace(path)) return;
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(path) ||
+                JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(path))
+            {
+                _ctx.SetSettingsFeedback("Import rejected: UNC, device, or symlink paths are blocked.", isError: true);
+                return;
+            }
+            if (!File.Exists(path)) return;
 
             try
             {
@@ -560,7 +567,7 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx.Storage.ApplyBackupBundle(bundle);
                 _ctx.RefreshAllFromStorage();
                 _ctx.ApplyAllSettingsToServices();
-                _ctx.SetSettingsFeedback("Imported JSON backup successfully.", isError: false);
+                _ctx.SetSettingsFeedback("Imported JSON backup (host-local MCP/startup settings preserved; MCP grants reset).", isError: false);
             }
             catch (Exception ex)
             {

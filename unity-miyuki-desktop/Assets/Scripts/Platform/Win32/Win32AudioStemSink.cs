@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using JoyfulPascal.Desktop.Voice;
+using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Platform.Win32
 {
@@ -17,6 +19,175 @@ namespace JoyfulPascal.Desktop.Platform.Win32
         private const ushort WaveFormatPcm = 1;
         private const uint WhdrDone = 0x00000001u;
         private const uint WhdrPrepared = 0x00000002u;
+        public const uint WavErrStillPlaying = 33u;
+        private const int UnprepareMaxRetries = 5;
+        private const int UnprepareRetryDelayMs = 5;
+
+        public readonly struct WaveOutTeardownResult
+        {
+            public readonly bool AllHeadersUnprepared;
+            public readonly uint CloseErrorCode;
+            public readonly int HeadersFreed;
+            public readonly int HeadersRetainedForDriverSafety;
+            public readonly int PinsFreed;
+            public readonly int PinsRetainedForDriverSafety;
+
+            public WaveOutTeardownResult(
+                bool allHeadersUnprepared,
+                uint closeErrorCode,
+                int headersFreed,
+                int headersRetainedForDriverSafety,
+                int pinsFreed,
+                int pinsRetainedForDriverSafety)
+            {
+                AllHeadersUnprepared = allHeadersUnprepared;
+                CloseErrorCode = closeErrorCode;
+                HeadersFreed = headersFreed;
+                HeadersRetainedForDriverSafety = headersRetainedForDriverSafety;
+                PinsFreed = pinsFreed;
+                PinsRetainedForDriverSafety = pinsRetainedForDriverSafety;
+            }
+        }
+
+        /// <summary>
+        /// Safe waveOut teardown state machine: resets the device, retries header unprepare on
+        /// <see cref="WavErrStillPlaying"/>, never frees native WAVEHDR memory or pinned GCHandles
+        /// still owned by winmm.dll (preventing native UAF), frees every cleanly unprepared slot's
+        /// GCHandle individually, and checks waveOutClose with retry if buffers finish draining.
+        /// </summary>
+        public static WaveOutTeardownResult TeardownWaveOutResources(
+            ref IntPtr handle,
+            IntPtr[] headerPtrs,
+            GCHandle[] dataPins,
+            uint headerSize,
+            Func<IntPtr, uint> resetFn,
+            Func<IntPtr, IntPtr, uint, uint> unprepareFn,
+            Func<IntPtr, uint> closeFn,
+            Action<IntPtr> freeHeaderFn,
+            int maxRetries = UnprepareMaxRetries,
+            int retryDelayMs = UnprepareRetryDelayMs)
+        {
+            int slotCount = Math.Max(headerPtrs != null ? headerPtrs.Length : 0, dataPins != null ? dataPins.Length : 0);
+            bool[] slotOwnedByDriver = new bool[slotCount];
+            int headersFreed = 0;
+            int pinsFreed = 0;
+            uint closeErr = 0u;
+            bool allHeadersUnprepared = true;
+
+            if (handle != IntPtr.Zero)
+            {
+                resetFn?.Invoke(handle);
+
+                if (headerPtrs != null)
+                {
+                    for (int i = 0; i < headerPtrs.Length; i++)
+                    {
+                        if (headerPtrs[i] == IntPtr.Zero) continue;
+
+                        uint unprep = unprepareFn != null ? unprepareFn(handle, headerPtrs[i], headerSize) : 0u;
+                        for (int attempt = 0; attempt < maxRetries && unprep == WavErrStillPlaying; attempt++)
+                        {
+                            if (retryDelayMs > 0) Thread.Sleep(retryDelayMs);
+                            resetFn?.Invoke(handle);
+                            unprep = unprepareFn(handle, headerPtrs[i], headerSize);
+                        }
+
+                        if (unprep == 0u)
+                        {
+                            freeHeaderFn?.Invoke(headerPtrs[i]);
+                            headerPtrs[i] = IntPtr.Zero;
+                            headersFreed++;
+                        }
+                        else
+                        {
+                            slotOwnedByDriver[i] = true;
+                            allHeadersUnprepared = false;
+                        }
+                    }
+                }
+
+                closeErr = closeFn != null ? closeFn(handle) : 0u;
+                if (closeErr == WavErrStillPlaying)
+                {
+                    resetFn?.Invoke(handle);
+                    if (headerPtrs != null)
+                    {
+                        allHeadersUnprepared = true;
+                        for (int i = 0; i < headerPtrs.Length; i++)
+                        {
+                            if (headerPtrs[i] == IntPtr.Zero) continue;
+                            uint unprep = unprepareFn != null ? unprepareFn(handle, headerPtrs[i], headerSize) : 0u;
+                            if (unprep == 0u)
+                            {
+                                freeHeaderFn?.Invoke(headerPtrs[i]);
+                                headerPtrs[i] = IntPtr.Zero;
+                                slotOwnedByDriver[i] = false;
+                                headersFreed++;
+                            }
+                            else
+                            {
+                                slotOwnedByDriver[i] = true;
+                                allHeadersUnprepared = false;
+                            }
+                        }
+                    }
+                    closeErr = closeFn != null ? closeFn(handle) : 0u;
+                }
+
+                if (closeErr == 0u)
+                {
+                    handle = IntPtr.Zero;
+                }
+            }
+            else if (headerPtrs != null)
+            {
+                // Device handle was never opened / already closed: safe to release all allocated headers.
+                for (int i = 0; i < headerPtrs.Length; i++)
+                {
+                    if (headerPtrs[i] != IntPtr.Zero)
+                    {
+                        freeHeaderFn?.Invoke(headerPtrs[i]);
+                        headerPtrs[i] = IntPtr.Zero;
+                        headersFreed++;
+                    }
+                }
+            }
+
+            int headersRetained = 0;
+            if (headerPtrs != null)
+            {
+                for (int i = 0; i < headerPtrs.Length; i++)
+                {
+                    if (headerPtrs[i] != IntPtr.Zero) headersRetained++;
+                }
+            }
+
+            int pinsRetained = 0;
+            if (dataPins != null)
+            {
+                for (int i = 0; i < dataPins.Length; i++)
+                {
+                    if (!dataPins[i].IsAllocated) continue;
+                    if (!slotOwnedByDriver[i])
+                    {
+                        dataPins[i].Free();
+                        pinsFreed++;
+                    }
+                    else
+                    {
+                        pinsRetained++;
+                    }
+                }
+            }
+
+            return new WaveOutTeardownResult(
+                allHeadersUnprepared,
+                closeErr,
+                headersFreed,
+                headersRetained,
+                pinsFreed,
+                pinsRetained);
+        }
 
         private readonly object _gate = new object();
         private readonly Dictionary<AudioStemKind, StemDeviceStream> _streams = new Dictionary<AudioStemKind, StemDeviceStream>(4);
@@ -117,49 +288,34 @@ namespace JoyfulPascal.Desktop.Platform.Win32
             public void Dispose()
             {
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
-                bool allHeadersUnprepared = true;
-                if (Handle != IntPtr.Zero)
+                uint hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
+                WaveOutTeardownResult outcome = TeardownWaveOutResources(
+                    ref Handle,
+                    HeaderPtrs,
+                    DataPins,
+                    hdrSize,
+                    waveOutReset,
+                    waveOutUnprepareHeader,
+                    waveOutClose,
+                    Marshal.FreeHGlobal);
+
+                if (outcome.CloseErrorCode != 0u || !outcome.AllHeadersUnprepared)
                 {
-                    waveOutReset(Handle);
-                    uint hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
-                    if (HeaderPtrs != null)
-                    {
-                        for (int i = 0; i < HeaderPtrs.Length; i++)
-                        {
-                            if (HeaderPtrs[i] != IntPtr.Zero)
-                            {
-                                uint unprep = waveOutUnprepareHeader(Handle, HeaderPtrs[i], hdrSize);
-                                if (unprep == 0u)
-                                {
-                                    Marshal.FreeHGlobal(HeaderPtrs[i]);
-                                    HeaderPtrs[i] = IntPtr.Zero;
-                                }
-                                else
-                                {
-                                    allHeadersUnprepared = false;
-                                }
-                            }
-                        }
-                    }
-                    waveOutClose(Handle);
-                    Handle = IntPtr.Zero;
+                    Debug.LogWarning(
+                        $"[Win32AudioStemSink] waveOut teardown incomplete (closeErr={outcome.CloseErrorCode}, " +
+                        $"retainedHeaders={outcome.HeadersRetainedForDriverSafety}, retainedPins={outcome.PinsRetainedForDriverSafety}).");
                 }
-                if (HeaderPtrs != null)
+
+                if (outcome.HeadersRetainedForDriverSafety == 0)
                 {
-                    for (int i = 0; i < HeaderPtrs.Length; i++)
-                    {
-                        if (HeaderPtrs[i] != IntPtr.Zero)
-                        {
-                            Marshal.FreeHGlobal(HeaderPtrs[i]);
-                            HeaderPtrs[i] = IntPtr.Zero;
-                        }
-                    }
                     HeaderPtrs = null;
                 }
+                if (outcome.PinsRetainedForDriverSafety == 0)
+                {
+                    DataPins = null;
+                }
 #else
-                bool allHeadersUnprepared = true;
-#endif
-                if (allHeadersUnprepared && DataPins != null)
+                if (DataPins != null)
                 {
                     for (int i = 0; i < DataPins.Length; i++)
                     {
@@ -167,6 +323,7 @@ namespace JoyfulPascal.Desktop.Platform.Win32
                     }
                     DataPins = null;
                 }
+#endif
             }
         }
 

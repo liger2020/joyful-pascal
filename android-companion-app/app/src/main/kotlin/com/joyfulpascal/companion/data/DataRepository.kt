@@ -281,6 +281,11 @@ class DataRepository(
     chatAndMemoryStore.applyMergedSyncBundle(merged)
     ragStoreRevisionCounter++
   }
+  internal fun setSyncSqliteCommitOverrideForTest(
+    override: ((List<String>, List<android.content.ContentValues>, List<android.content.ContentValues>, List<android.content.ContentValues>) -> Unit)?
+  ) {
+    chatAndMemoryStore.sqliteSyncCommitOverrideForTest = override
+  }
   fun applyMergedSyncBundleWithLocalCatchup(merged: CompanionSyncBundle, exportedLocalBundle: CompanionSyncBundle): CompanionSyncBundle {
     val result = chatAndMemoryStore.applyMergedSyncBundleWithLocalCatchup(merged, exportedLocalBundle)
     ragStoreRevisionCounter++

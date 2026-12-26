@@ -14,7 +14,7 @@ internal class RosterStore(
 ) {
 
   companion object {
-    private const val KEY_CHARACTER_ROSTER_ENCRYPTED = "character_roster_store_encrypted"
+    internal const val KEY_CHARACTER_ROSTER_ENCRYPTED = "character_roster_store_encrypted"
     const val PRIMARY_CHARACTER_ID = "miyuki_primary"
     const val CO_HOST_CHARACTER_ID = "aria_co"
     const val MAX_ROSTER_ANDROID_UI = 5
@@ -235,6 +235,13 @@ internal class RosterStore(
   }
 
   fun saveRosterStore(store: CharacterRosterStore) = synchronized(repoLock) { saveRosterStoreLocked(store) }
+
+  internal fun encryptRosterStoreOrThrow(store: CharacterRosterStore): Pair<CharacterRosterStore, String> {
+    val safe = sanitizeRosterStore(store)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for CharacterRosterStore")
+    return safe to encrypted
+  }
 
   fun saveRosterStoreLocked(store: CharacterRosterStore): CharacterRosterStore {
     val safe = sanitizeRosterStore(store)

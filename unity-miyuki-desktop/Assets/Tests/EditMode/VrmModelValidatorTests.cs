@@ -26,11 +26,27 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
             }
         }
 
+        private static byte[] BuildMinimalValidVrmGlbBytes()
+        {
+            byte[] jsonBytes = System.Text.Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"2.0\"}}");
+            int paddedJsonLen = (jsonBytes.Length + 3) & ~3;
+            int totalLen = 12 + 8 + paddedJsonLen;
+            var glb = new byte[totalLen];
+            glb[0] = (byte)'g'; glb[1] = (byte)'l'; glb[2] = (byte)'T'; glb[3] = (byte)'F';
+            BitConverter.GetBytes(2u).CopyTo(glb, 4);
+            BitConverter.GetBytes((uint)totalLen).CopyTo(glb, 8);
+            BitConverter.GetBytes((uint)paddedJsonLen).CopyTo(glb, 12);
+            glb[16] = (byte)'J'; glb[17] = (byte)'S'; glb[18] = (byte)'O'; glb[19] = (byte)'N';
+            Buffer.BlockCopy(jsonBytes, 0, glb, 20, jsonBytes.Length);
+            for (int i = jsonBytes.Length; i < paddedJsonLen; i++) glb[20 + i] = 0x20;
+            return glb;
+        }
+
         [Test]
         public void ValidateFile_AcceptsValidGltfMagicVrm()
         {
             string path = Path.Combine(_tempDir, "valid_avatar.vrm");
-            byte[] data = { (byte)'g', (byte)'l', (byte)'T', (byte)'F', 2, 0, 0, 0 };
+            byte[] data = BuildMinimalValidVrmGlbBytes();
             File.WriteAllBytes(path, data);
 
             VrmValidationResult result = VrmModelValidator.ValidateFile(path);

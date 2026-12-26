@@ -165,6 +165,16 @@ namespace JoyfulPascal.Miyuki.Core
     {
         public const string ManifestFileName = "unity_urp_sidecar_manifest.json";
         public const string DefaultSidecarSubdirName = "unity_urp_sidecar";
+        public const int MaxManifestBytes = 256 * 1024;
+        public const int MaxSidecarTextureBytes = 32 * 1024 * 1024;
+        public const int MaxSidecarTextureDimension = 4096;
+        public const int MaxSidecarCopyDepth = 4;
+        public const int MaxSidecarCopyFileCount = 64;
+        public const int MaxSidecarCopyDirCount = 64;
+        public const long MaxSidecarCopyTotalBytes = 64L * 1024L * 1024L;
+
+        private static readonly HashSet<string> AllowedSidecarCopyExtensions =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".json", ".png", ".tga" };
 
         public static bool TryFindManifestForVrmPath(
             string vrmFilePath,
@@ -174,11 +184,16 @@ namespace JoyfulPascal.Miyuki.Core
             manifestPath = null;
             sidecarRootDir = null;
             if (string.IsNullOrWhiteSpace(vrmFilePath)) return false;
+            if (PathSecurityHelper.IsUncOrDevicePath(vrmFilePath)) return false;
 
             string vrmDir;
             try
             {
                 string fullVrm = Path.GetFullPath(vrmFilePath);
+                if (PathSecurityHelper.IsUncOrDevicePath(fullVrm) || PathSecurityHelper.HasReparsePointInPath(fullVrm))
+                {
+                    return false;
+                }
                 vrmDir = Directory.Exists(fullVrm) ? fullVrm : Path.GetDirectoryName(fullVrm);
             }
             catch (Exception)
@@ -186,20 +201,28 @@ namespace JoyfulPascal.Miyuki.Core
                 return false;
             }
 
-            if (string.IsNullOrEmpty(vrmDir) || !Directory.Exists(vrmDir)) return false;
+            if (string.IsNullOrEmpty(vrmDir) ||
+                PathSecurityHelper.HasReparsePointInPath(vrmDir) ||
+                !Directory.Exists(vrmDir))
+            {
+                return false;
+            }
 
             string colocated = Path.Combine(vrmDir, ManifestFileName);
             string nestedDir = Path.Combine(vrmDir, DefaultSidecarSubdirName);
             string nested = Path.Combine(nestedDir, ManifestFileName);
 
-            if (File.Exists(colocated))
+            if (!PathSecurityHelper.HasReparsePointInPath(colocated) && File.Exists(colocated))
             {
                 manifestPath = Path.GetFullPath(colocated);
-                sidecarRootDir = Directory.Exists(nestedDir) ? Path.GetFullPath(nestedDir) : Path.GetFullPath(vrmDir);
+                bool safeNestedDir = !PathSecurityHelper.HasReparsePointInPath(nestedDir) && Directory.Exists(nestedDir);
+                sidecarRootDir = safeNestedDir ? Path.GetFullPath(nestedDir) : Path.GetFullPath(vrmDir);
                 return true;
             }
 
-            if (File.Exists(nested))
+            if (!PathSecurityHelper.HasReparsePointInPath(nestedDir) &&
+                !PathSecurityHelper.HasReparsePointInPath(nested) &&
+                File.Exists(nested))
             {
                 manifestPath = Path.GetFullPath(nested);
                 sidecarRootDir = Path.GetFullPath(nestedDir);
@@ -360,13 +383,25 @@ namespace JoyfulPascal.Miyuki.Core
         private static bool TryValidateInsideAllowedRoots(string candidatePath, List<string> allowedRoots, out string fullPath)
         {
             fullPath = null;
+            if (string.IsNullOrWhiteSpace(candidatePath) || PathSecurityHelper.IsUncOrDevicePath(candidatePath))
+            {
+                return false;
+            }
             try
             {
                 string resolved = Path.GetFullPath(candidatePath);
+                if (PathSecurityHelper.IsUncOrDevicePath(resolved))
+                {
+                    return false;
+                }
                 for (int i = 0; i < allowedRoots.Count; i++)
                 {
                     if (resolved.StartsWith(allowedRoots[i], StringComparison.OrdinalIgnoreCase))
                     {
+                        if (PathSecurityHelper.HasReparsePointInPath(resolved))
+                        {
+                            return false;
+                        }
                         fullPath = resolved;
                         return true;
                     }
@@ -380,16 +415,111 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
+        /// Reads PNG IHDR or JPEG SOF dimensions directly from header bytes before GPU decode
+        /// so compressed image bombs exceeding <see cref="MaxSidecarTextureDimension"/> are rejected pre-OOM.
+        /// </summary>
+        public static bool TryReadImageHeaderDimensions(byte[] bytes, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (bytes == null || bytes.Length < 24) return false;
+
+            // PNG signature (8 bytes) + IHDR length == 13 (4 bytes) + "IHDR" (4 bytes) + width (4) + height (4)
+            if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+                bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A &&
+                bytes[8] == 0x00 && bytes[9] == 0x00 && bytes[10] == 0x00 && bytes[11] == 0x0D &&
+                bytes[12] == (byte)'I' && bytes[13] == (byte)'H' && bytes[14] == (byte)'D' && bytes[15] == (byte)'R')
+            {
+                uint w = ((uint)bytes[16] << 24) | ((uint)bytes[17] << 16) | ((uint)bytes[18] << 8) | bytes[19];
+                uint h = ((uint)bytes[20] << 24) | ((uint)bytes[21] << 16) | ((uint)bytes[22] << 8) | bytes[23];
+                if (w == 0u || h == 0u || w > int.MaxValue || h > int.MaxValue) return false;
+                width = (int)w;
+                height = (int)h;
+                return true;
+            }
+
+            // JPEG SOI + SOF marker scan
+            if (bytes[0] == 0xFF && bytes[1] == 0xD8)
+            {
+                int pos = 2;
+                while (pos + 4 <= bytes.Length)
+                {
+                    if (bytes[pos] != 0xFF) return false;
+                    while (pos < bytes.Length && bytes[pos] == 0xFF) pos++;
+                    if (pos >= bytes.Length) return false;
+                    byte marker = bytes[pos++];
+                    if (marker == 0xD9 || marker == 0xDA) break;
+                    if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+                    if (pos + 2 > bytes.Length) return false;
+                    int segLen = (bytes[pos] << 8) | bytes[pos + 1];
+                    if (segLen < 2 || pos + segLen > bytes.Length) return false;
+                    bool isSof = (marker >= 0xC0 && marker <= 0xC3) ||
+                                 (marker >= 0xC5 && marker <= 0xC7) ||
+                                 (marker >= 0xC9 && marker <= 0xCB) ||
+                                 (marker >= 0xCD && marker <= 0xCF);
+                    if (isSof)
+                    {
+                        if (segLen < 7) return false;
+                        height = (bytes[pos + 3] << 8) | bytes[pos + 4];
+                        width = (bytes[pos + 5] << 8) | bytes[pos + 6];
+                        return width > 0 && height > 0;
+                    }
+                    pos += segLen;
+                }
+            }
+
+            return false;
+        }
+
+        private static byte[] ReadFileBounded(string filePath, int maxBytes)
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var ms = new MemoryStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            while (true)
+            {
+                int remaining = (maxBytes + 1) - total;
+                int toRead = Math.Min(buf.Length, remaining);
+                int read = fs.Read(buf, 0, toRead);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes) return null;
+                ms.Write(buf, 0, read);
+            }
+            return ms.ToArray();
+        }
+
+        /// <summary>
         /// Loads a linear, uncompressed, non-mipmapped, clamped PNG texture (matching Unity Face SDF
         /// and 2K forehead bang shadow TextureImporter rules: sRGB=false, MipMaps=false, WrapMode=Clamp).
+        /// Enforces UNC/reparse rejection, 32 MB bounded stream cap, and 4096x4096 pre-decode header dimension bounds.
         /// </summary>
         public static Texture2D LoadLinearSidecarTexture(string pngPath, string textureName)
         {
-            if (string.IsNullOrWhiteSpace(pngPath) || !File.Exists(pngPath)) return null;
+            if (string.IsNullOrWhiteSpace(pngPath)) return null;
+            if (PathSecurityHelper.IsUncOrDevicePath(pngPath) || PathSecurityHelper.HasReparsePointInPath(pngPath))
+            {
+                Debug.LogWarning($"[StudioUrpSidecar] Blocked unsafe sidecar texture path '{pngPath}'.");
+                return null;
+            }
+            if (!File.Exists(pngPath)) return null;
             try
             {
-                byte[] bytes = File.ReadAllBytes(pngPath);
-                if (bytes == null || bytes.Length < 16) return null;
+                byte[] bytes = ReadFileBounded(pngPath, MaxSidecarTextureBytes);
+                if (bytes == null || bytes.Length < 24 || bytes.Length > MaxSidecarTextureBytes)
+                {
+                    Debug.LogWarning($"[StudioUrpSidecar] Rejected sidecar texture '{pngPath}' exceeding size limit ({MaxSidecarTextureBytes} bytes) or too small.");
+                    return null;
+                }
+
+                if (!TryReadImageHeaderDimensions(bytes, out int imgW, out int imgH) ||
+                    imgW <= 0 || imgH <= 0 ||
+                    imgW > MaxSidecarTextureDimension || imgH > MaxSidecarTextureDimension)
+                {
+                    Debug.LogWarning($"[StudioUrpSidecar] Rejected sidecar texture '{pngPath}' with unsupported or oversized header dimensions ({imgW}x{imgH}, max {MaxSidecarTextureDimension}x{MaxSidecarTextureDimension}).");
+                    return null;
+                }
 
                 var tex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: true)
                 {
@@ -432,7 +562,17 @@ namespace JoyfulPascal.Miyuki.Core
             string jsonText;
             try
             {
-                jsonText = File.ReadAllText(manifestPath);
+                if (PathSecurityHelper.IsUncOrDevicePath(manifestPath) || PathSecurityHelper.HasReparsePointInPath(manifestPath))
+                {
+                    return null;
+                }
+                byte[] manifestBytes = ReadFileBounded(manifestPath, MaxManifestBytes);
+                if (manifestBytes == null || manifestBytes.Length == 0)
+                {
+                    Debug.LogWarning($"[StudioUrpSidecar] Rejected empty or oversized manifest '{manifestPath}' (max {MaxManifestBytes} bytes).");
+                    return null;
+                }
+                jsonText = System.Text.Encoding.UTF8.GetString(manifestBytes);
             }
             catch (Exception ex)
             {
@@ -574,6 +714,10 @@ namespace JoyfulPascal.Miyuki.Core
         public static bool CopySidecarAlongsideVrm(string sourceVrmPath, string destVrmPath)
         {
             if (string.IsNullOrWhiteSpace(sourceVrmPath) || string.IsNullOrWhiteSpace(destVrmPath)) return false;
+            if (PathSecurityHelper.IsUncOrDevicePath(sourceVrmPath) || PathSecurityHelper.IsUncOrDevicePath(destVrmPath))
+            {
+                return false;
+            }
             if (!TryFindManifestForVrmPath(sourceVrmPath, out string srcManifest, out string srcSidecarDir))
             {
                 return false;
@@ -583,20 +727,55 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 string srcVrmDir = Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(sourceVrmPath)));
                 string dstVrmDir = Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(destVrmPath)));
+                if (PathSecurityHelper.HasReparsePointInPath(srcVrmDir) ||
+                    PathSecurityHelper.HasReparsePointInPath(dstVrmDir) ||
+                    PathSecurityHelper.HasReparsePointInPath(srcManifest))
+                {
+                    return false;
+                }
+
                 if (string.Equals(srcVrmDir, dstVrmDir, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
 
+                var manifestInfo = new FileInfo(srcManifest);
+                if (manifestInfo.Length <= 0L || manifestInfo.Length > MaxManifestBytes)
+                {
+                    Debug.LogWarning($"[StudioUrpSidecar] Refused to copy oversized sidecar manifest '{srcManifest}' ({manifestInfo.Length} bytes).");
+                    return false;
+                }
+
                 Directory.CreateDirectory(dstVrmDir);
                 string dstManifest = Path.Combine(dstVrmDir, ManifestFileName);
+                if (PathSecurityHelper.HasReparsePointInPath(dstManifest))
+                {
+                    return false;
+                }
                 File.Copy(srcManifest, dstManifest, overwrite: true);
 
                 if (Directory.Exists(srcSidecarDir) &&
                     !string.Equals(srcSidecarDir.TrimEnd(Path.DirectorySeparatorChar), srcVrmDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                 {
+                    if (PathSecurityHelper.HasReparsePointInPath(srcSidecarDir))
+                    {
+                        return false;
+                    }
                     string dstSidecarDir = Path.Combine(dstVrmDir, DefaultSidecarSubdirName);
-                    CopyDirectoryRecursive(srcSidecarDir, dstSidecarDir);
+                    if (PathSecurityHelper.HasReparsePointInPath(dstSidecarDir))
+                    {
+                        return false;
+                    }
+                    int copiedFiles = 0;
+                    int copiedDirs = 0;
+                    long copiedBytes = manifestInfo.Length;
+                    CopyDirectoryRecursiveBounded(
+                        srcSidecarDir,
+                        dstSidecarDir,
+                        depth: 0,
+                        ref copiedFiles,
+                        ref copiedDirs,
+                        ref copiedBytes);
                 }
                 return true;
             }
@@ -607,19 +786,81 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
-        private static void CopyDirectoryRecursive(string srcDir, string dstDir)
+        private static void CopyDirectoryRecursiveBounded(
+            string srcDir,
+            string dstDir,
+            int depth,
+            ref int copiedFiles,
+            ref int copiedDirs,
+            ref long copiedBytes)
         {
+            if (depth > MaxSidecarCopyDepth || copiedDirs >= MaxSidecarCopyDirCount) return;
+            if (PathSecurityHelper.IsUncOrDevicePath(srcDir) || PathSecurityHelper.HasReparsePointInPath(srcDir))
+            {
+                return;
+            }
+            var srcDirInfo = new DirectoryInfo(srcDir);
+            if (!srcDirInfo.Exists || (srcDirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                return;
+            }
+            if (PathSecurityHelper.HasReparsePointInPath(dstDir))
+            {
+                return;
+            }
+
+            copiedDirs++;
             Directory.CreateDirectory(dstDir);
             string[] files = Directory.GetFiles(srcDir);
             for (int i = 0; i < files.Length; i++)
             {
-                string dstFile = Path.Combine(dstDir, Path.GetFileName(files[i]));
-                File.Copy(files[i], dstFile, overwrite: true);
+                if (copiedFiles >= MaxSidecarCopyFileCount) break;
+                string srcFile = files[i];
+                if (PathSecurityHelper.HasReparsePointInPath(srcFile)) continue;
+
+                string ext = Path.GetExtension(srcFile);
+                if (string.IsNullOrEmpty(ext) || !AllowedSidecarCopyExtensions.Contains(ext))
+                {
+                    continue;
+                }
+
+                var fi = new FileInfo(srcFile);
+                if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (fi.Length < 0L || fi.Length > MaxSidecarCopyTotalBytes || copiedBytes + fi.Length > MaxSidecarCopyTotalBytes)
+                {
+                    continue;
+                }
+
+                string dstFile = Path.Combine(dstDir, Path.GetFileName(srcFile));
+                if (PathSecurityHelper.HasReparsePointInPath(dstFile)) continue;
+
+                File.Copy(srcFile, dstFile, overwrite: true);
+                copiedFiles++;
+                copiedBytes += fi.Length;
             }
+
+            if (depth >= MaxSidecarCopyDepth || copiedDirs >= MaxSidecarCopyDirCount) return;
             string[] subdirs = Directory.GetDirectories(srcDir);
             for (int i = 0; i < subdirs.Length; i++)
             {
-                CopyDirectoryRecursive(subdirs[i], Path.Combine(dstDir, Path.GetFileName(subdirs[i])));
+                if (copiedFiles >= MaxSidecarCopyFileCount ||
+                    copiedDirs >= MaxSidecarCopyDirCount ||
+                    copiedBytes >= MaxSidecarCopyTotalBytes)
+                {
+                    break;
+                }
+                string sub = subdirs[i];
+                var subInfo = new DirectoryInfo(sub);
+                if (!subInfo.Exists || (subInfo.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (PathSecurityHelper.HasReparsePointInPath(sub)) continue;
+
+                CopyDirectoryRecursiveBounded(
+                    sub,
+                    Path.Combine(dstDir, Path.GetFileName(sub)),
+                    depth + 1,
+                    ref copiedFiles,
+                    ref copiedDirs,
+                    ref copiedBytes);
             }
         }
     }

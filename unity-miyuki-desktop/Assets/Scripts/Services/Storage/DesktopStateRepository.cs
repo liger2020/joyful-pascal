@@ -1117,6 +1117,7 @@ namespace JoyfulPascal.Desktop.Storage
                     todos = tasks.todos,
                     reminders = syncReminders,
                     quickNotes = syncQuickNotes,
+                    storyArcs = new List<StoryArcProgressDto>(LoadStoryArcProgress()),
                     characterRoster = LoadCharacterRosterStore(),
                     ragDocuments = ragSummaries,
                     photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
@@ -1133,10 +1134,15 @@ namespace JoyfulPascal.Desktop.Storage
 
         public void ApplyBackupBundle(CompanionBackupBundleDto bundle)
         {
-            ApplyBackupBundle(bundle, publishEvents: true);
+            ApplyBackupBundle(bundle, publishEvents: true, resetMcpReadOnlyGrants: true);
         }
 
         public void ApplyBackupBundle(CompanionBackupBundleDto bundle, bool publishEvents)
+        {
+            ApplyBackupBundle(bundle, publishEvents, resetMcpReadOnlyGrants: true);
+        }
+
+        public void ApplyBackupBundle(CompanionBackupBundleDto bundle, bool publishEvents, bool resetMcpReadOnlyGrants)
         {
             CompanionBackupBundleDto safe = CompanionBackupSerializer.SanitizeBundle(bundle);
             TasksAndRemindersStateDto mergedTasks;
@@ -1146,10 +1152,110 @@ namespace JoyfulPascal.Desktop.Storage
             WardrobeStudioStateDto mergedWardrobeStudio = null;
             SocraticDebateStateDto mergedSocraticDebate = null;
             ScrapbookStateDto mergedScrapbook = null;
+            bool ragStoreUpdated = false;
 
             lock (_gate)
             {
-                // Preserve older hot chat messages in monthly cold archive before replacing hot window
+                // Phase 1: Read existing stores and compute ALL target DTOs in memory before writing any file.
+                bool hasPrevDesktop = TryReadEncryptedJson(DesktopSettingsFileName, out DesktopSettingsDto prevDesktop) && prevDesktop != null;
+                DesktopSettingsDto safePrevDesktop = hasPrevDesktop ? CompanionBackupSerializer.SanitizeDesktopSettings(prevDesktop) : null;
+                if (safe.desktopSettings == null) safe.desktopSettings = new DesktopSettingsDto();
+
+                // F-05: Never allow imported backup bundles to overwrite host-local MCP root paths or autostart/startup flags.
+                if (hasPrevDesktop)
+                {
+                    safe.desktopSettings.mcpCalendarIcsPath = safePrevDesktop.mcpCalendarIcsPath;
+                    safe.desktopSettings.mcpGitRepoPath = safePrevDesktop.mcpGitRepoPath;
+                    safe.desktopSettings.mcpStudyNotesDir = safePrevDesktop.mcpStudyNotesDir;
+                    safe.desktopSettings.dailyBriefingEnabled = safePrevDesktop.dailyBriefingEnabled;
+                    safe.desktopSettings.launchOnStartup = safePrevDesktop.launchOnStartup;
+                    safe.desktopSettings.autoStartLmStudio = safePrevDesktop.autoStartLmStudio;
+                    safe.desktopSettings.autoManageVoiceEngines = safePrevDesktop.autoManageVoiceEngines;
+                }
+                else if (resetMcpReadOnlyGrants)
+                {
+                    safe.desktopSettings.mcpCalendarIcsPath = string.Empty;
+                    safe.desktopSettings.mcpGitRepoPath = string.Empty;
+                    safe.desktopSettings.mcpStudyNotesDir = string.Empty;
+                    safe.desktopSettings.dailyBriefingEnabled = false;
+                    safe.desktopSettings.launchOnStartup = false;
+                    safe.desktopSettings.autoStartLmStudio = false;
+                    safe.desktopSettings.autoManageVoiceEngines = false;
+                }
+
+                // F-05B: On untrusted JSON backup imports (resetMcpReadOnlyGrants == true), also preserve
+                // non-MCP host-local filesystem paths (activeModelSource, deskWallArtCustomPath,
+                // activeWardrobeSlotId, and per-character roster vrmPath).
+                if (resetMcpReadOnlyGrants)
+                {
+                    bool hasPrevSettings = TryReadEncryptedJson(CompanionSettingsFileName, out CompanionSettingsDto prevSettings) && prevSettings != null;
+                    string preservedModelSource = hasPrevSettings && !string.IsNullOrWhiteSpace(prevSettings.activeModelSource)
+                        ? CompanionBackupSerializer.SanitizeCompanionSettings(prevSettings).activeModelSource
+                        : "shiba_miyuki.vrm";
+                    if (safe.settings == null) safe.settings = new CompanionSettingsDto();
+                    safe.settings.activeModelSource = preservedModelSource;
+
+                    safe.desktopSettings.deskWallArtCustomPath = hasPrevDesktop
+                        ? (safePrevDesktop.deskWallArtCustomPath ?? string.Empty)
+                        : string.Empty;
+                    safe.desktopSettings.activeWardrobeSlotId = hasPrevDesktop
+                        ? (safePrevDesktop.activeWardrobeSlotId ?? string.Empty)
+                        : string.Empty;
+
+                    if (safe.characterRoster?.characters != null)
+                    {
+                        var localVrmByCharId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        if (TryReadEncryptedJson(CharacterRosterFileName, out CharacterRosterStoreDto prevRoster) &&
+                            prevRoster?.characters != null)
+                        {
+                            CharacterRosterStoreDto safePrevRoster = CompanionBackupSerializer.SanitizeCharacterRosterStore(prevRoster);
+                            for (int i = 0; i < safePrevRoster.characters.Count; i++)
+                            {
+                                CharacterRosterEntryDto entry = safePrevRoster.characters[i];
+                                if (entry != null && !string.IsNullOrWhiteSpace(entry.characterId))
+                                {
+                                    localVrmByCharId[entry.characterId.Trim()] = entry.vrmPath ?? string.Empty;
+                                }
+                            }
+                        }
+
+                        for (int i = 0; i < safe.characterRoster.characters.Count; i++)
+                        {
+                            CharacterRosterEntryDto incomingEntry = safe.characterRoster.characters[i];
+                            if (incomingEntry == null) continue;
+                            string cid = (incomingEntry.characterId ?? string.Empty).Trim();
+                            incomingEntry.vrmPath = !string.IsNullOrEmpty(cid) && localVrmByCharId.TryGetValue(cid, out string existingVrm)
+                                ? existingVrm
+                                : string.Empty;
+                        }
+                    }
+                }
+
+                // F-05: Reset AllowReadOnly MCP grants to AskBeforeRun when importing untrusted JSON backups.
+                McpBridgeStoreDto downgradedMcpStore = null;
+                if (resetMcpReadOnlyGrants &&
+                    TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto existingMcp) &&
+                    existingMcp != null)
+                {
+                    McpBridgeStoreDto cleanMcp = CompanionBackupSerializer.SanitizeMcpStore(existingMcp);
+                    bool changedMcp = false;
+                    for (int i = 0; i < cleanMcp.permissions.Count; i++)
+                    {
+                        if (string.Equals(cleanMcp.permissions[i].decision, "AllowReadOnly", StringComparison.OrdinalIgnoreCase))
+                        {
+                            cleanMcp.permissions[i].decision = "AskBeforeRun";
+                            cleanMcp.permissions[i].updatedAtMs = _clock.UtcNowMs;
+                            changedMcp = true;
+                        }
+                    }
+                    if (changedMcp)
+                    {
+                        downgradedMcpStore = cleanMcp;
+                    }
+                }
+
+                // Compute cold chat archive spills in memory
+                List<(string TargetPath, ChatHistoryStoreDto Payload)> chatArchiveShards = null;
                 if (TryReadEncryptedJson(ChatHistoryFileName, out ChatHistoryStoreDto existingChat) &&
                     existingChat?.messages != null &&
                     existingChat.messages.Count > 0)
@@ -1174,24 +1280,27 @@ namespace JoyfulPascal.Desktop.Storage
                     }
                     if (evicted.Count > 0)
                     {
-                        SpillChatMessagesToArchiveInternal(evicted);
+                        chatArchiveShards = PrepareChatArchiveShardsInternal(evicted);
                     }
                 }
 
-                // Preserve multi-year focus analytics buckets in cold focus archive
-                if (TryReadEncryptedJson(DesktopSettingsFileName, out DesktopSettingsDto prevDesktop) &&
-                    prevDesktop?.dailyFocusHistory != null && prevDesktop.dailyFocusHistory.Count > 0)
+                // Compute merged cold focus archive buckets in memory
+                var focusBucketsToArchive = new List<DailyFocusBucketDto>();
+                if (hasPrevDesktop && prevDesktop.dailyFocusHistory != null && prevDesktop.dailyFocusHistory.Count > 0)
                 {
-                    MergeFocusBucketsIntoArchiveInternal(prevDesktop.dailyFocusHistory);
+                    focusBucketsToArchive.AddRange(prevDesktop.dailyFocusHistory);
                 }
                 if (bundle?.desktopSettings?.dailyFocusHistory != null && bundle.desktopSettings.dailyFocusHistory.Count > 0)
                 {
-                    MergeFocusBucketsIntoArchiveInternal(bundle.desktopSettings.dailyFocusHistory);
+                    focusBucketsToArchive.AddRange(bundle.desktopSettings.dailyFocusHistory);
                 }
                 else if (safe.desktopSettings?.dailyFocusHistory != null && safe.desktopSettings.dailyFocusHistory.Count > 0)
                 {
-                    MergeFocusBucketsIntoArchiveInternal(safe.desktopSettings.dailyFocusHistory);
+                    focusBucketsToArchive.AddRange(safe.desktopSettings.dailyFocusHistory);
                 }
+                DailyFocusArchiveStoreDto mergedFocusArchive = focusBucketsToArchive.Count > 0
+                    ? PrepareMergedFocusArchiveInternal(focusBucketsToArchive)
+                    : null;
 
                 // Non-destructively merge reminders (up to 2,000 local) & quick notes (up to 5,000 local) with LWW + tombstones
                 TasksAndRemindersStateDto existingTasks = TryReadEncryptedJson(TasksAndRemindersFileName, out TasksAndRemindersStateDto loadedTasks) && loadedTasks != null
@@ -1212,91 +1321,46 @@ namespace JoyfulPascal.Desktop.Storage
                     safe.quickNotes,
                     CompanionBackupSerializer.MaxLocalQuickNotes);
 
-                WriteEncryptedJsonAtomic(CompanionSettingsFileName, safe.settings);
-                WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe.desktopSettings);
-                WriteEncryptedJsonAtomic(ChatHistoryFileName, new ChatHistoryStoreDto
-                {
-                    hasSeeded = true,
-                    messages = safe.chatHistory
-                });
-                WriteEncryptedJsonAtomic(PinnedMemoriesFileName, new PinnedMemoriesStoreDto
-                {
-                    hasSeeded = true,
-                    memories = safe.pinnedMemories
-                });
-                WriteEncryptedJsonAtomic(MemoryMindMapFileName, new MemoryMindMapStoreDto
-                {
-                    hasSeeded = true,
-                    blocks = safe.memoryBlocks,
-                    lastDistilledAtMs = _clock.UtcNowMs
-                });
-                WriteEncryptedJsonAtomic(TasksAndRemindersFileName, mergedTasks);
-                WriteEncryptedJsonAtomic(QuickNotesFileName, new QuickNoteStoreDto
-                {
-                    version = 1,
-                    notes = mergedNotes
-                });
+                // F-09: Non-destructively merge StoryArcProgress across backups & LAN sync
+                List<StoryArcProgressDto> existingArcs = TryReadEncryptedJson(StoryArcsFileName, out StoryArcStoreDto loadedArcs) && loadedArcs != null
+                    ? CompanionBackupSerializer.SanitizeStoryArcProgress(loadedArcs.arcs)
+                    : new List<StoryArcProgressDto>();
+                List<StoryArcProgressDto> mergedStoryArcs = LanSyncMergeEngine.MergeStoryArcs(existingArcs, safe.storyArcs);
+
                 if (safe.characterRoster != null)
                 {
                     EnsureSeededRosterDefaults(safe.characterRoster, _clock.UtcNowMs);
-                    WriteEncryptedJsonAtomic(CharacterRosterFileName, safe.characterRoster);
                 }
-                WriteEncryptedJsonAtomic(PhotoDiaryFileName, new PhotoDiaryStoreDto
-                {
-                    version = 1,
-                    entries = safe.photoDiaryEntries
-                });
-                if (safe.creatorPacks.Count > 0 || File.Exists(Path.Combine(StorageDirectory, ModPacksFileName)))
-                {
-                    WriteEncryptedJsonAtomic(ModPacksFileName, new ModPackStoreDto
-                    {
-                        version = 1,
-                        packs = safe.creatorPacks
-                    });
-                }
-                if (safe.companionBondState != null)
-                {
-                    WriteEncryptedJsonAtomic(CompanionBondStateFileName, safe.companionBondState);
-                }
+
+                // Resolve PhotoWall + Scrapbook redactions + DesktopSettings desk slots ONCE before staging (no double writes!)
+                PhotoWallStateDto existingPhotoWall = TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto loadedPhotoWall) && loadedPhotoWall != null
+                    ? CompanionBackupSerializer.SanitizePhotoWallState(loadedPhotoWall)
+                    : null;
+                bool writePhotoWall = false;
                 if (safe.photoWallState != null)
                 {
-                    PhotoWallStateDto existingPhotoWall = TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto loadedPhotoWall) && loadedPhotoWall != null
-                        ? CompanionBackupSerializer.SanitizePhotoWallState(loadedPhotoWall)
-                        : PhotoWallStateDto.CreateDefault();
-                    mergedPhotoWall = LanSyncMergeEngine.MergePhotoWallStates(existingPhotoWall, safe.photoWallState);
-                    WriteEncryptedJsonAtomic(PhotoWallStateFileName, mergedPhotoWall);
-                    if (mergedPhotoWall.updatedAtUtcMs > 0 && safe.desktopSettings != null)
-                    {
-                        safe.desktopSettings.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
-                        safe.desktopSettings.deskTeacupStyle = mergedPhotoWall.activeTeacupStyle;
-                        if (!string.IsNullOrWhiteSpace(mergedPhotoWall.framedPhotoEntryId))
-                        {
-                            safe.desktopSettings.deskWallArtPreset = JoyfulPascal.Miyuki.Core.DeskSlotHelper.ToWallArtPresetId(JoyfulPascal.Miyuki.Core.DeskWallArtPreset.PhotoDiaryMemory);
-                            safe.desktopSettings.deskWallArtCustomPath = string.Empty;
-                        }
-                        else if (JoyfulPascal.Miyuki.Core.DeskSlotHelper.ParseWallArtPreset(safe.desktopSettings.deskWallArtPreset) == JoyfulPascal.Miyuki.Core.DeskWallArtPreset.PhotoDiaryMemory)
-                        {
-                            safe.desktopSettings.deskWallArtPreset = JoyfulPascal.Miyuki.Core.DeskSlotHelper.ToWallArtPresetId(JoyfulPascal.Miyuki.Core.DeskWallArtPreset.AcademyCrestArt);
-                        }
-                        WriteEncryptedJsonAtomic(DesktopSettingsFileName, safe.desktopSettings);
-                    }
+                    mergedPhotoWall = LanSyncMergeEngine.MergePhotoWallStates(
+                        existingPhotoWall ?? PhotoWallStateDto.CreateDefault(),
+                        safe.photoWallState);
+                    writePhotoWall = true;
                 }
+
                 if (safe.wardrobeStudioState != null)
                 {
                     WardrobeStudioStateDto existingWardrobe = TryReadEncryptedJson(WardrobeStudioStateFileName, out WardrobeStudioStateDto loadedWardrobe) && loadedWardrobe != null
                         ? CompanionBackupSerializer.SanitizeWardrobeStudioState(loadedWardrobe)
                         : WardrobeStudioStateDto.CreateDefault();
                     mergedWardrobeStudio = LanSyncMergeEngine.MergeWardrobeStudioStates(existingWardrobe, safe.wardrobeStudioState);
-                    WriteEncryptedJsonAtomic(WardrobeStudioStateFileName, mergedWardrobeStudio);
                 }
+
                 if (safe.socraticDebateState != null)
                 {
                     SocraticDebateStateDto existingDebate = TryReadEncryptedJson(SocraticDebateStateFileName, out SocraticDebateStateDto loadedDebate) && loadedDebate != null
                         ? CompanionBackupSerializer.SanitizeSocraticDebateState(loadedDebate)
                         : SocraticDebateStateDto.CreateDefault();
                     mergedSocraticDebate = LanSyncMergeEngine.MergeSocraticDebateStates(existingDebate, safe.socraticDebateState);
-                    WriteEncryptedJsonAtomic(SocraticDebateStateFileName, mergedSocraticDebate);
                 }
+
                 if (safe.scrapbookState != null)
                 {
                     ScrapbookStateDto existingScrapbook = TryReadEncryptedJson(ScrapbookStateFileName, out ScrapbookStateDto loadedScrapbook) && loadedScrapbook != null
@@ -1304,24 +1368,32 @@ namespace JoyfulPascal.Desktop.Storage
                         : ScrapbookStateDto.CreateDefault();
                     mergedScrapbook = LanSyncMergeEngine.MergeScrapbookStates(existingScrapbook, safe.scrapbookState);
 
-                    PhotoWallStateDto wallToReconcile = mergedPhotoWall;
-                    if (wallToReconcile == null &&
-                        TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto existingWall) &&
-                        existingWall != null)
-                    {
-                        wallToReconcile = CompanionBackupSerializer.SanitizePhotoWallState(existingWall);
-                    }
+                    PhotoWallStateDto wallToReconcile = mergedPhotoWall ?? existingPhotoWall;
                     bool redactionsChanged = LanSyncMergeEngine.ReconcileScrapbookRedactions(
                         mergedScrapbook,
                         wallToReconcile,
                         safe.memoryBlocks,
                         existingScrapbook,
                         safe.scrapbookState);
-                    WriteEncryptedJsonAtomic(ScrapbookStateFileName, mergedScrapbook);
                     if (redactionsChanged && wallToReconcile != null)
                     {
                         mergedPhotoWall = wallToReconcile;
-                        WriteEncryptedJsonAtomic(PhotoWallStateFileName, mergedPhotoWall);
+                        writePhotoWall = true;
+                    }
+                }
+
+                if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && safe.desktopSettings != null)
+                {
+                    safe.desktopSettings.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
+                    safe.desktopSettings.deskTeacupStyle = mergedPhotoWall.activeTeacupStyle;
+                    if (!string.IsNullOrWhiteSpace(mergedPhotoWall.framedPhotoEntryId))
+                    {
+                        safe.desktopSettings.deskWallArtPreset = JoyfulPascal.Miyuki.Core.DeskSlotHelper.ToWallArtPresetId(JoyfulPascal.Miyuki.Core.DeskWallArtPreset.PhotoDiaryMemory);
+                        safe.desktopSettings.deskWallArtCustomPath = string.Empty;
+                    }
+                    else if (JoyfulPascal.Miyuki.Core.DeskSlotHelper.ParseWallArtPreset(safe.desktopSettings.deskWallArtPreset) == JoyfulPascal.Miyuki.Core.DeskWallArtPreset.PhotoDiaryMemory)
+                    {
+                        safe.desktopSettings.deskWallArtPreset = JoyfulPascal.Miyuki.Core.DeskSlotHelper.ToWallArtPresetId(JoyfulPascal.Miyuki.Core.DeskWallArtPreset.AcademyCrestArt);
                     }
                 }
 
@@ -1361,7 +1433,106 @@ namespace JoyfulPascal.Desktop.Storage
                     existingRag.syncedRemoteSummaries = remoteOnlyRagSummaries;
                     existingRag.fsrsCards = mergedFsrsCards;
                     updatedRagStore = CompanionBackupSerializer.SanitizeRagKnowledgeStore(existingRag);
-                    WriteEncryptedJsonAtomic(RagKnowledgeFileName, updatedRagStore);
+                    ragStoreUpdated = true;
+                }
+
+                // Phase 2: Pre-serialize and pre-encrypt ALL target files before touching disk!
+                // If encryption fails for any store, ZERO files on disk are created or mutated.
+                var batch = new List<(string TargetPath, byte[] EncryptedBytes)>(20);
+                void EnqueueFile<T>(string fileName, T payload)
+                {
+                    batch.Add((Path.Combine(StorageDirectory, fileName), SerializeAndEncryptPayload(payload)));
+                }
+
+                if (chatArchiveShards != null)
+                {
+                    for (int i = 0; i < chatArchiveShards.Count; i++)
+                    {
+                        batch.Add((chatArchiveShards[i].TargetPath, SerializeAndEncryptPayload(chatArchiveShards[i].Payload)));
+                    }
+                }
+                if (mergedFocusArchive != null)
+                {
+                    EnqueueFile(FocusArchiveFileName, mergedFocusArchive);
+                }
+                EnqueueFile(CompanionSettingsFileName, safe.settings);
+                EnqueueFile(DesktopSettingsFileName, safe.desktopSettings);
+                EnqueueFile(ChatHistoryFileName, new ChatHistoryStoreDto
+                {
+                    hasSeeded = true,
+                    messages = safe.chatHistory
+                });
+                EnqueueFile(PinnedMemoriesFileName, new PinnedMemoriesStoreDto
+                {
+                    hasSeeded = true,
+                    memories = safe.pinnedMemories
+                });
+                EnqueueFile(MemoryMindMapFileName, new MemoryMindMapStoreDto
+                {
+                    hasSeeded = true,
+                    blocks = safe.memoryBlocks,
+                    lastDistilledAtMs = _clock.UtcNowMs
+                });
+                EnqueueFile(TasksAndRemindersFileName, mergedTasks);
+                EnqueueFile(QuickNotesFileName, new QuickNoteStoreDto
+                {
+                    version = 1,
+                    notes = mergedNotes
+                });
+                if (mergedStoryArcs.Count > 0 || File.Exists(Path.Combine(StorageDirectory, StoryArcsFileName)))
+                {
+                    EnqueueFile(StoryArcsFileName, new StoryArcStoreDto { arcs = mergedStoryArcs });
+                }
+                if (downgradedMcpStore != null)
+                {
+                    EnqueueFile(McpBridgeFileName, downgradedMcpStore);
+                }
+                if (safe.characterRoster != null)
+                {
+                    EnqueueFile(CharacterRosterFileName, safe.characterRoster);
+                }
+                EnqueueFile(PhotoDiaryFileName, new PhotoDiaryStoreDto
+                {
+                    version = 1,
+                    entries = safe.photoDiaryEntries
+                });
+                if (safe.creatorPacks.Count > 0 || File.Exists(Path.Combine(StorageDirectory, ModPacksFileName)))
+                {
+                    EnqueueFile(ModPacksFileName, new ModPackStoreDto
+                    {
+                        version = 1,
+                        packs = safe.creatorPacks
+                    });
+                }
+                if (safe.companionBondState != null)
+                {
+                    EnqueueFile(CompanionBondStateFileName, safe.companionBondState);
+                }
+                if (writePhotoWall && mergedPhotoWall != null)
+                {
+                    EnqueueFile(PhotoWallStateFileName, mergedPhotoWall);
+                }
+                if (mergedWardrobeStudio != null)
+                {
+                    EnqueueFile(WardrobeStudioStateFileName, mergedWardrobeStudio);
+                }
+                if (mergedSocraticDebate != null)
+                {
+                    EnqueueFile(SocraticDebateStateFileName, mergedSocraticDebate);
+                }
+                if (mergedScrapbook != null)
+                {
+                    EnqueueFile(ScrapbookStateFileName, mergedScrapbook);
+                }
+                if (ragStoreUpdated && updatedRagStore != null)
+                {
+                    EnqueueFile(RagKnowledgeFileName, updatedRagStore);
+                }
+
+                // Phase 3: Stage all .tmp files with WriteThrough, then commit swap with rollback on error.
+                CommitEncryptedBatchStaged(batch);
+                if (ragStoreUpdated)
+                {
                     _ragStoreRevision++;
                 }
             }
@@ -1768,6 +1939,225 @@ namespace JoyfulPascal.Desktop.Storage
                 QuarantineCorruptFile(path, ex.Message);
                 result = null;
                 return false;
+            }
+        }
+
+        private List<(string TargetPath, ChatHistoryStoreDto Payload)> PrepareChatArchiveShardsInternal(List<ChatMessageDto> evicted)
+        {
+            var result = new List<(string TargetPath, ChatHistoryStoreDto Payload)>();
+            if (evicted == null || evicted.Count == 0) return result;
+
+            var byMonth = new Dictionary<string, List<ChatMessageDto>>(StringComparer.Ordinal);
+            for (int i = 0; i < evicted.Count; i++)
+            {
+                ChatMessageDto m = evicted[i];
+                if (m == null || string.IsNullOrWhiteSpace(m.text)) continue;
+                string monthKey = GetArchiveMonthKey(m.timestampMs);
+                if (!byMonth.TryGetValue(monthKey, out List<ChatMessageDto> bucket))
+                {
+                    bucket = new List<ChatMessageDto>();
+                    byMonth[monthKey] = bucket;
+                }
+                bucket.Add(m);
+            }
+
+            foreach (var kvp in byMonth)
+            {
+                if (!TryResolveChatArchiveShardPath(kvp.Key, out string shardPath)) continue;
+                var byId = new Dictionary<string, ChatMessageDto>(StringComparer.Ordinal);
+                if (TryReadEncryptedJsonAtPath(shardPath, out ChatHistoryStoreDto existingShard) && existingShard?.messages != null)
+                {
+                    List<ChatMessageDto> safeExisting = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(existingShard.messages);
+                    for (int i = 0; i < safeExisting.Count; i++) byId[safeExisting[i].id] = safeExisting[i];
+                }
+                List<ChatMessageDto> safeIncoming = CompanionBackupSerializer.SanitizeChatMessagesUnbounded(kvp.Value);
+                for (int i = 0; i < safeIncoming.Count; i++)
+                {
+                    ChatMessageDto m = safeIncoming[i];
+                    if (!byId.TryGetValue(m.id, out ChatMessageDto prev) || m.timestampMs >= prev.timestampMs)
+                    {
+                        byId[m.id] = m;
+                    }
+                }
+                var merged = new List<ChatMessageDto>(byId.Values);
+                merged.Sort((a, b) =>
+                {
+                    int tsCmp = a.timestampMs.CompareTo(b.timestampMs);
+                    return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+                });
+                result.Add((shardPath, new ChatHistoryStoreDto { hasSeeded = true, messages = merged }));
+            }
+            return result;
+        }
+
+        private DailyFocusArchiveStoreDto PrepareMergedFocusArchiveInternal(IEnumerable<DailyFocusBucketDto> incoming)
+        {
+            if (incoming == null) return null;
+            var byDate = new Dictionary<string, DailyFocusBucketDto>(StringComparer.Ordinal);
+
+            void Fold(IEnumerable<DailyFocusBucketDto> source)
+            {
+                if (source == null) return;
+                foreach (DailyFocusBucketDto b in source)
+                {
+                    if (b == null || string.IsNullOrWhiteSpace(b.dateIso)) continue;
+                    string iso = b.dateIso.Trim();
+                    if (iso.Length != 10 || !DateTime.TryParseExact(iso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                    {
+                        continue;
+                    }
+                    int mins = Math.Clamp(b.focusMinutes, 0, 1440);
+                    int sess = Math.Clamp(b.sessions, 0, 200);
+                    if (byDate.TryGetValue(iso, out DailyFocusBucketDto existing))
+                    {
+                        existing.focusMinutes = Math.Max(existing.focusMinutes, mins);
+                        existing.sessions = Math.Max(existing.sessions, sess);
+                    }
+                    else
+                    {
+                        byDate[iso] = new DailyFocusBucketDto
+                        {
+                            dateIso = iso,
+                            focusMinutes = mins,
+                            sessions = sess
+                        };
+                    }
+                }
+            }
+
+            if (TryReadEncryptedJson(FocusArchiveFileName, out DailyFocusArchiveStoreDto archive) && archive?.buckets != null)
+            {
+                Fold(archive.buckets);
+            }
+            Fold(incoming);
+
+            if (byDate.Count == 0) return null;
+            var sorted = new List<DailyFocusBucketDto>(byDate.Values);
+            sorted.Sort((a, b) => string.CompareOrdinal(a.dateIso, b.dateIso));
+            return new DailyFocusArchiveStoreDto
+            {
+                version = 1,
+                buckets = sorted
+            };
+        }
+
+        private byte[] SerializeAndEncryptPayload<T>(T payload)
+        {
+            string json = JsonUtility.ToJson(payload, prettyPrint: false);
+            byte[] plainBytes = Encoding.UTF8.GetBytes(json);
+            return _crypto.Protect(plainBytes);
+        }
+
+        private void CommitEncryptedBatchStaged(List<(string TargetPath, byte[] EncryptedBytes)> batch)
+        {
+            if (batch == null || batch.Count == 0) return;
+
+            Directory.CreateDirectory(StorageDirectory);
+            string batchId = Guid.NewGuid().ToString("N");
+            var staged = new List<(string TargetPath, string TempPath, string BackupPath, bool ExistedBefore)>(batch.Count);
+
+            try
+            {
+                // Stage every encrypted file to disk with WriteThrough before replacing any live store.
+                for (int i = 0; i < batch.Count; i++)
+                {
+                    string targetPath = batch[i].TargetPath;
+                    byte[] bytes = batch[i].EncryptedBytes;
+                    string dir = Path.GetDirectoryName(targetPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                    string tempPath = $"{targetPath}.tmp.{batchId}";
+                    string backupPath = $"{targetPath}.bak.{batchId}";
+                    // Register BEFORE opening FileStream so mid-write I/O errors cannot leak partial *.tmp.* files.
+                    staged.Add((targetPath, tempPath, backupPath, File.Exists(targetPath)));
+                    using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                    {
+                        fs.Write(bytes, 0, bytes.Length);
+                        fs.Flush(flushToDisk: true);
+                    }
+                }
+
+                // Swap staged .tmp files into live paths, keeping backups so partial swap errors roll back cleanly.
+                int swappedCount = 0;
+                try
+                {
+                    for (int i = 0; i < staged.Count; i++)
+                    {
+                        var item = staged[i];
+                        if (File.Exists(item.TargetPath))
+                        {
+                            const int maxAttempts = 5;
+                            for (int attempt = 1; ; attempt++)
+                            {
+                                try
+                                {
+                                    File.Replace(item.TempPath, item.TargetPath, item.BackupPath, ignoreMetadataErrors: true);
+                                    break;
+                                }
+                                catch (IOException) when (attempt < maxAttempts)
+                                {
+                                    Thread.Sleep(5 * attempt);
+                                }
+                                catch (UnauthorizedAccessException) when (attempt < maxAttempts)
+                                {
+                                    Thread.Sleep(5 * attempt);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            File.Move(item.TempPath, item.TargetPath);
+                        }
+                        swappedCount = i + 1;
+                    }
+                }
+                catch (Exception)
+                {
+                    // Roll back every file already swapped in reverse order.
+                    for (int i = swappedCount - 1; i >= 0; i--)
+                    {
+                        var item = staged[i];
+                        if (item.ExistedBefore && File.Exists(item.BackupPath))
+                        {
+                            if (File.Exists(item.TargetPath))
+                            {
+                                SafeExecution.TryBestEffort(() =>
+                                    File.Replace(item.BackupPath, item.TargetPath, destinationBackupFileName: null, ignoreMetadataErrors: true));
+                            }
+                            else
+                            {
+                                SafeExecution.TryBestEffort(() =>
+                                    File.Move(item.BackupPath, item.TargetPath));
+                            }
+                        }
+                        else if (!item.ExistedBefore && File.Exists(item.TargetPath))
+                        {
+                            SafeExecution.TryBestEffort(() => File.Delete(item.TargetPath));
+                        }
+                    }
+                    throw;
+                }
+
+                // All swaps succeeded: remove temporary backup snapshots.
+                for (int i = 0; i < staged.Count; i++)
+                {
+                    string bak = staged[i].BackupPath;
+                    if (File.Exists(bak))
+                    {
+                        SafeExecution.TryBestEffort(() => File.Delete(bak));
+                    }
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < staged.Count; i++)
+                {
+                    string tmp = staged[i].TempPath;
+                    if (File.Exists(tmp))
+                    {
+                        SafeExecution.TryBestEffort(() => File.Delete(tmp));
+                    }
+                }
             }
         }
 

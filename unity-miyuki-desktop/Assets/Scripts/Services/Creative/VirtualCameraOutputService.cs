@@ -1469,7 +1469,7 @@ namespace JoyfulPascal.Desktop.Creative
             PersistentRenderTextureAllocations++;
             if (SystemInfo.graphicsUVStartsAtTop)
             {
-                _spoutPrimaryFlippedRt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
+                _spoutPrimaryFlippedRt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
                 {
                     antiAliasing = 1,
                     name = "MiyukiSpoutPrimaryFlippedRT"
@@ -1494,7 +1494,7 @@ namespace JoyfulPascal.Desktop.Creative
             PersistentRenderTextureAllocations++;
             if (SystemInfo.graphicsUVStartsAtTop)
             {
-                _spoutCloseupFlippedRt = new RenderTexture(CloseupWidth, CloseupHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
+                _spoutCloseupFlippedRt = new RenderTexture(CloseupWidth, CloseupHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
                 {
                     antiAliasing = 1,
                     name = "MiyukiSpoutCloseupFlippedRT"

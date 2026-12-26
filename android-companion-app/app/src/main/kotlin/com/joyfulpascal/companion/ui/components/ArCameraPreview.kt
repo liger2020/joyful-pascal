@@ -201,7 +201,9 @@ internal class ArCameraController(
   private var captureSession: CameraCaptureSession? = null
   private var backgroundThread: HandlerThread? = null
   private var backgroundHandler: Handler? = null
+  private var isOpenRequested = false
   private var isSessionActive = false
+  private var openGeneration: Long = 0L
 
   private var sensorManager: SensorManager? = null
   private var lightSensorListener: SensorEventListener? = null
@@ -234,7 +236,7 @@ internal class ArCameraController(
     synchronized(lock) {
       val ctx = context ?: return
       val st = surfaceTexture ?: return
-      if (cameraDevice != null || isSessionActive) return
+      if (isOpenRequested || cameraDevice != null || isSessionActive) return
 
       if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
         postError("Camera permission not granted")
@@ -264,25 +266,33 @@ internal class ArCameraController(
 
       startBackgroundThread()
       registerLightSensorLocked(ctx)
+      val gen = ++openGeneration
+      isOpenRequested = true
 
       try {
         cameraManager.openCamera(
           cameraId,
           object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
-              synchronized(lock) {
-                cameraDevice = camera
-              }
-              createCameraPreviewSession(camera, st)
+              handleCameraOpened(camera, st, gen)
             }
 
             override fun onDisconnected(camera: CameraDevice) {
-              stopCamera()
+              handleCameraLifecycleFailure(
+                expectedGeneration = gen,
+                isActiveCamera = { cameraDevice === camera },
+                closeStaleCamera = { runCatching { camera.close() } },
+                errorMessage = null
+              )
             }
 
             override fun onError(camera: CameraDevice, error: Int) {
-              stopCamera()
-              postError("Camera device error: $error")
+              handleCameraLifecycleFailure(
+                expectedGeneration = gen,
+                isActiveCamera = { cameraDevice === camera },
+                closeStaleCamera = { runCatching { camera.close() } },
+                errorMessage = "Camera device error: $error"
+              )
             }
           },
           backgroundHandler
@@ -294,11 +304,188 @@ internal class ArCameraController(
     }
   }
 
+  internal fun handleCameraOpened(camera: CameraDevice, st: SurfaceTexture, expectedGeneration: Long) {
+    val shouldProceed = acceptOpenedCameraOrClose(
+      expectedGeneration = expectedGeneration,
+      assignCamera = { cameraDevice = camera },
+      closeCamera = { runCatching { camera.close() } }
+    )
+    if (!shouldProceed) return
+    createCameraPreviewSession(camera, st, expectedGeneration)
+  }
+
+  internal fun acceptOpenedCameraOrClose(
+    expectedGeneration: Long,
+    assignCamera: () -> Unit,
+    closeCamera: () -> Unit
+  ): Boolean {
+    val shouldProceed = synchronized(lock) {
+      if (!isOpenRequested || expectedGeneration != openGeneration) {
+        false
+      } else {
+        assignCamera()
+        true
+      }
+    }
+    if (!shouldProceed) {
+      closeCamera()
+      return false
+    }
+    return true
+  }
+
+  internal fun handleCameraLifecycleFailure(
+    expectedGeneration: Long,
+    isActiveCamera: () -> Boolean,
+    closeStaleCamera: () -> Unit,
+    errorMessage: String?
+  ): Boolean {
+    val (isCurrent, needsDirectClose) = synchronized(lock) {
+      val current = expectedGeneration == openGeneration && isOpenRequested
+      val directClose = !current || !isActiveCamera()
+      current to directClose
+    }
+    if (needsDirectClose) {
+      closeStaleCamera()
+    }
+    if (!isCurrent) {
+      return false
+    }
+    stopCamera()
+    if (errorMessage != null) {
+      postError(errorMessage)
+    }
+    return true
+  }
+
+  internal fun acceptConfiguredSessionOrClose(
+    expectedGeneration: Long,
+    matchesCamera: () -> Boolean,
+    assignSession: () -> Unit,
+    closeSession: () -> Unit
+  ): Boolean {
+    val shouldStartPreview = synchronized(lock) {
+      if (!isOpenRequested || expectedGeneration != openGeneration || !matchesCamera() || backgroundHandler == null) {
+        false
+      } else {
+        assignSession()
+        true
+      }
+    }
+    if (!shouldStartPreview) {
+      closeSession()
+      return false
+    }
+    return true
+  }
+
+  internal fun handleSessionConfigureFailed(
+    expectedGeneration: Long,
+    matchesCamera: () -> Boolean,
+    isActiveSession: () -> Boolean,
+    closeStaleSession: () -> Unit
+  ): Boolean {
+    val (isCurrent, needsDirectClose) = synchronized(lock) {
+      val current = expectedGeneration == openGeneration && isOpenRequested && matchesCamera()
+      val directClose = !current || !isActiveSession()
+      current to directClose
+    }
+    if (needsDirectClose) {
+      closeStaleSession()
+    }
+    if (!isCurrent) {
+      return false
+    }
+    stopCamera()
+    postError("Camera preview configuration failed")
+    return true
+  }
+
+  internal fun handleSessionConfigured(
+    camera: CameraDevice,
+    session: CameraCaptureSession,
+    previewRequestBuilder: CaptureRequest.Builder?,
+    handler: Handler?,
+    expectedGeneration: Long
+  ): Boolean {
+    val shouldStartPreview = acceptConfiguredSessionOrClose(
+      expectedGeneration = expectedGeneration,
+      matchesCamera = { cameraDevice === camera },
+      assignSession = {
+        captureSession = session
+        isSessionActive = true
+      },
+      closeSession = { runCatching { session.close() } }
+    )
+    if (!shouldStartPreview) return false
+
+    if (previewRequestBuilder != null && handler != null) {
+      var failedMessage: String? = null
+      synchronized(lock) {
+        if (!isOpenRequested || expectedGeneration != openGeneration || captureSession !== session || backgroundHandler == null) {
+          return false
+        }
+        try {
+          val lightCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(
+              session: CameraCaptureSession,
+              request: CaptureRequest,
+              result: TotalCaptureResult
+            ) {
+              val gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
+              val (r, g, b) = if (gains != null) {
+                ArLightEstimateMath.computeInvertedColorTint(
+                  gains.red,
+                  gains.greenEven,
+                  gains.greenOdd,
+                  gains.blue
+                )
+              } else {
+                Triple(1f, 1f, 1f)
+              }
+              latestTintR = r
+              latestTintG = g
+              latestTintB = b
+
+              val sensorLux = latestSensorLux
+              val effectiveLux = if (sensorLux >= 0f) {
+                sensorLux
+              } else {
+                ArLightEstimateMath.estimateLuxFromExposure(
+                  result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+                  result.get(CaptureResult.SENSOR_SENSITIVITY)
+                )
+              }
+              val luxNorm = if (effectiveLux != null) ArLightEstimateMath.normalizeLux(effectiveLux) else 0.5f
+              emitLightEstimateThrottled(luxNorm, r, g, b)
+            }
+          }
+          session.setRepeatingRequest(previewRequestBuilder.build(), lightCaptureCallback, handler)
+          postActive(true)
+        } catch (e: Exception) {
+          failedMessage = "Failed to start camera preview request: ${e.message}"
+        }
+      }
+      if (failedMessage != null) {
+        stopCamera()
+        postError(failedMessage)
+        return false
+      }
+    }
+    return true
+  }
+
   private var previewSurface: Surface? = null
 
-  private fun createCameraPreviewSession(camera: CameraDevice, st: SurfaceTexture) {
+  private fun createCameraPreviewSession(camera: CameraDevice, st: SurfaceTexture, expectedGeneration: Long) {
     synchronized(lock) {
-      val handler = backgroundHandler ?: return
+      val handler = backgroundHandler
+      if (!isOpenRequested || expectedGeneration != openGeneration || cameraDevice !== camera || handler == null) {
+        if (cameraDevice !== camera) {
+          runCatching { camera.close() }
+        }
+        return
+      }
       try {
         st.setDefaultBufferSize(
           if (surfaceWidth > 0) surfaceWidth else 1920,
@@ -316,56 +503,16 @@ internal class ArCameraController(
           listOf(surface),
           object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: CameraCaptureSession) {
-              synchronized(lock) {
-                if (cameraDevice == null) return
-                captureSession = session
-                isSessionActive = true
-                try {
-                  val lightCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
-                    override fun onCaptureCompleted(
-                      session: CameraCaptureSession,
-                      request: CaptureRequest,
-                      result: TotalCaptureResult
-                    ) {
-                      val gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
-                      val (r, g, b) = if (gains != null) {
-                        ArLightEstimateMath.computeInvertedColorTint(
-                          gains.red,
-                          gains.greenEven,
-                          gains.greenOdd,
-                          gains.blue
-                        )
-                      } else {
-                        Triple(1f, 1f, 1f)
-                      }
-                      latestTintR = r
-                      latestTintG = g
-                      latestTintB = b
-
-                      val sensorLux = latestSensorLux
-                      val effectiveLux = if (sensorLux >= 0f) {
-                        sensorLux
-                      } else {
-                        ArLightEstimateMath.estimateLuxFromExposure(
-                          result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
-                          result.get(CaptureResult.SENSOR_SENSITIVITY)
-                        )
-                      }
-                      val luxNorm = if (effectiveLux != null) ArLightEstimateMath.normalizeLux(effectiveLux) else 0.5f
-                      emitLightEstimateThrottled(luxNorm, r, g, b)
-                    }
-                  }
-                  session.setRepeatingRequest(previewRequestBuilder.build(), lightCaptureCallback, handler)
-                  postActive(true)
-                } catch (e: Exception) {
-                  postError("Failed to start camera preview request: ${e.message}")
-                }
-              }
+              handleSessionConfigured(camera, session, previewRequestBuilder, handler, expectedGeneration)
             }
 
             override fun onConfigureFailed(session: CameraCaptureSession) {
-              stopCamera()
-              postError("Camera preview configuration failed")
+              handleSessionConfigureFailed(
+                expectedGeneration = expectedGeneration,
+                matchesCamera = { cameraDevice === camera },
+                isActiveSession = { captureSession === session },
+                closeStaleSession = { runCatching { session.close() } }
+              )
             }
           },
           handler
@@ -378,7 +525,10 @@ internal class ArCameraController(
   }
 
   fun stopCamera() {
+    val threadToJoin: HandlerThread?
     synchronized(lock) {
+      openGeneration++
+      isOpenRequested = false
       isSessionActive = false
       try {
         captureSession?.stopRepeating()
@@ -411,9 +561,11 @@ internal class ArCameraController(
       latestTintB = 1f
       lastLightEmitElapsedMs = -ArLightEstimateMath.MIN_EMIT_INTERVAL_MS
 
-      stopBackgroundThread()
+      threadToJoin = stopBackgroundThreadLocked()
       postActive(false)
     }
+    // Join strictly OUTSIDE synchronized(lock) so any Camera2 callback waiting on lock never deadlocks for 300ms.
+    joinBackgroundThreadOutsideLock(threadToJoin)
   }
 
   private fun registerLightSensorLocked(ctx: Context) {
@@ -474,15 +626,35 @@ internal class ArCameraController(
     }
   }
 
-  private fun stopBackgroundThread() {
-    backgroundThread?.quitSafely()
-    try {
-      backgroundThread?.join(300L)
-    } catch (e: InterruptedException) {
-      Thread.currentThread().interrupt()
-    }
+  private fun stopBackgroundThreadLocked(): HandlerThread? {
+    val thread = backgroundThread
     backgroundThread = null
     backgroundHandler = null
+    thread?.quitSafely()
+    return thread
+  }
+
+  private fun joinBackgroundThreadOutsideLock(thread: HandlerThread?) {
+    if (thread != null && Thread.currentThread() !== thread) {
+      try {
+        thread.join(300L)
+      } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+    }
+  }
+
+  internal fun isOpenRequestedForTest(): Boolean = synchronized(lock) { isOpenRequested }
+  internal fun beginOpenRequestForTest(): Long = synchronized(lock) {
+    isOpenRequested = true
+    ++openGeneration
+  }
+  internal fun currentOpenGenerationForTest(): Long = synchronized(lock) { openGeneration }
+  internal fun runUnderLockForTest(action: () -> Unit) = synchronized(lock) { action() }
+  internal fun hasActiveCameraDeviceForTest(): Boolean = synchronized(lock) { cameraDevice != null }
+  internal fun hasActiveCaptureSessionForTest(): Boolean = synchronized(lock) { captureSession != null }
+  internal fun setBackgroundThreadForTest(thread: HandlerThread?) {
+    synchronized(lock) { backgroundThread = thread }
   }
 
   private fun postActive(active: Boolean) {

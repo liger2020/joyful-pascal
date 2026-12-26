@@ -57,6 +57,24 @@ namespace JoyfulPascal.Desktop.AI
         public const int MaxIcsBytes = 5 * 1024 * 1024;
         public const string ToolName = "calendar.list_upcoming";
 
+        public static bool HasUnsafeColonOrAds(string rawPath)
+        {
+            if (string.IsNullOrEmpty(rawPath)) return false;
+            for (int i = 0; i < rawPath.Length; i++)
+            {
+                if (rawPath[i] == ':')
+                {
+                    // Only a single Windows drive-letter prefix "X:\" or "X:/" at index 1 is permitted.
+                    bool isValidDriveColon = i == 1 && char.IsLetter(rawPath[0]);
+                    if (!isValidDriveColon)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         public static bool TryValidateIcsPath(string rawPath, out string canonicalPath, out string error)
         {
             canonicalPath = string.Empty;
@@ -72,6 +90,12 @@ namespace JoyfulPascal.Desktop.AI
             if (trimmed.Contains("..", StringComparison.Ordinal))
             {
                 error = "Path traversal ('..') is blocked.";
+                return false;
+            }
+
+            if (HasUnsafeColonOrAds(trimmed))
+            {
+                error = "NTFS alternate data streams (':') are blocked for calendar .ics paths.";
                 return false;
             }
 
@@ -513,6 +537,7 @@ namespace JoyfulPascal.Desktop.AI
         public const string ToolName = "workspace.summarize_git_and_logs";
         public const int ProcessTimeoutMs = 5000;
         public const int MaxLogFileBytes = 512 * 1024;
+        public const int MaxGitConfigBytes = 512 * 1024;
 
         public delegate (bool Ok, string StdOut, string StdErr) ProcessRunner(
             string workingDir,
@@ -537,6 +562,18 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            if (LocalIcsCalendarAdapter.HasUnsafeColonOrAds(trimmed))
+            {
+                error = "NTFS alternate data streams (':') are blocked for workspace directories.";
+                return false;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmed))
+            {
+                error = "UNC and Windows device paths are blocked for workspace directories.";
+                return false;
+            }
+
             try
             {
                 canonicalDir = Path.GetFullPath(trimmed);
@@ -544,6 +581,12 @@ namespace JoyfulPascal.Desktop.AI
             catch (Exception ex)
             {
                 error = $"Invalid directory path: {ex.Message}";
+                return false;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(canonicalDir))
+            {
+                error = "Symbolic links and NTFS junctions are blocked for workspace directories.";
                 return false;
             }
 
@@ -560,10 +603,374 @@ namespace JoyfulPascal.Desktop.AI
         {
             "-c", "core.fsmonitor=false",
             "-c", "core.hooksPath=NUL",
+            "-c", "core.attributesFile=NUL",
             "-c", "diff.external=",
             "-c", "core.pager=cat",
             "--no-optional-locks"
         };
+
+        /// <summary>
+        /// Inspects any discovered repository .git/config (including all ancestor directories,
+        /// .git gitdir pointer files, linked worktree commondir, and config.worktree) and
+        /// rejects executable filter/textconv/command/include keys before launching git.exe.
+        /// </summary>
+        public static bool TryValidateGitConfigSafety(string repoDir, out string error)
+        {
+            error = string.Empty;
+            if (string.IsNullOrWhiteSpace(repoDir)) return true;
+
+            try
+            {
+                var dir = new DirectoryInfo(Path.GetFullPath(repoDir));
+                while (dir != null)
+                {
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        error = "Repository ancestor directory is a symbolic link or junction.";
+                        return false;
+                    }
+
+                    string dotGit = Path.Combine(dir.FullName, ".git");
+                    string gitDirPath = null;
+                    if (Directory.Exists(dotGit))
+                    {
+                        if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(dotGit))
+                        {
+                            error = "Repository .git directory cannot be a symbolic link or junction.";
+                            return false;
+                        }
+                        gitDirPath = dotGit;
+                    }
+                    else if (File.Exists(dotGit))
+                    {
+                        if (!TryReadSmallGitPointerFile(dotGit, 4096, out string ptrText, out error))
+                        {
+                            return false;
+                        }
+                        string trimmedPtr = ptrText.Trim();
+                        if (!trimmedPtr.StartsWith("gitdir:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            error = "Malformed .git pointer file.";
+                            return false;
+                        }
+                        string rawTarget = trimmedPtr.Substring("gitdir:".Length).Trim();
+                        if (string.IsNullOrWhiteSpace(rawTarget) ||
+                            LocalIcsCalendarAdapter.HasUnsafeColonOrAds(rawTarget) ||
+                            JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(rawTarget))
+                        {
+                            error = "Unsafe gitdir target in .git pointer file.";
+                            return false;
+                        }
+                        string resolvedTarget = Path.IsPathRooted(rawTarget)
+                            ? Path.GetFullPath(rawTarget)
+                            : Path.GetFullPath(Path.Combine(dir.FullName, rawTarget));
+                        if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(resolvedTarget))
+                        {
+                            error = "Resolved gitdir target contains a symbolic link or junction.";
+                            return false;
+                        }
+                        gitDirPath = resolvedTarget;
+                    }
+
+                    if (gitDirPath != null)
+                    {
+                        return TryValidateGitDirConfigs(gitDirPath, out error);
+                    }
+
+                    dir = dir.Parent;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = $"Failed inspecting .git/config safety: {ex.Message}";
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool TryValidateGitDirConfigs(string gitDirPath, out string error)
+        {
+            error = string.Empty;
+            if (!TryValidateSingleGitConfigFile(Path.Combine(gitDirPath, "config"), out error))
+            {
+                return false;
+            }
+            if (!TryValidateSingleGitConfigFile(Path.Combine(gitDirPath, "config.worktree"), out error))
+            {
+                return false;
+            }
+
+            string commonDirFile = Path.Combine(gitDirPath, "commondir");
+            if (File.Exists(commonDirFile))
+            {
+                if (!TryReadSmallGitPointerFile(commonDirFile, 4096, out string rawCommon, out error))
+                {
+                    return false;
+                }
+                string trimmedCommon = rawCommon.Trim();
+                if (string.IsNullOrWhiteSpace(trimmedCommon) ||
+                    LocalIcsCalendarAdapter.HasUnsafeColonOrAds(trimmedCommon) ||
+                    JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmedCommon))
+                {
+                    error = "Unsafe commondir pointer in linked git worktree.";
+                    return false;
+                }
+                string commonDirPath = Path.IsPathRooted(trimmedCommon)
+                    ? Path.GetFullPath(trimmedCommon)
+                    : Path.GetFullPath(Path.Combine(gitDirPath, trimmedCommon));
+                if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(commonDirPath))
+                {
+                    error = "Resolved git commondir contains a symbolic link or junction.";
+                    return false;
+                }
+                if (!TryValidateSingleGitConfigFile(Path.Combine(commonDirPath, "config"), out error))
+                {
+                    return false;
+                }
+                if (!TryValidateSingleGitConfigFile(Path.Combine(commonDirPath, "config.worktree"), out error))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool TryReadSmallGitPointerFile(string path, int maxBytes, out string text, out string error)
+        {
+            text = string.Empty;
+            error = string.Empty;
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(path))
+            {
+                error = $"Git metadata file '{Path.GetFileName(path)}' cannot be a symbolic link or junction.";
+                return false;
+            }
+            if (!TryReadBoundedText(path, maxBytes, out text))
+            {
+                error = $"Git metadata file '{Path.GetFileName(path)}' exceeds {maxBytes} byte safety limit.";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool TryValidateSingleGitConfigFile(string configPath, out string error)
+        {
+            error = string.Empty;
+            if (!File.Exists(configPath)) return true;
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(configPath))
+            {
+                error = $"Repository git config '{Path.GetFileName(configPath)}' cannot be a symbolic link or junction.";
+                return false;
+            }
+            if (!TryReadBoundedText(configPath, MaxGitConfigBytes, out string cfgText))
+            {
+                error = $"Repository git config '{Path.GetFileName(configPath)}' exceeds {MaxGitConfigBytes} byte safety limit.";
+                return false;
+            }
+            return ValidateGitConfigText(cfgText, out error);
+        }
+
+        private static bool TryReadBoundedText(string filePath, int maxBytes, out string text)
+        {
+            text = string.Empty;
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var ms = new MemoryStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            while (true)
+            {
+                int toRead = Math.Min(buf.Length, (maxBytes + 1) - total);
+                int read = fs.Read(buf, 0, toRead);
+                if (read <= 0) break;
+                total += read;
+                if (total > maxBytes) return false;
+                ms.Write(buf, 0, read);
+            }
+            byte[] raw = ms.ToArray();
+            int start = (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) ? 3 : 0;
+            text = Encoding.UTF8.GetString(raw, start, raw.Length - start);
+            return true;
+        }
+
+        private static List<string> UnfoldGitConfigLines(string configText)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(configText)) return result;
+
+            configText = configText.TrimStart('\uFEFF');
+            string[] rawLines = configText.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var acc = new StringBuilder();
+            for (int i = 0; i < rawLines.Length; i++)
+            {
+                string raw = rawLines[i];
+                if (acc.Length == 0)
+                {
+                    string leadingTrim = raw.TrimStart();
+                    if (leadingTrim.Length == 0 || leadingTrim[0] == '#' || leadingTrim[0] == ';')
+                    {
+                        continue;
+                    }
+                }
+
+                int trailingSlashes = 0;
+                for (int k = raw.Length - 1; k >= 0 && raw[k] == '\\'; k--)
+                {
+                    trailingSlashes++;
+                }
+
+                if ((trailingSlashes & 1) == 1)
+                {
+                    acc.Append(raw, 0, raw.Length - 1);
+                }
+                else
+                {
+                    acc.Append(raw);
+                    result.Add(acc.ToString());
+                    acc.Clear();
+                }
+            }
+            if (acc.Length > 0)
+            {
+                result.Add(acc.ToString());
+            }
+            return result;
+        }
+
+        private static int FindClosingBracketOutsideQuotes(string text, int openBracketIndex)
+        {
+            bool inQuotes = false;
+            bool escaped = false;
+            for (int i = openBracketIndex + 1; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inQuotes)
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (c == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (c == '"')
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    if (c == '"')
+                    {
+                        inQuotes = true;
+                    }
+                    else if (c == ']')
+                    {
+                        return i;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        public static bool ValidateGitConfigText(string configText, out string error)
+        {
+            error = string.Empty;
+            if (string.IsNullOrEmpty(configText)) return true;
+
+            string currentSection = string.Empty;
+            List<string> lines = UnfoldGitConfigLines(configText);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string remaining = lines[i].Trim();
+                if (remaining.Length == 0 || remaining[0] == '#' || remaining[0] == ';') continue;
+
+                // Parse one or more leading [section] headers AND continue parsing any trailing key = val on the same line.
+                while (remaining.Length > 0 && remaining[0] == '[')
+                {
+                    int closeIdx = FindClosingBracketOutsideQuotes(remaining, 0);
+                    if (closeIdx < 0)
+                    {
+                        error = "Malformed unclosed section header in .git/config.";
+                        return false;
+                    }
+                    string header = remaining.Substring(1, closeIdx - 1).Trim();
+                    int spIdx = header.IndexOfAny(new[] { '.', ' ', '\t', '"' });
+                    currentSection = (spIdx >= 0 ? header.Substring(0, spIdx) : header).Trim().ToLowerInvariant();
+                    if (string.IsNullOrEmpty(currentSection))
+                    {
+                        error = "Malformed empty section header in .git/config.";
+                        return false;
+                    }
+                    if (currentSection == "include" || currentSection == "includeif")
+                    {
+                        error = $"Blocked untrusted .git/config section '[{header}]' (external config include forbidden).";
+                        return false;
+                    }
+                    remaining = remaining.Substring(closeIdx + 1).TrimStart();
+                }
+
+                if (remaining.Length == 0 || remaining[0] == '#' || remaining[0] == ';') continue;
+
+                int eqIdx = remaining.IndexOf('=');
+                string key = (eqIdx >= 0 ? remaining.Substring(0, eqIdx) : remaining).Trim().ToLowerInvariant();
+                string val = eqIdx >= 0 ? remaining.Substring(eqIdx + 1).Trim() : string.Empty;
+                int commentIdx = val.IndexOfAny(new[] { '#', ';' });
+                if (commentIdx >= 0 && !val.StartsWith("\"", StringComparison.Ordinal))
+                {
+                    val = val.Substring(0, commentIdx).Trim();
+                }
+                string unquotedVal = val.Trim('"', '\'').Trim();
+
+                if (currentSection == "filter" && (key == "clean" || key == "smudge" || key == "process"))
+                {
+                    error = $"Blocked executable .git/config filter key '{currentSection}.{key}'.";
+                    return false;
+                }
+                if (currentSection == "diff" && (key == "textconv" || key == "command" || key == "external"))
+                {
+                    error = $"Blocked executable .git/config diff key '{currentSection}.{key}'.";
+                    return false;
+                }
+                if ((currentSection == "merge" || currentSection == "mergetool" || currentSection == "difftool") &&
+                    (key == "driver" || key == "cmd" || key == "command"))
+                {
+                    error = $"Blocked executable .git/config key '{currentSection}.{key}'.";
+                    return false;
+                }
+                if (currentSection == "core")
+                {
+                    if ((key == "fsmonitor" && !string.Equals(unquotedVal, "false", StringComparison.OrdinalIgnoreCase) && !string.Equals(unquotedVal, "0", StringComparison.OrdinalIgnoreCase)) ||
+                        (key == "hookspath" && !string.Equals(unquotedVal, "nul", StringComparison.OrdinalIgnoreCase) && !string.Equals(unquotedVal, "/dev/null", StringComparison.OrdinalIgnoreCase)) ||
+                        key == "sshcommand" || key == "askpass" || key == "pager" || key == "editor" ||
+                        key == "attributesfile" || key == "gitproxy" || key == "alternaterefscommand")
+                    {
+                        error = $"Blocked executable/override .git/config key 'core.{key}'.";
+                        return false;
+                    }
+                }
+                if (currentSection == "credential" && key == "helper")
+                {
+                    error = "Blocked executable .git/config key 'credential.helper'.";
+                    return false;
+                }
+                if (key == "command" || key == "textconv" || key == "clean" || key == "smudge" ||
+                    key == "process" || key == "driver" || key == "external" ||
+                    key == "sshcommand" || key == "gitproxy" || key == "alternaterefscommand")
+                {
+                    error = $"Blocked executable .git/config key '{currentSection}.{key}'.";
+                    return false;
+                }
+                if (currentSection == "alias" && unquotedVal.StartsWith("!", StringComparison.Ordinal))
+                {
+                    error = $"Blocked shell-executing .git/config alias '{key}'.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         public static string[] BuildSafeGitArgs(params string[] subcommandArgs)
         {
@@ -660,6 +1067,11 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            if (!TryValidateGitConfigSafety(canonicalDir, out error))
+            {
+                return false;
+            }
+
             string gitExe = ResolveTrustedGitExecutablePath(canonicalDir);
             ProcessRunner runner = runnerOverride ?? RunProcessSafe;
             bool stOk = false;
@@ -672,7 +1084,7 @@ namespace JoyfulPascal.Desktop.AI
             {
                 string execPath = !string.IsNullOrEmpty(gitExe) ? gitExe : "git";
                 string[] statusArgs = BuildSafeGitArgs("status", "--short");
-                string[] diffArgs = BuildSafeGitArgs("diff", "--no-ext-diff", "--stat");
+                string[] diffArgs = BuildSafeGitArgs("diff", "--no-ext-diff", "--no-textconv", "--stat");
                 (stOk, statusOut, statusErr) = runner(canonicalDir, execPath, statusArgs, ProcessTimeoutMs);
                 (dfOk, diffOut, _) = runner(canonicalDir, execPath, diffArgs, ProcessTimeoutMs);
             }
@@ -722,7 +1134,7 @@ namespace JoyfulPascal.Desktop.AI
             var candidates = new List<FileInfo>();
             CollectLogFiles(rootDir, candidates);
             string logsSub = Path.Combine(rootDir, "Logs");
-            if (Directory.Exists(logsSub))
+            if (!JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(logsSub) && Directory.Exists(logsSub))
             {
                 CollectLogFiles(logsSub, candidates);
             }
@@ -736,6 +1148,11 @@ namespace JoyfulPascal.Desktop.AI
             for (int i = 0; i < limit; i++)
             {
                 FileInfo fi = candidates[i];
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                    JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(fi.FullName))
+                {
+                    continue;
+                }
                 if (fi.Length > MaxLogFileBytes) continue;
                 try
                 {
@@ -766,16 +1183,82 @@ namespace JoyfulPascal.Desktop.AI
         {
             try
             {
+                if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(dir))
+                {
+                    return;
+                }
                 string[] files = Directory.GetFiles(dir, "*.log", SearchOption.TopDirectoryOnly);
                 for (int i = 0; i < files.Length; i++)
                 {
-                    dest.Add(new FileInfo(files[i]));
+                    if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(files[i]))
+                    {
+                        continue;
+                    }
+                    var fi = new FileInfo(files[i]);
+                    if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+                    dest.Add(fi);
                 }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 UnityEngine.Debug.LogWarning($"[LocalMcpAdapters] Inaccessible log directory '{dir}': {ex.Message}");
             }
+        }
+
+        private static readonly string[] AmbientGitEnvKeysToStrip =
+        {
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "GIT_PAGER",
+            "GIT_EDITOR",
+            "GIT_SEQUENCE_EDITOR",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_EXEC_PATH",
+            "GIT_TEMPLATE_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+        };
+
+        public static ProcessStartInfo BuildSafeGitProcessStartInfo(
+            string workingDir,
+            string executable,
+            IReadOnlyList<string> args)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = executable,
+                WorkingDirectory = workingDir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            for (int i = 0; i < AmbientGitEnvKeysToStrip.Length; i++)
+            {
+                psi.Environment.Remove(AmbientGitEnvKeysToStrip[i]);
+            }
+            psi.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            psi.Environment["GIT_CONFIG_GLOBAL"] = "NUL";
+            psi.Environment["GIT_ATTR_NOSYSTEM"] = "1";
+            if (args != null)
+            {
+                for (int i = 0; i < args.Count; i++)
+                {
+                    psi.ArgumentList.Add(args[i]);
+                }
+            }
+            return psi;
         }
 
         private static (bool Ok, string StdOut, string StdErr) RunProcessSafe(
@@ -786,22 +1269,7 @@ namespace JoyfulPascal.Desktop.AI
         {
             try
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = executable,
-                    WorkingDirectory = workingDir,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                if (args != null)
-                {
-                    for (int i = 0; i < args.Count; i++)
-                    {
-                        psi.ArgumentList.Add(args[i]);
-                    }
-                }
+                ProcessStartInfo psi = BuildSafeGitProcessStartInfo(workingDir, executable, args);
 
                 using var proc = Process.Start(psi);
                 if (proc == null)
@@ -870,9 +1338,22 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            if (LocalIcsCalendarAdapter.HasUnsafeColonOrAds(trimmed))
+            {
+                error = "NTFS alternate data streams (':') are blocked for study notes folders.";
+                return false;
+            }
+
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.IsUncOrDevicePath(trimmed))
+            {
+                error = "UNC and Windows device paths are blocked for study notes folders.";
+                return false;
+            }
+
             try
             {
-                canonicalRoot = Path.GetFullPath(trimmed).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string full = Path.GetFullPath(trimmed).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                canonicalRoot = (full.Length == 2 && full[1] == ':') ? full + Path.DirectorySeparatorChar : full;
             }
             catch (Exception ex)
             {
@@ -880,15 +1361,15 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
-            if (!Directory.Exists(canonicalRoot))
+            if (JoyfulPascal.Miyuki.Core.PathSecurityHelper.HasReparsePointInPath(canonicalRoot))
             {
-                error = "Study notes folder does not exist.";
+                error = "Study notes root folder or an ancestor cannot be a symbolic link or junction.";
                 return false;
             }
 
-            if ((File.GetAttributes(canonicalRoot) & FileAttributes.ReparsePoint) != 0)
+            if (!Directory.Exists(canonicalRoot))
             {
-                error = "Study notes root folder cannot be a symbolic link or junction.";
+                error = "Study notes folder does not exist.";
                 return false;
             }
 
@@ -914,6 +1395,12 @@ namespace JoyfulPascal.Desktop.AI
             }
 
             string trimmedRel = relativeNotePath.Trim();
+            if (trimmedRel.IndexOf(':') >= 0)
+            {
+                error = "NTFS alternate data streams or drive specifiers (':') are blocked in note filenames.";
+                return false;
+            }
+
             if (Path.IsPathRooted(trimmedRel) || trimmedRel.Contains("..", StringComparison.Ordinal))
             {
                 error = "Path escape or traversal ('..') outside study notes folder is blocked.";
@@ -923,7 +1410,9 @@ namespace JoyfulPascal.Desktop.AI
             try
             {
                 string combined = Path.GetFullPath(Path.Combine(canonicalRoot, trimmedRel));
-                string rootPrefix = canonicalRoot + Path.DirectorySeparatorChar;
+                string rootPrefix = canonicalRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                    ? canonicalRoot
+                    : canonicalRoot + Path.DirectorySeparatorChar;
                 if (!combined.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                 {
                     error = "Resolved path escapes approved study notes directory.";

@@ -263,6 +263,13 @@ internal class WardrobeStoreManager(
     saveStateLocked(state)
   }
 
+  internal fun encryptStateOrThrow(state: WardrobeStudioState): Pair<WardrobeStudioState, String> {
+    val safe = WardrobeStudioState.sanitize(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Fail-closed encryption failed for WardrobeStudioState")
+    return safe to encrypted
+  }
+
   internal fun saveStateLocked(state: WardrobeStudioState): WardrobeStudioState {
     val safe = WardrobeStudioState.sanitize(state)
     val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
