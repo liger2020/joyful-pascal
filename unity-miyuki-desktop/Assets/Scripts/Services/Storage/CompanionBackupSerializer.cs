@@ -505,7 +505,9 @@ namespace JoyfulPascal.Desktop.Storage
                 dailyFocusHistory = SanitizeDailyFocusHistory(src.dailyFocusHistory),
                 fullDuplexMicDevice = CleanString(src.fullDuplexMicDevice, string.Empty, 160, allowNewlines: false),
                 fullDuplexBargeInMultiplier = SanitizeFloat(src.fullDuplexBargeInMultiplier, 3.0f, 3.0f, 5.0f),
-                fullDuplexBackChannelEnabled = src.fullDuplexBackChannelEnabled
+                fullDuplexBackChannelEnabled = src.fullDuplexBackChannelEnabled,
+                vramProfileMode = VramProfileCatalog.ToConfigString(VramProfileCatalog.ParseConfigString(src.vramProfileMode)),
+                vramPromptPrefixCacheEnabled = src.vramPromptPrefixCacheEnabled
             };
         }
 
@@ -718,13 +720,87 @@ namespace JoyfulPascal.Desktop.Storage
                         toolName = toolName,
                         scope = string.Equals(e.scope, "ReadWrite", StringComparison.OrdinalIgnoreCase) ? "ReadWrite" : "ReadOnly",
                         decision = CleanString(e.decision, "AskBeforeRun", 32, allowNewlines: false),
-                        summary = CleanString(e.summary, string.Empty, MaxTitleLength, allowNewlines: false)
+                        summary = CleanString(e.summary, string.Empty, MaxTitleLength, allowNewlines: false),
+                        taintLabel = CleanString(e.taintLabel, string.Empty, 64, allowNewlines: false),
+                        taintProvenance = CleanString(e.taintProvenance, string.Empty, MaxTitleLength, allowNewlines: false)
                     });
                 }
 
                 if (clean.auditLog.Count > MaxMcpAuditEntries)
                 {
                     clean.auditLog.RemoveRange(0, clean.auditLog.Count - MaxMcpAuditEntries);
+                }
+            }
+
+            if (src.undoJournal != null)
+            {
+                const int MaxMcpUndoEntries = 32;
+                const int MaxSnapshotB64Chars = 360_000;
+                var seenUndoIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < src.undoJournal.Count; i++)
+                {
+                    McpUndoJournalEntryDto u = src.undoJournal[i];
+                    if (u == null) continue;
+                    string entryId = CleanString(u.entryId, string.Empty, 64, allowNewlines: false);
+                    string toolName = CleanString(u.toolName, string.Empty, MaxShortStringLength, allowNewlines: false);
+                    string actionKind = CleanString(u.actionKind, string.Empty, 48, allowNewlines: false);
+                    if (entryId.Length == 0 || toolName.Length == 0 || actionKind.Length == 0 || !seenUndoIds.Add(entryId))
+                    {
+                        continue;
+                    }
+
+                    string snapB64 = u.preWriteSnapshotBase64 ?? string.Empty;
+                    if (snapB64.Length > MaxSnapshotB64Chars)
+                    {
+                        snapB64 = string.Empty;
+                    }
+
+                    clean.undoJournal.Add(new McpUndoJournalEntryDto
+                    {
+                        entryId = entryId,
+                        timestampMs = Math.Max(0L, u.timestampMs),
+                        toolName = toolName,
+                        actionKind = actionKind,
+                        targetPath = CleanPathString(u.targetPath),
+                        recordId = CleanString(u.recordId, string.Empty, 96, allowNewlines: false),
+                        summary = CleanString(u.summary, string.Empty, MaxTitleLength, allowNewlines: false),
+                        taintLabel = CleanString(u.taintLabel, string.Empty, 64, allowNewlines: false),
+                        preWriteByteLength = Math.Max(0L, u.preWriteByteLength),
+                        preWriteFileExisted = u.preWriteFileExisted,
+                        preWriteSha256 = CleanString(u.preWriteSha256, string.Empty, 64, allowNewlines: false),
+                        postWriteSha256 = CleanString(u.postWriteSha256, string.Empty, 64, allowNewlines: false),
+                        preWriteSnapshotBase64 = snapB64,
+                        appendedPayloadPreview = CleanString(u.appendedPayloadPreview, string.Empty, MaxTitleLength, allowNewlines: false),
+                        rolledBack = u.rolledBack,
+                        rolledBackAtMs = Math.Max(0L, u.rolledBackAtMs)
+                    });
+                }
+
+                if (clean.undoJournal.Count > MaxMcpUndoEntries)
+                {
+                    clean.undoJournal.RemoveRange(0, clean.undoJournal.Count - MaxMcpUndoEntries);
+                }
+
+                // Cap aggregate snapshot payload size across undoJournal (~1.5 MB base64) so mcp_bridge.dat stays fast.
+                const int MaxTotalSnapshotB64Chars = 1_572_864;
+                int totalSnapChars = 0;
+                for (int i = clean.undoJournal.Count - 1; i >= 0; i--)
+                {
+                    McpUndoJournalEntryDto item = clean.undoJournal[i];
+                    if (item.rolledBack)
+                    {
+                        item.preWriteSnapshotBase64 = string.Empty;
+                        continue;
+                    }
+                    int len = item.preWriteSnapshotBase64 != null ? item.preWriteSnapshotBase64.Length : 0;
+                    if (totalSnapChars + len > MaxTotalSnapshotB64Chars)
+                    {
+                        item.preWriteSnapshotBase64 = string.Empty;
+                    }
+                    else
+                    {
+                        totalSnapChars += len;
+                    }
                 }
             }
 
@@ -1151,6 +1227,8 @@ namespace JoyfulPascal.Desktop.Storage
             dto.fullDuplexMicDevice = ReadString(obj, "fullDuplexMicDevice", dto.fullDuplexMicDevice);
             dto.fullDuplexBargeInMultiplier = ReadFloat(obj, "fullDuplexBargeInMultiplier", dto.fullDuplexBargeInMultiplier);
             dto.fullDuplexBackChannelEnabled = ReadBool(obj, "fullDuplexBackChannelEnabled", dto.fullDuplexBackChannelEnabled);
+            dto.vramProfileMode = ReadString(obj, "vramProfileMode", dto.vramProfileMode);
+            dto.vramPromptPrefixCacheEnabled = ReadBool(obj, "vramPromptPrefixCacheEnabled", dto.vramPromptPrefixCacheEnabled);
             return dto;
         }
 
@@ -1526,7 +1604,9 @@ namespace JoyfulPascal.Desktop.Storage
                 { "dailyFocusHistory", SerializeDailyFocusHistory(d.dailyFocusHistory) },
                 { "fullDuplexMicDevice", d.fullDuplexMicDevice ?? string.Empty },
                 { "fullDuplexBargeInMultiplier", d.fullDuplexBargeInMultiplier },
-                { "fullDuplexBackChannelEnabled", d.fullDuplexBackChannelEnabled }
+                { "fullDuplexBackChannelEnabled", d.fullDuplexBackChannelEnabled },
+                { "vramProfileMode", d.vramProfileMode ?? "Auto" },
+                { "vramPromptPrefixCacheEnabled", d.vramPromptPrefixCacheEnabled }
             };
         }
 

@@ -261,7 +261,11 @@ namespace JoyfulPascal.Desktop.AI
                         UserMessage = turnUserMessage,
                         Temperature = settings.temperature,
                         MaxTokens = Math.Min(160, settings.maxOutputTokens),
-                        LlmEnabled = true
+                        LlmEnabled = true,
+                        PersonaCacheSlotId = "group",
+                        EnablePromptPrefixCache = false,
+                        RequestPriority = VramLeasePriority.High,
+                        LeaseOwnerTag = "GroupChat"
                     };
                     LlmChatResponse resp = await _llmProvider.StreamChatAsync(req, null, ct);
                     if (resp != null && !string.IsNullOrWhiteSpace(resp.CleanText))

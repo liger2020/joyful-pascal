@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -288,7 +289,15 @@ namespace JoyfulPascal.Desktop.AI
         public const int DiscoverTimeoutSeconds = 3;
         public const int ChatTimeoutSeconds = 30;
         public const int WarmupTimeoutMilliseconds = 500;
+        public const int OllamaUnloadTimeoutSeconds = 8;
         public const int MaxAllowedHistoryTurns = 40;
+
+        // Thread-safe loopback-only HttpClient (redirects disabled) for background worker-safe Ollama unloads
+        private static readonly HttpClient LoopbackUnloadHttpClient = new HttpClient(
+            new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(OllamaUnloadTimeoutSeconds)
+        };
 
         private static readonly Regex StudyContextDelimiterRegex = new Regex(
             @"<(/?)\s*untrusted_study_context\s*>",
@@ -320,6 +329,7 @@ namespace JoyfulPascal.Desktop.AI
         private readonly ISystemClock _clock;
         private readonly LocalPersonaFallback _fallback;
         private readonly CompanionEventBus _eventBus;
+        private IGpuVramBudgetScheduler _vramScheduler;
 
         public LlmConnectionState LastConnectionState { get; private set; } = LlmConnectionState.Unknown;
         public string ActiveBackendLabel { get; private set; } = "Offline Persona";
@@ -328,11 +338,18 @@ namespace JoyfulPascal.Desktop.AI
         public LocalLlmClient(
             ISystemClock clock = null,
             LocalPersonaFallback fallback = null,
-            CompanionEventBus eventBus = null)
+            CompanionEventBus eventBus = null,
+            IGpuVramBudgetScheduler vramScheduler = null)
         {
             _clock = clock ?? new SystemClock();
             _fallback = fallback ?? new LocalPersonaFallback(_clock);
             _eventBus = eventBus;
+            _vramScheduler = vramScheduler;
+        }
+
+        public void AttachVramScheduler(IGpuVramBudgetScheduler scheduler)
+        {
+            _vramScheduler = scheduler;
         }
 
 #if !UNITY_STANDALONE_WIN || UNITY_EDITOR
@@ -340,8 +357,9 @@ namespace JoyfulPascal.Desktop.AI
             ISystemClock clock,
             LocalPersonaFallback fallback,
             CompanionEventBus eventBus,
-            LlmHttpOverride httpOverrideForTests)
-            : this(clock, fallback, eventBus)
+            LlmHttpOverride httpOverrideForTests,
+            IGpuVramBudgetScheduler vramScheduler = null)
+            : this(clock, fallback, eventBus, vramScheduler)
         {
             _httpOverrideForTests = httpOverrideForTests;
         }
@@ -481,6 +499,108 @@ namespace JoyfulPascal.Desktop.AI
         }
 
         /// <summary>
+        /// Evicts a loaded Ollama model from Slot 2 VRAM immediately by posting keep_alive=0 on loopback.
+        /// Never issues outbound requests to non-loopback addresses.
+        /// </summary>
+        public async Task<bool> UnloadOllamaModelAsync(
+            string baseUrl,
+            string model,
+            CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(model))
+            {
+                return false;
+            }
+            if (!TryBuildV1Endpoint(baseUrl, "/api/chat", out Uri ollamaUri, out _))
+            {
+                return false;
+            }
+
+            var unloadPayload = new Dictionary<string, object>
+            {
+                { "model", model.Trim() },
+                { "messages", new List<object>() },
+                { "stream", false },
+                { "keep_alive", 0 }
+            };
+            string json = MiniJson.Serialize(unloadPayload, prettyPrint: false);
+            try
+            {
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+                if (_httpOverrideForTests != null)
+                {
+                    (bool testOk, long testCode, string _, string _) = await _httpOverrideForTests("POST", ollamaUri.AbsoluteUri, json, ct).ConfigureAwait(false);
+                    return testOk && testCode >= 200 && testCode < 300;
+                }
+#endif
+                using var content = new StringContent(json, Encoding.UTF8, "application/json");
+                using HttpResponseMessage resp = await LoopbackUnloadHttpClient.PostAsync(ollamaUri, content, ct).ConfigureAwait(false);
+                int statusCode = (int)resp.StatusCode;
+                return statusCode >= 200 && statusCode < 300;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Computes a stable prefix cache key from persona system prompt + bilingual/action flags + pinned memories +
+        /// prioritized Memory Mind Map blocks, intentionally excluding ephemeral mood/time and per-query RAG chunks.
+        /// </summary>
+        public static string BuildStablePrefixKey(LlmChatRequest request)
+        {
+            if (request == null) return string.Empty;
+            var sb = new StringBuilder(512);
+            sb.Append(string.IsNullOrWhiteSpace(request.SystemPrompt)
+                ? CompanionSettingsDto.DefaultSystemPrompt
+                : request.SystemPrompt.Trim());
+            sb.Append("|ja=").Append(request.PreferBilingualJapanese ? '1' : '0');
+            sb.Append("|act=").Append(request.IncludeAssistantActions ? '1' : '0');
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (request.PinnedMemories != null)
+            {
+                for (int i = 0; i < request.PinnedMemories.Count && i < 50; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(request.PinnedMemories[i]))
+                    {
+                        string clean = request.PinnedMemories[i].Trim();
+                        seen.Add(clean);
+                        sb.Append('\n').Append(clean);
+                    }
+                }
+            }
+            if (request.MemoryBlocks != null && request.MemoryBlocks.Count > 0)
+            {
+                var prioritized = new List<MemoryBlockDto>(request.MemoryBlocks.Count);
+                for (int i = 0; i < request.MemoryBlocks.Count; i++)
+                {
+                    MemoryBlockDto b = request.MemoryBlocks[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.content)) continue;
+                    if (!seen.Contains(b.content.Trim())) prioritized.Add(b);
+                }
+                prioritized.Sort((a, b) =>
+                {
+                    int pinCmp = b.isPinned.CompareTo(a.isPinned);
+                    if (pinCmp != 0) return pinCmp;
+                    int confCmp = b.confidence.CompareTo(a.confidence);
+                    if (confCmp != 0) return confCmp;
+                    return b.updatedAtMs.CompareTo(a.updatedAtMs);
+                });
+                for (int i = 0; i < prioritized.Count && i < 16; i++)
+                {
+                    MemoryBlockDto b = prioritized[i];
+                    sb.Append("\n[").Append(MemoryCategoryHelper.Normalize(b.category)).Append("]").Append(b.content.Trim());
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
         /// Streams a chat completion from loopback LM Studio or falls back seamlessly to the local Miyuki persona.
         /// </summary>
         public async Task<LlmChatResponse> StreamChatAsync(
@@ -522,6 +642,8 @@ namespace JoyfulPascal.Desktop.AI
                     $"Blocked non-loopback LLM URL ({urlError}); using offline Shiba Miyuki persona.");
             }
 
+            // Resolve Auto model BEFORE acquiring Slot-2 lease so offline discovery never holds the GPU lease
+            // and the scheduler tracks the real model identifier for KV prefix cache & unload accounting.
             string resolvedModel = (request.Model ?? string.Empty).Trim();
             if (resolvedModel.Length == 0)
             {
@@ -539,82 +661,112 @@ namespace JoyfulPascal.Desktop.AI
                 resolvedModel = discovered[0];
             }
 
-            string payloadJson = BuildChatCompletionsPayloadJson(request, resolvedModel);
-            var accumulator = new SseStreamAccumulator();
-            float startSeconds = _clock.RealtimeSinceStartup;
+            IGpuVramBudgetScheduler scheduler = _vramScheduler;
+            bool effectivePrefixCache = request.EnablePromptPrefixCache &&
+                                        (scheduler == null || scheduler.PromptPrefixCacheEnabled);
+            int effectiveCtx = request.TargetContextLength > 0
+                ? request.TargetContextLength
+                : (scheduler != null ? scheduler.ActiveProfile.DefaultContextLength : 0);
 
-            (bool requestSucceeded, long responseCode, string errorMsg) = await StreamPostAsync(
-                chatUri.AbsoluteUri,
-                payloadJson,
-                request.TimeoutSeconds,
-                accumulator,
-                onPartialCleanText,
-                onPartialParsed,
-                ct);
-            ct.ThrowIfCancellationRequested();
-
-            if ((!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText)) &&
-                request.BackendKind == LlmBackendKind.Ollama &&
-                string.IsNullOrEmpty(accumulator.LatestCleanText) &&
-                TryBuildV1Endpoint(request.BaseUrl, "/api/chat", out Uri ollamaUri, out _))
+            IVramLease brainLease = null;
+            if (scheduler != null)
             {
-                string ollamaJson = BuildOllamaChatPayloadJson(request, resolvedModel);
-                accumulator = new SseStreamAccumulator();
-                (requestSucceeded, responseCode, errorMsg) = await StreamPostAsync(
-                    ollamaUri.AbsoluteUri,
-                    ollamaJson,
+                string ownerTag = string.IsNullOrWhiteSpace(request.LeaseOwnerTag) ? backendName : request.LeaseOwnerTag;
+                string personaSlot = string.IsNullOrWhiteSpace(request.PersonaCacheSlotId) ? "chat" : request.PersonaCacheSlotId;
+                string prefixKey = effectivePrefixCache ? BuildStablePrefixKey(request) : string.Empty;
+                brainLease = await scheduler.AcquireSlot2BrainAsync(
+                    ownerTag,
+                    request.RequestPriority,
+                    resolvedModel,
+                    personaSlot,
+                    prefixKey,
+                    estimatedGb: 0f,
+                    ct);
+            }
+
+            try
+            {
+                string payloadJson = BuildChatCompletionsPayloadJson(request, resolvedModel, effectivePrefixCache);
+                var accumulator = new SseStreamAccumulator();
+                float startSeconds = _clock.RealtimeSinceStartup;
+
+                (bool requestSucceeded, long responseCode, string errorMsg) = await StreamPostAsync(
+                    chatUri.AbsoluteUri,
+                    payloadJson,
                     request.TimeoutSeconds,
                     accumulator,
                     onPartialCleanText,
                     onPartialParsed,
                     ct);
                 ct.ThrowIfCancellationRequested();
-            }
 
-            if (!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText))
-            {
-                string reason = !requestSucceeded
-                    ? (!string.IsNullOrEmpty(errorMsg) ? errorMsg : $"HTTP {responseCode}")
-                    : "Empty response stream";
-
-                if (string.IsNullOrEmpty(accumulator.LatestCleanText))
+                if ((!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText)) &&
+                    request.BackendKind == LlmBackendKind.Ollama &&
+                    string.IsNullOrEmpty(accumulator.LatestCleanText) &&
+                    TryBuildV1Endpoint(request.BaseUrl, "/api/chat", out Uri ollamaUri, out _))
                 {
-                    return RunOfflineFallback(
-                        request,
+                    string ollamaJson = BuildOllamaChatPayloadJson(request, resolvedModel, effectiveCtx);
+                    accumulator = new SseStreamAccumulator();
+                    (requestSucceeded, responseCode, errorMsg) = await StreamPostAsync(
+                        ollamaUri.AbsoluteUri,
+                        ollamaJson,
+                        request.TimeoutSeconds,
+                        accumulator,
                         onPartialCleanText,
                         onPartialParsed,
-                        LlmConnectionState.FallbackOffline,
-                        $"{backendName} error ({reason}); using offline Shiba Miyuki persona.");
+                        ct);
+                    ct.ThrowIfCancellationRequested();
                 }
-            }
 
-            ParsedCompanionReply finalParsed = accumulator.GetFinalParsed();
-            onPartialParsed?.Invoke(finalParsed);
-            if (finalParsed.CleanText.Length > 0 &&
-                !string.Equals(finalParsed.CleanText, accumulator.LatestCleanText, StringComparison.Ordinal))
+                if (!requestSucceeded || string.IsNullOrWhiteSpace(accumulator.RawText))
+                {
+                    string reason = !requestSucceeded
+                        ? (!string.IsNullOrEmpty(errorMsg) ? errorMsg : $"HTTP {responseCode}")
+                        : "Empty response stream";
+
+                    if (string.IsNullOrEmpty(accumulator.LatestCleanText))
+                    {
+                        return RunOfflineFallback(
+                            request,
+                            onPartialCleanText,
+                            onPartialParsed,
+                            LlmConnectionState.FallbackOffline,
+                            $"{backendName} error ({reason}); using offline Shiba Miyuki persona.");
+                    }
+                }
+
+                ParsedCompanionReply finalParsed = accumulator.GetFinalParsed();
+                onPartialParsed?.Invoke(finalParsed);
+                if (finalParsed.CleanText.Length > 0 &&
+                    !string.Equals(finalParsed.CleanText, accumulator.LatestCleanText, StringComparison.Ordinal))
+                {
+                    onPartialCleanText?.Invoke(finalParsed.CleanText);
+                }
+
+                float elapsed = Math.Max(0.05f, _clock.RealtimeSinceStartup - startSeconds);
+                float estimatedTokens = accumulator.ChunkEventCount > 0
+                    ? accumulator.ChunkEventCount
+                    : Math.Max(1f, finalParsed.CleanText.Length / 4f);
+                float tokensPerSec = estimatedTokens / elapsed;
+
+                string backendLabel = $"{backendName} ({resolvedModel})";
+                UpdateStatus(LlmConnectionState.Connected, backendLabel, $"Connected to local {backendName}.");
+
+                return new LlmChatResponse(
+                    accumulator.RawText,
+                    finalParsed.CleanText,
+                    finalParsed.Emotion,
+                    finalParsed.Gesture,
+                    usedFallback: false,
+                    statusNote: $"Local {backendName}",
+                    tokensPerSec: tokensPerSec,
+                    modelUsed: resolvedModel,
+                    spokenJapaneseText: finalParsed.SpokenJapaneseText);
+            }
+            finally
             {
-                onPartialCleanText?.Invoke(finalParsed.CleanText);
+                brainLease?.Dispose();
             }
-
-            float elapsed = Math.Max(0.05f, _clock.RealtimeSinceStartup - startSeconds);
-            float estimatedTokens = accumulator.ChunkEventCount > 0
-                ? accumulator.ChunkEventCount
-                : Math.Max(1f, finalParsed.CleanText.Length / 4f);
-            float tokensPerSec = estimatedTokens / elapsed;
-
-            string backendLabel = $"{backendName} ({resolvedModel})";
-            UpdateStatus(LlmConnectionState.Connected, backendLabel, $"Connected to local {backendName}.");
-
-            return new LlmChatResponse(
-                accumulator.RawText,
-                finalParsed.CleanText,
-                finalParsed.Emotion,
-                finalParsed.Gesture,
-                usedFallback: false,
-                statusNote: $"Local {backendName}",
-                tokensPerSec: tokensPerSec,
-                modelUsed: resolvedModel,
-                spokenJapaneseText: finalParsed.SpokenJapaneseText);
         }
 
         /// <summary>
@@ -805,6 +957,14 @@ namespace JoyfulPascal.Desktop.AI
         /// </summary>
         public static string BuildOllamaChatPayloadJson(LlmChatRequest request, string resolvedModel)
         {
+            return BuildOllamaChatPayloadJson(request, resolvedModel, targetContextLengthOverride: null);
+        }
+
+        public static string BuildOllamaChatPayloadJson(
+            LlmChatRequest request,
+            string resolvedModel,
+            int? targetContextLengthOverride)
+        {
             List<object> messages = BuildChatMessagesList(request, useOllamaNativeImages: true);
             float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
                 ? 0.65f
@@ -816,6 +976,11 @@ namespace JoyfulPascal.Desktop.AI
                 { "temperature", Math.Round(temp, 3, MidpointRounding.AwayFromZero) },
                 { "num_predict", maxTokens }
             };
+            int ctx = targetContextLengthOverride ?? request.TargetContextLength;
+            if (ctx > 0)
+            {
+                options["num_ctx"] = Math.Clamp(ctx, 512, 65536);
+            }
 
             var payload = new Dictionary<string, object>
             {
@@ -832,8 +997,17 @@ namespace JoyfulPascal.Desktop.AI
         /// <summary>
         /// Serializes an OpenAI /v1/chat/completions streaming request payload containing
         /// system prompt + pinned memories + trimmed conversation history + current user message.
+        /// Emits llama.cpp pinned KV prompt-cache hints when BackendKind == LlamaCpp.
         /// </summary>
         public static string BuildChatCompletionsPayloadJson(LlmChatRequest request, string resolvedModel)
+        {
+            return BuildChatCompletionsPayloadJson(request, resolvedModel, enablePrefixCacheOverride: null);
+        }
+
+        public static string BuildChatCompletionsPayloadJson(
+            LlmChatRequest request,
+            string resolvedModel,
+            bool? enablePrefixCacheOverride)
         {
             List<object> messages = BuildChatMessagesList(request, useOllamaNativeImages: false);
 
@@ -850,6 +1024,14 @@ namespace JoyfulPascal.Desktop.AI
                 { "max_tokens", maxTokens },
                 { "stream", true }
             };
+
+            bool usePrefixCache = enablePrefixCacheOverride ?? request.EnablePromptPrefixCache;
+            if (request.BackendKind == LlmBackendKind.LlamaCpp && usePrefixCache)
+            {
+                payload["cache_prompt"] = true;
+                payload["id_slot"] = VramProfileCatalog.ResolvePersonaLlamaCppSlotId(request.PersonaCacheSlotId);
+                payload["n_keep"] = -1;
+            }
 
             return MiniJson.Serialize(payload, prettyPrint: false);
         }
@@ -1196,11 +1378,6 @@ namespace JoyfulPascal.Desktop.AI
             var sb = new StringBuilder(basePrompt.Length + 560);
             sb.Append(basePrompt);
 
-            if (hasCompanionState)
-            {
-                sb.Append('\n').Append(cleanCompanionState);
-            }
-
             if (preferBilingualJapanese)
             {
                 sb.Append("\n\nBilingual Voice Mode: Include a natural, polite Japanese spoken version in [jp:...] right after the emotion and gesture tags, followed by the concise English subtitle, e.g. [emotion:happy][gesture:Wave][jp:おはようございます。] Good morning!");
@@ -1266,6 +1443,13 @@ namespace JoyfulPascal.Desktop.AI
                     }
                     sb.Append("\n- [").Append(cat).Append("] ").Append(b.content.Trim());
                 }
+            }
+
+            // Place dynamic per-turn companion mood/routine line AFTER the stable persona + memory prefix
+            // so local KV prompt-prefix caches stay hot across turns.
+            if (hasCompanionState)
+            {
+                sb.Append('\n').Append(cleanCompanionState);
             }
 
             if (hasRag)

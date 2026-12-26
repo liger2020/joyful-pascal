@@ -18,7 +18,7 @@ namespace JoyfulPascal.Desktop.AI
     /// Executes lms.exe directly via ProcessStartInfo.ArgumentList (UseShellExecute = false) in
     /// Windows standalone builds and stubs safely in the Unity Editor / test runner.
     /// </summary>
-    public sealed class LmStudioProcessManager : ILmStudioProcessManager
+    public sealed class LmStudioProcessManager : ILmStudioProcessManager, ILmStudioVramControl
     {
         public const int MaxModelIdLength = 160;
         public const string PreferredPrimaryModel = "google/gemma-4-e2b";
@@ -30,6 +30,7 @@ namespace JoyfulPascal.Desktop.AI
         private const int ServerStatusTimeoutMs = 5_000;
         private const int PsTimeoutMs = 8_000;
         private const int ModelLoadTimeoutMs = 90_000;
+        private const int ModelUnloadTimeoutMs = 15_000;
 #endif
 
         private readonly ILlmProvider _llmProvider;
@@ -192,8 +193,66 @@ namespace JoyfulPascal.Desktop.AI
 #endif
         }
 
+        /// <summary>
+        /// Builds safe lms.exe ArgumentList tokens for loading a validated model identifier with optional VRAM tuning.
+        /// </summary>
+        public static string[] BuildLoadCliArguments(string targetModel, VramLoadOptions loadOptions = null)
+        {
+            string trimmed = (targetModel ?? string.Empty).Trim();
+            if (!IsSafeModelIdentifier(trimmed))
+            {
+                throw new ArgumentException("Unsafe LM Studio model identifier.", nameof(targetModel));
+            }
+
+            var args = new List<string>(8) { "load", trimmed, "-y" };
+            if (loadOptions != null)
+            {
+                if (loadOptions.ContextLength > 0)
+                {
+                    int safeCtx = Math.Clamp(loadOptions.ContextLength, 512, 65536);
+                    args.Add("--context-length");
+                    args.Add(safeCtx.ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (loadOptions.GpuOffloadRatio >= 0f && !float.IsNaN(loadOptions.GpuOffloadRatio) && !float.IsInfinity(loadOptions.GpuOffloadRatio))
+                {
+                    float ratio = Math.Clamp(loadOptions.GpuOffloadRatio, 0f, 1f);
+                    args.Add("--gpu");
+                    args.Add(ratio >= 0.999f ? "max" : ratio.ToString("0.##", CultureInfo.InvariantCulture));
+                }
+            }
+            return args.ToArray();
+        }
+
+        /// <summary>
+        /// Builds safe lms.exe ArgumentList tokens for unloading a specific validated model or all loaded models.
+        /// </summary>
+        public static string[] BuildUnloadCliArguments(string modelId = null)
+        {
+            string trimmed = (modelId ?? string.Empty).Trim();
+            if (trimmed.Length == 0)
+            {
+                return new[] { "unload", "--all" };
+            }
+
+            if (!IsSafeModelIdentifier(trimmed))
+            {
+                throw new ArgumentException("Unsafe LM Studio model identifier.", nameof(modelId));
+            }
+
+            return new[] { "unload", trimmed };
+        }
+
+        public Task<LmStudioConnectResult> StartServerAndLoadModelAsync(
+            string preferredModelId,
+            CancellationToken ct = default)
+        {
+            return StartServerAndLoadModelAsync(preferredModelId, loadOptions: null, ct);
+        }
+
         public async Task<LmStudioConnectResult> StartServerAndLoadModelAsync(
             string preferredModelId,
+            VramLoadOptions loadOptions,
             CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
@@ -316,8 +375,9 @@ namespace JoyfulPascal.Desktop.AI
 
                 if (string.IsNullOrEmpty(preloadedMatch))
                 {
+                    string[] loadArgs = BuildLoadCliArguments(targetModel, loadOptions);
                     CliExecutionResult loadRes = await RunCliAsync(
-                        new[] { "load", targetModel, "-y" },
+                        loadArgs,
                         ModelLoadTimeoutMs,
                         ct);
 
@@ -367,11 +427,81 @@ namespace JoyfulPascal.Desktop.AI
             }
 #else
             _ = baseUri;
+            _ = loadOptions;
             await Task.CompletedTask;
             return new LmStudioConnectResult(
                 success: false,
                 loadedModelId: string.Empty,
                 message: "LM Studio CLI auto-start is disabled in Unity Editor.",
+                discoveredModels: Array.Empty<string>());
+#endif
+        }
+
+        public async Task<LmStudioConnectResult> UnloadModelAsync(
+            string modelId = null,
+            CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            string trimmed = (modelId ?? string.Empty).Trim();
+            if (trimmed.Length > 0 && !IsSafeModelIdentifier(trimmed))
+            {
+                return new LmStudioConnectResult(
+                    success: false,
+                    loadedModelId: string.Empty,
+                    message: "Rejected unsafe LM Studio model identifier for unload.",
+                    discoveredModels: Array.Empty<string>());
+            }
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (!IsCliAvailable)
+            {
+                return new LmStudioConnectResult(
+                    success: false,
+                    loadedModelId: string.Empty,
+                    message: "LM Studio CLI (lms.exe) unavailable for model unload.",
+                    discoveredModels: Array.Empty<string>());
+            }
+
+            if (Interlocked.CompareExchange(ref _busyFlag, 1, 0) != 0)
+            {
+                return new LmStudioConnectResult(
+                    success: false,
+                    loadedModelId: string.Empty,
+                    message: "LM Studio operation is already in progress.",
+                    discoveredModels: Array.Empty<string>());
+            }
+
+            try
+            {
+                string[] unloadArgs = BuildUnloadCliArguments(trimmed);
+                CliExecutionResult res = await RunCliAsync(unloadArgs, ModelUnloadTimeoutMs, ct);
+                if (!res.Succeeded)
+                {
+                    return new LmStudioConnectResult(
+                        success: false,
+                        loadedModelId: string.Empty,
+                        message: $"LM Studio unload failed: {FormatCliFailure(res)}",
+                        discoveredModels: Array.Empty<string>());
+                }
+
+                string targetLabel = trimmed.Length > 0 ? trimmed : "all models";
+                return new LmStudioConnectResult(
+                    success: true,
+                    loadedModelId: string.Empty,
+                    message: $"Unloaded LM Studio {targetLabel} to free Slot 2 VRAM.",
+                    discoveredModels: Array.Empty<string>());
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _busyFlag, 0);
+            }
+#else
+            await Task.CompletedTask;
+            return new LmStudioConnectResult(
+                success: true,
+                loadedModelId: string.Empty,
+                message: "LM Studio CLI unload simulated in Unity Editor.",
                 discoveredModels: Array.Empty<string>());
 #endif
         }

@@ -32,6 +32,8 @@ namespace JoyfulPascal.Desktop.UI
         public IAvatarRuntimeLoader AvatarLoader;
         public ICompanionStorage Storage;
         public ILlmProvider LlmProvider;
+        public IGpuVramBudgetScheduler VramBudgetScheduler;
+        public McpActionUndoJournal McpUndoJournal;
         public ILmStudioProcessManager LmStudioManager;
         public DesktopWindowController WindowController;
         public DesktopVoiceManager VoiceManager;
@@ -136,6 +138,8 @@ namespace JoyfulPascal.Desktop.UI
 
             context.TryGetService(out ctx.Storage);
             context.TryGetService(out ctx.LlmProvider);
+            context.TryGetService(out ctx.VramBudgetScheduler);
+            context.TryGetService(out ctx.McpUndoJournal);
             context.TryGetService(out ctx.LmStudioManager);
             context.TryGetService(out ctx.WindowController);
             context.TryGetService(out ctx.VoiceManager);

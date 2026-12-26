@@ -537,6 +537,7 @@ namespace JoyfulPascal.Desktop.UI
         public CreativeStudioModalView CreativeStudioView;
         public Release30DUiView Release30DView;
         public InteractiveRoomAndPropsView InteractiveRoomPropsView;
+        public U14InfraUiView U14InfraView;
 
         public void RefreshStudioTopLeftLayout() => StudioHudLayoutHelper.RefreshStudioTopLeftLayout(this);
         public void SyncStudioBottomOverlaysLayout() => StudioHudLayoutHelper.SyncStudioBottomOverlaysLayout(this);

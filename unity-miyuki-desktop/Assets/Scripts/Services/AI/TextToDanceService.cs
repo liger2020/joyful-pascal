@@ -261,7 +261,11 @@ namespace JoyfulPascal.Desktop.AI
                 Temperature = 0.35f,
                 MaxTokens = 700,
                 MaxHistoryTurns = 0,
-                LlmEnabled = true
+                LlmEnabled = true,
+                PersonaCacheSlotId = "dance",
+                EnablePromptPrefixCache = false,
+                RequestPriority = VramLeasePriority.Normal,
+                LeaseOwnerTag = "TextToDance"
             };
 
             try

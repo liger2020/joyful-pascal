@@ -24,6 +24,7 @@ namespace JoyfulPascal.Desktop.UI
         private SettingsAiTabSection _aiSection;
         private SettingsVoiceDuplexSection _voiceDuplexSection;
         private int _activeSettingsTab;
+        private volatile VramBudgetSnapshot _pendingVramSnapshot;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Settings;
         public GameObject RootObject => _ctx?.View?.SettingsDrawerRoot;
@@ -63,7 +64,15 @@ namespace JoyfulPascal.Desktop.UI
             RebuildMemoriesList();
         }
 
-        public void Tick(float dt) { }
+        public void Tick(float dt)
+        {
+            VramBudgetSnapshot pending = _pendingVramSnapshot;
+            if (pending != null)
+            {
+                _pendingVramSnapshot = null;
+                _aiSection?.SyncVramBudgetUi(pending);
+            }
+        }
         public void Dispose()
         {
             _voiceDuplexSection?.Dispose();
@@ -155,6 +164,7 @@ namespace JoyfulPascal.Desktop.UI
 
         public void RebuildMemoriesList() => _aiSection?.RebuildMemoriesList();
         public void RebuildModelsList() => _aiSection?.RebuildModelsList();
+        public void HandleVramBudgetChanged(VramBudgetChangedEvent evt) => _pendingVramSnapshot = evt.Snapshot;
 
         public void SyncSettingsControlsFromDto()
         {
@@ -234,6 +244,7 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx.SyncStudioControlsFromDto();
                 _ctx.SyncImportCalibrationControls();
                 _voiceDuplexSection?.SyncControls();
+                _aiSection?.SyncVramBudgetUi();
             }
             finally
             {

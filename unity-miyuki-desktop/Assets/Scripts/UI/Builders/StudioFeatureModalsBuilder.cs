@@ -202,6 +202,7 @@ namespace JoyfulPascal.Desktop.UI
             cVlg.childControlHeight = true;
 
             view.McpConsentSummaryText = DesktopUiTheme.CreateText("ConsentSummary", consentCard.transform, theme, "Tool consent requested", 10.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Bold, wrap: true);
+            StudioU14InfraBuilder.BuildMcpConsentTaintAndDryRun(consentCard.transform, theme, view);
             RectTransform cBtns = DesktopUiTheme.CreateRow("ConsentBtns", consentCard.transform, 4f, 24f);
             view.McpApproveOnceButton = DesktopUiTheme.CreateButton("ApproveOnceBtn", cBtns, theme, "Approve Once", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.5f, null, 24f, true, out _);
             view.McpApproveOnceButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
@@ -246,6 +247,8 @@ namespace JoyfulPascal.Desktop.UI
             permTitle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             view.McpResetAllPermissionsButton = DesktopUiTheme.CreateButton("McpResetAllPermsBtn", permHdr, theme, "Reset All", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.0f, 64f, 20f, true, out _);
             view.McpPermissionsListContent = DesktopUiTheme.CreateColumn("McpPermissionsList", content, 3f);
+
+            StudioU14InfraBuilder.BuildMcpUndoJournalSection(content, theme, view);
 
             DesktopUiTheme.CreateText("AuditHdr", content, theme, "Recent Tool Audit Log", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.McpAuditListContent = DesktopUiTheme.CreateColumn("McpAuditList", content, 3f);

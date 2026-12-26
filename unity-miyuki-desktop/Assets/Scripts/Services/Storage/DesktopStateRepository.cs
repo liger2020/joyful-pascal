@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Sync;
 using UnityEngine;
@@ -16,7 +17,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -488,6 +489,20 @@ namespace JoyfulPascal.Desktop.Storage
             McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(store);
             lock (_gate)
             {
+                WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
+            }
+        }
+
+        public void UpdateMcpStore(Action<McpBridgeStoreDto> mutator)
+        {
+            if (mutator == null) return;
+            lock (_gate)
+            {
+                McpBridgeStoreDto current = TryReadEncryptedJson(McpBridgeFileName, out McpBridgeStoreDto loaded) && loaded != null
+                    ? CompanionBackupSerializer.SanitizeMcpStore(loaded)
+                    : new McpBridgeStoreDto();
+                mutator(current);
+                McpBridgeStoreDto safe = CompanionBackupSerializer.SanitizeMcpStore(current);
                 WriteEncryptedJsonAtomic(McpBridgeFileName, safe);
             }
         }

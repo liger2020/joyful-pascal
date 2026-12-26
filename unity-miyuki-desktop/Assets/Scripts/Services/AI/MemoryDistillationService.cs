@@ -353,7 +353,10 @@ namespace JoyfulPascal.Desktop.AI
                 Temperature = 0.2f,
                 MaxTokens = 200,
                 MaxHistoryTurns = 0,
-                LlmEnabled = true
+                LlmEnabled = true,
+                PersonaCacheSlotId = "memory",
+                RequestPriority = VramLeasePriority.Background,
+                LeaseOwnerTag = "MemoryDistillation"
             };
 
             try

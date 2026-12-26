@@ -197,6 +197,7 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     view.McpConsentSummaryText.text = $"Consent Required: {pending.ToolName} ({pending.Scope}) — {pending.ArgumentsSummary}";
                 }
+                SyncConsentTaintAndDryRun(view, pending);
 
                 if (view.McpPermissionsListContent != null && _ctx.Theme != null && _ctx.McpBridgeService != null)
                 {
@@ -242,6 +243,8 @@ namespace JoyfulPascal.Desktop.UI
                     }
                 }
 
+                RebuildUndoJournalList(view);
+
                 if (view.McpAuditListContent != null && _ctx.Theme != null)
                 {
                     DesktopUiControllerContext.ClearChildren(view.McpAuditListContent);
@@ -257,8 +260,10 @@ namespace JoyfulPascal.Desktop.UI
                         for (int i = 0; i < entries.Count; i++)
                         {
                             McpAuditEntryDto e = entries[i];
-                            string line = $"[{e.decision}] {e.toolName}: {e.summary}";
-                            DesktopUiTheme.CreateText($"Audit_{i}", view.McpAuditListContent, _ctx.Theme, line, 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, wrap: true);
+                            string taintPrefix = !string.IsNullOrWhiteSpace(e.taintLabel) ? $"[TAINT:{e.taintLabel}] " : string.Empty;
+                            string line = $"{taintPrefix}[{e.decision}] {e.toolName}: {e.summary}";
+                            Color lineColor = !string.IsNullOrWhiteSpace(e.taintLabel) ? DesktopUiTheme.AccentAmber : DesktopUiTheme.TextMuted;
+                            DesktopUiTheme.CreateText($"Audit_{i}", view.McpAuditListContent, _ctx.Theme, line, 9.5f, lineColor, TextAlignmentOptions.MidlineLeft, wrap: true);
                         }
                     }
                 }
@@ -333,6 +338,105 @@ namespace JoyfulPascal.Desktop.UI
             });
             view.McpMorningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Morning).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
             view.McpEveningBriefingButton?.onClick.AddListener(() => TriggerBriefingFromUiAsync(DailyBriefingKind.Evening).SafeFireAndForget(nameof(TriggerBriefingFromUiAsync)));
+            view.U14InfraView?.McpUndoLastButton?.onClick.AddListener(OnUndoLastWriteClicked);
+        }
+
+        private void SyncConsentTaintAndDryRun(DesktopUiView view, PendingMcpConsentRequest pending)
+        {
+            U14InfraUiView u14 = view?.U14InfraView;
+            bool isTainted = pending != null && pending.Taint != null && pending.Taint.IsTainted;
+            if (view.McpAllowReadOnlyButton != null)
+            {
+                bool canAllowReadOnly = pending != null && pending.Scope == McpAccessScope.ReadOnly && !isTainted;
+                view.McpAllowReadOnlyButton.gameObject.SetActive(canAllowReadOnly);
+            }
+            if (u14 == null) return;
+
+            if (u14.McpConsentTaintBannerRoot != null)
+            {
+                u14.McpConsentTaintBannerRoot.SetActive(isTainted);
+                if (isTainted && u14.McpConsentTaintBannerText != null)
+                {
+                    string prov = string.IsNullOrWhiteSpace(pending.Taint.ProvenanceSummary)
+                        ? "Untrusted prompt context active"
+                        : pending.Taint.ProvenanceSummary;
+                    u14.McpConsentTaintBannerText.text = $"TAINT FIREWALL [{pending.Taint.SourceLabel}]: {prov}. Explicit confirmation required.";
+                }
+            }
+
+            if (u14.McpConsentDryRunDiffText != null)
+            {
+                McpDryRunPreview preview = pending?.DryRunPreview;
+                bool showDiff = preview != null && !string.IsNullOrWhiteSpace(preview.ProposedDiffPreview);
+                u14.McpConsentDryRunDiffText.gameObject.SetActive(showDiff);
+                if (showDiff)
+                {
+                    string rev = preview.IsReversible ? "Reversible (Undo Journal)" : "Read-Only";
+                    u14.McpConsentDryRunDiffText.text = $"Dry-Run [{rev}] -> {preview.TargetPathOrStore}\n{preview.ProposedDiffPreview}";
+                }
+            }
+        }
+
+        private void RebuildUndoJournalList(DesktopUiView view)
+        {
+            RectTransform listRoot = view?.U14InfraView?.McpUndoJournalListContent;
+            if (listRoot == null || _ctx.Theme == null) return;
+            DesktopUiControllerContext.ClearChildren(listRoot);
+
+            IReadOnlyList<McpUndoJournalEntryDto> entries = _ctx.McpBridgeService != null
+                ? _ctx.McpBridgeService.GetRecentUndoEntries(6)
+                : (_ctx.McpUndoJournal != null ? _ctx.McpUndoJournal.GetRecentEntries(6) : Array.Empty<McpUndoJournalEntryDto>());
+            if (entries.Count == 0)
+            {
+                DesktopUiTheme.CreateText("EmptyUndo", listRoot, _ctx.Theme, "No reversible write actions recorded yet.", 9.2f, DesktopUiTheme.TextMuted);
+                return;
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                McpUndoJournalEntryDto entry = entries[i];
+                string capturedId = entry.entryId;
+                RectTransform row = DesktopUiTheme.CreateRow($"UndoRow_{i}", listRoot, 4f, 24f);
+                string taintTag = !string.IsNullOrWhiteSpace(entry.taintLabel) ? $"[{entry.taintLabel}] " : string.Empty;
+                string statusTag = entry.rolledBack ? "[Undone] " : string.Empty;
+                TextMeshProUGUI lbl = DesktopUiTheme.CreateText(
+                    $"UndoLbl_{i}", row, _ctx.Theme, $"{statusTag}{taintTag}{entry.toolName}: {entry.summary}",
+                    9.0f, entry.rolledBack ? DesktopUiTheme.TextMuted : DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, wrap: true);
+                lbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                if (!entry.rolledBack)
+                {
+                    Button undoBtn = DesktopUiTheme.CreateButton($"UndoBtn_{i}", row, _ctx.Theme, "Undo", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 8.8f, 48f, 21f, true, out _);
+                    undoBtn.onClick.AddListener(() => OnUndoEntryClicked(capturedId));
+                }
+            }
+        }
+
+        private void OnUndoLastWriteClicked()
+        {
+            McpUndoResult res = _ctx.McpBridgeService != null
+                ? _ctx.McpBridgeService.UndoLastWrite()
+                : _ctx.McpUndoJournal?.UndoLastActive();
+            ApplyUndoResult(res);
+        }
+
+        private void OnUndoEntryClicked(string entryId)
+        {
+            McpUndoResult res = _ctx.McpBridgeService != null
+                ? _ctx.McpBridgeService.UndoEntry(entryId)
+                : _ctx.McpUndoJournal?.RollbackEntry(entryId);
+            ApplyUndoResult(res);
+        }
+
+        private void ApplyUndoResult(McpUndoResult res)
+        {
+            if (res == null || _ctx.View == null) return;
+            if (_ctx.View.McpStatusText != null)
+            {
+                _ctx.View.McpStatusText.text = res.Summary;
+                _ctx.View.McpStatusText.color = res.Success ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentAmber;
+            }
+            _ctx.RebuildTasksAndReminders();
+            SyncMcpBridgeControls();
         }
 
         private void OnBrowseMcpIcsClicked()

@@ -769,6 +769,18 @@
         },
         "fullDuplexBackChannelEnabled": {
           "type": "boolean"
+        },
+        "vramProfileMode": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "12GB_Desktop",
+            "8GB_Laptop",
+            "6GB_Longevity"
+          ]
+        },
+        "vramPromptPrefixCacheEnabled": {
+          "type": "boolean"
         }
       }
     },

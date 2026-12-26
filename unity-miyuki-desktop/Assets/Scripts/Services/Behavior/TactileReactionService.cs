@@ -578,7 +578,10 @@ namespace JoyfulPascal.Desktop.Behavior
                 MaxHistoryTurns = 0,
                 LlmEnabled = true,
                 PreferBilingualJapanese = preferJa,
-                TimeoutSeconds = 2
+                TimeoutSeconds = 2,
+                PersonaCacheSlotId = "tactile",
+                RequestPriority = VramLeasePriority.Normal,
+                LeaseOwnerTag = "TactileReaction"
             };
 
             Task<LlmChatResponse> llmTask = null;

@@ -373,6 +373,10 @@ namespace JoyfulPascal.Desktop.Storage
         public float fullDuplexBargeInMultiplier = 3.0f;
         public bool fullDuplexBackChannelEnabled = true;
 
+        // U14 3-Slot VRAM Budget Scheduler & Pinned-RAM KV-Cache
+        public string vramProfileMode = "Auto";
+        public bool vramPromptPrefixCacheEnabled = true;
+
         public LlmBackendKind ResolveLlmBackendKind()
         {
             return LlmBackendHelper.ParseBackendKind(llmBackend);
@@ -482,7 +486,9 @@ namespace JoyfulPascal.Desktop.Storage
                 dailyFocusHistory = CloneFocusHistory(dailyFocusHistory),
                 fullDuplexMicDevice = fullDuplexMicDevice,
                 fullDuplexBargeInMultiplier = fullDuplexBargeInMultiplier,
-                fullDuplexBackChannelEnabled = fullDuplexBackChannelEnabled
+                fullDuplexBackChannelEnabled = fullDuplexBackChannelEnabled,
+                vramProfileMode = vramProfileMode,
+                vramPromptPrefixCacheEnabled = vramPromptPrefixCacheEnabled
             };
         }
 
@@ -807,6 +813,8 @@ namespace JoyfulPascal.Desktop.Storage
         public string scope = "ReadOnly";
         public string decision = "AskBeforeRun";
         public string summary = string.Empty;
+        public string taintLabel = string.Empty;
+        public string taintProvenance = string.Empty;
 
         public McpAuditEntryDto Clone()
         {
@@ -816,7 +824,9 @@ namespace JoyfulPascal.Desktop.Storage
                 toolName = toolName,
                 scope = scope,
                 decision = decision,
-                summary = summary
+                summary = summary,
+                taintLabel = taintLabel,
+                taintProvenance = taintProvenance
             };
         }
     }
@@ -826,6 +836,7 @@ namespace JoyfulPascal.Desktop.Storage
     {
         public List<McpToolPermissionDto> permissions = new List<McpToolPermissionDto>();
         public List<McpAuditEntryDto> auditLog = new List<McpAuditEntryDto>();
+        public List<McpUndoJournalEntryDto> undoJournal = new List<McpUndoJournalEntryDto>();
 
         public McpBridgeStoreDto Clone()
         {
@@ -842,6 +853,13 @@ namespace JoyfulPascal.Desktop.Storage
                 for (int i = 0; i < auditLog.Count; i++)
                 {
                     if (auditLog[i] != null) copy.auditLog.Add(auditLog[i].Clone());
+                }
+            }
+            if (undoJournal != null)
+            {
+                for (int i = 0; i < undoJournal.Count; i++)
+                {
+                    if (undoJournal[i] != null) copy.undoJournal.Add(undoJournal[i].Clone());
                 }
             }
             return copy;

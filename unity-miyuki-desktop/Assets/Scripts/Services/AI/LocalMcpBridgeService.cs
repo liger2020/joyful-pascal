@@ -40,6 +40,7 @@ namespace JoyfulPascal.Desktop.AI
         public string Method { get; set; } = "tools/call";
         public string ToolName { get; set; } = string.Empty;
         public Dictionary<string, string> Arguments { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public McpTaintContext Taint { get; set; }
     }
 
     public sealed class McpJsonRpcResponse
@@ -60,6 +61,15 @@ namespace JoyfulPascal.Desktop.AI
         }
     }
 
+    public enum McpPolicyOutcome
+    {
+        AutoExecute = 0,
+        AskBeforeRun = 1,
+        AskBeforeRunWithDryRun = 2,
+        AskBeforeRunWithTaintWarningAndDryRun = 3,
+        Deny = 4
+    }
+
     public sealed class McpToolExecutionResult
     {
         public bool Success { get; }
@@ -68,6 +78,7 @@ namespace JoyfulPascal.Desktop.AI
         public string Decision { get; }
         public string Summary { get; }
         public object Data { get; }
+        public string UndoEntryId { get; }
 
         public McpToolExecutionResult(
             bool success,
@@ -75,7 +86,8 @@ namespace JoyfulPascal.Desktop.AI
             string pendingRequestId,
             string decision,
             string summary,
-            object data = null)
+            object data = null,
+            string undoEntryId = null)
         {
             Success = success;
             RequiresConsent = requiresConsent;
@@ -83,6 +95,7 @@ namespace JoyfulPascal.Desktop.AI
             Decision = decision ?? "AskBeforeRun";
             Summary = summary ?? string.Empty;
             Data = data;
+            UndoEntryId = undoEntryId ?? string.Empty;
         }
     }
 
@@ -93,19 +106,28 @@ namespace JoyfulPascal.Desktop.AI
         public McpAccessScope Scope { get; }
         public string ArgumentsSummary { get; }
         public long RequestedAtMs { get; }
+        public McpTaintContext Taint { get; }
+        public McpDryRunPreview DryRunPreview { get; }
+        public bool WasTaintDowngraded { get; }
 
         public PendingMcpConsentRequest(
             string requestId,
             string toolName,
             McpAccessScope scope,
             string argumentsSummary,
-            long requestedAtMs)
+            long requestedAtMs,
+            McpTaintContext taint = null,
+            McpDryRunPreview dryRunPreview = null,
+            bool wasTaintDowngraded = false)
         {
             RequestId = requestId ?? string.Empty;
             ToolName = toolName ?? string.Empty;
             Scope = scope;
             ArgumentsSummary = argumentsSummary ?? string.Empty;
             RequestedAtMs = requestedAtMs;
+            Taint = taint ?? McpTaintContext.Clean;
+            DryRunPreview = dryRunPreview;
+            WasTaintDowngraded = wasTaintDowngraded;
         }
     }
 
@@ -143,6 +165,7 @@ namespace JoyfulPascal.Desktop.AI
             public PendingMcpConsentRequest Request;
             public McpToolDescriptor Descriptor;
             public Dictionary<string, string> Arguments;
+            public McpTaintContext Taint;
             public TaskCompletionSource<McpToolExecutionResult> Tcs;
             public CancellationTokenRegistration CancelRegistration;
             public bool Completed;
@@ -181,6 +204,7 @@ namespace JoyfulPascal.Desktop.AI
         private ICompanionStorage _storage;
         private CompanionEventBus _eventBus;
         private ISystemClock _clock;
+        private McpActionUndoJournal _undoJournal;
         private LocalGitAndBuildLogAdapter.ProcessRunner _gitRunnerOverride;
         private bool _initialized;
         private bool _isShutdown;
@@ -189,6 +213,7 @@ namespace JoyfulPascal.Desktop.AI
 
         public string ModuleId => nameof(LocalMcpBridgeService);
         public IReadOnlyList<McpToolDescriptor> Tools => _tools;
+        public McpActionUndoJournal UndoJournal => _undoJournal;
         public IReadOnlyList<PendingMcpConsentRequest> PendingConsents
         {
             get
@@ -221,6 +246,12 @@ namespace JoyfulPascal.Desktop.AI
             _clock = context.Clock ?? new SystemClock();
             _eventBus = context.EventBus;
             context.TryGetService(out _storage);
+            if (!context.TryGetService(out _undoJournal) && _storage != null)
+            {
+                context.TryGetService(out ReminderAndTodoController remCtrl);
+                _undoJournal = new McpActionUndoJournal(_storage, _eventBus, _clock, remCtrl);
+            }
+            _undoJournal?.BindRuntimeHandlers(null, null, GetPendingConsentCountSafe);
             _isShutdown = false;
             _briefingCheckAccumulator = 0f;
 
@@ -314,18 +345,7 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
 
-            McpBridgeStoreDto store = _storage.LoadMcpStore();
             long nowMs = _clock != null ? _clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            McpToolPermissionDto target = null;
-            for (int i = 0; i < store.permissions.Count; i++)
-            {
-                if (string.Equals(store.permissions[i].toolName, cleanName, StringComparison.OrdinalIgnoreCase))
-                {
-                    target = store.permissions[i];
-                    break;
-                }
-            }
-
             string decStr = decision switch
             {
                 McpPermissionDecision.AllowReadOnly => "AllowReadOnly",
@@ -334,24 +354,35 @@ namespace JoyfulPascal.Desktop.AI
             };
             string scopeStr = allowedScope == McpAccessScope.ReadWrite ? "ReadWrite" : "ReadOnly";
 
-            if (target != null)
+            UpdateMcpStoreSafe(store =>
             {
-                target.decision = decStr;
-                target.allowedScope = scopeStr;
-                target.updatedAtMs = nowMs;
-            }
-            else
-            {
-                store.permissions.Add(new McpToolPermissionDto
+                McpToolPermissionDto target = null;
+                for (int i = 0; i < store.permissions.Count; i++)
                 {
-                    toolName = cleanName,
-                    decision = decStr,
-                    allowedScope = scopeStr,
-                    updatedAtMs = nowMs
-                });
-            }
+                    if (string.Equals(store.permissions[i].toolName, cleanName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        target = store.permissions[i];
+                        break;
+                    }
+                }
 
-            _storage.SaveMcpStore(store);
+                if (target != null)
+                {
+                    target.decision = decStr;
+                    target.allowedScope = scopeStr;
+                    target.updatedAtMs = nowMs;
+                }
+                else
+                {
+                    store.permissions.Add(new McpToolPermissionDto
+                    {
+                        toolName = cleanName,
+                        decision = decStr,
+                        allowedScope = scopeStr,
+                        updatedAtMs = nowMs
+                    });
+                }
+            });
             PublishStateChanged();
         }
 
@@ -363,21 +394,35 @@ namespace JoyfulPascal.Desktop.AI
         public void ResetAllToolPermissions()
         {
             if (_storage == null) return;
-            McpBridgeStoreDto store = _storage.LoadMcpStore();
             long nowMs = _clock != null ? _clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            store.permissions.Clear();
-            foreach (McpToolDescriptor desc in _toolByName.Values)
+            UpdateMcpStoreSafe(store =>
             {
-                store.permissions.Add(new McpToolPermissionDto
+                store.permissions.Clear();
+                foreach (McpToolDescriptor desc in _toolByName.Values)
                 {
-                    toolName = desc.ToolName,
-                    decision = "AskBeforeRun",
-                    allowedScope = "ReadOnly",
-                    updatedAtMs = nowMs
-                });
-            }
-            _storage.SaveMcpStore(store);
+                    store.permissions.Add(new McpToolPermissionDto
+                    {
+                        toolName = desc.ToolName,
+                        decision = "AskBeforeRun",
+                        allowedScope = "ReadOnly",
+                        updatedAtMs = nowMs
+                    });
+                }
+            });
             PublishStateChanged();
+        }
+
+        private void UpdateMcpStoreSafe(Action<McpBridgeStoreDto> mutator)
+        {
+            if (_storage == null || mutator == null) return;
+            if (_storage is IMcpStoreAtomicUpdater atomic)
+            {
+                atomic.UpdateMcpStore(mutator);
+                return;
+            }
+            McpBridgeStoreDto store = _storage.LoadMcpStore();
+            mutator(store);
+            _storage.SaveMcpStore(store);
         }
 
         public McpPermissionDecision CycleToolPermission(string toolName)
@@ -415,10 +460,21 @@ namespace JoyfulPascal.Desktop.AI
 
         public Task<McpJsonRpcResponse> HandleJsonRpcAsync(McpJsonRpcRequest request, CancellationToken ct = default)
         {
-            return HandleJsonRpcInternalAsync(request, ct);
+            return HandleJsonRpcInternalAsync(request, taintOverride: null, ct);
         }
 
-        private async Task<McpJsonRpcResponse> HandleJsonRpcInternalAsync(McpJsonRpcRequest request, CancellationToken ct)
+        public Task<McpJsonRpcResponse> HandleJsonRpcAsync(
+            McpJsonRpcRequest request,
+            McpTaintContext taintOverride,
+            CancellationToken ct = default)
+        {
+            return HandleJsonRpcInternalAsync(request, taintOverride, ct);
+        }
+
+        private async Task<McpJsonRpcResponse> HandleJsonRpcInternalAsync(
+            McpJsonRpcRequest request,
+            McpTaintContext taintOverride,
+            CancellationToken ct)
         {
             if (request == null)
             {
@@ -435,7 +491,9 @@ namespace JoyfulPascal.Desktop.AI
                 return new McpJsonRpcResponse(request.Id, null, -32601, $"Unknown method: {request.Method}");
             }
 
-            McpToolExecutionResult exec = await InvokeToolAsync(request.ToolName, request.Arguments, ct);
+            // Fail-closed: unspecified JSON-RPC callers default to ExternalMcpOutput taint so external RPC cannot bypass AskBeforeRun.
+            McpTaintContext effectiveTaint = taintOverride ?? request.Taint ?? McpTaintContext.FromExternalMcp($"JSON-RPC {request.ToolName}");
+            McpToolExecutionResult exec = await InvokeToolAsync(request.ToolName, request.Arguments, effectiveTaint, ct).ConfigureAwait(false);
             if (!exec.Success)
             {
                 return new McpJsonRpcResponse(request.Id, exec, -32001, exec.Summary);
@@ -444,12 +502,143 @@ namespace JoyfulPascal.Desktop.AI
             return new McpJsonRpcResponse(request.Id, exec);
         }
 
+        /// <summary>
+        /// Evaluates the U14 Taint Firewall policy matrix deterministically for any scope, stored permission, and taint context.
+        /// </summary>
+        public static McpPolicyOutcome EvaluatePolicy(
+            McpAccessScope scope,
+            McpPermissionDecision storedDecision,
+            McpTaintContext taint,
+            out bool wasTaintDowngraded)
+        {
+            wasTaintDowngraded = false;
+            bool isTainted = taint != null && taint.IsTainted;
+
+            if (storedDecision == McpPermissionDecision.Deny)
+            {
+                return McpPolicyOutcome.Deny;
+            }
+
+            if (scope == McpAccessScope.ReadWrite)
+            {
+                if (isTainted)
+                {
+                    wasTaintDowngraded = true;
+                    return McpPolicyOutcome.AskBeforeRunWithTaintWarningAndDryRun;
+                }
+                return McpPolicyOutcome.AskBeforeRunWithDryRun;
+            }
+
+            if (storedDecision == McpPermissionDecision.AllowReadOnly)
+            {
+                if (isTainted)
+                {
+                    wasTaintDowngraded = true;
+                    return McpPolicyOutcome.AskBeforeRun;
+                }
+                return McpPolicyOutcome.AutoExecute;
+            }
+
+            return McpPolicyOutcome.AskBeforeRun;
+        }
+
+        public McpDryRunPreview BuildDryRunPreview(
+            string toolName,
+            IReadOnlyDictionary<string, string> arguments = null,
+            McpTaintContext taint = null)
+        {
+            McpTaintContext safeTaint = taint ?? McpTaintContext.Clean;
+            if (string.IsNullOrWhiteSpace(toolName) || !_toolByName.TryGetValue(toolName.Trim(), out McpToolDescriptor desc))
+            {
+                return new McpDryRunPreview(toolName ?? string.Empty, "Unknown", string.Empty, "Unknown tool.", string.Empty, false, safeTaint, requiresExplicitApproval: true);
+            }
+
+            var args = NormalizeArguments(arguments);
+            DesktopSettingsDto desktop = _storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
+            DateTime now = _clock != null ? _clock.LocalNow : DateTime.Now;
+            McpPermissionDecision stored = GetToolPermission(desc.ToolName);
+            McpPolicyOutcome outcome = EvaluatePolicy(desc.Scope, stored, safeTaint, out bool downgraded);
+            bool requiresApproval = outcome != McpPolicyOutcome.AutoExecute;
+
+            if (string.Equals(desc.ToolName, LocalStudyNotesAdapter.AppendNoteToolName, StringComparison.OrdinalIgnoreCase))
+            {
+                string dir = args.TryGetValue("directory", out string d) && !string.IsNullOrWhiteSpace(d) ? d : desktop.mcpStudyNotesDir;
+                string file = args.TryGetValue("file", out string f) ? f : string.Empty;
+                string text = args.TryGetValue("text", out string t) ? t.Trim() : string.Empty;
+                string resolvedTarget = LocalStudyNotesAdapter.TryResolveSafeNotePath(dir, file, out string fullPath, out string pathErr)
+                    ? fullPath
+                    : $"[Blocked: {pathErr}]";
+                string stamp = now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                string previewText = text.Length > 120 ? text.Substring(0, 117) + "..." : text;
+                string diff = $"+ - [{stamp}] {previewText}";
+                return new McpDryRunPreview(
+                    desc.ToolName,
+                    "ReadWrite",
+                    resolvedTarget,
+                    $"Append 1 markdown line to {(string.IsNullOrWhiteSpace(file) ? "note" : file)}",
+                    diff,
+                    isReversible: true,
+                    taint: safeTaint,
+                    requiresExplicitApproval: true,
+                    wasTaintDowngraded: downgraded);
+            }
+
+            string roTarget = desc.ToolName switch
+            {
+                LocalIcsCalendarAdapter.ToolName => args.TryGetValue("path", out string p) && !string.IsNullOrWhiteSpace(p) ? p : desktop.mcpCalendarIcsPath,
+                LocalGitAndBuildLogAdapter.ToolName => args.TryGetValue("directory", out string gd) && !string.IsNullOrWhiteSpace(gd) ? gd : desktop.mcpGitRepoPath,
+                _ => args.TryGetValue("directory", out string nd) && !string.IsNullOrWhiteSpace(nd) ? nd : desktop.mcpStudyNotesDir
+            };
+
+            return new McpDryRunPreview(
+                desc.ToolName,
+                "ReadOnly",
+                roTarget ?? string.Empty,
+                desc.Description,
+                downgraded ? $"Taint firewall downgraded AllowReadOnly -> Ask ({safeTaint.SourceLabel})" : "Read-only inspection (no files modified).",
+                isReversible: false,
+                taint: safeTaint,
+                requiresExplicitApproval: requiresApproval,
+                wasTaintDowngraded: downgraded);
+        }
+
+        public IReadOnlyList<McpUndoJournalEntryDto> GetRecentUndoEntries(int maxCount = 12)
+        {
+            return _undoJournal != null
+                ? _undoJournal.GetRecentEntries(maxCount)
+                : Array.Empty<McpUndoJournalEntryDto>();
+        }
+
+        public McpUndoResult UndoLastWrite()
+        {
+            return _undoJournal != null
+                ? _undoJournal.UndoLastActive()
+                : new McpUndoResult(false, string.Empty, "Undo journal unavailable.");
+        }
+
+        public McpUndoResult UndoEntry(string entryId)
+        {
+            return _undoJournal != null
+                ? _undoJournal.RollbackEntry(entryId)
+                : new McpUndoResult(false, entryId, "Undo journal unavailable.");
+        }
+
         public Task<McpToolExecutionResult> InvokeToolAsync(
             string toolName,
             IReadOnlyDictionary<string, string> arguments = null,
             CancellationToken ct = default)
         {
+            return InvokeToolAsync(toolName, arguments, McpTaintContext.Clean, ct);
+        }
+
+        public Task<McpToolExecutionResult> InvokeToolAsync(
+            string toolName,
+            IReadOnlyDictionary<string, string> arguments,
+            McpTaintContext taint,
+            CancellationToken ct = default)
+        {
             ct.ThrowIfCancellationRequested();
+            McpTaintContext safeTaint = taint ?? McpTaintContext.Clean;
 
             if (string.IsNullOrWhiteSpace(toolName) || !_toolByName.TryGetValue(toolName.Trim(), out McpToolDescriptor desc))
             {
@@ -461,22 +650,13 @@ namespace JoyfulPascal.Desktop.AI
                     summary: $"Unknown MCP tool '{toolName}'."));
             }
 
-            var argsCopy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (arguments != null)
-            {
-                foreach (var kvp in arguments)
-                {
-                    if (!string.IsNullOrWhiteSpace(kvp.Key))
-                    {
-                        argsCopy[kvp.Key.Trim()] = kvp.Value ?? string.Empty;
-                    }
-                }
-            }
-
+            Dictionary<string, string> argsCopy = NormalizeArguments(arguments);
             McpPermissionDecision decision = GetToolPermission(desc.ToolName);
-            if (decision == McpPermissionDecision.Deny)
+            McpPolicyOutcome outcome = EvaluatePolicy(desc.Scope, decision, safeTaint, out bool wasTaintDowngraded);
+
+            if (outcome == McpPolicyOutcome.Deny)
             {
-                RecordAudit(desc, "Deny", "Tool invocation blocked by user Deny policy.");
+                RecordAudit(desc, "Deny", "Tool invocation blocked by user Deny policy.", safeTaint);
                 return Task.FromResult(new McpToolExecutionResult(
                     success: false,
                     requiresConsent: false,
@@ -485,24 +665,33 @@ namespace JoyfulPascal.Desktop.AI
                     summary: $"Permission denied for '{desc.ToolName}'."));
             }
 
-            bool hasAutoPermission = decision == McpPermissionDecision.AllowReadOnly && desc.Scope == McpAccessScope.ReadOnly;
-            if (hasAutoPermission)
+            if (outcome == McpPolicyOutcome.AutoExecute)
             {
-                McpToolExecutionResult direct = ExecuteToolInternal(desc, argsCopy, "Executed");
+                McpToolExecutionResult direct = ExecuteToolInternal(desc, argsCopy, "Executed", safeTaint);
                 return Task.FromResult(direct);
             }
 
             string reqId = Guid.NewGuid().ToString("N");
             long nowMs = _clock != null ? _clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string argsSummary = BuildArgumentsSummary(argsCopy);
+            McpDryRunPreview preview = BuildDryRunPreview(desc.ToolName, argsCopy, safeTaint);
 
-            var pendingReq = new PendingMcpConsentRequest(reqId, desc.ToolName, desc.Scope, argsSummary, nowMs);
+            var pendingReq = new PendingMcpConsentRequest(
+                reqId,
+                desc.ToolName,
+                desc.Scope,
+                argsSummary,
+                nowMs,
+                safeTaint,
+                preview,
+                wasTaintDowngraded);
             var tcs = new TaskCompletionSource<McpToolExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             var entry = new PendingConsentEntry
             {
                 Request = pendingReq,
                 Descriptor = desc,
                 Arguments = argsCopy,
+                Taint = safeTaint,
                 Tcs = tcs
             };
 
@@ -553,7 +742,10 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
 
-            RecordAudit(desc, "AskBeforeRun", $"Awaiting user consent ({argsSummary})");
+            string auditMsg = wasTaintDowngraded
+                ? $"[TAINT:{safeTaint.SourceLabel}] Awaiting explicit user consent ({argsSummary})"
+                : $"Awaiting user consent ({argsSummary})";
+            RecordAudit(desc, "AskBeforeRun", auditMsg, safeTaint);
             _eventBus?.Publish(new McpConsentRequestedEvent(pendingReq));
             PublishStateChanged();
             return tcs.Task;
@@ -581,11 +773,12 @@ namespace JoyfulPascal.Desktop.AI
             }
             entry.CancelRegistration.Dispose();
 
+            McpTaintContext taint = entry.Taint ?? McpTaintContext.Clean;
             McpToolExecutionResult result;
             if (resolution == McpConsentResolution.Deny)
             {
                 SetToolPermission(entry.Descriptor.ToolName, McpPermissionDecision.Deny, entry.Descriptor.Scope);
-                RecordAudit(entry.Descriptor, "Deny", "User denied pending MCP request.");
+                RecordAudit(entry.Descriptor, "Deny", "User denied pending MCP request.", taint);
                 result = new McpToolExecutionResult(
                     success: false,
                     requiresConsent: false,
@@ -596,7 +789,7 @@ namespace JoyfulPascal.Desktop.AI
             else if (resolution == McpConsentResolution.AllowReadOnly && entry.Descriptor.Scope == McpAccessScope.ReadWrite)
             {
                 // Write operations NEVER auto-allow via AllowReadOnly; require explicit ApproveOnce
-                RecordAudit(entry.Descriptor, "Deny", "AllowReadOnly cannot grant ReadWrite execution.");
+                RecordAudit(entry.Descriptor, "Deny", "AllowReadOnly cannot grant ReadWrite execution.", taint);
                 result = new McpToolExecutionResult(
                     success: false,
                     requiresConsent: false,
@@ -606,12 +799,16 @@ namespace JoyfulPascal.Desktop.AI
             }
             else
             {
-                if (resolution == McpConsentResolution.AllowReadOnly && entry.Descriptor.Scope == McpAccessScope.ReadOnly)
+                // Never persist AllowReadOnly from a tainted invocation; downgrade silently to ApproveOnce.
+                bool allowPersistReadOnly = resolution == McpConsentResolution.AllowReadOnly &&
+                                            entry.Descriptor.Scope == McpAccessScope.ReadOnly &&
+                                            !taint.IsTainted;
+                if (allowPersistReadOnly)
                 {
                     SetToolPermission(entry.Descriptor.ToolName, McpPermissionDecision.AllowReadOnly, McpAccessScope.ReadOnly);
                 }
-                string decLabel = resolution == McpConsentResolution.AllowReadOnly ? "AllowReadOnly" : "ApproveOnce";
-                result = ExecuteToolInternal(entry.Descriptor, entry.Arguments, decLabel);
+                string decLabel = allowPersistReadOnly ? "AllowReadOnly" : "ApproveOnce";
+                result = ExecuteToolInternal(entry.Descriptor, entry.Arguments, decLabel, taint);
             }
 
             PublishStateChanged();
@@ -817,8 +1014,10 @@ namespace JoyfulPascal.Desktop.AI
         private McpToolExecutionResult ExecuteToolInternal(
             McpToolDescriptor desc,
             Dictionary<string, string> args,
-            string decisionLabel)
+            string decisionLabel,
+            McpTaintContext taint = null)
         {
+            McpTaintContext safeTaint = taint ?? McpTaintContext.Clean;
             DesktopSettingsDto desktop = _storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
             DateTime now = _clock != null ? _clock.LocalNow : DateTime.Now;
 
@@ -833,11 +1032,11 @@ namespace JoyfulPascal.Desktop.AI
 
                 if (LocalIcsCalendarAdapter.TryListUpcoming(path, now, daysAhead, out List<IcsCalendarEvent> events, out string sum, out string err))
                 {
-                    RecordAudit(desc, decisionLabel, sum);
+                    RecordAudit(desc, decisionLabel, sum, safeTaint);
                     return new McpToolExecutionResult(true, false, string.Empty, decisionLabel, sum, events);
                 }
 
-                RecordAudit(desc, decisionLabel, $"Failed: {err}");
+                RecordAudit(desc, decisionLabel, $"Failed: {err}", safeTaint);
                 return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, err);
             }
 
@@ -849,11 +1048,11 @@ namespace JoyfulPascal.Desktop.AI
 
                 if (LocalGitAndBuildLogAdapter.TrySummarizeWorkspace(dir, out string sum, out string err, _gitRunnerOverride))
                 {
-                    RecordAudit(desc, decisionLabel, sum);
+                    RecordAudit(desc, decisionLabel, sum, safeTaint);
                     return new McpToolExecutionResult(true, false, string.Empty, decisionLabel, sum, sum);
                 }
 
-                RecordAudit(desc, decisionLabel, $"Failed: {err}");
+                RecordAudit(desc, decisionLabel, $"Failed: {err}", safeTaint);
                 return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, err);
             }
 
@@ -866,11 +1065,11 @@ namespace JoyfulPascal.Desktop.AI
 
                 if (LocalStudyNotesAdapter.TryListAndSearch(dir, query, out List<string> snippets, out string sum, out string err))
                 {
-                    RecordAudit(desc, decisionLabel, sum);
+                    RecordAudit(desc, decisionLabel, sum, safeTaint);
                     return new McpToolExecutionResult(true, false, string.Empty, decisionLabel, sum, snippets);
                 }
 
-                RecordAudit(desc, decisionLabel, $"Failed: {err}");
+                RecordAudit(desc, decisionLabel, $"Failed: {err}", safeTaint);
                 return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, err);
             }
 
@@ -882,20 +1081,36 @@ namespace JoyfulPascal.Desktop.AI
                 string file = args.TryGetValue("file", out string f) ? f : string.Empty;
                 string text = args.TryGetValue("text", out string t) ? t : string.Empty;
 
+                FilePreWriteSnapshot preWrite = LocalStudyNotesAdapter.TryResolveSafeNotePath(dir, file, out string resolvedNotePath, out _)
+                    ? McpActionUndoJournal.CaptureFilePreWrite(resolvedNotePath, includeFullContentSnapshot: false)
+                    : null;
+
                 if (LocalStudyNotesAdapter.TryAppendNote(dir, file, text, now, out string sum, out string err))
                 {
-                    RecordAudit(desc, decisionLabel, sum);
-                    return new McpToolExecutionResult(true, false, string.Empty, decisionLabel, sum, sum);
+                    string undoId = string.Empty;
+                    if (_undoJournal != null && preWrite != null)
+                    {
+                        McpUndoJournalEntryDto undoEntry = _undoJournal.RecordFileWrite(
+                            desc.ToolName,
+                            McpUndoActionKinds.AppendMarkdownNote,
+                            preWrite,
+                            sum,
+                            text.Trim(),
+                            safeTaint);
+                        undoId = undoEntry?.entryId ?? string.Empty;
+                    }
+                    RecordAudit(desc, decisionLabel, sum, safeTaint);
+                    return new McpToolExecutionResult(true, false, string.Empty, decisionLabel, sum, sum, undoId);
                 }
 
-                RecordAudit(desc, decisionLabel, $"Failed: {err}");
+                RecordAudit(desc, decisionLabel, $"Failed: {err}", safeTaint);
                 return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, err);
             }
 
             return new McpToolExecutionResult(false, false, string.Empty, decisionLabel, "Unsupported tool.");
         }
 
-        private void RecordAudit(McpToolDescriptor desc, string decisionLabel, string summary)
+        private void RecordAudit(McpToolDescriptor desc, string decisionLabel, string summary, McpTaintContext taint = null)
         {
             if (_storage == null) return;
             long nowMs = _clock != null ? _clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -905,9 +1120,35 @@ namespace JoyfulPascal.Desktop.AI
                 toolName = desc.ToolName,
                 scope = desc.Scope == McpAccessScope.ReadWrite ? "ReadWrite" : "ReadOnly",
                 decision = decisionLabel ?? "AskBeforeRun",
-                summary = summary ?? string.Empty
+                summary = summary ?? string.Empty,
+                taintLabel = taint != null ? taint.ToAuditLabel() : string.Empty,
+                taintProvenance = taint != null && taint.IsTainted ? taint.ProvenanceSummary : string.Empty
             });
             PublishStateChanged();
+        }
+
+        private int GetPendingConsentCountSafe()
+        {
+            lock (_consentLock)
+            {
+                return _pendingOrder.Count;
+            }
+        }
+
+        private static Dictionary<string, string> NormalizeArguments(IReadOnlyDictionary<string, string> arguments)
+        {
+            var argsCopy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (arguments != null)
+            {
+                foreach (var kvp in arguments)
+                {
+                    if (!string.IsNullOrWhiteSpace(kvp.Key))
+                    {
+                        argsCopy[kvp.Key.Trim()] = kvp.Value ?? string.Empty;
+                    }
+                }
+            }
+            return argsCopy;
         }
 
         private void PublishStateChanged()

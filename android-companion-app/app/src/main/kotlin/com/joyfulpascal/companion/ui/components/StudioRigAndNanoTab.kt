@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.MobileThermalBudgetFormatter
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -214,7 +215,9 @@ fun StudioNanoTab(
   onClearChat: () -> Unit,
   onToggleReminder: (String) -> Unit = {},
   onDeleteReminder: (String) -> Unit = {},
-  onDeleteQuickNote: (String) -> Unit = {}
+  onDeleteQuickNote: (String) -> Unit = {},
+  onUndoAssistantAction: (String) -> Unit = {},
+  onUndoLastAssistantAction: () -> Unit = {}
 ) {
   val deviceModel = Build.MODEL.ifBlank { "Android Device" }
   var personaNameDraft by remember(state.settings.characterName) {
@@ -279,6 +282,13 @@ fun StudioNanoTab(
         is NanoStatus.Unavailable -> ns.reason
       }
       Text(text = detailText, color = TextMuted, fontSize = 11.5.sp, lineHeight = 16.sp)
+      HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+      Text(
+        text = MobileThermalBudgetFormatter.formatBudgetLine(state.performanceTier, state.isGenerating),
+        color = MintAccent,
+        fontSize = 11.sp,
+        lineHeight = 15.sp
+      )
     }
   }
 
@@ -390,6 +400,63 @@ fun StudioNanoTab(
     onDeleteReminder = onDeleteReminder,
     onDeleteQuickNote = onDeleteQuickNote
   )
+
+  if (state.assistantUndoJournal.isNotEmpty()) {
+    Surface(
+      color = GlassCardBg,
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f))
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "Reversible Action Undo Journal (${state.assistantUndoJournal.count { !it.rolledBack }} active)",
+            color = TextPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold
+          )
+          OutlinedButton(
+            onClick = onUndoLastAssistantAction,
+            enabled = state.assistantUndoJournal.any { !it.rolledBack },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+          ) {
+            Text("Undo Last", color = Color(0xFFFBBF24), fontSize = 11.sp)
+          }
+        }
+        state.assistantUndoJournal.take(5).forEach { entry ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            val tag = if (entry.taintLabel.isNotBlank()) "[${entry.taintLabel}] " else ""
+            val prefix = if (entry.rolledBack) "[Undone] " else ""
+            Text(
+              text = "$prefix$tag${entry.summary}",
+              color = if (entry.rolledBack) TextMuted else TextPrimary,
+              fontSize = 11.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f)
+            )
+            if (!entry.rolledBack) {
+              TextButton(onClick = { onUndoAssistantAction(entry.entryId) }) {
+                Text("Undo", color = Color(0xFFFBBF24), fontSize = 11.sp)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 
   Surface(
     color = GlassCardBg,

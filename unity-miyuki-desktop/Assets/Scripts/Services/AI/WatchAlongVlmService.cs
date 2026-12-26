@@ -265,7 +265,11 @@ namespace JoyfulPascal.Desktop.AI
                     SystemPrompt = BuildWatchAlongSystemPrompt(Mode, isQuestion),
                     UserMessage = isQuestion ? $"Active window: \"{safeTitle}\". User asks: {question}" : $"Active window: \"{safeTitle}\". React briefly in 1 concise sentence to what is visible on screen.",
                     ImageBase64Jpeg = frame.ImageBase64Jpeg, ImageMimeType = "image/jpeg",
-                    Temperature = Math.Clamp(companion.temperature, 0.2f, 0.9f), MaxTokens = 160, MaxHistoryTurns = 0, LlmEnabled = true, TimeoutSeconds = 30
+                    Temperature = Math.Clamp(companion.temperature, 0.2f, 0.9f), MaxTokens = 160, MaxHistoryTurns = 0, LlmEnabled = true, TimeoutSeconds = 30,
+                    PersonaCacheSlotId = "watch_along",
+                    RequestPriority = isQuestion ? VramLeasePriority.High : VramLeasePriority.Low,
+                    ContextTaint = McpTaintContext.FromWatchAlong($"Window: {safeTitle}"),
+                    LeaseOwnerTag = "WatchAlongVlm"
                 };
 
                 LlmChatResponse resp = await _llmProvider.StreamChatAsync(req, null, ct);

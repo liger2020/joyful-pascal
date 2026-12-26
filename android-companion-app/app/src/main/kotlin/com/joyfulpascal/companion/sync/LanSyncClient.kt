@@ -3,6 +3,7 @@ package com.joyfulpascal.companion.sync
 import com.joyfulpascal.companion.data.CompanionSyncBundle
 import java.net.InetSocketAddress
 import java.net.Socket
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -20,7 +21,8 @@ data class LanSyncResult(
  */
 class LanSyncClient(
   private val connectTimeoutMs: Int = 5000,
-  private val readTimeoutMs: Int = 10000
+  private val readTimeoutMs: Int = 10000,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
   private val json = Json {
     ignoreUnknownKeys = true
@@ -31,7 +33,7 @@ class LanSyncClient(
     rawPairingUri: String,
     localBundle: CompanionSyncBundle,
     nowUtcMs: Long = System.currentTimeMillis()
-  ): Result<LanSyncResult> = withContext(Dispatchers.IO) {
+  ): Result<LanSyncResult> = withContext(ioDispatcher) {
     runCatching {
       val pairing = LanSyncPairingUri.parse(rawPairingUri, nowUtcMs).getOrThrow()
       val inetAddress = LanIpValidator.resolveLiteralInetAddressOrNull(pairing.host)

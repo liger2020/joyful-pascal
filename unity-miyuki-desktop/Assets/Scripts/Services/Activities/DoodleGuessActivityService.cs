@@ -443,7 +443,11 @@ namespace JoyfulPascal.Desktop.Activities
                             MaxTokens = 64,
                             MaxHistoryTurns = 0,
                             LlmEnabled = true,
-                            TimeoutSeconds = 12
+                            TimeoutSeconds = 12,
+                            PersonaCacheSlotId = "doodle",
+                            EnablePromptPrefixCache = false,
+                            RequestPriority = VramLeasePriority.Normal,
+                            LeaseOwnerTag = "DoodleGuess"
                         };
 
                         try

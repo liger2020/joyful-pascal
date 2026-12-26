@@ -91,17 +91,36 @@ fun AssistantActionConfirmCard(
 ) {
   val badge = badgeForKind(proposal.kind)
   val confirmText = confirmLabelForKind(proposal.kind)
+  val isTainted = proposal.taint.isTainted
+  val borderColor = if (isTainted) Color(0xFFF59E0B).copy(alpha = 0.85f) else MintAccent.copy(alpha = 0.65f)
 
   Surface(
     color = GlassBg,
     shape = RoundedCornerShape(16.dp),
-    border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.65f)),
+    border = BorderStroke(1.dp, borderColor),
     modifier = modifier.fillMaxWidth()
   ) {
     Column(
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+      if (isTainted) {
+        Surface(
+          color = Color(0xFF451A03).copy(alpha = 0.85f),
+          shape = RoundedCornerShape(8.dp),
+          border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.7f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Text(
+            text = "TAINT FIREWALL [${proposal.taint.sourceLabel}]: ${proposal.taint.provenanceSummary.ifBlank { "Untrusted context active" }}. Verify before confirming.",
+            color = Color(0xFFFCD34D),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+          )
+        }
+      }
+
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -110,13 +129,13 @@ fun AssistantActionConfirmCard(
         Icon(
           imageVector = iconForKind(proposal.kind),
           contentDescription = null,
-          tint = MintAccent,
+          tint = if (isTainted) Color(0xFFFBBF24) else MintAccent,
           modifier = Modifier.size(20.dp)
         )
         Column(modifier = Modifier.weight(1f)) {
           Text(
             text = "Assistant Action • $badge (1-Tap Confirm)",
-            color = MintAccent,
+            color = if (isTainted) Color(0xFFFBBF24) else MintAccent,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
           )
@@ -128,6 +147,15 @@ fun AssistantActionConfirmCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
+          proposal.dryRunPreview?.let { preview ->
+            Text(
+              text = "Dry-Run (${preview.targetStore}): ${preview.diffPreview}",
+              color = TextMuted,
+              fontSize = 10.5.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
         }
       }
 

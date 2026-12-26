@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.joyfulpascal.companion.ai.AndroidAssistantActionExecutor
 import com.joyfulpascal.companion.ai.AssistantActionExecutor
 import com.joyfulpascal.companion.ai.AssistantActionProposal
+import com.joyfulpascal.companion.ai.AssistantTaintContext
+import com.joyfulpascal.companion.ai.AssistantUndoEntry
 import com.joyfulpascal.companion.ai.CircadianRoutineSlot
 import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import com.joyfulpascal.companion.ai.CompanionReminder
@@ -45,7 +47,6 @@ import com.joyfulpascal.companion.data.RagQuizCard
 import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.sensors.PixelHapticsFeedback
 import com.joyfulpascal.companion.sync.LanSyncClient
-import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.ui.components.MiyukiBridgeScriptBuilder
 import com.joyfulpascal.companion.ui.components.SnapshotCapturedPayload
 import com.joyfulpascal.companion.ui.components.ThermalPerformanceMonitor
@@ -145,6 +146,7 @@ data class CompanionUiState(
   val pendingAssistantAction: AssistantActionProposal? = null,
   val assistantReminders: List<CompanionReminder> = emptyList(),
   val assistantQuickNotes: List<QuickNoteItem> = emptyList(),
+  val assistantUndoJournal: List<AssistantUndoEntry> = emptyList(),
   val chatHistoryState: ChatHistoryUiState = ChatHistoryUiState(),
   val bondState: CompanionBondState = CompanionBondState.createDefault(),
   val activeRoutineSlot: CircadianRoutineSlot = CompanionBondAndRoutineEngine.resolveSlot()
@@ -177,7 +179,6 @@ class MainScreenViewModel(
   private var saveSoundscapeJob: Job? = null
   private var gestureResetJob: Job? = null
   private var memoryExtractionJob: Job? = null
-  private var lanSyncJob: Job? = null
   private var lastTouchReactionMs: Long = 0L
   private var hasExplicitActivity: Boolean = false
   @Volatile private var hasUserToggledSoundscape: Boolean = false
@@ -339,6 +340,12 @@ class MainScreenViewModel(
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
     onBeforeSpeak = { singingController.stopSinging() },
     onYieldSiblingActivities = { generationJob?.cancel(); singingController.stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities() }
+  )
+  private val lanSyncDelegate = LanSyncDelegate(
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, lanSyncClient = lanSyncClient,
+    storyEngine = storyEngine, ragStudyEngine = ragStudyEngine, bondDelegate = bondDelegate, photoWall = photoWall,
+    wardrobe = wardrobe, debate = debate, viewportController = viewportController, uiState = _uiState,
+    onSyncWidgetSummaryCache = ::syncWidgetSummaryCache
   )
 
   init {
@@ -783,7 +790,9 @@ class MainScreenViewModel(
         }
 
         if (!isTouchAction) {
-          personalAssistantDelegate.onAssistantTurnCompleted(trimmed, lastRawText)
+          var turnTaint = if (ragContextChunks.isNotEmpty()) AssistantTaintContext.fromRag("${ragContextChunks.size} RAG study chunk(s)") else AssistantTaintContext.Clean
+          if (snapshotImageBitmap != null) turnTaint = AssistantTaintContext.combine(turnTaint, AssistantTaintContext.fromWatchAlong("Attached study image"))
+          personalAssistantDelegate.onAssistantTurnCompleted(trimmed, lastRawText, turnTaint)
         }
 
         if (snapshotSettings.ttsEnabled && _uiState.value.settings.ttsEnabled && currentCleanText.isNotBlank() && currentCleanText != "…") {
@@ -1135,6 +1144,7 @@ class MainScreenViewModel(
   }
 
   fun clearChatHistory() {
+    personalAssistantDelegate.clearSessionTaint()
     viewModelScope.launch { voiceManager.stopSpeaking(); generationJob?.cancel(); val fresh = repository.clearChatHistory(); _uiState.update { it.copy(messages = fresh) } }
   }
 
@@ -1221,121 +1231,11 @@ class MainScreenViewModel(
   }
 
   // ---------------------------------------------------------------------------
-  // Round 2.4-B Encrypted LAN QR Sync Controls
+  // Round 2.4-B Encrypted LAN QR Sync Controls (delegated to LanSyncDelegate)
   // ---------------------------------------------------------------------------
 
-  fun updateLanSyncUriDraft(uri: String) {
-    _uiState.update { it.copy(lanSyncUriDraft = uri) }
-  }
-
-  fun performLanSync(rawUri: String = _uiState.value.lanSyncUriDraft) {
-    if (_uiState.value.isLanSyncing) return
-    val trimmed = rawUri.trim()
-    if (trimmed.isEmpty()) {
-      _uiState.update { it.copy(lanSyncStatusText = "Enter or paste a miyuki-sync://v2 URI first.") }
-      return
-    }
-
-    lanSyncJob?.cancel()
-    lanSyncJob = viewModelScope.launch {
-      _uiState.update {
-        it.copy(
-          isLanSyncing = true,
-          lanSyncStatusText = "Connecting & authenticating via AES-256-CBC + HMAC-SHA256..."
-        )
-      }
-
-      val result = withContext(ioDispatcher) {
-        val localBundle = repository.exportSyncBundle()
-        lanSyncClient.syncWithDesktop(trimmed, localBundle).map { syncRes ->
-          val finalBundle = repository.applyMergedSyncBundleWithLocalCatchup(
-            merged = syncRes.mergedBundle,
-            exportedLocalBundle = localBundle
-          )
-          val finalReport = syncRes.report.copy(
-            memoriesCount = finalBundle.memoryBlocks.size,
-            chatMessagesCount = finalBundle.chatHistory.size,
-            focusDaysCount = finalBundle.resolveDailyFocusHistory().size,
-            ragDocumentsCount = finalBundle.ragDocuments.size,
-            photoDiaryCount = finalBundle.photoDiaryEntries.size,
-            creatorPacksCount = finalBundle.creatorPacks.size,
-            remindersCount = finalBundle.reminders.count { !it.deleted },
-            quickNotesCount = finalBundle.quickNotes.count { !it.deleted },
-            fsrsCardsCount = finalBundle.fsrsCards.size
-          )
-          LanSyncResult(mergedBundle = finalBundle, report = finalReport)
-        }
-      }
-
-      result.onSuccess { syncRes ->
-        val merged = syncRes.mergedBundle
-        val summary = syncRes.report.toSummaryString()
-        storyEngine.replaceStoredArcs(merged.storyArcs)
-        val syncedRoster = merged.characterRoster ?: withContext(ioDispatcher) { repository.loadRosterStore() }
-        val syncedRag = withContext(ioDispatcher) { repository.loadRagKnowledgeStore() }
-        val syncedPhotoDiary = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
-        val syncedModPacks = withContext(ioDispatcher) { repository.loadModPackStore() }
-        val syncedAssistantVault = withContext(ioDispatcher) { repository.loadAssistantVaultStore() }
-        val (syncedBondState, syncedRoutineSlot) = withContext(ioDispatcher) { bondDelegate.applySyncedBondState(merged.companionBondState) }
-        val syncedChatPage = withContext(ioDispatcher) { repository.loadChatHistoryPage(limit = 60) }
-        val displayedMessages = if (syncedChatPage.messages.isNotEmpty()) syncedChatPage.messages else merged.chatHistory
-        _uiState.update {
-          it.copy(
-            isLanSyncing = false,
-            settings = merged.settings,
-            messages = displayedMessages,
-            pinnedMemories = merged.pinnedMemories,
-            memoryBlocks = merged.memoryBlocks,
-            dailyFocusHistory = merged.resolveDailyFocusHistory(),
-            storyState = storyEngine.uiState.value,
-            bondState = syncedBondState,
-            activeRoutineSlot = syncedRoutineSlot,
-            characterRoster = syncedRoster,
-            ragDocuments = syncedRag.documents,
-            ragRemoteSummaries = syncedRag.syncedRemoteSummaries,
-            ragTotalChunkCount = syncedRag.documents.sumOf { doc -> doc.chunks.size },
-            ragChatContextEnabled = syncedRag.ragChatContextEnabled,
-            ragQuizCorrectCount = syncedRag.quizCorrectCount,
-            ragQuizTotalCount = syncedRag.quizTotalCount,
-            ragDueCardCount = ragStudyEngine.countDueCards(syncedRag),
-            photoDiaryEntries = syncedPhotoDiary.entries,
-            photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
-            installedModPacks = syncedModPacks.packs,
-            syncedRemoteModPacks = syncedModPacks.syncedRemotePacks,
-            assistantReminders = syncedAssistantVault.reminders,
-            assistantQuickNotes = syncedAssistantVault.quickNotes,
-            chatHistoryState = it.chatHistoryState.copy(
-              hasMoreOlder = syncedChatPage.hasMoreOlder,
-              totalMessageCount = maxOf(syncedChatPage.totalCount, displayedMessages.size)
-            ),
-            lanSyncStatusText = "Sync complete! $summary",
-            lanSyncLastSummary = summary,
-            statusBannerMessage = "LAN Sync complete: $summary"
-          )
-        }
-        syncWidgetSummaryCache()
-        photoWall.applySyncedState(merged.photoWallState, merged.memoryBlocks)
-        viewportController.applyBodyProportions(merged.settings.bodyProportions)
-        viewportController.setOutline(merged.settings.outlineEnabled)
-        viewportController.setWorkPeriod(merged.settings.workPeriod)
-        viewportController.setWeatherPreset(merged.settings.weatherPreset)
-        viewportController.setLiveliness(merged.settings.interactionLiveliness)
-        viewportController.setRenderStyle(merged.settings.avatarRenderStyle)
-        viewportController.setRoomStage(merged.settings.backdropPreset)
-        viewportController.setRoomRealismBlend(merged.settings.roomRealismBlend)
-        wardrobe.applySyncedState(merged.wardrobeStudioState)
-        debate.applySyncedState(merged.socraticDebateState)
-      }.onFailure { err ->
-        _uiState.update {
-          it.copy(
-            isLanSyncing = false,
-            lanSyncStatusText = "Sync failed: ${err.message ?: "Unknown error"}",
-            statusBannerMessage = "LAN Sync failed: ${err.message ?: "Connection error"}"
-          )
-        }
-      }
-    }
-  }
+  fun updateLanSyncUriDraft(uri: String) = lanSyncDelegate.updateLanSyncUriDraft(uri)
+  fun performLanSync(rawUri: String = _uiState.value.lanSyncUriDraft) = lanSyncDelegate.performLanSync(rawUri)
 
   fun importVrmaDanceFromUri(uri: Uri) {
     viewModelScope.launch {
@@ -1459,6 +1359,8 @@ class MainScreenViewModel(
   fun removeCreatorPack(packId: String) = creativeAndPackDelegate.removeCreatorPack(packId)
   fun confirmPendingAssistantAction() = personalAssistantDelegate.confirmPendingAction()
   fun dismissPendingAssistantAction() = personalAssistantDelegate.dismissPendingAction()
+  fun undoAssistantAction(entryId: String) = personalAssistantDelegate.undoAction(entryId)
+  fun undoLastAssistantAction() = personalAssistantDelegate.undoLastAction()
   fun toggleAssistantReminder(reminderId: String) = personalAssistantDelegate.toggleReminder(reminderId)
   fun deleteAssistantReminder(reminderId: String) = personalAssistantDelegate.deleteReminder(reminderId)
   fun toggleAssistantQuickNotePin(noteId: String) = personalAssistantDelegate.toggleQuickNotePin(noteId)
@@ -1511,7 +1413,7 @@ class MainScreenViewModel(
 
   override fun onCleared() {
     super.onCleared()
-    generationJob?.cancel(); lanSyncJob?.cancel()
+    generationJob?.cancel(); lanSyncDelegate.cancelJobs()
     rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()

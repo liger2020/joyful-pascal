@@ -52,6 +52,8 @@ namespace JoyfulPascal.Desktop
         public CompanionContext Context { get; private set; }
         public ICompanionStorage Storage { get; private set; }
         public ILlmProvider LlmProvider { get; private set; }
+        public IGpuVramBudgetScheduler VramBudgetScheduler { get; private set; }
+        public McpActionUndoJournal McpUndoJournal { get; private set; }
         public IVoiceSidecarManager VoiceSidecarManager { get; private set; }
         public ILmStudioProcessManager LmStudioManager { get; private set; }
         public ISttProvider SttProvider { get; private set; }
@@ -208,10 +210,43 @@ namespace JoyfulPascal.Desktop
             CompanionSettingsDto startupCompanion = Storage.LoadCompanionSettings();
             DesktopSettingsDto startupDesktop = Storage.LoadDesktopSettings();
 
-            LlmProvider = LlmProviderOverrideForTests ?? new LocalLlmClient(clock, new LocalPersonaFallback(clock), eventBus);
+            VramProfileKind startupVramProfile = VramProfileCatalog.ParseConfigString(startupDesktop.vramProfileMode);
+            int detectedVramMb = SystemInfo.graphicsMemorySize;
+            VramBudgetScheduler = new GpuVramBudgetScheduler(eventBus, clock, startupVramProfile, detectedVramMb)
+            {
+                PromptPrefixCacheEnabled = startupDesktop.vramPromptPrefixCacheEnabled
+            };
+
+            LlmProvider = LlmProviderOverrideForTests ?? new LocalLlmClient(clock, new LocalPersonaFallback(clock), eventBus, VramBudgetScheduler);
+            (LlmProvider as LocalLlmClient)?.AttachVramScheduler(VramBudgetScheduler);
             VoiceSidecarManager = SidecarManagerOverrideForTests ?? new LocalVoiceSidecarManager();
             LmStudioManager = LmStudioManagerOverrideForTests ?? new LmStudioProcessManager(LlmProvider, startupDesktop.lmStudioUrl);
             SttProvider = SttProviderOverrideForTests ?? new LocalWhisperSttClient(eventBus);
+
+            VramBudgetScheduler.RegisterSlot2UnloadHandler(async (modelId, ct) =>
+            {
+                DesktopSettingsDto latest = Storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
+                LlmBackendKind activeBackend = latest.ResolveLlmBackendKind();
+                if (activeBackend == LlmBackendKind.Ollama && LlmProvider is LocalLlmClient localClient)
+                {
+                    string targetModel = !string.IsNullOrWhiteSpace(modelId)
+                        ? modelId.Trim()
+                        : (latest.useDeepModelMode && !string.IsNullOrWhiteSpace(latest.deepStudyModel)
+                            ? latest.deepStudyModel.Trim()
+                            : (!string.IsNullOrWhiteSpace(latest.fastChatModel)
+                                ? latest.fastChatModel.Trim()
+                                : (latest.selectedModel ?? string.Empty).Trim()));
+                    if (string.IsNullOrWhiteSpace(targetModel)) return true;
+                    return await localClient.UnloadOllamaModelAsync(latest.ResolveActiveLlmUrl(), targetModel, ct);
+                }
+                if (activeBackend == LlmBackendKind.LmStudio && LmStudioManager is ILmStudioVramControl vramControl)
+                {
+                    LmStudioConnectResult unloadRes = await vramControl.UnloadModelAsync(modelId, ct);
+                    return unloadRes != null && unloadRes.Success;
+                }
+                // llama.cpp manages single-slot eviction inline via server slots without external CLI unload.
+                return true;
+            });
 
             VoiceSidecarManager.Configure(
                 VoiceProsodyMapper.ParseLanguage(startupDesktop.voiceLanguage),
@@ -222,6 +257,7 @@ namespace JoyfulPascal.Desktop
             Context = new CompanionContext(clock, eventBus, bridge, _windowAdapter, AvatarLoader);
             Context.RegisterService<ICompanionStorage>(Storage);
             Context.RegisterService<ILlmProvider>(LlmProvider);
+            Context.RegisterService<IGpuVramBudgetScheduler>(VramBudgetScheduler);
             Context.RegisterService<IVoiceSidecarManager>(VoiceSidecarManager);
             Context.RegisterService<ILmStudioProcessManager>(LmStudioManager);
             Context.RegisterService<ISttProvider>(SttProvider);
@@ -278,7 +314,8 @@ namespace JoyfulPascal.Desktop
             SingingService = new MiyukiSingingService(bridge, SoundscapeMixer, VoiceManager, eventBus);
             VirtualCameraService = new VirtualCameraOutputService(bridge, eventBus);
             CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
-            PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot);
+            McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
+            PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
             DoodleActivityService = new DoodleGuessActivityService(Storage, LlmProvider, bridge, BondAndRoutineService, eventBus);
             StudyTriviaService = new StudyTriviaActivityService(RagStudyService, bridge, BondAndRoutineService, eventBus);
@@ -329,6 +366,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(SingingService);
             Context.RegisterService(VirtualCameraService);
             Context.RegisterService(CreatorModPackService);
+            Context.RegisterService(McpUndoJournal);
             Context.RegisterService(PersonalAssistantService);
             Context.RegisterService(RpsActivityService);
             Context.RegisterService(DoodleActivityService);
@@ -463,6 +501,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(SttProvider as IDisposable);
             DisposeSafe(LlmProvider as IDisposable);
             DisposeSafe(LmStudioManager as IDisposable);
+            DisposeSafe(VramBudgetScheduler);
 
             _modules.Clear();
             IsInitialized = false;
@@ -494,7 +533,16 @@ namespace JoyfulPascal.Desktop
                     ? CancellationTokenSource.CreateLinkedTokenSource(_appCts.Token, ct)
                     : CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-                LmStudioConnectResult result = await LmStudioManager.StartServerAndLoadModelAsync(targetModel, linkedCts.Token);
+                LmStudioConnectResult result;
+                if (LmStudioManager is ILmStudioVramControl vramCtrl && VramBudgetScheduler != null)
+                {
+                    var loadOpts = new VramLoadOptions { ContextLength = VramBudgetScheduler.ActiveProfile.DefaultContextLength };
+                    result = await vramCtrl.StartServerAndLoadModelAsync(targetModel, loadOpts, linkedCts.Token);
+                }
+                else
+                {
+                    result = await LmStudioManager.StartServerAndLoadModelAsync(targetModel, linkedCts.Token);
+                }
                 if (_isShutDown || linkedCts.IsCancellationRequested)
                 {
                     return result;

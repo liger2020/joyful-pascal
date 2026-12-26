@@ -31,6 +31,8 @@ namespace JoyfulPascal.Desktop.AI
         public string EventLocation { get; set; } = string.Empty;
         public string NoteBody { get; set; } = string.Empty;
         public string Source { get; set; } = "local_llm";
+        public McpTaintContext Taint { get; set; } = McpTaintContext.Clean;
+        public McpDryRunPreview DryRunPreview { get; set; }
     }
 
     public sealed class AssistantActionExecutionResult
@@ -38,12 +40,18 @@ namespace JoyfulPascal.Desktop.AI
         public bool Success { get; }
         public string Summary { get; }
         public AssistantActionKind Kind { get; }
+        public string UndoEntryId { get; }
 
-        public AssistantActionExecutionResult(bool success, string summary, AssistantActionKind kind)
+        public AssistantActionExecutionResult(
+            bool success,
+            string summary,
+            AssistantActionKind kind,
+            string undoEntryId = null)
         {
             Success = success;
             Summary = summary ?? string.Empty;
             Kind = kind;
+            UndoEntryId = undoEntryId ?? string.Empty;
         }
     }
 

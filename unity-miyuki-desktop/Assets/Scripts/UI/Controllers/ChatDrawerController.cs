@@ -90,7 +90,7 @@ namespace JoyfulPascal.Desktop.UI
         public void OnClipboardActivated() => _ctx?.View?.ClipboardMenuRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         public void SyncFromState() => RebuildChatHistory();
         public void Tick(float dt) => UpdateSpeechBubbleTimer(dt);
-        public void Dispose() { CancelActiveChat(); _assistantActions.ClearCard(); }
+        public void Dispose() { CancelActiveChat(); _assistantActions.ClearCard(); _assistantActions.ClearSessionTaint(); }
 
         public int GetChatMessageCount() => _ctx?.Storage != null ? _ctx.Storage.LoadChatHistory().Count : 0;
 
@@ -214,10 +214,12 @@ namespace JoyfulPascal.Desktop.UI
             string streamedEmotion = "neutral";
             string streamedGesture = "Idle";
             LlmChatResponse response = null;
+            McpTaintContext turnTaint = McpTaintContext.Clean;
 
             try
             {
-                var request = BuildLlmRequest(trimmedPrompt);
+                var request = BuildLlmRequest(trimmedPrompt, isClipboardAssist);
+                turnTaint = request.ContextTaint ?? McpTaintContext.Clean;
                 if (_ctx.LlmProvider != null)
                 {
                     Action<string> handlePartialText = partialText =>
@@ -367,7 +369,7 @@ namespace JoyfulPascal.Desktop.UI
             long replyTimeMs = _ctx.CompanionContext?.Clock != null
                 ? _ctx.CompanionContext.Clock.UtcNowMs
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (!isClipboardAssist) _ctx.PersonalAssistantService?.EvaluateTurn(trimmedPrompt, response.RawText);
+            if (!isClipboardAssist) _ctx.PersonalAssistantService?.EvaluateTurn(trimmedPrompt, response.RawText, turnTaint);
             _ctx.Storage?.AppendChatMessage(new ChatMessageDto
             {
                 id = Guid.NewGuid().ToString("N"),
@@ -506,7 +508,7 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private LlmChatRequest BuildLlmRequest(string userPrompt)
+        private LlmChatRequest BuildLlmRequest(string userPrompt, bool isClipboardAssist = false)
         {
             IReadOnlyList<ChatMessageDto> stored = _ctx.Storage != null ? _ctx.Storage.LoadChatHistory() : Array.Empty<ChatMessageDto>();
             var turns = new List<LlmChatTurn>(Math.Min(12, stored.Count));
@@ -517,6 +519,11 @@ namespace JoyfulPascal.Desktop.UI
             CompanionSettingsDto cs = _ctx.CompanionSettings;
             IReadOnlyList<string> ragChunks = (_ctx.RagStudyService != null && _ctx.RagStudyService.IsRagChatContextEnabled)
                 ? _ctx.RagStudyService.BuildAugmentedPromptContext(userPrompt, 3) : null;
+            McpTaintContext taint = isClipboardAssist ? McpTaintContext.FromClipboard() : McpTaintContext.Clean;
+            if (ragChunks != null && ragChunks.Count > 0)
+                taint = McpTaintContext.Combine(taint, McpTaintContext.FromRag($"{ragChunks.Count} RAG study chunk(s)"));
+            if (stored.Count <= 1) _assistantActions.ClearSessionTaint();
+            taint = _assistantActions.RecordAndCombineTurnTaint(taint);
 
             return new LlmChatRequest
             {
@@ -528,7 +535,9 @@ namespace JoyfulPascal.Desktop.UI
                 MemoryBlocks = _ctx.Storage?.LoadMemoryBlocks(), RagContextChunks = ragChunks, History = turns,
                 CompanionStateContextLine = _ctx.BondAndRoutine?.BuildLlmContextLine(),
                 Temperature = cs != null ? cs.temperature : 0.65f, MaxTokens = cs != null ? cs.maxOutputTokens : 256,
-                LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive(), IncludeAssistantActions = true
+                LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive(), IncludeAssistantActions = true,
+                PersonaCacheSlotId = "chat", RequestPriority = VramLeasePriority.Interactive, ContextTaint = taint,
+                EnablePromptPrefixCache = ds == null || ds.vramPromptPrefixCacheEnabled, LeaseOwnerTag = "InteractiveChat"
             };
         }
 

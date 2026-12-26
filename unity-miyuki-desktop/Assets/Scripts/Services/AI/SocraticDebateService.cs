@@ -1147,7 +1147,11 @@ namespace JoyfulPascal.Desktop.AI
                     Temperature = Math.Clamp(comp?.temperature ?? 0.65f, 0.2f, 0.9f),
                     MaxTokens = 140,
                     LlmEnabled = true,
-                    TimeoutSeconds = 20
+                    TimeoutSeconds = 20,
+                    PersonaCacheSlotId = "debate",
+                    RequestPriority = VramLeasePriority.High,
+                    ContextTaint = ragChunks != null && ragChunks.Count > 0 ? McpTaintContext.FromRag("Socratic Debate citations") : McpTaintContext.Clean,
+                    LeaseOwnerTag = "SocraticDebate"
                 };
 
                 try

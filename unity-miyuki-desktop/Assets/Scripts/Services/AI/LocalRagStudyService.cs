@@ -361,7 +361,8 @@ namespace JoyfulPascal.Desktop.AI
                 {
                     BaseUrl = desktop.ResolveActiveLlmUrl(), BackendKind = desktop.ResolveLlmBackendKind(), Model = desktop.ResolveActiveChatModel(),
                     SystemPrompt = "You are Shiba Miyuki acting as a careful study coach. Answer using ONLY the provided Study Material Context and cite [File §Section] inline. Start with [emotion:happy][gesture:Nod].",
-                    UserMessage = question.Trim(), RagContextChunks = contextLines, Temperature = 0.25f, MaxTokens = 260, MaxHistoryTurns = 0, LlmEnabled = true
+                    UserMessage = question.Trim(), RagContextChunks = contextLines, Temperature = 0.25f, MaxTokens = 260, MaxHistoryTurns = 0, LlmEnabled = true,
+                    PersonaCacheSlotId = "study", RequestPriority = VramLeasePriority.Normal, ContextTaint = McpTaintContext.FromRag(), LeaseOwnerTag = "LocalRagStudy"
                 };
                 try
                 {
@@ -405,7 +406,8 @@ namespace JoyfulPascal.Desktop.AI
                 {
                     BaseUrl = desktop.ResolveActiveLlmUrl(), BackendKind = desktop.ResolveLlmBackendKind(), Model = desktop.ResolveActiveChatModel(),
                     SystemPrompt = "Summarize the key study points from the provided document excerpts in 3 concise bullets with [File §Section] citations. Start with [emotion:happy][gesture:Think].",
-                    UserMessage = $"Summarize {doc.fileName}", RagContextChunks = sampled, Temperature = 0.3f, MaxTokens = 260, MaxHistoryTurns = 0, LlmEnabled = true
+                    UserMessage = $"Summarize {doc.fileName}", RagContextChunks = sampled, Temperature = 0.3f, MaxTokens = 260, MaxHistoryTurns = 0, LlmEnabled = true,
+                    PersonaCacheSlotId = "study", RequestPriority = VramLeasePriority.Normal, ContextTaint = McpTaintContext.FromRag($"Summary of {doc.fileName}"), LeaseOwnerTag = "LocalRagSummary"
                 };
                 try
                 {

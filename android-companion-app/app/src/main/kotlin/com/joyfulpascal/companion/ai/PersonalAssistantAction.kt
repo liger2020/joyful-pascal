@@ -62,7 +62,9 @@ data class AssistantActionProposal(
   val eventDurationMinutes: Int = 60,
   val eventLocation: String = "",
   val noteBody: String = "",
-  val source: String = "gemini_nano"
+  val source: String = "gemini_nano",
+  val taint: AssistantTaintContext = AssistantTaintContext.Clean,
+  val dryRunPreview: AssistantDryRunPreview? = null
 )
 
 data class AssistantActionExecutionResult(

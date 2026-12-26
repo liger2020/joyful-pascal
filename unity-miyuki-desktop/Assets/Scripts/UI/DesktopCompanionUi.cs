@@ -330,6 +330,7 @@ namespace JoyfulPascal.Desktop.UI
                 ds.neuralTtsUrl,
                 ds.voiceVoxUrl);
             (_ctx.LmStudioManager as LmStudioProcessManager)?.ConfigureBaseUrl(ds.lmStudioUrl);
+            if (_ctx.VramBudgetScheduler != null) { _ctx.VramBudgetScheduler.ConfigureProfile(VramProfileCatalog.ParseConfigString(ds.vramProfileMode)); _ctx.VramBudgetScheduler.PromptPrefixCacheEnabled = ds.vramPromptPrefixCacheEnabled; }
 
             _ctx.AutonomyController?.ConfigureFromSettings(ds);
             _ctx.PomodoroController?.Configure(
@@ -463,6 +464,7 @@ namespace JoyfulPascal.Desktop.UI
             SubscribeBus<MemoryMindMapUpdatedEvent>(bus, _memoryMcpCtrl.HandleMemoryMindMapUpdated);
             SubscribeBus<McpConsentRequestedEvent>(bus, _memoryMcpCtrl.HandleMcpConsentRequested);
             SubscribeBus<McpBridgeStateChangedEvent>(bus, _memoryMcpCtrl.HandleMcpBridgeStateChanged);
+            SubscribeBus<VramBudgetChangedEvent>(bus, _settingsCtrl.HandleVramBudgetChanged);
             SubscribeBus<LanSyncStateChangedEvent>(bus, _lanSyncCtrl.HandleLanSyncStateChanged);
             SubscribeBus<LlmStatusChangedEvent>(bus, HandleLlmStatusChanged);
             SubscribeBus<VoiceEngineStatusChangedEvent>(bus, HandleVoiceEngineStatusChanged);

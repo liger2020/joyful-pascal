@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "featureId": "U14",
+  "description": "Shared Desktop C# and Android Kotlin contract vectors for 3-Slot VRAM Budget Scheduler, Pinned-RAM KV-Cache prefix slots, and Taint-Tracked Local MCP 2.0 Firewall + Undo Journal.",
+  "vramProfiles": [
+    {
+      "configKey": "12GB_Desktop",
+      "displayLabel": "12 GB Desktop (Concurrent Burst)",
+      "totalVramGb": 12.0,
+      "slot1RenderReserveGb": 2.4,
+      "slot2BrainBudgetGb": 4.5,
+      "slot3BurstBudgetGb": 2.8,
+      "parkSlot2OnBurst": false,
+      "defaultContextLength": 8192,
+      "pinnedRamKvCacheBudgetMb": 2048
+    },
+    {
+      "configKey": "8GB_Laptop",
+      "displayLabel": "8 GB Laptop (Park Brain on Burst)",
+      "totalVramGb": 8.0,
+      "slot1RenderReserveGb": 1.8,
+      "slot2BrainBudgetGb": 2.8,
+      "slot3BurstBudgetGb": 2.6,
+      "parkSlot2OnBurst": true,
+      "defaultContextLength": 4096,
+      "pinnedRamKvCacheBudgetMb": 1536
+    },
+    {
+      "configKey": "6GB_Longevity",
+      "displayLabel": "6 GB Longevity (Strict Park)",
+      "totalVramGb": 6.0,
+      "slot1RenderReserveGb": 1.3,
+      "slot2BrainBudgetGb": 1.8,
+      "slot3BurstBudgetGb": 1.2,
+      "parkSlot2OnBurst": true,
+      "defaultContextLength": 2048,
+      "pinnedRamKvCacheBudgetMb": 1024
+    }
+  ],
+  "personaPrefixCacheSlots": [
+    { "slotKey": "chat", "llamaCppSlotId": 0 },
+    { "slotKey": "debate", "llamaCppSlotId": 1 },
+    { "slotKey": "study", "llamaCppSlotId": 2 },
+    { "slotKey": "watch_along", "llamaCppSlotId": 3 },
+    { "slotKey": "memory", "llamaCppSlotId": 4 },
+    { "slotKey": "tactile", "llamaCppSlotId": 5 }
+  ],
+  "priorityOrderDescending": [
+    { "name": "Interactive", "rank": 40 },
+    { "name": "High", "rank": 30 },
+    { "name": "Normal", "rank": 20 },
+    { "name": "Low", "rank": 10 },
+    { "name": "Background", "rank": 0 }
+  ],
+  "taintLevels": [
+    { "name": "Clean", "isTainted": false, "auditLabel": "" },
+    { "name": "UntrustedRagChunk", "isTainted": true, "auditLabel": "RAG_STUDY_CONTEXT" },
+    { "name": "WatchAlongScreen", "isTainted": true, "auditLabel": "WATCH_ALONG_SCREEN" },
+    { "name": "ExternalMcpOutput", "isTainted": true, "auditLabel": "EXTERNAL_MCP_OUTPUT" },
+    { "name": "ClipboardInput", "isTainted": true, "auditLabel": "CLIPBOARD_INPUT" }
+  ],
+  "mcpTaintPolicyMatrix": [
+    {
+      "scope": "ReadOnly",
+      "storedDecision": "AllowReadOnly",
+      "taintLevel": "Clean",
+      "expectedOutcome": "AutoExecute",
+      "requiresConfirmation": false,
+      "taintDowngraded": false
+    },
+    {
+      "scope": "ReadOnly",
+      "storedDecision": "AllowReadOnly",
+      "taintLevel": "UntrustedRagChunk",
+      "expectedOutcome": "AskBeforeRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": true
+    },
+    {
+      "scope": "ReadOnly",
+      "storedDecision": "AllowReadOnly",
+      "taintLevel": "WatchAlongScreen",
+      "expectedOutcome": "AskBeforeRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": true
+    },
+    {
+      "scope": "ReadOnly",
+      "storedDecision": "AllowReadOnly",
+      "taintLevel": "ClipboardInput",
+      "expectedOutcome": "AskBeforeRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": true
+    },
+    {
+      "scope": "ReadOnly",
+      "storedDecision": "AskBeforeRun",
+      "taintLevel": "Clean",
+      "expectedOutcome": "AskBeforeRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": false
+    },
+    {
+      "scope": "ReadOnly",
+      "storedDecision": "Deny",
+      "taintLevel": "Clean",
+      "expectedOutcome": "Deny",
+      "requiresConfirmation": false,
+      "taintDowngraded": false
+    },
+    {
+      "scope": "ReadWrite",
+      "storedDecision": "AskBeforeRun",
+      "taintLevel": "Clean",
+      "expectedOutcome": "AskBeforeRunWithDryRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": false
+    },
+    {
+      "scope": "ReadWrite",
+      "storedDecision": "AllowReadOnly",
+      "taintLevel": "Clean",
+      "expectedOutcome": "AskBeforeRunWithDryRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": false
+    },
+    {
+      "scope": "ReadWrite",
+      "storedDecision": "AskBeforeRun",
+      "taintLevel": "UntrustedRagChunk",
+      "expectedOutcome": "AskBeforeRunWithTaintWarningAndDryRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": true
+    },
+    {
+      "scope": "ReadWrite",
+      "storedDecision": "AskBeforeRun",
+      "taintLevel": "ClipboardInput",
+      "expectedOutcome": "AskBeforeRunWithTaintWarningAndDryRun",
+      "requiresConfirmation": true,
+      "taintDowngraded": true
+    },
+    {
+      "scope": "ReadWrite",
+      "storedDecision": "Deny",
+      "taintLevel": "UntrustedRagChunk",
+      "expectedOutcome": "Deny",
+      "requiresConfirmation": false,
+      "taintDowngraded": false
+    }
+  ],
+  "undoJournalLimits": {
+    "maxEntries": 32,
+    "maxFileUndoBytes": 262144,
+    "requireSha256PreconditionMatch": true
+  }
+}

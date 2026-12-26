@@ -681,7 +681,11 @@ namespace JoyfulPascal.Desktop.Creative
                     LlmEnabled = true,
                     PreferBilingualJapanese = preferJa,
                     TimeoutSeconds = 2,
-                    Temperature = 0.70f
+                    Temperature = 0.70f,
+                    PersonaCacheSlotId = "photo_wall",
+                    EnablePromptPrefixCache = false,
+                    RequestPriority = VramLeasePriority.Low,
+                    LeaseOwnerTag = "LivingPhotoWall"
                 };
 
                 Task<LlmChatResponse> llmTask = _llmProvider.StreamChatAsync(req, null, cts.Token);

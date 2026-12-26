@@ -20,7 +20,29 @@ namespace JoyfulPascal.Desktop.UI
         private GameObject _cardRoot;
         private Button _confirmButton;
         private Button _dismissButton;
+        private string _lastUndoEntryId = string.Empty;
+        private string _lastUndoSummary = string.Empty;
         private int _visibleMessageLimit = DefaultVisibleMessages;
+        private readonly System.Collections.Generic.Queue<McpTaintContext> _recentTurnTaints = new System.Collections.Generic.Queue<McpTaintContext>();
+        private const int TaintHistoryWindowTurns = 12;
+
+        public McpTaintContext RecordAndCombineTurnTaint(McpTaintContext currentTurnTaint)
+        {
+            McpTaintContext cleanCurrent = currentTurnTaint ?? McpTaintContext.Clean;
+            McpTaintContext combined = cleanCurrent;
+            foreach (McpTaintContext prior in _recentTurnTaints)
+            {
+                combined = McpTaintContext.Combine(combined, prior);
+            }
+            _recentTurnTaints.Enqueue(cleanCurrent);
+            while (_recentTurnTaints.Count > TaintHistoryWindowTurns)
+            {
+                _recentTurnTaints.Dequeue();
+            }
+            return combined;
+        }
+
+        public void ClearSessionTaint() => _recentTurnTaints.Clear();
 
         public GameObject CardRoot => _cardRoot;
         public Button ConfirmButton => _confirmButton;
@@ -81,7 +103,11 @@ namespace JoyfulPascal.Desktop.UI
 
             PersonalAssistantActionService service = _ctx.PersonalAssistantService;
             AssistantActionProposal proposal = service?.PendingProposal;
-            if (proposal == null) return;
+            if (proposal == null)
+            {
+                RenderRecentUndoBannerIfAny(parent);
+                return;
+            }
 
             Image card = DesktopUiTheme.CreatePanel(
                 "AssistantActionConfirmCard",
@@ -100,15 +126,32 @@ namespace JoyfulPascal.Desktop.UI
             vlg.childControlHeight = true;
 
             string badge = FormatBadge(proposal.Kind);
+            bool isTainted = proposal.Taint != null && proposal.Taint.IsTainted;
             DesktopUiTheme.CreateText(
                 "ActionBadge",
                 card.transform,
                 _ctx.Theme,
-                $"ASSISTANT ACTION  •  {badge} (1-TAP CONFIRM)",
+                isTainted
+                    ? $"ASSISTANT ACTION  •  {badge}  •  TAINT: {proposal.Taint.SourceLabel}"
+                    : $"ASSISTANT ACTION  •  {badge} (1-TAP CONFIRM)",
                 9.5f,
-                DesktopUiTheme.AccentCyan,
+                isTainted ? DesktopUiTheme.AccentAmber : DesktopUiTheme.AccentCyan,
                 TextAlignmentOptions.MidlineLeft,
                 FontStyles.Bold);
+
+            if (isTainted)
+            {
+                DesktopUiTheme.CreateText(
+                    "ActionTaintWarning",
+                    card.transform,
+                    _ctx.Theme,
+                    $"Untrusted context active ({proposal.Taint.ProvenanceSummary}). Verify before confirming.",
+                    9.3f,
+                    DesktopUiTheme.AccentAmber,
+                    TextAlignmentOptions.TopLeft,
+                    FontStyles.Bold,
+                    wrap: true);
+            }
 
             DesktopUiTheme.CreateText(
                 "ActionSummary",
@@ -120,6 +163,20 @@ namespace JoyfulPascal.Desktop.UI
                 TextAlignmentOptions.TopLeft,
                 FontStyles.Normal,
                 wrap: true);
+
+            if (proposal.DryRunPreview != null && !string.IsNullOrWhiteSpace(proposal.DryRunPreview.ProposedDiffPreview))
+            {
+                DesktopUiTheme.CreateText(
+                    "ActionDryRunDiff",
+                    card.transform,
+                    _ctx.Theme,
+                    $"Dry-Run: {proposal.DryRunPreview.ProposedDiffPreview}",
+                    9.5f,
+                    DesktopUiTheme.TextMuted,
+                    TextAlignmentOptions.TopLeft,
+                    FontStyles.Normal,
+                    wrap: true);
+            }
 
             RectTransform btnRow = DesktopUiTheme.CreateRow("ActionButtons", card.transform, 6f);
             var rowLe = btnRow.gameObject.AddComponent<LayoutElement>();
@@ -160,13 +217,68 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (_ctx == null || _ctx.IsShutdown || _ctx.PersonalAssistantService == null) return;
             AssistantActionExecutionResult result = _ctx.PersonalAssistantService.ConfirmPendingAction();
+            _lastUndoEntryId = result.Success ? result.UndoEntryId : string.Empty;
+            _lastUndoSummary = result.Success ? result.Summary : string.Empty;
             ClearCard();
             _ctx.RebuildTasksAndReminders();
+            _ctx.RebuildChatHistory();
             _ctx.ShowSpeechBubble(
                 result.Summary,
                 result.Success ? "happy" : "relaxed",
                 result.Success ? "Nod" : "Think",
                 autoHide: true);
+        }
+
+        private void RenderRecentUndoBannerIfAny(Transform parent)
+        {
+            if (string.IsNullOrEmpty(_lastUndoEntryId) || _ctx?.PersonalAssistantService == null) return;
+            if (_ctx.McpUndoJournal != null)
+            {
+                var recent = _ctx.McpUndoJournal.GetRecentEntries(16);
+                bool stillActive = false;
+                for (int i = 0; i < recent.Count; i++)
+                {
+                    if (string.Equals(recent[i].entryId, _lastUndoEntryId, StringComparison.Ordinal) && !recent[i].rolledBack)
+                    {
+                        stillActive = true;
+                        break;
+                    }
+                }
+                if (!stillActive)
+                {
+                    _lastUndoEntryId = string.Empty;
+                    _lastUndoSummary = string.Empty;
+                    return;
+                }
+            }
+            Image card = DesktopUiTheme.CreatePanel(
+                "AssistantUndoBanner",
+                parent,
+                _ctx.Theme.RoundedPanelSprite,
+                DesktopUiTheme.PanelCardBg,
+                raycastTarget: false);
+            _cardRoot = card.gameObject;
+            var uVlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
+            uVlg.padding = new RectOffset(8, 8, 5, 5);
+            uVlg.childForceExpandWidth = true;
+            uVlg.childForceExpandHeight = false;
+            uVlg.childControlWidth = true;
+            uVlg.childControlHeight = true;
+            RectTransform row = DesktopUiTheme.CreateRow("UndoRow", card.transform, 6f, 24f);
+            TextMeshProUGUI lbl = DesktopUiTheme.CreateText(
+                "UndoSummary", row, _ctx.Theme, $"Saved: {_lastUndoSummary}", 9.8f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, wrap: true);
+            lbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            string capturedId = _lastUndoEntryId;
+            Button undoBtn = DesktopUiTheme.CreateButton("AssistantUndoBtn", row, _ctx.Theme, "Undo", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.8f, 54f, 22f, true, out _);
+            undoBtn.onClick.AddListener(() =>
+            {
+                McpUndoResult undoRes = _ctx.PersonalAssistantService.UndoAction(capturedId);
+                _lastUndoEntryId = string.Empty;
+                _lastUndoSummary = string.Empty;
+                ClearCard();
+                _ctx.RebuildTasksAndReminders();
+                _ctx.ShowSpeechBubble(undoRes.Summary, undoRes.Success ? "relaxed" : "neutral", "Nod", autoHide: true);
+            });
         }
 
         private void HandleDismissClicked()

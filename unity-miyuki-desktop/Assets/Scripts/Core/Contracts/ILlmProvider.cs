@@ -97,6 +97,14 @@ namespace JoyfulPascal.Desktop.AI
         public IReadOnlyList<string> RagContextChunks { get; set; }
         public string CompanionStateContextLine { get; set; }
         public int TimeoutSeconds { get; set; }
+
+        // U14 3-Slot VRAM Budget Scheduler & Taint Provenance metadata
+        public string PersonaCacheSlotId { get; set; } = "chat";
+        public VramLeasePriority RequestPriority { get; set; } = VramLeasePriority.Normal;
+        public McpTaintContext ContextTaint { get; set; } = McpTaintContext.Clean;
+        public bool EnablePromptPrefixCache { get; set; } = true;
+        public int TargetContextLength { get; set; }
+        public string LeaseOwnerTag { get; set; } = "LocalLlm";
     }
 
     /// <summary>
