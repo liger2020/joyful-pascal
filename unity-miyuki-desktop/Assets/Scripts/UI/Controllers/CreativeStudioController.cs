@@ -149,10 +149,13 @@ namespace JoyfulPascal.Desktop.UI
                 SyncMvLiveStatusIfChanged(v, _ctx.MusicVideoDirectorService);
             }
 
-            if (_activeTab == 3 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio &&
-                _ctx.VirtualCameraService != null && _ctx.VirtualCameraService.IsRunning)
+            if (_activeTab == 3 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio)
             {
-                _broadcastSection?.SyncVirtualCameraControls();
+                if (_ctx.VirtualCameraService != null && _ctx.VirtualCameraService.IsRunning)
+                {
+                    _broadcastSection?.SyncVirtualCameraControls();
+                }
+                _broadcastSection?.SyncAudioStemControlsThrottled(dt);
             }
 
             WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;

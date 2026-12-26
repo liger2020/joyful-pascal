@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -26,14 +27,34 @@ namespace JoyfulPascal.Miyuki.Core
             public Action<bool> SetIsRenderingOverlaySsaa;
         }
 
+        public readonly struct CleanCaptureCameraOverride
+        {
+            public readonly Vector3 Position;
+            public readonly Quaternion Rotation;
+            public readonly float FieldOfView;
+
+            public CleanCaptureCameraOverride(Vector3 position, Quaternion rotation, float fieldOfView)
+            {
+                Position = position;
+                Rotation = rotation;
+                FieldOfView = Mathf.Clamp(fieldOfView, 12f, 75f);
+            }
+        }
+
         public static bool RenderCleanFrameToTarget(
             in CleanCaptureContext ctx,
             RenderTexture targetRt,
-            CleanCaptureBackgroundMode bgMode)
+            CleanCaptureBackgroundMode bgMode,
+            CleanCaptureCameraOverride? cameraOverride = null)
         {
             Camera baseWorldCam = ctx.BaseWorldCam != null ? ctx.BaseWorldCam : Camera.main;
             if (baseWorldCam == null || targetRt == null) return false;
             if (!targetRt.IsCreated() && !targetRt.Create()) return false;
+
+            Transform camTf = baseWorldCam.transform;
+            Vector3 prevCamPos = camTf.position;
+            Quaternion prevCamRot = camTf.rotation;
+            float prevCamFov = baseWorldCam.fieldOfView;
 
             UniversalAdditionalCameraData urpCam = baseWorldCam.GetComponent<UniversalAdditionalCameraData>();
             Camera uiOverlayCam = null;
@@ -68,8 +89,10 @@ namespace JoyfulPascal.Miyuki.Core
             bool prevRenderingOverlaySsaa = ctx.GetIsRenderingOverlaySsaa != null && ctx.GetIsRenderingOverlaySsaa();
             float prevOverlaySsaaActive = Shader.GetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive);
             bool prevBackdropArHidden = ctx.BackdropController != null && ctx.BackdropController.IsArHidden;
-            bool separateStudioBackdrop = ctx.StudioBackdrop != null && (ctx.BackdropController == null || !ReferenceEquals(ctx.StudioBackdrop, ctx.BackdropController.gameObject));
+            GameObject backdropGo = ctx.BackdropController != null ? ctx.BackdropController.gameObject : null;
+            bool separateStudioBackdrop = ctx.StudioBackdrop != null && (backdropGo == null || !ReferenceEquals(ctx.StudioBackdrop, backdropGo));
             bool prevStudioBackdropActive = separateStudioBackdrop && ctx.StudioBackdrop.activeSelf;
+            List<Renderer> hiddenStrayBackdropRenderers = null;
             bool prevShadowCatcherActive = ctx.ShadowCatcherPlane != null && ctx.ShadowCatcherPlane.activeSelf;
             bool prevContactShadowCaptureHidden = ctx.ContactShadow != null && ctx.ContactShadow.IsCaptureHidden;
             bool prevWeatherCaptureHidden = ctx.EnvironmentDirector != null && ctx.EnvironmentDirector.IsWeatherCaptureHidden;
@@ -112,6 +135,22 @@ namespace JoyfulPascal.Miyuki.Core
                         ctx.EnvironmentDirector.SetWeatherCaptureHidden(true);
                     }
 
+                    // Suppress any remaining active Renderers under the backdrop root (e.g., sibling
+                    // clickable room interactables, floating posters, or props) without calling SetActive(false)
+                    // so component OnDisable lifecycles on ContactShadow / Weather stay undisturbed.
+                    if (backdropGo != null)
+                    {
+                        Renderer[] remaining = backdropGo.GetComponentsInChildren<Renderer>(includeInactive: false);
+                        for (int i = 0; i < remaining.Length; i++)
+                        {
+                            Renderer r = remaining[i];
+                            if (r == null || !r.enabled) continue;
+                            hiddenStrayBackdropRenderers ??= new List<Renderer>(8);
+                            hiddenStrayBackdropRenderers.Add(r);
+                            r.enabled = false;
+                        }
+                    }
+
                     baseWorldCam.clearFlags = CameraClearFlags.SolidColor;
                     baseWorldCam.backgroundColor = bgMode switch
                     {
@@ -141,6 +180,14 @@ namespace JoyfulPascal.Miyuki.Core
                     Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
                 }
 
+                if (cameraOverride.HasValue)
+                {
+                    CleanCaptureCameraOverride ov = cameraOverride.Value;
+                    camTf.position = ov.Position;
+                    camTf.rotation = ov.Rotation;
+                    baseWorldCam.fieldOfView = ov.FieldOfView;
+                }
+
                 baseWorldCam.targetTexture = targetRt;
                 RenderTexture.active = targetRt;
                 baseWorldCam.Render();
@@ -148,6 +195,12 @@ namespace JoyfulPascal.Miyuki.Core
             }
             finally
             {
+                if (cameraOverride.HasValue)
+                {
+                    camTf.position = prevCamPos;
+                    camTf.rotation = prevCamRot;
+                    baseWorldCam.fieldOfView = prevCamFov;
+                }
                 baseWorldCam.targetTexture = prevTargetTex;
                 RenderTexture.active = prevActiveRt;
                 baseWorldCam.cullingMask = prevCullingMask;
@@ -157,6 +210,16 @@ namespace JoyfulPascal.Miyuki.Core
                 if (urpCam != null)
                 {
                     urpCam.renderPostProcessing = prevRenderPost;
+                }
+                if (hiddenStrayBackdropRenderers != null)
+                {
+                    for (int i = 0; i < hiddenStrayBackdropRenderers.Count; i++)
+                    {
+                        if (hiddenStrayBackdropRenderers[i] != null)
+                        {
+                            hiddenStrayBackdropRenderers[i].enabled = true;
+                        }
+                    }
                 }
                 if (ctx.BackdropController != null)
                 {

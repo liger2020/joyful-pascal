@@ -10,6 +10,7 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Creative;
 using JoyfulPascal.Desktop.Desktop;
+using JoyfulPascal.Desktop.Platform.Win32;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
@@ -88,6 +89,7 @@ namespace JoyfulPascal.Desktop
         public FullDuplexVoiceService FullDuplexVoiceService { get; private set; }
         public MiyukiSingingService SingingService { get; private set; }
         public VirtualCameraOutputService VirtualCameraService { get; private set; }
+        public AudioStemRoutingService AudioStemRoutingService { get; private set; }
         public CreatorModPackService CreatorModPackService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
@@ -135,6 +137,7 @@ namespace JoyfulPascal.Desktop
             FullDuplexVoiceService?.Tick(dt);
             SingingService?.Tick(dt);
             VirtualCameraService?.Tick(dt);
+            AudioStemRoutingService?.Tick(dt);
             PersonalAssistantService?.Tick(dt);
             BondAndRoutineService?.Tick(dt);
             RpsActivityService?.Tick(dt);
@@ -312,7 +315,17 @@ namespace JoyfulPascal.Desktop
                 () => CompanionUi,
                 eventBus);
             SingingService = new MiyukiSingingService(bridge, SoundscapeMixer, VoiceManager, eventBus);
-            VirtualCameraService = new VirtualCameraOutputService(bridge, eventBus);
+            VirtualCameraService = new VirtualCameraOutputService(
+                bridge,
+                eventBus,
+                primaryTextureSinkOverride: new Win32SpoutDx11TextureSink(setAsActiveSender: true),
+                closeupTextureSinkOverride: new Win32SpoutDx11TextureSink(setAsActiveSender: false),
+                ownsTextureSinks: true);
+            AudioStemRoutingService = new AudioStemRoutingService(
+                audioSink: new Win32AudioStemSink(),
+                eventBus: eventBus,
+                sapiFallbackProbe: () => (VoiceManager != null && VoiceManager.LastPlaybackUsedSapiFallback) ||
+                                         (_voiceProvider != null && _voiceProvider.IsSpeaking));
             CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
@@ -365,6 +378,8 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(FullDuplexVoiceService);
             Context.RegisterService(SingingService);
             Context.RegisterService(VirtualCameraService);
+            Context.RegisterService(AudioStemRoutingService);
+            Context.RegisterService<IAudioStemRouter>(AudioStemRoutingService);
             Context.RegisterService(CreatorModPackService);
             Context.RegisterService(McpUndoJournal);
             Context.RegisterService(PersonalAssistantService);
@@ -401,6 +416,7 @@ namespace JoyfulPascal.Desktop
                 _modules[i].Initialize(Context);
                 _initializedModuleCount = i + 1;
             }
+            AudioStemRoutingService?.AttachToHosts(VoiceManager, SingingService, SoundscapeMixer);
 
             if (bridge != null)
             {
@@ -480,6 +496,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(BondAndRoutineService);
             DisposeSafe(InteractiveRoomService);
             DisposeSafe(TactileReactionService);
+            DisposeSafe(AudioStemRoutingService);
             DisposeSafe(VirtualCameraService);
             DisposeSafe(SingingService);
             DisposeSafe(FullDuplexVoiceService);

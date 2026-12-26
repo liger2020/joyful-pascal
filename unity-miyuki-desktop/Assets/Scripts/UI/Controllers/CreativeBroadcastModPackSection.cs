@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Creative;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
@@ -16,9 +17,18 @@ namespace JoyfulPascal.Desktop.UI
     /// </summary>
     internal sealed class CreativeBroadcastModPackSection
     {
+        private static readonly AudioStemKind[] AllStems =
+        {
+            AudioStemKind.Voice,
+            AudioStemKind.Singing,
+            AudioStemKind.Music,
+            AudioStemKind.Ambience
+        };
+
         private readonly DesktopUiControllerContext _ctx;
-        private readonly List<Action> _busUnsubs = new List<Action>(2);
+        private readonly List<Action> _busUnsubs = new List<Action>(3);
         private bool _hasProbedDriver;
+        private float _stemUiRefreshTimer;
 
         public CreativeBroadcastModPackSection(DesktopUiControllerContext context)
         {
@@ -31,12 +41,34 @@ namespace JoyfulPascal.Desktop.UI
 
             v.VcamToggleButton?.onClick.AddListener(OnToggleVirtualCamClicked);
             v.VcamCopyUrlButton?.onClick.AddListener(OnCopyObsUrlClicked);
+            v.VcamSpoutToggleButton?.onClick.AddListener(OnToggleSpoutZeroCopyClicked);
+            v.VcamDualCamToggleButton?.onClick.AddListener(OnToggleDualCamClicked);
             v.ModPackImportButton?.onClick.AddListener(OnImportModPackClicked);
 
             foreach (var kvp in v.VcamBgButtons)
             {
                 CleanCaptureBackgroundMode mode = kvp.Key;
                 kvp.Value?.onClick.AddListener(() => OnSelectBackgroundMode(mode));
+            }
+            foreach (var kvp in v.VcamPresetButtons)
+            {
+                string presetId = kvp.Key;
+                kvp.Value?.onClick.AddListener(() => OnSelectResolutionPreset(presetId));
+            }
+            foreach (var kvp in v.StemMuteButtons)
+            {
+                AudioStemKind kind = kvp.Key;
+                kvp.Value?.onClick.AddListener(() => OnToggleStemMute(kind));
+            }
+            foreach (var kvp in v.StemSoloButtons)
+            {
+                AudioStemKind kind = kvp.Key;
+                kvp.Value?.onClick.AddListener(() => OnToggleStemSolo(kind));
+            }
+            foreach (var kvp in v.StemDeviceButtons)
+            {
+                AudioStemKind kind = kvp.Key;
+                kvp.Value?.onClick.AddListener(() => OnCycleStemDevice(kind));
             }
 
             if (_ctx.EventBus != null)
@@ -45,13 +77,19 @@ namespace JoyfulPascal.Desktop.UI
                 {
                     if (_ctx != null && !_ctx.IsShutdown) SyncVirtualCameraControls();
                 };
+                Action<AudioStemStateChangedEvent> onStem = _ =>
+                {
+                    if (_ctx != null && !_ctx.IsShutdown) SyncAudioStemControls();
+                };
                 Action<CreatorModPacksChangedEvent> onPacks = _ =>
                 {
                     if (_ctx != null && !_ctx.IsShutdown) SyncModPacks(rebuildList: true);
                 };
                 _ctx.EventBus.Subscribe(onVcam);
+                _ctx.EventBus.Subscribe(onStem);
                 _ctx.EventBus.Subscribe(onPacks);
                 _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onVcam));
+                _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onStem));
                 _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onPacks));
             }
         }
@@ -59,6 +97,7 @@ namespace JoyfulPascal.Desktop.UI
         public void SyncAll(bool rebuildPacks)
         {
             SyncVirtualCameraControls();
+            SyncAudioStemControls();
             SyncModPacks(rebuildPacks);
         }
 
@@ -110,6 +149,45 @@ namespace JoyfulPascal.Desktop.UI
                 if (lbl != null) lbl.color = selected ? DesktopUiTheme.AccentCyan : DesktopUiTheme.TextPrimary;
             }
 
+            string activePreset = svc != null ? svc.Config.ResolutionPresetId : "1080p60";
+            foreach (var kvp in v.VcamPresetButtons)
+            {
+                bool selected = string.Equals(kvp.Key, activePreset, StringComparison.OrdinalIgnoreCase);
+                CreativeStudioController.SetButtonHighlight(kvp.Value, selected, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
+            }
+
+            bool preferSpout = svc != null && svc.Config.PreferZeroCopySpout;
+            if (v.VcamSpoutToggleLabel != null)
+            {
+                v.VcamSpoutToggleLabel.text = preferSpout ? "Spout2 DX11: On" : "Spout2 DX11: Off";
+            }
+            CreativeStudioController.SetButtonHighlight(v.VcamSpoutToggleButton, preferSpout, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextPrimary);
+
+            bool dualCam = svc != null && svc.Config.EnableDualCameraCloseup;
+            if (v.VcamDualCamToggleLabel != null)
+            {
+                v.VcamDualCamToggleLabel.text = dualCam ? "Dual-Cam Face: On" : "Dual-Cam Face: Off";
+            }
+            CreativeStudioController.SetButtonHighlight(v.VcamDualCamToggleButton, dualCam, DesktopUiTheme.AccentEmerald, DesktopUiTheme.TextPrimary);
+
+            if (v.VcamSpoutBadgeText != null)
+            {
+                if (st != null && st.ZeroCopySpoutActive)
+                {
+                    string dualSuffix = st.DualCameraActive ? $" + {st.CloseupSenderName}" : string.Empty;
+                    v.VcamSpoutBadgeText.text = $"Spout2 Live: {st.ZeroCopySenderName}{dualSuffix} ({st.Width}x{st.Height}@{st.TargetFps}, Zero-Copy: {st.ZeroCopyFramesPublished})";
+                    v.VcamSpoutBadgeText.color = DesktopUiTheme.AccentEmerald;
+                }
+                else
+                {
+                    string detail = st != null && !string.IsNullOrEmpty(st.ZeroCopyBackendDetail)
+                        ? st.ZeroCopyBackendDetail
+                        : "Spout2 DX11 Standby (Loopback Fallback Ready)";
+                    v.VcamSpoutBadgeText.text = $"Zero-Copy Spout2: {detail}";
+                    v.VcamSpoutBadgeText.color = DesktopUiTheme.AccentCyan;
+                }
+            }
+
             if (v.VcamUrlInput != null)
             {
                 string url = running && st != null ? st.ObsBrowserSourceUrl : string.Empty;
@@ -147,6 +225,55 @@ namespace JoyfulPascal.Desktop.UI
                     ? $"{st.StatusMessage} • Mode: {activeMode} • Frames: {st.FramesPublished}"
                     : "Virtual Camera service unavailable.";
                 v.VcamStatusText.color = running ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.TextMuted;
+            }
+        }
+
+        public void SyncAudioStemControlsThrottled(float dt)
+        {
+            _stemUiRefreshTimer += dt;
+            if (_stemUiRefreshTimer < 0.066f) return;
+            _stemUiRefreshTimer = 0f;
+            SyncAudioStemControls();
+        }
+
+        public void SyncAudioStemControls()
+        {
+            Release30DUiView v = _ctx?.View?.Release30DView;
+            AudioStemRoutingService router = _ctx?.AudioStemRoutingService;
+            if (v == null || router == null) return;
+
+            for (int i = 0; i < AllStems.Length; i++)
+            {
+                AudioStemKind kind = AllStems[i];
+                AudioStemChannelState st = router.GetChannelState(kind);
+                if (v.StemMuteButtons.TryGetValue(kind, out Button mBtn))
+                {
+                    CreativeStudioController.SetButtonHighlight(mBtn, st.Muted, DesktopUiTheme.AccentDanger, DesktopUiTheme.TextPrimary);
+                }
+                if (v.StemSoloButtons.TryGetValue(kind, out Button sBtn))
+                {
+                    CreativeStudioController.SetButtonHighlight(sBtn, st.Solo, DesktopUiTheme.AccentAmber, DesktopUiTheme.TextPrimary);
+                }
+                if (v.StemDeviceLabels.TryGetValue(kind, out TextMeshProUGUI devLbl) && devLbl != null)
+                {
+                    devLbl.text = string.IsNullOrEmpty(st.OutputDeviceName) ? "Default Mix" : st.OutputDeviceName;
+                }
+                if (v.StemMeterFills.TryGetValue(kind, out Image fill) && fill != null)
+                {
+                    RectTransform rt = fill.rectTransform;
+                    float level = Mathf.Clamp(st.PeakLevel01, 0.04f, 1.0f);
+                    rt.anchorMax = new Vector2(level, 1f);
+                    fill.color = st.Muted ? DesktopUiTheme.TextMuted : (level > 0.85f ? DesktopUiTheme.AccentAmber : DesktopUiTheme.AccentEmerald);
+                }
+            }
+
+            if (v.StemStatusText != null)
+            {
+                v.StemStatusText.text = router.IsSapiFallbackActive
+                    ? "SAPI 5 fallback active (routes to Windows default endpoint) • Kokoro/VOICEVOX/bundled audio routes per-stem."
+                    : (router.IsRoutingActive
+                        ? $"Split Audio Stems Active ({router.SinkStatusDetail}) • Post-ASMR taps locked."
+                        : "Post-ASMR taps active • Click any stem device to route to VB-Cable / VoiceMeeter (SAPI 5 uses default endpoint).");
             }
         }
 
@@ -220,6 +347,71 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.ResetPointerIdle();
             svc.SetBackgroundMode(mode);
             SyncVirtualCameraControls();
+        }
+
+        private void OnSelectResolutionPreset(string presetId)
+        {
+            VirtualCameraOutputService svc = _ctx?.VirtualCameraService;
+            if (svc == null) return;
+            _ctx.ResetPointerIdle();
+            svc.SetResolutionPreset(presetId);
+            SyncVirtualCameraControls();
+        }
+
+        private void OnToggleSpoutZeroCopyClicked()
+        {
+            VirtualCameraOutputService svc = _ctx?.VirtualCameraService;
+            if (svc == null) return;
+            _ctx.ResetPointerIdle();
+            svc.SetPreferZeroCopySpout(!svc.Config.PreferZeroCopySpout);
+            SyncVirtualCameraControls();
+        }
+
+        private void OnToggleDualCamClicked()
+        {
+            VirtualCameraOutputService svc = _ctx?.VirtualCameraService;
+            if (svc == null) return;
+            _ctx.ResetPointerIdle();
+            svc.SetDualCameraCloseup(!svc.Config.EnableDualCameraCloseup);
+            SyncVirtualCameraControls();
+        }
+
+        private void OnToggleStemMute(AudioStemKind kind)
+        {
+            AudioStemRoutingService router = _ctx?.AudioStemRoutingService;
+            if (router == null) return;
+            _ctx.ResetPointerIdle();
+            AudioStemChannelState cur = router.GetChannelState(kind);
+            router.SetStemMuted(kind, !cur.Muted);
+            SyncAudioStemControls();
+        }
+
+        private void OnToggleStemSolo(AudioStemKind kind)
+        {
+            AudioStemRoutingService router = _ctx?.AudioStemRoutingService;
+            if (router == null) return;
+            _ctx.ResetPointerIdle();
+            AudioStemChannelState cur = router.GetChannelState(kind);
+            router.SetStemSolo(kind, !cur.Solo);
+            SyncAudioStemControls();
+        }
+
+        private void OnCycleStemDevice(AudioStemKind kind)
+        {
+            AudioStemRoutingService router = _ctx?.AudioStemRoutingService;
+            if (router == null) return;
+            _ctx.ResetPointerIdle();
+            IReadOnlyList<AudioDeviceDescriptor> devs = router.RefreshDevices();
+            if (devs == null || devs.Count == 0) return;
+            AudioStemChannelState cur = router.GetChannelState(kind);
+            int curIdx = 0;
+            for (int i = 0; i < devs.Count; i++)
+            {
+                if (devs[i].DeviceId == cur.OutputDeviceId) { curIdx = i; break; }
+            }
+            int nextIdx = (curIdx + 1) % devs.Count;
+            router.SetStemOutputDevice(kind, devs[nextIdx].DeviceId);
+            SyncAudioStemControls();
         }
 
         private void OnCopyObsUrlClicked()

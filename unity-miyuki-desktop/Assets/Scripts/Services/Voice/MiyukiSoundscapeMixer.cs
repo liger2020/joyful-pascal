@@ -289,6 +289,8 @@ namespace JoyfulPascal.Desktop.Voice
         public bool IsDucking => _isDucking;
         public string PlaylistFolderPath => _playlistFolderPath;
         public AudioSource MusicAudioSource => _musicSource;
+        public IReadOnlyDictionary<AmbientLayerKind, AudioSource> AmbientAudioSources => _ambientSources;
+        public IReadOnlyList<AudioSource> FoleyAudioSources => _foleyPool;
         public bool IsAsmrMufflingActive => _isAsmrMufflingActive;
         public FoleyCategory LastPlayedFoleyCategory => _lastPlayedFoleyCategory;
         public int LastPlayedFoleyIndex => _lastPlayedFoleyIndex;

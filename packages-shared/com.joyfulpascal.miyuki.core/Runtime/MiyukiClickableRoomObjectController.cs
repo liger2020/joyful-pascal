@@ -989,6 +989,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (Application.isPlaying) UnityEngine.Object.Destroy(col);
                 else UnityEngine.Object.DestroyImmediate(col);
             }
+            StageBuilderUtilities.ExcludeFromGpuResidentDrawer(go.GetComponent<MeshRenderer>());
             return go;
         }
 

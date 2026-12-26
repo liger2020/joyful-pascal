@@ -547,11 +547,15 @@ namespace JoyfulPascal.Miyuki.Core
             go.transform.SetParent(parent, false);
             StageBuilderUtilities.StripCollider(go);
             var mr = go.GetComponent<MeshRenderer>();
-            if (mr != null && mat != null)
+            if (mr != null)
             {
-                mr.sharedMaterial = mat;
-                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                mr.receiveShadows = false;
+                StageBuilderUtilities.ExcludeFromGpuResidentDrawer(mr);
+                if (mat != null)
+                {
+                    mr.sharedMaterial = mat;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                }
             }
             StageBuilderUtilities.RegisterOwnedAsset(_ownedAssets, go);
             return go;

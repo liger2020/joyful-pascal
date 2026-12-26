@@ -190,6 +190,7 @@ namespace JoyfulPascal.Miyuki.Core
         private void OnEnable()
         {
             AutoResolveChildReferences();
+            StageBuilderUtilities.ExcludeHierarchyFromGpuResidentDrawer(gameObject);
             CaptureBasePositionsIfNeeded();
             if (CanWriteGlobalShaderState)
             {

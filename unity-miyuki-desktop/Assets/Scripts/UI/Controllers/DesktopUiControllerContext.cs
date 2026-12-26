@@ -63,6 +63,7 @@ namespace JoyfulPascal.Desktop.UI
         public FullDuplexVoiceService FullDuplexVoiceService;
         public MiyukiSingingService SingingService;
         public VirtualCameraOutputService VirtualCameraService;
+        public AudioStemRoutingService AudioStemRoutingService;
         public CreatorModPackService CreatorModPackService;
         public PersonalAssistantActionService PersonalAssistantService;
         public CompanionBondAndRoutineService BondAndRoutine;
@@ -170,6 +171,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.FullDuplexVoiceService);
             context.TryGetService(out ctx.SingingService);
             context.TryGetService(out ctx.VirtualCameraService);
+            context.TryGetService(out ctx.AudioStemRoutingService);
             context.TryGetService(out ctx.CreatorModPackService);
             context.TryGetService(out ctx.PersonalAssistantService);
             context.TryGetService(out ctx.BondAndRoutine);

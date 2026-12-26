@@ -2447,10 +2447,32 @@ namespace JoyfulPascal.Companion
         /// Renders a clean world frame (no UI overlay, with optional Studio / Chroma / Transparent alpha backdrop)
         /// directly into a caller-managed persistent RenderTexture without allocating or calling ReadPixels.
         /// </summary>
-        public bool RenderCleanFrameToTarget(RenderTexture targetRt, CleanCaptureBackgroundMode bgMode)
+        public bool RenderCleanFrameToTarget(
+            RenderTexture targetRt,
+            CleanCaptureBackgroundMode bgMode,
+            BridgeCleanCaptureHelper.CleanCaptureCameraOverride? cameraOverride = null)
         {
             var ctx = BuildCleanCaptureContext();
-            return BridgeCleanCaptureHelper.RenderCleanFrameToTarget(in ctx, targetRt, bgMode);
+            return BridgeCleanCaptureHelper.RenderCleanFrameToTarget(in ctx, targetRt, bgMode, cameraOverride);
+        }
+
+        public BridgeCleanCaptureHelper.CleanCaptureCameraOverride? BuildCloseupFaceCameraOverride()
+        {
+            Transform head = PoseCompositor?.HeadBone;
+            if (head == null) return null;
+            Vector3 lookTarget = head.position + new Vector3(0f, 0.065f, 0f);
+            Vector3 faceForward = head.forward;
+            faceForward.y = 0f;
+            if (faceForward.sqrMagnitude < 1e-4f)
+            {
+                faceForward = AvatarRoot != null ? AvatarRoot.transform.forward : Vector3.forward;
+                faceForward.y = 0f;
+            }
+            if (faceForward.sqrMagnitude < 1e-4f) faceForward = Vector3.forward;
+            faceForward.Normalize();
+            Vector3 camPos = lookTarget + faceForward * 0.72f + new Vector3(0f, 0.015f, 0f);
+            Quaternion camRot = Quaternion.LookRotation((lookTarget - camPos).normalized, Vector3.up);
+            return new BridgeCleanCaptureHelper.CleanCaptureCameraOverride(camPos, camRot, 26f);
         }
 
         private byte[] CaptureCleanRenderTextureInternal(

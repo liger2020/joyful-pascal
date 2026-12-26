@@ -345,7 +345,61 @@ namespace JoyfulPascal.Desktop.Voice
 namespace JoyfulPascal.Desktop.Creative
 {
     /// <summary>
-    /// Configuration for OBS Virtual Camera / Loopback Browser Source output.
+    /// Standard Virtual Camera 2.0 resolution/FPS preset descriptor (720p24 through 4K60).
+    /// </summary>
+    public readonly struct VirtualCameraResolutionPreset
+    {
+        public readonly string Id;
+        public readonly string DisplayLabel;
+        public readonly int Width;
+        public readonly int Height;
+        public readonly int TargetFps;
+
+        public VirtualCameraResolutionPreset(string id, string displayLabel, int width, int height, int targetFps)
+        {
+            Id = id;
+            DisplayLabel = displayLabel;
+            Width = width;
+            Height = height;
+            TargetFps = targetFps;
+        }
+
+        public static readonly VirtualCameraResolutionPreset Preset720p24 = new VirtualCameraResolutionPreset("720p24", "720p24", 1280, 720, 24);
+        public static readonly VirtualCameraResolutionPreset Preset1080p60 = new VirtualCameraResolutionPreset("1080p60", "1080p60", 1920, 1080, 60);
+        public static readonly VirtualCameraResolutionPreset Preset1440p60 = new VirtualCameraResolutionPreset("1440p60", "1440p60", 2560, 1440, 60);
+        public static readonly VirtualCameraResolutionPreset Preset4K60 = new VirtualCameraResolutionPreset("4K60", "4K60", 3840, 2160, 60);
+
+        public static readonly VirtualCameraResolutionPreset[] BroadcastPresets =
+        {
+            Preset1080p60,
+            Preset1440p60,
+            Preset4K60
+        };
+
+        public static VirtualCameraResolutionPreset Resolve(string presetId)
+        {
+            string norm = (presetId ?? string.Empty).Trim().ToUpperInvariant().Replace(" ", string.Empty);
+            switch (norm)
+            {
+                case "4K60":
+                case "2160P60":
+                case "4K":
+                    return Preset4K60;
+                case "1440P60":
+                case "QHD60":
+                case "1440P":
+                    return Preset1440p60;
+                case "720P24":
+                case "720P":
+                    return Preset720p24;
+                default:
+                    return Preset1080p60;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Configuration for OBS Virtual Camera 2.0 (Zero-Copy DX11/Spout2 + Loopback Browser Source fallback).
     /// </summary>
     public sealed class VirtualCameraConfig
     {
@@ -357,10 +411,15 @@ namespace JoyfulPascal.Desktop.Creative
         public bool EnableDeviceBridge { get; set; }
         public string DeviceBridgeBackend { get; set; } = "auto";
         public int Port { get; set; }
+        public bool PreferZeroCopySpout { get; set; } = true;
+        public bool EnableDualCameraCloseup { get; set; }
+        public string PrimarySenderName { get; set; } = "MiyukiCompanion_Primary";
+        public string CloseupSenderName { get; set; } = "MiyukiCompanion_CloseUp";
+        public string ResolutionPresetId { get; set; } = "720p24";
     }
 
     /// <summary>
-    /// Live runtime status of OBS Virtual Camera Output and optional pyvirtualcam device bridge.
+    /// Live runtime status of OBS Virtual Camera Output (Spout2/DX11 zero-copy, dual-cam, and loopback fallback).
     /// </summary>
     public sealed class VirtualCameraStatus
     {
@@ -375,6 +434,16 @@ namespace JoyfulPascal.Desktop.Creative
         public bool DeviceBridgeAvailable { get; set; }
         public bool DeviceBridgeActive { get; set; }
         public string DeviceBridgeDetail { get; set; } = "Not probed";
+        public bool ZeroCopySpoutAvailable { get; set; }
+        public bool ZeroCopySpoutActive { get; set; }
+        public string ZeroCopySenderName { get; set; } = string.Empty;
+        public string ZeroCopyBackendDetail { get; set; } = "Standby";
+        public bool DualCameraActive { get; set; }
+        public string CloseupSenderName { get; set; } = string.Empty;
+        public int ZeroCopyFramesPublished { get; set; }
+        public int Width { get; set; } = 1280;
+        public int Height { get; set; } = 720;
+        public int TargetFps { get; set; } = 24;
         public int FramesPublished { get; set; }
         public string StatusMessage { get; set; } = "Virtual Camera Off";
     }
@@ -392,6 +461,23 @@ namespace JoyfulPascal.Desktop.Creative
         void Stop();
     }
 
+    /// <summary>
+    /// Zero-copy native GPU texture sharing sink (e.g. Windows DX11 / Spout2 shared texture handle)
+    /// isolating Win32 P/Invoke strictly under Assets/Scripts/Platform/Win32/.
+    /// </summary>
+    public interface IVirtualCameraTextureSink : IDisposable
+    {
+        string SinkId { get; }
+        bool IsAvailableOnPlatform { get; }
+        bool IsActive { get; }
+        string ActiveSenderName { get; }
+        string StatusDetail { get; }
+        long FramesSubmitted { get; }
+        bool Start(string senderName, int width, int height, bool straightAlpha);
+        bool PublishTexture(IntPtr nativeTexturePtr, int width, int height, bool straightAlpha);
+        void Stop();
+    }
+
     public readonly struct VirtualCameraStateChangedEvent
     {
         public readonly bool IsRunning;
@@ -402,6 +488,98 @@ namespace JoyfulPascal.Desktop.Creative
         {
             IsRunning = isRunning;
             ObsBrowserSourceUrl = obsBrowserSourceUrl ?? string.Empty;
+            StatusMessage = statusMessage ?? string.Empty;
+        }
+    }
+}
+
+namespace JoyfulPascal.Desktop.Voice
+{
+    /// <summary>
+    /// Canonical isolated broadcast audio stems for OBS / virtual-cable split routing.
+    /// </summary>
+    public enum AudioStemKind
+    {
+        Voice = 0,
+        Singing = 1,
+        Music = 2,
+        Ambience = 3
+    }
+
+    /// <summary>
+    /// Enumerated OS audio output endpoint descriptor (identifying VB-Cable / VoiceMeeter virtual cables).
+    /// </summary>
+    public sealed class AudioDeviceDescriptor
+    {
+        public int DeviceId { get; }
+        public string DeviceName { get; }
+        public bool IsVirtualCableLikely { get; }
+
+        public AudioDeviceDescriptor(int deviceId, string deviceName, bool isVirtualCableLikely)
+        {
+            DeviceId = deviceId;
+            DeviceName = string.IsNullOrWhiteSpace(deviceName) ? $"Audio Device {deviceId}" : deviceName.Trim();
+            IsVirtualCableLikely = isVirtualCableLikely;
+        }
+    }
+
+    /// <summary>
+    /// Per-stem gain, mute, solo, peak meter, and optional virtual-cable target state.
+    /// </summary>
+    public sealed class AudioStemChannelState
+    {
+        public AudioStemKind Kind { get; set; }
+        public float Gain { get; set; } = 1.0f;
+        public bool Muted { get; set; }
+        public bool Solo { get; set; }
+        public float PeakLevel01 { get; set; }
+        public int OutputDeviceId { get; set; } = -1;
+        public string OutputDeviceName { get; set; } = "Default Mix (Unity)";
+        public bool IsTapAttached { get; set; }
+        public long SamplesCaptured { get; set; }
+    }
+
+    /// <summary>
+    /// Platform sink for routing isolated float PCM audio stems to OS / virtual-cable playback endpoints.
+    /// Implemented under Assets/Scripts/Platform/Win32/ with zero unsafe code.
+    /// </summary>
+    public interface IAudioStemSink : IDisposable
+    {
+        string SinkId { get; }
+        bool IsAvailableOnPlatform { get; }
+        string StatusDetail { get; }
+        IReadOnlyList<AudioDeviceDescriptor> EnumerateOutputDevices();
+        bool OpenStem(AudioStemKind kind, int deviceId, int sampleRate, int channels);
+        bool WriteSamples(AudioStemKind kind, float[] interleavedSamples, int sampleCount);
+        void CloseStem(AudioStemKind kind);
+        void CloseAll();
+    }
+
+    /// <summary>
+    /// Isolated 4-stem broadcast audio matrix and lock-free tap consumer.
+    /// </summary>
+    public interface IAudioStemRouter : IDisposable
+    {
+        bool IsRoutingActive { get; }
+        bool IsSapiFallbackActive { get; }
+        void SetStemGain(AudioStemKind kind, float gain);
+        void SetStemMuted(AudioStemKind kind, bool muted);
+        void SetStemSolo(AudioStemKind kind, bool solo);
+        bool SetStemOutputDevice(AudioStemKind kind, int deviceId);
+        float GetEffectiveGain(AudioStemKind kind);
+        AudioStemChannelState GetChannelState(AudioStemKind kind);
+        IReadOnlyList<AudioDeviceDescriptor> GetAvailableOutputDevices();
+        void SubmitStemSamplesFromAudioThread(AudioStemKind kind, float[] interleavedSamples, int length, int channels, float peak01);
+    }
+
+    public readonly struct AudioStemStateChangedEvent
+    {
+        public readonly AudioStemKind StemKind;
+        public readonly string StatusMessage;
+
+        public AudioStemStateChangedEvent(AudioStemKind stemKind, string statusMessage = null)
+        {
+            StemKind = stemKind;
             StatusMessage = statusMessage ?? string.Empty;
         }
     }

@@ -91,6 +91,36 @@ namespace JoyfulPascal.Miyuki.Core
             return mat;
         }
 
+        private static MaterialPropertyBlock s_ExcludeGpuResidentDrawerMpb;
+        private static readonly int ShaderIdExcludeGpuResidentDrawer = Shader.PropertyToID("_MiyukiExcludeGrd");
+
+        /// <summary>
+        /// Excludes a room/backdrop MeshRenderer from Unity 6's deferred GPU Resident Drawer
+        /// via a shared lightweight MaterialPropertyBlock so synchronous mid-frame Camera.Render()
+        /// calls (TransparentAlpha / ChromaKey Virtual Camera &amp; Spout2 captures) immediately observe
+        /// SetActive(false) without single-frame GPU instance ghosting.
+        /// </summary>
+        public static void ExcludeFromGpuResidentDrawer(MeshRenderer mr)
+        {
+            if (mr == null || mr.HasPropertyBlock()) return;
+            if (s_ExcludeGpuResidentDrawerMpb == null)
+            {
+                s_ExcludeGpuResidentDrawerMpb = new MaterialPropertyBlock();
+                s_ExcludeGpuResidentDrawerMpb.SetFloat(ShaderIdExcludeGpuResidentDrawer, 1f);
+            }
+            mr.SetPropertyBlock(s_ExcludeGpuResidentDrawerMpb);
+        }
+
+        public static void ExcludeHierarchyFromGpuResidentDrawer(GameObject root)
+        {
+            if (root == null) return;
+            MeshRenderer[] renderers = root.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                ExcludeFromGpuResidentDrawer(renderers[i]);
+            }
+        }
+
         public static GameObject CreateStagePrimitive(
             List<UnityEngine.Object> ownedAssets,
             PrimitiveType type,
@@ -111,10 +141,14 @@ namespace JoyfulPascal.Miyuki.Core
             go.transform.localScale = localScale;
             StripCollider(go);
             var mr = go.GetComponent<MeshRenderer>();
-            if (mr != null && mat != null)
+            if (mr != null)
             {
-                mr.sharedMaterial = mat;
-                mr.receiveShadows = receiveShadows;
+                ExcludeFromGpuResidentDrawer(mr);
+                if (mat != null)
+                {
+                    mr.sharedMaterial = mat;
+                    mr.receiveShadows = receiveShadows;
+                }
             }
             RegisterOwnedAsset(ownedAssets, go);
             return go;
@@ -202,6 +236,7 @@ namespace JoyfulPascal.Miyuki.Core
             go.transform.localRotation = localRot;
             go.GetComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.GetComponent<MeshRenderer>();
+            ExcludeFromGpuResidentDrawer(mr);
             if (mat != null) mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "feature": "U15_ZeroCopy_Alpha_VirtualCamera2_And_SplitAudioStems",
+  "resolutionPresets": {
+    "720p24": { "width": 1280, "height": 720, "fps": 24 },
+    "1080p60": { "width": 1920, "height": 1080, "fps": 60 },
+    "1440p60": { "width": 2560, "height": 1440, "fps": 60 },
+    "4K60": { "width": 3840, "height": 2160, "fps": 60 }
+  },
+  "spout2Protocol": {
+    "sharedTextureInfoBytes": 280,
+    "senderNameSlotBytes": 256,
+    "maxSenders": 256,
+    "primarySenderName": "MiyukiCompanion_Primary",
+    "closeupSenderName": "MiyukiCompanion_CloseUp",
+    "senderNamesMap": "SpoutSenderNames",
+    "activeSenderMap": "ActiveSenderName",
+    "mutexSuffix": "_SpoutAccessMutex",
+    "mutexTimeoutMs": 16,
+    "dxgiFormatR8G8B8A8Unorm": 28,
+    "dxgiFormatB8G8R8A8Unorm": 87
+  },
+  "audioStems": {
+    "canonicalStems": ["Voice", "Singing", "Music", "Ambience"],
+    "defaultGain": 1.0,
+    "minGain": 0.0,
+    "maxGain": 2.0,
+    "ringBufferStereoFrames": 16384,
+    "asmrFilterBeforeTapInvariant": "MiyukiAudioStemTap MUST execute after MiyukiBinauralAsmrFilter on MiyukiVoiceEmitter"
+  },
+  "securityAndArchitectureLocks": {
+    "allowUnsafeCode": false,
+    "win32DllImportFileCount": 8,
+    "uiDllImportCount": 0,
+    "desktopModulesCount": 15,
+    "desktopControllersCount": 15,
+    "studioBaselineConstantCount": 11
+  }
+}

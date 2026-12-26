@@ -1022,10 +1022,14 @@ namespace JoyfulPascal.Miyuki.Core
             go.transform.localScale = localScale;
             StageBuilderUtilities.StripCollider(go);
             var mr = go.GetComponent<MeshRenderer>();
-            if (mr != null && mat != null)
+            if (mr != null)
             {
-                mr.sharedMaterial = mat;
-                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                StageBuilderUtilities.ExcludeFromGpuResidentDrawer(mr);
+                if (mat != null)
+                {
+                    mr.sharedMaterial = mat;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
             }
         }
     }

@@ -558,7 +558,7 @@ namespace JoyfulPascal.Desktop.Tests.EditMode
                     win32DllImportFiles++;
                 }
             }
-            Assert.That(win32DllImportFiles, Is.EqualTo(6), "Expected all 6 Win32 P/Invoke files in Assets/Scripts/Platform/Win32/.");
+            Assert.That(win32DllImportFiles, Is.EqualTo(8), "Expected all 8 Win32 P/Invoke files in Assets/Scripts/Platform/Win32/ (including Win32SpoutDx11TextureSink and Win32AudioStemSink).");
         }
 
         [Test]

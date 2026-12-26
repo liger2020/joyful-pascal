@@ -56,6 +56,7 @@ namespace JoyfulPascal.Desktop.Creative
         private byte[] _latestJpeg;
         private byte[] _latestPng;
         private long _frameSequence;
+        private long _lastLoopbackRequestUtcTicks;
         private bool _isActive;
         private bool _disposed;
 
@@ -72,6 +73,25 @@ namespace JoyfulPascal.Desktop.Creative
         public string HealthUrl => _boundPort > 0 ? $"http://127.0.0.1:{_boundPort}/health" : string.Empty;
         public string ObsBrowserSourceUrl => _boundPort > 0 ? $"http://127.0.0.1:{_boundPort}/obs.html?token={_authToken}" : string.Empty;
         public string MjpegStreamUrl => _boundPort > 0 ? $"http://127.0.0.1:{_boundPort}/stream.mjpg?token={_authToken}" : string.Empty;
+        public bool HasConnectedClients
+        {
+            get
+            {
+                lock (_clientsGate) { return _activeClients.Count > 0; }
+            }
+        }
+
+        /// <summary>
+        /// True while any persistent MJPEG client is connected OR a short-lived HTTP polling client
+        /// (/obs.html or /frame.png in TransparentAlpha mode) requested a frame within <paramref name="window"/>.
+        /// </summary>
+        public bool HasRecentLoopbackActivity(TimeSpan window)
+        {
+            if (HasConnectedClients) return true;
+            long lastTicks = Interlocked.Read(ref _lastLoopbackRequestUtcTicks);
+            if (lastTicks <= 0L) return false;
+            return (DateTime.UtcNow.Ticks - lastTicks) <= window.Ticks;
+        }
 
         public bool Start(VirtualCameraConfig config)
         {
@@ -287,6 +307,8 @@ namespace JoyfulPascal.Desktop.Creative
                     await WriteSimpleResponseAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Forbidden: invalid or missing token.", ct).ConfigureAwait(false);
                     return;
                 }
+
+                Interlocked.Exchange(ref _lastLoopbackRequestUtcTicks, DateTime.UtcNow.Ticks);
 
                 if (string.Equals(path, "/obs.html", StringComparison.OrdinalIgnoreCase))
                 {
@@ -904,12 +926,25 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly LoopbackMjpegVirtualCameraSink _loopbackSink;
         private readonly IVirtualCameraSink _secondarySink;
         private readonly bool _ownsSecondarySink;
+        private readonly IVirtualCameraTextureSink _primaryTextureSink;
+        private readonly IVirtualCameraTextureSink _closeupTextureSink;
+        private readonly bool _ownsTextureSinks;
         private readonly Func<int, int, CleanCaptureBackgroundMode, byte[]> _frameCaptureOverride;
         private readonly Func<VirtualCameraBridgeProbeResult> _probeOverride;
 
         private readonly object _telemetryGate = new object();
         private readonly VirtualCameraConfig _config = new VirtualCameraConfig();
         private readonly VirtualCameraStatus _status = new VirtualCameraStatus();
+
+        private RenderTexture _spoutPrimaryRt;
+        private RenderTexture _spoutPrimaryFlippedRt;
+        private int _spoutPrimaryW;
+        private int _spoutPrimaryH;
+        private RenderTexture _spoutCloseupRt;
+        private RenderTexture _spoutCloseupFlippedRt;
+        private const int CloseupWidth = 1280;
+        private const int CloseupHeight = 720;
+        private static readonly TimeSpan LoopbackPollingActivityWindow = TimeSpan.FromSeconds(2.5);
 
         private const int AsyncRingSlotCount = 2;
 
@@ -942,6 +977,7 @@ namespace JoyfulPascal.Desktop.Creative
 
         public int PersistentRenderTextureAllocations { get; private set; }
         public int AsyncReadbackFramesPublished { get; private set; }
+        public int ZeroCopySpoutFramesPublished { get; private set; }
         public int ActiveRingSlotCount
         {
             get
@@ -960,7 +996,10 @@ namespace JoyfulPascal.Desktop.Creative
             CompanionEventBus eventBus = null,
             IVirtualCameraSink secondarySinkOverride = null,
             Func<int, int, CleanCaptureBackgroundMode, byte[]> frameCaptureOverride = null,
-            Func<VirtualCameraBridgeProbeResult> probeOverride = null)
+            Func<VirtualCameraBridgeProbeResult> probeOverride = null,
+            IVirtualCameraTextureSink primaryTextureSinkOverride = null,
+            IVirtualCameraTextureSink closeupTextureSinkOverride = null,
+            bool ownsTextureSinks = false)
         {
             _bridge = bridge;
             _eventBus = eventBus;
@@ -969,6 +1008,13 @@ namespace JoyfulPascal.Desktop.Creative
             _loopbackSink = new LoopbackMjpegVirtualCameraSink(BuildHealthJson);
             _secondarySink = secondarySinkOverride ?? new PythonDeviceBridgeVirtualCameraSink();
             _ownsSecondarySink = secondarySinkOverride == null;
+            _primaryTextureSink = primaryTextureSinkOverride;
+            _closeupTextureSink = closeupTextureSinkOverride;
+            _ownsTextureSinks = ownsTextureSinks;
+            _status.ZeroCopySpoutAvailable = _primaryTextureSink != null && _primaryTextureSink.IsAvailableOnPlatform;
+            _status.ZeroCopyBackendDetail = _status.ZeroCopySpoutAvailable
+                ? "Spout2 DX11 Ready (Zero-Copy Straight-Alpha)"
+                : "Loopback MJPEG / Alpha PNG Fallback";
         }
 
         public VirtualCameraConfig Config => _config;
@@ -1002,7 +1048,137 @@ namespace JoyfulPascal.Desktop.Creative
             }
             if (_status.IsRunning)
             {
+                if (_status.ZeroCopySpoutActive) PublishZeroCopySpoutFrame();
+                if (!_status.ZeroCopySpoutActive || _loopbackSink.HasRecentLoopbackActivity(LoopbackPollingActivityWindow))
+                {
+                    CaptureAndPublishSingleFrame();
+                }
+            }
+            PublishStateChanged();
+        }
+
+        public void SetResolutionPreset(string presetId)
+        {
+            VirtualCameraResolutionPreset preset = VirtualCameraResolutionPreset.Resolve(presetId);
+            bool restartSecondary;
+            lock (_telemetryGate)
+            {
+                _config.ResolutionPresetId = preset.Id;
+                _config.Width = preset.Width;
+                _config.Height = preset.Height;
+                _config.TargetFps = preset.TargetFps;
+                _status.Width = preset.Width;
+                _status.Height = preset.Height;
+                _status.TargetFps = preset.TargetFps;
+                restartSecondary = _status.IsRunning && _status.DeviceBridgeActive && _secondarySink != null;
+            }
+            if (_status.IsRunning && _status.ZeroCopySpoutActive)
+            {
+                ReleasePrimarySpoutTarget();
+                PublishZeroCopySpoutFrame();
+            }
+            if (restartSecondary)
+            {
+                _secondarySink.Stop();
+                bool ok = _secondarySink.Start(_config);
+                lock (_telemetryGate) { _status.DeviceBridgeActive = ok; }
+            }
+            PublishStateChanged();
+        }
+
+        public void SetPreferZeroCopySpout(bool enabled)
+        {
+            bool isRunning;
+            CleanCaptureBackgroundMode bg;
+            int w, h, fps;
+            bool wantDual;
+            lock (_telemetryGate)
+            {
+                _config.PreferZeroCopySpout = enabled;
+                isRunning = _status.IsRunning;
+                bg = _config.BackgroundMode;
+                w = _config.Width;
+                h = _config.Height;
+                fps = _config.TargetFps;
+                wantDual = _config.EnableDualCameraCloseup;
+            }
+            if (!isRunning)
+            {
+                PublishStateChanged();
+                return;
+            }
+
+            // Toggle Spout2 sinks in-place without rebinding _loopbackSink (preserving OBS Browser Source URL & token)
+            if (enabled && _primaryTextureSink != null && _primaryTextureSink.IsAvailableOnPlatform && _frameCaptureOverride == null)
+            {
+                bool straightAlpha = bg == CleanCaptureBackgroundMode.TransparentAlpha;
+                bool spoutStarted = _primaryTextureSink.Start(_config.PrimarySenderName, w, h, straightAlpha);
+                bool dualStarted = spoutStarted && wantDual && _closeupTextureSink != null && _closeupTextureSink.IsAvailableOnPlatform &&
+                                   _closeupTextureSink.Start(_config.CloseupSenderName, CloseupWidth, CloseupHeight, straightAlpha);
+                lock (_telemetryGate)
+                {
+                    _status.ZeroCopySpoutActive = spoutStarted;
+                    _status.ZeroCopySenderName = spoutStarted ? _primaryTextureSink.ActiveSenderName : string.Empty;
+                    _status.DualCameraActive = dualStarted;
+                    _status.CloseupSenderName = dualStarted ? _closeupTextureSink.ActiveSenderName : string.Empty;
+                    _status.ZeroCopyBackendDetail = spoutStarted ? _primaryTextureSink.StatusDetail : "Spout2 Unavailable (Loopback Active)";
+                    _status.StatusMessage = spoutStarted
+                        ? (dualStarted ? $"Spout2 DX11 Dual-Cam Active ({w}x{h}@{fps})" : $"Spout2 DX11 Zero-Copy Active ({w}x{h}@{fps})")
+                        : $"OBS Browser Source Active (:{_status.Port})";
+                }
+                if (spoutStarted) PublishZeroCopySpoutFrame();
+            }
+            else
+            {
+                _primaryTextureSink?.Stop();
+                _closeupTextureSink?.Stop();
+                ReleaseSpoutRenderTargets();
+                lock (_telemetryGate)
+                {
+                    _status.ZeroCopySpoutActive = false;
+                    _status.ZeroCopySenderName = string.Empty;
+                    _status.DualCameraActive = false;
+                    _status.CloseupSenderName = string.Empty;
+                    _status.ZeroCopyBackendDetail = "Spout2 Disabled (Loopback Fallback)";
+                    _status.StatusMessage = $"OBS Browser Source Active (:{_status.Port})";
+                }
                 CaptureAndPublishSingleFrame();
+            }
+            PublishStateChanged();
+        }
+
+        public void SetDualCameraCloseup(bool enabled)
+        {
+            lock (_telemetryGate)
+            {
+                _config.EnableDualCameraCloseup = enabled;
+            }
+            if (_status.IsRunning)
+            {
+                if (enabled && _status.ZeroCopySpoutActive && _closeupTextureSink != null && _closeupTextureSink.IsAvailableOnPlatform)
+                {
+                    bool ok = _closeupTextureSink.Start(
+                        _config.CloseupSenderName,
+                        CloseupWidth,
+                        CloseupHeight,
+                        straightAlpha: _config.BackgroundMode == CleanCaptureBackgroundMode.TransparentAlpha);
+                    lock (_telemetryGate)
+                    {
+                        _status.DualCameraActive = ok;
+                        _status.CloseupSenderName = ok ? _closeupTextureSink.ActiveSenderName : string.Empty;
+                    }
+                    if (ok) PublishZeroCopySpoutFrame();
+                }
+                else
+                {
+                    _closeupTextureSink?.Stop();
+                    ReleaseCloseupSpoutTarget();
+                    lock (_telemetryGate)
+                    {
+                        _status.DualCameraActive = false;
+                        _status.CloseupSenderName = string.Empty;
+                    }
+                }
             }
             PublishStateChanged();
         }
@@ -1011,6 +1187,10 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed) return false;
             _secondarySink?.Stop();
+            _primaryTextureSink?.Stop();
+            _closeupTextureSink?.Stop();
+            ReleaseSpoutRenderTargets();
+
             if (configOverride != null)
             {
                 lock (_telemetryGate)
@@ -1023,6 +1203,14 @@ namespace JoyfulPascal.Desktop.Creative
                     _config.EnableDeviceBridge = configOverride.EnableDeviceBridge;
                     _config.DeviceBridgeBackend = configOverride.DeviceBridgeBackend;
                     _config.Port = configOverride.Port;
+                    _config.PreferZeroCopySpout = configOverride.PreferZeroCopySpout;
+                    _config.EnableDualCameraCloseup = configOverride.EnableDualCameraCloseup;
+                    if (!string.IsNullOrWhiteSpace(configOverride.PrimarySenderName))
+                        _config.PrimarySenderName = configOverride.PrimarySenderName;
+                    if (!string.IsNullOrWhiteSpace(configOverride.CloseupSenderName))
+                        _config.CloseupSenderName = configOverride.CloseupSenderName;
+                    if (!string.IsNullOrWhiteSpace(configOverride.ResolutionPresetId))
+                        _config.ResolutionPresetId = configOverride.ResolutionPresetId;
                 }
             }
 
@@ -1049,6 +1237,20 @@ namespace JoyfulPascal.Desktop.Creative
                 }
             }
 
+            bool spoutAvailable = _primaryTextureSink != null && _primaryTextureSink.IsAvailableOnPlatform;
+            bool spoutStarted = false;
+            bool dualCamStarted = false;
+            bool straightAlpha = _config.BackgroundMode == CleanCaptureBackgroundMode.TransparentAlpha;
+            if (_config.PreferZeroCopySpout && spoutAvailable && _frameCaptureOverride == null)
+            {
+                spoutStarted = _primaryTextureSink.Start(_config.PrimarySenderName, _config.Width, _config.Height, straightAlpha);
+                if (spoutStarted && _config.EnableDualCameraCloseup &&
+                    _closeupTextureSink != null && _closeupTextureSink.IsAvailableOnPlatform)
+                {
+                    dualCamStarted = _closeupTextureSink.Start(_config.CloseupSenderName, CloseupWidth, CloseupHeight, straightAlpha);
+                }
+            }
+
             lock (_telemetryGate)
             {
                 _status.IsRunning = true;
@@ -1059,17 +1261,41 @@ namespace JoyfulPascal.Desktop.Creative
                 _status.MjpegStreamUrl = _loopbackSink.MjpegStreamUrl;
                 _status.HealthUrl = _loopbackSink.HealthUrl;
                 _status.BackgroundMode = _config.BackgroundMode;
+                _status.Width = _config.Width;
+                _status.Height = _config.Height;
+                _status.TargetFps = _config.TargetFps;
                 _status.DeviceBridgeActive = deviceBridgeStarted;
+                _status.ZeroCopySpoutAvailable = spoutAvailable;
+                _status.ZeroCopySpoutActive = spoutStarted;
+                _status.ZeroCopySenderName = spoutStarted ? _primaryTextureSink.ActiveSenderName : string.Empty;
+                _status.ZeroCopyBackendDetail = spoutStarted
+                    ? _primaryTextureSink.StatusDetail
+                    : (spoutAvailable ? "Spout2 Disabled (Loopback Fallback)" : "Loopback MJPEG / Alpha PNG Fallback");
+                _status.DualCameraActive = dualCamStarted;
+                _status.CloseupSenderName = dualCamStarted ? _closeupTextureSink.ActiveSenderName : string.Empty;
+                _status.ZeroCopyFramesPublished = 0;
                 _status.FramesPublished = 0;
-                _status.StatusMessage = deviceBridgeStarted
-                    ? $"OBS Browser + VirtualCam Active (:{_status.Port})"
-                    : $"OBS Browser Source Active (:{_status.Port})";
+                _status.StatusMessage = spoutStarted
+                    ? (dualCamStarted
+                        ? $"Spout2 DX11 Dual-Cam Active ({_config.Width}x{_config.Height}@{_config.TargetFps})"
+                        : $"Spout2 DX11 Zero-Copy Active ({_config.Width}x{_config.Height}@{_config.TargetFps})")
+                    : (deviceBridgeStarted
+                        ? $"OBS Browser + VirtualCam Active (:{_status.Port})"
+                        : $"OBS Browser Source Active (:{_status.Port})");
             }
             _frameTimer = 0f;
             AsyncReadbackFramesPublished = 0;
+            ZeroCopySpoutFramesPublished = 0;
 
-            // Publish an immediate initial frame so OBS or tests connecting immediately get a valid JPEG
-            CaptureAndPublishSingleFrame();
+            if (spoutStarted)
+            {
+                PublishZeroCopySpoutFrame();
+            }
+            else
+            {
+                // Publish an immediate initial frame so OBS or tests connecting immediately get a valid JPEG
+                CaptureAndPublishSingleFrame();
+            }
             PublishStateChanged();
             return true;
         }
@@ -1077,8 +1303,11 @@ namespace JoyfulPascal.Desktop.Creative
         public void Stop()
         {
             _readbackGeneration++;
+            _primaryTextureSink?.Stop();
+            _closeupTextureSink?.Stop();
             _loopbackSink.Stop();
             _secondarySink?.Stop();
+            ReleaseSpoutRenderTargets();
             ReleaseReadbackRing();
             ReleaseEncodeTexture();
 
@@ -1091,6 +1320,10 @@ namespace JoyfulPascal.Desktop.Creative
                 _status.MjpegStreamUrl = string.Empty;
                 _status.HealthUrl = string.Empty;
                 _status.DeviceBridgeActive = false;
+                _status.ZeroCopySpoutActive = false;
+                _status.ZeroCopySenderName = string.Empty;
+                _status.DualCameraActive = false;
+                _status.CloseupSenderName = string.Empty;
                 _status.StatusMessage = "Virtual Camera Off";
             }
             if (!_disposed) PublishStateChanged();
@@ -1100,12 +1333,46 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed || !_status.IsRunning) return;
 
-            PollCompletedReadbacks();
+            bool spoutActive = _status.ZeroCopySpoutActive;
+            bool loopbackDemand = _loopbackSink.HasRecentLoopbackActivity(LoopbackPollingActivityWindow) ||
+                                  (_secondarySink != null && _secondarySink.IsActive);
+            if (!spoutActive || loopbackDemand)
+            {
+                PollCompletedReadbacks();
+            }
 
             float interval = 1f / Math.Clamp(_config.TargetFps, 5, 60);
             _frameTimer += Mathf.Clamp(deltaTime, 0f, 0.25f);
             if (_frameTimer < interval) return;
             _frameTimer %= interval;
+
+            if (spoutActive)
+            {
+                if (PublishZeroCopySpoutFrame())
+                {
+                    // Skip CPU GPU-readback & JPEG/PNG re-encoding unless a loopback browser/device client is active
+                    if (!loopbackDemand) return;
+                }
+                else
+                {
+                    // Seamless runtime fallback to Loopback MJPEG + clean Spout2 sink/RT teardown
+                    _primaryTextureSink?.Stop();
+                    _closeupTextureSink?.Stop();
+                    ReleaseSpoutRenderTargets();
+                    lock (_telemetryGate)
+                    {
+                        _status.ZeroCopySpoutActive = false;
+                        _status.ZeroCopySenderName = string.Empty;
+                        _status.DualCameraActive = false;
+                        _status.CloseupSenderName = string.Empty;
+                        _status.ZeroCopyBackendDetail = _primaryTextureSink != null
+                            ? $"Fallback ({_primaryTextureSink.StatusDetail})"
+                            : "Loopback MJPEG Fallback";
+                        _status.StatusMessage = $"OBS Browser Fallback (:{_status.Port})";
+                    }
+                    PublishStateChanged();
+                }
+            }
 
             if (ShouldUseAsyncReadbackPath())
             {
@@ -1115,6 +1382,155 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 CaptureAndPublishSingleFrame();
             }
+        }
+
+        /// <summary>
+        /// Renders clean primary (and optional close-up) frames directly into persistent GPU RenderTextures
+        /// and publishes their native texture pointers to Spout2/DX11 with zero CPU readback.
+        /// </summary>
+        public bool PublishZeroCopySpoutFrame()
+        {
+            if (_disposed || !_status.IsRunning || !_status.ZeroCopySpoutActive || _primaryTextureSink == null)
+            {
+                return false;
+            }
+
+            int w = Math.Clamp(_config.Width, 16, 3840);
+            int h = Math.Clamp(_config.Height, 16, 2160);
+            CleanCaptureBackgroundMode bg = _config.BackgroundMode;
+            bool straightAlpha = bg == CleanCaptureBackgroundMode.TransparentAlpha;
+
+            EnsureSpoutPrimaryTarget(w, h);
+            if (_spoutPrimaryRt == null) return false;
+
+            if (_bridge != null && !_bridge.RenderCleanFrameToTarget(_spoutPrimaryRt, bg))
+            {
+                return false;
+            }
+
+            RenderTexture publishPrimary = ResolveSpoutPublishTexture(_spoutPrimaryRt, _spoutPrimaryFlippedRt);
+            IntPtr nativePtr = publishPrimary.GetNativeTexturePtr();
+            bool ok = _primaryTextureSink.PublishTexture(nativePtr, w, h, straightAlpha);
+            if (!ok) return false;
+
+            if (_status.DualCameraActive && _closeupTextureSink != null && _closeupTextureSink.IsActive)
+            {
+                EnsureSpoutCloseupTarget();
+                if (_spoutCloseupRt != null)
+                {
+                    BridgeCleanCaptureHelper.CleanCaptureCameraOverride? closeupCam = _bridge != null
+                        ? _bridge.BuildCloseupFaceCameraOverride()
+                        : null;
+                    bool renderedCloseup = _bridge == null || _bridge.RenderCleanFrameToTarget(_spoutCloseupRt, bg, closeupCam);
+                    if (renderedCloseup)
+                    {
+                        RenderTexture publishCloseup = ResolveSpoutPublishTexture(_spoutCloseupRt, _spoutCloseupFlippedRt);
+                        _closeupTextureSink.PublishTexture(publishCloseup.GetNativeTexturePtr(), CloseupWidth, CloseupHeight, straightAlpha);
+                    }
+                }
+            }
+
+            ZeroCopySpoutFramesPublished++;
+            lock (_telemetryGate)
+            {
+                _status.ZeroCopyFramesPublished = ZeroCopySpoutFramesPublished;
+                _status.FramesPublished++;
+                _status.ZeroCopyBackendDetail = _primaryTextureSink.StatusDetail;
+            }
+            return true;
+        }
+
+        private static RenderTexture ResolveSpoutPublishTexture(RenderTexture srcRt, RenderTexture flippedRt)
+        {
+            if (flippedRt == null || !SystemInfo.graphicsUVStartsAtTop)
+            {
+                return srcRt;
+            }
+            // Zero-copy GPU vertical flip so DX11 Camera.Render() textures arrive right-side-up in OBS Spout2
+            RenderTexture prevActive = RenderTexture.active;
+            Graphics.Blit(srcRt, flippedRt, new Vector2(1f, -1f), new Vector2(0f, 1f));
+            RenderTexture.active = prevActive;
+            return flippedRt;
+        }
+
+        private void EnsureSpoutPrimaryTarget(int w, int h)
+        {
+            if (_spoutPrimaryRt != null && _spoutPrimaryW == w && _spoutPrimaryH == h && _spoutPrimaryRt.IsCreated())
+            {
+                return;
+            }
+            ReleasePrimarySpoutTarget();
+            _spoutPrimaryRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+            {
+                antiAliasing = 1,
+                name = "MiyukiSpoutPrimaryRT"
+            };
+            _spoutPrimaryRt.Create();
+            PersistentRenderTextureAllocations++;
+            if (SystemInfo.graphicsUVStartsAtTop)
+            {
+                _spoutPrimaryFlippedRt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
+                {
+                    antiAliasing = 1,
+                    name = "MiyukiSpoutPrimaryFlippedRT"
+                };
+                _spoutPrimaryFlippedRt.Create();
+                PersistentRenderTextureAllocations++;
+            }
+            _spoutPrimaryW = w;
+            _spoutPrimaryH = h;
+        }
+
+        private void EnsureSpoutCloseupTarget()
+        {
+            if (_spoutCloseupRt != null && _spoutCloseupRt.IsCreated()) return;
+            ReleaseCloseupSpoutTarget();
+            _spoutCloseupRt = new RenderTexture(CloseupWidth, CloseupHeight, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+            {
+                antiAliasing = 1,
+                name = "MiyukiSpoutCloseupRT"
+            };
+            _spoutCloseupRt.Create();
+            PersistentRenderTextureAllocations++;
+            if (SystemInfo.graphicsUVStartsAtTop)
+            {
+                _spoutCloseupFlippedRt = new RenderTexture(CloseupWidth, CloseupHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
+                {
+                    antiAliasing = 1,
+                    name = "MiyukiSpoutCloseupFlippedRT"
+                };
+                _spoutCloseupFlippedRt.Create();
+                PersistentRenderTextureAllocations++;
+            }
+        }
+
+        private void ReleasePrimarySpoutTarget()
+        {
+            ReleaseSingleRenderTarget(ref _spoutPrimaryRt);
+            ReleaseSingleRenderTarget(ref _spoutPrimaryFlippedRt);
+            _spoutPrimaryW = 0;
+            _spoutPrimaryH = 0;
+        }
+
+        private void ReleaseCloseupSpoutTarget()
+        {
+            ReleaseSingleRenderTarget(ref _spoutCloseupRt);
+            ReleaseSingleRenderTarget(ref _spoutCloseupFlippedRt);
+        }
+
+        private static void ReleaseSingleRenderTarget(ref RenderTexture rt)
+        {
+            if (rt == null) return;
+            rt.Release();
+            if (Application.isPlaying) UnityEngine.Object.Destroy(rt);
+            else UnityEngine.Object.DestroyImmediate(rt);
+            rt = null;
+        }
+
+        private void ReleaseSpoutRenderTargets()
+        {
+            ReleasePrimarySpoutTarget();
+            ReleaseCloseupSpoutTarget();
         }
 
         private bool ShouldUseAsyncReadbackPath()
@@ -1423,6 +1839,11 @@ namespace JoyfulPascal.Desktop.Creative
                     { "fps", _config.TargetFps },
                     { "backgroundMode", _config.BackgroundMode.ToString() },
                     { "framesPublished", _status.FramesPublished },
+                    { "zeroCopySpoutAvailable", _status.ZeroCopySpoutAvailable },
+                    { "zeroCopySpoutActive", _status.ZeroCopySpoutActive },
+                    { "zeroCopySenderName", _status.ZeroCopySenderName },
+                    { "dualCameraActive", _status.DualCameraActive },
+                    { "zeroCopyFramesPublished", _status.ZeroCopyFramesPublished },
                     { "deviceBridgeAvailable", _status.DeviceBridgeAvailable },
                     { "deviceBridgeActive", _status.DeviceBridgeActive }
                 };
@@ -1447,6 +1868,11 @@ namespace JoyfulPascal.Desktop.Creative
             if (_ownsSecondarySink)
             {
                 _secondarySink?.Dispose();
+            }
+            if (_ownsTextureSinks)
+            {
+                _primaryTextureSink?.Dispose();
+                _closeupTextureSink?.Dispose();
             }
         }
     }
