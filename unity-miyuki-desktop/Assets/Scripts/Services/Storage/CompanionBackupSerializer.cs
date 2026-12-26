@@ -33,6 +33,11 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxRagChunks = 400;
         public const int MaxPhotoDiaryEntries = 32;
         public const int MaxCreatorModPacks = 32;
+        public const int MaxScrapbookChapters = ScrapbookStateDto.MaxChapters;
+        public const int MaxScrapbookWatchedEpisodes = ScrapbookStateDto.MaxWatchedEpisodes;
+        public const int MaxScrapbookRedactedMemoryIds = ScrapbookStateDto.MaxRedactedMemoryIds;
+        public const int MaxScrapbookSourceMemoryIds = ScrapbookStateDto.MaxSourceMemoryIdsPerChapter;
+        private static readonly Regex ValidIsoDateRegex = new Regex("^\\d{4}-\\d{2}-\\d{2}$", RegexOptions.Compiled);
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidModPackIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
@@ -90,6 +95,7 @@ namespace JoyfulPascal.Desktop.Storage
             root["photoWallState"] = safe.photoWallState != null ? (object)SerializePhotoWallState(safe.photoWallState) : null;
             root["wardrobeStudioState"] = safe.wardrobeStudioState != null ? (object)SerializeWardrobeStudioState(safe.wardrobeStudioState) : null;
             root["socraticDebateState"] = safe.socraticDebateState != null ? (object)SerializeSocraticDebateState(safe.socraticDebateState) : null;
+            root["scrapbookState"] = safe.scrapbookState != null ? (object)SerializeScrapbookState(safe.scrapbookState) : null;
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -153,7 +159,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("fsrsCards") ||
                                         root.ContainsKey("photoWallState") ||
                                         root.ContainsKey("wardrobeStudioState") ||
-                                        root.ContainsKey("socraticDebateState");
+                                        root.ContainsKey("socraticDebateState") ||
+                                        root.ContainsKey("scrapbookState");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -188,7 +195,8 @@ namespace JoyfulPascal.Desktop.Storage
                 fsrsCards = ParseFsrsCards(GetArray(root, "fsrsCards")),
                 photoWallState = ParsePhotoWallState(GetObject(root, "photoWallState")),
                 wardrobeStudioState = ParseWardrobeStudioState(GetObject(root, "wardrobeStudioState")),
-                socraticDebateState = ParseSocraticDebateState(GetObject(root, "socraticDebateState"))
+                socraticDebateState = ParseSocraticDebateState(GetObject(root, "socraticDebateState")),
+                scrapbookState = ParseScrapbookState(GetObject(root, "scrapbookState"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -252,7 +260,8 @@ namespace JoyfulPascal.Desktop.Storage
                 fsrsCards = SanitizeFsrsCards(src.fsrsCards),
                 photoWallState = src.photoWallState != null ? SanitizePhotoWallState(src.photoWallState) : null,
                 wardrobeStudioState = src.wardrobeStudioState != null ? SanitizeWardrobeStudioState(src.wardrobeStudioState) : null,
-                socraticDebateState = src.socraticDebateState != null ? SanitizeSocraticDebateState(src.socraticDebateState) : null
+                socraticDebateState = src.socraticDebateState != null ? SanitizeSocraticDebateState(src.socraticDebateState) : null,
+                scrapbookState = src.scrapbookState != null ? SanitizeScrapbookState(src.scrapbookState) : null
             };
         }
 
@@ -988,7 +997,7 @@ namespace JoyfulPascal.Desktop.Storage
             return result;
         }
 
-        private static string NormalizeBackdropPreset(string raw)
+        public static string NormalizeBackdropPreset(string raw)
         {
             return MiyukiBackdropController.NormalizePresetName(raw);
         }
@@ -2959,6 +2968,249 @@ namespace JoyfulPascal.Desktop.Storage
                 { "boardVisibleOnDesk", safe.boardVisibleOnDesk },
                 { "completedDebatesCount", safe.completedDebatesCount },
                 { "savedTakeaways", takeawaysOut },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        public static string NormalizeIsoDateOrEmpty(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string trimmed = raw.Trim();
+            if (!ValidIsoDateRegex.IsMatch(trimmed)) return string.Empty;
+            if (!DateTime.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime parsed) ||
+                parsed.Year < 1970)
+            {
+                return string.Empty;
+            }
+            return parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        internal static List<string> DedupeCaseInsensitiveOrdinalMin(
+            IEnumerable<string> input,
+            Func<string, string> cleaner,
+            int maxItems,
+            HashSet<string> excludeIgnoreCase = null)
+        {
+            var winners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (input != null)
+            {
+                foreach (string raw in input)
+                {
+                    string clean = cleaner != null ? cleaner(raw) : (raw ?? string.Empty).Trim();
+                    if (string.IsNullOrEmpty(clean)) continue;
+                    if (excludeIgnoreCase != null && excludeIgnoreCase.Contains(clean)) continue;
+                    if (!winners.TryGetValue(clean, out string existing) ||
+                        string.CompareOrdinal(clean, existing) < 0)
+                    {
+                        winners[clean] = clean;
+                    }
+                }
+            }
+            var sorted = new List<string>(winners.Values);
+            sorted.Sort(StringComparer.Ordinal);
+            if (maxItems >= 0 && sorted.Count > maxItems)
+            {
+                sorted.RemoveRange(maxItems, sorted.Count - maxItems);
+            }
+            return sorted;
+        }
+
+        public static ScrapbookChapterDto SanitizeScrapbookChapter(
+            ScrapbookChapterDto input,
+            HashSet<string> redactedMemorySet = null)
+        {
+            if (input == null) return null;
+            string id = CleanPhotoEntryId(input.chapterId);
+            string title = CleanString(input.title, string.Empty, 96, allowNewlines: false);
+            if (id.Length == 0 || title.Length == 0) return null;
+
+            List<string> cleanSourceIds = DedupeCaseInsensitiveOrdinalMin(
+                input.sourceMemoryIds,
+                s => CleanString(s, string.Empty, 64, allowNewlines: false),
+                MaxScrapbookSourceMemoryIds,
+                redactedMemorySet);
+
+            long created = Math.Max(0L, input.createdAtUtcMs);
+            long updated = Math.Max(created, input.updatedAtUtcMs);
+
+            return new ScrapbookChapterDto
+            {
+                chapterId = id,
+                title = title,
+                summary = CleanString(input.summary, string.Empty, 360, allowNewlines: false),
+                stagePreset = NormalizeBackdropPreset(input.stagePreset),
+                sourceMemoryIds = cleanSourceIds,
+                sourcePhotoEntryId = CleanPhotoEntryId(input.sourcePhotoEntryId),
+                focusSummary = CleanString(input.focusSummary, string.Empty, 140, allowNewlines: false),
+                episodeId = CleanPhotoEntryId(input.episodeId),
+                approvedForEpisodes = !input.deleted && input.approvedForEpisodes,
+                deleted = input.deleted,
+                createdAtUtcMs = created,
+                updatedAtUtcMs = updated
+            };
+        }
+
+        public static ScrapbookStateDto ParseScrapbookState(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            var chapters = new List<ScrapbookChapterDto>();
+            List<object> arr = GetArray(obj, "chapters");
+            if (arr != null)
+            {
+                for (int i = 0; i < arr.Count; i++)
+                {
+                    if (arr[i] is not Dictionary<string, object> item) continue;
+                    chapters.Add(new ScrapbookChapterDto
+                    {
+                        chapterId = ReadString(item, "chapterId", string.Empty),
+                        title = ReadString(item, "title", string.Empty),
+                        summary = ReadString(item, "summary", string.Empty),
+                        stagePreset = ReadString(item, "stagePreset", "Cozy Study Desk"),
+                        sourceMemoryIds = ParseStringList(GetArray(item, "sourceMemoryIds")),
+                        sourcePhotoEntryId = ReadString(item, "sourcePhotoEntryId", string.Empty),
+                        focusSummary = ReadString(item, "focusSummary", string.Empty),
+                        episodeId = ReadString(item, "episodeId", string.Empty),
+                        approvedForEpisodes = ReadBool(item, "approvedForEpisodes", true),
+                        deleted = ReadBool(item, "deleted", false),
+                        createdAtUtcMs = ReadLong(item, "createdAtUtcMs", 0L, 0L, long.MaxValue),
+                        updatedAtUtcMs = ReadLong(item, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+                    });
+                }
+            }
+
+            return SanitizeScrapbookState(new ScrapbookStateDto
+            {
+                firstCompanionDayIso = ReadString(obj, "firstCompanionDayIso", string.Empty),
+                chapters = chapters,
+                watchedAnniversaryEpisodeIds = ParseStringList(GetArray(obj, "watchedAnniversaryEpisodeIds")),
+                redactedMemoryIds = ParseStringList(GetArray(obj, "redactedMemoryIds")),
+                updatedAtUtcMs = ReadLong(obj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+            });
+        }
+
+        public static ScrapbookStateDto SanitizeScrapbookState(ScrapbookStateDto input)
+        {
+            ScrapbookStateDto src = input ?? ScrapbookStateDto.CreateDefault();
+
+            List<string> cleanRedacted = DedupeCaseInsensitiveOrdinalMin(
+                src.redactedMemoryIds,
+                s => CleanString(s, string.Empty, 64, allowNewlines: false),
+                MaxScrapbookRedactedMemoryIds);
+            var redactedSet = new HashSet<string>(cleanRedacted, StringComparer.OrdinalIgnoreCase);
+
+            List<string> cleanWatched = DedupeCaseInsensitiveOrdinalMin(
+                src.watchedAnniversaryEpisodeIds,
+                CleanPhotoEntryId,
+                MaxScrapbookWatchedEpisodes);
+
+            var byId = new Dictionary<string, ScrapbookChapterDto>(StringComparer.OrdinalIgnoreCase);
+            if (src.chapters != null)
+            {
+                for (int i = 0; i < src.chapters.Count; i++)
+                {
+                    ScrapbookChapterDto clean = SanitizeScrapbookChapter(src.chapters[i], redactedSet);
+                    if (clean == null) continue;
+                    if (!byId.TryGetValue(clean.chapterId, out ScrapbookChapterDto existing) ||
+                        CompareScrapbookChapterForDedup(clean, existing) > 0)
+                    {
+                        byId[clean.chapterId] = clean;
+                    }
+                }
+            }
+
+            var chapterList = new List<ScrapbookChapterDto>(byId.Values);
+            chapterList.Sort((a, b) =>
+            {
+                int upd = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                if (upd != 0) return upd;
+                int cr = b.createdAtUtcMs.CompareTo(a.createdAtUtcMs);
+                return cr != 0 ? cr : string.CompareOrdinal(a.chapterId, b.chapterId);
+            });
+            if (chapterList.Count > MaxScrapbookChapters)
+            {
+                chapterList.RemoveRange(MaxScrapbookChapters, chapterList.Count - MaxScrapbookChapters);
+            }
+
+            return new ScrapbookStateDto
+            {
+                firstCompanionDayIso = NormalizeIsoDateOrEmpty(src.firstCompanionDayIso),
+                chapters = chapterList,
+                watchedAnniversaryEpisodeIds = cleanWatched,
+                redactedMemoryIds = cleanRedacted,
+                updatedAtUtcMs = Math.Max(0L, src.updatedAtUtcMs)
+            };
+        }
+
+        internal static int CompareScrapbookChapterForDedup(ScrapbookChapterDto a, ScrapbookChapterDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = a.deleted.CompareTo(b.deleted);
+            if (cmp != 0) return cmp;
+            cmp = a.createdAtUtcMs.CompareTo(b.createdAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = a.approvedForEpisodes.CompareTo(b.approvedForEpisodes);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.title ?? string.Empty, b.title ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.summary ?? string.Empty, b.summary ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.stagePreset ?? string.Empty, b.stagePreset ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.sourcePhotoEntryId ?? string.Empty, b.sourcePhotoEntryId ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.focusSummary ?? string.Empty, b.focusSummary ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.episodeId ?? string.Empty, b.episodeId ?? string.Empty);
+            if (cmp != 0) return cmp;
+            int aCount = a.sourceMemoryIds != null ? a.sourceMemoryIds.Count : 0;
+            int bCount = b.sourceMemoryIds != null ? b.sourceMemoryIds.Count : 0;
+            cmp = aCount.CompareTo(bCount);
+            if (cmp != 0) return cmp;
+            for (int i = 0; i < aCount; i++)
+            {
+                cmp = string.CompareOrdinal(a.sourceMemoryIds[i] ?? string.Empty, b.sourceMemoryIds[i] ?? string.Empty);
+                if (cmp != 0) return cmp;
+            }
+            return string.CompareOrdinal(a.chapterId ?? string.Empty, b.chapterId ?? string.Empty);
+        }
+
+        public static Dictionary<string, object> SerializeScrapbookChapter(ScrapbookChapterDto input)
+        {
+            ScrapbookChapterDto safe = SanitizeScrapbookChapter(input);
+            if (safe == null) return null;
+            return new Dictionary<string, object>
+            {
+                { "chapterId", safe.chapterId },
+                { "title", safe.title },
+                { "summary", safe.summary },
+                { "stagePreset", safe.stagePreset },
+                { "sourceMemoryIds", new List<object>(safe.sourceMemoryIds) },
+                { "sourcePhotoEntryId", safe.sourcePhotoEntryId },
+                { "focusSummary", safe.focusSummary },
+                { "episodeId", safe.episodeId },
+                { "approvedForEpisodes", safe.approvedForEpisodes },
+                { "deleted", safe.deleted },
+                { "createdAtUtcMs", safe.createdAtUtcMs },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        public static Dictionary<string, object> SerializeScrapbookState(ScrapbookStateDto input)
+        {
+            ScrapbookStateDto safe = SanitizeScrapbookState(input);
+            var chaptersOut = new List<object>(safe.chapters.Count);
+            for (int i = 0; i < safe.chapters.Count; i++)
+            {
+                Dictionary<string, object> item = SerializeScrapbookChapter(safe.chapters[i]);
+                if (item != null) chaptersOut.Add(item);
+            }
+            return new Dictionary<string, object>
+            {
+                { "firstCompanionDayIso", safe.firstCompanionDayIso },
+                { "chapters", chaptersOut },
+                { "watchedAnniversaryEpisodeIds", new List<object>(safe.watchedAnniversaryEpisodeIds) },
+                { "redactedMemoryIds", new List<object>(safe.redactedMemoryIds) },
                 { "updatedAtUtcMs", safe.updatedAtUtcMs }
             };
         }

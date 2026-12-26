@@ -79,6 +79,9 @@ namespace JoyfulPascal.Desktop.Storage
         SocraticDebateStateDto LoadSocraticDebateState();
         void SaveSocraticDebateState(SocraticDebateStateDto state);
 
+        ScrapbookStateDto LoadScrapbookState();
+        void SaveScrapbookState(ScrapbookStateDto state);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

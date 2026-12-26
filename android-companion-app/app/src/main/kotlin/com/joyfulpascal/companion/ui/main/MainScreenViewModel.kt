@@ -341,10 +341,17 @@ class MainScreenViewModel(
     onBeforeSpeak = { singingController.stopSinging() },
     onYieldSiblingActivities = { generationJob?.cancel(); singingController.stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities() }
   )
+  val scrapbook = LivingScrapbookDelegate(
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, storyEngine = storyEngine,
+    photoWall = photoWall, uiState = _uiState, isBlockedByHigherPriority = { isDanceHigherPriority() || _uiState.value.activeActivity == "AsmrHeadRest" },
+    onApplyStoryPresentation = ::applyStoryPresentation,
+    onRecordBondInteraction = { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) },
+    onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
+  )
   private val lanSyncDelegate = LanSyncDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, lanSyncClient = lanSyncClient,
     storyEngine = storyEngine, ragStudyEngine = ragStudyEngine, bondDelegate = bondDelegate, photoWall = photoWall,
-    wardrobe = wardrobe, debate = debate, viewportController = viewportController, uiState = _uiState,
+    wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, viewportController = viewportController, uiState = _uiState,
     onSyncWidgetSummaryCache = ::syncWidgetSummaryCache
   )
 
@@ -486,6 +493,7 @@ class MainScreenViewModel(
       photoWall.hydrateFromDisk(blocks)
       wardrobe.hydrateFromDisk()
       debate.hydrateFromDisk()
+      scrapbook.hydrateFromDisk(); scrapbook.startObservingState()
     }
 
     viewModelScope.launch { soundscapeEngine.uiState.collect { sState -> _uiState.update { it.copy(soundscapeState = sState) } } }
@@ -642,7 +650,7 @@ class MainScreenViewModel(
     }
 
     val snapshotHistory = _uiState.value.messages
-    val snapshotMemories = _uiState.value.pinnedMemories
+    val snapshotMemories = scrapbook.filterUnredactedPinned(_uiState.value.pinnedMemories, _uiState.value.memoryBlocks)
     val snapshotSettings = _uiState.value.settings
     val companionStateContextLine = bondDelegate.formatLlmContextLine()
     val snapshotImageBitmap = if (!isTouchAction) _uiState.value.attachedStudyImageBitmap else null
@@ -792,6 +800,7 @@ class MainScreenViewModel(
         if (!isTouchAction) {
           var turnTaint = if (ragContextChunks.isNotEmpty()) AssistantTaintContext.fromRag("${ragContextChunks.size} RAG study chunk(s)") else AssistantTaintContext.Clean
           if (snapshotImageBitmap != null) turnTaint = AssistantTaintContext.combine(turnTaint, AssistantTaintContext.fromWatchAlong("Attached study image"))
+          if (trimmed.contains("<untrusted_memory_context>", ignoreCase = true)) turnTaint = AssistantTaintContext.combine(turnTaint, AssistantTaintContext.fromExternalMcp("Story continuation memory context"))
           personalAssistantDelegate.onAssistantTurnCompleted(trimmed, lastRawText, turnTaint)
         }
 
@@ -1192,11 +1201,9 @@ class MainScreenViewModel(
   fun selectStoryChoice(choiceIndex: Int) {
     val state = _uiState.value
     val outcome = storyEngine.selectChoice(
-      choiceIndex = choiceIndex,
-      settings = state.settings,
-      memoryBlocks = state.memoryBlocks,
-      pinnedMemories = state.pinnedMemories,
-      dailyFocusHistory = state.dailyFocusHistory
+      choiceIndex = choiceIndex, settings = state.settings, memoryBlocks = state.memoryBlocks,
+      pinnedMemories = state.pinnedMemories, dailyFocusHistory = state.dailyFocusHistory,
+      redactedMemoryIds = scrapbook.redactedMemoryIdsSnapshot()
     ) ?: return
 
     setEmotion(outcome.reactionEmotion)
@@ -1212,6 +1219,9 @@ class MainScreenViewModel(
 
   fun dismissStory() {
     storyEngine.dismissStory()
+    scrapbook.storyPriorStagePreset?.let { scrapbook.storyPriorStagePreset = null; viewportController.setRoomStage(it) }
+    scrapbook.storyPriorSoundscape?.let { scrapbook.storyPriorSoundscape = null; soundscapeEngine.updateSettings(it, persist = false) }
+    if (scrapbook.storyTransientWallArtApplied) { scrapbook.storyTransientWallArtApplied = false; photoWall.reapplyVisualsToViewport() }
   }
 
   private fun applyStoryPresentation(presentation: StoryBeatPresentation) {
@@ -1220,6 +1230,9 @@ class MainScreenViewModel(
     setGesture(presentation.gesture, durationSec = 3.0f)
     presentation.cameraPreset?.let { setCameraPreset(it) }
     presentation.activity?.let { setActivity(it) }
+    if (!presentation.isAsmrWhisper) presentation.stagePreset?.takeIf { it.isNotBlank() }?.let { scrapbook.storyPriorStagePreset = scrapbook.storyPriorStagePreset ?: _uiState.value.settings.backdropPreset; viewportController.setRoomStage(it) }
+    presentation.photoEntryId?.takeIf { it.isNotBlank() }?.let { scrapbook.storyTransientWallArtApplied = true; photoWall.previewPhotoOnDeskTransient(it) }
+    presentation.soundscapeTrackId?.takeIf { it.isNotBlank() }?.let { scrapbook.storyPriorSoundscape = scrapbook.storyPriorSoundscape ?: soundscapeEngine.uiState.value.settings; soundscapeEngine.selectTrack(it, autoPlay = true, persist = false) }
 
     val settings = _uiState.value.settings
     if (settings.ttsEnabled && presentation.englishLine.isNotBlank()) {
@@ -1414,7 +1427,7 @@ class MainScreenViewModel(
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel(); lanSyncDelegate.cancelJobs()
-    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs()
+    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null; viewportController.onVrmaDanceErrorListener = null

@@ -127,7 +127,7 @@ namespace JoyfulPascal.Desktop.Creative
         {
             string pendingId;
             lock (_gate) pendingId = _state?.pendingOfferMemoryId ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(pendingId)) return null;
+            if (string.IsNullOrWhiteSpace(pendingId) || IsMemoryRedacted(pendingId)) return null;
             return FindMemoryBlockById(pendingId);
         }
 
@@ -182,6 +182,8 @@ namespace JoyfulPascal.Desktop.Creative
             string newlyUnlockedLabel = string.Empty;
             PhotoWallStateDto snapshot;
 
+            HashSet<string> redactedIds = LoadRedactedMemoryIdSet();
+
             lock (_gate)
             {
                 _state = CompanionBackupSerializer.SanitizePhotoWallState(_state);
@@ -192,7 +194,7 @@ namespace JoyfulPascal.Desktop.Creative
                     MemoryBlockDto b = blocks[i];
                     if (!IsQualifyingMilestoneBlock(b)) continue;
                     string id = (b.id ?? string.Empty).Trim();
-                    if (id.Length == 0 || !seen.Add(id)) continue;
+                    if (id.Length == 0 || redactedIds.Contains(id) || !seen.Add(id)) continue;
 
                     _state.seenMilestoneMemoryIds.Add(id);
                     changed = true;
@@ -293,6 +295,70 @@ namespace JoyfulPascal.Desktop.Creative
             _eventBus?.Publish(new PhotoWallStateUpdatedEvent(snapshot, "Cleared framed photo memory."));
         }
 
+        public void ClearFramedMemoryQuoteIfRedacted(string memoryId, string redactedContent = null)
+        {
+            if (_disposed || string.IsNullOrWhiteSpace(memoryId)) return;
+            string needle = memoryId.Trim();
+            List<string> contentNeedles = !string.IsNullOrWhiteSpace(redactedContent)
+                ? LivingScrapbookService.BuildRedactionNeedles(redactedContent)
+                : null;
+            PhotoWallStateDto snapshot = null;
+            lock (_gate)
+            {
+                bool touched = false;
+                if (string.Equals(_state.framedMemoryBlockId, needle, StringComparison.OrdinalIgnoreCase))
+                {
+                    _state.framedMemoryBlockId = string.Empty;
+                    _state.framedMemoryQuote = string.Empty;
+                    touched = true;
+                }
+                else if (contentNeedles != null && contentNeedles.Count > 0 && !string.IsNullOrWhiteSpace(_state.framedMemoryQuote))
+                {
+                    string scrubbed = LivingScrapbookService.ScrubTextWithNeedles(_state.framedMemoryQuote, contentNeedles);
+                    if (!string.Equals(scrubbed, _state.framedMemoryQuote, StringComparison.Ordinal))
+                    {
+                        _state.framedMemoryQuote = scrubbed == "[redacted]" ? string.Empty : scrubbed;
+                        touched = true;
+                    }
+                }
+                if (string.Equals(_state.pendingOfferMemoryId, needle, StringComparison.OrdinalIgnoreCase))
+                {
+                    _state.pendingOfferMemoryId = string.Empty;
+                    touched = true;
+                }
+                if (touched)
+                {
+                    _state.updatedAtUtcMs = _clock.UtcNowMs;
+                    _state = CompanionBackupSerializer.SanitizePhotoWallState(_state);
+                    _storage.SavePhotoWallState(_state);
+                    snapshot = _state.Clone();
+                }
+            }
+            if (snapshot != null)
+            {
+                _eventBus?.Publish(new PhotoWallStateUpdatedEvent(snapshot, "Scrubbed redacted memory from Photo-Wall."));
+            }
+        }
+
+        private HashSet<string> LoadRedactedMemoryIdSet()
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ScrapbookStateDto sb = _storage?.LoadScrapbookState();
+            if (sb?.redactedMemoryIds == null) return set;
+            for (int i = 0; i < sb.redactedMemoryIds.Count; i++)
+            {
+                string id = (sb.redactedMemoryIds[i] ?? string.Empty).Trim();
+                if (id.Length > 0) set.Add(id);
+            }
+            return set;
+        }
+
+        private bool IsMemoryRedacted(string memoryId)
+        {
+            if (string.IsNullOrWhiteSpace(memoryId) || _storage == null) return false;
+            return LoadRedactedMemoryIdSet().Contains(memoryId.Trim());
+        }
+
         public bool SelectTeacupStyle(string styleId)
         {
             if (_disposed) return false;
@@ -319,6 +385,38 @@ namespace JoyfulPascal.Desktop.Creative
         }
 
         /// <summary>
+        /// Transiently previews a Photo Diary entry on Prop_FramedWallArt strictly in RAM (&lt;=512px)
+        /// during Story / Anniversary Episode playback WITHOUT overwriting persisted PhotoWallState,
+        /// DesktopSettings, or consuming pendingOfferMemoryId (M2).
+        /// </summary>
+        public async Task<bool> PreviewPhotoOnDeskTransientAsync(string entryId, CancellationToken ct = default)
+        {
+            if (_disposed || _bridge == null || string.IsNullOrWhiteSpace(entryId)) return false;
+            PhotoDiaryEntrySummaryDto entry = FindPhotoEntryById(entryId);
+            if (entry == null) return false;
+
+            int gen = Interlocked.Increment(ref _frameLoadGeneration);
+            byte[] imageBytes = await _photoDiary.LoadFullPhotoBytesAsync(entry.entryId, ct);
+            if ((imageBytes == null || imageBytes.Length == 0) && !_disposed)
+            {
+                imageBytes = await _photoDiary.LoadThumbnailBytesAsync(entry.entryId, ct);
+            }
+            if (_disposed || ct.IsCancellationRequested || gen != _frameLoadGeneration) return false;
+
+            bool appliedRealPhoto = false;
+            if (imageBytes != null && imageBytes.Length > 0)
+            {
+                appliedRealPhoto = _bridge.SetDeskWallArtFromImageBytes(
+                    imageBytes, entry.entryId, DeskSlotHelper.MaxLivingWallArtDimPx);
+            }
+            if (!appliedRealPhoto)
+            {
+                _bridge.SetDeskWallArtMemoryPlaceholder(entry.title, entry.mood, entry.entryId);
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Frames an encrypted Photo Diary entry on Prop_FramedWallArt strictly in RAM (&lt;=512px),
         /// optionally linking a Milestone memory block and clearing any pending offer.
         /// </summary>
@@ -335,11 +433,18 @@ namespace JoyfulPascal.Desktop.Creative
             MemoryBlockDto linkedMem = null;
             if (!string.IsNullOrWhiteSpace(memoryBlockId))
             {
-                linkedMem = FindMemoryBlockById(memoryBlockId);
+                if (!IsMemoryRedacted(memoryBlockId))
+                {
+                    linkedMem = FindMemoryBlockById(memoryBlockId);
+                }
             }
             else
             {
-                linkedMem = GetPendingOfferMemory();
+                MemoryBlockDto candidate = GetPendingOfferMemory();
+                if (candidate != null && !IsMemoryRedacted(candidate.id))
+                {
+                    linkedMem = candidate;
+                }
             }
 
             int gen = Interlocked.Increment(ref _frameLoadGeneration);
@@ -493,9 +598,15 @@ namespace JoyfulPascal.Desktop.Creative
             PhotoDiaryEntrySummaryDto photo = !string.IsNullOrWhiteSpace(targetEntryId)
                 ? FindPhotoEntryById(targetEntryId)
                 : null;
-            MemoryBlockDto linkedMem = isFramedCardRecall && !string.IsNullOrWhiteSpace(state.framedMemoryBlockId)
+            MemoryBlockDto linkedMem = isFramedCardRecall && !string.IsNullOrWhiteSpace(state.framedMemoryBlockId) && !IsMemoryRedacted(state.framedMemoryBlockId)
                 ? FindMemoryBlockById(state.framedMemoryBlockId)
                 : null;
+            if (isFramedCardRecall && !string.IsNullOrWhiteSpace(state.framedMemoryBlockId) && IsMemoryRedacted(state.framedMemoryBlockId))
+            {
+                state = state.Clone();
+                state.framedMemoryBlockId = string.Empty;
+                state.framedMemoryQuote = string.Empty;
+            }
 
             bool isAsmrBefore = _bridge != null && _bridge.IsAsmrHeadRestActive;
             (string fallbackEn, string fallbackJa, string emotion, string gesture) =

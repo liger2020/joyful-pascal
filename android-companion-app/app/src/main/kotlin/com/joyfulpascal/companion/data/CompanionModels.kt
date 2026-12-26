@@ -622,6 +622,209 @@ data class SocraticDebateState(
 }
 
 @Serializable
+data class ScrapbookChapter(
+  val chapterId: String = "",
+  val title: String = "",
+  val summary: String = "",
+  val stagePreset: String = "Cozy Study Desk",
+  val sourceMemoryIds: List<String> = emptyList(),
+  val sourcePhotoEntryId: String = "",
+  val focusSummary: String = "",
+  val episodeId: String = "",
+  val approvedForEpisodes: Boolean = true,
+  val deleted: Boolean = false,
+  val createdAtUtcMs: Long = 0L,
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    const val MAX_SOURCE_MEMORY_IDS = 12
+    private val VALID_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+    fun normalizeStagePreset(raw: String?): String {
+      val n = raw?.trim()?.replace("_", " ")?.replace("-", " ")?.lowercase().orEmpty()
+      return when {
+        n.contains("splat") || n.contains("gaussian") || n.contains("3dgs") -> "Gaussian Splat Room"
+        n.contains("balcony") -> "Night Balcony"
+        n.contains("loft") -> "Modern Loft"
+        n.contains("cafe") || n.contains("bistro") -> "Cafe Window"
+        n.contains("stage") || n.contains("minimal") || n.contains("webgl") -> "Studio Stage"
+        n.contains("anime") || n.contains("2.5d") || n == "room" -> "Anime Room"
+        else -> "Cozy Study Desk"
+      }
+    }
+
+    fun cleanId(raw: String?): String {
+      if (raw.isNullOrEmpty()) return ""
+      val sb = StringBuilder(minOf(raw.length, 64))
+      for (ch in raw) {
+        if (ch.code < 0x20 || ch.code == 0x7F) continue
+        sb.append(ch)
+        if (sb.length >= 64) break
+      }
+      val s = sb.toString().trim()
+      return if (VALID_ID_REGEX.matches(s)) s else ""
+    }
+
+    fun sanitize(input: ScrapbookChapter?, redactedMemorySet: Set<String> = emptySet()): ScrapbookChapter? {
+      if (input == null) return null
+      val id = cleanId(input.chapterId)
+      val title = SocraticDebateTakeaway.cleanSingleLine(input.title, 96)
+      if (id.isEmpty() || title.isEmpty()) return null
+
+      val cleanSources = ScrapbookState.dedupeCaseInsensitiveOrdinalMin(
+        raw = input.sourceMemoryIds,
+        cleaner = { SocraticDebateTakeaway.cleanSingleLine(it, 64) },
+        maxItems = MAX_SOURCE_MEMORY_IDS,
+        excludeLower = redactedMemorySet
+      )
+
+      val created = input.createdAtUtcMs.coerceAtLeast(0L)
+      val updated = maxOf(created, input.updatedAtUtcMs)
+      return ScrapbookChapter(
+        chapterId = id,
+        title = title,
+        summary = SocraticDebateTakeaway.cleanSingleLine(input.summary, 360),
+        stagePreset = normalizeStagePreset(input.stagePreset),
+        sourceMemoryIds = cleanSources,
+        sourcePhotoEntryId = cleanId(input.sourcePhotoEntryId),
+        focusSummary = SocraticDebateTakeaway.cleanSingleLine(input.focusSummary, 140),
+        episodeId = cleanId(input.episodeId),
+        approvedForEpisodes = !input.deleted && input.approvedForEpisodes,
+        deleted = input.deleted,
+        createdAtUtcMs = created,
+        updatedAtUtcMs = updated
+      )
+    }
+
+    fun compareForMerge(a: ScrapbookChapter, b: ScrapbookChapter): Int {
+      var cmp = a.updatedAtUtcMs.compareTo(b.updatedAtUtcMs)
+      if (cmp != 0) return cmp
+      cmp = a.deleted.compareTo(b.deleted)
+      if (cmp != 0) return cmp
+      cmp = a.createdAtUtcMs.compareTo(b.createdAtUtcMs)
+      if (cmp != 0) return cmp
+      cmp = a.approvedForEpisodes.compareTo(b.approvedForEpisodes)
+      if (cmp != 0) return cmp
+      cmp = a.title.compareTo(b.title)
+      if (cmp != 0) return cmp
+      cmp = a.summary.compareTo(b.summary)
+      if (cmp != 0) return cmp
+      cmp = a.stagePreset.compareTo(b.stagePreset)
+      if (cmp != 0) return cmp
+      cmp = a.sourcePhotoEntryId.compareTo(b.sourcePhotoEntryId)
+      if (cmp != 0) return cmp
+      cmp = a.focusSummary.compareTo(b.focusSummary)
+      if (cmp != 0) return cmp
+      cmp = a.episodeId.compareTo(b.episodeId)
+      if (cmp != 0) return cmp
+      cmp = a.sourceMemoryIds.size.compareTo(b.sourceMemoryIds.size)
+      if (cmp != 0) return cmp
+      for (i in a.sourceMemoryIds.indices) {
+        cmp = a.sourceMemoryIds[i].compareTo(b.sourceMemoryIds[i])
+        if (cmp != 0) return cmp
+      }
+      return a.chapterId.compareTo(b.chapterId)
+    }
+  }
+}
+
+@Serializable
+data class ScrapbookState(
+  val firstCompanionDayIso: String = "",
+  val chapters: List<ScrapbookChapter> = emptyList(),
+  val watchedAnniversaryEpisodeIds: List<String> = emptyList(),
+  val redactedMemoryIds: List<String> = emptyList(),
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    const val MAX_CHAPTERS = 24
+    const val MAX_WATCHED_EPISODES = 16
+    const val MAX_REDACTED_MEMORY_IDS = 128
+    private val VALID_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+    fun createDefault(): ScrapbookState = ScrapbookState()
+
+    fun normalizeIsoDateOrEmpty(raw: String?): String {
+      val s = raw?.trim().orEmpty()
+      if (!VALID_ISO_DATE_REGEX.matches(s)) return ""
+      val y = s.substring(0, 4).toIntOrNull() ?: return ""
+      val m = s.substring(5, 7).toIntOrNull() ?: return ""
+      val d = s.substring(8, 10).toIntOrNull() ?: return ""
+      if (y < 1970 || m !in 1..12 || d !in 1..31) return ""
+      val maxDay = when (m) {
+        2 -> if ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
+      }
+      return if (d <= maxDay) s else ""
+    }
+
+    fun dedupeCaseInsensitiveOrdinalMin(
+      raw: List<String>,
+      cleaner: (String) -> String,
+      maxItems: Int,
+      excludeLower: Set<String> = emptySet()
+    ): List<String> {
+      val winners = HashMap<String, String>()
+      for (item in raw) {
+        val clean = cleaner(item)
+        if (clean.isEmpty()) continue
+        val key = clean.lowercase()
+        if (key in excludeLower) continue
+        val existing = winners[key]
+        if (existing == null || clean < existing) {
+          winners[key] = clean
+        }
+      }
+      val sorted = winners.values.sorted()
+      return if (maxItems >= 0 && sorted.size > maxItems) sorted.take(maxItems) else sorted
+    }
+
+    fun sanitize(input: ScrapbookState?): ScrapbookState {
+      val src = input ?: return createDefault()
+
+      val cappedRedacted = dedupeCaseInsensitiveOrdinalMin(
+        raw = src.redactedMemoryIds,
+        cleaner = { SocraticDebateTakeaway.cleanSingleLine(it, 64) },
+        maxItems = MAX_REDACTED_MEMORY_IDS
+      )
+      val redactedLower = cappedRedacted.mapTo(HashSet()) { it.lowercase() }
+
+      val cappedWatched = dedupeCaseInsensitiveOrdinalMin(
+        raw = src.watchedAnniversaryEpisodeIds,
+        cleaner = { ScrapbookChapter.cleanId(it) },
+        maxItems = MAX_WATCHED_EPISODES
+      )
+
+      val byId = LinkedHashMap<String, ScrapbookChapter>()
+      for (raw in src.chapters) {
+        val clean = ScrapbookChapter.sanitize(raw, redactedLower) ?: continue
+        val key = clean.chapterId.lowercase()
+        val prev = byId[key]
+        if (prev == null || ScrapbookChapter.compareForMerge(clean, prev) > 0) {
+          byId[key] = clean
+        }
+      }
+      val sortedChapters = byId.values
+        .sortedWith(
+          compareByDescending<ScrapbookChapter> { it.updatedAtUtcMs }
+            .thenByDescending { it.createdAtUtcMs }
+            .thenBy { it.chapterId }
+        )
+        .take(MAX_CHAPTERS)
+
+      return ScrapbookState(
+        firstCompanionDayIso = normalizeIsoDateOrEmpty(src.firstCompanionDayIso),
+        chapters = sortedChapters,
+        watchedAnniversaryEpisodeIds = cappedWatched,
+        redactedMemoryIds = cappedRedacted,
+        updatedAtUtcMs = src.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
+  }
+}
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -642,7 +845,8 @@ data class CompanionSyncBundle(
   val fsrsCards: List<FsrsCardState> = emptyList(),
   val photoWallState: PhotoWallState? = null,
   val wardrobeStudioState: WardrobeStudioState? = null,
-  val socraticDebateState: SocraticDebateState? = null
+  val socraticDebateState: SocraticDebateState? = null,
+  val scrapbookState: ScrapbookState? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

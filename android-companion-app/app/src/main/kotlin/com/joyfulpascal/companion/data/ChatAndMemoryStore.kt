@@ -35,6 +35,7 @@ internal class ChatAndMemoryStore(
   private val photoDiaryStoreManager: PhotoDiaryStoreManager,
   private val wardrobeStoreManager: WardrobeStoreManager,
   private val socraticDebateStoreManager: SocraticDebateStoreManager,
+  private val scrapbookStoreManager: ScrapbookStoreManager,
   private val creatorPackStoreManager: CreatorPackStoreManager,
   private val assistantVaultStoreManager: AssistantVaultStoreManager,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -699,6 +700,7 @@ internal class ChatAndMemoryStore(
     val photoWallState = photoDiaryStoreManager.loadPhotoWallStateLocked()
     val wardrobeStudioState = wardrobeStoreManager.loadStateLocked()
     val socraticDebateState = socraticDebateStoreManager.loadStateLocked()
+    val scrapbookState = scrapbookStoreManager.loadStateLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -719,7 +721,8 @@ internal class ChatAndMemoryStore(
       fsrsCards = ragStore.fsrsCards,
       photoWallState = photoWallState,
       wardrobeStudioState = wardrobeStudioState,
-      socraticDebateState = socraticDebateState
+      socraticDebateState = socraticDebateState,
+      scrapbookState = scrapbookState
     )
   }
 
@@ -808,6 +811,7 @@ internal class ChatAndMemoryStore(
     val photoWallChanged = currentLocal.photoWallState != exportedLocalBundle.photoWallState
     val wardrobeChanged = currentLocal.wardrobeStudioState != exportedLocalBundle.wardrobeStudioState
     val debateChanged = currentLocal.socraticDebateState != exportedLocalBundle.socraticDebateState
+    val scrapbookChanged = currentLocal.scrapbookState != exportedLocalBundle.scrapbookState
 
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
@@ -824,7 +828,8 @@ internal class ChatAndMemoryStore(
       newFsrsCards.isNotEmpty() ||
       photoWallChanged ||
       wardrobeChanged ||
-      debateChanged
+      debateChanged ||
+      scrapbookChanged
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -846,7 +851,8 @@ internal class ChatAndMemoryStore(
         fsrsCards = newFsrsCards,
         photoWallState = if (photoWallChanged) currentLocal.photoWallState else null,
         wardrobeStudioState = if (wardrobeChanged) currentLocal.wardrobeStudioState else null,
-        socraticDebateState = if (debateChanged) currentLocal.socraticDebateState else null
+        socraticDebateState = if (debateChanged) currentLocal.socraticDebateState else null,
+        scrapbookState = if (scrapbookChanged) currentLocal.scrapbookState else null
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -858,10 +864,34 @@ internal class ChatAndMemoryStore(
   }
 
   private fun applyMergedSyncBundleLocked(merged: CompanionSyncBundle) {
+    val safeBlocks = merged.memoryBlocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)
+    // M4 + C2: Pre-compute merged Scrapbook & Photo-Wall with cross-device redaction reconciliation
+    // AND pre-flight fail-closed encryption BEFORE mutating any earlier stores!
+    val existingScrapbook = scrapbookStoreManager.loadStateLocked()
+    val rawMergedScrapbook = merged.scrapbookState?.let {
+      LanSyncMergeEngine.mergeScrapbookStates(existingScrapbook, it)
+    } ?: existingScrapbook
+    val existingWall = photoDiaryStoreManager.loadPhotoWallStateLocked()
+    val rawMergedWall = merged.photoWallState?.let {
+      LanSyncMergeEngine.mergePhotoWallStates(existingWall, it)
+    } ?: existingWall
+    val (reconciledScrapbook, reconciledWall) = LanSyncMergeEngine.reconcileScrapbookRedactions(
+      mergedScrapbook = rawMergedScrapbook,
+      mergedPhotoWall = rawMergedWall,
+      memoryBlocks = safeBlocks,
+      sourceA = existingScrapbook,
+      sourceB = merged.scrapbookState
+    )
+    val shouldWriteScrapbook = merged.scrapbookState != null || reconciledScrapbook != existingScrapbook
+    val preEncryptedScrapbook = if (shouldWriteScrapbook) {
+      scrapbookStoreManager.encryptOrThrow(reconciledScrapbook).second
+    } else {
+      null
+    }
+
     settingsStore.saveSettingsLocked(merged.settings)
     merged.characterRoster?.let { rosterStore.saveRosterStoreLocked(it) }
 
-    val safeBlocks = merged.memoryBlocks.filter { it.content.isNotBlank() }.take(MAX_MEMORY_BLOCKS)
     saveMemoryBlocksPrefsLocked(safeBlocks)
     syncPinnedMemoriesTableFromBlocksLocked(safeBlocks)
 
@@ -900,10 +930,8 @@ internal class ChatAndMemoryStore(
       id !in localPhotoIds && (hash.isEmpty() || hash !in localPhotoHashes)
     }
     photoDiaryStoreManager.saveStoreLocked(currentPhotos.copy(syncedRemoteSummaries = remoteOnlyPhotos))
-    merged.photoWallState?.let { incomingWall ->
-      val existingWall = photoDiaryStoreManager.loadPhotoWallStateLocked()
-      val mergedWall = LanSyncMergeEngine.mergePhotoWallStates(existingWall, incomingWall)
-      photoDiaryStoreManager.savePhotoWallStateLocked(mergedWall)
+    if (merged.photoWallState != null || reconciledWall != existingWall) {
+      reconciledWall?.let { photoDiaryStoreManager.savePhotoWallStateLocked(it) }
     }
     merged.wardrobeStudioState?.let { incomingWardrobe ->
       val existingWardrobe = wardrobeStoreManager.loadStateLocked()
@@ -915,6 +943,7 @@ internal class ChatAndMemoryStore(
       val mergedDebate = LanSyncMergeEngine.mergeSocraticDebateStates(existingDebate, incomingDebate)
       socraticDebateStoreManager.saveStateLocked(mergedDebate)
     }
+    preEncryptedScrapbook?.let { scrapbookStoreManager.writePreEncryptedLocked(it) }
 
     val currentPacks = creatorPackStoreManager.loadStoreLocked()
     val localPackIds = currentPacks.packs.mapTo(HashSet()) { it.packId.trim().lowercase() }

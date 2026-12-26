@@ -85,6 +85,7 @@ namespace JoyfulPascal.Desktop
         public WebcamPoseMirrorService WebcamPoseMirrorService { get; private set; }
         public PhotoModeDiaryService PhotoModeDiaryService { get; private set; }
         public LivingPhotoWallService LivingPhotoWallService { get; private set; }
+        public LivingScrapbookService LivingScrapbookService { get; private set; }
         public WardrobeStudioService WardrobeStudioService { get; private set; }
         public FullDuplexVoiceService FullDuplexVoiceService { get; private set; }
         public MiyukiSingingService SingingService { get; private set; }
@@ -305,6 +306,7 @@ namespace JoyfulPascal.Desktop
             WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock, vramScheduler: VramBudgetScheduler);
             PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
             LivingPhotoWallService = new LivingPhotoWallService(Storage, PhotoModeDiaryService, bridge, LlmProvider, BondAndRoutineService, eventBus, clock);
+            LivingScrapbookService = new LivingScrapbookService(Storage, LivingPhotoWallService, StoryController, BondAndRoutineService, bridge, eventBus, clock);
             WardrobeStudioService = new WardrobeStudioService(Storage, bridge, eventBus, clock, storageRoot);
             CompanionUi = new DesktopCompanionUi();
             FullDuplexVoiceService = new FullDuplexVoiceService(
@@ -374,6 +376,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(WebcamPoseMirrorService);
             Context.RegisterService(PhotoModeDiaryService);
             Context.RegisterService(LivingPhotoWallService);
+            Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
             Context.RegisterService(SingingService);
@@ -492,6 +495,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(DoodleActivityService);
             DisposeSafe(RpsActivityService);
             DisposeSafe(WardrobeStudioService);
+            DisposeSafe(LivingScrapbookService);
             DisposeSafe(LivingPhotoWallService);
             DisposeSafe(BondAndRoutineService);
             DisposeSafe(InteractiveRoomService);

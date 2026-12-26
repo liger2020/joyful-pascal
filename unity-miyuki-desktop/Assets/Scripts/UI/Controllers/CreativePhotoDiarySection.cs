@@ -19,14 +19,18 @@ namespace JoyfulPascal.Desktop.UI
     internal sealed class CreativePhotoDiarySection : IDisposable
     {
         private readonly DesktopUiControllerContext _ctx;
+        private readonly CreativeScrapbookSection _scrapbookSection;
         private readonly List<Texture2D> _ownedThumbTextures = new List<Texture2D>(32);
         private int _diaryLoadGeneration;
         private bool _showingBokehSubPanel;
         private bool _disposed;
 
+        public bool IsShowingScrapbookMode => _scrapbookSection != null && _scrapbookSection.IsShowingScrapbookMode;
+
         public CreativePhotoDiarySection(DesktopUiControllerContext ctx)
         {
             _ctx = ctx;
+            _scrapbookSection = new CreativeScrapbookSection(ctx);
         }
 
         public void Bind(CreativeStudioModalView v)
@@ -109,6 +113,8 @@ namespace JoyfulPascal.Desktop.UI
                 var relay = v.PhotoCaptionInput.gameObject.AddComponent<TypingFocusRelay>();
                 relay.OnTypingFocusChanged = typing => _ctx?.AutonomyController?.SetUserTyping(typing);
             }
+
+            _scrapbookSection.Bind(v);
         }
 
         public void SyncPhotoControls(bool rebuildDiary = false)
@@ -123,8 +129,12 @@ namespace JoyfulPascal.Desktop.UI
 
             if (v.PhotoToolbarRoot != null)
             {
-                bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf);
+                bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf && !_scrapbookSection.IsShowingScrapbookMode);
                 v.PhotoToolbarRoot.SetActive(showBar);
+            }
+            if (_scrapbookSection.IsShowingScrapbookMode)
+            {
+                _scrapbookSection.SyncControls(rebuildTimeline: rebuildDiary);
             }
             if (v.PhotoToolbarFreezeLabel != null) v.PhotoToolbarFreezeLabel.text = frozen ? "Frozen" : "Freeze";
 
@@ -177,7 +187,7 @@ namespace JoyfulPascal.Desktop.UI
                 }
             }
 
-            if (rebuildDiary) RebuildDiaryListAsync().SafeFireAndForget(nameof(RebuildDiaryListAsync));
+            if (rebuildDiary && !_scrapbookSection.IsShowingScrapbookMode) RebuildDiaryListAsync().SafeFireAndForget(nameof(RebuildDiaryListAsync));
         }
 
         private void OnTogglePoseFreezeClicked()
@@ -443,6 +453,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             if (_disposed) return;
             _disposed = true;
+            _scrapbookSection.Dispose();
             _diaryLoadGeneration++;
             DestroyOwnedThumbTextures();
         }

@@ -136,7 +136,7 @@ namespace JoyfulPascal.Desktop.UI
             if (v.PhotoToolbarRoot != null)
             {
                 bool frozen = _ctx.PhotoModeDiaryService != null && _ctx.PhotoModeDiaryService.IsPoseFrozen;
-                bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf);
+                bool showBar = frozen || (_ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && v.TabPhotoBody != null && v.TabPhotoBody.activeSelf && (_photoSection == null || !_photoSection.IsShowingScrapbookMode));
                 if (v.PhotoToolbarRoot.activeSelf != showBar) v.PhotoToolbarRoot.SetActive(showBar);
             }
             _ctx.View?.SyncStudioBottomOverlaysLayout();

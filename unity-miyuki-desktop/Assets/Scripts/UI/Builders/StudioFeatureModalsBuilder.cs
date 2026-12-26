@@ -150,6 +150,7 @@ namespace JoyfulPascal.Desktop.UI
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
             TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Memory Mind Map", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
             title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            DesktopUiTheme.CreateButton("ScrapbookJumpBtn", header, theme, "Scrapbook", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, 70f, 22f, true, out _);
             view.MemoryMapDistillButton = DesktopUiTheme.CreateButton("DistillNowBtn", header, theme, "Distill Now", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 82f, 22f, true, out _);
             view.MemoryMapCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
 

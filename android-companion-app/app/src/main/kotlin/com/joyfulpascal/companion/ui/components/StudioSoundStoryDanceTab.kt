@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
 import com.joyfulpascal.companion.data.ImportedVrmaDance
+import com.joyfulpascal.companion.ui.main.AnniversaryEpisodeStatus
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -74,7 +75,9 @@ fun StudioSoundStoryDanceTab(
   onToggleDanceMirror: (Boolean) -> Unit = {},
   onSelectPracticeTempo: (Float) -> Unit = {},
   onStartSinging: (String) -> Unit = {},
-  onStopSinging: () -> Unit = {}
+  onStopSinging: () -> Unit = {},
+  anniversaryStatuses: List<AnniversaryEpisodeStatus> = emptyList(),
+  onPlayAnniversaryEpisode: (String) -> Unit = {}
 ) {
   val soundSettings = state.soundscapeState.settings
   Surface(
@@ -394,6 +397,35 @@ fun StudioSoundStoryDanceTab(
               labelColor = if (unlocked) TextPrimary else TextMuted
             )
           )
+        }
+      }
+
+      if (anniversaryStatuses.isNotEmpty()) {
+        Text(
+          text = "Anniversary Episodes (Living Scrapbook)",
+          color = MintAccent,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          anniversaryStatuses.forEach { ep ->
+            val badge = if (ep.isWatched) "✓" else if (ep.isUnlocked) "▶" else "🔒"
+            FilterChip(
+              selected = state.storyState.isActive && state.storyState.episodeId == ep.episodeId,
+              onClick = { onPlayAnniversaryEpisode(ep.episodeId) },
+              label = { Text("$badge ${ep.title}", fontSize = 11.sp) },
+              modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = RoyalBlue,
+                selectedLabelColor = Color.White,
+                containerColor = if (ep.isUnlocked) Color(0xFF1A2D4F) else Color(0xFF0E1525),
+                labelColor = if (ep.isUnlocked) MintAccent else TextMuted
+              )
+            )
+          }
         }
       }
     }

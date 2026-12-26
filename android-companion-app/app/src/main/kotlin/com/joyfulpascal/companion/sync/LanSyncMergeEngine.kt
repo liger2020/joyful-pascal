@@ -24,6 +24,8 @@ import com.joyfulpascal.companion.data.PhotoWallState
 import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RosterStore
+import com.joyfulpascal.companion.data.ScrapbookChapter
+import com.joyfulpascal.companion.data.ScrapbookState
 import com.joyfulpascal.companion.data.SocraticDebateState
 import com.joyfulpascal.companion.data.SocraticDebateTakeaway
 import com.joyfulpascal.companion.data.StoryArcProgress
@@ -93,6 +95,14 @@ object LanSyncMergeEngine {
     val mergedPhotoWall = mergePhotoWallStates(local.photoWallState, remote.photoWallState)
     val mergedWardrobeStudio = mergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState)
     val mergedSocraticDebate = mergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState)
+    val rawMergedScrapbook = mergeScrapbookStates(local.scrapbookState, remote.scrapbookState)
+    val (mergedScrapbook, reconciledPhotoWall) = reconcileScrapbookRedactions(
+      mergedScrapbook = rawMergedScrapbook,
+      mergedPhotoWall = mergedPhotoWall,
+      memoryBlocks = mergedBlocks,
+      sourceA = local.scrapbookState,
+      sourceB = remote.scrapbookState
+    )
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -111,9 +121,10 @@ object LanSyncMergeEngine {
       quickNotes = mergedNotes,
       companionBondState = mergedBond,
       fsrsCards = mergedFsrsCards,
-      photoWallState = mergedPhotoWall,
+      photoWallState = reconciledPhotoWall,
       wardrobeStudioState = mergedWardrobeStudio,
-      socraticDebateState = mergedSocraticDebate
+      socraticDebateState = mergedSocraticDebate,
+      scrapbookState = mergedScrapbook
     )
 
     val report = LanSyncMergeReport(
@@ -910,6 +921,235 @@ object LanSyncMergeEngine {
 
   private fun compareSocraticTakeawayTuple(a: SocraticDebateTakeaway, b: SocraticDebateTakeaway): Int {
     return SocraticDebateTakeaway.compareForMerge(a, b)
+  }
+
+  /**
+   * Deterministic, commutative, associative, and idempotent join-semilattice merge
+   * for ScrapbookState matching Desktop LanSyncMergeEngine.MergeScrapbookStates 1:1.
+   */
+  fun mergeScrapbookStates(
+    local: ScrapbookState?,
+    remote: ScrapbookState?
+  ): ScrapbookState {
+    if (local == null && remote == null) return ScrapbookState.createDefault()
+    if (local == null) return ScrapbookState.sanitize(remote)
+    if (remote == null) return ScrapbookState.sanitize(local)
+
+    val l = ScrapbookState.sanitize(local)
+    val r = ScrapbookState.sanitize(remote)
+
+    val earliestDay = chooseEarliestIsoDate(l.firstCompanionDayIso, r.firstCompanionDayIso)
+
+    // Monotone grow-only redaction union with deterministic Ordinal-min case tie-break
+    val cappedRedacted = ScrapbookState.dedupeCaseInsensitiveOrdinalMin(
+      raw = l.redactedMemoryIds + r.redactedMemoryIds,
+      cleaner = { it.trim() },
+      maxItems = ScrapbookState.MAX_REDACTED_MEMORY_IDS
+    )
+    val redactedLower = cappedRedacted.mapTo(HashSet()) { it.lowercase() }
+
+    // Union watched anniversary episodes with deterministic Ordinal-min case tie-break
+    val cappedWatched = ScrapbookState.dedupeCaseInsensitiveOrdinalMin(
+      raw = l.watchedAnniversaryEpisodeIds + r.watchedAnniversaryEpisodeIds,
+      cleaner = { it.trim() },
+      maxItems = ScrapbookState.MAX_WATCHED_EPISODES
+    )
+
+    // Tombstone-preserving LWW chapter merge with redacted sourceMemoryIds stripped
+    val mergedById = LinkedHashMap<String, ScrapbookChapter>()
+    fun absorbChapters(list: List<ScrapbookChapter>) {
+      for (raw in list) {
+        val clean = ScrapbookChapter.sanitize(raw, redactedLower) ?: continue
+        val key = clean.chapterId.trim().lowercase()
+        if (key.isEmpty()) continue
+        val cur = mergedById[key]
+        if (cur == null || ScrapbookChapter.compareForMerge(clean, cur) > 0) {
+          mergedById[key] = clean
+        }
+      }
+    }
+    absorbChapters(l.chapters)
+    absorbChapters(r.chapters)
+
+    val sortedChapters = mergedById.values
+      .sortedWith(
+        compareByDescending<ScrapbookChapter> { it.updatedAtUtcMs }
+          .thenByDescending { it.createdAtUtcMs }
+          .thenBy { it.chapterId }
+      )
+      .take(ScrapbookState.MAX_CHAPTERS)
+
+    return ScrapbookState.sanitize(
+      ScrapbookState(
+        firstCompanionDayIso = earliestDay,
+        chapters = sortedChapters,
+        watchedAnniversaryEpisodeIds = cappedWatched,
+        redactedMemoryIds = cappedRedacted,
+        updatedAtUtcMs = maxOf(l.updatedAtUtcMs, r.updatedAtUtcMs)
+      )
+    )
+  }
+
+  private fun chooseEarliestIsoDate(a: String, b: String): String {
+    val ca = ScrapbookState.normalizeIsoDateOrEmpty(a)
+    val cb = ScrapbookState.normalizeIsoDateOrEmpty(b)
+    if (ca.isEmpty()) return cb
+    if (cb.isEmpty()) return ca
+    return if (ca <= cb) ca else cb
+  }
+
+  private val REDACTION_PREFIX_LENGTHS = intArrayOf(360, 220, 200, 160, 100, 56)
+
+  internal fun buildRedactionNeedles(rawContent: String?): List<String> {
+    if (rawContent.isNullOrBlank()) return emptyList()
+    val seen = HashSet<String>()
+    val needles = ArrayList<String>(REDACTION_PREFIX_LENGTHS.size + 2)
+    fun addCandidate(c: String) {
+      val t = c.trim()
+      if (t.length >= 4 && seen.add(t.lowercase())) needles.add(t)
+    }
+    val trimmed = rawContent.trim()
+    addCandidate(trimmed)
+    addCandidate(sanitizeScrapbookQuote(trimmed, trimmed.length))
+    for (len in REDACTION_PREFIX_LENGTHS) {
+      addCandidate(sanitizeScrapbookQuote(trimmed, len))
+    }
+    needles.sortByDescending { it.length }
+    return needles
+  }
+
+  internal fun scrubTextWithNeedles(source: String, needles: List<String>): String {
+    if (source.isEmpty() || needles.isEmpty()) return source
+    var result = source
+    for (n in needles) {
+      if (n.length >= 4 && result.contains(n, ignoreCase = true)) {
+        result = result.replace(n, "[redacted]", ignoreCase = true)
+      }
+    }
+    return result
+  }
+
+  private fun sanitizeScrapbookQuote(raw: String, maxLen: Int): String {
+    if (raw.isBlank() || maxLen <= 0) return ""
+    val sb = StringBuilder(minOf(raw.length, maxLen))
+    var prevSpace = false
+    for (c in raw) {
+      if (sb.length >= maxLen) break
+      if (c.code < 0x20 || c.code == 0x7F || c == '<' || c == '>' || c == '[' || c == ']') {
+        if (!prevSpace && sb.isNotEmpty()) {
+          sb.append(' ')
+          prevSpace = true
+        }
+        continue
+      }
+      if (c.isWhitespace()) {
+        if (!prevSpace && sb.isNotEmpty()) {
+          sb.append(' ')
+          prevSpace = true
+        }
+      } else {
+        sb.append(c)
+        prevSpace = false
+      }
+    }
+    return sb.toString().trim()
+  }
+
+  /**
+   * Cross-device redaction reconciliation matching Desktop LanSyncMergeEngine.ReconcileScrapbookRedactions 1:1.
+   */
+  fun reconcileScrapbookRedactions(
+    mergedScrapbook: ScrapbookState,
+    mergedPhotoWall: PhotoWallState?,
+    memoryBlocks: List<MemoryBlock>,
+    sourceA: ScrapbookState? = null,
+    sourceB: ScrapbookState? = null
+  ): Pair<ScrapbookState, PhotoWallState?> {
+    if (mergedScrapbook.redactedMemoryIds.isEmpty()) return mergedScrapbook to mergedPhotoWall
+
+    val redactedLower = mergedScrapbook.redactedMemoryIds.mapTo(HashSet()) { it.trim().lowercase() }
+    val knownRedactedBlockIds = HashSet<String>()
+    val seenNeedles = HashSet<String>()
+    val needles = ArrayList<String>()
+    for (b in memoryBlocks) {
+      val idLower = b.id.trim().lowercase()
+      if (idLower.isEmpty() || idLower !in redactedLower) continue
+      knownRedactedBlockIds.add(idLower)
+      for (n in buildRedactionNeedles(b.content)) {
+        if (seenNeedles.add(n.lowercase())) needles.add(n)
+      }
+    }
+    needles.sortByDescending { it.length }
+
+    val chaptersMissingRedactedSource = HashSet<String>()
+    fun scanSources(src: ScrapbookState?) {
+      if (src == null) return
+      for (ch in src.chapters) {
+        val cidLower = ch.chapterId.trim().lowercase()
+        if (cidLower.isEmpty()) continue
+        for (mid in ch.sourceMemoryIds) {
+          val mLower = mid.trim().lowercase()
+          if (mLower.isNotEmpty() && mLower in redactedLower && mLower !in knownRedactedBlockIds) {
+            chaptersMissingRedactedSource.add(cidLower)
+          }
+        }
+      }
+    }
+    scanSources(sourceA)
+    scanSources(sourceB)
+
+    val reconciledChapters = mergedScrapbook.chapters.map { ch ->
+      var nextTitle = ch.title
+      var nextSummary = ch.summary
+      var nextApproved = ch.approvedForEpisodes
+      if (needles.isNotEmpty()) {
+        if (nextSummary.isNotEmpty()) {
+          nextSummary = scrubTextWithNeedles(nextSummary, needles)
+        }
+        if (nextTitle.isNotEmpty() && scrubTextWithNeedles(nextTitle, needles) != nextTitle) {
+          nextTitle = "Redacted Memory Chapter"
+        }
+      }
+      if (ch.chapterId.trim().lowercase() in chaptersMissingRedactedSource) {
+        nextApproved = false
+        nextSummary = ""
+      }
+      if (nextTitle != ch.title || nextSummary != ch.summary || nextApproved != ch.approvedForEpisodes) {
+        ch.copy(title = nextTitle, summary = nextSummary, approvedForEpisodes = nextApproved)
+      } else {
+        ch
+      }
+    }
+    val nextScrapbook = if (reconciledChapters != mergedScrapbook.chapters) {
+      ScrapbookState.sanitize(mergedScrapbook.copy(chapters = reconciledChapters))
+    } else {
+      mergedScrapbook
+    }
+
+    val nextWall = if (mergedPhotoWall != null) {
+      val clearFrame = mergedPhotoWall.framedMemoryBlockId.trim().lowercase() in redactedLower
+      val clearOffer = mergedPhotoWall.pendingOfferMemoryId.trim().lowercase() in redactedLower
+      var nextQuote = if (clearFrame) "" else mergedPhotoWall.framedMemoryQuote
+      if (!clearFrame && nextQuote.isNotEmpty() && needles.isNotEmpty()) {
+        val scrubbed = scrubTextWithNeedles(nextQuote, needles)
+        nextQuote = if (scrubbed == "[redacted]") "" else scrubbed
+      }
+      if (clearFrame || clearOffer || nextQuote != mergedPhotoWall.framedMemoryQuote) {
+        PhotoDiaryStoreManager.sanitizePhotoWallState(
+          mergedPhotoWall.copy(
+            framedMemoryBlockId = if (clearFrame) "" else mergedPhotoWall.framedMemoryBlockId,
+            framedMemoryQuote = nextQuote,
+            pendingOfferMemoryId = if (clearOffer) "" else mergedPhotoWall.pendingOfferMemoryId
+          )
+        )
+      } else {
+        mergedPhotoWall
+      }
+    } else {
+      null
+    }
+
+    return nextScrapbook to nextWall
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

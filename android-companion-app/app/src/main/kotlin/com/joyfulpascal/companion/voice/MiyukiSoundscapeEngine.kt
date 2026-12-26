@@ -239,10 +239,10 @@ class MiyukiSoundscapeEngine(
     updateSettings(_uiState.value.settings.copy(isPlaying = playing))
   }
 
-  fun selectTrack(trackId: String, autoPlay: Boolean = true) {
+  fun selectTrack(trackId: String, autoPlay: Boolean = true, persist: Boolean = true) {
     val validId = SoundscapePcmSynthesizer.TRACKS.firstOrNull { it.id == trackId }?.id
       ?: SoundscapePcmSynthesizer.TRACK_RHODES
-    updateSettings(_uiState.value.settings.copy(activeTrackId = validId, isPlaying = autoPlay))
+    updateSettings(_uiState.value.settings.copy(activeTrackId = validId, isPlaying = autoPlay), persist = persist)
   }
 
   fun setMasterVolume(volume: Float) {

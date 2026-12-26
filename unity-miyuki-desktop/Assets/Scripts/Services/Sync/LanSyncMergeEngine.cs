@@ -87,6 +87,8 @@ namespace JoyfulPascal.Desktop.Sync
             PhotoWallStateDto mergedPhotoWall = MergePhotoWallStates(local.photoWallState, remote.photoWallState);
             WardrobeStudioStateDto mergedWardrobeStudio = MergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState);
             SocraticDebateStateDto mergedSocraticDebate = MergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState);
+            ScrapbookStateDto mergedScrapbook = MergeScrapbookStates(local.scrapbookState, remote.scrapbookState);
+            ReconcileScrapbookRedactions(mergedScrapbook, mergedPhotoWall, mergedBlocks, local.scrapbookState, remote.scrapbookState);
             if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && mergedDesktop != null)
             {
                 mergedDesktop.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
@@ -122,7 +124,8 @@ namespace JoyfulPascal.Desktop.Sync
                 fsrsCards = mergedFsrsCards,
                 photoWallState = mergedPhotoWall,
                 wardrobeStudioState = mergedWardrobeStudio,
-                socraticDebateState = mergedSocraticDebate
+                socraticDebateState = mergedSocraticDebate,
+                scrapbookState = mergedScrapbook
             });
         }
 
@@ -1203,6 +1206,229 @@ namespace JoyfulPascal.Desktop.Sync
                 if (cmp != 0) return cmp;
             }
             return string.CompareOrdinal(a.takeawayId, b.takeawayId);
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, associative, and idempotent join-semilattice merge
+        /// for ScrapbookStateDto matching Android LanSyncMergeEngine.mergeScrapbookStates 1:1.
+        /// Enforces earliest firstCompanionDayIso, monotone grow-only redactedMemoryIds (stripped
+        /// from chapter sourceMemoryIds), tombstone-preserving LWW chapter merge, and union watched episodes.
+        /// </summary>
+        public static ScrapbookStateDto MergeScrapbookStates(
+            ScrapbookStateDto localState,
+            ScrapbookStateDto remoteState)
+        {
+            if (localState == null && remoteState == null) return ScrapbookStateDto.CreateDefault();
+            if (localState == null) return CompanionBackupSerializer.SanitizeScrapbookState(remoteState);
+            if (remoteState == null) return CompanionBackupSerializer.SanitizeScrapbookState(localState);
+
+            ScrapbookStateDto l = CompanionBackupSerializer.SanitizeScrapbookState(localState);
+            ScrapbookStateDto r = CompanionBackupSerializer.SanitizeScrapbookState(remoteState);
+
+            string earliestDay = ChooseEarliestIsoDate(l.firstCompanionDayIso, r.firstCompanionDayIso);
+
+            // Monotone grow-only redaction union with deterministic Ordinal-min case tie-break
+            var combinedRedacted = new List<string>(l.redactedMemoryIds.Count + r.redactedMemoryIds.Count);
+            combinedRedacted.AddRange(l.redactedMemoryIds);
+            combinedRedacted.AddRange(r.redactedMemoryIds);
+            List<string> mergedRedacted = CompanionBackupSerializer.DedupeCaseInsensitiveOrdinalMin(
+                combinedRedacted,
+                s => (s ?? string.Empty).Trim(),
+                CompanionBackupSerializer.MaxScrapbookRedactedMemoryIds);
+            var redactedSet = new HashSet<string>(mergedRedacted, StringComparer.OrdinalIgnoreCase);
+
+            // Union watched anniversary episodes with deterministic Ordinal-min case tie-break
+            var combinedWatched = new List<string>(l.watchedAnniversaryEpisodeIds.Count + r.watchedAnniversaryEpisodeIds.Count);
+            combinedWatched.AddRange(l.watchedAnniversaryEpisodeIds);
+            combinedWatched.AddRange(r.watchedAnniversaryEpisodeIds);
+            List<string> mergedWatched = CompanionBackupSerializer.DedupeCaseInsensitiveOrdinalMin(
+                combinedWatched,
+                s => (s ?? string.Empty).Trim(),
+                CompanionBackupSerializer.MaxScrapbookWatchedEpisodes);
+
+            // Deterministic LWW chapter merge preserving tombstones & stripping redacted sourceMemoryIds
+            var mergedById = new Dictionary<string, ScrapbookChapterDto>(StringComparer.OrdinalIgnoreCase);
+            void AbsorbChapters(List<ScrapbookChapterDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    ScrapbookChapterDto clean = CompanionBackupSerializer.SanitizeScrapbookChapter(list[i], redactedSet);
+                    if (clean == null || string.IsNullOrWhiteSpace(clean.chapterId)) continue;
+                    string key = clean.chapterId.Trim();
+                    if (!mergedById.TryGetValue(key, out ScrapbookChapterDto cur) ||
+                        CompanionBackupSerializer.CompareScrapbookChapterForDedup(clean, cur) > 0)
+                    {
+                        mergedById[key] = clean;
+                    }
+                }
+            }
+            AbsorbChapters(l.chapters);
+            AbsorbChapters(r.chapters);
+
+            var mergedChapters = new List<ScrapbookChapterDto>(mergedById.Values);
+            mergedChapters.Sort((a, b) =>
+            {
+                int upd = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                if (upd != 0) return upd;
+                int cr = b.createdAtUtcMs.CompareTo(a.createdAtUtcMs);
+                return cr != 0 ? cr : string.CompareOrdinal(a.chapterId, b.chapterId);
+            });
+            if (mergedChapters.Count > CompanionBackupSerializer.MaxScrapbookChapters)
+            {
+                mergedChapters.RemoveRange(
+                    CompanionBackupSerializer.MaxScrapbookChapters,
+                    mergedChapters.Count - CompanionBackupSerializer.MaxScrapbookChapters);
+            }
+
+            return CompanionBackupSerializer.SanitizeScrapbookState(new ScrapbookStateDto
+            {
+                firstCompanionDayIso = earliestDay,
+                chapters = mergedChapters,
+                watchedAnniversaryEpisodeIds = mergedWatched,
+                redactedMemoryIds = mergedRedacted,
+                updatedAtUtcMs = Math.Max(l.updatedAtUtcMs, r.updatedAtUtcMs)
+            });
+        }
+
+        private static string ChooseEarliestIsoDate(string a, string b)
+        {
+            string ca = CompanionBackupSerializer.NormalizeIsoDateOrEmpty(a);
+            string cb = CompanionBackupSerializer.NormalizeIsoDateOrEmpty(b);
+            if (ca.Length == 0) return cb;
+            if (cb.Length == 0) return ca;
+            return string.CompareOrdinal(ca, cb) <= 0 ? ca : cb;
+        }
+
+        /// <summary>
+        /// Cross-device redaction reconciliation (C2): scrubs any redacted memory IDs &amp; matching
+        /// content prefix needles from merged Scrapbook chapters AND merged Photo-Wall state, and
+        /// revokes episode approval on chapters whose source memories were remotely redacted when
+        /// the underlying memory text is unavailable for exact scrubbing.
+        /// </summary>
+        public static bool ReconcileScrapbookRedactions(
+            ScrapbookStateDto mergedScrapbook,
+            PhotoWallStateDto mergedPhotoWall,
+            IReadOnlyList<MemoryBlockDto> memoryBlocks,
+            ScrapbookStateDto sourceA = null,
+            ScrapbookStateDto sourceB = null)
+        {
+            if (mergedScrapbook?.redactedMemoryIds == null || mergedScrapbook.redactedMemoryIds.Count == 0)
+            {
+                return false;
+            }
+
+            var redactedIds = new HashSet<string>(mergedScrapbook.redactedMemoryIds, StringComparer.OrdinalIgnoreCase);
+            var knownRedactedBlockIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var needles = new List<string>();
+            var seenNeedles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (memoryBlocks != null)
+            {
+                for (int i = 0; i < memoryBlocks.Count; i++)
+                {
+                    MemoryBlockDto b = memoryBlocks[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.id) || !redactedIds.Contains(b.id.Trim())) continue;
+                    knownRedactedBlockIds.Add(b.id.Trim());
+                    if (string.IsNullOrWhiteSpace(b.content)) continue;
+                    List<string> blockNeedles = Creative.LivingScrapbookService.BuildRedactionNeedles(b.content);
+                    for (int n = 0; n < blockNeedles.Count; n++)
+                    {
+                        if (seenNeedles.Add(blockNeedles[n])) needles.Add(blockNeedles[n]);
+                    }
+                }
+            }
+            needles.Sort((x, y) => y.Length.CompareTo(x.Length));
+
+            bool changed = false;
+
+            // Track chapters that referenced a now-redacted sourceMemoryId prior to merge
+            var chaptersWithMissingRedactedSource = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void ScanSources(ScrapbookStateDto src)
+            {
+                if (src?.chapters == null) return;
+                for (int i = 0; i < src.chapters.Count; i++)
+                {
+                    ScrapbookChapterDto ch = src.chapters[i];
+                    if (ch == null || string.IsNullOrWhiteSpace(ch.chapterId) || ch.sourceMemoryIds == null) continue;
+                    for (int j = 0; j < ch.sourceMemoryIds.Count; j++)
+                    {
+                        string mid = (ch.sourceMemoryIds[j] ?? string.Empty).Trim();
+                        if (mid.Length > 0 && redactedIds.Contains(mid) && !knownRedactedBlockIds.Contains(mid))
+                        {
+                            chaptersWithMissingRedactedSource.Add(ch.chapterId.Trim());
+                        }
+                    }
+                }
+            }
+            ScanSources(sourceA);
+            ScanSources(sourceB);
+
+            if (mergedScrapbook.chapters != null)
+            {
+                for (int i = 0; i < mergedScrapbook.chapters.Count; i++)
+                {
+                    ScrapbookChapterDto ch = mergedScrapbook.chapters[i];
+                    if (ch == null) continue;
+                    bool chChanged = false;
+                    if (!string.IsNullOrEmpty(ch.summary) && needles.Count > 0)
+                    {
+                        string scrubbed = Creative.LivingScrapbookService.ScrubTextWithNeedles(ch.summary, needles);
+                        if (!string.Equals(scrubbed, ch.summary, StringComparison.Ordinal))
+                        {
+                            ch.summary = scrubbed;
+                            chChanged = true;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(ch.title) && needles.Count > 0)
+                    {
+                        string scrubbedTitle = Creative.LivingScrapbookService.ScrubTextWithNeedles(ch.title, needles);
+                        if (!string.Equals(scrubbedTitle, ch.title, StringComparison.Ordinal))
+                        {
+                            ch.title = "Redacted Memory Chapter";
+                            chChanged = true;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(ch.chapterId) &&
+                        chaptersWithMissingRedactedSource.Contains(ch.chapterId.Trim()))
+                    {
+                        if (ch.approvedForEpisodes || !string.IsNullOrEmpty(ch.summary))
+                        {
+                            ch.approvedForEpisodes = false;
+                            ch.summary = string.Empty;
+                            chChanged = true;
+                        }
+                    }
+                    if (chChanged) changed = true;
+                }
+            }
+
+            if (mergedPhotoWall != null)
+            {
+                if (!string.IsNullOrWhiteSpace(mergedPhotoWall.framedMemoryBlockId) &&
+                    redactedIds.Contains(mergedPhotoWall.framedMemoryBlockId.Trim()))
+                {
+                    mergedPhotoWall.framedMemoryBlockId = string.Empty;
+                    mergedPhotoWall.framedMemoryQuote = string.Empty;
+                    changed = true;
+                }
+                if (!string.IsNullOrWhiteSpace(mergedPhotoWall.pendingOfferMemoryId) &&
+                    redactedIds.Contains(mergedPhotoWall.pendingOfferMemoryId.Trim()))
+                {
+                    mergedPhotoWall.pendingOfferMemoryId = string.Empty;
+                    changed = true;
+                }
+                if (!string.IsNullOrWhiteSpace(mergedPhotoWall.framedMemoryQuote) && needles.Count > 0)
+                {
+                    string scrubbedQuote = Creative.LivingScrapbookService.ScrubTextWithNeedles(mergedPhotoWall.framedMemoryQuote, needles);
+                    if (!string.Equals(scrubbedQuote, mergedPhotoWall.framedMemoryQuote, StringComparison.Ordinal))
+                    {
+                        mergedPhotoWall.framedMemoryQuote = scrubbedQuote == "[redacted]" ? string.Empty : scrubbedQuote;
+                        changed = true;
+                    }
+                }
+            }
+
+            return changed;
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

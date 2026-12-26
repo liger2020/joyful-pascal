@@ -346,6 +346,8 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "WardrobeStudioState",
         "SocraticDebateState",
         "SocraticDebateTakeaway",
+        "ScrapbookState",
+        "ScrapbookChapter",
     ):
         out = {"object"}
     else:
@@ -659,6 +661,28 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
                 }
             ],
             "updatedAtUtcMs": 1765500019500,
+        },
+        "scrapbookState": {
+            "firstCompanionDayIso": "2026-10-01",
+            "chapters": [
+                {
+                    "chapterId": "chap_001",
+                    "title": "First Week Focus Breakthrough",
+                    "summary": "Completed our opening focus streak together beside the study lamp.",
+                    "stagePreset": "Cozy Study Desk",
+                    "sourceMemoryIds": ["mem-1"],
+                    "sourcePhotoEntryId": "pd_desktop_001",
+                    "focusSummary": "4 sessions • 100m focused",
+                    "episodeId": "anniv_first_week",
+                    "approvedForEpisodes": True,
+                    "deleted": False,
+                    "createdAtUtcMs": 1765500021000,
+                    "updatedAtUtcMs": 1765500022000,
+                }
+            ],
+            "watchedAnniversaryEpisodeIds": ["anniv_first_week"],
+            "redactedMemoryIds": ["mem_private_redacted"],
+            "updatedAtUtcMs": 1765500022000,
         },
     }
 
@@ -1133,6 +1157,37 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_sdt_types.keys())
     )
 
+    # 9k. ScrapbookState (5 fields) & ScrapbookChapter (12 fields — C8 Living Memory Scrapbook & Anniversary Episodes)
+    cs_sb_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeScrapbookState(")
+    )
+    cs_dto_sb_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class ScrapbookStateDto")
+    )
+    kt_sb_types = _extract_kt_data_class_field_types(kt_models, "ScrapbookState")
+    assert len(cs_dto_sb_types) == 5
+    assert (
+        cs_sb_ser_keys
+        == set(cs_dto_sb_types.keys())
+        == set(defs["ScrapbookState"]["properties"].keys())
+        == set(kt_sb_types.keys())
+    )
+
+    cs_sbc_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeScrapbookChapter(")
+    )
+    cs_dto_sbc_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class ScrapbookChapterDto")
+    )
+    kt_sbc_types = _extract_kt_data_class_field_types(kt_models, "ScrapbookChapter")
+    assert len(cs_dto_sbc_types) == 12
+    assert (
+        cs_sbc_ser_keys
+        == set(cs_dto_sbc_types.keys())
+        == set(defs["ScrapbookChapter"]["properties"].keys())
+        == set(kt_sbc_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -1161,6 +1216,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["WardrobeStudioState"]["properties"], cs_dto_ws_types, kt_ws_types),
         (defs["SocraticDebateState"]["properties"], cs_dto_sd_types, kt_sd_types),
         (defs["SocraticDebateTakeaway"]["properties"], cs_dto_sdt_types, kt_sdt_types),
+        (defs["ScrapbookState"]["properties"], cs_dto_sb_types, kt_sb_types),
+        (defs["ScrapbookChapter"]["properties"], cs_dto_sbc_types, kt_sbc_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1187,6 +1244,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert "null" in _schema_allowed_types(schema["properties"]["wardrobeStudioState"], defs)
     assert kt_bundle_types["socraticDebateState"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["socraticDebateState"], defs)
+    assert kt_bundle_types["scrapbookState"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["scrapbookState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
     # 11a. weatherPreset (9-form union)
@@ -1672,12 +1731,13 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_fsrs_missing_due)
 
-    # Legacy v2 bundle omitting optional fsrsCards, photoWallState, wardrobeStudioState & socraticDebateState remains valid
+    # Legacy v2 bundle omitting optional fsrsCards, photoWallState, wardrobeStudioState, socraticDebateState & scrapbookState remains valid
     legacy_no_fsrs = _make_full_desktop_bundle()
     del legacy_no_fsrs["fsrsCards"]
     del legacy_no_fsrs["photoWallState"]
     del legacy_no_fsrs["wardrobeStudioState"]
     del legacy_no_fsrs["socraticDebateState"]
+    del legacy_no_fsrs["scrapbookState"]
     validator.validate(legacy_no_fsrs)
 
     # Invalid PhotoWallState enum, extra property, negative recollectionCount, missing required field
@@ -1767,3 +1827,34 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     del bad_sd_missing_req["socraticDebateState"]["boardVisibleOnDesk"]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_sd_missing_req)
+
+    # Invalid ScrapbookState date format, extra property, bad chapterId/stagePreset/bounds, missing required field
+    bad_sb_date = _make_full_desktop_bundle()
+    bad_sb_date["scrapbookState"]["firstCompanionDayIso"] = "2026/10/01"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sb_date)
+
+    bad_sb_extra = _make_full_desktop_bundle()
+    bad_sb_extra["scrapbookState"]["rawPhotoBlobPath"] = "C:\\secret.jpg"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sb_extra)
+
+    bad_sb_stage = _make_full_desktop_bundle()
+    bad_sb_stage["scrapbookState"]["chapters"][0]["stagePreset"] = "VolcanoLair"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sb_stage)
+
+    bad_sb_chap_id = _make_full_desktop_bundle()
+    bad_sb_chap_id["scrapbookState"]["chapters"][0]["chapterId"] = "../escape"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sb_chap_id)
+
+    bad_sb_too_many_sources = _make_full_desktop_bundle()
+    bad_sb_too_many_sources["scrapbookState"]["chapters"][0]["sourceMemoryIds"] = [f"m{i}" for i in range(13)]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sb_too_many_sources)
+
+    bad_sb_missing_req = _make_full_desktop_bundle()
+    del bad_sb_missing_req["scrapbookState"]["redactedMemoryIds"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sb_missing_req)

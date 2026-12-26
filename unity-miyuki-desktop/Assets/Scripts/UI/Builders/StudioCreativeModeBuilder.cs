@@ -109,6 +109,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button PhotoClearLightButton;
         public TextMeshProUGUI PhotoStatusText;
         public RectTransform DiaryListContent;
+        public ScrapbookUiView ScrapbookView;
     }
 
     /// <summary>
@@ -387,8 +388,10 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildPhotoTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)
         {
-            RectTransform col = DesktopUiTheme.CreateColumn("TabPhotoBody", parent, 4f);
-            col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            RectTransform tabCol = DesktopUiTheme.CreateColumn("TabPhotoBody", parent, 4f);
+            tabCol.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+
+            v.ScrapbookView = StudioScrapbookBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
 
             RectTransform topRow = DesktopUiTheme.CreateRow("PhotoTopRow", col, 4f, 25f);
             v.PhotoFreezeToggleButton = DesktopUiTheme.CreateButton("PhotoFreezeBtn", topRow, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, pill: true, out v.PhotoFreezeToggleLabel);
@@ -467,7 +470,8 @@ namespace JoyfulPascal.Desktop.UI
             dl.flexibleHeight = 1f;
             dl.minHeight = 82f;
 
-            v.TabPhotoBody = col.gameObject;
+            StudioScrapbookBuilder.BuildScrapbookSubBody(tabCol, theme, v.ScrapbookView);
+            v.TabPhotoBody = tabCol.gameObject;
         }
     }
 }

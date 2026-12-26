@@ -1,0 +1,185 @@
+{
+  "contractVersion": 1,
+  "feature": "C8_Living_Memory_Scrapbook_And_Anniversary_Episodes",
+  "schema": {
+    "dtoVersion": 2,
+    "topLevelField": "scrapbookState",
+    "topLevelNullable": true,
+    "scrapbookStateFields": [
+      "firstCompanionDayIso",
+      "chapters",
+      "watchedAnniversaryEpisodeIds",
+      "redactedMemoryIds",
+      "updatedAtUtcMs"
+    ],
+    "scrapbookChapterFields": [
+      "chapterId",
+      "title",
+      "summary",
+      "stagePreset",
+      "sourceMemoryIds",
+      "sourcePhotoEntryId",
+      "focusSummary",
+      "episodeId",
+      "approvedForEpisodes",
+      "deleted",
+      "createdAtUtcMs",
+      "updatedAtUtcMs"
+    ],
+    "maxChapters": 24,
+    "maxWatchedEpisodes": 16,
+    "maxRedactedMemoryIds": 128,
+    "maxSourceMemoryIdsPerChapter": 12,
+    "validStagePresets": [
+      "Cozy Study Desk",
+      "Anime Room",
+      "Studio Stage",
+      "Modern Loft",
+      "Cafe Window",
+      "Night Balcony",
+      "Gaussian Splat Room"
+    ]
+  },
+  "anniversaryEpisodes": [
+    {
+      "episodeId": "anniv_first_week",
+      "title": "First Week Together",
+      "triggerKind": "AnniversaryMilestone",
+      "stagePreset": "Cozy Study Desk",
+      "soundscapeTrackId": "proc_music_box",
+      "nextArcId": "arc_academy_research_week",
+      "unlockThresholds": {
+        "minCompanionDays": 7,
+        "minActiveFocusDays": 3,
+        "minDailyStreakDays": 3
+      }
+    },
+    {
+      "episodeId": "anniv_30_day_streak",
+      "title": "Thirty-Day Lantern Promise",
+      "triggerKind": "AnniversaryMilestone",
+      "stagePreset": "Night Balcony",
+      "soundscapeTrackId": "proc_music_box",
+      "nextArcId": "arc_academy_research_week",
+      "unlockThresholds": {
+        "minCompanionDays": 30,
+        "minDailyStreakDays": 30
+      }
+    },
+    {
+      "episodeId": "anniv_100_focus_hours",
+      "title": "Hundred-Hour Starlight Archive",
+      "triggerKind": "AnniversaryMilestone",
+      "stagePreset": "Modern Loft",
+      "soundscapeTrackId": "proc_music_box",
+      "nextArcId": "arc_academy_research_week",
+      "unlockThresholds": {
+        "minTotalFocusMinutes": 6000
+      }
+    },
+    {
+      "episodeId": "anniv_season_finale",
+      "title": "Season Finale: Our Living Scrapbook",
+      "triggerKind": "AnniversaryMilestone",
+      "stagePreset": "Cafe Window",
+      "soundscapeTrackId": "proc_music_box",
+      "nextArcId": "arc_academy_research_week",
+      "unlockThresholds": {
+        "minApprovedChapters": 1,
+        "minBondLevel": 3,
+        "minCompanionDays": 14
+      }
+    }
+  ],
+  "redactionPolicy": {
+    "monotoneGrowOnlyAcrossSync": true,
+    "stripRedactedSourceIdsFromChapters": true,
+    "excludeRedactedFromStoryBeats": true,
+    "excludeRedactedFromStoryContinuationPrompt": true,
+    "excludeRedactedFromPhotoWallQuotes": true,
+    "requireUserApprovalBeforeEpisodeQuoteUse": true,
+    "preserveOption1AsmrHeadRest": true
+  },
+  "mergeVectors": [
+    {
+      "name": "earliest_companion_day_and_monotone_redaction_union",
+      "local": {
+        "firstCompanionDayIso": "2026-11-10",
+        "chapters": [
+          {
+            "chapterId": "chap_001",
+            "title": "Late-Night Study Breakthrough",
+            "summary": "Finished our first deep focus milestone with warm tea.",
+            "stagePreset": "Cozy Study Desk",
+            "sourceMemoryIds": ["mem_keep_1", "mem_secret_2"],
+            "sourcePhotoEntryId": "pd_desktop_001",
+            "focusSummary": "4 sessions • 100m focused",
+            "episodeId": "anniv_first_week",
+            "approvedForEpisodes": true,
+            "deleted": false,
+            "createdAtUtcMs": 1765500001000,
+            "updatedAtUtcMs": 1765500002000
+          }
+        ],
+        "watchedAnniversaryEpisodeIds": ["anniv_first_week"],
+        "redactedMemoryIds": ["mem_local_redacted"],
+        "updatedAtUtcMs": 1765500002000
+      },
+      "remote": {
+        "firstCompanionDayIso": "2026-10-01",
+        "chapters": [
+          {
+            "chapterId": "chap_001",
+            "title": "Late-Night Study Breakthrough (Edited)",
+            "summary": "Edited preview with private detail removed.",
+            "stagePreset": "Night Balcony",
+            "sourceMemoryIds": ["mem_keep_1", "mem_secret_2"],
+            "sourcePhotoEntryId": "pd_desktop_001",
+            "focusSummary": "4 sessions • 100m focused",
+            "episodeId": "anniv_first_week",
+            "approvedForEpisodes": true,
+            "deleted": false,
+            "createdAtUtcMs": 1765500001000,
+            "updatedAtUtcMs": 1765500005000
+          },
+          {
+            "chapterId": "chap_002",
+            "title": "Deleted Draft",
+            "summary": "",
+            "stagePreset": "Cafe Window",
+            "sourceMemoryIds": [],
+            "sourcePhotoEntryId": "",
+            "focusSummary": "",
+            "episodeId": "",
+            "approvedForEpisodes": false,
+            "deleted": true,
+            "createdAtUtcMs": 1765500003000,
+            "updatedAtUtcMs": 1765500006000
+          }
+        ],
+        "watchedAnniversaryEpisodeIds": ["anniv_season_finale"],
+        "redactedMemoryIds": ["mem_secret_2"],
+        "updatedAtUtcMs": 1765500006000
+      },
+      "expected": {
+        "firstCompanionDayIso": "2026-10-01",
+        "expectedChapterCount": 2,
+        "expectedChap001Title": "Late-Night Study Breakthrough (Edited)",
+        "expectedChap001Stage": "Night Balcony",
+        "expectedChap001SourceMemoryIds": ["mem_keep_1"],
+        "expectedChap002Deleted": true,
+        "expectedWatchedAnniversaryEpisodeIds": ["anniv_first_week", "anniv_season_finale"],
+        "expectedRedactedMemoryIds": ["mem_local_redacted", "mem_secret_2"],
+        "expectedUpdatedAtUtcMs": 1765500006000
+      }
+    }
+  ],
+  "guardrails": {
+    "desktopModulesCount": 15,
+    "desktopControllersCount": 15,
+    "androidStudioTabRange": [0, 8],
+    "androidMainScreenViewModelMaxLines": 1460,
+    "androidModelsCount": 5,
+    "androidVrmSha256": "2E8F9167B3EE90798D320153CFCF7FF5BE99801754484D160BB50B8273D031FF"
+  }
+}

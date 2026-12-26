@@ -178,19 +178,20 @@ class LivingPhotoWallDelegate(
   suspend fun hydrateFromDisk(initialBlocks: List<MemoryBlock> = emptyList()) {
     val (finalState, unlockBanner) = stateMutex.withLock {
       val loaded = withContext(ioDispatcher) { repository.loadPhotoWallState() }
+      val redactedLower = loadRedactedMemoryIdsLower()
       val base = if (hasUserMutatedBeforeHydration) {
         LanSyncMergeEngine.mergePhotoWallStates(loaded, _state.value.state)
       } else {
         loaded
       }
-      val (evaluated, banner) = evaluateMilestones(base, initialBlocks)
+      val (evaluated, banner) = evaluateMilestones(base, initialBlocks, redactedLower)
       val saved = if (evaluated != loaded) {
         withContext(ioDispatcher) { repository.savePhotoWallState(evaluated) }
       } else {
         loaded
       }
       hasHydrated = true
-      val offer = resolvePendingOffer(saved, initialBlocks)
+      val offer = resolvePendingOffer(saved, initialBlocks, redactedLower)
       _state.update { it.copy(state = saved, pendingOfferMemory = offer) }
       saved to banner
     }
@@ -219,14 +220,15 @@ class LivingPhotoWallDelegate(
   ) {
     val (finalState, unlockBanner) = stateMutex.withLock {
       val persisted = withContext(ioDispatcher) { repository.loadPhotoWallState() }
-      val (evaluated, banner) = evaluateMilestones(persisted, blocks)
+      val redactedLower = loadRedactedMemoryIdsLower()
+      val (evaluated, banner) = evaluateMilestones(persisted, blocks, redactedLower)
       val saved = if (evaluated != persisted) {
         withContext(ioDispatcher) { repository.savePhotoWallState(evaluated) }
       } else {
         persisted
       }
       hasHydrated = true
-      val offer = resolvePendingOffer(saved, blocks)
+      val offer = resolvePendingOffer(saved, blocks, redactedLower)
       _state.update { it.copy(state = saved, pendingOfferMemory = offer) }
       saved to banner
     }
@@ -244,13 +246,14 @@ class LivingPhotoWallDelegate(
     scope.launch {
       val unlockBanner = stateMutex.withLock {
         val current = _state.value.state
-        val (updated, banner) = evaluateMilestones(current, blocks)
+        val redactedLower = loadRedactedMemoryIdsLower()
+        val (updated, banner) = evaluateMilestones(current, blocks, redactedLower)
         val saved = if (updated != current) {
           withContext(ioDispatcher) { repository.savePhotoWallState(updated) }
         } else {
           current
         }
-        val offer = resolvePendingOffer(saved, blocks)
+        val offer = resolvePendingOffer(saved, blocks, redactedLower)
         _state.update { it.copy(state = saved, pendingOfferMemory = offer) }
         banner
       }
@@ -267,7 +270,8 @@ class LivingPhotoWallDelegate(
     scope.launch {
       stateMutex.withLock {
         val current = _state.value.state
-        val offer = resolvePendingOffer(current, blocks)
+        val redactedLower = loadRedactedMemoryIdsLower()
+        val offer = resolvePendingOffer(current, blocks, redactedLower)
         val shouldClearPendingId = current.pendingOfferMemoryId.isNotBlank() && offer == null
         val saved = if (shouldClearPendingId) {
           val next = current.copy(pendingOfferMemoryId = "", updatedAtUtcMs = nowMsProvider())
@@ -276,6 +280,23 @@ class LivingPhotoWallDelegate(
           current
         }
         _state.update { it.copy(state = saved, pendingOfferMemory = offer) }
+      }
+    }
+  }
+
+  /**
+   * M2: Transiently previews a Photo Diary shot on the 3D desk wall during Story / Anniversary
+   * episodes WITHOUT persisting PhotoWallState or consuming pendingOfferMemoryId.
+   */
+  fun previewPhotoOnDeskTransient(entryId: String) {
+    val cleanId = PhotoDiaryStoreManager.sanitizeEntryId(entryId) ?: return
+    viewportPushJob?.cancel()
+    viewportPushJob = scope.launch {
+      val gen = ++viewportPushGeneration
+      val dataUrl = withContext(ioDispatcher) { loadAndEncodePhotoDataUrl(cleanId) }.orEmpty()
+      if (gen != viewportPushGeneration) return@launch
+      if (dataUrl.isNotEmpty()) {
+        viewportController.setDeskWallArtDataUrl(dataUrl)
       }
     }
   }
@@ -293,13 +314,18 @@ class LivingPhotoWallDelegate(
       val saved = stateMutex.withLock {
         if (!hasHydrated) hasUserMutatedBeforeHydration = true
         val cur = _state.value.state
-        val linkedBlock = memoryBlockId?.takeIf { it.isNotBlank() }?.let { mid ->
+        val redactedLower = loadRedactedMemoryIdsLower()
+        val requestedRedacted = !memoryBlockId.isNullOrBlank() &&
+          memoryBlockId.trim().lowercase() in redactedLower
+        val candidateBlock = memoryBlockId?.takeIf { it.isNotBlank() }?.let { mid ->
           uiState.value.memoryBlocks.firstOrNull { it.id.equals(mid, ignoreCase = true) }
         } ?: _state.value.pendingOfferMemory
+        val linkedBlock = candidateBlock?.takeUnless { it.id.trim().lowercase() in redactedLower }
 
         val resolvedBlockId = linkedBlock?.id.orEmpty()
+        val safeExplicitQuote = if (requestedRedacted) null else memoryQuote?.takeIf { it.isNotBlank() }
         val resolvedQuote = (
-          memoryQuote?.takeIf { it.isNotBlank() }
+          safeExplicitQuote
             ?: linkedBlock?.content?.takeIf { it.isNotBlank() }
             ?: entry.caption.takeIf { it.isNotBlank() }
             ?: entry.title
@@ -318,7 +344,7 @@ class LivingPhotoWallDelegate(
           updatedAtUtcMs = nowMsProvider()
         )
         val persisted = withContext(ioDispatcher) { repository.savePhotoWallState(next) }
-        val offer = resolvePendingOffer(persisted, uiState.value.memoryBlocks)
+        val offer = resolvePendingOffer(persisted, uiState.value.memoryBlocks, redactedLower)
         _state.update { it.copy(state = persisted, pendingOfferMemory = offer) }
         persisted
       }
@@ -354,6 +380,46 @@ class LivingPhotoWallDelegate(
       scheduleViewportPush(saved)
       onStatusBanner("Restored default wall artwork.")
     }
+  }
+
+  fun clearFramedMemoryQuoteIfRedacted(memoryId: String, redactedContent: String? = null) {
+    val needle = memoryId.trim()
+    if (needle.isEmpty()) return
+    val contentNeedles = LanSyncMergeEngine.buildRedactionNeedles(redactedContent)
+    scope.launch {
+      stateMutex.withLock {
+        val cur = _state.value.state
+        val clearFrameQuote = cur.framedMemoryBlockId.equals(needle, ignoreCase = true)
+        val clearOffer = cur.pendingOfferMemoryId.equals(needle, ignoreCase = true)
+        var nextQuote = if (clearFrameQuote) "" else cur.framedMemoryQuote
+        var quoteScrubbed = false
+        if (!clearFrameQuote && nextQuote.isNotBlank() && contentNeedles.isNotEmpty()) {
+          val scrubbed = LanSyncMergeEngine.scrubTextWithNeedles(nextQuote, contentNeedles)
+          if (scrubbed != nextQuote) {
+            nextQuote = if (scrubbed == "[redacted]") "" else scrubbed
+            quoteScrubbed = true
+          }
+        }
+        if (!clearFrameQuote && !clearOffer && !quoteScrubbed) return@withLock
+        val next = cur.copy(
+          framedMemoryBlockId = if (clearFrameQuote) "" else cur.framedMemoryBlockId,
+          framedMemoryQuote = nextQuote,
+          pendingOfferMemoryId = if (clearOffer) "" else cur.pendingOfferMemoryId,
+          updatedAtUtcMs = nowMsProvider()
+        )
+        val persisted = withContext(ioDispatcher) { repository.savePhotoWallState(next) }
+        _state.update {
+          it.copy(
+            state = persisted,
+            pendingOfferMemory = if (clearOffer) null else it.pendingOfferMemory
+          )
+        }
+      }
+    }
+  }
+
+  private suspend fun loadRedactedMemoryIdsLower(): Set<String> = withContext(ioDispatcher) {
+    repository.loadScrapbookState().redactedMemoryIds.mapTo(HashSet()) { it.trim().lowercase() }
   }
 
   fun selectKeepsake(slotId: String) {
@@ -478,7 +544,12 @@ class LivingPhotoWallDelegate(
           explicitEntryId.equals(wallState.framedPhotoEntryId, ignoreCase = true)
         val targetEntryId = explicitEntryId?.takeIf { it.isNotBlank() } ?: wallState.framedPhotoEntryId
         val entry = targetEntryId.takeIf { it.isNotBlank() }?.let { findPhotoEntry(it, appState) }
-        val linkedBlock = if (isFramedCardRecall && wallState.framedMemoryBlockId.isNotBlank()) {
+        val redactedLower = withContext(ioDispatcher) {
+          repository.loadScrapbookState().redactedMemoryIds.mapTo(HashSet()) { it.lowercase() }
+        }
+        val frameMemRedacted = wallState.framedMemoryBlockId.isNotBlank() &&
+          wallState.framedMemoryBlockId.trim().lowercase() in redactedLower
+        val linkedBlock = if (isFramedCardRecall && wallState.framedMemoryBlockId.isNotBlank() && !frameMemRedacted) {
           appState.memoryBlocks.firstOrNull { it.id.equals(wallState.framedMemoryBlockId, ignoreCase = true) }
         } else {
           null
@@ -486,7 +557,7 @@ class LivingPhotoWallDelegate(
 
         val cleanTitle = sanitizeUntrustedField(entry?.title, 100)
         val cleanCaption = sanitizeUntrustedField(entry?.caption, 180)
-        val cleanQuote = if (isFramedCardRecall) {
+        val cleanQuote = if (isFramedCardRecall && !frameMemRedacted) {
           sanitizeUntrustedField(wallState.framedMemoryQuote.ifBlank { linkedBlock?.content.orEmpty() }, 180)
         } else {
           cleanCaption
@@ -679,20 +750,28 @@ class LivingPhotoWallDelegate(
       ?: appState.photoDiaryRemoteSummaries.firstOrNull { it.entryId.equals(entryId, ignoreCase = true) }
   }
 
-  private fun resolvePendingOffer(state: PhotoWallState, blocks: List<MemoryBlock>): MemoryBlock? {
+  private fun resolvePendingOffer(
+    state: PhotoWallState,
+    blocks: List<MemoryBlock>,
+    redactedLower: Set<String> = emptySet()
+  ): MemoryBlock? {
     val pendingId = state.pendingOfferMemoryId.trim()
-    if (pendingId.isEmpty()) return null
+    if (pendingId.isEmpty() || pendingId.lowercase() in redactedLower) return null
     return blocks.firstOrNull { it.id.equals(pendingId, ignoreCase = true) }
   }
 
   private fun evaluateMilestones(
     current: PhotoWallState,
-    blocks: List<MemoryBlock>
+    blocks: List<MemoryBlock>,
+    redactedLower: Set<String> = emptySet()
   ): Pair<PhotoWallState, String?> {
     if (blocks.isEmpty()) return current to null
     val seenLower = current.seenMilestoneMemoryIds.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
     val newCandidates = blocks
-      .filter { isMilestoneCandidate(it) && it.id.lowercase(Locale.ROOT) !in seenLower }
+      .filter {
+        val idLower = it.id.trim().lowercase(Locale.ROOT)
+        isMilestoneCandidate(it) && idLower !in seenLower && idLower !in redactedLower
+      }
       .sortedByDescending { it.createdAtMs }
     if (newCandidates.isEmpty()) return current to null
 

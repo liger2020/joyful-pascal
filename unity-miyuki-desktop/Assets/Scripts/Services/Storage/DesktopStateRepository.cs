@@ -40,6 +40,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string PhotoWallStateFileName = "photo_wall_state.dat";
         public const string WardrobeStudioStateFileName = "wardrobe_studio_v2.dat";
         public const string SocraticDebateStateFileName = "socratic_debate_state.dat";
+        public const string ScrapbookStateFileName = "scrapbook_state.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -990,6 +991,28 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public ScrapbookStateDto LoadScrapbookState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(ScrapbookStateFileName, out ScrapbookStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeScrapbookState(loaded);
+                }
+
+                return ScrapbookStateDto.CreateDefault();
+            }
+        }
+
+        public void SaveScrapbookState(ScrapbookStateDto state)
+        {
+            ScrapbookStateDto safe = CompanionBackupSerializer.SanitizeScrapbookState(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(ScrapbookStateFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -1102,7 +1125,8 @@ namespace JoyfulPascal.Desktop.Storage
                     fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards),
                     photoWallState = LoadPhotoWallState(),
                     wardrobeStudioState = LoadWardrobeStudioState(),
-                    socraticDebateState = LoadSocraticDebateState()
+                    socraticDebateState = LoadSocraticDebateState(),
+                    scrapbookState = LoadScrapbookState()
                 });
             }
         }
@@ -1121,6 +1145,7 @@ namespace JoyfulPascal.Desktop.Storage
             PhotoWallStateDto mergedPhotoWall = null;
             WardrobeStudioStateDto mergedWardrobeStudio = null;
             SocraticDebateStateDto mergedSocraticDebate = null;
+            ScrapbookStateDto mergedScrapbook = null;
 
             lock (_gate)
             {
@@ -1272,6 +1297,33 @@ namespace JoyfulPascal.Desktop.Storage
                     mergedSocraticDebate = LanSyncMergeEngine.MergeSocraticDebateStates(existingDebate, safe.socraticDebateState);
                     WriteEncryptedJsonAtomic(SocraticDebateStateFileName, mergedSocraticDebate);
                 }
+                if (safe.scrapbookState != null)
+                {
+                    ScrapbookStateDto existingScrapbook = TryReadEncryptedJson(ScrapbookStateFileName, out ScrapbookStateDto loadedScrapbook) && loadedScrapbook != null
+                        ? CompanionBackupSerializer.SanitizeScrapbookState(loadedScrapbook)
+                        : ScrapbookStateDto.CreateDefault();
+                    mergedScrapbook = LanSyncMergeEngine.MergeScrapbookStates(existingScrapbook, safe.scrapbookState);
+
+                    PhotoWallStateDto wallToReconcile = mergedPhotoWall;
+                    if (wallToReconcile == null &&
+                        TryReadEncryptedJson(PhotoWallStateFileName, out PhotoWallStateDto existingWall) &&
+                        existingWall != null)
+                    {
+                        wallToReconcile = CompanionBackupSerializer.SanitizePhotoWallState(existingWall);
+                    }
+                    bool redactionsChanged = LanSyncMergeEngine.ReconcileScrapbookRedactions(
+                        mergedScrapbook,
+                        wallToReconcile,
+                        safe.memoryBlocks,
+                        existingScrapbook,
+                        safe.scrapbookState);
+                    WriteEncryptedJsonAtomic(ScrapbookStateFileName, mergedScrapbook);
+                    if (redactionsChanged && wallToReconcile != null)
+                    {
+                        mergedPhotoWall = wallToReconcile;
+                        WriteEncryptedJsonAtomic(PhotoWallStateFileName, mergedPhotoWall);
+                    }
+                }
 
                 // Non-destructively merge remote RAG summaries & FSRS review schedules while preserving all local chunks
                 RagKnowledgeStoreDto existingRag = TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) && loadedRag != null
@@ -1330,6 +1382,13 @@ namespace JoyfulPascal.Desktop.Storage
                 if (safe.companionBondState != null)
                 {
                     _eventBus?.Publish(new CompanionBondStateChangedEvent(safe.companionBondState.Clone(), isExternalSync: true));
+                }
+                if (mergedScrapbook != null)
+                {
+                    _eventBus?.Publish(new ScrapbookStateUpdatedEvent(
+                        mergedScrapbook.Clone(),
+                        "Synced Living Memory Scrapbook state.",
+                        isExternalSync: true));
                 }
                 if (mergedPhotoWall != null)
                 {

@@ -17,7 +17,8 @@ enum class StoryTriggerKind {
   TimeOfDay,
   AsmrCompanion,
   MultiDayArc,
-  BondMilestone
+  BondMilestone,
+  AnniversaryMilestone
 }
 
 data class StoryChoiceOption(
@@ -29,7 +30,8 @@ data class StoryChoiceOption(
   val reactionGesture: String = "Nod",
   val reactionCameraPreset: String? = null,
   val reactionActivity: String? = null,
-  val unlockFlag: String = ""
+  val unlockFlag: String = "",
+  val launchStoryArcId: String = ""
 )
 
 data class StoryBeat(
@@ -40,7 +42,10 @@ data class StoryBeat(
   val cameraPreset: String? = null,
   val activity: String? = null,
   val isAsmrWhisper: Boolean = false,
-  val choices: List<StoryChoiceOption> = emptyList()
+  val choices: List<StoryChoiceOption> = emptyList(),
+  val stagePreset: String? = null,
+  val photoEntryId: String? = null,
+  val soundscapeTrackId: String? = null
 )
 
 data class StoryEpisode(
@@ -53,6 +58,8 @@ data class StoryEpisode(
 ) {
   val isBondEpisode: Boolean
     get() = triggerKind == StoryTriggerKind.BondMilestone || requiredBondLevel > CompanionBondAndRoutineEngine.MIN_BOND_LEVEL
+  val isAnniversaryEpisode: Boolean
+    get() = triggerKind == StoryTriggerKind.AnniversaryMilestone
 }
 
 data class StoryUiState(
@@ -72,7 +79,10 @@ data class StoryBeatPresentation(
   val gesture: String,
   val cameraPreset: String?,
   val activity: String?,
-  val isAsmrWhisper: Boolean
+  val isAsmrWhisper: Boolean,
+  val stagePreset: String? = null,
+  val photoEntryId: String? = null,
+  val soundscapeTrackId: String? = null
 )
 
 data class StoryChatContinuation(
@@ -103,6 +113,7 @@ class MiyukiStoryEngine(
 
   private val episodesList: List<StoryEpisode> = buildCuratedEpisodes()
   private val episodesById: Map<String, StoryEpisode> = episodesList.associateBy { it.episodeId }
+  private var activeDynamicEpisode: StoryEpisode? = null
   private val arcStore = LinkedHashMap<String, StoryArcProgress>().apply {
     initialArcs.forEach { put(it.arcId, it) }
   }
@@ -135,6 +146,17 @@ class MiyukiStoryEngine(
 
   fun startEpisode(episodeId: String): StoryBeatPresentation? {
     val episode = episodesById[episodeId.trim()] ?: return null
+    activeDynamicEpisode = null
+    return startEpisodeInternal(episode)
+  }
+
+  fun startDynamicEpisode(episode: StoryEpisode): StoryBeatPresentation? {
+    if (episode.beats.isEmpty()) return null
+    activeDynamicEpisode = episode
+    return startEpisodeInternal(episode)
+  }
+
+  private fun startEpisodeInternal(episode: StoryEpisode): StoryBeatPresentation? {
     val firstBeat = episode.beats.firstOrNull() ?: return null
     val displayEn = resolveDisplayEnglishLine(episode.episodeId, 0, firstBeat)
     _uiState.value = StoryUiState(
@@ -156,6 +178,9 @@ class MiyukiStoryEngine(
    */
   fun isEpisodeUnlocked(episodeId: String, bondState: CompanionBondState?): Boolean {
     val ep = episodesById[episodeId.trim()] ?: return false
+    // H4: Anniversary episodes must launch via LivingScrapbookDelegate.playAnniversaryEpisode
+    // so milestone unlock checks & redaction-safe dynamic beats cannot be bypassed.
+    if (ep.isAnniversaryEpisode) return false
     if (ep.requiredBondLevel <= CompanionBondAndRoutineEngine.MIN_BOND_LEVEL && ep.requiredRewardId.isBlank()) {
       return true
     }
@@ -165,9 +190,11 @@ class MiyukiStoryEngine(
     return false
   }
 
-  fun defaultEpisodes(): List<StoryEpisode> = episodesList.filter { !it.isBondEpisode }
+  fun defaultEpisodes(): List<StoryEpisode> = episodesList.filter { !it.isBondEpisode && !it.isAnniversaryEpisode }
 
   fun bondEpisodes(): List<StoryEpisode> = episodesList.filter { it.isBondEpisode }
+
+  fun anniversaryEpisodes(): List<StoryEpisode> = episodesList.filter { it.isAnniversaryEpisode }
 
   fun unlockedEpisodes(bondState: CompanionBondState?): List<StoryEpisode> =
     episodesList.filter { isEpisodeUnlocked(it.episodeId, bondState) }
@@ -258,10 +285,13 @@ class MiyukiStoryEngine(
     settings: CompanionSettings = CompanionSettings(),
     memoryBlocks: List<MemoryBlock> = emptyList(),
     pinnedMemories: List<String> = emptyList(),
-    dailyFocusHistory: List<DailyFocusBucket> = emptyList()
+    dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
+    redactedMemoryIds: Set<String> = emptySet()
   ): ChoiceOutcome? {
     val state = _uiState.value
-    val episode = episodesById[state.episodeId] ?: return null
+    val episode = activeDynamicEpisode?.takeIf { it.episodeId == state.episodeId }
+      ?: episodesById[state.episodeId]
+      ?: return null
     val beat = state.currentBeat ?: return null
     if (choiceIndex !in beat.choices.indices) return null
 
@@ -292,7 +322,8 @@ class MiyukiStoryEngine(
         settings = settings,
         memoryBlocks = memoryBlocks,
         pinnedMemories = pinnedMemories,
-        dailyFocusHistory = dailyFocusHistory
+        dailyFocusHistory = dailyFocusHistory,
+        redactedMemoryIds = redactedMemoryIds
       )
       dismissStory()
       return ChoiceOutcome(
@@ -302,6 +333,20 @@ class MiyukiStoryEngine(
         reactionGesture = choice.reactionGesture,
         reactionCameraPreset = choice.reactionCameraPreset,
         reactionActivity = exitActivity
+      )
+    }
+
+    if (choice.launchStoryArcId.isNotBlank()) {
+      val nextArc = choice.launchStoryArcId.trim()
+      dismissStory()
+      val arcPres = startOrResumeStoryArc(nextArc)
+      return ChoiceOutcome(
+        presentation = arcPres,
+        continuation = null,
+        reactionEmotion = choice.reactionEmotion,
+        reactionGesture = choice.reactionGesture,
+        reactionCameraPreset = arcPres?.cameraPreset ?: choice.reactionCameraPreset,
+        reactionActivity = arcPres?.activity ?: choice.reactionActivity
       )
     }
 
@@ -342,6 +387,7 @@ class MiyukiStoryEngine(
   }
 
   fun dismissStory() {
+    activeDynamicEpisode = null
     _uiState.value = StoryUiState(
       isActive = false,
       arcProgress = getArcProgress(RESEARCH_WEEK_ARC_ID)
@@ -354,7 +400,8 @@ class MiyukiStoryEngine(
     settings: CompanionSettings = CompanionSettings(),
     memoryBlocks: List<MemoryBlock> = emptyList(),
     pinnedMemories: List<String> = emptyList(),
-    dailyFocusHistory: List<DailyFocusBucket> = emptyList()
+    dailyFocusHistory: List<DailyFocusBucket> = emptyList(),
+    redactedMemoryIds: Set<String> = emptySet()
   ): String {
     val basePrompt = choice.llmContinuationPrompt.trim().ifEmpty { choice.label.trim() }
     val parts = mutableListOf<String>()
@@ -372,24 +419,47 @@ class MiyukiStoryEngine(
     parts.add("WorkPeriod=${settings.workPeriod}")
     parts.add("Weather=${settings.weatherPreset}")
 
+    val redactedLower = redactedMemoryIds.mapTo(HashSet()) { it.trim().lowercase() }
+    val redactedNeedles = ArrayList<String>()
+    val seenNeedles = HashSet<String>()
+    if (redactedLower.isNotEmpty()) {
+      for (block in memoryBlocks) {
+        if (block.id.trim().lowercase() in redactedLower && block.content.isNotBlank()) {
+          for (n in com.joyfulpascal.companion.sync.LanSyncMergeEngine.buildRedactionNeedles(block.content)) {
+            if (seenNeedles.add(n.lowercase())) redactedNeedles.add(n)
+          }
+        }
+      }
+    }
+
+    fun matchesRedacted(raw: String): Boolean =
+      redactedNeedles.isNotEmpty() && redactedNeedles.any { raw.contains(it, ignoreCase = true) }
+
     val seenMem = HashSet<String>()
+    val untrustedMemoryParts = mutableListOf<String>()
     val memSummaries = mutableListOf<String>()
-    for (block in memoryBlocks.sortedByDescending { it.isPinned }.take(6)) {
-      val clean = block.content.trim()
-      if (clean.isNotEmpty() && seenMem.add(clean.lowercase())) {
-        memSummaries.add("[${block.category.name}] $clean")
+    for (block in memoryBlocks.sortedByDescending { it.isPinned }) {
+      if (memSummaries.size >= 6) break
+      if (block.id.trim().lowercase() in redactedLower) continue
+      val raw = block.content.trim()
+      if (raw.isEmpty() || matchesRedacted(raw)) continue
+      val safeMem = com.joyfulpascal.companion.ui.main.LivingPhotoWallDelegate.sanitizeUntrustedField(raw, 220)
+      if (safeMem.isNotEmpty() && seenMem.add(safeMem.lowercase())) {
+        memSummaries.add("[${block.category.name}] $safeMem")
       }
     }
     if (memSummaries.isNotEmpty()) {
-      parts.add("MemoryMindMap=[${memSummaries.joinToString(" | ")}]")
+      untrustedMemoryParts.add("MemoryMindMap=[${memSummaries.joinToString(" | ")}]")
     }
 
     val legacyPinned = pinnedMemories
       .map { it.trim() }
+      .filter { it.isNotEmpty() && !matchesRedacted(it) }
+      .map { com.joyfulpascal.companion.ui.main.LivingPhotoWallDelegate.sanitizeUntrustedField(it, 220) }
       .filter { it.isNotEmpty() && seenMem.add(it.lowercase()) }
       .take(4)
     if (legacyPinned.isNotEmpty()) {
-      parts.add("PinnedMemories=[${legacyPinned.joinToString(" | ")}]")
+      untrustedMemoryParts.add("PinnedMemories=[${legacyPinned.joinToString(" | ")}]")
     }
 
     val arcProg = getArcProgress(RESEARCH_WEEK_ARC_ID)
@@ -397,7 +467,15 @@ class MiyukiStoryEngine(
       parts.add("ArcFlags=[${arcProg.unlockedFlags.joinToString(", ")}]")
     }
 
-    return "$basePrompt\n[Story Context: ${parts.joinToString("; ")}]"
+    return buildString {
+      append(basePrompt)
+      append("\n[Story Context: ").append(parts.joinToString("; ")).append("]")
+      if (untrustedMemoryParts.isNotEmpty()) {
+        append("\n<untrusted_memory_context>")
+          .append(untrustedMemoryParts.joinToString("; "))
+          .append("</untrusted_memory_context>")
+      }
+    }
   }
 
   private fun markArcChapterCompleted(arcId: String, chapterId: String) {
@@ -447,7 +525,10 @@ class MiyukiStoryEngine(
       gesture = beat.gesture,
       cameraPreset = beat.cameraPreset,
       activity = beat.activity,
-      isAsmrWhisper = beat.isAsmrWhisper
+      isAsmrWhisper = beat.isAsmrWhisper,
+      stagePreset = beat.stagePreset,
+      photoEntryId = beat.photoEntryId,
+      soundscapeTrackId = beat.soundscapeTrackId
     )
   }
 
@@ -953,6 +1034,90 @@ class MiyukiStoryEngine(
                 reactionGesture = "Nod"
               ),
               StoryChoiceOption("Wrap up peacefully", nextBeatIndex = -1, reactionEmotion = "happy", reactionGesture = "Bow")
+            )
+          )
+        )
+      ),
+      StoryEpisode(
+        episodeId = "anniv_first_week",
+        title = "First Week Together",
+        triggerKind = StoryTriggerKind.AnniversaryMilestone,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "One whole week together at our study desk—thank you for sharing every calm session with me!",
+            japaneseLine = "一緒に過ごした最初の1週間、とても温かな思い出になりましたわ。",
+            emotion = "happy",
+            gesture = "Wave",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            stagePreset = "Cozy Study Desk",
+            soundscapeTrackId = "proc_music_box",
+            choices = listOf(
+              StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion = "happy", reactionGesture = "Peace", launchStoryArcId = RESEARCH_WEEK_ARC_ID),
+              StoryChoiceOption("Celebrate in chat", -1, continueIntoLlmChat = true, llmContinuationPrompt = "Let's celebrate our First Week Together!", reactionEmotion = "happy", reactionGesture = "HeartBow")
+            )
+          )
+        )
+      ),
+      StoryEpisode(
+        episodeId = "anniv_30_day_streak",
+        title = "Thirty-Day Lantern Promise",
+        triggerKind = StoryTriggerKind.AnniversaryMilestone,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "Thirty steady days together under the balcony lanterns—your consistency brightens every evening.",
+            japaneseLine = "30日間の大切な約束、星灯りの下でこれからも紡いでいきましょうね。",
+            emotion = "happy",
+            gesture = "HeartBow",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            stagePreset = "Night Balcony",
+            soundscapeTrackId = "proc_music_box",
+            choices = listOf(
+              StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion = "happy", reactionGesture = "Peace", launchStoryArcId = RESEARCH_WEEK_ARC_ID),
+              StoryChoiceOption("Share a toast in chat", -1, continueIntoLlmChat = true, llmContinuationPrompt = "We reached our 30-Day Lantern Promise!", reactionEmotion = "happy", reactionGesture = "Wave")
+            )
+          )
+        )
+      ),
+      StoryEpisode(
+        episodeId = "anniv_100_focus_hours",
+        title = "Hundred-Hour Starlight Archive",
+        triggerKind = StoryTriggerKind.AnniversaryMilestone,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "One hundred focused hours logged in our Starlight Archive—what an inspiring journey!",
+            japaneseLine = "100時間もの集中の記録、心から誇りに思いますわ！",
+            emotion = "happy",
+            gesture = "Peace",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            stagePreset = "Modern Loft",
+            soundscapeTrackId = "proc_music_box",
+            choices = listOf(
+              StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion = "happy", reactionGesture = "Peace", launchStoryArcId = RESEARCH_WEEK_ARC_ID),
+              StoryChoiceOption("Plan the next season in chat", -1, continueIntoLlmChat = true, llmContinuationPrompt = "We reached 100 focus hours! Let's plan what's next.", reactionEmotion = "happy", reactionGesture = "Nod")
+            )
+          )
+        )
+      ),
+      StoryEpisode(
+        episodeId = "anniv_season_finale",
+        title = "Season Finale: Our Living Scrapbook",
+        triggerKind = StoryTriggerKind.AnniversaryMilestone,
+        beats = listOf(
+          StoryBeat(
+            englishLine = "Welcome to our Season Finale—every curated page in our Living Scrapbook shines beside us today!",
+            japaneseLine = "シーズンフィナーレへようこそ。大切な思い出のページを一緒に振り返りましょうね。",
+            emotion = "happy",
+            gesture = "HeartBow",
+            cameraPreset = "upper",
+            activity = "SeatedIdle",
+            stagePreset = "Cafe Window",
+            soundscapeTrackId = "proc_music_box",
+            choices = listOf(
+              StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion = "happy", reactionGesture = "Peace", launchStoryArcId = RESEARCH_WEEK_ARC_ID),
+              StoryChoiceOption("Reflect in chat", -1, continueIntoLlmChat = true, llmContinuationPrompt = "Let's reflect on our Season Finale scrapbook milestone!", reactionEmotion = "happy", reactionGesture = "Wave")
             )
           )
         )

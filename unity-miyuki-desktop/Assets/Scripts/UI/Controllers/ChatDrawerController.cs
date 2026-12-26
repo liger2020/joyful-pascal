@@ -288,12 +288,10 @@ namespace JoyfulPascal.Desktop.UI
                 }
                 else
                 {
+                    Creative.LivingScrapbookService.FilterUnredactedMemories(_ctx.Storage, out List<string> safeFallbackPinned, out _);
                     var fallback = new LocalPersonaFallback(_ctx.CompanionContext?.Clock);
                     ParsedCompanionReply parsed = EmotionGestureParser.Parse(
-                        fallback.GenerateReply(
-                            trimmedPrompt,
-                            _ctx.Storage?.LoadPinnedMemories(),
-                            preferBilingualJapanese: _ctx.IsJapaneseLanguageActive()));
+                        fallback.GenerateReply(trimmedPrompt, safeFallbackPinned, preferBilingualJapanese: _ctx.IsJapaneseLanguageActive()));
                     response = new LlmChatResponse(
                         parsed.CleanText,
                         parsed.CleanText,
@@ -522,8 +520,11 @@ namespace JoyfulPascal.Desktop.UI
             McpTaintContext taint = isClipboardAssist ? McpTaintContext.FromClipboard() : McpTaintContext.Clean;
             if (ragChunks != null && ragChunks.Count > 0)
                 taint = McpTaintContext.Combine(taint, McpTaintContext.FromRag($"{ragChunks.Count} RAG study chunk(s)"));
+            if (userPrompt.IndexOf("<untrusted_memory_context>", StringComparison.OrdinalIgnoreCase) >= 0)
+                taint = McpTaintContext.Combine(taint, McpTaintContext.FromExternalMcp("Story continuation memory context"));
             if (stored.Count <= 1) _assistantActions.ClearSessionTaint();
             taint = _assistantActions.RecordAndCombineTurnTaint(taint);
+            Creative.LivingScrapbookService.FilterUnredactedMemories(_ctx.Storage, out List<string> safePinned, out List<MemoryBlockDto> safeBlocks);
 
             return new LlmChatRequest
             {
@@ -531,8 +532,8 @@ namespace JoyfulPascal.Desktop.UI
                 BackendKind = ds != null ? ds.ResolveLlmBackendKind() : LlmBackendKind.LmStudio,
                 Model = ds != null ? ds.ResolveActiveChatModel() : string.Empty,
                 SystemPrompt = cs?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
-                UserMessage = userPrompt, PinnedMemories = _ctx.Storage?.LoadPinnedMemories(),
-                MemoryBlocks = _ctx.Storage?.LoadMemoryBlocks(), RagContextChunks = ragChunks, History = turns,
+                UserMessage = userPrompt, PinnedMemories = safePinned,
+                MemoryBlocks = safeBlocks, RagContextChunks = ragChunks, History = turns,
                 CompanionStateContextLine = _ctx.BondAndRoutine?.BuildLlmContextLine(),
                 Temperature = cs != null ? cs.temperature : 0.65f, MaxTokens = cs != null ? cs.maxOutputTokens : 256,
                 LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive(), IncludeAssistantActions = true,

@@ -157,6 +157,16 @@
           "type": "null"
         }
       ]
+    },
+    "scrapbookState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ScrapbookState"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -1939,6 +1949,135 @@
           "maxItems": 24,
           "items": {
             "$ref": "#/$defs/SocraticDebateTakeaway"
+          }
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ScrapbookChapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chapterId",
+        "title",
+        "summary",
+        "stagePreset",
+        "sourceMemoryIds",
+        "sourcePhotoEntryId",
+        "focusSummary",
+        "episodeId",
+        "approvedForEpisodes",
+        "deleted",
+        "createdAtUtcMs",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "chapterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "stagePreset": {
+          "type": "string",
+          "enum": [
+            "Cozy Study Desk",
+            "Anime Room",
+            "Studio Stage",
+            "Modern Loft",
+            "Cafe Window",
+            "Night Balcony",
+            "Gaussian Splat Room"
+          ]
+        },
+        "sourceMemoryIds": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "sourcePhotoEntryId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "focusSummary": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "episodeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "approvedForEpisodes": {
+          "type": "boolean"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "createdAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ScrapbookState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "firstCompanionDayIso",
+        "chapters",
+        "watchedAnniversaryEpisodeIds",
+        "redactedMemoryIds",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "firstCompanionDayIso": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "chapters": {
+          "type": "array",
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/ScrapbookChapter"
+          }
+        },
+        "watchedAnniversaryEpisodeIds": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "redactedMemoryIds": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
           }
         },
         "updatedAtUtcMs": {

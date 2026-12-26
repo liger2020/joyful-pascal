@@ -1056,6 +1056,85 @@ namespace JoyfulPascal.Desktop.Storage
     }
 
     /// <summary>
+    /// Portable Living Memory Scrapbook chapter synced across Desktop &amp; Android via DTO v2.
+    /// </summary>
+    [Serializable]
+    public sealed class ScrapbookChapterDto
+    {
+        public string chapterId = string.Empty;
+        public string title = string.Empty;
+        public string summary = string.Empty;
+        public string stagePreset = "Cozy Study Desk";
+        public List<string> sourceMemoryIds = new List<string>();
+        public string sourcePhotoEntryId = string.Empty;
+        public string focusSummary = string.Empty;
+        public string episodeId = string.Empty;
+        public bool approvedForEpisodes = true;
+        public bool deleted;
+        public long createdAtUtcMs;
+        public long updatedAtUtcMs;
+
+        public ScrapbookChapterDto Clone()
+        {
+            return new ScrapbookChapterDto
+            {
+                chapterId = chapterId,
+                title = title,
+                summary = summary,
+                stagePreset = stagePreset,
+                sourceMemoryIds = sourceMemoryIds != null ? new List<string>(sourceMemoryIds) : new List<string>(),
+                sourcePhotoEntryId = sourcePhotoEntryId,
+                focusSummary = focusSummary,
+                episodeId = episodeId,
+                approvedForEpisodes = approvedForEpisodes,
+                deleted = deleted,
+                createdAtUtcMs = createdAtUtcMs,
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+        }
+    }
+
+    /// <summary>
+    /// Portable Living Memory Scrapbook &amp; Anniversary Episodes state synced across Desktop &amp; Android via DTO v2.
+    /// </summary>
+    [Serializable]
+    public sealed class ScrapbookStateDto
+    {
+        public const int MaxChapters = 24;
+        public const int MaxWatchedEpisodes = 16;
+        public const int MaxRedactedMemoryIds = 128;
+        public const int MaxSourceMemoryIdsPerChapter = 12;
+
+        public string firstCompanionDayIso = string.Empty;
+        public List<ScrapbookChapterDto> chapters = new List<ScrapbookChapterDto>();
+        public List<string> watchedAnniversaryEpisodeIds = new List<string>();
+        public List<string> redactedMemoryIds = new List<string>();
+        public long updatedAtUtcMs;
+
+        public static ScrapbookStateDto CreateDefault() => new ScrapbookStateDto();
+
+        public ScrapbookStateDto Clone()
+        {
+            var copy = new ScrapbookStateDto
+            {
+                firstCompanionDayIso = firstCompanionDayIso,
+                chapters = new List<ScrapbookChapterDto>(chapters != null ? chapters.Count : 0),
+                watchedAnniversaryEpisodeIds = watchedAnniversaryEpisodeIds != null ? new List<string>(watchedAnniversaryEpisodeIds) : new List<string>(),
+                redactedMemoryIds = redactedMemoryIds != null ? new List<string>(redactedMemoryIds) : new List<string>(),
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+            if (chapters != null)
+            {
+                for (int i = 0; i < chapters.Count; i++)
+                {
+                    if (chapters[i] != null) copy.chapters.Add(chapters[i].Clone());
+                }
+            }
+            return copy;
+        }
+    }
+
+    /// <summary>
     /// Portable JSON backup bundle compatible with Android CompanionModels exports.
     /// </summary>
     [Serializable]
@@ -1082,6 +1161,7 @@ namespace JoyfulPascal.Desktop.Storage
         public PhotoWallStateDto photoWallState = PhotoWallStateDto.CreateDefault();
         public WardrobeStudioStateDto wardrobeStudioState = WardrobeStudioStateDto.CreateDefault();
         public SocraticDebateStateDto socraticDebateState = SocraticDebateStateDto.CreateDefault();
+        public ScrapbookStateDto scrapbookState = ScrapbookStateDto.CreateDefault();
     }
 
     /// <summary>
@@ -1239,6 +1319,26 @@ namespace JoyfulPascal.Desktop.Storage
 
         public SocraticDebateStateUpdatedEvent(
             SocraticDebateStateDto state,
+            string statusNote = null,
+            bool isExternalSync = false)
+        {
+            State = state;
+            StatusNote = statusNote ?? string.Empty;
+            IsExternalSync = isExternalSync;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Living Memory Scrapbook &amp; Anniversary Episodes state updates or syncs.
+    /// </summary>
+    public readonly struct ScrapbookStateUpdatedEvent
+    {
+        public readonly ScrapbookStateDto State;
+        public readonly string StatusNote;
+        public readonly bool IsExternalSync;
+
+        public ScrapbookStateUpdatedEvent(
+            ScrapbookStateDto state,
             string statusNote = null,
             bool isExternalSync = false)
         {

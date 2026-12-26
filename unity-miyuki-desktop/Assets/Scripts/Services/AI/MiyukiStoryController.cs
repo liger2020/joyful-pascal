@@ -22,7 +22,8 @@ namespace JoyfulPascal.Desktop.AI
         AsmrCompanion = 3,
         MultiDayArc = 4,
         UserStoryPack = 5,
-        BondMilestone = 6
+        BondMilestone = 6,
+        AnniversaryMilestone = 7
     }
 
     public sealed class StoryPackLoadDiagnostic
@@ -51,6 +52,7 @@ namespace JoyfulPascal.Desktop.AI
         public string ReactionGesture { get; }
         public string ReactionCameraAngle { get; }
         public string UnlockFlag { get; }
+        public string LaunchStoryArcId { get; }
 
         public StoryChoiceOption(
             string label,
@@ -60,7 +62,8 @@ namespace JoyfulPascal.Desktop.AI
             string reactionEmotion = "happy",
             string reactionGesture = "Nod",
             string reactionCameraAngle = null,
-            string unlockFlag = null)
+            string unlockFlag = null,
+            string launchStoryArcId = null)
         {
             Label = label ?? string.Empty;
             NextBeatIndex = nextBeatIndex;
@@ -70,6 +73,7 @@ namespace JoyfulPascal.Desktop.AI
             ReactionGesture = reactionGesture ?? "Nod";
             ReactionCameraAngle = reactionCameraAngle;
             UnlockFlag = unlockFlag ?? string.Empty;
+            LaunchStoryArcId = launchStoryArcId ?? string.Empty;
         }
     }
 
@@ -83,6 +87,9 @@ namespace JoyfulPascal.Desktop.AI
         public string Activity { get; }
         public bool IsAsmrWhisper { get; }
         public IReadOnlyList<StoryChoiceOption> Choices { get; }
+        public string StagePreset { get; }
+        public string PhotoEntryId { get; }
+        public string SoundscapeTrackId { get; }
 
         public StoryBeat(
             string englishLine,
@@ -92,7 +99,10 @@ namespace JoyfulPascal.Desktop.AI
             string cameraAngle = null,
             string activity = null,
             bool isAsmrWhisper = false,
-            IReadOnlyList<StoryChoiceOption> choices = null)
+            IReadOnlyList<StoryChoiceOption> choices = null,
+            string stagePreset = null,
+            string photoEntryId = null,
+            string soundscapeTrackId = null)
         {
             EnglishLine = englishLine ?? string.Empty;
             JapaneseLine = japaneseLine ?? string.Empty;
@@ -102,6 +112,9 @@ namespace JoyfulPascal.Desktop.AI
             Activity = activity;
             IsAsmrWhisper = isAsmrWhisper;
             Choices = choices ?? Array.Empty<StoryChoiceOption>();
+            StagePreset = stagePreset ?? string.Empty;
+            PhotoEntryId = photoEntryId ?? string.Empty;
+            SoundscapeTrackId = soundscapeTrackId ?? string.Empty;
         }
     }
 
@@ -115,6 +128,7 @@ namespace JoyfulPascal.Desktop.AI
         public string RequiredRewardId { get; }
 
         public bool IsBondEpisode => TriggerKind == StoryTriggerKind.BondMilestone || RequiredBondLevel > 1;
+        public bool IsAnniversaryEpisode => TriggerKind == StoryTriggerKind.AnniversaryMilestone;
 
         public StoryEpisode(
             string episodeId,
@@ -228,6 +242,7 @@ namespace JoyfulPascal.Desktop.AI
         public IReadOnlyList<StoryEpisode> Episodes => _episodes;
         public IReadOnlyList<StoryPackLoadDiagnostic> UserPackDiagnostics => _packDiagnostics;
         public StoryEpisode ActiveEpisode => _activeEpisode;
+        public string ActiveEpisodeId => _activeEpisode != null ? _activeEpisode.EpisodeId : string.Empty;
         public int CurrentBeatIndex => _currentBeatIndex;
         public StoryBeat CurrentBeat => (_activeEpisode != null && _currentBeatIndex >= 0 && _currentBeatIndex < _activeEpisode.Beats.Count)
             ? _activeEpisode.Beats[_currentBeatIndex]
@@ -269,6 +284,11 @@ namespace JoyfulPascal.Desktop.AI
         private Vector3 _cinemaBasePos;
         private Vector3 _cinemaBaseTarget;
         private float _cinemaBaseFov = 28f;
+        private string _storyPriorBackdropPreset;
+        private string _storyPriorSoundscapeTrackId;
+        private bool _storyPriorSoundscapeWasPlaying;
+        private bool _storySoundscapeSnapshotTaken;
+        private bool _storyTransientWallArtApplied;
 
         private bool IsBlockedByHigherPriority()
         {
@@ -365,6 +385,12 @@ namespace JoyfulPascal.Desktop.AI
             {
                 return false;
             }
+            // H4: Anniversary episodes must launch via LivingScrapbookService.PlayAnniversaryEpisode
+            // so unlock milestones & redaction-safe dynamic beat generation cannot be bypassed.
+            if (ep.IsAnniversaryEpisode)
+            {
+                return false;
+            }
             if (ep.RequiredBondLevel <= CircadianRoutineSchedule.MinBondLevel && string.IsNullOrEmpty(ep.RequiredRewardId))
             {
                 return true;
@@ -393,7 +419,7 @@ namespace JoyfulPascal.Desktop.AI
             var list = new List<StoryEpisode>(_episodes.Count);
             for (int i = 0; i < _episodes.Count; i++)
             {
-                if (!_episodes[i].IsBondEpisode) list.Add(_episodes[i]);
+                if (!_episodes[i].IsBondEpisode && !_episodes[i].IsAnniversaryEpisode) list.Add(_episodes[i]);
             }
             return list;
         }
@@ -404,6 +430,16 @@ namespace JoyfulPascal.Desktop.AI
             for (int i = 0; i < _episodes.Count; i++)
             {
                 if (_episodes[i].IsBondEpisode) list.Add(_episodes[i]);
+            }
+            return list;
+        }
+
+        public IReadOnlyList<StoryEpisode> GetAnniversaryEpisodes()
+        {
+            var list = new List<StoryEpisode>(4);
+            for (int i = 0; i < _episodes.Count; i++)
+            {
+                if (_episodes[i].IsAnniversaryEpisode) list.Add(_episodes[i]);
             }
             return list;
         }
@@ -439,6 +475,16 @@ namespace JoyfulPascal.Desktop.AI
                 return false;
             }
 
+            return StartDynamicEpisode(episode);
+        }
+
+        public bool StartDynamicEpisode(StoryEpisode episode)
+        {
+            if (episode == null || episode.Beats == null || episode.Beats.Count == 0)
+            {
+                return false;
+            }
+
             if (IsBlockedByHigherPriority())
             {
                 return false;
@@ -448,6 +494,7 @@ namespace JoyfulPascal.Desktop.AI
                 if (_context.TryGetService(out RpsMiniActivityService rps) && rps.IsActive) rps.CancelMatch();
                 if (_context.TryGetService(out DoodleGuessActivityService doodle) && doodle.IsActive) doodle.StopSession();
                 if (_context.TryGetService(out StudyTriviaActivityService trivia) && trivia.IsActive) trivia.StopBlitz();
+                if (_context.TryGetService(out SocraticDebateService debate) && debate.IsActive) debate.CloseDebate();
             }
             _bridge?.YieldLowerPriorityInteractiveStates(
                 cancelRoomNav: true,
@@ -521,6 +568,13 @@ namespace JoyfulPascal.Desktop.AI
                 DismissStory();
                 _eventBus?.Publish(new StoryChatContinuationRequestedEvent(epId, choice.Label, enrichedPrompt));
                 return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(choice.LaunchStoryArcId))
+            {
+                string nextArc = choice.LaunchStoryArcId.Trim();
+                DismissStory();
+                return StartOrResumeStoryArc(nextArc);
             }
 
             if (choice.NextBeatIndex >= 0 && choice.NextBeatIndex < _activeEpisode.Beats.Count)
@@ -831,11 +885,50 @@ namespace JoyfulPascal.Desktop.AI
         public void DismissStory()
         {
             ClearStoryCinemaCamera();
+            RestoreTransientStoryStaging();
             _activeEpisode = null;
             _currentBeatIndex = -1;
             _pendingEpisodeId = ResolveTimeOfDayEpisodeId(_clock != null ? _clock.LocalNow : DateTime.Now);
             _hasPendingIndicator = true;
             PublishStoryState();
+        }
+
+        private void RestoreTransientStoryStaging()
+        {
+            if (!string.IsNullOrEmpty(_storyPriorBackdropPreset))
+            {
+                string restorePreset = _storyPriorBackdropPreset;
+                _storyPriorBackdropPreset = null;
+                _bridge?.SetBackdropPreset(restorePreset);
+            }
+            if (_storySoundscapeSnapshotTaken)
+            {
+                _storySoundscapeSnapshotTaken = false;
+                string prevTrack = _storyPriorSoundscapeTrackId;
+                bool wasPlaying = _storyPriorSoundscapeWasPlaying;
+                _storyPriorSoundscapeTrackId = null;
+                _storyPriorSoundscapeWasPlaying = false;
+                if (_context != null && _context.TryGetService(out MiyukiSoundscapeMixer soundscape))
+                {
+                    if (!string.IsNullOrEmpty(prevTrack))
+                    {
+                        soundscape.SelectTrackById(prevTrack, autoPlay: wasPlaying);
+                    }
+                    if (!wasPlaying)
+                    {
+                        soundscape.Pause();
+                    }
+                }
+            }
+            if (_storyTransientWallArtApplied)
+            {
+                _storyTransientWallArtApplied = false;
+                if (_context != null && _context.TryGetService(out JoyfulPascal.Desktop.Creative.LivingPhotoWallService photoWall))
+                {
+                    photoWall.ApplyPersistedStateToDeskAsync(System.Threading.CancellationToken.None)
+                        .SafeFireAndForget(nameof(JoyfulPascal.Desktop.Creative.LivingPhotoWallService.ApplyPersistedStateToDeskAsync));
+                }
+            }
         }
 
         public void QueuePendingEpisode(string episodeId)
@@ -892,6 +985,41 @@ namespace JoyfulPascal.Desktop.AI
                 contextParts.Add($"Weather={weatherPreset}");
             }
 
+            ScrapbookStateDto scrapbookState = _storage?.LoadScrapbookState();
+            var redactedIds = new HashSet<string>(
+                scrapbookState?.redactedMemoryIds ?? new List<string>(),
+                StringComparer.OrdinalIgnoreCase);
+            var redactedNeedles = new List<string>();
+            var seenRedactedNeedles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            IReadOnlyList<MemoryBlockDto> mindMapBlocks = _storage?.LoadMemoryBlocks();
+            if (mindMapBlocks != null && redactedIds.Count > 0)
+            {
+                for (int i = 0; i < mindMapBlocks.Count; i++)
+                {
+                    MemoryBlockDto b = mindMapBlocks[i];
+                    if (b == null || string.IsNullOrWhiteSpace(b.id) || string.IsNullOrWhiteSpace(b.content)) continue;
+                    if (redactedIds.Contains(b.id.Trim()))
+                    {
+                        List<string> bn = JoyfulPascal.Desktop.Creative.LivingScrapbookService.BuildRedactionNeedles(b.content);
+                        for (int n = 0; n < bn.Count; n++)
+                        {
+                            if (seenRedactedNeedles.Add(bn[n])) redactedNeedles.Add(bn[n]);
+                        }
+                    }
+                }
+            }
+
+            bool MatchesRedactedContent(string candidate)
+            {
+                if (string.IsNullOrWhiteSpace(candidate) || redactedNeedles.Count == 0) return false;
+                for (int n = 0; n < redactedNeedles.Count; n++)
+                {
+                    if (candidate.IndexOf(redactedNeedles[n], StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                }
+                return false;
+            }
+
             var seenMem = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var memList = new List<string>(8);
             IReadOnlyList<string> memories = _storage?.LoadPinnedMemories();
@@ -901,13 +1029,15 @@ namespace JoyfulPascal.Desktop.AI
                 {
                     if (!string.IsNullOrWhiteSpace(memories[i]))
                     {
-                        string clean = memories[i].Trim();
-                        if (seenMem.Add(clean)) memList.Add(clean);
+                        string raw = memories[i].Trim();
+                        if (MatchesRedactedContent(raw)) continue;
+                        string safeMem = JoyfulPascal.Desktop.Creative.LivingPhotoWallService.SanitizeUntrustedField(raw, 220);
+                        if (safeMem.Length > 0 && seenMem.Add(safeMem)) memList.Add(safeMem);
                     }
                 }
             }
 
-            IReadOnlyList<MemoryBlockDto> mindMapBlocks = _storage?.LoadMemoryBlocks();
+            var untrustedMemoryParts = new List<string>(2);
             if (mindMapBlocks != null && mindMapBlocks.Count > 0)
             {
                 var categorized = new List<string>(6);
@@ -915,21 +1045,24 @@ namespace JoyfulPascal.Desktop.AI
                 {
                     MemoryBlockDto b = mindMapBlocks[i];
                     if (b == null || string.IsNullOrWhiteSpace(b.content)) continue;
-                    string clean = b.content.Trim();
-                    if (!seenMem.Contains(clean))
+                    if (!string.IsNullOrWhiteSpace(b.id) && redactedIds.Contains(b.id.Trim())) continue;
+                    string raw = b.content.Trim();
+                    if (MatchesRedactedContent(raw)) continue;
+                    string safeMem = JoyfulPascal.Desktop.Creative.LivingPhotoWallService.SanitizeUntrustedField(raw, 220);
+                    if (safeMem.Length > 0 && !seenMem.Contains(safeMem))
                     {
-                        categorized.Add($"[{MemoryCategoryHelper.Normalize(b.category)}] {clean}");
+                        categorized.Add($"[{MemoryCategoryHelper.Normalize(b.category)}] {safeMem}");
                     }
                 }
                 if (categorized.Count > 0)
                 {
-                    contextParts.Add($"MemoryMindMap=[{string.Join(" | ", categorized)}]");
+                    untrustedMemoryParts.Add($"MemoryMindMap=[{string.Join(" | ", categorized)}]");
                 }
             }
 
             if (memList.Count > 0)
             {
-                contextParts.Add($"PinnedMemories=[{string.Join(" | ", memList)}]");
+                untrustedMemoryParts.Add($"PinnedMemories=[{string.Join(" | ", memList)}]");
             }
 
             StoryArcProgressDto arcProg = GetArcProgress(ResearchWeekArcId);
@@ -938,15 +1071,25 @@ namespace JoyfulPascal.Desktop.AI
                 contextParts.Add($"ArcFlags=[{string.Join(", ", arcProg.unlockedFlags)}]");
             }
 
-            if (contextParts.Count == 0)
+            if (contextParts.Count == 0 && untrustedMemoryParts.Count == 0)
             {
                 return basePrompt;
             }
 
-            var sb = new StringBuilder(basePrompt.Length + 180);
+            var sb = new StringBuilder(basePrompt.Length + 240);
             sb.Append(basePrompt);
-            if (sb.Length > 0) sb.Append("\n");
-            sb.Append("[Story Context: ").Append(string.Join("; ", contextParts)).Append("]");
+            if (contextParts.Count > 0)
+            {
+                if (sb.Length > 0) sb.Append("\n");
+                sb.Append("[Story Context: ").Append(string.Join("; ", contextParts)).Append("]");
+            }
+            if (untrustedMemoryParts.Count > 0)
+            {
+                if (sb.Length > 0) sb.Append("\n");
+                sb.Append("<untrusted_memory_context>")
+                  .Append(string.Join("; ", untrustedMemoryParts))
+                  .Append("</untrusted_memory_context>");
+            }
             return sb.ToString();
         }
 
@@ -989,6 +1132,34 @@ namespace JoyfulPascal.Desktop.AI
                               string.Equals(beat.CameraAngle, "Desk Head-Rest ASMR Close-Up", StringComparison.OrdinalIgnoreCase);
 
             string enLine = GetDisplayEnglishLine(beat);
+            if (!isAsmrBeat && !string.IsNullOrWhiteSpace(beat.StagePreset))
+            {
+                if (string.IsNullOrEmpty(_storyPriorBackdropPreset) && _bridge != null)
+                {
+                    _storyPriorBackdropPreset = _bridge.CurrentBackdropPreset;
+                }
+                _bridge?.SetBackdropPreset(beat.StagePreset);
+            }
+            if (!string.IsNullOrWhiteSpace(beat.PhotoEntryId) &&
+                _context != null &&
+                _context.TryGetService(out JoyfulPascal.Desktop.Creative.LivingPhotoWallService photoWall))
+            {
+                _storyTransientWallArtApplied = true;
+                photoWall.PreviewPhotoOnDeskTransientAsync(beat.PhotoEntryId, System.Threading.CancellationToken.None)
+                    .SafeFireAndForget(nameof(JoyfulPascal.Desktop.Creative.LivingPhotoWallService.PreviewPhotoOnDeskTransientAsync));
+            }
+            if (!string.IsNullOrWhiteSpace(beat.SoundscapeTrackId) &&
+                _context != null &&
+                _context.TryGetService(out MiyukiSoundscapeMixer soundscape))
+            {
+                if (!_storySoundscapeSnapshotTaken)
+                {
+                    _storySoundscapeSnapshotTaken = true;
+                    _storyPriorSoundscapeTrackId = soundscape.ActiveTrack?.Id ?? string.Empty;
+                    _storyPriorSoundscapeWasPlaying = soundscape.IsPlaying;
+                }
+                soundscape.SelectTrackById(beat.SoundscapeTrackId, autoPlay: true);
+            }
             if (!string.IsNullOrWhiteSpace(beat.Activity))
             {
                 _bridge?.SetActivity(beat.Activity, syncCamera: false);
@@ -1443,6 +1614,95 @@ namespace JoyfulPascal.Desktop.AI
                 },
                 requiredBondLevel: 6,
                 requiredRewardId: CircadianRoutineSchedule.RewardBondVelvetRibbonAccent));
+
+            // Round 4 (#19 / C8) Additive Anniversary Milestone Episodes (strictly additive; Lv.1 defaults never locked!)
+            AddEpisode(new StoryEpisode(
+                JoyfulPascal.Desktop.Creative.LivingScrapbookService.EpisodeFirstWeekId,
+                "First Week Together",
+                StoryTriggerKind.AnniversaryMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "One whole week together at our study desk—thank you for sharing every calm session with me!",
+                        "一緒に過ごした最初の1週間、とても温かな思い出になりましたわ。",
+                        "happy",
+                        "Wave",
+                        cameraAngle: "Front Seated",
+                        activity: "SeatedIdle",
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion: "happy", reactionGesture: "Peace", launchStoryArcId: ResearchWeekArcId),
+                            new StoryChoiceOption("Celebrate in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "Let's celebrate our First Week Together!", reactionEmotion: "happy", reactionGesture: "HeartBow")
+                        },
+                        stagePreset: "Cozy Study Desk",
+                        soundscapeTrackId: JoyfulPascal.Desktop.Creative.LivingScrapbookService.NostalgiaTrackId)
+                }));
+
+            AddEpisode(new StoryEpisode(
+                JoyfulPascal.Desktop.Creative.LivingScrapbookService.Episode30DayStreakId,
+                "Thirty-Day Lantern Promise",
+                StoryTriggerKind.AnniversaryMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "Thirty steady days together under the balcony lanterns—your consistency brightens every evening.",
+                        "30日間の大切な約束、星灯りの下でこれからも紡いでいきましょうね。",
+                        "happy",
+                        "HeartBow",
+                        cameraAngle: "upper",
+                        activity: null,
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion: "happy", reactionGesture: "Peace", launchStoryArcId: ResearchWeekArcId),
+                            new StoryChoiceOption("Share a toast in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "We reached our 30-Day Lantern Promise!", reactionEmotion: "happy", reactionGesture: "Wave")
+                        },
+                        stagePreset: "Night Balcony",
+                        soundscapeTrackId: JoyfulPascal.Desktop.Creative.LivingScrapbookService.NostalgiaTrackId)
+                }));
+
+            AddEpisode(new StoryEpisode(
+                JoyfulPascal.Desktop.Creative.LivingScrapbookService.Episode100FocusHoursId,
+                "Hundred-Hour Starlight Archive",
+                StoryTriggerKind.AnniversaryMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "One hundred focused hours logged in our Starlight Archive—what an inspiring journey!",
+                        "100時間もの集中の記録、心から誇りに思いますわ！",
+                        "happy",
+                        "Peace",
+                        cameraAngle: "upper",
+                        activity: null,
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion: "happy", reactionGesture: "Peace", launchStoryArcId: ResearchWeekArcId),
+                            new StoryChoiceOption("Plan the next season in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "We reached 100 focus hours! Let's plan what's next.", reactionEmotion: "happy", reactionGesture: "Nod")
+                        },
+                        stagePreset: "Modern Loft",
+                        soundscapeTrackId: JoyfulPascal.Desktop.Creative.LivingScrapbookService.NostalgiaTrackId)
+                }));
+
+            AddEpisode(new StoryEpisode(
+                JoyfulPascal.Desktop.Creative.LivingScrapbookService.EpisodeSeasonFinaleId,
+                "Season Finale: Our Living Scrapbook",
+                StoryTriggerKind.AnniversaryMilestone,
+                new[]
+                {
+                    new StoryBeat(
+                        "Welcome to our Season Finale—every curated page in our Living Scrapbook shines beside us today!",
+                        "シーズンフィナーレへようこそ。大切な思い出のページを一緒に振り返りましょうね。",
+                        "happy",
+                        "HeartBow",
+                        cameraAngle: "upper",
+                        activity: null,
+                        choices: new[]
+                        {
+                            new StoryChoiceOption("Launch next 3-Day Story Arc", -1, reactionEmotion: "happy", reactionGesture: "Peace", launchStoryArcId: ResearchWeekArcId),
+                            new StoryChoiceOption("Reflect in chat", -1, continueIntoLlmChat: true, llmContinuationPrompt: "Let's reflect on our Season Finale scrapbook milestone!", reactionEmotion: "happy", reactionGesture: "Wave")
+                        },
+                        stagePreset: "Cafe Window",
+                        soundscapeTrackId: JoyfulPascal.Desktop.Creative.LivingScrapbookService.NostalgiaTrackId)
+                }));
         }
 
         private void AddEpisode(StoryEpisode ep)

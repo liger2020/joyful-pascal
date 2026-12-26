@@ -31,6 +31,7 @@ internal class LanSyncDelegate(
   private val photoWall: LivingPhotoWallDelegate,
   private val wardrobe: WardrobeStudioDelegate,
   private val debate: SocraticDebateDelegate,
+  private val scrapbook: LivingScrapbookDelegate,
   private val viewportController: VrmViewportController,
   private val uiState: MutableStateFlow<CompanionUiState>,
   private val onSyncWidgetSummaryCache: () -> Unit
@@ -133,6 +134,7 @@ internal class LanSyncDelegate(
             )
           }
           onSyncWidgetSummaryCache()
+          scrapbook.applySyncedState(merged.scrapbookState)
           photoWall.applySyncedState(merged.photoWallState, merged.memoryBlocks)
           viewportController.applyBodyProportions(merged.settings.bodyProportions)
           viewportController.setOutline(merged.settings.outlineEnabled)

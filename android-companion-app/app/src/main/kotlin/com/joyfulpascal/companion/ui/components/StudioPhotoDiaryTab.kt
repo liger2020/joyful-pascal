@@ -64,6 +64,7 @@ import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.LivingPhotoWallDelegate
 import com.joyfulpascal.companion.ui.main.PhotoWallUiState
+import com.joyfulpascal.companion.ui.main.ScrapbookUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -107,8 +108,57 @@ fun StudioPhotoDiaryTab(
   onRecallKeepsake: () -> Unit = {},
   onSelectKeepsake: (slotId: String) -> Unit = {},
   onSelectTeacupStyle: (styleId: String) -> Unit = {},
-  onDismissMilestoneOffer: () -> Unit = {}
+  onDismissMilestoneOffer: () -> Unit = {},
+  scrapbookState: ScrapbookUiState = ScrapbookUiState(),
+  onAutoCurateScrapbookDraft: () -> Unit = {},
+  onSelectScrapbookChapter: (String) -> Unit = {},
+  onSaveApproveScrapbookChapter: (chapterId: String, title: String, summary: String) -> Unit = { _, _, _ -> },
+  onRedactScrapbookChapter: (chapterId: String) -> Unit = {},
+  onDeleteScrapbookChapter: (chapterId: String) -> Unit = {},
+  onFrameScrapbookChapter: (chapterId: String) -> Unit = {},
+  onPlayAnniversaryEpisode: (episodeId: String) -> Unit = {}
 ) {
+  var showScrapbookMode by remember { mutableStateOf(false) }
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    FilterChip(
+      selected = !showScrapbookMode,
+      onClick = { showScrapbookMode = false },
+      label = { Text("Photo Diary", fontSize = 11.5.sp) },
+      modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
+      colors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = RoyalBlue,
+        selectedLabelColor = Color.White
+      )
+    )
+    FilterChip(
+      selected = showScrapbookMode,
+      onClick = { showScrapbookMode = true },
+      label = { Text("Scrapbook & Anniversaries", fontSize = 11.5.sp) },
+      modifier = Modifier.weight(1.25f).defaultMinSize(minHeight = 40.dp),
+      colors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = Color(0xFF1F3659),
+        selectedLabelColor = MintAccent
+      )
+    )
+  }
+
+  if (showScrapbookMode) {
+    StudioScrapbookSection(
+      scrapbookState = scrapbookState,
+      onAutoCurateDraft = onAutoCurateScrapbookDraft,
+      onSelectChapter = onSelectScrapbookChapter,
+      onSaveApproveChapter = onSaveApproveScrapbookChapter,
+      onRedactChapterMemories = onRedactScrapbookChapter,
+      onDeleteChapter = onDeleteScrapbookChapter,
+      onFrameChapterPhoto = onFrameScrapbookChapter,
+      onPlayAnniversaryEpisode = onPlayAnniversaryEpisode
+    )
+    return
+  }
+
   var titleDraft by remember { mutableStateOf("") }
   var captionDraft by remember { mutableStateOf("") }
   val wall = photoWallState.state

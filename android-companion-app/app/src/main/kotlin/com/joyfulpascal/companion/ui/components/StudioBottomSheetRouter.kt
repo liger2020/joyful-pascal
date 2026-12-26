@@ -78,6 +78,7 @@ fun StudioBottomSheetModal(
   val photoWallState by viewModel.photoWall.state.collectAsStateWithLifecycle()
   val wardrobeState by viewModel.wardrobe.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
+  val scrapbookState by viewModel.scrapbook.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -205,7 +206,13 @@ fun StudioBottomSheetModal(
           onToggleDanceMirror = viewModel::setDanceMirror,
           onSelectPracticeTempo = viewModel::setPracticeTempo,
           onStartSinging = viewModel::startSinging,
-          onStopSinging = viewModel::stopSinging
+          onStopSinging = viewModel::stopSinging,
+          anniversaryStatuses = scrapbookState.episodeStatuses,
+          onPlayAnniversaryEpisode = { epId ->
+            if (viewModel.scrapbook.playAnniversaryEpisode(epId)) {
+              viewModel.setStudioSheetOpen(false)
+            }
+          }
         )
         4 -> StudioLanSyncTab(
           state = state,
@@ -273,7 +280,19 @@ fun StudioBottomSheetModal(
           onRecallKeepsake = { viewModel.photoWall.recollectMemory(slotKind = "DeskKeepsake") },
           onSelectKeepsake = viewModel.photoWall::selectKeepsake,
           onSelectTeacupStyle = viewModel.photoWall::selectTeacupStyle,
-          onDismissMilestoneOffer = viewModel.photoWall::dismissPendingOffer
+          onDismissMilestoneOffer = viewModel.photoWall::dismissPendingOffer,
+          scrapbookState = scrapbookState,
+          onAutoCurateScrapbookDraft = { viewModel.scrapbook.autoCuratePreviewDraft() },
+          onSelectScrapbookChapter = viewModel.scrapbook::selectChapter,
+          onSaveApproveScrapbookChapter = { cid, t, s -> viewModel.scrapbook.saveChapterPreview(cid, t, s, approvedForEpisodes = true) },
+          onRedactScrapbookChapter = { cid -> viewModel.scrapbook.excludeOrDeleteChapter(cid, deleteTombstone = false, redactLinkedMemories = true) },
+          onDeleteScrapbookChapter = { cid -> viewModel.scrapbook.excludeOrDeleteChapter(cid, deleteTombstone = true, redactLinkedMemories = false) },
+          onFrameScrapbookChapter = viewModel.scrapbook::frameChapterPhotoOnDesk,
+          onPlayAnniversaryEpisode = { epId ->
+            if (viewModel.scrapbook.playAnniversaryEpisode(epId)) {
+              viewModel.setStudioSheetOpen(false)
+            }
+          }
         )
         8 -> StudioCreatorPacksTab(
           state = state,
