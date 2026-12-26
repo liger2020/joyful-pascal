@@ -38,6 +38,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string CompanionBondStateFileName = "companion_bond_state.dat";
         public const string PhotoWallStateFileName = "photo_wall_state.dat";
         public const string WardrobeStudioStateFileName = "wardrobe_studio_v2.dat";
+        public const string SocraticDebateStateFileName = "socratic_debate_state.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -952,6 +953,28 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public SocraticDebateStateDto LoadSocraticDebateState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(SocraticDebateStateFileName, out SocraticDebateStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeSocraticDebateState(loaded);
+                }
+
+                return SocraticDebateStateDto.CreateDefault();
+            }
+        }
+
+        public void SaveSocraticDebateState(SocraticDebateStateDto state)
+        {
+            SocraticDebateStateDto safe = CompanionBackupSerializer.SanitizeSocraticDebateState(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(SocraticDebateStateFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -1063,7 +1086,8 @@ namespace JoyfulPascal.Desktop.Storage
                     companionBondState = LoadCompanionBondState(),
                     fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards),
                     photoWallState = LoadPhotoWallState(),
-                    wardrobeStudioState = LoadWardrobeStudioState()
+                    wardrobeStudioState = LoadWardrobeStudioState(),
+                    socraticDebateState = LoadSocraticDebateState()
                 });
             }
         }
@@ -1081,6 +1105,7 @@ namespace JoyfulPascal.Desktop.Storage
             RagKnowledgeStoreDto updatedRagStore = null;
             PhotoWallStateDto mergedPhotoWall = null;
             WardrobeStudioStateDto mergedWardrobeStudio = null;
+            SocraticDebateStateDto mergedSocraticDebate = null;
 
             lock (_gate)
             {
@@ -1224,6 +1249,14 @@ namespace JoyfulPascal.Desktop.Storage
                     mergedWardrobeStudio = LanSyncMergeEngine.MergeWardrobeStudioStates(existingWardrobe, safe.wardrobeStudioState);
                     WriteEncryptedJsonAtomic(WardrobeStudioStateFileName, mergedWardrobeStudio);
                 }
+                if (safe.socraticDebateState != null)
+                {
+                    SocraticDebateStateDto existingDebate = TryReadEncryptedJson(SocraticDebateStateFileName, out SocraticDebateStateDto loadedDebate) && loadedDebate != null
+                        ? CompanionBackupSerializer.SanitizeSocraticDebateState(loadedDebate)
+                        : SocraticDebateStateDto.CreateDefault();
+                    mergedSocraticDebate = LanSyncMergeEngine.MergeSocraticDebateStates(existingDebate, safe.socraticDebateState);
+                    WriteEncryptedJsonAtomic(SocraticDebateStateFileName, mergedSocraticDebate);
+                }
 
                 // Non-destructively merge remote RAG summaries & FSRS review schedules while preserving all local chunks
                 RagKnowledgeStoreDto existingRag = TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) && loadedRag != null
@@ -1295,6 +1328,13 @@ namespace JoyfulPascal.Desktop.Storage
                     _eventBus?.Publish(new WardrobeStudioStateUpdatedEvent(
                         mergedWardrobeStudio.Clone(),
                         "Synced Wardrobe 2.0 & Live Fabric Studio state.",
+                        isExternalSync: true));
+                }
+                if (mergedSocraticDebate != null)
+                {
+                    _eventBus?.Publish(new SocraticDebateStateUpdatedEvent(
+                        mergedSocraticDebate.Clone(),
+                        "Synced Socratic Chalkboard Debate state.",
                         isExternalSync: true));
                 }
                 if (updatedRagStore != null)

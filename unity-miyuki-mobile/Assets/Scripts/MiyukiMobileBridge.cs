@@ -181,6 +181,15 @@ namespace JoyfulPascal.Mobile
                 case "setDeskChairCollidersEnabled":
                     _bootstrap.SetDeskChairCollidersEnabled(env.b0);
                     break;
+                case "setHoloChalkBoard":
+                    _bootstrap.SetHoloChalkBoard(env.strArg);
+                    break;
+                case "clearHoloChalkBoard":
+                    _bootstrap.ClearHoloChalkBoard();
+                    break;
+                case "pointAtHoloChalk":
+                    _bootstrap.PointAtHoloChalk(env.strArg, env.i0, env.f0);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":

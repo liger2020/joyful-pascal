@@ -56,6 +56,7 @@ import {
   getActiveArkitSpeechWeights,
 } from './lipSyncCoarticulation.js';
 import { stepWardrobeStudioColliders } from './wardrobeStudio.js';
+import { updateHoloChalkBoard, syncHoloChalkBoardVisibility } from './holoChalkBoard.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -286,6 +287,7 @@ export function updateProceduralAnimation(dt) {
     }
   }
 
+  syncHoloChalkBoardVisibility();
   if (viewerState.isPoseFrozen) return;
 
   if (viewerState.gestureAutoResetTimer > 0) {
@@ -539,6 +541,7 @@ export function updateProceduralAnimation(dt) {
   // Phase 3A: AR Desk tap-to-walk locomotion & interactive tactile/toy/prop/sensor layer
   updateArWalk(dt);
   updateInteractivePlay(dt, t);
+  updateHoloChalkBoard(dt, t);
 
   // 2. Staggered Damped Bone-Space Look-At + Micro-Saccades with Safe Anatomical Angle Clamping
   const maxTargetYaw = 45.0 * (Math.PI / 180.0);

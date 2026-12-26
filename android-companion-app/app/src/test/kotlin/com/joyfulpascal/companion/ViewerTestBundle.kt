@@ -26,6 +26,7 @@ object ViewerTestBundle {
     "interactivePlay.js",
     "deskPhotoWall.js",
     "wardrobeStudio.js",
+    "holoChalkBoard.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

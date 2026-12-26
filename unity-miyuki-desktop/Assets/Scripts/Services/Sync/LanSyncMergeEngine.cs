@@ -86,6 +86,7 @@ namespace JoyfulPascal.Desktop.Sync
             report.FsrsCardsMerged = mergedFsrsCards.Count;
             PhotoWallStateDto mergedPhotoWall = MergePhotoWallStates(local.photoWallState, remote.photoWallState);
             WardrobeStudioStateDto mergedWardrobeStudio = MergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState);
+            SocraticDebateStateDto mergedSocraticDebate = MergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState);
             if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && mergedDesktop != null)
             {
                 mergedDesktop.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
@@ -120,7 +121,8 @@ namespace JoyfulPascal.Desktop.Sync
                 companionBondState = mergedBond,
                 fsrsCards = mergedFsrsCards,
                 photoWallState = mergedPhotoWall,
-                wardrobeStudioState = mergedWardrobeStudio
+                wardrobeStudioState = mergedWardrobeStudio,
+                socraticDebateState = mergedSocraticDebate
             });
         }
 
@@ -1095,6 +1097,112 @@ namespace JoyfulPascal.Desktop.Sync
             cmp = string.CompareOrdinal(a.shouldersId, b.shouldersId);
             if (cmp != 0) return cmp;
             return a.deskChairCollidersEnabled.CompareTo(b.deskChairCollidersEnabled);
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, associative, and idempotent join-semilattice merge
+        /// for SocraticDebateStateDto matching Android LanSyncMergeEngine.mergeSocraticDebateStates 1:1.
+        /// </summary>
+        public static SocraticDebateStateDto MergeSocraticDebateStates(
+            SocraticDebateStateDto localState,
+            SocraticDebateStateDto remoteState)
+        {
+            if (localState == null && remoteState == null) return SocraticDebateStateDto.CreateDefault();
+            if (localState == null) return CompanionBackupSerializer.SanitizeSocraticDebateState(remoteState);
+            if (remoteState == null) return CompanionBackupSerializer.SanitizeSocraticDebateState(localState);
+
+            SocraticDebateStateDto l = CompanionBackupSerializer.SanitizeSocraticDebateState(localState);
+            SocraticDebateStateDto r = CompanionBackupSerializer.SanitizeSocraticDebateState(remoteState);
+
+            SocraticDebateStateDto prefWinner = CompareSocraticDebatePrefTuple(l, r) >= 0 ? l : r;
+            var mergedById = new Dictionary<string, SocraticDebateTakeawayDto>(StringComparer.OrdinalIgnoreCase);
+
+            void Absorb(List<SocraticDebateTakeawayDto> list)
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    SocraticDebateTakeawayDto item = list[i];
+                    if (item == null || string.IsNullOrWhiteSpace(item.takeawayId)) continue;
+                    string key = item.takeawayId.Trim();
+                    if (!mergedById.TryGetValue(key, out SocraticDebateTakeawayDto cur) ||
+                        CompareSocraticTakeawayTuple(item, cur) > 0)
+                    {
+                        mergedById[key] = item.Clone();
+                    }
+                }
+            }
+
+            Absorb(l.savedTakeaways);
+            Absorb(r.savedTakeaways);
+
+            var mergedTakeaways = new List<SocraticDebateTakeawayDto>(mergedById.Values);
+            mergedTakeaways.Sort((a, b) =>
+            {
+                int upd = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                if (upd != 0) return upd;
+                int cr = b.createdAtUtcMs.CompareTo(a.createdAtUtcMs);
+                return cr != 0 ? cr : string.CompareOrdinal(a.takeawayId, b.takeawayId);
+            });
+            if (mergedTakeaways.Count > CompanionBackupSerializer.MaxSavedDebateTakeaways)
+            {
+                mergedTakeaways.RemoveRange(
+                    CompanionBackupSerializer.MaxSavedDebateTakeaways,
+                    mergedTakeaways.Count - CompanionBackupSerializer.MaxSavedDebateTakeaways);
+            }
+
+            return CompanionBackupSerializer.SanitizeSocraticDebateState(new SocraticDebateStateDto
+            {
+                activePartnerPresetId = prefWinner.activePartnerPresetId,
+                activePartnerCharacterId = prefWinner.activePartnerCharacterId,
+                boardVisibleOnDesk = prefWinner.boardVisibleOnDesk,
+                completedDebatesCount = Math.Max(l.completedDebatesCount, r.completedDebatesCount),
+                savedTakeaways = mergedTakeaways,
+                updatedAtUtcMs = Math.Max(l.updatedAtUtcMs, r.updatedAtUtcMs)
+            });
+        }
+
+        private static int CompareSocraticDebatePrefTuple(SocraticDebateStateDto a, SocraticDebateStateDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.activePartnerPresetId, b.activePartnerPresetId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.activePartnerCharacterId, b.activePartnerCharacterId);
+            if (cmp != 0) return cmp;
+            return a.boardVisibleOnDesk.CompareTo(b.boardVisibleOnDesk);
+        }
+
+        private static int CompareSocraticTakeawayTuple(SocraticDebateTakeawayDto a, SocraticDebateTakeawayDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = a.deleted.CompareTo(b.deleted);
+            if (cmp != 0) return cmp;
+            cmp = a.createdAtUtcMs.CompareTo(b.createdAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.topic, b.topic);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.synthesis, b.synthesis);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.proSummary, b.proSummary);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.conSummary, b.conSummary);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.sourceDocId, b.sourceDocId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.fsrsCardKey, b.fsrsCardKey);
+            if (cmp != 0) return cmp;
+            int aCount = a.citations != null ? a.citations.Count : 0;
+            int bCount = b.citations != null ? b.citations.Count : 0;
+            cmp = aCount.CompareTo(bCount);
+            if (cmp != 0) return cmp;
+            for (int i = 0; i < aCount; i++)
+            {
+                cmp = string.CompareOrdinal(a.citations[i] ?? string.Empty, b.citations[i] ?? string.Empty);
+                if (cmp != 0) return cmp;
+            }
+            return string.CompareOrdinal(a.takeawayId, b.takeawayId);
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

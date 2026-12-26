@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.SocraticDebateUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -71,7 +72,13 @@ fun StudioStudyCoachTab(
   onGenerateRagQuiz: (String?) -> Unit,
   onRevealRagQuizAnswer: () -> Unit,
   onRecordRagQuizAttempt: (Boolean) -> Unit,
-  onRateRagQuizCard: ((FsrsRating) -> Unit)? = null
+  onRateRagQuizCard: ((FsrsRating) -> Unit)? = null,
+  debateState: SocraticDebateUiState? = null,
+  onSelectDebatePartner: (String) -> Unit = {},
+  onToggleDebateBoard: (Boolean) -> Unit = {},
+  onStartDebate: (String) -> Unit = {},
+  onResumeLiveDebate: () -> Unit = {},
+  onDeleteDebateTakeaway: (String) -> Unit = {}
 ) {
   val submitFsrsRating: (FsrsRating) -> Unit = onRateRagQuizCard ?: { rating ->
     onRecordRagQuizAttempt(rating != FsrsRating.AGAIN)
@@ -316,5 +323,17 @@ fun StudioStudyCoachTab(
         }
       }
     }
+  }
+
+  // 4. Roadmap #5 (C1): Socratic Chalkboard Debate Team Launcher Card
+  if (debateState != null) {
+    SocraticDebateLauncherCard(
+      debateState = debateState,
+      onSelectPartnerPreset = onSelectDebatePartner,
+      onToggleBoardVisible = onToggleDebateBoard,
+      onStartDebate = onStartDebate,
+      onResumeLiveDebate = onResumeLiveDebate,
+      onDeleteTakeaway = onDeleteDebateTakeaway
+    )
   }
 }

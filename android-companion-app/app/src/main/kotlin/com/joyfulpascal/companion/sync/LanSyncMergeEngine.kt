@@ -24,6 +24,8 @@ import com.joyfulpascal.companion.data.PhotoWallState
 import com.joyfulpascal.companion.data.RagDocumentSummary
 import com.joyfulpascal.companion.data.RagKnowledgeStoreManager
 import com.joyfulpascal.companion.data.RosterStore
+import com.joyfulpascal.companion.data.SocraticDebateState
+import com.joyfulpascal.companion.data.SocraticDebateTakeaway
 import com.joyfulpascal.companion.data.StoryArcProgress
 import com.joyfulpascal.companion.data.WardrobeStudioState
 
@@ -90,6 +92,7 @@ object LanSyncMergeEngine {
     val mergedFsrsCards = mergeFsrsCards(local.fsrsCards, remote.fsrsCards)
     val mergedPhotoWall = mergePhotoWallStates(local.photoWallState, remote.photoWallState)
     val mergedWardrobeStudio = mergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState)
+    val mergedSocraticDebate = mergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState)
 
     val mergedBundle = CompanionSyncBundle(
       schemaVersion = 2,
@@ -109,7 +112,8 @@ object LanSyncMergeEngine {
       companionBondState = mergedBond,
       fsrsCards = mergedFsrsCards,
       photoWallState = mergedPhotoWall,
-      wardrobeStudioState = mergedWardrobeStudio
+      wardrobeStudioState = mergedWardrobeStudio,
+      socraticDebateState = mergedSocraticDebate
     )
 
     val report = LanSyncMergeReport(
@@ -842,6 +846,70 @@ object LanSyncMergeEngine {
     cmp = a.shouldersId.compareTo(b.shouldersId)
     if (cmp != 0) return cmp
     return a.deskChairCollidersEnabled.compareTo(b.deskChairCollidersEnabled)
+  }
+
+  /**
+   * Deterministic, commutative, associative, and idempotent join-semilattice merge
+   * for SocraticDebateState matching Desktop LanSyncMergeEngine.MergeSocraticDebateStates 1:1.
+   */
+  fun mergeSocraticDebateStates(
+    local: SocraticDebateState?,
+    remote: SocraticDebateState?
+  ): SocraticDebateState {
+    if (local == null && remote == null) return SocraticDebateState.createDefault()
+    if (local == null) return SocraticDebateState.sanitize(remote)
+    if (remote == null) return SocraticDebateState.sanitize(local)
+
+    val l = SocraticDebateState.sanitize(local)
+    val r = SocraticDebateState.sanitize(remote)
+    val prefWinner = if (compareSocraticDebatePrefTuple(l, r) >= 0) l else r
+
+    val mergedById = LinkedHashMap<String, SocraticDebateTakeaway>()
+    fun absorb(list: List<SocraticDebateTakeaway>) {
+      for (item in list) {
+        val key = item.takeawayId.trim().lowercase()
+        if (key.isEmpty()) continue
+        val cur = mergedById[key]
+        if (cur == null || compareSocraticTakeawayTuple(item, cur) > 0) {
+          mergedById[key] = item
+        }
+      }
+    }
+    absorb(l.savedTakeaways)
+    absorb(r.savedTakeaways)
+
+    val sortedTakeaways = mergedById.values
+      .sortedWith(
+        compareByDescending<SocraticDebateTakeaway> { it.updatedAtUtcMs }
+          .thenByDescending { it.createdAtUtcMs }
+          .thenBy { it.takeawayId }
+      )
+      .take(SocraticDebateState.MAX_SAVED_TAKEAWAYS)
+
+    return SocraticDebateState.sanitize(
+      SocraticDebateState(
+        activePartnerPresetId = prefWinner.activePartnerPresetId,
+        activePartnerCharacterId = prefWinner.activePartnerCharacterId,
+        boardVisibleOnDesk = prefWinner.boardVisibleOnDesk,
+        completedDebatesCount = maxOf(l.completedDebatesCount, r.completedDebatesCount),
+        savedTakeaways = sortedTakeaways,
+        updatedAtUtcMs = maxOf(l.updatedAtUtcMs, r.updatedAtUtcMs)
+      )
+    )
+  }
+
+  private fun compareSocraticDebatePrefTuple(a: SocraticDebateState, b: SocraticDebateState): Int {
+    var cmp = a.updatedAtUtcMs.compareTo(b.updatedAtUtcMs)
+    if (cmp != 0) return cmp
+    cmp = a.activePartnerPresetId.compareTo(b.activePartnerPresetId)
+    if (cmp != 0) return cmp
+    cmp = a.activePartnerCharacterId.compareTo(b.activePartnerCharacterId)
+    if (cmp != 0) return cmp
+    return a.boardVisibleOnDesk.compareTo(b.boardVisibleOnDesk)
+  }
+
+  private fun compareSocraticTakeawayTuple(a: SocraticDebateTakeaway, b: SocraticDebateTakeaway): Int {
+    return SocraticDebateTakeaway.compareForMerge(a, b)
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

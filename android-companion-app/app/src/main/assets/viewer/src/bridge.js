@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (56 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (59 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -88,8 +88,17 @@ import {
   setDeskChairCollidersEnabled,
   applyWardrobeStudioThermalProfile,
 } from './wardrobeStudio.js';
+import {
+  VALID_HIGHLIGHT_SIDES,
+  setHoloChalkBoard,
+  clearHoloChalkBoard,
+  pointAtHoloChalk,
+  clearHoloChalkPointing,
+  applyHoloChalkThermalProfile,
+  syncHoloChalkBoardVisibility,
+} from './holoChalkBoard.js';
 
-export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS, VALID_KEEPSAKE_SLOTS, VALID_TEACUP_STYLES };
+export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS, VALID_KEEPSAKE_SLOTS, VALID_TEACUP_STYLES, VALID_HIGHLIGHT_SIDES };
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
 export const VALID_THEMES = ['magic-academy', 'twilight-shrine', 'pure-dark'];
 export const VALID_PERFORMANCE_TIERS = ['nominal', 'moderate', 'moderate_30', 'severe'];
@@ -234,7 +243,7 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 56-method `CompanionBridge` API object (keeping all prior 52 methods intact).
+ * Creates the 59-method `CompanionBridge` API object (keeping all prior 56 methods intact).
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
@@ -329,7 +338,11 @@ export function createCompanionBridge() {
     },
 
     setEnvironmentPreset(preset) {
+      if (String(preset || '').trim().toLowerCase().replace(/[\s_-]+/g, '') === 'ardeskmode') {
+        clearHoloChalkPointing();
+      }
       applyEnvironmentPreset(preset);
+      syncHoloChalkBoardVisibility();
     },
 
     setLookAtTarget(normX, normY, active) {
@@ -344,6 +357,7 @@ export function createCompanionBridge() {
     setArPassthrough(enabled) {
       const flag = Boolean(enabled);
       if (flag) {
+        clearHoloChalkPointing();
         if (viewerState.currentEnvironmentPreset && viewerState.currentEnvironmentPreset !== 'AR Desk Mode') {
           viewerState.previousNonArEnvironmentPreset = viewerState.currentEnvironmentPreset;
         }
@@ -359,6 +373,7 @@ export function createCompanionBridge() {
             : viewerState.currentEnvironmentPreset
         );
       }
+      syncHoloChalkBoardVisibility();
     },
 
     setOutline(enabled) {
@@ -419,8 +434,10 @@ export function createCompanionBridge() {
       if (String(activity || '').trim().toLowerCase().replace(/[\s_-]+/g, '') === 'asmrheadrest') {
         cancelArWalk(true);
         clearTransientInteractivePlay(false);
+        clearHoloChalkPointing();
       }
       applyActivityState(activity);
+      syncHoloChalkBoardVisibility();
     },
 
     setMicroExpression(name, weight) {
@@ -437,11 +454,14 @@ export function createCompanionBridge() {
     loadVrmaDance(url, name, loop) {
       cancelArWalk(true);
       clearTransientInteractivePlay(false);
+      clearHoloChalkPointing();
       loadVrmaDance(url, name, loop !== false);
+      syncHoloChalkBoardVisibility();
     },
 
     stopVrmaDance() {
       stopVrmaDance(false);
+      syncHoloChalkBoardVisibility();
     },
 
     setVrmaDanceSpeed(speed) {
@@ -471,7 +491,9 @@ export function createCompanionBridge() {
     setGroupDanceSquad(squadJson) {
       cancelArWalk(true);
       clearTransientInteractivePlay(false);
+      clearHoloChalkPointing();
       setGroupDanceSquad(squadJson);
+      syncHoloChalkBoardVisibility();
     },
 
     setGroupFormation(formation) {
@@ -484,6 +506,7 @@ export function createCompanionBridge() {
 
     stopGroupDance() {
       stopGroupDance(false);
+      syncHoloChalkBoardVisibility();
     },
 
     setDanceMirror(enabled) {
@@ -495,6 +518,7 @@ export function createCompanionBridge() {
       if (flag) {
         cancelArWalk(true);
         clearTransientInteractivePlay(false);
+        clearHoloChalkPointing();
       }
       if (flag && viewerState.groupDance && viewerState.groupDance.isActive) {
         stopGroupDance(true);
@@ -520,6 +544,7 @@ export function createCompanionBridge() {
           fadeToAction('Idle', 0.25);
         }
       }
+      syncHoloChalkBoardVisibility();
     },
 
     setPoseFrozen(frozen) {
@@ -547,6 +572,7 @@ export function createCompanionBridge() {
         return;
       }
 
+      syncHoloChalkBoardVisibility();
       updateContactShadows();
       updateGaussianSplatSort(camera, true);
       renderSceneWithPostFx(renderer, scene, camera);
@@ -651,6 +677,7 @@ export function createCompanionBridge() {
       applyInteractiveThermalProfile();
       applyDeskPhotoWallThermalProfile();
       applyWardrobeStudioThermalProfile();
+      applyHoloChalkThermalProfile();
       applyEffectivePixelRatio();
     },
 
@@ -716,6 +743,18 @@ export function createCompanionBridge() {
 
     setDeskChairCollidersEnabled(enabled) {
       return setDeskChairCollidersEnabled(enabled);
+    },
+
+    setHoloChalkBoard(stateJson) {
+      return setHoloChalkBoard(stateJson);
+    },
+
+    clearHoloChalkBoard() {
+      clearHoloChalkBoard();
+    },
+
+    pointAtHoloChalk(side, bulletIndex = 0, durationSec = 2.8) {
+      return pointAtHoloChalk(side, bulletIndex, durationSec);
     },
   };
 }

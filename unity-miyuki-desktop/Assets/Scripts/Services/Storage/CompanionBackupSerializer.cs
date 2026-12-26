@@ -89,6 +89,7 @@ namespace JoyfulPascal.Desktop.Storage
             root["fsrsCards"] = SerializeFsrsCards(safe.fsrsCards);
             root["photoWallState"] = safe.photoWallState != null ? (object)SerializePhotoWallState(safe.photoWallState) : null;
             root["wardrobeStudioState"] = safe.wardrobeStudioState != null ? (object)SerializeWardrobeStudioState(safe.wardrobeStudioState) : null;
+            root["socraticDebateState"] = safe.socraticDebateState != null ? (object)SerializeSocraticDebateState(safe.socraticDebateState) : null;
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -151,7 +152,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("companionBondState") ||
                                         root.ContainsKey("fsrsCards") ||
                                         root.ContainsKey("photoWallState") ||
-                                        root.ContainsKey("wardrobeStudioState");
+                                        root.ContainsKey("wardrobeStudioState") ||
+                                        root.ContainsKey("socraticDebateState");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -185,7 +187,8 @@ namespace JoyfulPascal.Desktop.Storage
                 companionBondState = ParseCompanionBondState(GetObject(root, "companionBondState")),
                 fsrsCards = ParseFsrsCards(GetArray(root, "fsrsCards")),
                 photoWallState = ParsePhotoWallState(GetObject(root, "photoWallState")),
-                wardrobeStudioState = ParseWardrobeStudioState(GetObject(root, "wardrobeStudioState"))
+                wardrobeStudioState = ParseWardrobeStudioState(GetObject(root, "wardrobeStudioState")),
+                socraticDebateState = ParseSocraticDebateState(GetObject(root, "socraticDebateState"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -248,7 +251,8 @@ namespace JoyfulPascal.Desktop.Storage
                 companionBondState = SanitizeCompanionBondState(src.companionBondState),
                 fsrsCards = SanitizeFsrsCards(src.fsrsCards),
                 photoWallState = src.photoWallState != null ? SanitizePhotoWallState(src.photoWallState) : null,
-                wardrobeStudioState = src.wardrobeStudioState != null ? SanitizeWardrobeStudioState(src.wardrobeStudioState) : null
+                wardrobeStudioState = src.wardrobeStudioState != null ? SanitizeWardrobeStudioState(src.wardrobeStudioState) : null,
+                socraticDebateState = src.socraticDebateState != null ? SanitizeSocraticDebateState(src.socraticDebateState) : null
             };
         }
 
@@ -2665,6 +2669,216 @@ namespace JoyfulPascal.Desktop.Storage
                 { "neckwearId", safe.neckwearId },
                 { "shouldersId", safe.shouldersId },
                 { "deskChairCollidersEnabled", safe.deskChairCollidersEnabled },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        public const int MaxSavedDebateTakeaways = 24;
+        public const int MaxDebateCitationsPerTakeaway = 6;
+
+        public static string NormalizeDebatePartnerPreset(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return SocraticDebateStateDto.PartnerAnimeClassmate;
+            string token = raw.Trim().Replace("_", "").Replace("-", "").Replace(" ", "").ToLowerInvariant();
+            if (token == "semirealprofessor" || token == "professor" || token == "semirealisticpbr")
+            {
+                return SocraticDebateStateDto.PartnerSemiRealProfessor;
+            }
+            if (token == "rosterpartner" || token == "roster" || token == "cohost")
+            {
+                return SocraticDebateStateDto.PartnerRosterPartner;
+            }
+            return SocraticDebateStateDto.PartnerAnimeClassmate;
+        }
+
+        public static SocraticDebateTakeawayDto SanitizeSocraticDebateTakeaway(SocraticDebateTakeawayDto input)
+        {
+            if (input == null) return null;
+            string id = CleanPhotoEntryId(input.takeawayId);
+            string topic = CleanString(input.topic, string.Empty, 160, allowNewlines: false);
+            if (id.Length == 0 || topic.Length == 0) return null;
+
+            var cleanCitations = new List<string>();
+            var seenCitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (input.citations != null)
+            {
+                for (int i = 0; i < input.citations.Count && cleanCitations.Count < MaxDebateCitationsPerTakeaway; i++)
+                {
+                    string c = CleanString(input.citations[i], string.Empty, 120, allowNewlines: false);
+                    if (c.Length > 0 && seenCitations.Add(c))
+                    {
+                        cleanCitations.Add(c);
+                    }
+                }
+            }
+
+            long created = Math.Max(0L, input.createdAtUtcMs);
+            long updated = Math.Max(created, input.updatedAtUtcMs);
+
+            return new SocraticDebateTakeawayDto
+            {
+                takeawayId = id,
+                topic = topic,
+                proSummary = CleanString(input.proSummary, string.Empty, 360, allowNewlines: false),
+                conSummary = CleanString(input.conSummary, string.Empty, 360, allowNewlines: false),
+                synthesis = CleanString(input.synthesis, string.Empty, 420, allowNewlines: false),
+                citations = cleanCitations,
+                sourceDocId = CleanString(input.sourceDocId, string.Empty, 64, allowNewlines: false),
+                fsrsCardKey = CleanString(input.fsrsCardKey, string.Empty, 96, allowNewlines: false),
+                createdAtUtcMs = created,
+                updatedAtUtcMs = updated,
+                deleted = input.deleted
+            };
+        }
+
+        public static SocraticDebateStateDto ParseSocraticDebateState(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            var takeaways = new List<SocraticDebateTakeawayDto>();
+            List<object> arr = GetArray(obj, "savedTakeaways");
+            if (arr != null)
+            {
+                for (int i = 0; i < arr.Count; i++)
+                {
+                    if (arr[i] is not Dictionary<string, object> item) continue;
+                    takeaways.Add(new SocraticDebateTakeawayDto
+                    {
+                        takeawayId = ReadString(item, "takeawayId", string.Empty),
+                        topic = ReadString(item, "topic", string.Empty),
+                        proSummary = ReadString(item, "proSummary", string.Empty),
+                        conSummary = ReadString(item, "conSummary", string.Empty),
+                        synthesis = ReadString(item, "synthesis", string.Empty),
+                        citations = ParseStringList(GetArray(item, "citations")),
+                        sourceDocId = ReadString(item, "sourceDocId", string.Empty),
+                        fsrsCardKey = ReadString(item, "fsrsCardKey", string.Empty),
+                        createdAtUtcMs = ReadLong(item, "createdAtUtcMs", 0L, 0L, long.MaxValue),
+                        updatedAtUtcMs = ReadLong(item, "updatedAtUtcMs", 0L, 0L, long.MaxValue),
+                        deleted = ReadBool(item, "deleted", false)
+                    });
+                }
+            }
+
+            return SanitizeSocraticDebateState(new SocraticDebateStateDto
+            {
+                activePartnerPresetId = ReadString(obj, "activePartnerPresetId", SocraticDebateStateDto.PartnerAnimeClassmate),
+                activePartnerCharacterId = ReadString(obj, "activePartnerCharacterId", string.Empty),
+                boardVisibleOnDesk = ReadBool(obj, "boardVisibleOnDesk", true),
+                completedDebatesCount = ReadInt(obj, "completedDebatesCount", 0, 0, 1000000),
+                savedTakeaways = takeaways,
+                updatedAtUtcMs = ReadLong(obj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+            });
+        }
+
+        public static SocraticDebateStateDto SanitizeSocraticDebateState(SocraticDebateStateDto input)
+        {
+            SocraticDebateStateDto src = input ?? SocraticDebateStateDto.CreateDefault();
+            var byId = new Dictionary<string, SocraticDebateTakeawayDto>(StringComparer.OrdinalIgnoreCase);
+            if (src.savedTakeaways != null)
+            {
+                for (int i = 0; i < src.savedTakeaways.Count; i++)
+                {
+                    SocraticDebateTakeawayDto clean = SanitizeSocraticDebateTakeaway(src.savedTakeaways[i]);
+                    if (clean == null) continue;
+                    if (!byId.TryGetValue(clean.takeawayId, out SocraticDebateTakeawayDto existing) ||
+                        CompareSocraticTakeawayForDedup(clean, existing) > 0)
+                    {
+                        byId[clean.takeawayId] = clean;
+                    }
+                }
+            }
+
+            var list = new List<SocraticDebateTakeawayDto>(byId.Values);
+            list.Sort((a, b) =>
+            {
+                int upd = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                if (upd != 0) return upd;
+                int cr = b.createdAtUtcMs.CompareTo(a.createdAtUtcMs);
+                return cr != 0 ? cr : string.CompareOrdinal(a.takeawayId, b.takeawayId);
+            });
+            if (list.Count > MaxSavedDebateTakeaways)
+            {
+                list.RemoveRange(MaxSavedDebateTakeaways, list.Count - MaxSavedDebateTakeaways);
+            }
+
+            return new SocraticDebateStateDto
+            {
+                activePartnerPresetId = NormalizeDebatePartnerPreset(src.activePartnerPresetId),
+                activePartnerCharacterId = CleanString(src.activePartnerCharacterId, string.Empty, 64, allowNewlines: false),
+                boardVisibleOnDesk = src.boardVisibleOnDesk,
+                completedDebatesCount = Math.Clamp(src.completedDebatesCount, 0, 1000000),
+                savedTakeaways = list,
+                updatedAtUtcMs = Math.Max(0L, src.updatedAtUtcMs)
+            };
+        }
+
+        internal static int CompareSocraticTakeawayForDedup(SocraticDebateTakeawayDto a, SocraticDebateTakeawayDto b)
+        {
+            int cmp = a.updatedAtUtcMs.CompareTo(b.updatedAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = a.deleted.CompareTo(b.deleted);
+            if (cmp != 0) return cmp;
+            cmp = a.createdAtUtcMs.CompareTo(b.createdAtUtcMs);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.topic ?? string.Empty, b.topic ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.synthesis ?? string.Empty, b.synthesis ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.proSummary ?? string.Empty, b.proSummary ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.conSummary ?? string.Empty, b.conSummary ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.sourceDocId ?? string.Empty, b.sourceDocId ?? string.Empty);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.fsrsCardKey ?? string.Empty, b.fsrsCardKey ?? string.Empty);
+            if (cmp != 0) return cmp;
+            int aCount = a.citations != null ? a.citations.Count : 0;
+            int bCount = b.citations != null ? b.citations.Count : 0;
+            cmp = aCount.CompareTo(bCount);
+            if (cmp != 0) return cmp;
+            for (int i = 0; i < aCount; i++)
+            {
+                cmp = string.CompareOrdinal(a.citations[i] ?? string.Empty, b.citations[i] ?? string.Empty);
+                if (cmp != 0) return cmp;
+            }
+            return string.CompareOrdinal(a.takeawayId ?? string.Empty, b.takeawayId ?? string.Empty);
+        }
+
+        public static Dictionary<string, object> SerializeSocraticDebateTakeaway(SocraticDebateTakeawayDto input)
+        {
+            SocraticDebateTakeawayDto safe = SanitizeSocraticDebateTakeaway(input);
+            if (safe == null) return null;
+            return new Dictionary<string, object>
+            {
+                { "takeawayId", safe.takeawayId },
+                { "topic", safe.topic },
+                { "proSummary", safe.proSummary },
+                { "conSummary", safe.conSummary },
+                { "synthesis", safe.synthesis },
+                { "citations", new List<object>(safe.citations) },
+                { "sourceDocId", safe.sourceDocId },
+                { "fsrsCardKey", safe.fsrsCardKey },
+                { "createdAtUtcMs", safe.createdAtUtcMs },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs },
+                { "deleted", safe.deleted }
+            };
+        }
+
+        public static Dictionary<string, object> SerializeSocraticDebateState(SocraticDebateStateDto input)
+        {
+            SocraticDebateStateDto safe = SanitizeSocraticDebateState(input);
+            var takeawaysOut = new List<object>(safe.savedTakeaways.Count);
+            for (int i = 0; i < safe.savedTakeaways.Count; i++)
+            {
+                Dictionary<string, object> item = SerializeSocraticDebateTakeaway(safe.savedTakeaways[i]);
+                if (item != null) takeawaysOut.Add(item);
+            }
+            return new Dictionary<string, object>
+            {
+                { "activePartnerPresetId", safe.activePartnerPresetId },
+                { "activePartnerCharacterId", safe.activePartnerCharacterId },
+                { "boardVisibleOnDesk", safe.boardVisibleOnDesk },
+                { "completedDebatesCount", safe.completedDebatesCount },
+                { "savedTakeaways", takeawaysOut },
                 { "updatedAtUtcMs", safe.updatedAtUtcMs }
             };
         }

@@ -64,6 +64,9 @@ export function clearCurrentModel() {
   if (typeof viewerState.detachWardrobeStudioFn === 'function') {
     viewerState.detachWardrobeStudioFn();
   }
+  if (typeof viewerState.clearHoloChalkPointingFn === 'function') {
+    viewerState.clearHoloChalkPointingFn();
+  }
   if (typeof viewerState.stopGroupDanceFn === 'function') {
     viewerState.stopGroupDanceFn(true);
   }

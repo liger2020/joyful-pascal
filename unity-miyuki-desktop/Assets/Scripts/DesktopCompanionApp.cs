@@ -91,6 +91,7 @@ namespace JoyfulPascal.Desktop
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
         public StudyTriviaActivityService StudyTriviaService { get; private set; }
+        public SocraticDebateService SocraticDebateService { get; private set; }
         public DesktopCompanionUi CompanionUi { get; private set; }
         public WindowsStartupManager StartupManager { get; private set; }
         public IReadOnlyList<ICompanionModule> Modules => _modules;
@@ -281,10 +282,21 @@ namespace JoyfulPascal.Desktop
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
             DoodleActivityService = new DoodleGuessActivityService(Storage, LlmProvider, bridge, BondAndRoutineService, eventBus);
             StudyTriviaService = new StudyTriviaActivityService(RagStudyService, bridge, BondAndRoutineService, eventBus);
+            SocraticDebateService = new SocraticDebateService(
+                Storage,
+                RagStudyService,
+                LlmProvider,
+                bridge,
+                VoiceManager,
+                CharacterRosterService,
+                BondAndRoutineService,
+                eventBus,
+                clock);
             Func<bool> isStoryBlocked = () => StoryController != null && StoryController.IsStoryActive;
-            RpsActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); });
-            DoodleActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); });
-            StudyTriviaService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); });
+            RpsActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); });
+            DoodleActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); });
+            StudyTriviaService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); });
+            SocraticDebateService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); });
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);
@@ -321,6 +333,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(RpsActivityService);
             Context.RegisterService(DoodleActivityService);
             Context.RegisterService(StudyTriviaService);
+            Context.RegisterService(SocraticDebateService);
             Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
             Context.RegisterService(CompanionUi);
 
@@ -420,6 +433,7 @@ namespace JoyfulPascal.Desktop
                 Context.Bridge.BindExternalRhythmClockProvider(null);
             }
 
+            DisposeSafe(SocraticDebateService);
             DisposeSafe(StudyTriviaService);
             DisposeSafe(DoodleActivityService);
             DisposeSafe(RpsActivityService);

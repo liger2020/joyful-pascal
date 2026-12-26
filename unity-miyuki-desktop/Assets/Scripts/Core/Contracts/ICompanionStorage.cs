@@ -76,6 +76,9 @@ namespace JoyfulPascal.Desktop.Storage
         WardrobeStudioStateDto LoadWardrobeStudioState();
         void SaveWardrobeStudioState(WardrobeStudioStateDto state);
 
+        SocraticDebateStateDto LoadSocraticDebateState();
+        void SaveSocraticDebateState(SocraticDebateStateDto state);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

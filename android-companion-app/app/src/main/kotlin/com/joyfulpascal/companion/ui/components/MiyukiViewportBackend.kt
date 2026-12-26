@@ -94,6 +94,11 @@ interface MiyukiViewportBackend {
   fun clearModularAccessory(slot: String) {}
   fun setDeskChairCollidersEnabled(enabled: Boolean) {}
 
+  // Socratic Chalkboard Debate Team (C1)
+  fun setHoloChalkBoard(stateJson: String) {}
+  fun clearHoloChalkBoard() {}
+  fun pointAtHoloChalk(side: String, bulletIndex: Int = 0, durationSec: Float = 2.8f) {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -479,5 +484,21 @@ object UnityCommandEnvelopeBuilder {
 
   fun buildSetDeskChairCollidersEnabled(enabled: Boolean): String {
     return buildEnvelope("setDeskChairCollidersEnabled", b0 = enabled)
+  }
+
+  fun buildSetHoloChalkBoard(stateJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeHoloChalkBoardJson(stateJson)
+    return buildEnvelope("setHoloChalkBoard", strArg = safeJson)
+  }
+
+  fun buildClearHoloChalkBoard(): String {
+    return buildEnvelope("clearHoloChalkBoard")
+  }
+
+  fun buildPointAtHoloChalk(side: String, bulletIndex: Int = 0, durationSec: Float = 2.8f): String {
+    val cleanSide = MiyukiBridgeScriptBuilder.normalizeHoloChalkSide(side)
+    val safeIndex = bulletIndex.coerceIn(0, 2)
+    val safeDur = MiyukiBridgeScriptBuilder.sanitizeFloat(durationSec, 0.4f, 8.0f, 2.8f)
+    return buildEnvelope("pointAtHoloChalk", strArg = cleanSide, i0 = safeIndex, f0 = safeDur)
   }
 }

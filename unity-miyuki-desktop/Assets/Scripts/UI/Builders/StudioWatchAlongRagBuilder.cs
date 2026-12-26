@@ -16,8 +16,12 @@ namespace JoyfulPascal.Desktop.UI
         public Image TabWatchBg;
         public Button TabRagButton;
         public Image TabRagBg;
+        public Button TabDebateButton;
+        public Image TabDebateBg;
         public GameObject TabWatchBody;
         public GameObject TabRagBody;
+        public GameObject TabDebateBody;
+        public SocraticDebateSubView DebateView;
 
         // Tab 0 — Watch-Along VLM
         public TextMeshProUGUI PrivacyNoteText;
@@ -207,24 +211,32 @@ namespace JoyfulPascal.Desktop.UI
                 "CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted,
                 11f, 24f, 22f, pill: true, out _);
 
-            RectTransform tabsRow = DesktopUiTheme.CreateRow("TabsRow", rt, 6f, 26f);
+            RectTransform tabsRow = DesktopUiTheme.CreateRow("TabsRow", rt, 5f, 26f);
             v.TabWatchButton = DesktopUiTheme.CreateButton(
-                "TabWatchBtn", tabsRow, theme, "Watch-Along VLM", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 10.5f, null, 25f, pill: true, out _);
+                "TabWatchBtn", tabsRow, theme, "Watch VLM", DesktopUiTheme.ButtonActiveBg,
+                DesktopUiTheme.AccentCyan, 10.0f, null, 25f, pill: true, out _);
             v.TabWatchButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             v.TabWatchBg = v.TabWatchButton.GetComponent<Image>();
 
             v.TabRagButton = DesktopUiTheme.CreateButton(
-                "TabRagBtn", tabsRow, theme, "Study RAG Coach", DesktopUiTheme.ButtonBg,
-                DesktopUiTheme.TextPrimary, 10.5f, null, 25f, pill: true, out _);
+                "TabRagBtn", tabsRow, theme, "Study RAG", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.TextPrimary, 10.0f, null, 25f, pill: true, out _);
             v.TabRagButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             v.TabRagBg = v.TabRagButton.GetComponent<Image>();
 
+            v.TabDebateButton = DesktopUiTheme.CreateButton(
+                "TabDebateBtn", tabsRow, theme, "Debate", DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.TextPrimary, 10.0f, null, 25f, pill: true, out _);
+            v.TabDebateButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            v.TabDebateBg = v.TabDebateButton.GetComponent<Image>();
+
             BuildWatchAlongTab(rt, theme, v);
             BuildStudyRagTab(rt, theme, v);
+            StudioSocraticDebateBuilder.BuildDebateTab(rt, theme, v);
 
             v.TabWatchBody.SetActive(true);
             v.TabRagBody.SetActive(false);
+            if (v.TabDebateBody != null) v.TabDebateBody.SetActive(false);
 
             view.WatchAlongRagModalRoot = rootGo;
             view.WatchAlongRagModalRect = rt;

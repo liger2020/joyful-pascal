@@ -960,6 +960,84 @@ namespace JoyfulPascal.Desktop.Storage
     }
 
     /// <summary>
+    /// Portable Socratic Chalkboard Debate takeaway card synced across Desktop &amp; Android via DTO v2.
+    /// </summary>
+    [Serializable]
+    public sealed class SocraticDebateTakeawayDto
+    {
+        public string takeawayId = string.Empty;
+        public string topic = string.Empty;
+        public string proSummary = string.Empty;
+        public string conSummary = string.Empty;
+        public string synthesis = string.Empty;
+        public List<string> citations = new List<string>();
+        public string sourceDocId = string.Empty;
+        public string fsrsCardKey = string.Empty;
+        public long createdAtUtcMs;
+        public long updatedAtUtcMs;
+        public bool deleted;
+
+        public SocraticDebateTakeawayDto Clone()
+        {
+            return new SocraticDebateTakeawayDto
+            {
+                takeawayId = takeawayId,
+                topic = topic,
+                proSummary = proSummary,
+                conSummary = conSummary,
+                synthesis = synthesis,
+                citations = citations != null ? new List<string>(citations) : new List<string>(),
+                sourceDocId = sourceDocId,
+                fsrsCardKey = fsrsCardKey,
+                createdAtUtcMs = createdAtUtcMs,
+                updatedAtUtcMs = updatedAtUtcMs,
+                deleted = deleted
+            };
+        }
+    }
+
+    /// <summary>
+    /// Portable Socratic Chalkboard Debate Team state &amp; saved takeaways synced across Desktop &amp; Android via DTO v2.
+    /// </summary>
+    [Serializable]
+    public sealed class SocraticDebateStateDto
+    {
+        public const string PartnerAnimeClassmate = "AnimeClassmate";
+        public const string PartnerSemiRealProfessor = "SemiRealProfessor";
+        public const string PartnerRosterPartner = "RosterPartner";
+
+        public string activePartnerPresetId = PartnerAnimeClassmate;
+        public string activePartnerCharacterId = string.Empty;
+        public bool boardVisibleOnDesk = true;
+        public int completedDebatesCount;
+        public List<SocraticDebateTakeawayDto> savedTakeaways = new List<SocraticDebateTakeawayDto>();
+        public long updatedAtUtcMs;
+
+        public static SocraticDebateStateDto CreateDefault() => new SocraticDebateStateDto();
+
+        public SocraticDebateStateDto Clone()
+        {
+            var copy = new SocraticDebateStateDto
+            {
+                activePartnerPresetId = activePartnerPresetId,
+                activePartnerCharacterId = activePartnerCharacterId,
+                boardVisibleOnDesk = boardVisibleOnDesk,
+                completedDebatesCount = completedDebatesCount,
+                savedTakeaways = new List<SocraticDebateTakeawayDto>(savedTakeaways != null ? savedTakeaways.Count : 0),
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+            if (savedTakeaways != null)
+            {
+                for (int i = 0; i < savedTakeaways.Count; i++)
+                {
+                    if (savedTakeaways[i] != null) copy.savedTakeaways.Add(savedTakeaways[i].Clone());
+                }
+            }
+            return copy;
+        }
+    }
+
+    /// <summary>
     /// Portable JSON backup bundle compatible with Android CompanionModels exports.
     /// </summary>
     [Serializable]
@@ -985,6 +1063,7 @@ namespace JoyfulPascal.Desktop.Storage
         public List<FsrsCardStateDto> fsrsCards = new List<FsrsCardStateDto>();
         public PhotoWallStateDto photoWallState = PhotoWallStateDto.CreateDefault();
         public WardrobeStudioStateDto wardrobeStudioState = WardrobeStudioStateDto.CreateDefault();
+        public SocraticDebateStateDto socraticDebateState = SocraticDebateStateDto.CreateDefault();
     }
 
     /// <summary>
@@ -1122,6 +1201,26 @@ namespace JoyfulPascal.Desktop.Storage
 
         public WardrobeStudioStateUpdatedEvent(
             WardrobeStudioStateDto state,
+            string statusNote = null,
+            bool isExternalSync = false)
+        {
+            State = state;
+            StatusNote = statusNote ?? string.Empty;
+            IsExternalSync = isExternalSync;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Socratic Chalkboard Debate Team state updates or syncs.
+    /// </summary>
+    public readonly struct SocraticDebateStateUpdatedEvent
+    {
+        public readonly SocraticDebateStateDto State;
+        public readonly string StatusNote;
+        public readonly bool IsExternalSync;
+
+        public SocraticDebateStateUpdatedEvent(
+            SocraticDebateStateDto state,
             string statusNote = null,
             bool isExternalSync = false)
         {

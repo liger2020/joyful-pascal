@@ -501,6 +501,11 @@ namespace JoyfulPascal.Desktop.Sync
                                         syncedWardrobe.Clone(),
                                         "Synced Wardrobe 2.0 & Live Fabric Studio state.",
                                         isExternalSync: true));
+                                    SocraticDebateStateDto syncedDebate = _storage.LoadSocraticDebateState();
+                                    _eventBus.Publish(new SocraticDebateStateUpdatedEvent(
+                                        syncedDebate.Clone(),
+                                        "Synced Socratic Chalkboard Debate state.",
+                                        isExternalSync: true));
                                 }
 
                                 PublishStateChanged();

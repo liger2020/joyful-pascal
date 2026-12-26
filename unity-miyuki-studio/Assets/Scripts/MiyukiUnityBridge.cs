@@ -104,6 +104,10 @@ namespace JoyfulPascal.Companion
         private MiyukiRoomNavigationController _roomNavigationController;
         private MiyukiRhythmCheerController _rhythmCheerController;
         private MiyukiHandPosePresentationController _handPoseController;
+        private MiyukiHoloChalkBoardController _holoChalkBoardController;
+        private float _holoChalkGlanceRemainingSec;
+        private Vector3 _holoChalkGlanceTargetWorld;
+        private bool _isHoloChalkStorySuppressed;
 
         private MiyukiAvatarPoseCompositor PoseCompositor => _poseCompositor ??= new MiyukiAvatarPoseCompositor();
         private MiyukiFacialExpressionController ExpressionController => _expressionController ??= new MiyukiFacialExpressionController();
@@ -116,6 +120,7 @@ namespace JoyfulPascal.Companion
         public MiyukiRoomNavigationController RoomNavigationController => EnsureRoomNavigationController();
         public MiyukiRhythmCheerController RhythmCheerController => EnsureRhythmCheerController();
         public MiyukiHandPosePresentationController HandPoseController => _handPoseController ??= new MiyukiHandPosePresentationController();
+        public MiyukiHoloChalkBoardController HoloChalkBoardController => _holoChalkBoardController ??= new MiyukiHoloChalkBoardController();
 
         public event Action<CursorToyKind, Vector3, int> OnCursorToyCaught;
         public event Action<InteractivePropKind> OnInteractivePropHandedOff;
@@ -134,6 +139,7 @@ namespace JoyfulPascal.Companion
         public bool IsRhythmCheerActive => _rhythmCheerController != null && _rhythmCheerController.IsActive;
         public MiyukiHandSignKind ActivePresentedHandSign => _handPoseController != null ? _handPoseController.ActiveSign : MiyukiHandSignKind.Neutral;
         public bool IsPresentingHandSign => _handPoseController != null && _handPoseController.IsActive;
+        public bool IsHoloChalkBoardVisible => _holoChalkBoardController != null && _holoChalkBoardController.IsEffectivelyVisible;
         public bool IsAsmrHeadRestActive =>
             PoseCompositor.IsAsmrHeadRestPoseActive ||
             (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest) ||
@@ -358,6 +364,11 @@ namespace JoyfulPascal.Companion
             }
             _handPoseController?.Clear(immediate: true);
             _handPoseController = null;
+            if (_holoChalkBoardController != null)
+            {
+                _holoChalkBoardController.Dispose();
+                _holoChalkBoardController = null;
+            }
             if (CanWriteGlobalState)
             {
                 MiyukiOutlineRenderFeature.SuppressOutlines = false;
@@ -538,6 +549,7 @@ namespace JoyfulPascal.Companion
                                           (_cursorToyController != null && _cursorToyController.IsActive) ||
                                           (_interactivePropController != null && _interactivePropController.IsActive);
                 _clickableRoomObjectController?.StepGlanceLookAt(dt, ikController, suppressRoomLookAt);
+                StepHoloChalkGlanceLookAt(dt, suppressRoomLookAt || _isOverlayMode || isArPassthrough || _isHoloChalkStorySuppressed);
                 PoseCompositor.ApplyLookAtOverlay(dt, rootTf, ikController, CurrentLiveliness, isThinking);
                 _tactilePlayController?.StepPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmrHeadRest, isSpeaking, groupDancing || isRhythmActive);
                 _interactivePropController?.StepPropPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmrHeadRest, groupDancing || isRhythmActive);
@@ -571,6 +583,7 @@ namespace JoyfulPascal.Companion
                     ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
                 }
             }
+            SyncHoloChalkBoardState(dt, isAsmrHeadRest, dancing || groupDancing || isRhythmActive);
             UpdateContactShadowsPublic();
             PoseCompositor.StepTouchSpringColliderPosition(dt);
             PoseCompositor.StepSeatedStageColliders(rootTf, isSeatedMode);
@@ -1689,6 +1702,7 @@ namespace JoyfulPascal.Companion
             {
                 SetGesture(MiyukiActivityController.ActivityToClipName(parsed), 0f);
             }
+            SyncHoloChalkBoardState(0f, parsed == MiyukiActivityState.AsmrHeadRest || IsAsmrHeadRestActive, IsBlockedByDanceOrRhythm());
         }
 
         public void SetAvatarRenderStyle(string mode)
@@ -2055,6 +2069,7 @@ namespace JoyfulPascal.Companion
             }
             _roomNavigationController?.NotifyOverlayModeChanged(overlay, AvatarRoot.transform, cameraDirector);
             _clickableRoomObjectController?.SetOverlayHidden(overlay);
+            SyncHoloChalkBoardState(0f, IsAsmrHeadRestActive, IsBlockedByDanceOrRhythm());
             SyncSeatedStateToActivePreset();
             if (CanWriteGlobalState && (_isOverlayMode || isArPassthrough || !string.Equals(CurrentBackdropPreset, "Cozy Study Desk", StringComparison.OrdinalIgnoreCase)))
                 Shader.SetGlobalVector("_MiyukiCharKeyDir", Vector4.zero);
@@ -2121,6 +2136,7 @@ namespace JoyfulPascal.Companion
         {
             isArPassthrough = enabled;
             SetPassthroughInternal(enabled);
+            SyncHoloChalkBoardState(0f, IsAsmrHeadRestActive, IsBlockedByDanceOrRhythm());
         }
 
         public void SetArPassthrough(string enabled)
@@ -2767,9 +2783,11 @@ namespace JoyfulPascal.Companion
             _interactivePropController?.StepPropLookAt(dt, rootTf, ikController, isSeatedMode, lowerBlocked);
             bool suppressRoomLookAt = lowerBlocked || (_cursorToyController != null && _cursorToyController.IsActive) || (_interactivePropController != null && _interactivePropController.IsActive);
             _clickableRoomObjectController?.StepGlanceLookAt(dt, ikController, suppressRoomLookAt);
+            StepHoloChalkGlanceLookAt(dt, suppressRoomLookAt || _isOverlayMode || isArPassthrough || _isHoloChalkStorySuppressed);
             _tactilePlayController?.StepPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmr, isSpeaking, isRhythmActive);
             _interactivePropController?.StepPropPoseAndArmIk(dt, rootTf, ikController, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, isAsmr, isRhythmActive);
             _handPoseController?.StepPresentationPose(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isSeatedMode, lowerBlocked);
+            SyncHoloChalkBoardState(dt, isAsmr, isRhythmActive || IsBlockedByDanceOrRhythm());
             bool suppressToyArm = lowerBlocked ||
                                   (_tactilePlayController != null && _tactilePlayController.IsHandReachActive) ||
                                   (_interactivePropController != null && _interactivePropController.IsActive) ||
@@ -3064,6 +3082,127 @@ namespace JoyfulPascal.Companion
         public void ClearPresentedHandSign(bool immediate = false)
         {
             _handPoseController?.Clear(immediate);
+        }
+
+        // ---------------------------------------------------------------------
+        // Roadmap #5 (C1): Socratic Holo-Chalk Board & Pointing Arm IK
+        // ---------------------------------------------------------------------
+        private bool IsHoloChalkBlockedByActivity(bool isAsmr, bool isDanceOrRhythm) =>
+            isAsmr || isDanceOrRhythm || _isHoloChalkStorySuppressed;
+
+        private void SyncHoloChalkBoardState(float dt, bool isAsmr, bool isDanceOrRhythm)
+        {
+            if (_holoChalkBoardController == null) return;
+            bool blocked = IsHoloChalkBlockedByActivity(isAsmr, isDanceOrRhythm);
+            bool openFloor = backdropController != null && backdropController.IsDanceMode;
+            GameObject cozyDesk = backdropController != null ? backdropController.CozyStudyDeskRoot : null;
+            _holoChalkBoardController.SyncVisibility(blocked, _isOverlayMode || isArPassthrough, openFloor, cozyDesk, dt);
+        }
+
+        private void StepHoloChalkGlanceLookAt(float dt, bool suppressed)
+        {
+            if (_holoChalkGlanceRemainingSec <= 0f) return;
+            if (suppressed || !IsHoloChalkBoardVisible)
+            {
+                _holoChalkGlanceRemainingSec = 0f;
+                if (ikController != null) ikController.SetLookAtPosition(_holoChalkGlanceTargetWorld, false);
+                return;
+            }
+            _holoChalkGlanceRemainingSec -= Mathf.Clamp(dt, 0f, 0.1f);
+            bool active = _holoChalkGlanceRemainingSec > 0f;
+            if (!active) _holoChalkGlanceRemainingSec = 0f;
+            if (ikController != null) ikController.SetLookAtPosition(_holoChalkGlanceTargetWorld, active);
+        }
+
+        public bool SetHoloChalkBoardState(HoloChalkBoardRenderData data)
+        {
+            bool isAsmr = IsAsmrHeadRestActive;
+            bool isDanceOrRhythm = IsBlockedByDanceOrRhythm();
+            bool blocked = IsHoloChalkBlockedByActivity(isAsmr, isDanceOrRhythm);
+            bool openFloor = backdropController != null && backdropController.IsDanceMode;
+            GameObject cozyDesk = backdropController != null ? backdropController.CozyStudyDeskRoot : null;
+            Transform parentAnchor = backdropController != null ? backdropController.transform : null;
+
+            HoloChalkBoardController.SetBoardState(
+                data,
+                parentAnchor,
+                cozyDesk,
+                isBlockedByActivity: blocked,
+                isOverlayMode: _isOverlayMode || isArPassthrough,
+                isOpenFloorDanceActive: openFloor);
+
+            return HoloChalkBoardController.IsEffectivelyVisible;
+        }
+
+        public void ClearHoloChalkBoard()
+        {
+            _holoChalkGlanceRemainingSec = 0f;
+            if (ikController != null) ikController.SetLookAtPosition(_holoChalkGlanceTargetWorld, false);
+            if (_handPoseController != null && _handPoseController.ActiveSign == MiyukiHandSignKind.Point)
+            {
+                _handPoseController.Clear(immediate: false);
+            }
+            bool openFloor = backdropController != null && backdropController.IsDanceMode;
+            _holoChalkBoardController?.Clear(openFloor);
+        }
+
+        public bool PointAtHoloChalk(
+            HoloChalkHighlightSide side,
+            int bulletIndex = -1,
+            float holdSeconds = 3.2f,
+            bool immediate = false)
+        {
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm() || _isOverlayMode || isArPassthrough || _isHoloChalkStorySuppressed;
+            if (isBlocked || _holoChalkBoardController == null || !_holoChalkBoardController.IsEffectivelyVisible)
+            {
+                return false;
+            }
+
+            YieldLowerPriorityInteractiveStates(
+                cancelRoomNav: _roomNavigationController != null && _roomNavigationController.IsAwayFromDesk,
+                releaseProp: true,
+                clearToy: true,
+                clearTactile: true,
+                clearHandSign: false,
+                stopRhythmCheer: false);
+
+            Vector3 targetWorld = _holoChalkBoardController.GetHighlightWorldPoint(side, bulletIndex);
+            HandPoseController.SetPointAtWorldTarget(
+                targetWorld,
+                useLeftHand: null,
+                holdSeconds: holdSeconds,
+                facialOverlay: null,
+                immediate: immediate);
+
+            _holoChalkGlanceTargetWorld = targetWorld;
+            _holoChalkGlanceRemainingSec = Mathf.Clamp(holdSeconds * 0.65f, 0.8f, 2.4f);
+            if (immediate && ikController != null)
+            {
+                ikController.SetLookAtPosition(targetWorld, true);
+            }
+            return true;
+        }
+
+        public void SetHoloChalkDrawerShift(bool shifted)
+        {
+            _holoChalkBoardController?.SetDrawerShifted(shifted);
+        }
+
+        public void SetHoloChalkStorySuppressed(bool suppressed)
+        {
+            _isHoloChalkStorySuppressed = suppressed;
+            SyncHoloChalkBoardState(0f, IsAsmrHeadRestActive, IsBlockedByDanceOrRhythm());
+            if (suppressed && _handPoseController != null && _handPoseController.ActiveSign == MiyukiHandSignKind.Point)
+            {
+                _handPoseController.Clear(immediate: true);
+            }
+        }
+
+        public HoloChalkBoardDiagnostics GetHoloChalkBoardDiagnostics()
+        {
+            return _holoChalkBoardController != null
+                ? _holoChalkBoardController.GetDiagnostics()
+                : default;
         }
 
         // ---------------------------------------------------------------------

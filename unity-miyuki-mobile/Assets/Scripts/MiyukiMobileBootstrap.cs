@@ -41,6 +41,7 @@ namespace JoyfulPascal.Mobile
         [SerializeField] private Light fillLight;
         [SerializeField] private Light rimLight;
         [SerializeField] private GameObject stageRoot;
+        [SerializeField] private Shader holoChalkUnlitShader;
 
         private Vrm10Instance _activeVrm;
         private Transform _avatarRoot;
@@ -78,6 +79,10 @@ namespace JoyfulPascal.Mobile
         private bool _hasSpeechArticulation;
         private readonly LiveFabricStudioController _fabricStudio = new LiveFabricStudioController();
         private readonly ModularWardrobeLayerManager _modularLayers = new ModularWardrobeLayerManager();
+        private readonly MiyukiHoloChalkBoardController _holoChalkBoard = new MiyukiHoloChalkBoardController();
+        private GameObject _holoChalkMobileAnchor;
+        private float _holoChalkLookTimer;
+        private bool _holoChalkOwnsLookAt;
         private bool _deskChairCollidersEnabled = true;
         private GameObject _mobileStageCollidersRoot;
         private VRM10SpringBoneColliderGroup _mobileDeskColliderGroup;
@@ -161,6 +166,12 @@ namespace JoyfulPascal.Mobile
             CancelVrmaLoad();
             DisposeActiveVrma();
             DisposeActiveVrm(clearModularLayers: true);
+            _holoChalkBoard.Dispose();
+            if (_holoChalkMobileAnchor != null)
+            {
+                Destroy(_holoChalkMobileAnchor);
+                _holoChalkMobileAnchor = null;
+            }
             _modularLayers.Dispose();
             _fabricStudio.Dispose();
             if (_mobileStageCollidersRoot != null)
@@ -223,6 +234,22 @@ namespace JoyfulPascal.Mobile
                 }
             }
 
+            if (_holoChalkLookTimer > 0f)
+            {
+                _holoChalkLookTimer = Mathf.Max(0f, _holoChalkLookTimer - Time.deltaTime);
+                if (_holoChalkLookTimer <= 0f)
+                {
+                    ReleaseHoloChalkLookAt();
+                }
+            }
+
+            UpdateMobileHoloChalkAnchorFraming();
+            _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, Time.deltaTime);
+            if (!_holoChalkBoard.IsEffectivelyVisible)
+            {
+                ReleaseHoloChalkLookAt();
+            }
+
             if (_activeVrm == null) return;
 
             if (!_poseFrozen)
@@ -238,6 +265,19 @@ namespace JoyfulPascal.Mobile
             }
 
             UpdateFacialExpressions(Time.deltaTime);
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused)
+            {
+                ReleaseHoloChalkLookAt();
+                _holoChalkBoard.SyncVisibility(true, _arPassthrough, _activeVrma != null, null, 0f);
+            }
+            else
+            {
+                _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
+            }
         }
 
         private void LateUpdate()
@@ -860,11 +900,165 @@ namespace JoyfulPascal.Mobile
             public float metallicTrim01 = 0.0f;
         }
 
+        [Serializable]
+        [Preserve]
+        private sealed class MobileHoloChalkPayload
+        {
+            public string topic = "Socratic Debate";
+            public string proSpeaker = "Miyuki";
+            public string conSpeaker = "Hana";
+            public string[] proBullets = Array.Empty<string>();
+            public string[] conBullets = Array.Empty<string>();
+            public string activeCitation = string.Empty;
+            public string synthesisLine = string.Empty;
+            public string highlightSide = "none";
+            public int highlightBulletIndex = 0;
+            public string statusBadge = "SOCRATIC DEBATE";
+            public string proAccentHex = "#5CD6F2";
+            public string conAccentHex = "#34D399";
+            public bool isDuoLayout = false;
+        }
+
+        private bool IsHoloChalkBlocked()
+        {
+            return string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase) ||
+                   _arPassthrough ||
+                   _activeVrma != null;
+        }
+
+        private static HoloChalkHighlightSide ParseMobileHighlightSide(string raw)
+        {
+            string norm = (raw ?? string.Empty).Trim().ToLowerInvariant();
+            switch (norm)
+            {
+                case "pro": return HoloChalkHighlightSide.Pro;
+                case "con": return HoloChalkHighlightSide.Con;
+                case "synthesis": return HoloChalkHighlightSide.Synthesis;
+                default: return HoloChalkHighlightSide.None;
+            }
+        }
+
+        private static Color ParseMobileHexColor(string hex, Color fallback)
+        {
+            if (!string.IsNullOrWhiteSpace(hex) && ColorUtility.TryParseHtmlString(hex.Trim(), out Color parsed))
+            {
+                return parsed;
+            }
+            return fallback;
+        }
+
+        private Transform EnsureMobileHoloChalkAnchor()
+        {
+            if (_holoChalkMobileAnchor == null)
+            {
+                _holoChalkMobileAnchor = new GameObject("MobileHoloChalkAnchor");
+            }
+            UpdateMobileHoloChalkAnchorFraming();
+            return _holoChalkMobileAnchor.transform;
+        }
+
+        private void UpdateMobileHoloChalkAnchorFraming()
+        {
+            if (_holoChalkMobileAnchor == null) return;
+            // Lift board from Desktop seated desk height (0.99m) to standing mobile height (~1.28m)
+            // and pull horizontally inward on portrait phone screens so it stays inside the viewport.
+            float aspect = (mainCamera != null && mainCamera.aspect > 0.1f) ? mainCamera.aspect : 0.5f;
+            bool portrait = aspect < 0.85f;
+            float offsetX = portrait ? -0.22f : -0.04f;
+            float offsetY = 0.29f;
+            float offsetZ = portrait ? -0.05f : 0.0f;
+            _holoChalkMobileAnchor.transform.position = new Vector3(offsetX, offsetY, offsetZ);
+            _holoChalkMobileAnchor.transform.localScale = portrait ? new Vector3(0.76f, 0.76f, 0.76f) : Vector3.one;
+        }
+
+        private void ReleaseHoloChalkLookAt()
+        {
+            _holoChalkLookTimer = 0f;
+            if (_holoChalkOwnsLookAt)
+            {
+                _holoChalkOwnsLookAt = false;
+                _lookAtActive = false;
+                _lookAtNorm = Vector2.zero;
+            }
+        }
+
+        public void SetHoloChalkBoard(string stateJson)
+        {
+            if (string.IsNullOrWhiteSpace(stateJson) || stateJson.Length > 8192) return;
+            try
+            {
+                var p = new MobileHoloChalkPayload();
+                JsonUtility.FromJsonOverwrite(stateJson, p);
+                var data = new HoloChalkBoardRenderData
+                {
+                    Topic = string.IsNullOrWhiteSpace(p.topic) ? "Socratic Debate" : p.topic.Trim(),
+                    ProSpeakerName = string.IsNullOrWhiteSpace(p.proSpeaker) ? "Miyuki" : p.proSpeaker.Trim(),
+                    ConSpeakerName = string.IsNullOrWhiteSpace(p.conSpeaker) ? "Hana" : p.conSpeaker.Trim(),
+                    ProBullets = p.proBullets ?? Array.Empty<string>(),
+                    ConBullets = p.conBullets ?? Array.Empty<string>(),
+                    ActiveCitation = p.activeCitation ?? string.Empty,
+                    SynthesisLine = p.synthesisLine ?? string.Empty,
+                    HighlightSide = ParseMobileHighlightSide(p.highlightSide),
+                    HighlightBulletIndex = Mathf.Clamp(p.highlightBulletIndex, 0, 2),
+                    StatusBadge = string.IsNullOrWhiteSpace(p.statusBadge) ? "SOCRATIC DEBATE" : p.statusBadge.Trim(),
+                    ProAccentColor = ParseMobileHexColor(p.proAccentHex, new Color(0.36f, 0.85f, 0.96f, 1f)),
+                    ConAccentColor = ParseMobileHexColor(p.conAccentHex, new Color(0.20f, 0.83f, 0.60f, 1f)),
+                    IsDuoLayout = p.isDuoLayout
+                };
+                if (holoChalkUnlitShader != null)
+                {
+                    _holoChalkBoard.SetCanvasShaderOverride(holoChalkUnlitShader);
+                }
+                _holoChalkBoard.SetBoardState(
+                    data,
+                    parentAnchor: p.isDuoLayout ? null : EnsureMobileHoloChalkAnchor(),
+                    cozyStudyDeskRoot: null,
+                    isBlockedByActivity: IsHoloChalkBlocked(),
+                    isOverlayMode: _arPassthrough,
+                    isOpenFloorDanceActive: _activeVrma != null);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Invalid Holo-Chalk JSON: {ex.Message}");
+            }
+        }
+
+        public void ClearHoloChalkBoard()
+        {
+            ReleaseHoloChalkLookAt();
+            _holoChalkBoard.Clear(_activeVrma != null);
+        }
+
+        public void PointAtHoloChalk(string side, int bulletIndex, float durationSec)
+        {
+            if (!_holoChalkBoard.IsEffectivelyVisible || IsHoloChalkBlocked() ||
+                string.Equals(_performanceTier, "severe", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            HoloChalkHighlightSide parsed = ParseMobileHighlightSide(side);
+            // In Unity left-handed coordinates, the solo board sits on +X (screen-left):
+            // PRO is on the outer +X column (u=0.26 -> further +X), CON is closer to center (u=0.74).
+            float glanceX = parsed == HoloChalkHighlightSide.Pro
+                ? 0.42f
+                : (parsed == HoloChalkHighlightSide.Con ? 0.22f : 0.32f);
+            float glanceY = parsed == HoloChalkHighlightSide.Synthesis
+                ? -0.08f
+                : (0.06f - Mathf.Clamp(bulletIndex, 0, 2) * 0.04f);
+            float dur = Mathf.Clamp(durationSec, 0.4f, 4.0f);
+            _lookAtNorm = new Vector2(glanceX, glanceY);
+            _lookAtActive = true;
+            _holoChalkOwnsLookAt = true;
+            _holoChalkLookTimer = dur;
+            SetGesture("Nod", dur);
+        }
+
         public void SetActivity(string activity)
         {
             _activity = string.IsNullOrWhiteSpace(activity) ? "SeatedIdle" : activity.Trim();
             _modularLayers.SetAsmrRestActive(string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase));
             UpdateMobileStageColliderPlacement();
+            _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
         }
 
         public void SetFabricStudioProfile(string profileJson)
@@ -1222,6 +1416,15 @@ namespace JoyfulPascal.Mobile
                 bloom.intensity.overrideState = true;
                 bloom.intensity.value = bloomIntensity;
             }
+            if (string.Equals(_performanceTier, "severe", StringComparison.OrdinalIgnoreCase))
+            {
+                ReleaseHoloChalkLookAt();
+                _holoChalkBoard.ConfigureResolution(512, 320);
+            }
+            else
+            {
+                _holoChalkBoard.ConfigureResolution(ChalkBoardTextureRenderer.DefaultWidth, ChalkBoardTextureRenderer.DefaultHeight);
+            }
         }
 
         private void UpdateAnimeRampTimeBlend()
@@ -1267,6 +1470,8 @@ namespace JoyfulPascal.Mobile
 
         public void SetLookAtTarget(float normX, float normY, bool active)
         {
+            _holoChalkOwnsLookAt = false;
+            _holoChalkLookTimer = 0f;
             _lookAtNorm = new Vector2(Mathf.Clamp(normX, -1f, 1f), Mathf.Clamp(normY, -1f, 1f));
             _lookAtActive = active;
         }
@@ -1318,6 +1523,7 @@ namespace JoyfulPascal.Mobile
                 ApplyPresetLighting(_environmentPreset);
             }
             UpdateMobileStageColliderPlacement();
+            _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
         }
 
         public void ApplyEnvironmentPreset(string preset)
@@ -1374,6 +1580,7 @@ namespace JoyfulPascal.Mobile
                 _vrmaTime = 0f;
                 _vrmaDisplayName = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileNameWithoutExtension(validated) : displayName;
                 UpdateMobileStageColliderPlacement();
+                _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
                 _bridge?.NotifyVrmaDanceStateChanged(true, _vrmaDisplayName);
             }
             catch (OperationCanceledException)
@@ -1392,6 +1599,7 @@ namespace JoyfulPascal.Mobile
             DisposeActiveVrma();
             RestoreRestPose();
             UpdateMobileStageColliderPlacement();
+            _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
             _bridge?.NotifyVrmaDanceStateChanged(false, string.Empty);
         }
 

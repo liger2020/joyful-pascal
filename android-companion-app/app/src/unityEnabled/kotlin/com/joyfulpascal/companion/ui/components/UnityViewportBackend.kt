@@ -332,6 +332,15 @@ class UnityViewportBackend(
   override fun setDeskChairCollidersEnabled(enabled: Boolean) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetDeskChairCollidersEnabled(enabled))
 
+  override fun setHoloChalkBoard(stateJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetHoloChalkBoard(stateJson))
+
+  override fun clearHoloChalkBoard() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearHoloChalkBoard())
+
+  override fun pointAtHoloChalk(side: String, bulletIndex: Int, durationSec: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildPointAtHoloChalk(side, bulletIndex, durationSec))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

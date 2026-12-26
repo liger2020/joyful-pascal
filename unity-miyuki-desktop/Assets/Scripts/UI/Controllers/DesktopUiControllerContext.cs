@@ -67,6 +67,7 @@ namespace JoyfulPascal.Desktop.UI
         public RpsMiniActivityService RpsActivityService;
         public DoodleGuessActivityService DoodleActivityService;
         public StudyTriviaActivityService StudyTriviaService;
+        public SocraticDebateService SocraticDebateService;
 
         public DesktopUiThemeResources Theme;
         public DesktopUiView View;
@@ -156,6 +157,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.GroupChatService);
             context.TryGetService(out ctx.WatchAlongService);
             context.TryGetService(out ctx.RagStudyService);
+            context.TryGetService(out ctx.SocraticDebateService);
             context.TryGetService(out ctx.MusicVideoDirectorService);
             context.TryGetService(out ctx.WebcamPoseMirrorService);
             context.TryGetService(out ctx.PhotoModeDiaryService);

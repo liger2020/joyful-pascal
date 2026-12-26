@@ -23,6 +23,7 @@ namespace JoyfulPascal.Desktop.UI
         private bool _quizAnswered;
         private long _watchScreenSeq;
         private long _ragQuerySeq;
+        private SocraticDebateController _debateController;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.WatchAlongAndRag;
         public GameObject RootObject => _ctx?.View?.WatchAlongRagModalRoot;
@@ -39,6 +40,9 @@ namespace JoyfulPascal.Desktop.UI
 
             v.TabWatchButton?.onClick.AddListener(() => SelectTab(0));
             v.TabRagButton?.onClick.AddListener(() => SelectTab(1));
+            v.TabDebateButton?.onClick.AddListener(() => SelectTab(2));
+            _debateController = new SocraticDebateController();
+            _debateController.Bind(context, v.DebateView);
 
             v.WatchToggleButton?.onClick.AddListener(OnToggleWatchingClicked);
             DesktopUiControllerContext.BindButtonDictionary(v.ModeButtons, OnSelectMode);
@@ -94,28 +98,32 @@ namespace JoyfulPascal.Desktop.UI
 
             SyncLiveBadgeAndWatchTab(v);
             SyncStudyRagTab(v);
+            _debateController?.SyncFromState();
             _ctx.UpdateStudioPillDockHighlights();
         }
 
-        public void Tick(float dt) { }
+        public void Tick(float dt) => _debateController?.Tick(dt);
 
         public void SelectTab(int tabIndex)
         {
             WatchAlongRagModalView v = _ctx?.View?.WatchAlongRagView;
             if (v == null) return;
-            _activeTab = Math.Clamp(tabIndex, 0, 1);
-
+            _activeTab = Math.Clamp(tabIndex, 0, 2);
             if (v.TabWatchBody != null) v.TabWatchBody.SetActive(_activeTab == 0);
             if (v.TabRagBody != null) v.TabRagBody.SetActive(_activeTab == 1);
+            if (v.TabDebateBody != null) v.TabDebateBody.SetActive(_activeTab == 2);
             if (v.TabWatchBg != null) v.TabWatchBg.color = _activeTab == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
             if (v.TabRagBg != null) v.TabRagBg.color = _activeTab == 1 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            if (v.TabDebateBg != null) v.TabDebateBg.color = _activeTab == 2 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
             if (_activeTab == 0) SyncLiveBadgeAndWatchTab(v);
-            else SyncStudyRagTab(v);
+            else if (_activeTab == 1) SyncStudyRagTab(v);
+            else _debateController?.SyncFromState();
             _ctx?.UpdateStudioPillDockHighlights();
         }
 
         public void Dispose()
         {
+            _debateController?.Dispose();
             for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
             _busUnsubs.Clear();
         }

@@ -479,6 +479,149 @@ data class WardrobeStudioState(
 }
 
 @Serializable
+data class SocraticDebateTakeaway(
+  val takeawayId: String = "",
+  val topic: String = "",
+  val proSummary: String = "",
+  val conSummary: String = "",
+  val synthesis: String = "",
+  val citations: List<String> = emptyList(),
+  val sourceDocId: String = "",
+  val fsrsCardKey: String = "",
+  val createdAtUtcMs: Long = 0L,
+  val updatedAtUtcMs: Long = 0L,
+  val deleted: Boolean = false
+) {
+  companion object {
+    const val MAX_CITATIONS = 6
+    private val VALID_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+    internal fun cleanSingleLine(raw: String?, maxLen: Int): String {
+      if (raw.isNullOrEmpty()) return ""
+      val sb = StringBuilder(minOf(raw.length, maxLen))
+      for (ch in raw) {
+        if (ch < ' ' || ch == '\u007F') continue
+        sb.append(ch)
+        if (sb.length >= maxLen) break
+      }
+      return sb.toString().trim()
+    }
+
+    fun sanitize(input: SocraticDebateTakeaway?): SocraticDebateTakeaway? {
+      if (input == null) return null
+      val id = cleanSingleLine(input.takeawayId, 64)
+      val topic = cleanSingleLine(input.topic, 160)
+      if (!VALID_ID_REGEX.matches(id) || topic.isEmpty()) return null
+      val cleanCitations = ArrayList<String>(MAX_CITATIONS)
+      val seenLower = HashSet<String>()
+      for (c in input.citations) {
+        if (cleanCitations.size >= MAX_CITATIONS) break
+        val cc = cleanSingleLine(c, 120)
+        if (cc.isNotEmpty() && seenLower.add(cc.lowercase())) cleanCitations.add(cc)
+      }
+      val created = input.createdAtUtcMs.coerceAtLeast(0L)
+      val updated = maxOf(created, input.updatedAtUtcMs.coerceAtLeast(0L))
+      return SocraticDebateTakeaway(
+        takeawayId = id,
+        topic = topic,
+        proSummary = cleanSingleLine(input.proSummary, 360),
+        conSummary = cleanSingleLine(input.conSummary, 360),
+        synthesis = cleanSingleLine(input.synthesis, 420),
+        citations = cleanCitations,
+        sourceDocId = cleanSingleLine(input.sourceDocId, 64),
+        fsrsCardKey = cleanSingleLine(input.fsrsCardKey, 96),
+        createdAtUtcMs = created,
+        updatedAtUtcMs = updated,
+        deleted = input.deleted
+      )
+    }
+
+    internal fun compareForMerge(a: SocraticDebateTakeaway, b: SocraticDebateTakeaway): Int {
+      var cmp = a.updatedAtUtcMs.compareTo(b.updatedAtUtcMs)
+      if (cmp != 0) return cmp
+      cmp = a.deleted.compareTo(b.deleted)
+      if (cmp != 0) return cmp
+      cmp = a.createdAtUtcMs.compareTo(b.createdAtUtcMs)
+      if (cmp != 0) return cmp
+      cmp = a.topic.compareTo(b.topic)
+      if (cmp != 0) return cmp
+      cmp = a.synthesis.compareTo(b.synthesis)
+      if (cmp != 0) return cmp
+      cmp = a.proSummary.compareTo(b.proSummary)
+      if (cmp != 0) return cmp
+      cmp = a.conSummary.compareTo(b.conSummary)
+      if (cmp != 0) return cmp
+      cmp = a.sourceDocId.compareTo(b.sourceDocId)
+      if (cmp != 0) return cmp
+      cmp = a.fsrsCardKey.compareTo(b.fsrsCardKey)
+      if (cmp != 0) return cmp
+      cmp = a.citations.size.compareTo(b.citations.size)
+      if (cmp != 0) return cmp
+      for (i in a.citations.indices) {
+        cmp = a.citations[i].compareTo(b.citations[i])
+        if (cmp != 0) return cmp
+      }
+      return a.takeawayId.compareTo(b.takeawayId)
+    }
+  }
+}
+
+@Serializable
+data class SocraticDebateState(
+  val activePartnerPresetId: String = "AnimeClassmate",
+  val activePartnerCharacterId: String = "",
+  val boardVisibleOnDesk: Boolean = true,
+  val completedDebatesCount: Int = 0,
+  val savedTakeaways: List<SocraticDebateTakeaway> = emptyList(),
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    const val MAX_SAVED_TAKEAWAYS = 24
+    val VALID_PARTNER_PRESETS = setOf("AnimeClassmate", "SemiRealProfessor", "RosterPartner")
+
+    fun createDefault(): SocraticDebateState = SocraticDebateState()
+
+    fun normalizePartnerPreset(raw: String?): String {
+      val token = raw?.trim()?.replace("_", "")?.replace("-", "")?.replace(" ", "")?.lowercase().orEmpty()
+      return when (token) {
+        "semirealprofessor", "professor", "semirealisticpbr" -> "SemiRealProfessor"
+        "rosterpartner", "roster", "cohost" -> "RosterPartner"
+        else -> "AnimeClassmate"
+      }
+    }
+
+    fun sanitize(input: SocraticDebateState?): SocraticDebateState {
+      val src = input ?: return createDefault()
+      val byId = LinkedHashMap<String, SocraticDebateTakeaway>()
+      for (raw in src.savedTakeaways) {
+        val clean = SocraticDebateTakeaway.sanitize(raw) ?: continue
+        val key = clean.takeawayId.lowercase()
+        val prev = byId[key]
+        if (prev == null || SocraticDebateTakeaway.compareForMerge(clean, prev) > 0) {
+          byId[key] = clean
+        }
+      }
+      val sorted = byId.values
+        .sortedWith(
+          compareByDescending<SocraticDebateTakeaway> { it.updatedAtUtcMs }
+            .thenByDescending { it.createdAtUtcMs }
+            .thenBy { it.takeawayId }
+        )
+        .take(MAX_SAVED_TAKEAWAYS)
+
+      return SocraticDebateState(
+        activePartnerPresetId = normalizePartnerPreset(src.activePartnerPresetId),
+        activePartnerCharacterId = SocraticDebateTakeaway.cleanSingleLine(src.activePartnerCharacterId, 64),
+        boardVisibleOnDesk = src.boardVisibleOnDesk,
+        completedDebatesCount = src.completedDebatesCount.coerceIn(0, 1_000_000),
+        savedTakeaways = sorted,
+        updatedAtUtcMs = src.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
+  }
+}
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -498,7 +641,8 @@ data class CompanionSyncBundle(
   val companionBondState: CompanionBondState? = null,
   val fsrsCards: List<FsrsCardState> = emptyList(),
   val photoWallState: PhotoWallState? = null,
-  val wardrobeStudioState: WardrobeStudioState? = null
+  val wardrobeStudioState: WardrobeStudioState? = null,
+  val socraticDebateState: SocraticDebateState? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

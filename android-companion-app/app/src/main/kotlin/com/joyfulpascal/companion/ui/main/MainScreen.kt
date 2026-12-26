@@ -65,6 +65,7 @@ import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StatusBannerBar
 import com.joyfulpascal.companion.ui.components.MiyukiViewportHost
+import com.joyfulpascal.companion.ui.components.SocraticDebateStageCard
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioBottomSheetModal
 import com.joyfulpascal.companion.ui.components.TopHudBar
@@ -83,6 +84,7 @@ fun MainScreen(
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
+  val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val listState = rememberLazyListState()
@@ -328,11 +330,34 @@ fun MainScreen(
           )
         }
 
+        val showDebateStageCard = debateState.isActive &&
+          !debateState.isPausedByHigherPriority &&
+          !state.storyState.isActive &&
+          !state.isStudioSheetOpen &&
+          !isArDeskMode &&
+          !state.isPureAvatarMode &&
+          state.activeActivity != "AsmrHeadRest" &&
+          !state.isVrmaDancePlaying &&
+          !state.isGroupDanceActive &&
+          !state.isDancePracticeActive &&
+          state.danceCountInLabel == null
+
         if (state.storyState.isActive) {
           StoryCinemaLowerThirdBar(
             state = state,
             onSelectChoice = viewModel::selectStoryChoice,
             onDismiss = viewModel::dismissStory
+          )
+        } else if (showDebateStageCard) {
+          SocraticDebateStageCard(
+            debateState = debateState,
+            onNextRound = viewModel.debate::advanceRound,
+            onChallengeClaim = viewModel.debate::challengeClaim,
+            onAskProof = { viewModel.debate.askProof() },
+            onVoteWinner = viewModel.debate::voteWinner,
+            onExportFsrs = { viewModel.debate.exportToFsrs() },
+            onSaveTakeaway = viewModel.debate::saveTakeaway,
+            onClose = viewModel.debate::closeDebate
           )
         } else if (state.isPureAvatarMode) {
           PureAvatarSubtitleCard(

@@ -144,6 +144,9 @@ object MiyukiBridgeScriptBuilder {
     "FrostCapelet" to "Shoulders"
   )
   const val MAX_FABRIC_PROFILE_JSON_CHARS = 2048
+  const val MAX_HOLO_CHALK_JSON_CHARS = 8192
+  val VALID_HOLO_CHALK_SIDES = setOf("none", "pro", "con", "synthesis")
+  private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
   const val MAX_BRIDGE_CALLBACK_CHARS = 65_536
   const val MAX_BRIDGE_SNAPSHOT_CHARS = 12 * 1024 * 1024
   private val payloadJson = Json { ignoreUnknownKeys = true }
@@ -249,7 +252,7 @@ object MiyukiBridgeScriptBuilder {
     if (string == null || string.isEmpty()) return "\"\""
     val quoted = runCatching { JSONObject.quote(string) }.getOrNull()
     if (!quoted.isNullOrEmpty() && quoted != "null") {
-      return quoted
+      return quoted.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     }
     val sb = StringBuilder(string.length + 8)
     sb.append('"')
@@ -261,6 +264,8 @@ object MiyukiBridgeScriptBuilder {
         '\n' -> sb.append("\\n")
         '\u000c' -> sb.append("\\f")
         '\r' -> sb.append("\\r")
+        '\u2028' -> sb.append("\\u2028")
+        '\u2029' -> sb.append("\\u2029")
         else -> {
           if (c.code < ' '.code) {
             val hex = "000" + Integer.toHexString(c.code)
@@ -799,6 +804,115 @@ object MiyukiBridgeScriptBuilder {
   fun buildSetDeskChairCollidersEnabled(enabled: Boolean): String {
     return "window.CompanionBridge && window.CompanionBridge.setDeskChairCollidersEnabled($enabled);"
   }
+
+  fun normalizeHoloChalkSide(raw: String?): String {
+    val clean = raw?.trim()?.lowercase().orEmpty()
+    return if (clean in VALID_HOLO_CHALK_SIDES) clean else "none"
+  }
+
+  private fun isUnsafeChalkDisplayChar(ch: Char): Boolean {
+    val code = ch.code
+    return code < 0x20 ||
+      (code in 0x7F..0x9F) ||
+      code == 0x00AD ||
+      code == 0x061C ||
+      code == 0x180E ||
+      (code in 0x200B..0x200F) ||
+      (code in 0x2028..0x202E) ||
+      (code in 0x2060..0x206F) ||
+      code == 0xFEFF
+  }
+
+  private fun sanitizeChalkSingleLine(raw: String?, maxLen: Int): String {
+    if (raw.isNullOrBlank()) return ""
+    val sb = StringBuilder(minOf(raw.length, maxLen))
+    for (ch in raw) {
+      if (sb.length >= maxLen) break
+      when {
+        ch == '<' -> sb.append('(')
+        ch == '>' -> sb.append(')')
+        ch == '\r' || ch == '\n' || ch == '\t' -> sb.append(' ')
+        !isUnsafeChalkDisplayChar(ch) -> sb.append(ch)
+      }
+    }
+    return sb.toString().replace(Regex("\\s{2,}"), " ").trim()
+  }
+
+  private fun sanitizeChalkHexColor(raw: String?, fallback: String): String {
+    val s = raw?.trim().orEmpty()
+    return if (HEX_COLOR_REGEX.matches(s)) s.uppercase() else fallback
+  }
+
+  fun sanitizeHoloChalkBoardJson(stateJson: String?): String {
+    val trimmed = stateJson?.trim().orEmpty()
+    val parsed = if (trimmed.isNotEmpty() && trimmed.length <= MAX_HOLO_CHALK_JSON_CHARS) {
+      runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+    } else {
+      null
+    }
+    fun str(key: String, maxLen: Int, fallback: String = ""): String {
+      val prim = parsed?.get(key) as? JsonPrimitive
+      if (prim == null || !prim.isString) return fallback
+      return sanitizeChalkSingleLine(prim.content, maxLen).ifEmpty { fallback }
+    }
+    fun bullets(key: String): List<String> {
+      val arr = parsed?.get(key) as? JsonArray ?: return emptyList()
+      val out = ArrayList<String>(3)
+      for (el in arr) {
+        if (out.size >= 3) break
+        val prim = el as? JsonPrimitive ?: continue
+        if (!prim.isString) continue
+        val clean = sanitizeChalkSingleLine(prim.content, 140)
+        if (clean.isNotEmpty()) out.add(clean)
+      }
+      return out
+    }
+    val topic = str("topic", 96, "Socratic Debate")
+    val proSpeaker = str("proSpeaker", 24, "Miyuki")
+    val conSpeaker = str("conSpeaker", 24, "Hana")
+    val proBullets = bullets("proBullets")
+    val conBullets = bullets("conBullets")
+    val activeCitation = str("activeCitation", 96, "")
+    val synthesisLine = str("synthesisLine", 140, "")
+    val highlightSide = normalizeHoloChalkSide(str("highlightSide", 16, "none"))
+    val hiIdxPrim = parsed?.get("highlightBulletIndex") as? JsonPrimitive
+    val hiIdx = if (hiIdxPrim != null && !hiIdxPrim.isString) {
+      (hiIdxPrim.floatOrNull?.takeIf { it.isFinite() }?.toInt() ?: 0).coerceIn(0, 2)
+    } else {
+      0
+    }
+    val statusBadge = str("statusBadge", 24, "SOCRATIC DEBATE")
+    val proAccentHex = sanitizeChalkHexColor(str("proAccentHex", 16, "#5CD6F2"), "#5CD6F2")
+    val conAccentHex = sanitizeChalkHexColor(str("conAccentHex", 16, "#34D399"), "#34D399")
+    val duoPrim = parsed?.get("isDuoLayout") as? JsonPrimitive
+    val isDuoLayout = duoPrim != null && !duoPrim.isString && duoPrim.content.equals("true", ignoreCase = true)
+
+    fun jsonArr(items: List<String>): String = items.joinToString(prefix = "[", postfix = "]") { quote(it) }
+    return "{\"topic\":${quote(topic)},\"proSpeaker\":${quote(proSpeaker)},\"conSpeaker\":${quote(conSpeaker)}," +
+      "\"proBullets\":${jsonArr(proBullets)},\"conBullets\":${jsonArr(conBullets)}," +
+      "\"activeCitation\":${quote(activeCitation)},\"synthesisLine\":${quote(synthesisLine)}," +
+      "\"highlightSide\":${quote(highlightSide)},\"highlightBulletIndex\":$hiIdx," +
+      "\"statusBadge\":${quote(statusBadge)},\"proAccentHex\":${quote(proAccentHex)}," +
+      "\"conAccentHex\":${quote(conAccentHex)},\"isDuoLayout\":$isDuoLayout}"
+  }
+
+  fun buildSetHoloChalkBoard(stateJson: String): String {
+    val safeJson = sanitizeHoloChalkBoardJson(stateJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.CompanionBridge && window.CompanionBridge.setHoloChalkBoard($quoted);"
+  }
+
+  fun buildClearHoloChalkBoard(): String {
+    return "window.CompanionBridge && window.CompanionBridge.clearHoloChalkBoard();"
+  }
+
+  fun buildPointAtHoloChalk(side: String, bulletIndex: Int = 0, durationSec: Float = 2.8f): String {
+    val cleanSide = normalizeHoloChalkSide(side)
+    val safeIdx = bulletIndex.coerceIn(0, 2)
+    val safeDur = sanitizeFloat(durationSec, 0.4f, 8.0f, 2.8f)
+    val qSide = quote(cleanSide)
+    return "window.CompanionBridge && window.CompanionBridge.pointAtHoloChalk($qSide, $safeIdx, $safeDur);"
+  }
 }
 
 @Serializable
@@ -1329,6 +1443,25 @@ class VrmViewportController {
   fun setDeskChairCollidersEnabled(enabled: Boolean) {
     currentBackend()?.let { it.setDeskChairCollidersEnabled(enabled); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetDeskChairCollidersEnabled(enabled))
+  }
+
+  fun setHoloChalkBoard(stateJson: String) {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeHoloChalkBoardJson(stateJson)
+    currentBackend()?.let { it.setHoloChalkBoard(safeJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetHoloChalkBoard(safeJson))
+  }
+
+  fun clearHoloChalkBoard() {
+    currentBackend()?.let { it.clearHoloChalkBoard(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildClearHoloChalkBoard())
+  }
+
+  fun pointAtHoloChalk(side: String, bulletIndex: Int = 0, durationSec: Float = 2.8f) {
+    val cleanSide = MiyukiBridgeScriptBuilder.normalizeHoloChalkSide(side)
+    val safeIdx = bulletIndex.coerceIn(0, 2)
+    val safeDur = MiyukiBridgeScriptBuilder.sanitizeFloat(durationSec, 0.4f, 8.0f, 2.8f)
+    currentBackend()?.let { it.pointAtHoloChalk(cleanSide, safeIdx, safeDur); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildPointAtHoloChalk(cleanSide, safeIdx, safeDur))
   }
 }
 

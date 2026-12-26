@@ -344,6 +344,8 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "FsrsCardState",
         "PhotoWallState",
         "WardrobeStudioState",
+        "SocraticDebateState",
+        "SocraticDebateTakeaway",
     ):
         out = {"object"}
     else:
@@ -634,6 +636,28 @@ def _make_full_desktop_bundle() -> Dict[str, Any]:
             "deskChairCollidersEnabled": True,
             "updatedAtUtcMs": 1765500020000,
         },
+        "socraticDebateState": {
+            "activePartnerPresetId": "AnimeClassmate",
+            "activePartnerCharacterId": "aria_co",
+            "boardVisibleOnDesk": True,
+            "completedDebatesCount": 2,
+            "savedTakeaways": [
+                {
+                    "takeawayId": "debate_tk_001",
+                    "topic": "On-Device Privacy vs Cloud Model Scale",
+                    "proSummary": "Local quantized models keep study vaults private.",
+                    "conSummary": "Cloud models cover larger general knowledge graphs.",
+                    "synthesis": "Run personal study vaults locally and opt in selectively.",
+                    "citations": ["[quantum_notes.md §1]"],
+                    "sourceDocId": "rag_0123456789ab",
+                    "fsrsCardKey": "rag_0123456789ab_c0",
+                    "createdAtUtcMs": 1765500019000,
+                    "updatedAtUtcMs": 1765500019500,
+                    "deleted": False,
+                }
+            ],
+            "updatedAtUtcMs": 1765500019500,
+        },
     }
 
 
@@ -778,6 +802,28 @@ def test_valid_desktop_android_and_lan_envelope_samples() -> None:
             "shouldersId": "None",
             "deskChairCollidersEnabled": True,
             "updatedAtUtcMs": 1765500012000,
+        },
+        "socraticDebateState": {
+            "activePartnerPresetId": "SemiRealProfessor",
+            "activePartnerCharacterId": "",
+            "boardVisibleOnDesk": True,
+            "completedDebatesCount": 1,
+            "savedTakeaways": [
+                {
+                    "takeawayId": "debate_tk_android_01",
+                    "topic": "FSRS Spaced Repetition vs Intensive Cramming",
+                    "proSummary": "Retrieving near the forgetting curve multiplies retention.",
+                    "conSummary": "Short immersion builds an initial mental map quickly.",
+                    "synthesis": "Map concepts briefly, then lock in with FSRS reviews.",
+                    "citations": ["[Built-In §LearningScience]"],
+                    "sourceDocId": "",
+                    "fsrsCardKey": "debate_spaced_repetition_vs_cramming",
+                    "createdAtUtcMs": 1765500013000,
+                    "updatedAtUtcMs": 1765500013000,
+                    "deleted": False,
+                }
+            ],
+            "updatedAtUtcMs": 1765500013000,
         },
     }
     validator.validate(android_bundle)
@@ -1054,6 +1100,37 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_ws_types.keys())
     )
 
+    # 9j. SocraticDebateState (6 fields) & SocraticDebateTakeaway (11 fields — C1 Socratic Chalkboard Debate Team)
+    cs_sd_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeSocraticDebateState(")
+    )
+    cs_dto_sd_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class SocraticDebateStateDto")
+    )
+    kt_sd_types = _extract_kt_data_class_field_types(kt_models, "SocraticDebateState")
+    assert len(cs_dto_sd_types) == 6
+    assert (
+        cs_sd_ser_keys
+        == set(cs_dto_sd_types.keys())
+        == set(defs["SocraticDebateState"]["properties"].keys())
+        == set(kt_sd_types.keys())
+    )
+
+    cs_sdt_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeSocraticDebateTakeaway(")
+    )
+    cs_dto_sdt_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class SocraticDebateTakeawayDto")
+    )
+    kt_sdt_types = _extract_kt_data_class_field_types(kt_models, "SocraticDebateTakeaway")
+    assert len(cs_dto_sdt_types) == 11
+    assert (
+        cs_sdt_ser_keys
+        == set(cs_dto_sdt_types.keys())
+        == set(defs["SocraticDebateTakeaway"]["properties"].keys())
+        == set(kt_sdt_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -1080,6 +1157,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["FsrsCardState"]["properties"], cs_dto_fsrs_types, kt_fsrs_types),
         (defs["PhotoWallState"]["properties"], cs_dto_pw_types, kt_pw_types),
         (defs["WardrobeStudioState"]["properties"], cs_dto_ws_types, kt_ws_types),
+        (defs["SocraticDebateState"]["properties"], cs_dto_sd_types, kt_sd_types),
+        (defs["SocraticDebateTakeaway"]["properties"], cs_dto_sdt_types, kt_sdt_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1104,6 +1183,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert "null" in _schema_allowed_types(schema["properties"]["photoWallState"], defs)
     assert kt_bundle_types["wardrobeStudioState"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["wardrobeStudioState"], defs)
+    assert kt_bundle_types["socraticDebateState"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["socraticDebateState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)
     # 11a. weatherPreset (9-form union)
@@ -1337,6 +1418,20 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     )
     assert len(schema_acc_union) == 8
     assert cs_acc_vals == kt_acc_union == schema_acc_union
+
+    # 11w. SocraticDebateState.activePartnerPresetId
+    cs_partner_vals = set(
+        re.findall(
+            r'public\s+const\s+string\s+Partner[A-Za-z0-9_]+\s*=\s*"([^"]+)";',
+            _extract_brace_block(cs_models, "public sealed class SocraticDebateStateDto"),
+        )
+    )
+    kt_partner_match = re.search(r"val\s+VALID_PARTNER_PRESETS\s*=\s*setOf\(([^)]+)\)", kt_models)
+    assert kt_partner_match is not None
+    kt_partner_vals = set(re.findall(r'"([^"]+)"', kt_partner_match.group(1)))
+    schema_partner_vals = set(defs["SocraticDebateState"]["properties"]["activePartnerPresetId"]["enum"])
+    assert len(schema_partner_vals) == 3
+    assert cs_partner_vals == kt_partner_vals == schema_partner_vals
 
 
 def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
@@ -1575,11 +1670,12 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_fsrs_missing_due)
 
-    # Legacy v2 bundle omitting optional fsrsCards, photoWallState & wardrobeStudioState remains valid
+    # Legacy v2 bundle omitting optional fsrsCards, photoWallState, wardrobeStudioState & socraticDebateState remains valid
     legacy_no_fsrs = _make_full_desktop_bundle()
     del legacy_no_fsrs["fsrsCards"]
     del legacy_no_fsrs["photoWallState"]
     del legacy_no_fsrs["wardrobeStudioState"]
+    del legacy_no_fsrs["socraticDebateState"]
     validator.validate(legacy_no_fsrs)
 
     # Invalid PhotoWallState enum, extra property, negative recollectionCount, missing required field
@@ -1638,3 +1734,34 @@ def test_negative_validation_rejects_malformed_and_drifted_payloads() -> None:
     del bad_ws_missing_req["wardrobeStudioState"]["deskChairCollidersEnabled"]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_ws_missing_req)
+
+    # Invalid SocraticDebateState enum, bounds, extra property, takeaway constraints, missing required field
+    bad_sd_preset = _make_full_desktop_bundle()
+    bad_sd_preset["socraticDebateState"]["activePartnerPresetId"] = "AlienOverlord"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sd_preset)
+
+    bad_sd_neg_count = _make_full_desktop_bundle()
+    bad_sd_neg_count["socraticDebateState"]["completedDebatesCount"] = -1
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sd_neg_count)
+
+    bad_sd_extra = _make_full_desktop_bundle()
+    bad_sd_extra["socraticDebateState"]["localTranscriptPath"] = "C:\\secret.txt"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sd_extra)
+
+    bad_sd_takeaway_id = _make_full_desktop_bundle()
+    bad_sd_takeaway_id["socraticDebateState"]["savedTakeaways"][0]["takeawayId"] = "../bad id"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sd_takeaway_id)
+
+    bad_sd_too_many_cites = _make_full_desktop_bundle()
+    bad_sd_too_many_cites["socraticDebateState"]["savedTakeaways"][0]["citations"] = [f"[c{i}]" for i in range(7)]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sd_too_many_cites)
+
+    bad_sd_missing_req = _make_full_desktop_bundle()
+    del bad_sd_missing_req["socraticDebateState"]["boardVisibleOnDesk"]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_sd_missing_req)

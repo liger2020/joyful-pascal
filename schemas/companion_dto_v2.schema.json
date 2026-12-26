@@ -147,6 +147,16 @@
           "type": "null"
         }
       ]
+    },
+    "socraticDebateState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SocraticDebateState"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -1804,6 +1814,120 @@
         },
         "deskChairCollidersEnabled": {
           "type": "boolean"
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "SocraticDebateTakeaway": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "takeawayId",
+        "topic",
+        "proSummary",
+        "conSummary",
+        "synthesis",
+        "citations",
+        "sourceDocId",
+        "fsrsCardKey",
+        "createdAtUtcMs",
+        "updatedAtUtcMs",
+        "deleted"
+      ],
+      "properties": {
+        "takeawayId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "proSummary": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "conSummary": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "synthesis": {
+          "type": "string",
+          "maxLength": 420
+        },
+        "citations": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "sourceDocId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "fsrsCardKey": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "createdAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deleted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SocraticDebateState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "activePartnerPresetId",
+        "activePartnerCharacterId",
+        "boardVisibleOnDesk",
+        "completedDebatesCount",
+        "savedTakeaways",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "activePartnerPresetId": {
+          "type": "string",
+          "enum": [
+            "AnimeClassmate",
+            "SemiRealProfessor",
+            "RosterPartner"
+          ]
+        },
+        "activePartnerCharacterId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "boardVisibleOnDesk": {
+          "type": "boolean"
+        },
+        "completedDebatesCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "savedTakeaways": {
+          "type": "array",
+          "maxItems": 24,
+          "items": {
+            "$ref": "#/$defs/SocraticDebateTakeaway"
+          }
         },
         "updatedAtUtcMs": {
           "type": "integer",

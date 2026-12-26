@@ -283,7 +283,7 @@ function applyWorldRotationToBone(bone, qWorldDelta, blend01) {
   }
 }
 
-function getCharacterSpaceWorldPoint(localX, localY, localZ, outVec) {
+export function getCharacterSpaceWorldPoint(localX, localY, localZ, outVec) {
   const root = viewerState.currentModelRoot;
   outVec.set(localX, localY, localZ);
   if (root && typeof root.getWorldQuaternion === 'function' && root.position) {
@@ -298,7 +298,7 @@ function getCharacterSpaceWorldPoint(localX, localY, localZ, outVec) {
  * Operates directly on live bone world positions and parent world quaternions so it is 100% invariant
  * to T-pose/A-pose bind roll, active Idle animation, and AR walk yaw.
  */
-function applyTwoBoneArmReach(side, targetWorld, blend01, forceIgnoreThermal = false) {
+export function applyTwoBoneArmReach(side, targetWorld, blend01, forceIgnoreThermal = false) {
   if ((!forceIgnoreThermal && !viewerState.interactiveIkEnabled) || blend01 <= 0.005) return;
   const isLeft = side === 'left';
   const upperName = isLeft ? 'leftUpperArm' : 'rightUpperArm';

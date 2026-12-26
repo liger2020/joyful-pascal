@@ -12,6 +12,12 @@ import { registerArWalkHooks } from './arWalk.js';
 import { registerInteractivePlayHooks } from './interactivePlay.js';
 import { registerDeskPhotoWallHooks } from './deskPhotoWall.js';
 import { registerWardrobeStudioHooks } from './wardrobeStudio.js';
+import {
+  registerHoloChalkHooks,
+  disposeHoloChalkBoard,
+  handleHoloChalkContextLost,
+  handleHoloChalkContextRestored,
+} from './holoChalkBoard.js';
 import { resetLipSyncCoarticulation } from './lipSyncCoarticulation.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
@@ -22,10 +28,18 @@ registerArWalkHooks();
 registerInteractivePlayHooks();
 registerDeskPhotoWallHooks();
 registerWardrobeStudioHooks();
+registerHoloChalkHooks();
 viewerState.resetLipSyncCoarticulationFn = resetLipSyncCoarticulation;
 installCompanionBridge();
 attachPointerListeners(renderer);
 attachResizeListener();
+if (renderer && renderer.domElement && typeof renderer.domElement.addEventListener === 'function') {
+  renderer.domElement.addEventListener('webglcontextlost', handleHoloChalkContextLost, false);
+  renderer.domElement.addEventListener('webglcontextrestored', handleHoloChalkContextRestored, false);
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', disposeHoloChalkBoard, false);
+}
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads
 notifyAndroid('onBridgeReady', '');

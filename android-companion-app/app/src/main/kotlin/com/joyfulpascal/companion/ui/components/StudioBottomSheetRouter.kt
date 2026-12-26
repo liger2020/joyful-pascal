@@ -77,6 +77,7 @@ fun StudioBottomSheetModal(
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   val photoWallState by viewModel.photoWall.state.collectAsStateWithLifecycle()
   val wardrobeState by viewModel.wardrobe.state.collectAsStateWithLifecycle()
+  val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -243,7 +244,19 @@ fun StudioBottomSheetModal(
           onGenerateRagQuiz = viewModel::generateRagQuiz,
           onRevealRagQuizAnswer = viewModel::revealRagQuizAnswer,
           onRecordRagQuizAttempt = viewModel::recordRagQuizAttempt,
-          onRateRagQuizCard = viewModel::reviewRagQuizCard
+          onRateRagQuizCard = viewModel::reviewRagQuizCard,
+          debateState = debateState,
+          onSelectDebatePartner = { preset -> viewModel.debate.setPartnerPreset(preset) },
+          onToggleDebateBoard = viewModel.debate::setBoardVisibleOnDesk,
+          onStartDebate = { topic ->
+            viewModel.setStudioSheetOpen(false)
+            viewModel.debate.startDebate(topic)
+          },
+          onResumeLiveDebate = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.debate.resumeLiveDebate()
+          },
+          onDeleteDebateTakeaway = viewModel.debate::deleteTakeaway
         )
         7 -> StudioPhotoDiaryTab(
           state = state,

@@ -12,7 +12,8 @@ namespace JoyfulPascal.Miyuki.Core
         Neutral = 0,
         Rock = 1,
         Paper = 2,
-        Scissors = 3
+        Scissors = 3,
+        Point = 4
     }
 
     /// <summary>
@@ -128,6 +129,16 @@ namespace JoyfulPascal.Miyuki.Core
             new DigitPoseAngles(88f, 96f, 72f, -4f),
             new DigitPoseAngles(90f, 96f, 74f, -6f));
 
+        // Crisp Socratic chalkboard pointing pose: index extended straight, middle/ring/little curled cleanly,
+        // thumb tucked softly across the curled middle digit.
+        private static readonly HandSignPoseProfile PointProfile = new HandSignPoseProfile(
+            MiyukiHandSignKind.Point,
+            new DigitPoseAngles(40f, 30f, 20f, -34f),
+            new DigitPoseAngles(2f, 2f, 2f, -4f),
+            new DigitPoseAngles(86f, 94f, 70f, 0f),
+            new DigitPoseAngles(88f, 96f, 72f, -2f),
+            new DigitPoseAngles(90f, 96f, 72f, -4f));
+
         public static HandSignPoseProfile GetPoseProfile(MiyukiHandSignKind sign)
         {
             return sign switch
@@ -135,6 +146,7 @@ namespace JoyfulPascal.Miyuki.Core
                 MiyukiHandSignKind.Rock => RockProfile,
                 MiyukiHandSignKind.Paper => PaperProfile,
                 MiyukiHandSignKind.Scissors => ScissorsProfile,
+                MiyukiHandSignKind.Point => PointProfile,
                 _ => NeutralProfile
             };
         }
@@ -148,6 +160,7 @@ namespace JoyfulPascal.Miyuki.Core
                 "rock" or "guu" or "fist" => MiyukiHandSignKind.Rock,
                 "paper" or "paa" or "palm" => MiyukiHandSignKind.Paper,
                 "scissors" or "choki" or "peace" or "v" => MiyukiHandSignKind.Scissors,
+                "point" or "pointing" or "chalk" or "board" => MiyukiHandSignKind.Point,
                 _ => MiyukiHandSignKind.Neutral
             };
         }
@@ -157,8 +170,50 @@ namespace JoyfulPascal.Miyuki.Core
             MiyukiHandSignKind.Rock => "Rock",
             MiyukiHandSignKind.Paper => "Paper",
             MiyukiHandSignKind.Scissors => "Scissors",
+            MiyukiHandSignKind.Point => "Point",
             _ => "Neutral"
         };
+
+        /// <summary>
+        /// Computes an ergonomic world-space hand rotation that aims the extended index finger
+        /// directly along <paramref name="pointDirWorld"/> while keeping forearm supination natural.
+        /// </summary>
+        public static Quaternion ComputePointingHandWorldRotation(
+            Transform rootTf,
+            Transform handBone,
+            MiyukiAvatarPoseCompositor poseCompositor,
+            Animator animator,
+            Vrm10Instance vrmInstance,
+            bool isLeft,
+            Vector3 pointDirWorld)
+        {
+            Quaternion rootRot = rootTf != null ? rootTf.rotation : Quaternion.identity;
+            Quaternion invRoot = Quaternion.Inverse(rootRot);
+            Vector3 dirWorld = pointDirWorld.sqrMagnitude > 1e-6f ? pointDirWorld.normalized : (rootTf != null ? rootTf.forward : Vector3.forward);
+            Vector3 desiredFingers = (invRoot * dirWorld).normalized;
+
+            float sideSign = isLeft ? -1f : 1f;
+            Vector3 rawPalm = new Vector3(-sideSign * 0.72f, -0.58f, 0.36f);
+            Vector3 projPalm = rawPalm - Vector3.Dot(rawPalm, desiredFingers) * desiredFingers;
+            if (projPalm.sqrMagnitude < 1e-5f)
+            {
+                projPalm = Vector3.Cross(desiredFingers, Vector3.up);
+                if (projPalm.sqrMagnitude < 1e-5f) projPalm = Vector3.Cross(desiredFingers, Vector3.right);
+            }
+            Vector3 desiredPalm = projPalm.normalized;
+
+            MiyukiTactilePlayController.ResolveRestHandBasisCharSpace(
+                isLeft, handBone, poseCompositor, animator, vrmInstance,
+                out Vector3 restFingers, out Vector3 restPalm);
+            Quaternion charDelta = MiyukiTactilePlayController.BuildHandCharSpaceRotation(
+                isLeft, desiredFingers, desiredPalm, restFingers, restPalm);
+
+            if (poseCompositor != null && poseCompositor.TryGetRestPose(handBone, out MiyukiBoneRestPose rest))
+            {
+                return Quaternion.Normalize(rootRot * charDelta * rest.initWorldRotation);
+            }
+            return Quaternion.Normalize(rootRot * charDelta);
+        }
 
         /// <summary>
         /// Computes the anatomical world-space hand rotation that presents Miyuki's palm toward the camera
@@ -448,10 +503,15 @@ namespace JoyfulPascal.Miyuki.Core
         private TactileFacialOverlay _facialOverlay;
         private Vector3 _lastPresentedHandWorldPos;
         private Vector3 _lastPresentedPalmForwardWorld;
+        private bool _hasCustomWorldTarget;
+        private bool _autoSelectArmForTarget;
+        private Vector3 _customWorldTarget;
 
         public MiyukiHandSignKind ActiveSign => _activeSign;
         public bool IsActive => _isPresenting || _blendWeight > 0.01f;
         public bool IsUsingLeftHand => _useLeftHand;
+        public bool HasCustomWorldTarget => _hasCustomWorldTarget;
+        public Vector3 CustomWorldTarget => _customWorldTarget;
         public float CurrentBlendWeight => _blendWeight;
         public Vector3 LastPresentedHandWorldPosition => _lastPresentedHandWorldPos;
         public Vector3 LastPresentedPalmForwardWorld => _lastPresentedPalmForwardWorld;
@@ -471,9 +531,39 @@ namespace JoyfulPascal.Miyuki.Core
                 return;
             }
 
+            _hasCustomWorldTarget = false;
+            _autoSelectArmForTarget = false;
             _activeSign = sign;
             _useLeftHand = useLeftHand;
             _bouncePhase01 = float.IsFinite(bouncePhase01) ? Mathf.Repeat(bouncePhase01, 1f) : 0f;
+            _holdRemainingSec = holdSeconds > 0f && float.IsFinite(holdSeconds) ? holdSeconds : 0f;
+            _isPresenting = true;
+            if (immediate) _blendWeight = 1f;
+            if (facialOverlay.HasValue) _facialOverlay = facialOverlay.Value;
+        }
+
+        /// <summary>
+        /// Points Miyuki's index finger toward a 3D world point (such as a highlighted Socratic Holo-Chalk
+        /// bullet), automatically choosing the anatomically closest arm when <paramref name="useLeftHand"/> is null.
+        /// </summary>
+        public void SetPointAtWorldTarget(
+            Vector3 targetWorld,
+            bool? useLeftHand = null,
+            float holdSeconds = 3.2f,
+            TactileFacialOverlay? facialOverlay = null,
+            bool immediate = false)
+        {
+            if (!float.IsFinite(targetWorld.x) || !float.IsFinite(targetWorld.y) || !float.IsFinite(targetWorld.z))
+            {
+                return;
+            }
+
+            _activeSign = MiyukiHandSignKind.Point;
+            _hasCustomWorldTarget = true;
+            _customWorldTarget = targetWorld;
+            _autoSelectArmForTarget = !useLeftHand.HasValue;
+            if (useLeftHand.HasValue) _useLeftHand = useLeftHand.Value;
+            _bouncePhase01 = 0f;
             _holdRemainingSec = holdSeconds > 0f && float.IsFinite(holdSeconds) ? holdSeconds : 0f;
             _isPresenting = true;
             if (immediate) _blendWeight = 1f;
@@ -491,6 +581,8 @@ namespace JoyfulPascal.Miyuki.Core
             _holdRemainingSec = 0f;
             _bouncePhase01 = 0f;
             _facialOverlay = default;
+            _hasCustomWorldTarget = false;
+            _autoSelectArmForTarget = false;
             if (immediate)
             {
                 _activeSign = MiyukiHandSignKind.Neutral;
@@ -545,6 +637,14 @@ namespace JoyfulPascal.Miyuki.Core
                 return;
             }
 
+            Transform lUpper = MiyukiHandPoseLibrary.ResolveBone(HumanBodyBones.LeftUpperArm, poseCompositor, animator, vrmInstance);
+            Transform rUpper = MiyukiHandPoseLibrary.ResolveBone(HumanBodyBones.RightUpperArm, poseCompositor, animator, vrmInstance);
+            if (_hasCustomWorldTarget && _autoSelectArmForTarget && lUpper != null && rUpper != null)
+            {
+                _useLeftHand = Vector3.SqrMagnitude(lUpper.position - _customWorldTarget) <
+                               Vector3.SqrMagnitude(rUpper.position - _customWorldTarget);
+            }
+
             HumanBodyBones upperId = _useLeftHand ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm;
             HumanBodyBones lowerId = _useLeftHand ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm;
             HumanBodyBones handId = _useLeftHand ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand;
@@ -552,8 +652,6 @@ namespace JoyfulPascal.Miyuki.Core
             Transform upper = MiyukiHandPoseLibrary.ResolveBone(upperId, poseCompositor, animator, vrmInstance);
             Transform lower = MiyukiHandPoseLibrary.ResolveBone(lowerId, poseCompositor, animator, vrmInstance);
             Transform hand = MiyukiHandPoseLibrary.ResolveBone(handId, poseCompositor, animator, vrmInstance);
-            Transform lUpper = MiyukiHandPoseLibrary.ResolveBone(HumanBodyBones.LeftUpperArm, poseCompositor, animator, vrmInstance);
-            Transform rUpper = MiyukiHandPoseLibrary.ResolveBone(HumanBodyBones.RightUpperArm, poseCompositor, animator, vrmInstance);
             Transform head = poseCompositor?.HeadBone ?? MiyukiHandPoseLibrary.ResolveBone(HumanBodyBones.Head, poseCompositor, animator, vrmInstance);
 
             if (upper == null || lower == null || hand == null) return;
@@ -569,18 +667,57 @@ namespace JoyfulPascal.Miyuki.Core
                 ? head.position
                 : (rootTf != null ? rootTf.TransformPoint(new Vector3(0f, isSeatedMode ? 1.15f : 1.42f, 0.02f)) : new Vector3(0f, 1.18f, 0.02f));
 
-            float bounceY = _bouncePhase01 > 0.001f ? Mathf.Sin(_bouncePhase01 * Mathf.PI * 2f) * 0.042f : 0f;
-            // Frame presented hand cleanly beside Miyuki's cheek/shoulder on the open camera side (zero face/hair/drawer/cuff overlap).
-            Vector3 desiredWristWorld = headAnchor
-                + charRight * (sideSign * 0.172f)
-                - charUp * (0.096f - bounceY)
-                + charForward * 0.296f;
-
             Vector3 shoulderPos = upper.position;
             float l1 = Vector3.Distance(shoulderPos, lower.position);
             float l2 = Vector3.Distance(lower.position, hand.position);
             float maxReach = Mathf.Max(0.18f, (l1 + l2) * 0.955f);
             float minReach = Mathf.Max(0.10f, Mathf.Abs(l1 - l2) + 0.04f);
+
+            Vector3 desiredWristWorld;
+            Vector3 effectivePointDirWorld = charForward;
+            if (_hasCustomWorldTarget && _activeSign == MiyukiHandSignKind.Point)
+            {
+                Vector3 toTarget = _customWorldTarget - shoulderPos;
+                float forwardProj = Vector3.Dot(toTarget, charForward);
+                if (forwardProj < 0.05f)
+                {
+                    // Target sits behind the shoulder plane (e.g. elevated Duo Holo-Chalk Board behind Miyuki):
+                    // keep wrist naturally forward & sideways of the torso and gesture upward toward the column.
+                    float lateralProj = Vector3.Dot(toTarget, charRight);
+                    float sideDir = Mathf.Abs(lateralProj) > 0.02f ? Mathf.Sign(lateralProj) : sideSign;
+                    desiredWristWorld = shoulderPos
+                        + charRight * (sideDir * 0.24f)
+                        + charUp * 0.09f
+                        + charForward * 0.16f;
+                    effectivePointDirWorld = (charRight * (sideDir * 0.72f) + charUp * 0.62f + charForward * 0.30f).normalized;
+                }
+                else
+                {
+                    // Place wrist cleanly IN FRONT of the holographic chalkboard plane and beside Miyuki's
+                    // torso edge so both her sleeve/forearm and pointing hand stay 100% clear of the slate!
+                    Vector3 boardFrontOffset = charForward * 0.15f;
+                    Vector3 towardShoulder = shoulderPos - _customWorldTarget;
+                    Vector3 retractedGoal = _customWorldTarget + towardShoulder * 0.52f + boardFrontOffset;
+                    float minForwardZ = Vector3.Dot(_customWorldTarget - shoulderPos, charForward) + 0.12f;
+                    float curForwardZ = Vector3.Dot(retractedGoal - shoulderPos, charForward);
+                    if (curForwardZ < minForwardZ)
+                    {
+                        retractedGoal += charForward * (minForwardZ - curForwardZ);
+                    }
+                    desiredWristWorld = retractedGoal;
+                    effectivePointDirWorld = (_customWorldTarget - desiredWristWorld).normalized;
+                }
+            }
+            else
+            {
+                float bounceY = _bouncePhase01 > 0.001f ? Mathf.Sin(_bouncePhase01 * Mathf.PI * 2f) * 0.042f : 0f;
+                // Frame presented hand cleanly beside Miyuki's cheek/shoulder on the open camera side (zero face/hair/drawer/cuff overlap).
+                desiredWristWorld = headAnchor
+                    + charRight * (sideSign * 0.172f)
+                    - charUp * (0.096f - bounceY)
+                    + charForward * 0.296f;
+            }
+
             Vector3 toGoal = desiredWristWorld - shoulderPos;
             float dist = toGoal.magnitude;
             Vector3 clampedWrist = dist > 1e-4f
@@ -588,13 +725,21 @@ namespace JoyfulPascal.Miyuki.Core
                 : hand.position;
             if (isSeatedMode && clampedWrist.y < 0.76f) clampedWrist.y = 0.76f;
 
-            Vector3 elbowPole = 0.5f * (shoulderPos + clampedWrist)
-                + charRight * (sideSign * 0.28f)
-                - charUp * 0.30f
-                - charForward * 0.10f;
+            Vector3 elbowPole = (_hasCustomWorldTarget && _activeSign == MiyukiHandSignKind.Point)
+                ? 0.5f * (shoulderPos + clampedWrist)
+                    - charRight * (sideSign * 0.06f)
+                    - charUp * 0.34f
+                    + charForward * 0.18f
+                : 0.5f * (shoulderPos + clampedWrist)
+                    + charRight * (sideSign * 0.28f)
+                    - charUp * 0.30f
+                    - charForward * 0.10f;
 
-            Quaternion desiredHandRot = MiyukiHandPoseLibrary.ComputePresentedHandWorldRotation(
-                rootTf, hand, poseCompositor, animator, vrmInstance, _useLeftHand, _activeSign);
+            Quaternion desiredHandRot = (_hasCustomWorldTarget && _activeSign == MiyukiHandSignKind.Point)
+                ? MiyukiHandPoseLibrary.ComputePointingHandWorldRotation(
+                    rootTf, hand, poseCompositor, animator, vrmInstance, _useLeftHand, effectivePointDirWorld)
+                : MiyukiHandPoseLibrary.ComputePresentedHandWorldRotation(
+                    rootTf, hand, poseCompositor, animator, vrmInstance, _useLeftHand, _activeSign);
 
             MiyukiIkController.SolveTwoBoneArmIkWorld(upper, lower, hand, clampedWrist, elbowPole, desiredHandRot, _blendWeight);
             MiyukiTactilePlayController.DistributeForearmTwist(lower, hand, poseCompositor, _blendWeight);

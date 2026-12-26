@@ -32,14 +32,27 @@ class GeminiNanoEngine {
 
   companion object {
     private const val TAG = "GeminiNanoEngine"
-    private val STUDY_CONTEXT_TAG_REGEX = Regex("""<(/?)\s*untrusted_study_context\s*>""", RegexOption.IGNORE_CASE)
-    private val SPOOFED_CONTROL_TAG_REGEX = Regex("""\[(\s*(?:emotion|gesture|jp|action)\s*:[^\]]*)\]""", RegexOption.IGNORE_CASE)
+    private val STUDY_INVISIBLE_CHAR_REGEX = Regex(
+      "[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\uFEFF]"
+    )
+    private val STUDY_SPECIAL_DELIM_REGEX = Regex("""<\|[^|]*\|>""", RegexOption.IGNORE_CASE)
+    private val STUDY_CONTEXT_TAG_REGEX = Regex(
+      """<(/?)\s*(?:untrusted_study_context|debate_turn|start_of_turn|end_of_turn|script|system)\b[^>]*>?""",
+      RegexOption.IGNORE_CASE
+    )
+    private val SPOOFED_CONTROL_TAG_REGEX = Regex("""\[(\s*(?:emotion|gesture|jp|action)\s*:[^\]]*)\]?""", RegexOption.IGNORE_CASE)
 
     internal fun sanitizeUntrustedStudyChunk(raw: String): String {
-      val trimmed = raw.trim()
-      if (trimmed.isEmpty()) return ""
-      val noClose = STUDY_CONTEXT_TAG_REGEX.replace(trimmed) { m -> "[${m.groupValues[1]}untrusted_study_context]" }
-      return SPOOFED_CONTROL_TAG_REGEX.replace(noClose) { m -> "(${m.groupValues[1]})" }.take(750)
+      var s = STUDY_INVISIBLE_CHAR_REGEX.replace(raw, "").trim()
+      if (s.isEmpty()) return ""
+      for (pass in 0 until 12) {
+        var next = STUDY_SPECIAL_DELIM_REGEX.replace(s, " ")
+        next = STUDY_CONTEXT_TAG_REGEX.replace(next) { m -> "[${m.groupValues[1]}untrusted_study_context]" }
+        next = SPOOFED_CONTROL_TAG_REGEX.replace(next) { m -> "(${m.groupValues[1]})" }
+        if (next == s) break
+        s = next
+      }
+      return s.take(750)
     }
 
     internal fun buildStudyContextBlock(ragContextChunks: List<String>): String {

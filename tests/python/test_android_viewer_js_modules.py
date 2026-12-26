@@ -85,6 +85,9 @@ EXPECTED_BRIDGE_METHODS = [
     "setModularAccessory",
     "clearModularAccessory",
     "setDeskChairCollidersEnabled",
+    "setHoloChalkBoard",
+    "clearHoloChalkBoard",
+    "pointAtHoloChalk",
 ]
 
 IMPORT_RE = re.compile(
@@ -494,10 +497,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (56 methods: 52 prior + U1 Wardrobe 2.0 & Colliders + sanitization/clamping)
+      // 5. bridge.js (59 methods: 56 prior + C1 Socratic Holo-Chalk Board + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 56, String(expectedMethods.length));
+      check('bridge_method_count', expectedMethods.length === 59, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -2904,5 +2907,235 @@ def test_v8_u1_wardrobe20_fabric_studio_modular_layers_and_colliders() -> None:
     payload = _extract_pre_json(dom, "u1-results")
     assert payload["failures"] == [], f"U1 Wardrobe 2.0 V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 85
+
+
+def test_c1_socratic_holo_chalk_board_in_real_v8() -> None:
+    """Real headless Chrome V8 verification of C1 Socratic 3D Holo-Chalk Board, thermal disposal, IK & auto-hide."""
+    runner_html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <script type="importmap">
+  {{
+    "imports": {{
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }}
+  }}
+  </script>
+</head>
+<body>
+  <pre id="c1-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState }} from './src/state.js';
+    import {{ sceneContext }} from './src/scene.js';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+    import {{
+      updateHoloChalkBoard,
+      disposeHoloChalkBoard,
+      getHoloChalkBoardDiagnostics,
+      sanitizeHighlightSide,
+      handleHoloChalkContextLost,
+      handleHoloChalkContextRestored,
+    }} from './src/holoChalkBoard.js';
+
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) {{
+        results.passed++;
+      }} else {{
+        results.failures.push(name + (detail ? ': ' + detail : ''));
+      }}
+    }}
+
+    async function run() {{
+      try {{
+        sceneContext.scene = new THREE.Scene();
+        sceneContext.camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.05, 50);
+        sceneContext.camera.position.set(0, 1.24, 1.58);
+        sceneContext.camera.lookAt(0, 1.16, 0);
+
+        // Minimal humanoid bone chain for 2-bone right-arm IK reach test
+        const root = new THREE.Group();
+        const rUpper = new THREE.Object3D();
+        rUpper.position.set(-0.16, 1.32, 0.0);
+        const rLower = new THREE.Object3D();
+        rLower.position.set(-0.24, 0.0, 0.0);
+        const rHand = new THREE.Object3D();
+        rHand.position.set(-0.22, 0.0, 0.0);
+        rUpper.add(rLower);
+        rLower.add(rHand);
+        root.add(rUpper);
+        sceneContext.scene.add(root);
+        root.updateMatrixWorld(true);
+
+        const boneMap = {{
+          rightUpperArm: rUpper,
+          rightLowerArm: rLower,
+          rightHand: rHand,
+        }};
+        viewerState.currentModelRoot = root;
+        viewerState.currentVRM = {{
+          humanoid: {{
+            getNormalizedBoneNode: (n) => boneMap[n] || null,
+            resetNormalizedPose() {{}},
+            update() {{}},
+          }},
+        }};
+        viewerState.performanceTier = 'nominal';
+        viewerState.interactiveIkEnabled = true;
+
+        const bridge = createCompanionBridge();
+        const expectedMethods = {json.dumps(EXPECTED_BRIDGE_METHODS)};
+        check('c1_bridge_59_methods', expectedMethods.length === 59 && expectedMethods.every((m) => typeof bridge[m] === 'function'));
+        check('c1_sanitize_side', sanitizeHighlightSide('PRO') === 'pro' && sanitizeHighlightSide('xss') === 'none');
+
+        // 1. Invalid JSON rejected cleanly
+        check('c1_reject_invalid_json', bridge.setHoloChalkBoard('{{bad json') === false);
+
+        // 2. Solo board state attaches directly to sceneContext.scene & uses 512x360 nominal canvas
+        const soloPayload = JSON.stringify({{
+          topic: 'FSRS Spaced Repetition vs Cramming',
+          proSpeaker: 'Miyuki',
+          conSpeaker: 'Hana',
+          proBullets: ['Retrieving near the forgetting curve multiplies retention.'],
+          conBullets: ['Short immersion maps schema fast before exams.'],
+          activeCitation: '[Built-In §LearningScience]',
+          synthesisLine: 'Map quickly, lock in with FSRS.',
+          highlightSide: 'pro',
+          highlightBulletIndex: 0,
+          statusBadge: 'ROUND 1/3',
+          proAccentHex: '#5CD6F2',
+          conAccentHex: '#34D399',
+          isDuoLayout: false,
+        }});
+        check('c1_solo_visible', bridge.setHoloChalkBoard(soloPayload) === true);
+        const boardObj = sceneContext.scene.getObjectByName('HoloChalkBoardRoot');
+        check('c1_attached_to_scene_root', Boolean(boardObj) && boardObj.parent === sceneContext.scene && boardObj.visible === true);
+
+        const dSolo = getHoloChalkBoardDiagnostics();
+        check('c1_solo_nominal_canvas_512x360', dSolo.canvasWidth === 512 && dSolo.canvasHeight === 360, JSON.stringify(dSolo));
+        check('c1_solo_position', Math.abs(dSolo.boardPosition.x - (-0.42)) < 0.01 && Math.abs(dSolo.boardPosition.y - 1.28) < 0.02, JSON.stringify(dSolo.boardPosition));
+        check('c1_solo_highlight_pro', dSolo.highlightSide === 'pro' && dSolo.isEffectivelyVisible === true);
+
+        // 3. Pointing IK engages right arm under nominal tier & forwards 3rd durationSec param (M-3)
+        check('c1_point_starts', bridge.pointAtHoloChalk('pro', 0, 5.5) === true);
+        check('c1_m3_duration_forwarded', Math.abs(getHoloChalkBoardDiagnostics().pointTimerSec - 5.5) < 0.05);
+        for (let i = 0; i < 6; i++) updateHoloChalkBoard(0.05, i * 0.05);
+        const dPoint = getHoloChalkBoardDiagnostics();
+        check('c1_point_ik_blends_in', dPoint.pointBlend > 0.25 && dPoint.pointSide === 'pro', JSON.stringify(dPoint));
+
+        // H-7: Active right-hand prop (teacup) suppresses pointing IK cleanly
+        viewerState.interactivePlay = {{ activeProp: 'teacup', activeToy: 'none', activeTouchZone: '' }};
+        updateHoloChalkBoard(0.05, 0.4);
+        check('c1_h7_prop_yields_pointing_ik', getHoloChalkBoardDiagnostics().pointBlend === 0);
+        viewerState.interactivePlay = {{ activeProp: 'none', activeToy: 'none', activeTouchZone: '' }};
+
+        // 4. Severe thermal tier downscales CanvasTexture to 256x180, disposes prior texture, and disables pointing IK
+        const dispBeforeSevere = dPoint.textureDisposeCount;
+        bridge.setPerformanceTier('severe');
+        const dSevere = getHoloChalkBoardDiagnostics();
+        check('c1_severe_canvas_256x180_disposed',
+          dSevere.canvasWidth === 256 &&
+          dSevere.canvasHeight === 180 &&
+          dSevere.textureDisposeCount === dispBeforeSevere + 1 &&
+          dSevere.pointBlend === 0,
+          JSON.stringify(dSevere));
+
+        // Returning to nominal restores 512x360 and deterministically disposes 256x180 texture
+        bridge.setPerformanceTier('nominal');
+        const dNominalAgain = getHoloChalkBoardDiagnostics();
+        check('c1_nominal_restores_512x360_disposed',
+          dNominalAgain.canvasWidth === 512 &&
+          dNominalAgain.canvasHeight === 360 &&
+          dNominalAgain.textureDisposeCount === dispBeforeSevere + 2,
+          JSON.stringify(dNominalAgain));
+
+        // 5. Duo layout coordinates
+        const duoPayload = JSON.stringify({{
+          topic: 'Stylized Cel vs PBR',
+          proSpeaker: 'Miyuki',
+          conSpeaker: 'Prof. Aria',
+          proBullets: ['Cel ramps preserve crisp readability.'],
+          conBullets: ['PBR adds tactile cloth sheen.'],
+          highlightSide: 'con',
+          isDuoLayout: true,
+        }});
+        check('c1_duo_visible', bridge.setHoloChalkBoard(duoPayload) === true);
+        const dDuo = getHoloChalkBoardDiagnostics();
+        check('c1_duo_position', dDuo.isDuoLayout === true && Math.abs(dDuo.boardPosition.x) < 0.01 && Math.abs(dDuo.boardPosition.y - 1.62) < 0.02, JSON.stringify(dDuo));
+
+        // 6. Synchronous auto-hide during AR Desk Mode, ASMR HeadRest, Group Dance, and Solo Dance (H-8, M-4)
+        bridge.setEnvironmentPreset('AR Desk Mode');
+        check('c1_h8_sync_hidden_in_ar_preset', getHoloChalkBoardDiagnostics().isEffectivelyVisible === false && boardObj.visible === false);
+        bridge.setEnvironmentPreset('Studio Dark');
+        check('c1_h8_sync_restored_after_ar_preset', getHoloChalkBoardDiagnostics().isEffectivelyVisible === true && boardObj.visible === true);
+
+        bridge.setArPassthrough(true);
+        check('c1_hidden_in_ar', getHoloChalkBoardDiagnostics().isEffectivelyVisible === false && boardObj.visible === false);
+        bridge.setArPassthrough(false);
+        check('c1_restored_after_ar', getHoloChalkBoardDiagnostics().isEffectivelyVisible === true && boardObj.visible === true);
+
+        bridge.setActivity('AsmrHeadRest');
+        check('c1_hidden_in_asmr', getHoloChalkBoardDiagnostics().isEffectivelyVisible === false && boardObj.visible === false);
+        bridge.setActivity('SeatedIdle');
+        check('c1_restored_after_asmr', getHoloChalkBoardDiagnostics().isEffectivelyVisible === true && boardObj.visible === true);
+
+        viewerState.groupDance.isActive = true;
+        updateHoloChalkBoard(0.016, 1.35);
+        check('c1_m4_hidden_in_group_dance_even_duo', getHoloChalkBoardDiagnostics().isEffectivelyVisible === false && boardObj.visible === false);
+        viewerState.groupDance.isActive = false;
+        updateHoloChalkBoard(0.016, 1.38);
+        check('c1_m4_restored_after_group_dance', getHoloChalkBoardDiagnostics().isEffectivelyVisible === true && boardObj.visible === true);
+
+        bridge.setSoloPracticeDance(true);
+        check('c1_hidden_in_dance', getHoloChalkBoardDiagnostics().isEffectivelyVisible === false && boardObj.visible === false);
+        bridge.setSoloPracticeDance(false);
+        check('c1_restored_after_dance', getHoloChalkBoardDiagnostics().isEffectivelyVisible === true);
+
+        // H-9: WebGL context lost & restored disposes stale texture and recreates cleanly
+        const dispBeforeLoss = getHoloChalkBoardDiagnostics().textureDisposeCount;
+        handleHoloChalkContextLost();
+        check('c1_h9_context_lost_disposes', getHoloChalkBoardDiagnostics().textureDisposeCount === dispBeforeLoss + 1);
+        handleHoloChalkContextRestored();
+        check('c1_h9_context_restored_visible', getHoloChalkBoardDiagnostics().isEffectivelyVisible === true);
+
+        // 7. clearHoloChalkBoard & disposeHoloChalkBoard
+        bridge.clearHoloChalkBoard();
+        check('c1_clear_hides_board', getHoloChalkBoardDiagnostics().isRequestedVisible === false && boardObj.visible === false);
+
+        const dispBeforeDispose = getHoloChalkBoardDiagnostics().textureDisposeCount;
+        disposeHoloChalkBoard();
+        check('c1_dispose_cleans_scene_and_texture',
+          sceneContext.scene.getObjectByName('HoloChalkBoardRoot') === undefined &&
+          getHoloChalkBoardDiagnostics().textureDisposeCount === dispBeforeDispose + 1);
+
+        viewerState.currentVRM = null;
+        viewerState.currentModelRoot = null;
+      }} catch (err) {{
+        results.total++;
+        results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+      }}
+      document.getElementById('c1-results').textContent = JSON.stringify(results);
+    }}
+
+    run();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__c1_runner.html",
+        {"/__c1_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "c1-results")
+    assert payload["failures"] == [], f"C1 Socratic Holo-Chalk Board V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 18
+
 
 
