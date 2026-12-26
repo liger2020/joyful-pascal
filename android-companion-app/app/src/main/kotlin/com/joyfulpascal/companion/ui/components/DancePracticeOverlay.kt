@@ -49,7 +49,9 @@ fun DancePracticeOverlay(
   onToggleMirror: (Boolean) -> Unit,
   onToggleArDesk: (Boolean) -> Unit,
   onStopPractice: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  isLivePracticeMirrorEnabled: Boolean = false,
+  onToggleLivePracticeMirror: ((Boolean) -> Unit)? = null
 ) {
   Column(
     modifier = modifier.fillMaxWidth(),
@@ -162,6 +164,34 @@ fun DancePracticeOverlay(
               selectedLabelColor = Color.White
             )
           )
+
+          if (onToggleLivePracticeMirror != null) {
+            val blockedByThermal = state.performanceTier == "severe"
+            val liveMirrorBlocked = isArDeskMode || blockedByThermal
+            FilterChip(
+              selected = isLivePracticeMirrorEnabled && !liveMirrorBlocked,
+              enabled = !liveMirrorBlocked,
+              onClick = { onToggleLivePracticeMirror(!isLivePracticeMirrorEnabled) },
+              label = {
+                Text(
+                  text = when {
+                    blockedByThermal -> "Live Cam (Thermal)"
+                    isArDeskMode -> "Live Cam (AR Off)"
+                    isLivePracticeMirrorEnabled -> "Live Cam: On"
+                    else -> "Live Cam (RAM)"
+                  },
+                  fontSize = 11.5.sp
+                )
+              },
+              modifier = Modifier
+                .defaultMinSize(minHeight = 48.dp)
+                .semantics { contentDescription = "Toggle Opt-In Front-Camera Live Practice Mirror" },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MintAccent,
+                selectedLabelColor = Color(0xFF081020)
+              )
+            )
+          }
         }
       }
     }

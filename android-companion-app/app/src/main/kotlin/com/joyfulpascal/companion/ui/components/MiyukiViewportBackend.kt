@@ -99,6 +99,10 @@ interface MiyukiViewportBackend {
   fun clearHoloChalkBoard() {}
   fun pointAtHoloChalk(side: String, bulletIndex: Int = 0, durationSec: Float = 2.8f) {}
 
+  // Live 30-Finger & ARKit-52 Webcam / Practice Mocap Mirror 2.0 (U5)
+  fun setLivePoseFrame(frameJson: String) {}
+  fun clearLivePose() {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -500,5 +504,14 @@ object UnityCommandEnvelopeBuilder {
     val safeIndex = bulletIndex.coerceIn(0, 2)
     val safeDur = MiyukiBridgeScriptBuilder.sanitizeFloat(durationSec, 0.4f, 8.0f, 2.8f)
     return buildEnvelope("pointAtHoloChalk", strArg = cleanSide, i0 = safeIndex, f0 = safeDur)
+  }
+
+  fun buildSetLivePoseFrame(frameJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeLivePoseFrameJson(frameJson)
+    return buildEnvelope("setLivePoseFrame", strArg = safeJson)
+  }
+
+  fun buildClearLivePose(): String {
+    return buildEnvelope("clearLivePose")
   }
 }

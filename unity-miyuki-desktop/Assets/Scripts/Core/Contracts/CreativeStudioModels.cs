@@ -179,8 +179,28 @@ namespace JoyfulPascal.Desktop.Creative
         public int Fps { get; set; } = 30;
         public int FramesReceived { get; set; }
         public long LastFrameTimestampMs { get; set; }
+        public int ActiveBoneCount { get; set; }
+        public int ActiveFingerBoneCount { get; set; }
+        public int ActiveArkit52Count { get; set; }
+        public bool LeftFootStance { get; set; }
+        public bool RightFootStance { get; set; }
+        public bool VramBurstLeaseActive { get; set; }
         public string LastError { get; set; } = string.Empty;
         public string LastRecordedVrmaPath { get; set; } = string.Empty;
+        public string ActiveDuetTitle { get; set; } = string.Empty;
+    }
+
+    public sealed class DuetStageManifest
+    {
+        public int SchemaVersion { get; set; } = 2;
+        public string Title { get; set; } = string.Empty;
+        public string Formation { get; set; } = "Duo";
+        public string SyncPattern { get; set; } = "Unison";
+        public float MinSeparationMeters { get; set; } = 0.55f;
+        public float Bpm { get; set; } = 120f;
+        public string PairedAudioPath { get; set; } = string.Empty;
+        public string DancerAVrmaPath { get; set; } = string.Empty;
+        public string DancerBVrmaPath { get; set; } = string.Empty;
     }
 
     public sealed class DancePracticeState

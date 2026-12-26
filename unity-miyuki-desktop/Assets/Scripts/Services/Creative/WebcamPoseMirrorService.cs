@@ -26,6 +26,7 @@ namespace JoyfulPascal.Desktop.Creative
     public sealed class UdpWebcamPoseProvider : IWebcamPoseProvider
     {
         public const int MaxUdpPacketBytes = 16 * 1024;
+        public const int UdpReceiveBufferBytes = 256 * 1024;
         public const string SessionTokenEnvVar = "MIYUKI_WEBCAM_TOKEN";
 
         private readonly object _frameGate = new object();
@@ -58,6 +59,7 @@ namespace JoyfulPascal.Desktop.Creative
             try
             {
                 _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                _udp.Client.ReceiveBufferSize = UdpReceiveBufferBytes;
                 _boundPort = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
                 _sessionToken = !string.IsNullOrWhiteSpace(explicitSessionToken)
                     ? explicitSessionToken.Trim()
@@ -95,9 +97,21 @@ namespace JoyfulPascal.Desktop.Creative
                 return false;
             }
 
+            string trimmedSource = string.IsNullOrWhiteSpace(source) ? "0" : source.Trim();
+            bool isWebcamIndex = int.TryParse(trimmedSource, NumberStyles.Integer, CultureInfo.InvariantCulture, out int camIdx) && camIdx >= 0;
+            bool isSynthetic = string.Equals(trimmedSource, "synthetic", StringComparison.OrdinalIgnoreCase);
+            if (!isWebcamIndex && !isSynthetic &&
+                (trimmedSource.StartsWith("-", StringComparison.Ordinal) ||
+                 trimmedSource.Contains("..", StringComparison.Ordinal)))
+            {
+                LastError = "Invalid webcam source argument.";
+                return false;
+            }
+
             try
             {
                 _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                _udp.Client.ReceiveBufferSize = UdpReceiveBufferBytes;
                 int port = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
                 _boundPort = port;
                 _sessionToken = GenerateSessionTokenHex();
@@ -114,7 +128,7 @@ namespace JoyfulPascal.Desktop.Creative
                 psi.Environment[SessionTokenEnvVar] = _sessionToken;
                 psi.ArgumentList.Add(scriptPath);
                 psi.ArgumentList.Add("--source");
-                psi.ArgumentList.Add(string.IsNullOrWhiteSpace(source) ? "0" : source.Trim());
+                psi.ArgumentList.Add(trimmedSource);
                 psi.ArgumentList.Add("--udp-host");
                 psi.ArgumentList.Add("127.0.0.1");
                 psi.ArgumentList.Add("--udp-port");
@@ -276,9 +290,15 @@ namespace JoyfulPascal.Desktop.Creative
 
             var f = new LivePoseFrame();
             if (root.TryGetValue("timestampMs", out object tsObj) && tsObj is long tsLong) f.TimestampMs = tsLong;
+            if (root.TryGetValue("schemaVersion", out object svObj) && svObj is long svLong) f.SchemaVersion = (int)svLong;
             if (root.TryGetValue("hipsOffset", out object hipsObj) && hipsObj is List<object> hipsList && hipsList.Count >= 3)
             {
                 f.HipsOffset = new Vector3(ToFloat(hipsList[0]), ToFloat(hipsList[1]), ToFloat(hipsList[2]));
+            }
+            if (root.TryGetValue("stanceFeet", out object stObj) && stObj is Dictionary<string, object> stMap)
+            {
+                if (stMap.TryGetValue("left", out object lObj) && lObj is bool lb) f.LeftFootStance = lb;
+                if (stMap.TryGetValue("right", out object rObj) && rObj is bool rb) f.RightFootStance = rb;
             }
             if (root.TryGetValue("bones", out object bonesObj) && bonesObj is Dictionary<string, object> bonesMap)
             {
@@ -286,6 +306,7 @@ namespace JoyfulPascal.Desktop.Creative
                 {
                     if (kvp.Value is not List<object> qList || qList.Count < 4) continue;
                     if (!Enum.TryParse(kvp.Key, ignoreCase: true, out HumanBodyBones boneId)) continue;
+                    if (boneId == HumanBodyBones.LastBone) continue;
                     var q = new Quaternion(ToFloat(qList[0]), ToFloat(qList[1]), ToFloat(qList[2]), ToFloat(qList[3]));
                     float lenSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
                     if (lenSq > 1e-8f) f.BoneLocalRotations[boneId] = Quaternion.Normalize(q);
@@ -296,7 +317,32 @@ namespace JoyfulPascal.Desktop.Creative
                 f.BlinkLeft = ReadExpr(exprMap, "blinkLeft");
                 f.BlinkRight = ReadExpr(exprMap, "blinkRight");
                 f.Aa = ReadExpr(exprMap, "aa");
+                f.Ih = ReadExpr(exprMap, "ih");
+                f.Ou = ReadExpr(exprMap, "ou");
+                f.Ee = ReadExpr(exprMap, "ee");
                 f.Oh = ReadExpr(exprMap, "oh");
+                f.Happy = ReadExpr(exprMap, "happy");
+                f.Surprised = ReadExpr(exprMap, "surprised");
+                f.Relaxed = ReadExpr(exprMap, "relaxed");
+                foreach (var kvp in exprMap)
+                {
+                    if (Arkit52BlendShapeRemapper.TryMatchCanonicalArkit52Name(kvp.Key, out string canonical))
+                    {
+                        f.Arkit52Weights ??= new Dictionary<string, float>(52, StringComparer.Ordinal);
+                        f.Arkit52Weights[canonical] = Mathf.Clamp01(ToFloat(kvp.Value));
+                    }
+                }
+            }
+            if (root.TryGetValue("arkit52", out object arkitObj) && arkitObj is Dictionary<string, object> arkitMap && arkitMap.Count > 0)
+            {
+                f.Arkit52Weights ??= new Dictionary<string, float>(52, StringComparer.Ordinal);
+                foreach (var kvp in arkitMap)
+                {
+                    if (Arkit52BlendShapeRemapper.TryMatchCanonicalArkit52Name(kvp.Key, out string canonical))
+                    {
+                        f.Arkit52Weights[canonical] = Mathf.Clamp01(ToFloat(kvp.Value));
+                    }
+                }
             }
             frame = f;
             return true;
@@ -374,8 +420,11 @@ namespace JoyfulPascal.Desktop.Creative
     /// </summary>
     public sealed class WebcamPoseMirrorService : ILivePoseOverrideProvider, IDisposable
     {
+        public const float VramBurstLeaseEstimatedGb = 1.8f;
+
         private static readonly (HumanBodyBones left, HumanBodyBones right)[] SagittalSwapPairs =
         {
+            // 8 Body limb pairs
             (HumanBodyBones.LeftShoulder, HumanBodyBones.RightShoulder),
             (HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm),
             (HumanBodyBones.LeftLowerArm, HumanBodyBones.RightLowerArm),
@@ -383,20 +432,37 @@ namespace JoyfulPascal.Desktop.Creative
             (HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg),
             (HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg),
             (HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot),
-            (HumanBodyBones.LeftToes, HumanBodyBones.RightToes)
+            (HumanBodyBones.LeftToes, HumanBodyBones.RightToes),
+            // 15 Finger pairs (30 finger bones)
+            (HumanBodyBones.LeftThumbProximal, HumanBodyBones.RightThumbProximal),
+            (HumanBodyBones.LeftThumbIntermediate, HumanBodyBones.RightThumbIntermediate),
+            (HumanBodyBones.LeftThumbDistal, HumanBodyBones.RightThumbDistal),
+            (HumanBodyBones.LeftIndexProximal, HumanBodyBones.RightIndexProximal),
+            (HumanBodyBones.LeftIndexIntermediate, HumanBodyBones.RightIndexIntermediate),
+            (HumanBodyBones.LeftIndexDistal, HumanBodyBones.RightIndexDistal),
+            (HumanBodyBones.LeftMiddleProximal, HumanBodyBones.RightMiddleProximal),
+            (HumanBodyBones.LeftMiddleIntermediate, HumanBodyBones.RightMiddleIntermediate),
+            (HumanBodyBones.LeftMiddleDistal, HumanBodyBones.RightMiddleDistal),
+            (HumanBodyBones.LeftRingProximal, HumanBodyBones.RightRingProximal),
+            (HumanBodyBones.LeftRingIntermediate, HumanBodyBones.RightRingIntermediate),
+            (HumanBodyBones.LeftRingDistal, HumanBodyBones.RightRingDistal),
+            (HumanBodyBones.LeftLittleProximal, HumanBodyBones.RightLittleProximal),
+            (HumanBodyBones.LeftLittleIntermediate, HumanBodyBones.RightLittleIntermediate),
+            (HumanBodyBones.LeftLittleDistal, HumanBodyBones.RightLittleDistal)
         };
 
-        private static readonly HashSet<HumanBodyBones> SagittalSwappedSet = new HashSet<HumanBodyBones>
+        private static readonly HashSet<HumanBodyBones> SagittalSwappedSet = BuildSagittalSwappedSet();
+
+        private static HashSet<HumanBodyBones> BuildSagittalSwappedSet()
         {
-            HumanBodyBones.LeftShoulder, HumanBodyBones.RightShoulder,
-            HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm,
-            HumanBodyBones.LeftLowerArm, HumanBodyBones.RightLowerArm,
-            HumanBodyBones.LeftHand, HumanBodyBones.RightHand,
-            HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg,
-            HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg,
-            HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot,
-            HumanBodyBones.LeftToes, HumanBodyBones.RightToes
-        };
+            var set = new HashSet<HumanBodyBones>();
+            for (int i = 0; i < SagittalSwapPairs.Length; i++)
+            {
+                set.Add(SagittalSwapPairs[i].left);
+                set.Add(SagittalSwapPairs[i].right);
+            }
+            return set;
+        }
 
         private readonly MiyukiUnityBridge _bridge;
         private readonly MiyukiDanceController _danceController;
@@ -404,12 +470,18 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly bool _ownsProvider;
         private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
+        private readonly IGpuVramBudgetScheduler _vramScheduler;
+        private IVramLease _activeVramLease;
+        private CancellationTokenSource _vramLeaseCts;
 
         private readonly WebcamMirrorState _mirrorState = new WebcamMirrorState();
         private readonly DancePracticeState _practiceState = new DancePracticeState();
         private readonly LivePoseFrame _mirroredScratch = new LivePoseFrame();
         private readonly LivePoseFrame _smoothedScratch = new LivePoseFrame();
+        private readonly List<HumanBodyBones> _staleBonesScratch = new List<HumanBodyBones>(32);
+        private readonly List<string> _staleKeysScratch = new List<string>(52);
         private readonly object _mirrorGate = new object();
+        private int _mirrorSessionSeq;
 
         private LivePoseFrame _latestRawFrame;
         private bool _hasSmoothedFrame;
@@ -425,7 +497,8 @@ namespace JoyfulPascal.Desktop.Creative
             MiyukiUnityBridge bridge,
             IWebcamPoseProvider poseProvider = null,
             CompanionEventBus eventBus = null,
-            ISystemClock clock = null)
+            ISystemClock clock = null,
+            IGpuVramBudgetScheduler vramScheduler = null)
         {
             _bridge = bridge;
             _danceController = bridge != null ? bridge.DanceController : null;
@@ -433,6 +506,7 @@ namespace JoyfulPascal.Desktop.Creative
             _ownsProvider = poseProvider == null;
             _eventBus = eventBus;
             _clock = clock ?? new SystemClock();
+            _vramScheduler = vramScheduler;
 
             _provider.OnPoseFrameReceived += HandleIncomingFrame;
             _bridge?.SetLivePoseOverrideProvider(this);
@@ -466,45 +540,325 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed) return false;
             int clampedFps = Math.Clamp(fps, 10, 60);
+            int mySeq;
+            lock (_mirrorGate)
+            {
+                if (_disposed) return false;
+                mySeq = ++_mirrorSessionSeq;
+            }
+            ReleaseVramLeaseSafe();
+
+            CancellationTokenSource leaseCts = null;
+            Task<IVramLease> leaseTask = null;
+            IVramLease immediateLease = null;
+            if (_vramScheduler != null)
+            {
+                leaseCts = new CancellationTokenSource();
+                leaseTask = _vramScheduler.AcquireSlot3BurstAsync(
+                    ownerTag: "WebcamMocap2",
+                    estimatedGb: VramBurstLeaseEstimatedGb,
+                    priority: VramLeasePriority.High,
+                    ct: leaseCts.Token);
+                if (leaseTask.IsCompletedSuccessfully)
+                {
+                    immediateLease = leaseTask.Result;
+                }
+            }
+
             bool mirrorFlip;
             lock (_mirrorGate)
             {
+                if (_disposed || _mirrorSessionSeq != mySeq)
+                {
+                    SafeExecution.TryBestEffort(() => immediateLease?.Dispose());
+                    SafeExecution.TryBestEffort(() => leaseCts?.Cancel());
+                    SafeExecution.TryBestEffort(() => leaseCts?.Dispose());
+                    return false;
+                }
+                _vramLeaseCts = leaseCts;
+                _activeVramLease = immediateLease;
                 _mirrorState.LastError = string.Empty;
                 _mirrorState.FramesReceived = 0;
+                _mirrorState.ActiveBoneCount = 0;
+                _mirrorState.ActiveFingerBoneCount = 0;
+                _mirrorState.ActiveArkit52Count = 0;
                 _mirrorState.Fps = clampedFps;
+                _mirrorState.VramBurstLeaseActive = immediateLease != null;
                 mirrorFlip = _mirrorState.MirrorFlip;
                 _activeRecordNpzPath = recordNpzPath;
             }
             _provider.MirrorFlip = mirrorFlip;
 
             bool started = _provider.Start(source, clampedFps, recordNpzPath);
+            bool abortedMidStart = false;
             string statusMsg;
             lock (_mirrorGate)
             {
-                _mirrorState.IsStreaming = started;
-                _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
-                if (!started)
+                if (_disposed || _mirrorSessionSeq != mySeq)
                 {
-                    _mirrorState.LastError = _provider.LastError;
+                    abortedMidStart = started;
+                    _mirrorState.IsStreaming = false;
+                    _mirrorState.IsRecording = false;
+                    _mirrorState.VramBurstLeaseActive = false;
+                    statusMsg = "Webcam mirror cancelled.";
                 }
-                statusMsg = started ? "Webcam mirror live." : _mirrorState.LastError;
+                else
+                {
+                    _mirrorState.IsStreaming = started;
+                    _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
+                    _mirrorState.VramBurstLeaseActive = started && _activeVramLease != null;
+                    if (!started)
+                    {
+                        _mirrorState.LastError = _provider.LastError;
+                    }
+                    statusMsg = started ? "Webcam mirror live (30-Finger + ARKit-52)." : _mirrorState.LastError;
+                }
+            }
+            if (!started || abortedMidStart)
+            {
+                if (abortedMidStart) _provider.Stop();
+                ReleaseVramLeaseSafe();
+                if (abortedMidStart) return false;
+            }
+            else if (leaseTask != null && immediateLease == null)
+            {
+                AttachPendingVramLeaseAsync(leaseTask, leaseCts, mySeq).SafeFireAndForget(nameof(AttachPendingVramLeaseAsync));
             }
             _eventBus?.Publish(new CreativeStudioStateChangedEvent(statusMsg));
             return started;
+        }
+
+        /// <summary>
+        /// Awaits Slot-3 VRAM burst acquisition (including async Slot-2 brain parking on 8 GB profiles)
+        /// before starting the webcam pose streamer, guaranteeing deterministic VRAM budget compliance.
+        /// </summary>
+        public async Task<bool> StartMirrorAsync(
+            string source = "0",
+            int fps = 30,
+            string recordNpzPath = null,
+            CancellationToken ct = default)
+        {
+            if (_disposed) return false;
+            int clampedFps = Math.Clamp(fps, 10, 60);
+            int mySeq;
+            lock (_mirrorGate)
+            {
+                if (_disposed) return false;
+                mySeq = ++_mirrorSessionSeq;
+            }
+            ReleaseVramLeaseSafe();
+
+            CancellationTokenSource leaseCts = null;
+            IVramLease acquiredLease = null;
+            if (_vramScheduler != null)
+            {
+                leaseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                CancellationToken leaseToken = leaseCts.Token;
+                lock (_mirrorGate)
+                {
+                    if (_disposed || _mirrorSessionSeq != mySeq)
+                    {
+                        SafeExecution.TryBestEffort(() => leaseCts.Dispose());
+                        return false;
+                    }
+                    _vramLeaseCts = leaseCts;
+                }
+                try
+                {
+                    acquiredLease = await _vramScheduler.AcquireSlot3BurstAsync(
+                        ownerTag: "WebcamMocap2",
+                        estimatedGb: VramBurstLeaseEstimatedGb,
+                        priority: VramLeasePriority.High,
+                        ct: leaseToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    ReleaseVramLeaseIfOwned(leaseCts);
+                    return false;
+                }
+                catch (ObjectDisposedException)
+                {
+                    ReleaseVramLeaseIfOwned(leaseCts);
+                    return false;
+                }
+            }
+
+            bool mirrorFlip;
+            bool leaseAccepted = false;
+            try
+            {
+                lock (_mirrorGate)
+                {
+                    if (_disposed || _mirrorSessionSeq != mySeq ||
+                        (leaseCts != null && !ReferenceEquals(_vramLeaseCts, leaseCts)))
+                    {
+                        return false;
+                    }
+                    _activeVramLease = acquiredLease;
+                    leaseAccepted = true;
+                    _mirrorState.LastError = string.Empty;
+                    _mirrorState.FramesReceived = 0;
+                    _mirrorState.ActiveBoneCount = 0;
+                    _mirrorState.ActiveFingerBoneCount = 0;
+                    _mirrorState.ActiveArkit52Count = 0;
+                    _mirrorState.Fps = clampedFps;
+                    _mirrorState.VramBurstLeaseActive = acquiredLease != null;
+                    mirrorFlip = _mirrorState.MirrorFlip;
+                    _activeRecordNpzPath = recordNpzPath;
+                }
+            }
+            finally
+            {
+                if (!leaseAccepted && acquiredLease != null)
+                {
+                    SafeExecution.TryBestEffort(() => acquiredLease.Dispose());
+                }
+            }
+
+            _provider.MirrorFlip = mirrorFlip;
+
+            bool started = _provider.Start(source, clampedFps, recordNpzPath);
+            bool abortedMidStart = false;
+            string statusMsg;
+            lock (_mirrorGate)
+            {
+                if (_disposed || _mirrorSessionSeq != mySeq)
+                {
+                    abortedMidStart = started;
+                    _mirrorState.IsStreaming = false;
+                    _mirrorState.IsRecording = false;
+                    _mirrorState.VramBurstLeaseActive = false;
+                    statusMsg = "Webcam mirror cancelled.";
+                }
+                else
+                {
+                    _mirrorState.IsStreaming = started;
+                    _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
+                    _mirrorState.VramBurstLeaseActive = started && _activeVramLease != null;
+                    if (!started)
+                    {
+                        _mirrorState.LastError = _provider.LastError;
+                    }
+                    statusMsg = started ? "Webcam mirror live (30-Finger + ARKit-52)." : _mirrorState.LastError;
+                }
+            }
+            if (!started || abortedMidStart)
+            {
+                if (abortedMidStart) _provider.Stop();
+                ReleaseVramLeaseIfOwned(leaseCts);
+                if (abortedMidStart) return false;
+            }
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent(statusMsg));
+            return started;
+        }
+
+        private async Task AttachPendingVramLeaseAsync(Task<IVramLease> leaseTask, CancellationTokenSource ownerCts, int sessionSeq)
+        {
+            IVramLease acquired = null;
+            try
+            {
+                acquired = await leaseTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            bool keepLease = false;
+            lock (_mirrorGate)
+            {
+                if (!_disposed && _mirrorSessionSeq == sessionSeq && _mirrorState.IsStreaming &&
+                    ReferenceEquals(_vramLeaseCts, ownerCts))
+                {
+                    _activeVramLease = acquired;
+                    _mirrorState.VramBurstLeaseActive = acquired != null;
+                    keepLease = true;
+                }
+            }
+            if (!keepLease && acquired != null)
+            {
+                SafeExecution.TryBestEffort(() => acquired.Dispose());
+            }
         }
 
         public void StopMirror()
         {
             lock (_mirrorGate)
             {
+                _mirrorSessionSeq++;
                 _mirrorState.IsStreaming = false;
                 _mirrorState.IsRecording = false;
+                _mirrorState.ActiveBoneCount = 0;
+                _mirrorState.ActiveFingerBoneCount = 0;
+                _mirrorState.ActiveArkit52Count = 0;
+                _mirrorState.LeftFootStance = false;
+                _mirrorState.RightFootStance = false;
+                _mirrorState.VramBurstLeaseActive = false;
                 _latestRawFrame = null;
                 _hasSmoothedFrame = false;
                 _lastSmoothedSourceTimestamp = -1L;
             }
+            ReleaseVramLeaseSafe();
             _provider.Stop();
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Webcam mirror stopped."));
+        }
+
+        private void ReleaseVramLeaseIfOwned(CancellationTokenSource expectedCts)
+        {
+            if (expectedCts == null)
+            {
+                ReleaseVramLeaseSafe();
+                return;
+            }
+            IVramLease leaseToRelease = null;
+            CancellationTokenSource ctsToCancel = null;
+            lock (_mirrorGate)
+            {
+                if (ReferenceEquals(_vramLeaseCts, expectedCts))
+                {
+                    leaseToRelease = _activeVramLease;
+                    _activeVramLease = null;
+                    ctsToCancel = _vramLeaseCts;
+                    _vramLeaseCts = null;
+                    _mirrorState.VramBurstLeaseActive = false;
+                }
+            }
+            if (ctsToCancel != null)
+            {
+                SafeExecution.TryBestEffort(() => ctsToCancel.Cancel());
+                SafeExecution.TryBestEffort(() => ctsToCancel.Dispose());
+            }
+            if (leaseToRelease != null)
+            {
+                SafeExecution.TryBestEffort(() => leaseToRelease.Dispose());
+            }
+        }
+
+        private void ReleaseVramLeaseSafe()
+        {
+            IVramLease leaseToRelease;
+            CancellationTokenSource ctsToCancel;
+            lock (_mirrorGate)
+            {
+                leaseToRelease = _activeVramLease;
+                _activeVramLease = null;
+                ctsToCancel = _vramLeaseCts;
+                _vramLeaseCts = null;
+                _mirrorState.VramBurstLeaseActive = false;
+            }
+            if (ctsToCancel != null)
+            {
+                SafeExecution.TryBestEffort(() => ctsToCancel.Cancel());
+                SafeExecution.TryBestEffort(() => ctsToCancel.Dispose());
+            }
+            if (leaseToRelease != null)
+            {
+                SafeExecution.TryBestEffort(() => leaseToRelease.Dispose());
+            }
         }
 
         public bool TrySampleLivePose(out LivePoseFrame frame)
@@ -582,6 +936,9 @@ namespace JoyfulPascal.Desktop.Creative
             dst.Surprised = src.Surprised;
             dst.Relaxed = src.Relaxed;
             dst.TimestampMs = src.TimestampMs;
+            dst.SchemaVersion = src.SchemaVersion;
+            dst.LeftFootStance = src.LeftFootStance;
+            dst.RightFootStance = src.RightFootStance;
             dst.BoneLocalRotations.Clear();
             foreach (var kvp in src.BoneLocalRotations) dst.BoneLocalRotations[kvp.Key] = kvp.Value;
             if (src.ExpressionWeights != null && src.ExpressionWeights.Count > 0)
@@ -594,9 +951,19 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 dst.ExpressionWeights.Clear();
             }
+            if (src.Arkit52Weights != null && src.Arkit52Weights.Count > 0)
+            {
+                dst.Arkit52Weights ??= new Dictionary<string, float>(52, StringComparer.Ordinal);
+                dst.Arkit52Weights.Clear();
+                foreach (var kvp in src.Arkit52Weights) dst.Arkit52Weights[kvp.Key] = kvp.Value;
+            }
+            else if (dst.Arkit52Weights != null)
+            {
+                dst.Arkit52Weights.Clear();
+            }
         }
 
-        private static void SmoothPoseFrameTowards(LivePoseFrame cur, LivePoseFrame target, float baseAlpha)
+        private void SmoothPoseFrameTowards(LivePoseFrame cur, LivePoseFrame target, float baseAlpha)
         {
             float hipsSpeed = Vector3.Distance(cur.HipsOffset, target.HipsOffset);
             float posAlpha = Mathf.Clamp(baseAlpha + hipsSpeed * 3.5f, 0.25f, 0.90f);
@@ -614,6 +981,23 @@ namespace JoyfulPascal.Desktop.Creative
             cur.Surprised = Mathf.Lerp(cur.Surprised, target.Surprised, exprAlpha);
             cur.Relaxed = Mathf.Lerp(cur.Relaxed, target.Relaxed, exprAlpha);
             cur.TimestampMs = target.TimestampMs;
+            cur.SchemaVersion = target.SchemaVersion;
+            cur.LeftFootStance = target.LeftFootStance;
+            cur.RightFootStance = target.RightFootStance;
+
+            // Always evict stale bones omitted in the latest frame (e.g. left fingers omitted then right fingers omitted)
+            _staleBonesScratch.Clear();
+            foreach (var kvp in cur.BoneLocalRotations)
+            {
+                if (!target.BoneLocalRotations.ContainsKey(kvp.Key))
+                {
+                    _staleBonesScratch.Add(kvp.Key);
+                }
+            }
+            for (int i = 0; i < _staleBonesScratch.Count; i++)
+            {
+                cur.BoneLocalRotations.Remove(_staleBonesScratch[i]);
+            }
 
             foreach (var kvp in target.BoneLocalRotations)
             {
@@ -633,11 +1017,41 @@ namespace JoyfulPascal.Desktop.Creative
             if (target.ExpressionWeights != null && target.ExpressionWeights.Count > 0)
             {
                 cur.ExpressionWeights ??= new Dictionary<string, float>(target.ExpressionWeights.Count, StringComparer.OrdinalIgnoreCase);
+                _staleKeysScratch.Clear();
+                foreach (var kvp in cur.ExpressionWeights)
+                {
+                    if (!target.ExpressionWeights.ContainsKey(kvp.Key)) _staleKeysScratch.Add(kvp.Key);
+                }
+                for (int i = 0; i < _staleKeysScratch.Count; i++) cur.ExpressionWeights.Remove(_staleKeysScratch[i]);
                 foreach (var kvp in target.ExpressionWeights)
                 {
                     float prev = cur.ExpressionWeights.TryGetValue(kvp.Key, out float oldVal) ? oldVal : kvp.Value;
                     cur.ExpressionWeights[kvp.Key] = Mathf.Lerp(prev, kvp.Value, exprAlpha);
                 }
+            }
+            else if (cur.ExpressionWeights != null)
+            {
+                cur.ExpressionWeights.Clear();
+            }
+
+            if (target.Arkit52Weights != null && target.Arkit52Weights.Count > 0)
+            {
+                cur.Arkit52Weights ??= new Dictionary<string, float>(52, StringComparer.Ordinal);
+                _staleKeysScratch.Clear();
+                foreach (var kvp in cur.Arkit52Weights)
+                {
+                    if (!target.Arkit52Weights.ContainsKey(kvp.Key)) _staleKeysScratch.Add(kvp.Key);
+                }
+                for (int i = 0; i < _staleKeysScratch.Count; i++) cur.Arkit52Weights.Remove(_staleKeysScratch[i]);
+                foreach (var kvp in target.Arkit52Weights)
+                {
+                    float prev = cur.Arkit52Weights.TryGetValue(kvp.Key, out float oldVal) ? oldVal : kvp.Value;
+                    cur.Arkit52Weights[kvp.Key] = Mathf.Lerp(prev, kvp.Value, exprAlpha);
+                }
+            }
+            else if (cur.Arkit52Weights != null)
+            {
+                cur.Arkit52Weights.Clear();
             }
         }
 
@@ -657,6 +1071,9 @@ namespace JoyfulPascal.Desktop.Creative
             dst.Surprised = src.Surprised;
             dst.Relaxed = src.Relaxed;
             dst.TimestampMs = src.TimestampMs;
+            dst.SchemaVersion = src.SchemaVersion;
+            dst.LeftFootStance = src.RightFootStance;
+            dst.RightFootStance = src.LeftFootStance;
 
             dst.BoneLocalRotations.Clear();
             for (int i = 0; i < SagittalSwapPairs.Length; i++)
@@ -689,12 +1106,30 @@ namespace JoyfulPascal.Desktop.Creative
                     string key = kvp.Key;
                     if (string.Equals(key, "blinkLeft", StringComparison.OrdinalIgnoreCase)) key = "blinkRight";
                     else if (string.Equals(key, "blinkRight", StringComparison.OrdinalIgnoreCase)) key = "blinkLeft";
+                    else if (Arkit52BlendShapeRemapper.TryGetMirroredArkit52Key(key, out string mirroredKey)) key = mirroredKey;
                     dst.ExpressionWeights[key] = kvp.Value;
                 }
             }
             else if (dst.ExpressionWeights != null)
             {
                 dst.ExpressionWeights.Clear();
+            }
+
+            if (src.Arkit52Weights != null && src.Arkit52Weights.Count > 0)
+            {
+                dst.Arkit52Weights ??= new Dictionary<string, float>(52, StringComparer.Ordinal);
+                dst.Arkit52Weights.Clear();
+                foreach (var kvp in src.Arkit52Weights)
+                {
+                    string key = Arkit52BlendShapeRemapper.TryGetMirroredArkit52Key(kvp.Key, out string mirrored)
+                        ? mirrored
+                        : kvp.Key;
+                    dst.Arkit52Weights[key] = kvp.Value;
+                }
+            }
+            else if (dst.Arkit52Weights != null)
+            {
+                dst.Arkit52Weights.Clear();
             }
         }
 
@@ -977,6 +1412,138 @@ namespace JoyfulPascal.Desktop.Creative
                 _latestRawFrame = frame;
                 _mirrorState.FramesReceived++;
                 _mirrorState.LastFrameTimestampMs = frame.TimestampMs > 0 ? frame.TimestampMs : _clock.UtcNowMs;
+                _mirrorState.ActiveBoneCount = frame.BoneLocalRotations != null ? frame.BoneLocalRotations.Count : 0;
+                _mirrorState.ActiveFingerBoneCount = frame.FingerBoneCount;
+                _mirrorState.ActiveArkit52Count = frame.Arkit52Weights != null ? frame.Arkit52Weights.Count : 0;
+                _mirrorState.LeftFootStance = frame.LeftFootStance;
+                _mirrorState.RightFootStance = frame.RightFootStance;
+            }
+        }
+
+        /// <summary>
+        /// Parses and validates an offline 2-person duet manifest produced by `video_to_vrma.py --duet`.
+        /// Enforces safe path validation (rejecting directory traversal) and returns clean Dancer A/B paths.
+        /// </summary>
+        public static bool TryLoadDuetManifest(string manifestJsonPath, out DuetStageManifest manifest, out string error)
+        {
+            manifest = null;
+            error = string.Empty;
+            if (string.IsNullOrWhiteSpace(manifestJsonPath) || manifestJsonPath.Contains("..", StringComparison.Ordinal))
+            {
+                error = "Invalid duet manifest path.";
+                return false;
+            }
+            if (!File.Exists(manifestJsonPath))
+            {
+                error = "Duet manifest file not found.";
+                return false;
+            }
+            try
+            {
+                string raw = File.ReadAllText(manifestJsonPath, Encoding.UTF8);
+                if (raw.Length > 128 * 1024 ||
+                    !MiniJson.TryDeserialize(raw, out object rootObj, out _, allowNonFiniteLiterals: false) ||
+                    rootObj is not Dictionary<string, object> root)
+                {
+                    error = "Malformed duet manifest JSON.";
+                    return false;
+                }
+                if (!root.TryGetValue("dancers", out object dancersObj) || dancersObj is not List<object> dancersList || dancersList.Count < 2)
+                {
+                    error = "Duet manifest must list at least 2 dancers.";
+                    return false;
+                }
+
+                string manifestDir = Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(manifestJsonPath)) ?? string.Empty);
+                string scopedDirPrefix = manifestDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                    ? manifestDir
+                    : manifestDir + Path.DirectorySeparatorChar;
+
+                bool TryResolveScopedAsset(string candidate, string[] allowedExts, out string safeFullPath)
+                {
+                    safeFullPath = string.Empty;
+                    if (string.IsNullOrWhiteSpace(candidate)) return false;
+                    string raw = candidate.Trim();
+                    if (raw.Contains("..", StringComparison.Ordinal) ||
+                        raw.StartsWith("\\\\", StringComparison.Ordinal) ||
+                        raw.StartsWith("//", StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    string full;
+                    try
+                    {
+                        full = Path.IsPathRooted(raw) ? Path.GetFullPath(raw) : Path.GetFullPath(Path.Combine(manifestDir, raw));
+                    }
+                    catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+                    {
+                        return false;
+                    }
+                    if (Uri.TryCreate(full, UriKind.Absolute, out Uri parsedUri) && parsedUri.IsUnc) return false;
+                    if (!full.StartsWith(scopedDirPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+                    string ext = Path.GetExtension(full);
+                    bool extOk = false;
+                    for (int e = 0; e < allowedExts.Length; e++)
+                    {
+                        if (string.Equals(ext, allowedExts[e], StringComparison.OrdinalIgnoreCase)) { extOk = true; break; }
+                    }
+                    if (!extOk || !File.Exists(full)) return false;
+                    safeFullPath = full;
+                    return true;
+                }
+
+                string[] vrmaExts = { ".vrma" };
+                string[] audioExts = { ".wav", ".mp3", ".ogg" };
+                string ResolveSafeVrma(Dictionary<string, object> entry)
+                {
+                    string p = entry.TryGetValue("vrmaPath", out object po) && po is string ps ? ps.Trim() : string.Empty;
+                    string fn = entry.TryGetValue("fileName", out object fo) && fo is string fs ? fs.Trim() : string.Empty;
+                    if (TryResolveScopedAsset(p, vrmaExts, out string resolvedAbs)) return resolvedAbs;
+                    if (!string.IsNullOrEmpty(fn) && !fn.Contains("..", StringComparison.Ordinal) &&
+                        !fn.Contains('/', StringComparison.Ordinal) && !fn.Contains('\\', StringComparison.Ordinal) &&
+                        TryResolveScopedAsset(fn, vrmaExts, out string resolvedRel))
+                    {
+                        return resolvedRel;
+                    }
+                    return string.Empty;
+                }
+
+                string pathA = dancersList[0] is Dictionary<string, object> dA ? ResolveSafeVrma(dA) : string.Empty;
+                string pathB = dancersList[1] is Dictionary<string, object> dB ? ResolveSafeVrma(dB) : string.Empty;
+                if (string.IsNullOrEmpty(pathA) || string.IsNullOrEmpty(pathB))
+                {
+                    error = "Duet manifest references missing or out-of-scope .vrma files.";
+                    return false;
+                }
+
+                string audioPath = string.Empty;
+                if (root.TryGetValue("pairedAudio", out object ao) && ao is string asStr)
+                {
+                    TryResolveScopedAsset(asStr, audioExts, out audioPath);
+                }
+                float minSep = root.TryGetValue("minSeparationMeters", out object so) && so is double sd && sd >= 0.35
+                    ? (float)sd : 0.55f;
+                float bpm = root.TryGetValue("bpm", out object bo) && bo is double bd && bd >= 40.0 && bd <= 240.0
+                    ? (float)bd : 120f;
+
+                manifest = new DuetStageManifest
+                {
+                    SchemaVersion = root.TryGetValue("schemaVersion", out object sv) && sv is long svl ? (int)svl : 2,
+                    Title = root.TryGetValue("title", out object to) && to is string ts ? ts.Trim() : Path.GetFileNameWithoutExtension(manifestJsonPath),
+                    Formation = "Duo",
+                    SyncPattern = root.TryGetValue("syncPattern", out object sp) && sp is string sps ? sps.Trim() : "Unison",
+                    MinSeparationMeters = minSep,
+                    Bpm = bpm,
+                    PairedAudioPath = audioPath,
+                    DancerAVrmaPath = pathA,
+                    DancerBVrmaPath = pathB
+                };
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                error = ex.Message;
+                return false;
             }
         }
 

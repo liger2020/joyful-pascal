@@ -1339,7 +1339,7 @@ class MainScreenViewModel(
   fun setDanceMirror(mirrored: Boolean) = rosterAndDanceDelegate.setDanceMirror(mirrored)
   fun setPracticeTempo(tempo: Float) = rosterAndDanceDelegate.setPracticeTempo(tempo)
   fun startDancePractice(countInStepMs: Long = 500L) { dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for dance practice."); rosterAndDanceDelegate.startDancePractice(countInStepMs) }
-  fun stopDancePractice() = rosterAndDanceDelegate.stopDancePractice()
+  fun stopDancePractice() { interactivePlay.setLivePracticeMirrorEnabled(false); rosterAndDanceDelegate.stopDancePractice() }
   fun setPoseFrozen(frozen: Boolean) = rosterAndDanceDelegate.setPoseFrozen(frozen)
   fun snapPhotoDiaryEntry(
     customTitle: String = "",

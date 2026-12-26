@@ -45,6 +45,7 @@ def test_webcam_streamer_synthetic_udp_npz_and_rtmw3d_solve(tmp_path: Path):
     solved_npz = tmp_path / "webcam_solved.npz"
 
     recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 256 * 1024)
     recv_sock.bind(("127.0.0.1", 0))
     recv_sock.settimeout(2.0)
     port = recv_sock.getsockname()[1]
@@ -284,6 +285,7 @@ def test_webcam_streamer_embeds_env_session_token_without_cli_arg(monkeypatch: p
     monkeypatch.setenv("MIYUKI_WEBCAM_TOKEN", expected_token)
 
     recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 256 * 1024)
     recv_sock.bind(("127.0.0.1", 0))
     recv_sock.settimeout(2.0)
     port = recv_sock.getsockname()[1]

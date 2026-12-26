@@ -88,6 +88,8 @@ EXPECTED_BRIDGE_METHODS = [
     "setHoloChalkBoard",
     "clearHoloChalkBoard",
     "pointAtHoloChalk",
+    "setLivePoseFrame",
+    "clearLivePose",
 ]
 
 IMPORT_RE = re.compile(
@@ -497,10 +499,10 @@ def test_v8_es_module_unit_contracts() -> None:
       setVrmaDanceSpeed(Number.NaN);
       check('vrma_speed_nan', viewerState.vrmaDanceSpeed === 1.0, String(viewerState.vrmaDanceSpeed));
 
-      // 5. bridge.js (59 methods: 56 prior + C1 Socratic Holo-Chalk Board + sanitization/clamping)
+      // 5. bridge.js (61 methods: 59 prior + U5 Live Pose Mirror setLivePoseFrame/clearLivePose + sanitization/clamping)
       const bridge = createCompanionBridge();
       const expectedMethods = __EXPECTED_METHODS__;
-      check('bridge_method_count', expectedMethods.length === 59, String(expectedMethods.length));
+      check('bridge_method_count', expectedMethods.length === 61, String(expectedMethods.length));
       for (const m of expectedMethods) {
         check(`bridge_fn_${m}`, typeof bridge[m] === 'function');
       }
@@ -2991,7 +2993,7 @@ def test_c1_socratic_holo_chalk_board_in_real_v8() -> None:
 
         const bridge = createCompanionBridge();
         const expectedMethods = {json.dumps(EXPECTED_BRIDGE_METHODS)};
-        check('c1_bridge_59_methods', expectedMethods.length === 59 && expectedMethods.every((m) => typeof bridge[m] === 'function'));
+        check('c1_bridge_61_methods', expectedMethods.length === 61 && expectedMethods.every((m) => typeof bridge[m] === 'function'));
         check('c1_sanitize_side', sanitizeHighlightSide('PRO') === 'pro' && sanitizeHighlightSide('xss') === 'none');
 
         // 1. Invalid JSON rejected cleanly
@@ -3136,6 +3138,195 @@ def test_c1_socratic_holo_chalk_board_in_real_v8() -> None:
     payload = _extract_pre_json(dom, "c1-results")
     assert payload["failures"] == [], f"C1 Socratic Holo-Chalk Board V8 checks failed: {payload['failures']}"
     assert payload["passed"] == payload["total"] and payload["total"] >= 18
+
+
+def test_u5_live_pose_mirror_30_fingers_arkit52_and_u8_speech_arbiter_v8():
+    """Real headless Chrome V8 verification of U5 livePoseMirror.js (47 bones, 52 ARKit, U8 arbitration, reset, XSS/size guards)."""
+    runner_html = """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <pre id="u5-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createCompanionBridge } from './src/bridge.js';
+    import { viewerState, boneMap, boneInitQuats, skinnedMeshes, morphTargetsCurrent } from './src/state.js';
+    import { ARKIT52_CANONICAL_NAMES, detectArkit52FallbackAvailability } from './src/expressions.js';
+    import { getLivePoseTelemetry, LIVE_POSE_BONE_ALIASES } from './src/livePoseMirror.js';
+    import { updateProceduralAnimation } from './src/animationLoop.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(`${name}: ${detail}`);
+    }
+
+    async function run() {
+      try {
+        const bridge = createCompanionBridge();
+
+        // Build mock VRM humanoid with all 47 bones (17 body + 30 fingers) + ARKit-52 mesh
+        const normNodes = {};
+        const vrmBoneNames = [...new Set(Object.values(LIVE_POSE_BONE_ALIASES))];
+        for (const bn of vrmBoneNames) {
+          const n = new THREE.Object3D();
+          n.name = bn;
+          normNodes[bn] = n;
+          boneMap[bn] = n;
+          boneInitQuats[bn] = new THREE.Quaternion();
+        }
+        const mockVrm = {
+          meta: { metaVersion: '1' },
+          humanoid: {
+            autoUpdateHumanBones: false,
+            resetNormalizedPose() {
+              for (const n of Object.values(normNodes)) {
+                n.quaternion.identity();
+                n.position.set(0, 0, 0);
+              }
+            },
+            getNormalizedBoneNode(name) { return normNodes[name] || null; },
+            update() {},
+          },
+          expressionManager: {
+            expressions: [{ expressionName: 'happy' }, { expressionName: 'aa' }, { expressionName: 'blink' }],
+            values: {},
+            setValue(k, v) { this.values[k] = v; },
+          },
+          update() {},
+        };
+        const morphDict = {};
+        const morphInfl = [];
+        ARKIT52_CANONICAL_NAMES.forEach((name, idx) => {
+          morphDict[name] = idx;
+          morphInfl.push(0.0);
+        });
+        const mockMesh = {
+          isSkinnedMesh: true,
+          morphTargetDictionary: morphDict,
+          morphTargetInfluences: morphInfl,
+          userData: {},
+        };
+        viewerState.currentModelRoot = new THREE.Group();
+        viewerState.currentVRM = mockVrm;
+        viewerState.vrmaHipsRestNormPos = new THREE.Vector3(0, 0.94, 0);
+        skinnedMeshes.length = 0;
+        skinnedMeshes.push(mockMesh);
+        detectArkit52FallbackAvailability();
+        check('u5_arkit52_detected', viewerState.arkit52MorphCount === 52, String(viewerState.arkit52MorphCount));
+
+        // 1. Reject oversized >16 KB and XSS <script> payloads
+        check('u5_reject_xss', bridge.setLivePoseFrame('{"bones":{"<script>":[0,0,0,1]}}') === false);
+        check('u5_reject_oversized', bridge.setLivePoseFrame(' '.repeat(17000)) === false);
+
+        // 2. Apply full 47-bone (17 body + 30 fingers) + 52 ARKit frame
+        const bones47 = {
+          Hips: [0, 0, 0, 1], Spine: [0, 0, 0, 1], Chest: [0, 0, 0, 1], Neck: [0, 0, 0, 1], Head: [0, 0.08, 0, 0.9968],
+          LeftUpperArm: [0, 0, -0.3827, 0.9239], LeftLowerArm: [0, 0, 0, 1], LeftHand: [0, 0, 0, 1],
+          RightUpperArm: [0, 0, 0.3827, 0.9239], RightLowerArm: [0, 0, 0, 1], RightHand: [0, 0, 0, 1],
+          LeftUpperLeg: [0, 0, 0, 1], LeftLowerLeg: [0, 0, 0, 1], LeftFoot: [0, 0, 0, 1],
+          RightUpperLeg: [0, 0, 0, 1], RightLowerLeg: [0, 0, 0, 1], RightFoot: [0, 0, 0, 1],
+          LeftThumbProximal: [0, 0, 0.2588, 0.9659], LeftThumbIntermediate: [0, 0, 0.2588, 0.9659], LeftThumbDistal: [0, 0, 0.2588, 0.9659],
+          LeftIndexProximal: [0, 0, 0.2588, 0.9659], LeftIndexIntermediate: [0, 0, 0.2588, 0.9659], LeftIndexDistal: [0, 0, 0.2588, 0.9659],
+          LeftMiddleProximal: [0, 0, 0.2588, 0.9659], LeftMiddleIntermediate: [0, 0, 0.2588, 0.9659], LeftMiddleDistal: [0, 0, 0.2588, 0.9659],
+          LeftRingProximal: [0, 0, 0.5, 0.866], LeftRingIntermediate: [0, 0, 0.5, 0.866], LeftRingDistal: [0, 0, 0.5, 0.866],
+          LeftLittleProximal: [0, 0, 0.5, 0.866], LeftLittleIntermediate: [0, 0, 0.5, 0.866], LeftLittleDistal: [0, 0, 0.5, 0.866],
+          RightThumbProximal: [0, 0, -0.2588, 0.9659], RightThumbIntermediate: [0, 0, -0.2588, 0.9659], RightThumbDistal: [0, 0, -0.2588, 0.9659],
+          RightIndexProximal: [0, 0, -0.5, 0.866], RightIndexIntermediate: [0, 0, -0.5, 0.866], RightIndexDistal: [0, 0, -0.5, 0.866],
+          RightMiddleProximal: [0, 0, -0.2588, 0.9659], RightMiddleIntermediate: [0, 0, -0.2588, 0.9659], RightMiddleDistal: [0, 0, -0.2588, 0.9659],
+          RightRingProximal: [0, 0, -0.6, 0.8], RightRingIntermediate: [0, 0, -0.6, 0.8], RightRingDistal: [0, 0, -0.6, 0.8],
+          RightLittleProximal: [0, 0, -0.6, 0.8], RightLittleIntermediate: [0, 0, -0.6, 0.8], RightLittleDistal: [0, 0, -0.6, 0.8],
+        };
+        const arkit = Object.fromEntries(ARKIT52_CANONICAL_NAMES.map((n) => [n, 0.0]));
+        arkit.eyeBlinkLeft = 0.92;
+        arkit.jawOpen = 0.12;
+        arkit.mouthSmileRight = 0.82;
+        const ok = bridge.setLivePoseFrame(JSON.stringify({
+          type: 'live_pose', schemaVersion: 2, hipsOffset: [0.04, 0, 0], bones: bones47, arkit52: arkit
+        }));
+        check('u5_accept_47_bones_52_arkit', ok === true);
+        const tel = getLivePoseTelemetry();
+        check('u5_47_bones_30_fingers_counted', tel.boneCount === 47 && tel.fingerBoneCount === 30 && tel.hasArkit52 === true, JSON.stringify(tel));
+
+        bridge.setDanceMirror(false);
+        updateProceduralAnimation(0.016);
+        check('u5_finger_bone_applied', Math.abs(normNodes.rightIndexProximal.quaternion.z + 0.5) < 0.02, String(normNodes.rightIndexProximal.quaternion.z));
+        check('u5_arkit_eye_blink_applied', morphInfl[morphDict.eyeBlinkLeft] > 0.88, String(morphInfl[morphDict.eyeBlinkLeft]));
+        check('u5_arkit_smile_applied', morphInfl[morphDict.mouthSmileRight] > 0.78, String(morphInfl[morphDict.mouthSmileRight]));
+
+        // 3. Mirror mode swaps rightIndex -> leftIndex and eyeBlinkLeft -> eyeBlinkRight
+        bridge.setDanceMirror(true);
+        updateProceduralAnimation(0.016);
+        check('u5_mirror_swaps_finger', Math.abs(normNodes.leftIndexProximal.quaternion.z - 0.5) < 0.02, String(normNodes.leftIndexProximal.quaternion.z));
+        check('u5_mirror_swaps_arkit_blink', morphInfl[morphDict.eyeBlinkRight] > 0.88 && morphInfl[morphDict.eyeBlinkLeft] < 0.05);
+
+        // 4. U5 <-> U8 Speech Arbitration: live speech owns jawOpen while webcam keeps eyeBlinkRight intact
+        bridge.setSpeaking(true);
+        bridge.setSpeechArticulationFrame(JSON.stringify({ jo: 0.92, aa: 0.88 }));
+        for (let i = 0; i < 10; i++) updateProceduralAnimation(0.02);
+        check('u5_u8_speech_owns_jaw', morphInfl[morphDict.jawOpen] > 0.50, String(morphInfl[morphDict.jawOpen]));
+        check('u5_u8_webcam_keeps_blink', morphInfl[morphDict.eyeBlinkRight] > 0.85, String(morphInfl[morphDict.eyeBlinkRight]));
+        bridge.setSpeaking(false);
+
+        // 5. Omitting finger bones resets fingers cleanly (no sticky fingers)
+        bridge.setDanceMirror(false);
+        bridge.setLivePoseFrame(JSON.stringify({ bones: { Hips: [0, 0, 0, 1] }, arkit52: { eyeBlinkLeft: 0.0 } }));
+        updateProceduralAnimation(0.016);
+        check('u5_omitted_fingers_reset', Math.abs(normNodes.rightIndexProximal.quaternion.z) < 0.001, String(normNodes.rightIndexProximal.quaternion.z));
+
+        // 6. Severe thermal tier clears live pose mirror immediately
+        bridge.setLivePoseFrame(JSON.stringify({ bones: bones47, arkit52: arkit }));
+        bridge.setPerformanceTier('severe');
+        check('u5_severe_thermal_clears_live_pose', getLivePoseTelemetry().active === false);
+        check('u5_severe_thermal_blocks_new_frames', bridge.setLivePoseFrame(JSON.stringify({ bones: bones47 })) === false);
+        bridge.setPerformanceTier('nominal');
+
+        // 7. clearLivePose resets all bones & zeroed ARKit shapes
+        bridge.setLivePoseFrame(JSON.stringify({ bones: bones47, arkit52: arkit }));
+        updateProceduralAnimation(0.016);
+        bridge.clearLivePose();
+        check('u5_clear_resets_state_and_morphs',
+          getLivePoseTelemetry().active === false &&
+          morphInfl[morphDict.eyeBlinkLeft] === 0 &&
+          Math.abs(normNodes.rightIndexProximal.quaternion.z) < 0.001);
+
+        viewerState.currentVRM = null;
+        viewerState.currentModelRoot = null;
+        skinnedMeshes.length = 0;
+      } catch (err) {
+        results.total++;
+        results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+      }
+      document.getElementById('u5-results').textContent = JSON.stringify(results);
+    }
+
+    run();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u5_runner.html",
+        {"/__u5_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "u5-results")
+    assert payload["failures"] == [], f"U5 Live Pose Mirror V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 14
+
 
 
 

@@ -157,6 +157,16 @@ fun MainScreen(
     }
   }
 
+  val livePracticeMirrorPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (granted) {
+      viewModel.interactivePlay.setLivePracticeMirrorEnabled(true)
+    } else {
+      viewModel.interactivePlay.onGestureMirrorError("Camera permission required for opt-in Live Practice Mirror.")
+    }
+  }
+
   val requestMicVoice: () -> Unit = {
     val hasPerm = ContextCompat.checkSelfPermission(
       context,
@@ -191,6 +201,22 @@ fun MainScreen(
       }
     } else {
       viewModel.interactivePlay.setFrontCameraGestureMirrorEnabled(false)
+    }
+  }
+
+  val requestLivePracticeMirrorToggle: (Boolean) -> Unit = { enable ->
+    if (enable) {
+      val hasCameraPerm = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA
+      ) == PackageManager.PERMISSION_GRANTED
+      if (hasCameraPerm) {
+        viewModel.interactivePlay.setLivePracticeMirrorEnabled(true)
+      } else {
+        livePracticeMirrorPermissionLauncher.launch(Manifest.permission.CAMERA)
+      }
+    } else {
+      viewModel.interactivePlay.setLivePracticeMirrorEnabled(false)
     }
   }
 
@@ -253,7 +279,9 @@ fun MainScreen(
       isSevereThermal = state.performanceTier == "severe",
       onGestureDetected = viewModel.interactivePlay::onGestureMirrorDetected,
       onActiveChanged = viewModel.interactivePlay::onGestureMirrorActiveChanged,
-      onError = viewModel.interactivePlay::onGestureMirrorError
+      onError = viewModel.interactivePlay::onGestureMirrorError,
+      livePracticeMirrorEnabled = interactivePlayState.livePracticeMirrorEnabled && (state.isDancePracticeActive || state.danceCountInLabel != null),
+      onLivePoseFrame = viewModel.interactivePlay::onLivePracticeMirrorPoseFrame
     )
 
     Column(
@@ -318,7 +346,12 @@ fun MainScreen(
             onSelectTempo = viewModel::setPracticeTempo,
             onToggleMirror = viewModel::setDanceMirror,
             onToggleArDesk = requestArDeskMode,
-            onStopPractice = viewModel::stopDancePractice
+            onStopPractice = {
+              viewModel.interactivePlay.setLivePracticeMirrorEnabled(false)
+              viewModel.stopDancePractice()
+            },
+            isLivePracticeMirrorEnabled = interactivePlayState.livePracticeMirrorEnabled,
+            onToggleLivePracticeMirror = requestLivePracticeMirrorToggle
           )
         }
 

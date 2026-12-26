@@ -308,6 +308,187 @@ def process_single_item(
     return report
 
 
+def build_duet_manifest(
+    stem: str,
+    dancer_a_vrma: Path,
+    dancer_b_vrma: Path,
+    paired_audio: Optional[Path] = None,
+    min_separation_m: float = 0.55,
+    detected_bpm: Optional[float] = None,
+) -> Dict[str, object]:
+    """Builds a GroupDanceConfig-compatible Duo manifest pairing Dancer A and Dancer B .vrma files."""
+    return {
+        "schemaVersion": 2,
+        "type": "miyuki_duet_manifest",
+        "title": stem,
+        "formation": "Duo",
+        "syncPattern": "Unison",
+        "minSeparationMeters": round(float(min_separation_m), 4),
+        "bpm": round(float(detected_bpm), 2) if detected_bpm is not None else 120.0,
+        "pairedAudio": str(paired_audio.resolve()) if paired_audio is not None and paired_audio.exists() else None,
+        "dancers": [
+            {
+                "slot": 0,
+                "role": "dancerA",
+                "vrmaPath": str(dancer_a_vrma.resolve()),
+                "fileName": dancer_a_vrma.name,
+                "stageOffsetX": 0.0,
+                "bakedStageOffsetX": -0.42,
+            },
+            {
+                "slot": 1,
+                "role": "dancerB",
+                "vrmaPath": str(dancer_b_vrma.resolve()),
+                "fileName": dancer_b_vrma.name,
+                "stageOffsetX": 0.0,
+                "bakedStageOffsetX": 0.42,
+            },
+        ],
+    }
+
+
+def process_duet_item(
+    args: argparse.Namespace,
+    resolved_paths: Dict[str, Path],
+    video_path: Path,
+    output_base_vrma: Path,
+) -> Dict[str, object]:
+    """Orchestrates end-to-end offline 2-person duet extraction, anti-collision solve, and dual VRMA export."""
+    t_total_start = time.perf_counter()
+    output_base_vrma = output_base_vrma.resolve()
+    out_dir = output_base_vrma.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = output_base_vrma.stem
+
+    work_dir = (args.work_dir if args.work_dir is not None else out_dir / f"{stem}_duet_work").resolve()
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    mocap_py = resolved_paths["mocap_python"]
+    blender_exe = resolved_paths["blender"]
+    cache_dir = resolved_paths["cache_dir"]
+
+    raw_a = work_dir / f"{stem}_dancerA_raw_pose.npz"
+    raw_b = work_dir / f"{stem}_dancerB_raw_pose.npz"
+    solved_a = work_dir / f"{stem}_dancerA_solved_motion.npz"
+    solved_b = work_dir / f"{stem}_dancerB_solved_motion.npz"
+    vrma_a = out_dir / f"{stem}_dancerA.vrma"
+    vrma_b = out_dir / f"{stem}_dancerB.vrma"
+    audio_work_wav = work_dir / f"{stem}.wav"
+
+    extract_cmd = [
+        str(mocap_py),
+        str(MOCAP_DIR / "extract_video_pose3d.py"),
+        "--duet",
+        "--video", str(video_path.resolve()),
+        "--output", str(raw_a),
+        "--output-b", str(raw_b),
+        "--fps", str(args.fps),
+        "--cache-dir", str(cache_dir),
+        "--device", args.device,
+        "--shot-cut-thresh", str(args.shot_cut_thresh),
+    ]
+    if args.max_frames > 0:
+        extract_cmd += ["--max-frames", str(args.max_frames)]
+    if args.start > 0.0:
+        extract_cmd += ["--start", str(args.start)]
+    if args.end > 0.0:
+        extract_cmd += ["--end", str(args.end)]
+    if args.no_audio:
+        extract_cmd.append("--no-audio")
+    else:
+        extract_cmd += ["--audio-out", str(audio_work_wav)]
+    if args.offline:
+        extract_cmd.append("--offline")
+
+    timings: Dict[str, float] = {}
+    timings["extract_duet_sec"] = round(run_step("Stage B2-Duet: Batched 2-Person Pose Extraction", extract_cmd), 2)
+
+    solve_cmd = [
+        str(mocap_py),
+        str(MOCAP_DIR / "clean_and_solve_motion.py"),
+        "--input", str(raw_a),
+        "--duet-partner", str(raw_b),
+        "--output", str(solved_a),
+        "--duet-partner-output", str(solved_b),
+        "--duet-min-separation", str(args.duet_min_separation),
+        "--backend", "rtmw3d",
+        "--smooth", args.smooth,
+        "--speed", str(args.speed),
+        "--camera-mode", args.camera_mode,
+        "--max-spin-deg-per-sec", str(args.max_spin_deg_per_sec),
+    ]
+    if args.fps > 0.0:
+        solve_cmd += ["--fps", str(args.fps)]
+    if args.butter_cutoff is not None:
+        solve_cmd += ["--butter-cutoff", str(args.butter_cutoff)]
+    if args.loop:
+        solve_cmd.append("--loop")
+    if args.mirror:
+        solve_cmd.append("--mirror")
+    if args.no_face:
+        solve_cmd.append("--no-face")
+    if getattr(args, "static_camera", True) is False:
+        solve_cmd.append("--no-static-camera")
+    if getattr(args, "skirt_clearance", None) is False:
+        solve_cmd.append("--no-skirt-clearance")
+    elif getattr(args, "skirt_clearance", None) is True:
+        solve_cmd.append("--skirt-clearance")
+    if audio_work_wav.exists():
+        solve_cmd += ["--audio-wav", str(audio_work_wav)]
+
+    timings["solve_duet_sec"] = round(run_step("Stage B3-Duet: Shared-Floor Anti-Collision Solver", solve_cmd), 2)
+
+    for label, s_npz, out_v in (("Dancer A", solved_a, vrma_a), ("Dancer B", solved_b, vrma_b)):
+        b_cmd = [
+            str(blender_exe),
+            "--background",
+            "--python", str(MOCAP_DIR / "blender_retarget_to_vrma.py"),
+            "--",
+            "--input", str(s_npz),
+            "--output", str(out_v),
+            "--vrm", str(args.vrm.resolve()),
+        ]
+        if args.no_face:
+            b_cmd.append("--no-face")
+        timings[f"blender_{label.lower().replace(' ', '_')}_sec"] = round(
+            run_step(f"Stage B4-Duet: Blender VRMA Export ({label})", b_cmd), 2
+        )
+
+    paired_audio_out: Optional[Path] = None
+    if not args.no_audio and audio_work_wav.exists():
+        paired_audio_out = out_dir / f"{stem}.wav"
+        _safe_copy2(audio_work_wav, paired_audio_out)
+
+    detected_bpm = None
+    meta_a = solved_a.with_suffix(".json")
+    if meta_a.exists():
+        try:
+            detected_bpm = json.loads(meta_a.read_text(encoding="utf-8")).get("detected_bpm")
+        except Exception:
+            detected_bpm = None
+
+    manifest = build_duet_manifest(
+        stem=stem,
+        dancer_a_vrma=vrma_a,
+        dancer_b_vrma=vrma_b,
+        paired_audio=paired_audio_out,
+        min_separation_m=args.duet_min_separation,
+        detected_bpm=detected_bpm,
+    )
+    manifest_path = out_dir / f"{stem}_duet_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    timings["total_sec"] = round(time.perf_counter() - t_total_start, 2)
+    return {
+        "mode": "duet",
+        "dancer_a_vrma": str(vrma_a),
+        "dancer_b_vrma": str(vrma_b),
+        "duet_manifest": str(manifest_path),
+        "paired_audio": str(paired_audio_out) if paired_audio_out else None,
+        "timings": timings,
+    }
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert local dance/reference video(s) or SMPL .npz into Miyuki .vrma + paired audio packages."
@@ -336,6 +517,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-spin-deg-per-sec", type=float, default=None, help="Turn-safe max pelvis spin rate (deg/s, 0 disables; default: 540).")
     parser.add_argument("--skirt-clearance", action=argparse.BooleanOptionalAction, default=None, help="Enable anime pleated-skirt/torso wrist clearance (default: enabled).")
     parser.add_argument("--kpop", action="store_true", help="K-pop choreography MV preset (defaults to auto moving-camera, 60fps Squad upsampling, dance smoothing, 540 deg/s spin limit, skirt clearance; explicit flags override).")
+    parser.add_argument("--duet", action="store_true", help="Extract & retarget two simultaneous dancers into <stem>_dancerA.vrma, <stem>_dancerB.vrma, and <stem>_duet_manifest.json.")
+    parser.add_argument("--duet-min-separation", type=float, default=0.55, help="Minimum horizontal pelvis clearance (meters) between duet dancers.")
     parser.add_argument("--no-audio", action="store_true", help="Skip paired audio extraction/copy.")
     parser.add_argument("--no-skeleton", action="store_true", help="Skip streaming skeleton-overlay MP4 + contact sheet.")
     parser.add_argument("--skeleton-mp4", type=Path, default=None, help="Explicit path for skeleton overlay MP4.")
@@ -416,6 +599,11 @@ def main() -> int:
     output_vrma = args.output if args.output is not None else (REPO_ROOT / "renders" / "mocap" / f"{stem}.vrma")
     if output_vrma.suffix.lower() != ".vrma":
         output_vrma = output_vrma.with_suffix(".vrma")
+    if args.duet:
+        if args.backend != "rtmw3d" or args.video is None:
+            raise ValueError("--duet requires --backend rtmw3d and --video.")
+        process_duet_item(args, resolved_paths, video_path=args.video, output_base_vrma=output_vrma)
+        return 0
     process_single_item(args, resolved_paths, video_path=args.video, smpl_npz=args.smpl_npz, output_vrma=output_vrma)
     return 0
 

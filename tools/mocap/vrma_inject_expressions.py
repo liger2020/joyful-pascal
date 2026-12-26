@@ -4,15 +4,17 @@ Fallback VRMC_vrm_animation 1.0 Expression Channel Injector
 
 Rewrites a `.vrma` GLB's JSON + BIN chunks to add expression nodes whose `translation.x`
 channel carries per-frame expression weights (`[0, 1]`), matching the VRMC_vrm_animation 1.0
-spec (`extensions.VRMC_vrm_animation.expressions.preset.<name>.node`).
+spec (`extensions.VRMC_vrm_animation.expressions.preset.<name>.node` and
+`extensions.VRMC_vrm_animation.expressions.custom.<name>.node` for ARKit-52 tracks).
 """
 
 from __future__ import annotations
 
 import json
+import math
 import struct
 from pathlib import Path
-from typing import Dict, Mapping, Sequence
+from typing import Dict, Mapping, Optional, Sequence
 
 
 def inject_vrma_expressions(
@@ -20,6 +22,7 @@ def inject_vrma_expressions(
     expressions: Mapping[str, Sequence[float]],
     fps: float,
     output_path: Path | None = None,
+    custom_expressions: Optional[Mapping[str, Sequence[float]]] = None,
 ) -> Dict[str, object]:
     raw = vrma_path.read_bytes()
     if len(raw) < 20:
@@ -55,22 +58,24 @@ def inject_vrma_expressions(
     vrma_ext = exts.setdefault("VRMC_vrm_animation", {"specVersion": "1.0", "humanoid": {"humanBones": {}}})
     expr_ext = vrma_ext.setdefault("expressions", {})
     preset_ext = expr_ext.setdefault("preset", {})
-    expr_ext.setdefault("custom", {})
+    custom_ext = expr_ext.get("custom")
 
     dt = 1.0 / max(1e-3, float(fps))
     injected: list[str] = []
+    injected_custom: list[str] = []
 
-    for expr_idx, (expr_name, vals_raw) in enumerate(expressions.items()):
-        vals = [max(0.0, min(1.0, float(v))) for v in vals_raw]
-        if not vals:
-            continue
-        if expr_name in preset_ext:
-            continue
+    def _append_expr_channel(expr_name: str, vals_raw: Sequence[float], target_map: dict, out_list: list[str]) -> None:
+        vals = []
+        for raw_v in vals_raw:
+            fv = float(raw_v)
+            vals.append(max(0.0, min(1.0, fv)) if math.isfinite(fv) else 0.0)
+        if not vals or expr_name in target_map:
+            return
 
         node_idx = len(nodes)
         nodes.append({"name": expr_name})
         scene_nodes.append(node_idx)
-        preset_ext[expr_name] = {"node": node_idx}
+        target_map[expr_name] = {"node": node_idx}
 
         while len(bin_bytes) % 4:
             bin_bytes.append(0)
@@ -114,7 +119,18 @@ def inject_vrma_expressions(
         smp_idx = len(samplers)
         samplers.append({"input": t_acc, "output": v_acc})
         channels.append({"sampler": smp_idx, "target": {"node": node_idx, "path": "translation"}})
-        injected.append(expr_name)
+        out_list.append(expr_name)
+
+    for expr_name, vals_raw in expressions.items():
+        _append_expr_channel(expr_name, vals_raw, preset_ext, injected)
+
+    if custom_expressions:
+        if custom_ext is None:
+            custom_ext = {}
+        for expr_name, vals_raw in custom_expressions.items():
+            _append_expr_channel(expr_name, vals_raw, custom_ext, injected_custom)
+        if custom_ext:
+            expr_ext["custom"] = custom_ext
 
     while len(bin_bytes) % 4:
         bin_bytes.append(0)
@@ -131,4 +147,10 @@ def inject_vrma_expressions(
 
     out_file = output_path if output_path is not None else vrma_path
     out_file.write_bytes(header + json_hdr + bytes(json_bytes) + bin_hdr + bytes(bin_bytes))
-    return {"injected": injected, "preset_keys": sorted(preset_ext.keys()), "file_bytes": total_len}
+    return {
+        "injected": injected,
+        "injected_custom": injected_custom,
+        "preset_keys": sorted(preset_ext.keys()),
+        "custom_keys": sorted(custom_ext.keys()) if isinstance(custom_ext, dict) else [],
+        "file_bytes": total_len,
+    }

@@ -40,6 +40,8 @@ from setup_mocap_env import (  # noqa: E402
     resolve_mocap_paths,
 )
 from clean_and_solve_motion import (  # noqa: E402
+    ARKIT52_MIRROR_PAIRS,
+    CANONICAL_ARKIT52_NAMES,
     COCO_FACE_START,
     COCO_L_ANKLE,
     COCO_L_BIG_TOE,
@@ -66,16 +68,21 @@ from clean_and_solve_motion import (  # noqa: E402
     COCO_R_WRIST,
     LOWER_ARM_LEN,
     LOWER_LEG_LEN,
+    RELAXED_CURLS,
+    RELAXED_SPLAYS,
+    RELAXED_THUMB_OPP,
     REST_ANKLE_Y,
     REST_HIPS_Y,
     TORSO_LEN,
     UPPER_ARM_LEN,
     UPPER_LEG_LEN,
+    _extract_hand_features_rtmw3d,
+    extract_arkit52_expressions_rtmw3d,
     extract_face_expressions_rtmw3d,
 )
 
 
-STREAMER_BONES: Tuple[str, ...] = (
+BODY_BONES_17: Tuple[str, ...] = (
     "Hips",
     "Spine",
     "Chest",
@@ -95,6 +102,21 @@ STREAMER_BONES: Tuple[str, ...] = (
     "RightFoot",
 )
 
+FINGER_BONES_30: Tuple[str, ...] = (
+    "LeftThumbProximal", "LeftThumbIntermediate", "LeftThumbDistal",
+    "LeftIndexProximal", "LeftIndexIntermediate", "LeftIndexDistal",
+    "LeftMiddleProximal", "LeftMiddleIntermediate", "LeftMiddleDistal",
+    "LeftRingProximal", "LeftRingIntermediate", "LeftRingDistal",
+    "LeftLittleProximal", "LeftLittleIntermediate", "LeftLittleDistal",
+    "RightThumbProximal", "RightThumbIntermediate", "RightThumbDistal",
+    "RightIndexProximal", "RightIndexIntermediate", "RightIndexDistal",
+    "RightMiddleProximal", "RightMiddleIntermediate", "RightMiddleDistal",
+    "RightRingProximal", "RightRingIntermediate", "RightRingDistal",
+    "RightLittleProximal", "RightLittleIntermediate", "RightLittleDistal",
+)
+
+STREAMER_BONES: Tuple[str, ...] = BODY_BONES_17 + FINGER_BONES_30
+
 PARENT_BONE_MAP: Dict[str, Optional[str]] = {
     "Hips": None,
     "Spine": "Hips",
@@ -113,7 +135,83 @@ PARENT_BONE_MAP: Dict[str, Optional[str]] = {
     "RightUpperLeg": "Hips",
     "RightLowerLeg": "RightUpperLeg",
     "RightFoot": "RightLowerLeg",
+    # 30 Finger bones (parent-relative chains)
+    "LeftThumbProximal": "LeftHand",
+    "LeftThumbIntermediate": "LeftThumbProximal",
+    "LeftThumbDistal": "LeftThumbIntermediate",
+    "LeftIndexProximal": "LeftHand",
+    "LeftIndexIntermediate": "LeftIndexProximal",
+    "LeftIndexDistal": "LeftIndexIntermediate",
+    "LeftMiddleProximal": "LeftHand",
+    "LeftMiddleIntermediate": "LeftMiddleProximal",
+    "LeftMiddleDistal": "LeftMiddleIntermediate",
+    "LeftRingProximal": "LeftHand",
+    "LeftRingIntermediate": "LeftRingProximal",
+    "LeftRingDistal": "LeftRingIntermediate",
+    "LeftLittleProximal": "LeftHand",
+    "LeftLittleIntermediate": "LeftLittleProximal",
+    "LeftLittleDistal": "LeftLittleIntermediate",
+    "RightThumbProximal": "RightHand",
+    "RightThumbIntermediate": "RightThumbProximal",
+    "RightThumbDistal": "RightThumbIntermediate",
+    "RightIndexProximal": "RightHand",
+    "RightIndexIntermediate": "RightIndexProximal",
+    "RightIndexDistal": "RightIndexIntermediate",
+    "RightMiddleProximal": "RightHand",
+    "RightMiddleIntermediate": "RightMiddleProximal",
+    "RightMiddleDistal": "RightMiddleIntermediate",
+    "RightRingProximal": "RightHand",
+    "RightRingIntermediate": "RightRingProximal",
+    "RightRingDistal": "RightRingIntermediate",
+    "RightLittleProximal": "RightHand",
+    "RightLittleIntermediate": "RightLittleProximal",
+    "RightLittleDistal": "RightLittleIntermediate",
 }
+
+
+def _quat_from_axis_angle_xyzw(axis: Tuple[float, float, float], angle_rad: float) -> np.ndarray:
+    half = 0.5 * float(angle_rad)
+    s = math.sin(half)
+    c = math.cos(half)
+    return quat_norm_xyzw(np.array([axis[0] * s, axis[1] * s, axis[2] * s, c], dtype=np.float64))
+
+
+def _solve_hand_finger_local_quats(
+    curls_5: np.ndarray,
+    splays_4: np.ndarray,
+    thumb_opp: float,
+    is_left: bool,
+) -> Dict[str, np.ndarray]:
+    """
+    Converts 5 finger curls, 4 per-finger MCP splays, and thumb opposition into 15
+    parent-relative Unity normalized local quaternions (xyzw).
+    Left sign = +1, Right sign = -1 so sagittal mirroring (x, -y, -z, w) is exact.
+    """
+    prefix = "Left" if is_left else "Right"
+    sign = 1.0 if is_left else -1.0
+    out: Dict[str, np.ndarray] = {}
+
+    # Thumb: proximal carries opposition (pitch +X, yaw +/-Y) + curl (+/-Z)
+    t_curl = float(np.clip(curls_5[0], 0.0, 1.15))
+    t_opp = float(np.clip(thumb_opp, 0.0, 0.70))
+    q_tx = _quat_from_axis_angle_xyzw((1.0, 0.0, 0.0), 0.42 * t_opp)
+    q_ty = _quat_from_axis_angle_xyzw((0.0, 1.0, 0.0), sign * (0.52 * t_opp))
+    q_tz = _quat_from_axis_angle_xyzw((0.0, 0.0, 1.0), sign * (0.48 * t_curl))
+    out[f"{prefix}ThumbProximal"] = quat_mul_xyzw(quat_mul_xyzw(q_tx, q_ty), q_tz)
+    out[f"{prefix}ThumbIntermediate"] = _quat_from_axis_angle_xyzw((0.0, 0.0, 1.0), sign * (0.62 * t_curl))
+    out[f"{prefix}ThumbDistal"] = _quat_from_axis_angle_xyzw((0.0, 0.0, 1.0), sign * (0.58 * t_curl))
+
+    finger_names = ("Index", "Middle", "Ring", "Little")
+    for idx, fname in enumerate(finger_names):
+        curl = float(np.clip(curls_5[idx + 1], 0.0, 1.15))
+        splay = float(np.clip(splays_4[idx], -0.28, 0.28))
+        # MCP proximal carries splay (yaw around +/-Y) + curl (around +/-Z)
+        q_mcp_y = _quat_from_axis_angle_xyzw((0.0, 1.0, 0.0), sign * (-splay))
+        q_mcp_z = _quat_from_axis_angle_xyzw((0.0, 0.0, 1.0), sign * (0.85 * curl))
+        out[f"{prefix}{fname}Proximal"] = quat_mul_xyzw(q_mcp_y, q_mcp_z)
+        out[f"{prefix}{fname}Intermediate"] = _quat_from_axis_angle_xyzw((0.0, 0.0, 1.0), sign * (1.05 * curl))
+        out[f"{prefix}{fname}Distal"] = _quat_from_axis_angle_xyzw((0.0, 0.0, 1.0), sign * (0.72 * curl))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +446,11 @@ def _mirror_joints_unity_sagittal(pts_u: np.ndarray) -> np.ndarray:
 
 
 class LivePoseRetargeter:
-    """Converts streaming RTMW3D-x 133 keypoints into filtered parent-relative Unity quaternions."""
+    """
+    Converts streaming RTMW3D-x 133 keypoints into filtered parent-relative Unity quaternions
+    for all 47 bones (17 body + 30 fingers), causal stance-foot locking, legacy 4 expressions,
+    and full 52 canonical Apple ARKit facial weights.
+    """
 
     def __init__(self, mirror: bool = False):
         self.mirror = bool(mirror)
@@ -358,14 +460,95 @@ class LivePoseRetargeter:
         self._mpp: Optional[float] = None
 
         self._bone_filters: Dict[str, CausalOneEuroFilter] = {
-            b: CausalOneEuroFilter(min_cutoff=1.8, beta=0.06) for b in STREAMER_BONES
+            b: CausalOneEuroFilter(
+                min_cutoff=2.4 if b in FINGER_BONES_30 else 1.8,
+                beta=0.08 if b in FINGER_BONES_30 else 0.06,
+            )
+            for b in STREAMER_BONES
         }
         self._hips_filter = CausalOneEuroFilter(min_cutoff=1.4, beta=0.04)
         self._expr_filters: Dict[str, CausalOneEuroFilter] = {
             k: CausalOneEuroFilter(min_cutoff=2.2, beta=0.04)
             for k in ("blinkLeft", "blinkRight", "aa", "oh")
         }
+        self._arkit_filter = CausalOneEuroFilter(min_cutoff=2.4, beta=0.05)
         self._prev_q_norm: Dict[str, np.ndarray] = {}
+
+        # Causal stance-foot contact state (hysteresis anti-skate / anti-float)
+        self._prev_l_ank_xz: Optional[np.ndarray] = None
+        self._prev_r_ank_xz: Optional[np.ndarray] = None
+        self._prev_stance_t: Optional[float] = None
+        self._l_stance_locked: bool = True
+        self._r_stance_locked: bool = True
+        self._l_locked_xz: Optional[np.ndarray] = None
+        self._r_locked_xz: Optional[np.ndarray] = None
+        self.last_arkit52: Dict[str, float] = {k: 0.0 for k in CANONICAL_ARKIT52_NAMES}
+        self.last_stance: Dict[str, bool] = {"left": True, "right": True}
+
+    def _update_causal_stance_lock(
+        self,
+        pts_u: np.ndarray,
+        t_sec: float,
+    ) -> Tuple[np.ndarray, Dict[str, bool]]:
+        """
+        Causal velocity-hysteresis stance-foot lock:
+          - Enters stance when ankle Y <= REST_ANKLE_Y + 0.032m AND XZ speed <= 0.25 m/s.
+          - Releases stance when ankle Y > REST_ANKLE_Y + 0.052m OR XZ speed > 0.42 m/s.
+          - Pins stance ankle Y >= REST_ANKLE_Y and stabilizes hips Y floor contact.
+        """
+        out = pts_u.copy()
+        dt = max(1e-3, float(t_sec - self._prev_stance_t)) if self._prev_stance_t is not None else (1.0 / 30.0)
+        self._prev_stance_t = float(t_sec)
+
+        l_ank = out[COCO_L_ANKLE]
+        r_ank = out[COCO_R_ANKLE]
+        l_xz = l_ank[[0, 2]].copy()
+        r_xz = r_ank[[0, 2]].copy()
+
+        l_vel = float(np.linalg.norm(l_xz - self._prev_l_ank_xz) / dt) if self._prev_l_ank_xz is not None else 0.0
+        r_vel = float(np.linalg.norm(r_xz - self._prev_r_ank_xz) / dt) if self._prev_r_ank_xz is not None else 0.0
+        self._prev_l_ank_xz = l_xz.copy()
+        self._prev_r_ank_xz = r_xz.copy()
+
+        for is_left, ank, vel in ((True, l_ank, l_vel), (False, r_ank, r_vel)):
+            locked = self._l_stance_locked if is_left else self._r_stance_locked
+            y = float(ank[1])
+            if not locked:
+                if y <= REST_ANKLE_Y + 0.032 and vel <= 0.25:
+                    locked = True
+                    if is_left:
+                        self._l_locked_xz = ank[[0, 2]].copy()
+                    else:
+                        self._r_locked_xz = ank[[0, 2]].copy()
+            else:
+                if y > REST_ANKLE_Y + 0.052 or vel > 0.42:
+                    locked = False
+            if is_left:
+                self._l_stance_locked = locked
+                if locked:
+                    if self._l_locked_xz is None:
+                        self._l_locked_xz = ank[[0, 2]].copy()
+                    else:
+                        self._l_locked_xz = 0.85 * self._l_locked_xz + 0.15 * ank[[0, 2]]
+                    out[COCO_L_ANKLE, 0] = self._l_locked_xz[0]
+                    out[COCO_L_ANKLE, 2] = self._l_locked_xz[1]
+                    out[COCO_L_ANKLE, 1] = REST_ANKLE_Y
+                else:
+                    out[COCO_L_ANKLE, 1] = max(REST_ANKLE_Y, float(out[COCO_L_ANKLE, 1]))
+            else:
+                self._r_stance_locked = locked
+                if locked:
+                    if self._r_locked_xz is None:
+                        self._r_locked_xz = ank[[0, 2]].copy()
+                    else:
+                        self._r_locked_xz = 0.85 * self._r_locked_xz + 0.15 * ank[[0, 2]]
+                    out[COCO_R_ANKLE, 0] = self._r_locked_xz[0]
+                    out[COCO_R_ANKLE, 2] = self._r_locked_xz[1]
+                    out[COCO_R_ANKLE, 1] = REST_ANKLE_Y
+                else:
+                    out[COCO_R_ANKLE, 1] = max(REST_ANKLE_Y, float(out[COCO_R_ANKLE, 1]))
+
+        return out, {"left": bool(self._l_stance_locked), "right": bool(self._r_stance_locked)}
 
     def _estimate_mpp(self, kpts2d: np.ndarray) -> float:
         l_sh, r_sh = kpts2d[COCO_L_SHOULDER], kpts2d[COCO_R_SHOULDER]
@@ -421,15 +604,25 @@ class LivePoseRetargeter:
         y_u = -(k2[:, 1] - self._floor_v) * mpp + REST_ANKLE_Y
         z_u = -(k3[:, 2] - self._z_origin) * 0.72
         pts_u = np.stack([x_u, y_u, z_u], axis=-1)
+        sc_hand = sc.copy()
 
         if self.mirror:
             pts_u = _mirror_joints_unity_sagittal(pts_u)
+            l_sc_h = sc_hand[COCO_L_HAND_START : COCO_L_HAND_START + 21].copy()
+            r_sc_h = sc_hand[COCO_R_HAND_START : COCO_R_HAND_START + 21].copy()
+            sc_hand[COCO_L_HAND_START : COCO_L_HAND_START + 21] = r_sc_h
+            sc_hand[COCO_R_HAND_START : COCO_R_HAND_START + 21] = l_sc_h
+
+        pts_u, stance_feet = self._update_causal_stance_lock(pts_u, t_sec)
+        self.last_stance = stance_feet
 
         # Solve character-space bone orientations
         hips_pos = 0.5 * (pts_u[COCO_L_HIP] + pts_u[COCO_R_HIP])
+        min_ank_y = min(float(pts_u[COCO_L_ANKLE, 1]), float(pts_u[COCO_R_ANKLE, 1]))
+        hips_y_grounded = hips_pos[1] - max(0.0, min_ank_y - REST_ANKLE_Y) if (stance_feet["left"] or stance_feet["right"]) else hips_pos[1]
         hips_off_raw = np.array([
             float(np.clip(hips_pos[0], -0.45, 0.45)),
-            float(np.clip(hips_pos[1] - REST_HIPS_Y, -0.35, 0.15)),
+            float(np.clip(hips_y_grounded - REST_HIPS_Y, -0.35, 0.15)),
             float(np.clip(hips_pos[2], -0.45, 0.45)),
         ], dtype=np.float64)
         hips_off = self._hips_filter.filter_array(hips_off_raw, t_sec)
@@ -475,7 +668,7 @@ class LivePoseRetargeter:
         l_fa_dir = pts_u[COCO_L_WRIST] - pts_u[COCO_L_ELBOW]
         l_ha_dir = (
             pts_u[COCO_L_HAND_START + 9] - pts_u[COCO_L_HAND_START]
-            if float(sc[COCO_L_HAND_START + 9]) > 0.25 and float(sc[COCO_L_HAND_START]) > 0.25
+            if float(sc_hand[COCO_L_HAND_START + 9]) > 0.25 and float(sc_hand[COCO_L_HAND_START]) > 0.25
             else l_fa_dir
         )
         q_l_ua = _arm_char_quat(l_ua_dir, c_u, is_left=True)
@@ -486,7 +679,7 @@ class LivePoseRetargeter:
         r_fa_dir = pts_u[COCO_R_WRIST] - pts_u[COCO_R_ELBOW]
         r_ha_dir = (
             pts_u[COCO_R_HAND_START + 9] - pts_u[COCO_R_HAND_START]
-            if float(sc[COCO_R_HAND_START + 9]) > 0.25 and float(sc[COCO_R_HAND_START]) > 0.25
+            if float(sc_hand[COCO_R_HAND_START + 9]) > 0.25 and float(sc_hand[COCO_R_HAND_START]) > 0.25
             else r_fa_dir
         )
         q_r_ua = _arm_char_quat(r_ua_dir, c_u, is_left=False)
@@ -542,14 +735,24 @@ class LivePoseRetargeter:
             "RightFoot": q_r_ft,
         }
 
+        # 30-Finger local quaternions (reusing clean_and_solve_motion curl/splay/thumb-opp math with confidence decay)
+        l_curls, l_splays, l_thumb_opp, _ = _extract_hand_features_rtmw3d(pts_u[None, :, :], sc_hand[None, :], COCO_L_HAND_START, False)
+        r_curls, r_splays, r_thumb_opp, _ = _extract_hand_features_rtmw3d(pts_u[None, :, :], sc_hand[None, :], COCO_R_HAND_START, True)
+        finger_local_raw: Dict[str, np.ndarray] = {}
+        finger_local_raw.update(_solve_hand_finger_local_quats(l_curls[0], l_splays[0], float(l_thumb_opp[0]), is_left=True))
+        finger_local_raw.update(_solve_hand_finger_local_quats(r_curls[0], r_splays[0], float(r_thumb_opp[0]), is_left=False))
+
         # Parent-relative normalized Unity local quaternions: q_norm = inv(q_parent_char) * q_bone_char
         q_norm: Dict[str, np.ndarray] = {}
         for bone in STREAMER_BONES:
-            parent = PARENT_BONE_MAP[bone]
-            if parent is None:
-                raw_local = q_char[bone]
+            if bone in finger_local_raw:
+                raw_local = finger_local_raw[bone]
             else:
-                raw_local = quat_mul_xyzw(quat_conj_xyzw(q_char[parent]), q_char[bone])
+                parent = PARENT_BONE_MAP[bone]
+                if parent is None:
+                    raw_local = q_char[bone]
+                else:
+                    raw_local = quat_mul_xyzw(quat_conj_xyzw(q_char[parent]), q_char[bone])
             smoothed = self._bone_filters[bone].filter_quat_xyzw(raw_local, t_sec)
             prev = self._prev_q_norm.get(bone)
             if prev is not None and float(np.dot(smoothed, prev)) < 0.0:
@@ -557,7 +760,7 @@ class LivePoseRetargeter:
             self._prev_q_norm[bone] = smoothed
             q_norm[bone] = smoothed
 
-        # Facial weights (swap blinkLeft <-> blinkRight when mirrored)
+        # Legacy 4 VRM facial weights (swap blinkLeft <-> blinkRight when mirrored)
         face_raw = extract_face_expressions_rtmw3d(k2[None, :, :], sc[None, :])
         bl = float(face_raw["blinkLeft"][0])
         br = float(face_raw["blinkRight"][0])
@@ -570,18 +773,96 @@ class LivePoseRetargeter:
             "oh": float(np.clip(self._expr_filters["oh"].filter_array(np.array([float(face_raw["oh"][0])]), t_sec)[0], 0.0, 1.0)),
         }
 
+        # Full 52 canonical Apple ARKit facial weights (causal One-Euro filtered + full L<->R mirror swap)
+        arkit_raw = extract_arkit52_expressions_rtmw3d(k2[None, :, :], sc[None, :])
+        arkit_vec_raw = np.array([float(arkit_raw[n][0]) for n in CANONICAL_ARKIT52_NAMES], dtype=np.float64)
+        if self.mirror:
+            arkit_map_tmp = {n: arkit_vec_raw[i] for i, n in enumerate(CANONICAL_ARKIT52_NAMES)}
+            for kl, kr in ARKIT52_MIRROR_PAIRS:
+                arkit_map_tmp[kl], arkit_map_tmp[kr] = arkit_map_tmp[kr], arkit_map_tmp[kl]
+            arkit_vec_raw = np.array([arkit_map_tmp[n] for n in CANONICAL_ARKIT52_NAMES], dtype=np.float64)
+        arkit_vec_filt = np.clip(self._arkit_filter.filter_array(arkit_vec_raw, t_sec), 0.0, 1.0)
+        self.last_arkit52 = {
+            n: float(arkit_vec_filt[i]) if math.isfinite(float(arkit_vec_filt[i])) else 0.0
+            for i, n in enumerate(CANONICAL_ARKIT52_NAMES)
+        }
+
         return q_norm, hips_off, expr_vals
+
+    def process_frame_u5(
+        self,
+        kpts3d: np.ndarray,
+        kpts2d: np.ndarray,
+        scores: np.ndarray,
+        t_sec: float,
+    ) -> Tuple[Dict[str, np.ndarray], np.ndarray, Dict[str, float], Dict[str, float], Dict[str, bool]]:
+        """Extended U5 retarget helper returning (bones47, hipsOffset, legacyExpr4, arkit52, stanceFeet)."""
+        q_norm, hips_off, expr_vals = self.process_frame(kpts3d, kpts2d, scores, t_sec)
+        return q_norm, hips_off, expr_vals, dict(self.last_arkit52), dict(self.last_stance)
 
 
 # ---------------------------------------------------------------------------
 # Synthetic 133-Keypoint Frame Generator (for tests & camera-free verification)
 # ---------------------------------------------------------------------------
 
+def _populate_synthetic_hand(
+    u_pts: np.ndarray,
+    wrist: np.ndarray,
+    arm_dir: np.ndarray,
+    hand_start: int,
+    is_left: bool,
+    hand_pose: str = "open",
+) -> None:
+    """Populates 21 realistic 3D hand landmarks for testing 30-finger curls, splays, and thumb opposition."""
+    f_dir = _norm_vec(arm_dir, (-1.0 if is_left else 1.0, 0.0, 0.0))
+    palm_down = np.array([0.0, -1.0, 0.0], dtype=np.float64)
+    # Orthogonalize palm_down & side_thumb
+    palm_down = _norm_vec(palm_down - f_dir * float(np.dot(palm_down, f_dir)), (0.0, -1.0, 0.0))
+    thumb_side = _norm_vec(np.cross(f_dir, palm_down) if is_left else np.cross(palm_down, f_dir), (0.0, 0.0, 1.0))
+
+    u_pts[hand_start] = wrist
+    if hand_pose == "peace":
+        curls = (0.85, 0.05, 0.05, 0.92, 0.95)
+        splays = (0.35, 0.15, -0.15, -0.10, -0.20)
+    elif hand_pose == "finger_heart":
+        curls = (0.55, 0.50, 0.92, 0.95, 0.95)
+        splays = (0.12, 0.05, -0.05, -0.12, -0.20)
+    elif hand_pose == "fist":
+        curls = (0.85, 0.95, 0.95, 0.95, 0.95)
+        splays = (0.20, 0.02, 0.0, -0.02, -0.05)
+    else:
+        curls = (0.18, 0.18, 0.22, 0.28, 0.34)
+        splays = (0.45, 0.16, 0.0, -0.12, -0.24)
+
+    finger_bases = (
+        (1, 0.032, 0.030),   # thumb
+        (5, 0.072, 0.022),   # index
+        (9, 0.076, 0.004),   # middle
+        (13, 0.072, -0.014), # ring
+        (17, 0.064, -0.030), # little
+    )
+    seg_len = 0.024
+    for f_i, (base_off, fwd_m, side_m) in enumerate(finger_bases):
+        mcp = wrist + f_dir * fwd_m + thumb_side * side_m
+        u_pts[hand_start + base_off] = mcp
+        bend_step = curls[f_i] * 0.95
+        splay_ang = splays[f_i]
+        base_ray = _norm_vec(f_dir * math.cos(splay_ang) + thumb_side * math.sin(splay_ang), f_dir)
+        cur = mcp
+        for j in range(1, 4):
+            ang = bend_step * j
+            ray = _norm_vec(base_ray * math.cos(ang) + palm_down * math.sin(ang), palm_down)
+            cur = cur + ray * seg_len
+            u_pts[hand_start + base_off + j] = cur
+
+
 def generate_synthetic_rtmw3d_frame(
     frame_idx: int,
     fps: float = 30.0,
     width: int = 640,
     height: int = 480,
+    left_hand_pose: str = "open",
+    right_hand_pose: str = "peace",
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Generates a clean synthetic 133-keypoint person frame in pixel + 3D coords:
@@ -641,23 +922,36 @@ def generate_synthetic_rtmw3d_frame(
     u_pts[COCO_R_BIG_TOE] = r_ank + np.array([0.0, -0.06, 0.13])
     u_pts[COCO_R_HEEL] = r_ank + np.array([0.0, -0.06, -0.04])
 
-    # Hands (21 pts each)
-    for wr, dir_v, start in (
-        (l_wr, (l_wr - l_el) / max(1e-4, np.linalg.norm(l_wr - l_el)), COCO_L_HAND_START),
-        (r_wr, (r_wr - r_el) / max(1e-4, np.linalg.norm(r_wr - r_el)), COCO_R_HAND_START),
-    ):
-        u_pts[start] = wr
-        for fi in range(1, 21):
-            u_pts[start + fi] = wr + dir_v * (0.025 * (1 + ((fi - 1) % 4)))
+    # Hands (21 pts each with realistic articulated finger geometry)
+    _populate_synthetic_hand(u_pts, l_wr, l_wr - l_el, COCO_L_HAND_START, is_left=True, hand_pose=left_hand_pose)
+    _populate_synthetic_hand(u_pts, r_wr, r_wr - r_el, COCO_R_HAND_START, is_left=False, hand_pose=right_hand_pose)
 
     # Convert Unity coords -> RTMW3D pixel (kpts2d) + camera 3D (kpts3d)
     kpts2d = np.zeros((133, 2), dtype=np.float32)
     kpts2d[:, 0] = (u0 - u_pts[:, 0] / mpp).astype(np.float32)
     kpts2d[:, 1] = (v_floor - (u_pts[:, 1] - REST_ANKLE_Y) / mpp).astype(np.float32)
 
-    # Synthetic 2D eye/mouth face landmarks (68 pts starting at index 23)
+    # Synthetic 2D 68-point face landmarks (jaw 0..16, brows 17..26, nose 27..35, eyes 36..47, mouth 48..67)
     cx_face = float(kpts2d[COCO_NOSE, 0])
     cy_face = float(kpts2d[COCO_NOSE, 1])
+    # Jaw contour (0..16) with chin at index 8
+    for ji in range(17):
+        ang = math.pi * (ji / 16.0)
+        kpts2d[COCO_FACE_START + ji] = [
+            cx_face - 22.0 * math.cos(ang),
+            cy_face - 2.0 + 24.0 * math.sin(ang),
+        ]
+    # Brows (17..21 right brow, 22..26 left brow)
+    brow_lift = 2.0 * max(0.0, math.sin(2.0 * math.pi * 0.5 * t))
+    for bi in range(5):
+        kpts2d[COCO_FACE_START + 17 + bi] = [cx_face - 18.0 + bi * 3.5, cy_face - 12.5 - brow_lift]
+        kpts2d[COCO_FACE_START + 22 + bi] = [cx_face + 4.0 + bi * 3.5, cy_face - 12.5 - brow_lift]
+    # Nose bridge & nostrils (27..35)
+    for ni in range(4):
+        kpts2d[COCO_FACE_START + 27 + ni] = [cx_face, cy_face - 6.0 + ni * 3.0]
+    for ni in range(5):
+        kpts2d[COCO_FACE_START + 31 + ni] = [cx_face - 4.0 + ni * 2.0, cy_face + 4.0]
+
     eye_open_y = 0.25 if (frame_idx % 20 == 10) else 1.5
     # Right eye (face 36..41) & Left eye (face 42..47)
     for base_off, ox in ((36, -12.0), (42, 12.0)):
@@ -669,15 +963,27 @@ def generate_synthetic_rtmw3d_frame(
         kpts2d[idx + 5] = [cx_face + ox - 2.0, cy_face - 6.0 + eye_open_y]
         kpts2d[idx + 4] = [cx_face + ox + 2.0, cy_face - 6.0 + eye_open_y]
 
-    # Mouth corners (48, 54) + inner opening (62, 66)
+    # Mouth outer (48..59) & inner (60..67)
     m_open = 5.0 * max(0.0, math.sin(2.0 * math.pi * 0.8 * t))
+    smile_lift = 2.0 * max(0.0, math.cos(2.0 * math.pi * 0.4 * t))
     m_base = COCO_FACE_START + 48
-    kpts2d[m_base + 0] = [cx_face - 9.0, cy_face + 10.0]
-    kpts2d[m_base + 6] = [cx_face + 9.0, cy_face + 10.0]
+    kpts2d[m_base + 0] = [cx_face - 9.5, cy_face + 10.0 - smile_lift]
+    kpts2d[m_base + 3] = [cx_face, cy_face + 8.5 - m_open * 0.35]
+    kpts2d[m_base + 6] = [cx_face + 9.5, cy_face + 10.0 - smile_lift]
+    kpts2d[m_base + 9] = [cx_face, cy_face + 12.5 + m_open * 0.65]
+    for off_i, (mx, my) in (
+        (1, (-6.0, 9.0)), (2, (-3.0, 8.6)), (4, (3.0, 8.6)), (5, (6.0, 9.0)),
+        (7, (6.0, 11.4)), (8, (3.0, 12.0)), (10, (-3.0, 12.0)), (11, (-6.0, 11.4)),
+    ):
+        kpts2d[m_base + off_i] = [cx_face + mx, cy_face + my]
     kpts2d[m_base + 12] = [cx_face - 6.0, cy_face + 10.0]
-    kpts2d[m_base + 16] = [cx_face + 6.0, cy_face + 10.0]
+    kpts2d[m_base + 13] = [cx_face - 3.0, cy_face + 10.0 - m_open * 0.8]
     kpts2d[m_base + 14] = [cx_face, cy_face + 10.0 - m_open]
+    kpts2d[m_base + 15] = [cx_face + 3.0, cy_face + 10.0 - m_open * 0.8]
+    kpts2d[m_base + 16] = [cx_face + 6.0, cy_face + 10.0]
+    kpts2d[m_base + 17] = [cx_face + 3.0, cy_face + 10.0 + m_open * 0.8]
     kpts2d[m_base + 18] = [cx_face, cy_face + 10.0 + m_open]
+    kpts2d[m_base + 19] = [cx_face - 3.0, cy_face + 10.0 + m_open * 0.8]
 
     kpts3d = np.zeros((133, 3), dtype=np.float32)
     kpts3d[:, 0] = kpts2d[:, 0]
@@ -714,6 +1020,33 @@ def _init_wholebody3d(device: str, cache_dir: Optional[Path] = None):
         backend="onnxruntime",
         device=device,
     )
+
+
+def _build_udp_pose_packet(
+    idx: int,
+    mirror: bool,
+    hips_off: np.ndarray,
+    q_norm: Dict[str, np.ndarray],
+    expr: Dict[str, float],
+    arkit52: Dict[str, float],
+    stance: Dict[str, bool],
+    active_token: str,
+) -> dict:
+    packet = {
+        "type": "live_pose",
+        "schemaVersion": 2,
+        "timestampMs": int(round(time.time() * 1000.0)),
+        "frameIndex": idx,
+        "mirror": bool(mirror),
+        "hipsOffset": [round(float(v), 4) for v in hips_off],
+        "stanceFeet": {"left": bool(stance.get("left", False)), "right": bool(stance.get("right", False))},
+        "bones": {b: [round(float(v), 4) for v in q_norm[b]] for b in STREAMER_BONES},
+        "expressions": {k: round(float(v), 4) for k, v in expr.items()},
+        "arkit52": {k: round(float(v), 3) for k, v in arkit52.items()},
+    }
+    if active_token:
+        packet["sessionToken"] = active_token
+    return packet
 
 
 def run_streamer(
@@ -766,19 +1099,8 @@ def run_streamer(
                 frame_t0 = time.perf_counter()
                 t_rel = idx / max(1.0, float(fps))
                 k3, k2, sc, bb = generate_synthetic_rtmw3d_frame(idx, fps=fps, width=frame_w, height=frame_h)
-                q_norm, hips_off, expr = retargeter.process_frame(k3, k2, sc, t_rel)
-
-                packet = {
-                    "type": "live_pose",
-                    "timestampMs": int(round(time.time() * 1000.0)),
-                    "frameIndex": idx,
-                    "mirror": bool(mirror),
-                    "hipsOffset": [round(float(v), 6) for v in hips_off],
-                    "bones": {b: [round(float(v), 6) for v in q_norm[b]] for b in STREAMER_BONES},
-                    "expressions": {k: round(float(v), 5) for k, v in expr.items()},
-                }
-                if active_token:
-                    packet["sessionToken"] = active_token
+                q_norm, hips_off, expr, arkit52, stance = retargeter.process_frame_u5(k3, k2, sc, t_rel)
+                packet = _build_udp_pose_packet(idx, mirror, hips_off, q_norm, expr, arkit52, stance, active_token)
                 sock.sendto(json.dumps(packet, separators=(",", ":")).encode("utf-8"), (udp_host, int(udp_port)))
                 if len(packets_preview) < 4:
                     packets_preview.append(packet)
@@ -877,18 +1199,8 @@ def run_streamer(
                     sc = np.zeros_like(last_sc)
 
                 if has_valid_pose:
-                    q_norm, hips_off, expr = retargeter.process_frame(k3, k2, sc, t_rel)
-                    packet = {
-                        "type": "live_pose",
-                        "timestampMs": int(round(time.time() * 1000.0)),
-                        "frameIndex": idx,
-                        "mirror": bool(mirror),
-                        "hipsOffset": [round(float(v), 6) for v in hips_off],
-                        "bones": {b: [round(float(v), 6) for v in q_norm[b]] for b in STREAMER_BONES},
-                        "expressions": {k: round(float(v), 5) for k, v in expr.items()},
-                    }
-                    if active_token:
-                        packet["sessionToken"] = active_token
+                    q_norm, hips_off, expr, arkit52, stance = retargeter.process_frame_u5(k3, k2, sc, t_rel)
+                    packet = _build_udp_pose_packet(idx, mirror, hips_off, q_norm, expr, arkit52, stance, active_token)
                     sock.sendto(json.dumps(packet, separators=(",", ":")).encode("utf-8"), (udp_host, int(udp_port)))
                     if len(packets_preview) < 4:
                         packets_preview.append(packet)

@@ -1150,6 +1150,246 @@ def extract_face_expressions_rtmw3d(
     }
 
 
+CANONICAL_ARKIT52_NAMES: Tuple[str, ...] = (
+    # Eyes (14)
+    "eyeBlinkLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft", "eyeLookUpLeft", "eyeSquintLeft", "eyeWideLeft",
+    "eyeBlinkRight", "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight", "eyeSquintRight", "eyeWideRight",
+    # Jaw (4)
+    "jawForward", "jawLeft", "jawRight", "jawOpen",
+    # Mouth (23)
+    "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
+    "mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight",
+    "mouthDimpleLeft", "mouthDimpleRight", "mouthStretchLeft", "mouthStretchRight",
+    "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
+    "mouthPressLeft", "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight",
+    "mouthUpperUpLeft", "mouthUpperUpRight",
+    # Brows (5)
+    "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
+    # Cheeks (3)
+    "cheekPuff", "cheekSquintLeft", "cheekSquintRight",
+    # Nose (2)
+    "noseSneerLeft", "noseSneerRight",
+    # Tongue (1)
+    "tongueOut",
+)
+
+ARKIT52_NAME_TO_IDX: Dict[str, int] = {name: i for i, name in enumerate(CANONICAL_ARKIT52_NAMES)}
+
+ARKIT52_MIRROR_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("eyeBlinkLeft", "eyeBlinkRight"),
+    ("eyeLookDownLeft", "eyeLookDownRight"),
+    ("eyeLookInLeft", "eyeLookInRight"),
+    ("eyeLookOutLeft", "eyeLookOutRight"),
+    ("eyeLookUpLeft", "eyeLookUpRight"),
+    ("eyeSquintLeft", "eyeSquintRight"),
+    ("eyeWideLeft", "eyeWideRight"),
+    ("jawLeft", "jawRight"),
+    ("mouthLeft", "mouthRight"),
+    ("mouthSmileLeft", "mouthSmileRight"),
+    ("mouthFrownLeft", "mouthFrownRight"),
+    ("mouthDimpleLeft", "mouthDimpleRight"),
+    ("mouthStretchLeft", "mouthStretchRight"),
+    ("mouthPressLeft", "mouthPressRight"),
+    ("mouthLowerDownLeft", "mouthLowerDownRight"),
+    ("mouthUpperUpLeft", "mouthUpperUpRight"),
+    ("browDownLeft", "browDownRight"),
+    ("browOuterUpLeft", "browOuterUpRight"),
+    ("cheekSquintLeft", "cheekSquintRight"),
+    ("noseSneerLeft", "noseSneerRight"),
+)
+
+
+def extract_arkit52_expressions_rtmw3d(
+    kpts2d: np.ndarray,
+    scores: np.ndarray,
+) -> Dict[str, np.ndarray]:
+    """
+    Extracts all 52 canonical Apple ARKit facial blendshape weights in `[0.0, 1.0]` from
+    COCO-WholeBody 68 face landmarks (indices 23..90; jaw 0..16, brows 17..26, nose 27..35,
+    right eye 36..41, left eye 42..47, outer lips 48..59, inner lips 60..67).
+    Strictly confidence-gated and finite with zero NaNs.
+    """
+    t_len = kpts2d.shape[0]
+    out: Dict[str, np.ndarray] = {name: np.zeros((t_len,), dtype=np.float64) for name in CANONICAL_ARKIT52_NAMES}
+    if kpts2d.shape[1] < 91:
+        return out
+
+    face = kpts2d[:, COCO_FACE_START : COCO_FACE_START + 68]
+    f_sc = scores[:, COCO_FACE_START : COCO_FACE_START + 68]
+
+    # Eyes (36..41 subject RIGHT, 42..47 subject LEFT)
+    r_eye = face[:, 36:42]
+    l_eye = face[:, 42:48]
+    r_eye_ctr = np.mean(r_eye, axis=1)
+    l_eye_ctr = np.mean(l_eye, axis=1)
+    eye_span = np.maximum(6.0, np.linalg.norm(l_eye_ctr - r_eye_ctr, axis=-1))
+
+    # Build normalized 2D face basis: right_ax (+X from right eye toward left eye), down_ax (+Y down face)
+    eye_vec = l_eye_ctr - r_eye_ctr
+    right_ax = _normalize_hold_prev(eye_vec, [1.0, 0.0])
+    down_ax = np.stack([-right_ax[:, 1], right_ax[:, 0]], axis=-1)
+    # Ensure down_ax points from eye midpoint toward chin (face[8])
+    mid_eyes = 0.5 * (l_eye_ctr + r_eye_ctr)
+    chin_dir = face[:, 8] - mid_eyes
+    flip_down = np.sum(down_ax * chin_dir, axis=-1) < 0.0
+    down_ax = np.where(flip_down[:, None], -down_ax, down_ax)
+
+    r_eye_conf = np.clip((np.mean(f_sc[:, 36:42], axis=-1) - 0.35) / 0.25, 0.0, 1.0)
+    l_eye_conf = np.clip((np.mean(f_sc[:, 42:48], axis=-1) - 0.35) / 0.25, 0.0, 1.0)
+    r_eye_w = np.linalg.norm(r_eye[:, 0] - r_eye[:, 3], axis=-1)
+    l_eye_w = np.linalg.norm(l_eye[:, 0] - l_eye[:, 3], axis=-1)
+    r_eye_gate = r_eye_conf * np.clip((r_eye_w - 2.0) / 3.0, 0.0, 1.0)
+    l_eye_gate = l_eye_conf * np.clip((l_eye_w - 2.0) / 3.0, 0.0, 1.0)
+
+    r_ear = compute_ear(r_eye)
+    l_ear = compute_ear(l_eye)
+    blink_r = map_ear_to_blink(r_ear) * r_eye_gate
+    blink_l = map_ear_to_blink(l_ear) * l_eye_gate
+    wide_r = np.clip((r_ear - 0.31) / 0.14, 0.0, 1.0) * r_eye_gate
+    wide_l = np.clip((l_ear - 0.31) / 0.14, 0.0, 1.0) * l_eye_gate
+    squint_r = np.clip((0.23 - r_ear) / 0.08, 0.0, 1.0) * (1.0 - blink_r * 0.65) * r_eye_gate
+    squint_l = np.clip((0.23 - l_ear) / 0.08, 0.0, 1.0) * (1.0 - blink_l * 0.65) * l_eye_gate
+
+    out["eyeBlinkLeft"] = np.clip(blink_l, 0.0, 1.0)
+    out["eyeBlinkRight"] = np.clip(blink_r, 0.0, 1.0)
+    out["eyeWideLeft"] = np.clip(wide_l, 0.0, 1.0)
+    out["eyeWideRight"] = np.clip(wide_r, 0.0, 1.0)
+    out["eyeSquintLeft"] = np.clip(squint_l, 0.0, 1.0)
+    out["eyeSquintRight"] = np.clip(squint_r, 0.0, 1.0)
+
+    # Approximate eye gaze from nose-bridge horizontal/vertical offset relative to eye midpoint (subtle, clamped)
+    nose_tip = face[:, 30]
+    nose_rel = nose_tip - mid_eyes
+    gaze_h = np.sum(nose_rel * right_ax, axis=-1) / eye_span
+    gaze_v = (np.sum(nose_rel * down_ax, axis=-1) / eye_span) - 0.52
+    eye_both_gate = np.minimum(l_eye_gate, r_eye_gate)
+    look_l = np.clip((gaze_h - 0.05) / 0.25, 0.0, 0.65) * eye_both_gate
+    look_r = np.clip((-gaze_h - 0.05) / 0.25, 0.0, 0.65) * eye_both_gate
+    look_down = np.clip((gaze_v - 0.06) / 0.25, 0.0, 0.65) * eye_both_gate
+    look_up = np.clip((-gaze_v - 0.06) / 0.25, 0.0, 0.65) * eye_both_gate
+
+    out["eyeLookOutLeft"] = look_l
+    out["eyeLookInRight"] = look_l
+    out["eyeLookInLeft"] = look_r
+    out["eyeLookOutRight"] = look_r
+    out["eyeLookUpLeft"] = look_up
+    out["eyeLookUpRight"] = look_up
+    out["eyeLookDownLeft"] = look_down
+    out["eyeLookDownRight"] = look_down
+
+    # Brows (17..21 subject RIGHT, 22..26 subject LEFT)
+    r_brow_conf = np.clip((np.mean(f_sc[:, 17:22], axis=-1) - 0.35) / 0.25, 0.0, 1.0) * r_eye_gate
+    l_brow_conf = np.clip((np.mean(f_sc[:, 22:27], axis=-1) - 0.35) / 0.25, 0.0, 1.0) * l_eye_gate
+    # Height of brow above eye center along -down_ax (normalized by eye_span)
+    r_inner_h = -np.sum((face[:, 21] - r_eye_ctr) * down_ax, axis=-1) / eye_span
+    l_inner_h = -np.sum((face[:, 22] - l_eye_ctr) * down_ax, axis=-1) / eye_span
+    r_outer_h = -np.sum((face[:, 18] - r_eye_ctr) * down_ax, axis=-1) / eye_span
+    l_outer_h = -np.sum((face[:, 25] - l_eye_ctr) * down_ax, axis=-1) / eye_span
+
+    inner_h = 0.5 * (r_inner_h + l_inner_h)
+    brow_gate = np.minimum(r_brow_conf, l_brow_conf)
+    out["browInnerUp"] = np.clip((inner_h - 0.24) / 0.14, 0.0, 1.0) * brow_gate
+    out["browOuterUpLeft"] = np.clip((l_outer_h - 0.25) / 0.14, 0.0, 1.0) * l_brow_conf
+    out["browOuterUpRight"] = np.clip((r_outer_h - 0.25) / 0.14, 0.0, 1.0) * r_brow_conf
+    out["browDownLeft"] = np.clip((0.18 - l_inner_h) / 0.09, 0.0, 1.0) * l_brow_conf
+    out["browDownRight"] = np.clip((0.18 - r_inner_h) / 0.09, 0.0, 1.0) * r_brow_conf
+
+    # Mouth & Jaw (48..67; 48=subject RIGHT corner, 54=subject LEFT corner)
+    mouth = face[:, 48:68]
+    m_gate = np.clip((np.mean(f_sc[:, 48:68], axis=-1) - 0.35) / 0.25, 0.0, 1.0)
+    r_corner = mouth[:, 0]
+    l_corner = mouth[:, 6]
+    top_outer = mouth[:, 3]
+    bot_outer = mouth[:, 9]
+    top_inner = mouth[:, 14]
+    bot_inner = mouth[:, 18]
+    r_inner = mouth[:, 12]
+    l_inner = mouth[:, 16]
+
+    outer_w = np.maximum(1e-4, np.linalg.norm(l_corner - r_corner, axis=-1))
+    inner_h = np.linalg.norm(bot_inner - top_inner, axis=-1)
+    inner_w = np.maximum(1e-4, np.linalg.norm(l_inner - r_inner, axis=-1))
+    outer_h = np.linalg.norm(bot_outer - top_outer, axis=-1)
+    mouth_ctr = 0.5 * (top_outer + bot_outer)
+
+    mar_inner = inner_h / outer_w
+    jaw_open = np.clip((mar_inner - 0.12) / 0.44, 0.0, 1.0) * m_gate
+    out["jawOpen"] = jaw_open
+
+    # Jaw shift left/right via chin vs mid-eyes projection
+    chin_lat = np.sum((face[:, 8] - mid_eyes) * right_ax, axis=-1) / eye_span
+    out["jawLeft"] = np.clip((chin_lat - 0.06) / 0.20, 0.0, 1.0) * m_gate
+    out["jawRight"] = np.clip((-chin_lat - 0.06) / 0.20, 0.0, 1.0) * m_gate
+
+    # Mouth lateral shift
+    mouth_lat = np.sum((mouth_ctr - nose_tip) * right_ax, axis=-1) / eye_span
+    out["mouthLeft"] = np.clip((mouth_lat - 0.05) / 0.18, 0.0, 1.0) * m_gate
+    out["mouthRight"] = np.clip((-mouth_lat - 0.05) / 0.18, 0.0, 1.0) * m_gate
+
+    # Smile / Frown per corner: compare corner vertical position against mouth center along -down_ax (upward = smile)
+    l_corner_lift = -np.sum((l_corner - mouth_ctr) * down_ax, axis=-1) / eye_span
+    r_corner_lift = -np.sum((r_corner - mouth_ctr) * down_ax, axis=-1) / eye_span
+    width_ratio = outer_w / eye_span
+    wide_bonus = np.clip((width_ratio - 0.72) / 0.26, 0.0, 1.0)
+
+    smile_l = np.clip(((l_corner_lift - 0.015) / 0.11) + 0.35 * wide_bonus, 0.0, 1.0) * m_gate
+    smile_r = np.clip(((r_corner_lift - 0.015) / 0.11) + 0.35 * wide_bonus, 0.0, 1.0) * m_gate
+    frown_l = np.clip((-l_corner_lift - 0.03) / 0.11, 0.0, 1.0) * m_gate
+    frown_r = np.clip((-r_corner_lift - 0.03) / 0.11, 0.0, 1.0) * m_gate
+    out["mouthSmileLeft"] = smile_l
+    out["mouthSmileRight"] = smile_r
+    out["mouthFrownLeft"] = frown_l
+    out["mouthFrownRight"] = frown_r
+    out["mouthDimpleLeft"] = np.clip(smile_l * 0.45 * wide_bonus, 0.0, 1.0)
+    out["mouthDimpleRight"] = np.clip(smile_r * 0.45 * wide_bonus, 0.0, 1.0)
+
+    # Pucker / Funnel (narrow mouth width + optional open round aspect)
+    pucker = np.clip((0.72 - width_ratio) / 0.24, 0.0, 1.0) * m_gate
+    round_aspect = inner_h / inner_w
+    funnel = np.clip(jaw_open * np.clip((round_aspect - 0.42) / 0.45, 0.0, 1.0) * np.clip((0.88 - width_ratio) / 0.26, 0.0, 1.0), 0.0, 1.0)
+    out["mouthPucker"] = np.clip(pucker * (1.0 - 0.35 * jaw_open), 0.0, 1.0)
+    out["mouthFunnel"] = funnel
+
+    # Stretch (wide mouth corners without big vertical drop)
+    stretch = np.clip((width_ratio - 0.80) / 0.24, 0.0, 1.0) * m_gate
+    out["mouthStretchLeft"] = stretch
+    out["mouthStretchRight"] = stretch
+
+    # Press / Close / Roll (tightly compressed lips when inner_h is tiny)
+    lip_thickness = outer_h / eye_span
+    closed_gate = np.clip((0.06 - mar_inner) / 0.05, 0.0, 1.0) * m_gate
+    press = np.clip((0.20 - lip_thickness) / 0.10, 0.0, 1.0) * closed_gate
+    out["mouthPressLeft"] = press
+    out["mouthPressRight"] = press
+    out["mouthClose"] = np.clip(press * 0.70, 0.0, 1.0)
+    out["mouthRollLower"] = np.clip(press * 0.40, 0.0, 1.0)
+    out["mouthRollUpper"] = np.clip(press * 0.35, 0.0, 1.0)
+
+    # Lip vertical excursions & shrugs
+    out["mouthLowerDownLeft"] = np.clip(jaw_open * 0.72, 0.0, 1.0)
+    out["mouthLowerDownRight"] = np.clip(jaw_open * 0.72, 0.0, 1.0)
+    nose_to_lip = np.sum((top_outer - nose_tip) * down_ax, axis=-1) / eye_span
+    upper_up = np.clip((0.24 - nose_to_lip) / 0.12, 0.0, 1.0) * m_gate
+    out["mouthUpperUpLeft"] = upper_up
+    out["mouthUpperUpRight"] = upper_up
+    out["mouthShrugUpper"] = np.clip(upper_up * 0.55, 0.0, 1.0)
+    out["mouthShrugLower"] = np.clip(frown_l * 0.30 + frown_r * 0.30, 0.0, 1.0)
+
+    # Cheeks, Nose Sneer, Jaw Forward, Tongue
+    out["cheekSquintLeft"] = np.clip(smile_l * 0.65 + squint_l * 0.30, 0.0, 1.0)
+    out["cheekSquintRight"] = np.clip(smile_r * 0.65 + squint_r * 0.30, 0.0, 1.0)
+    out["cheekPuff"] = np.clip(pucker * closed_gate * 0.45, 0.0, 1.0)
+    out["noseSneerLeft"] = np.clip(upper_up * out["browDownLeft"] * 0.75, 0.0, 1.0)
+    out["noseSneerRight"] = np.clip(upper_up * out["browDownRight"] * 0.75, 0.0, 1.0)
+    out["jawForward"] = np.clip(press * 0.25, 0.0, 1.0)
+    out["tongueOut"] = np.zeros((t_len,), dtype=np.float64)
+
+    for k in CANONICAL_ARKIT52_NAMES:
+        arr = out[k]
+        out[k] = np.where(np.isfinite(arr), np.clip(arr, 0.0, 1.0), 0.0)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Backend Loaders -> Canonical Unity-Space Joint Dict
 # ---------------------------------------------------------------------------
@@ -1412,6 +1652,7 @@ def _load_rtmw3d_canonical(npz_path: Path, adaptive_scale: bool = True) -> Dict[
     l_curls, l_splays, l_thumb_opp, l_hand_conf = _extract_hand_features_rtmw3d(pts_u, scores, COCO_L_HAND_START, False)
     r_curls, r_splays, r_thumb_opp, r_hand_conf = _extract_hand_features_rtmw3d(pts_u, scores, COCO_R_HAND_START, True)
     face_exprs = extract_face_expressions_rtmw3d(kpts2d_c, scores)
+    face_arkit52 = extract_arkit52_expressions_rtmw3d(kpts2d_c, scores)
 
     mid_sh_u = 0.5 * (pts_u[:, COCO_L_SHOULDER] + pts_u[:, COCO_R_SHOULDER])
     head_ctr_u = 0.5 * (pts_u[:, COCO_L_EAR] + pts_u[:, COCO_R_EAR])
@@ -1504,6 +1745,7 @@ def _load_rtmw3d_canonical(npz_path: Path, adaptive_scale: bool = True) -> Dict[
         "l_hand_conf": l_hand_conf,
         "r_hand_conf": r_hand_conf,
         "face_exprs": face_exprs,
+        "face_arkit52": face_arkit52,
         "mpp": mpp,
         "shot_cut_mask": shot_cut_mask,
         "camera_zoom_ratio": float(camera_zoom_ratio),
@@ -1635,6 +1877,7 @@ def _load_smpl_canonical(npz_path: Path) -> Dict[str, object]:
         "l_hand_conf": l_hand_conf,
         "r_hand_conf": r_hand_conf,
         "face_exprs": {"blinkLeft": zeros, "blinkRight": zeros.copy(), "aa": zeros.copy(), "oh": zeros.copy()},
+        "face_arkit52": {name: np.zeros((t_len,), dtype=np.float64) for name in CANONICAL_ARKIT52_NAMES},
         "mpp": 1.0,
         "shot_cut_mask": np.zeros((t_len,), dtype=bool),
         "camera_zoom_ratio": 1.0,
@@ -2855,6 +3098,16 @@ def _apply_mirror_to_solved(solved: Dict[str, np.ndarray]) -> Dict[str, np.ndarr
         out[kl] = vr
         out[kr] = vl
 
+    if "expr_arkit52" in out and out["expr_arkit52"].ndim == 2 and out["expr_arkit52"].shape[1] == len(CANONICAL_ARKIT52_NAMES):
+        ark = out["expr_arkit52"].copy()
+        for kl, kr in ARKIT52_MIRROR_PAIRS:
+            il = ARKIT52_NAME_TO_IDX[kl]
+            ir = ARKIT52_NAME_TO_IDX[kr]
+            tmp_col = ark[:, il].copy()
+            ark[:, il] = ark[:, ir]
+            ark[:, ir] = tmp_col
+        out["expr_arkit52"] = ark
+
     return out
 
 
@@ -2924,9 +3177,10 @@ def _apply_loop_seam_pose(solved: Dict[str, np.ndarray], blend_frames: int) -> D
         "l_knee_pole_u", "r_knee_pole_u", "l_toe_pitch_deg", "r_toe_pitch_deg",
         "l_wrist_u", "r_wrist_u", "l_elbow_pole_u", "r_elbow_pole_u",
         "l_curls", "r_curls", "l_splays", "r_splays", "l_thumb_opp", "r_thumb_opp",
-        "expr_blink_left", "expr_blink_right", "expr_aa", "expr_oh",
+        "expr_blink_left", "expr_blink_right", "expr_aa", "expr_oh", "expr_arkit52",
     ):
-        out[ak] = _blend_loop_array(out[ak], blend_frames)
+        if ak in out:
+            out[ak] = _blend_loop_array(out[ak], blend_frames)
 
     h_off = out["hips_offset_u"].copy()
     h_off[:, 0] = _blend_loop_array(h_off[:, 0], blend_frames)
@@ -3097,9 +3351,11 @@ def solve_motion(
     r_thumb_opp, _ = smooth_confidence_series(r_thumb_opp_raw, r_hand_conf_raw, fps=native_fps, smooth_preset=smooth, butter_cutoff=6.0 if butter_cutoff is None else butter_cutoff)
 
     face_raw = canon["face_exprs"]
+    arkit_raw_map = canon.get("face_arkit52")
     if no_face:
         zeros = np.zeros((t_len,), dtype=np.float64)
         expr_bl, expr_br, expr_aa, expr_oh = zeros, zeros.copy(), zeros.copy(), zeros.copy()
+        expr_arkit52 = np.zeros((t_len, len(CANONICAL_ARKIT52_NAMES)), dtype=np.float64)
     else:
         ones_1d = np.ones((t_len,), dtype=np.float64)
         expr_bl, _ = smooth_confidence_series(face_raw["blinkLeft"], ones_1d, fps=native_fps, smooth_preset=smooth, butter_cutoff=8.0 if butter_cutoff is None else butter_cutoff)
@@ -3110,6 +3366,13 @@ def solve_motion(
         expr_br = np.clip(expr_br, 0.0, 1.0)
         expr_aa = np.clip(expr_aa, 0.0, 1.0)
         expr_oh = np.clip(expr_oh, 0.0, 1.0)
+        if arkit_raw_map:
+            ark_mat = np.stack([arkit_raw_map[n] for n in CANONICAL_ARKIT52_NAMES], axis=-1)
+            ark_sc = np.ones_like(ark_mat, dtype=np.float64)
+            ark_sm, _ = smooth_confidence_series(ark_mat, ark_sc, fps=native_fps, smooth_preset=smooth, butter_cutoff=8.0 if butter_cutoff is None else butter_cutoff)
+            expr_arkit52 = np.clip(ark_sm, 0.0, 1.0)
+        else:
+            expr_arkit52 = np.zeros((t_len, len(CANONICAL_ARKIT52_NAMES)), dtype=np.float64)
 
     # 3. Body frames (pelvis, chest, head quaternions + turn-safe & bang-safe limits) + limb directions + ankles + pelvis-reach
     frames = _solve_body_frames(
@@ -3179,6 +3442,7 @@ def solve_motion(
         "expr_blink_right": expr_br,
         "expr_aa": expr_aa,
         "expr_oh": expr_oh,
+        "expr_arkit52": expr_arkit52,
     }
 
     # 3b. Smooth geodesic pose bridge across camera shot cuts (eliminates 1-frame teleport pops)
@@ -3223,6 +3487,7 @@ def solve_motion(
         "has_face": np.bool_(not no_face),
         "rest_hips_y": np.float32(REST_HIPS_Y),
         "rest_ankle_y": np.float32(REST_ANKLE_Y),
+        "expr_arkit52_names": np.array(CANONICAL_ARKIT52_NAMES, dtype="<U32"),
     }
     for k, v in solved.items():
         if v.dtype == bool:
@@ -3314,6 +3579,149 @@ def solve_motion(
     return summary
 
 
+def enforce_duet_anti_collision(
+    solved_a_npz: Path,
+    solved_b_npz: Path,
+    min_separation_m: float = 0.55,
+    base_lateral_offset_m: float = 0.42,
+) -> Dict[str, object]:
+    """
+    Post-processes a pair of solved duet `.npz` motions sharing a common stage floor:
+      1. Places Dancer A at stage-left (-base_lateral_offset_m) and Dancer B at stage-right (+base_lateral_offset_m)
+         while preserving each dancer's relative choreography trajectory.
+      2. Enforces strict horizontal pelvis clearance >= `min_separation_m` (default 0.55m) on every frame
+         via smooth symmetric push-apart, shifting ankles/wrists/poles in lockstep so limb IK stays consistent.
+      3. Preserves floor height (`min_ankle_y >= REST_ANKLE_Y`).
+    """
+    min_sep = max(0.35, float(min_separation_m))
+    lat_off = max(0.5 * min_sep, float(base_lateral_offset_m))
+
+    with np.load(solved_a_npz, allow_pickle=False) as da:
+        dict_a = {k: da[k].copy() for k in da.files}
+    with np.load(solved_b_npz, allow_pickle=False) as db:
+        dict_b = {k: db[k].copy() for k in db.files}
+
+    n_a = int(dict_a["hips_offset_u"].shape[0])
+    n_b = int(dict_b["hips_offset_u"].shape[0])
+    n_common = min(n_a, n_b)
+    if n_common < 1:
+        raise ValueError("Duet solved motions must contain at least 1 frame.")
+
+    delta_a = np.zeros((n_a, 3), dtype=np.float64)
+    delta_b = np.zeros((n_b, 3), dtype=np.float64)
+    delta_a[:, 0] = -lat_off
+    delta_b[:, 0] = +lat_off
+
+    hips_a = dict_a["hips_offset_u"][:n_common].astype(np.float64) + delta_a[:n_common]
+    hips_b = dict_b["hips_offset_u"][:n_common].astype(np.float64) + delta_b[:n_common]
+
+    pushed_frames = 0
+    min_raw_dist = float("inf")
+    for t in range(n_common):
+        dx = float(hips_b[t, 0] - hips_a[t, 0])
+        dz = float(hips_b[t, 2] - hips_a[t, 2])
+        dist = math.hypot(dx, dz)
+        if dist < min_raw_dist:
+            min_raw_dist = dist
+        if dist < min_sep:
+            pushed_frames += 1
+            if dist > 1e-5:
+                nx, nz = dx / dist, dz / dist
+            else:
+                nx, nz = 1.0, 0.0
+            half_push = 0.5 * (min_sep - dist + 1e-3)
+            delta_a[t, 0] -= nx * half_push
+            delta_a[t, 2] -= nz * half_push
+            delta_b[t, 0] += nx * half_push
+            delta_b[t, 2] += nz * half_push
+
+    # Apply light Gaussian smoothing to push deltas if sequence long enough, then re-enforce hard >= min_sep floor
+    if n_common >= 5 and pushed_frames > 0:
+        delta_a[:n_common] = _gaussian_smooth_1d(delta_a[:n_common], sigma_frames=1.2)
+        delta_b[:n_common] = _gaussian_smooth_1d(delta_b[:n_common], sigma_frames=1.2)
+        for t in range(n_common):
+            xa = float(dict_a["hips_offset_u"][t, 0]) + delta_a[t, 0]
+            za = float(dict_a["hips_offset_u"][t, 2]) + delta_a[t, 2]
+            xb = float(dict_b["hips_offset_u"][t, 0]) + delta_b[t, 0]
+            zb = float(dict_b["hips_offset_u"][t, 2]) + delta_b[t, 2]
+            dx, dz = xb - xa, zb - za
+            dist = math.hypot(dx, dz)
+            if dist < min_sep:
+                nx, nz = (dx / dist, dz / dist) if dist > 1e-5 else (1.0, 0.0)
+                half_push = 0.5 * (min_sep - dist + 1e-3)
+                delta_a[t, 0] -= nx * half_push
+                delta_a[t, 2] -= nz * half_push
+                delta_b[t, 0] += nx * half_push
+                delta_b[t, 2] += nz * half_push
+
+    # Smoothly ease tail frames (when n_a != n_b) back to base lateral offset over ~10 frames
+    for d_arr, base_x in ((delta_a, -lat_off), (delta_b, +lat_off)):
+        if d_arr.shape[0] > n_common and n_common > 0:
+            start_vec = d_arr[n_common - 1].copy()
+            target_vec = np.array([base_x, 0.0, 0.0], dtype=np.float64)
+            tail_len = d_arr.shape[0] - n_common
+            ramp_len = min(10, tail_len)
+            for k in range(ramp_len):
+                alpha = float(k + 1) / float(ramp_len)
+                d_arr[n_common + k] = (1.0 - alpha) * start_vec + alpha * target_vec
+
+    pos_keys = (
+        "hips_offset_u", "l_ankle_u", "r_ankle_u",
+        "l_knee_pole_u", "r_knee_pole_u",
+        "l_wrist_u", "r_wrist_u",
+        "l_elbow_pole_u", "r_elbow_pole_u",
+    )
+    for target_dict, d_arr in ((dict_a, delta_a), (dict_b, delta_b)):
+        for pk in pos_keys:
+            if pk in target_dict and target_dict[pk].ndim == 2 and target_dict[pk].shape[1] == 3:
+                shifted = target_dict[pk].astype(np.float64) + d_arr
+                if pk in ("l_ankle_u", "r_ankle_u"):
+                    shifted[:, 1] = np.maximum(REST_ANKLE_Y, shifted[:, 1])
+                target_dict[pk] = shifted.astype(np.float32)
+
+    final_dx = dict_b["hips_offset_u"][:n_common, 0] - dict_a["hips_offset_u"][:n_common, 0]
+    final_dz = dict_b["hips_offset_u"][:n_common, 2] - dict_a["hips_offset_u"][:n_common, 2]
+    min_final_dist = float(np.min(np.hypot(final_dx, final_dz)))
+
+    np.savez_compressed(solved_a_npz, **dict_a)
+    np.savez_compressed(solved_b_npz, **dict_b)
+
+    return {
+        "frame_count": n_common,
+        "min_separation_target_m": round(min_sep, 4),
+        "base_lateral_offset_m": round(lat_off, 4),
+        "min_raw_separation_m": round(min_raw_dist, 4),
+        "min_final_separation_m": round(min_final_dist, 4),
+        "collision_adjusted_frames": int(pushed_frames),
+        "shared_floor_ankle_y_m": REST_ANKLE_Y,
+    }
+
+
+def solve_duet_motion(
+    input_a_npz: Path,
+    input_b_npz: Path,
+    output_a_npz: Path,
+    output_b_npz: Path,
+    min_separation_m: float = 0.55,
+    base_lateral_offset_m: float = 0.42,
+    **solve_kwargs,
+) -> Dict[str, object]:
+    """Solves Dancer A and Dancer B motions on a shared stage floor with >=0.55m anti-collision separation."""
+    summary_a = solve_motion(input_npz=input_a_npz, output_npz=output_a_npz, **solve_kwargs)
+    summary_b = solve_motion(input_npz=input_b_npz, output_npz=output_b_npz, **solve_kwargs)
+    sep_metrics = enforce_duet_anti_collision(
+        solved_a_npz=output_a_npz,
+        solved_b_npz=output_b_npz,
+        min_separation_m=min_separation_m,
+        base_lateral_offset_m=base_lateral_offset_m,
+    )
+    return {
+        "dancer_a": summary_a,
+        "dancer_b": summary_b,
+        "duet_separation": sep_metrics,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Clean 3D pose sequence and solve Miyuki humanoid kinematics.")
     parser.add_argument("--input", type=Path, required=True, help="Raw pose .npz from extract_video_pose3d.py or SMPL export.")
@@ -3333,7 +3741,40 @@ def main() -> int:
     parser.add_argument("--skirt-clearance", action=argparse.BooleanOptionalAction, default=True, help="Enable anime pleated-skirt/torso wrist clearance.")
     parser.add_argument("--audio-wav", type=Path, default=None, help="Optional paired .wav path for automatic BPM detection.")
     parser.add_argument("--max-root-xz", type=float, default=0.85, help="Max horizontal hips excursion (meters).")
+    parser.add_argument("--duet-partner", type=Path, default=None, help="Optional second dancer raw_pose.npz for duet solving.")
+    parser.add_argument("--duet-partner-output", type=Path, default=None, help="Output solved .npz path for second duet dancer.")
+    parser.add_argument("--duet-min-separation", type=float, default=0.55, help="Minimum horizontal pelvis clearance (meters) for duet dancers.")
     args = parser.parse_args()
+
+    if args.duet_partner is not None:
+        partner_out = (
+            args.duet_partner_output
+            if args.duet_partner_output is not None
+            else args.output.with_name(f"{args.output.stem}_partner.npz")
+        )
+        solve_duet_motion(
+            input_a_npz=args.input,
+            input_b_npz=args.duet_partner,
+            output_a_npz=args.output,
+            output_b_npz=partner_out,
+            min_separation_m=args.duet_min_separation,
+            backend=args.backend,
+            loop=args.loop,
+            smooth=args.smooth,
+            butter_cutoff=args.butter_cutoff,
+            use_one_euro=args.one_euro,
+            max_root_xz=args.max_root_xz,
+            target_fps=args.fps,
+            speed=args.speed,
+            mirror=args.mirror,
+            no_face=args.no_face,
+            static_camera=args.static_camera,
+            camera_mode=args.camera_mode,
+            max_spin_deg_per_sec=args.max_spin_deg_per_sec,
+            skirt_clearance=args.skirt_clearance,
+            audio_wav=args.audio_wav,
+        )
+        return 0
 
     solve_motion(
         input_npz=args.input,

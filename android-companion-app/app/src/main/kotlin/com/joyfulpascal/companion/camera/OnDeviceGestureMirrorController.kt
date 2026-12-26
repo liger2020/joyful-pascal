@@ -463,11 +463,13 @@ class OnDeviceGestureMirrorController(
   private val analyzer: GestureMirrorAnalyzer = GestureMirrorAnalyzer(),
   private val onGestureDetected: (GestureMirrorDetection) -> Unit,
   private val onActiveChanged: (Boolean) -> Unit = {},
-  private val onError: (String) -> Unit = {}
+  private val onError: (String) -> Unit = {},
+  private val onLivePoseFrame: ((String) -> Unit)? = null
 ) : LifecycleEventObserver {
 
   private val lock = Any()
   @Volatile private var userOptedIn: Boolean = false
+  @Volatile private var livePracticeMirrorOptedIn: Boolean = false
   @Volatile private var isArDeskActive: Boolean = false
   @Volatile private var isSevereThermal: Boolean = false
   @Volatile private var isResumed: Boolean = false
@@ -477,10 +479,12 @@ class OnDeviceGestureMirrorController(
   fun updateState(
     userOptedIn: Boolean,
     isArDeskActive: Boolean,
-    isSevereThermal: Boolean
+    isSevereThermal: Boolean,
+    livePracticeMirrorOptedIn: Boolean = false
   ) {
     synchronized(lock) {
       this.userOptedIn = userOptedIn
+      this.livePracticeMirrorOptedIn = livePracticeMirrorOptedIn
       this.isArDeskActive = isArDeskActive
       this.isSevereThermal = isSevereThermal
     }
@@ -505,7 +509,7 @@ class OnDeviceGestureMirrorController(
 
   private fun reconcile() {
     val shouldRun = synchronized(lock) {
-      userOptedIn && !isArDeskActive && !isSevereThermal && isResumed
+      (userOptedIn || livePracticeMirrorOptedIn) && !isArDeskActive && !isSevereThermal && isResumed
     }
     if (shouldRun) {
       startIfNeeded()
@@ -520,11 +524,24 @@ class OnDeviceGestureMirrorController(
       analyzer.reset()
       val started = backend.start(
         onLumaFrame = { luma, w, h, ts ->
-          val detection = synchronized(lock) {
-            if (!isRunning) null else analyzer.analyzeLumaFrame(luma, w, h, ts)
+          val (detection, liveJson) = synchronized(lock) {
+            if (!isRunning) {
+              null to null
+            } else {
+              val det = if (userOptedIn) analyzer.analyzeLumaFrame(luma, w, h, ts) else null
+              val poseJson = if (livePracticeMirrorOptedIn && onLivePoseFrame != null) {
+                analyzer.analyzeLivePracticeMirrorFrame(luma, w, h, ts)?.toLivePoseJson()
+              } else {
+                null
+              }
+              det to poseJson
+            }
           }
           if (detection != null) {
             onGestureDetected(detection)
+          }
+          if (liveJson != null) {
+            onLivePoseFrame?.invoke(liveJson)
           }
         },
         onActiveChanged = { active ->
@@ -564,28 +581,33 @@ fun FrontCameraGestureMirrorEffect(
   isSevereThermal: Boolean,
   onGestureDetected: (GestureMirrorDetection) -> Unit,
   onActiveChanged: (Boolean) -> Unit,
-  onError: (String) -> Unit
+  onError: (String) -> Unit,
+  livePracticeMirrorEnabled: Boolean = false,
+  onLivePoseFrame: ((String) -> Unit)? = null
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val currentOnGesture by rememberUpdatedState(onGestureDetected)
   val currentOnActive by rememberUpdatedState(onActiveChanged)
   val currentOnError by rememberUpdatedState(onError)
+  val currentOnLivePose by rememberUpdatedState(onLivePoseFrame)
 
   val controller = remember(context) {
     OnDeviceGestureMirrorController(
       backend = AndroidFrontCameraGestureBackend(context.applicationContext),
       onGestureDetected = { currentOnGesture(it) },
       onActiveChanged = { currentOnActive(it) },
-      onError = { currentOnError(it) }
+      onError = { currentOnError(it) },
+      onLivePoseFrame = { json -> currentOnLivePose?.invoke(json) }
     )
   }
 
-  LaunchedEffect(controller, enabled, isArDeskActive, isSevereThermal) {
+  LaunchedEffect(controller, enabled, livePracticeMirrorEnabled, isArDeskActive, isSevereThermal) {
     controller.updateState(
       userOptedIn = enabled,
       isArDeskActive = isArDeskActive,
-      isSevereThermal = isSevereThermal
+      isSevereThermal = isSevereThermal,
+      livePracticeMirrorOptedIn = livePracticeMirrorEnabled
     )
   }
 

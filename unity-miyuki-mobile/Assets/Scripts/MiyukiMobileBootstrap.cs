@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -80,6 +81,18 @@ namespace JoyfulPascal.Mobile
         private readonly LiveFabricStudioController _fabricStudio = new LiveFabricStudioController();
         private readonly ModularWardrobeLayerManager _modularLayers = new ModularWardrobeLayerManager();
         private readonly MiyukiHoloChalkBoardController _holoChalkBoard = new MiyukiHoloChalkBoardController();
+        private bool _isLivePoseActive;
+        private float _livePoseExpiry;
+        private float _livePoseSpeechDominance01;
+        private Vector3 _livePoseHipsOffset;
+        private bool _livePoseHasArkit52;
+        private readonly Dictionary<HumanBodyBones, Quaternion> _livePoseRotBuffer = new Dictionary<HumanBodyBones, Quaternion>(56);
+        private readonly Dictionary<string, float> _livePoseArkit52 = new Dictionary<string, float>(52, StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _livePoseBlendedArkit52 = new Dictionary<string, float>(52, StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _livePoseSynthVrm = new Dictionary<string, float>(16, StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _livePoseLegacyExprs = new Dictionary<string, float>(10, StringComparer.OrdinalIgnoreCase);
+        private SpeechArticulationFrame _lastScaledSpeechFrame;
+        private static readonly Dictionary<string, string> MobileArkitCanonicalLookup = BuildMobileArkitLookup();
         private GameObject _holoChalkMobileAnchor;
         private float _holoChalkLookTimer;
         private bool _holoChalkOwnsLookAt;
@@ -258,6 +271,10 @@ namespace JoyfulPascal.Mobile
                 {
                     StepVrmaPlayback(Time.deltaTime);
                 }
+                else if (_isLivePoseActive)
+                {
+                    StepLivePosePlayback(Time.deltaTime);
+                }
                 else
                 {
                     UpdateProceduralIdleAndHeadLook(Time.deltaTime);
@@ -271,6 +288,7 @@ namespace JoyfulPascal.Mobile
         {
             if (paused)
             {
+                ClearLivePose();
                 ReleaseHoloChalkLookAt();
                 _holoChalkBoard.SyncVisibility(true, _arPassthrough, _activeVrma != null, null, 0f);
             }
@@ -694,6 +712,7 @@ namespace JoyfulPascal.Mobile
                 SpeechArticulationFrame rawArt = _speechDamper.Step(dt);
                 bool isAsmrWhisper = string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
                 SpeechArticulationFrame scaledArt = SpeechArticulationFrame.ScaleForProfile(in rawArt, _resolvedRenderProfile, isAsmrWhisper, _emotion);
+                _lastScaledSpeechFrame = scaledArt;
                 expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.aa), scaledArt.Aa);
                 expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.ih), scaledArt.Ih);
                 expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.ou), scaledArt.Ou);
@@ -711,12 +730,14 @@ namespace JoyfulPascal.Mobile
                 if (_speechArticulationExpiry <= 0f && rawArt.IsNearZero())
                 {
                     _hasSpeechArticulation = false;
+                    _lastScaledSpeechFrame = default;
                     _activeViseme = null;
                     _visemeWeight = 0f;
                 }
             }
             else
             {
+                _lastScaledSpeechFrame = default;
                 ExpressionPreset? activeVisemePreset = MapVisemePreset(_activeViseme);
                 for (int i = 0; i < VisemePresets.Length; i++)
                 {
@@ -728,6 +749,12 @@ namespace JoyfulPascal.Mobile
                     }
                     expr.SetWeight(ExpressionKey.CreateFromPreset(vp), w);
                 }
+            }
+
+            // Overlay U5 live webcam/camera ARKit-52 facial weights with 120 ms U8 speech dominance arbitration
+            if (_isLivePoseActive && _activeVrma == null)
+            {
+                ApplyLivePoseFacialArbitration(expr, dt);
             }
 
             // Overlay optional VRMA facial expression weights when a VRMA dance is playing
@@ -1056,7 +1083,9 @@ namespace JoyfulPascal.Mobile
         public void SetActivity(string activity)
         {
             _activity = string.IsNullOrWhiteSpace(activity) ? "SeatedIdle" : activity.Trim();
-            _modularLayers.SetAsmrRestActive(string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase));
+            bool isAsmr = string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
+            if (isAsmr) ClearLivePose();
+            _modularLayers.SetAsmrRestActive(isAsmr);
             UpdateMobileStageColliderPlacement();
             _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
         }
@@ -1138,6 +1167,423 @@ namespace JoyfulPascal.Mobile
         {
             _deskChairCollidersEnabled = enabled;
             UpdateMobileStageColliderPlacement();
+        }
+
+        public void SetLivePoseFrame(string frameJson)
+        {
+            if (string.Equals(_performanceTier, "severe", StringComparison.OrdinalIgnoreCase) ||
+                _arPassthrough ||
+                _activeVrma != null ||
+                string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(frameJson) ||
+                frameJson.Length > 16384 ||
+                frameJson.IndexOf('<') >= 0 ||
+                frameJson.IndexOf('>') >= 0)
+            {
+                ClearLivePose();
+                return;
+            }
+
+            if (!TryParseMobileLivePoseJson(frameJson))
+            {
+                return;
+            }
+            _isLivePoseActive = true;
+            _livePoseExpiry = 0.75f;
+        }
+
+        public void ClearLivePose()
+        {
+            bool wasActive = _isLivePoseActive;
+            _isLivePoseActive = false;
+            _livePoseExpiry = 0f;
+            _livePoseSpeechDominance01 = 0f;
+            _livePoseHipsOffset = Vector3.zero;
+            _livePoseHasArkit52 = false;
+            _livePoseRotBuffer.Clear();
+            _livePoseArkit52.Clear();
+            _livePoseBlendedArkit52.Clear();
+            _livePoseSynthVrm.Clear();
+            _livePoseLegacyExprs.Clear();
+            if (wasActive)
+            {
+                RestoreRestPose();
+                var expr = _activeVrm?.Runtime?.Expression;
+                if (expr != null)
+                {
+                    expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blinkLeft), 0f);
+                    expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blinkRight), 0f);
+                    expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blink), 0f);
+                }
+            }
+        }
+
+        private void StepLivePosePlayback(float dt)
+        {
+            if (!_isLivePoseActive) return;
+            if (string.Equals(_performanceTier, "severe", StringComparison.OrdinalIgnoreCase) ||
+                _arPassthrough ||
+                string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase))
+            {
+                ClearLivePose();
+                return;
+            }
+            _livePoseExpiry -= dt;
+            if (_livePoseExpiry <= 0f)
+            {
+                ClearLivePose();
+                return;
+            }
+
+            // Always reset every humanoid bone (including all 30 fingers) before applying the active frame
+            RestoreRestPose();
+
+            if (_hipsBone != null)
+            {
+                _hipsBone.localPosition = _hipsRestLocalPos + _livePoseHipsOffset;
+            }
+            foreach (var kvp in _livePoseRotBuffer)
+            {
+                if (_humanoidBones.TryGetValue(kvp.Key, out Transform boneTf) && boneTf != null)
+                {
+                    if (_restLocalRotations.TryGetValue(kvp.Key, out Quaternion restLocal) &&
+                        _restWorldRotations.TryGetValue(kvp.Key, out Quaternion initWorld))
+                    {
+                        Quaternion invWorld = Quaternion.Inverse(initWorld);
+                        Quaternion localDelta = invWorld * Quaternion.Normalize(kvp.Value) * initWorld;
+                        boneTf.localRotation = Quaternion.Normalize(restLocal * localDelta);
+                    }
+                    else
+                    {
+                        boneTf.localRotation = Quaternion.Normalize(kvp.Value);
+                    }
+                }
+            }
+        }
+
+        private void ApplyLivePoseFacialArbitration(Vrm10RuntimeExpression expr, float dt)
+        {
+            bool speechOwns = _hasSpeechArticulation || _isSpeaking;
+            float goalDom = speechOwns ? 1f : 0f;
+            float step = dt > 0f ? Mathf.Clamp01(dt / 0.12f) : 0f;
+            _livePoseSpeechDominance01 = _livePoseSpeechDominance01 < goalDom
+                ? Mathf.Min(goalDom, _livePoseSpeechDominance01 + step)
+                : Mathf.Max(goalDom, _livePoseSpeechDominance01 - step);
+
+            if (_livePoseHasArkit52)
+            {
+                FacialBlendArbiter.ArbitrateArkit52WithDominance(
+                    _livePoseArkit52, in _lastScaledSpeechFrame, _livePoseSpeechDominance01, _livePoseBlendedArkit52);
+                Arkit52BlendShapeRemapper.SynthesizeVrmPresetsFromArkit52(_livePoseBlendedArkit52, _livePoseSynthVrm);
+
+                float bl = _livePoseSynthVrm.TryGetValue("blinkLeft", out float bL) ? bL : 0f;
+                float br = _livePoseSynthVrm.TryGetValue("blinkRight", out float bR) ? bR : 0f;
+                float commonBlink = Mathf.Min(bl, br);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blink), commonBlink);
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blinkLeft), Mathf.Max(0f, bl - commonBlink));
+                expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blinkRight), Mathf.Max(0f, br - commonBlink));
+
+                if (!speechOwns)
+                {
+                    ApplySynthPreset(expr, ExpressionPreset.aa, "aa");
+                    ApplySynthPreset(expr, ExpressionPreset.ih, "ih");
+                    ApplySynthPreset(expr, ExpressionPreset.ou, "ou");
+                    ApplySynthPreset(expr, ExpressionPreset.ee, "ee");
+                    ApplySynthPreset(expr, ExpressionPreset.oh, "oh");
+                }
+                else
+                {
+                    ApplyCrossfadedSpeechViseme(expr, ExpressionPreset.aa, "aa", _lastScaledSpeechFrame.Aa);
+                    ApplyCrossfadedSpeechViseme(expr, ExpressionPreset.ih, "ih", _lastScaledSpeechFrame.Ih);
+                    ApplyCrossfadedSpeechViseme(expr, ExpressionPreset.ou, "ou", _lastScaledSpeechFrame.Ou);
+                    ApplyCrossfadedSpeechViseme(expr, ExpressionPreset.ee, "ee", _lastScaledSpeechFrame.Ee);
+                    ApplyCrossfadedSpeechViseme(expr, ExpressionPreset.oh, "oh", _lastScaledSpeechFrame.Oh);
+                }
+
+                ApplySynthPreset(expr, ExpressionPreset.happy, "happy");
+                ApplySynthPreset(expr, ExpressionPreset.surprised, "surprised");
+                ApplySynthPreset(expr, ExpressionPreset.angry, "angry");
+                ApplySynthPreset(expr, ExpressionPreset.sad, "sad");
+                return;
+            }
+
+            float legBl = _livePoseLegacyExprs.TryGetValue("blinkLeft", out float lBl) ? lBl : 0f;
+            float legBr = _livePoseLegacyExprs.TryGetValue("blinkRight", out float lBr) ? lBr : 0f;
+            float legBlink = Mathf.Min(legBl, legBr);
+            expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blink), legBlink);
+            expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blinkLeft), Mathf.Max(0f, legBl - legBlink));
+            expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.blinkRight), Mathf.Max(0f, legBr - legBlink));
+            if (!speechOwns)
+            {
+                if (_livePoseLegacyExprs.TryGetValue("aa", out float lAa)) expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.aa), lAa);
+                if (_livePoseLegacyExprs.TryGetValue("oh", out float lOh)) expr.SetWeight(ExpressionKey.CreateFromPreset(ExpressionPreset.oh), lOh);
+            }
+        }
+
+        private void ApplySynthPreset(Vrm10RuntimeExpression expr, ExpressionPreset preset, string key)
+        {
+            if (_livePoseSynthVrm.TryGetValue(key, out float val))
+            {
+                expr.SetWeight(ExpressionKey.CreateFromPreset(preset), Mathf.Clamp01(val));
+            }
+        }
+
+        private void ApplyCrossfadedSpeechViseme(Vrm10RuntimeExpression expr, ExpressionPreset preset, string key, float speechVal)
+        {
+            float camVal = _livePoseSynthVrm.TryGetValue(key, out float cv) ? Mathf.Clamp01(cv) : 0f;
+            expr.SetWeight(ExpressionKey.CreateFromPreset(preset), Mathf.Lerp(camVal, Mathf.Clamp01(speechVal), _livePoseSpeechDominance01));
+        }
+
+        private static Dictionary<string, string> BuildMobileArkitLookup()
+        {
+            var map = new Dictionary<string, string>(64, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames.Length; i++)
+            {
+                string canonical = Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames[i];
+                map[canonical] = canonical;
+            }
+            return map;
+        }
+
+        private bool TryParseMobileLivePoseJson(string json)
+        {
+            try
+            {
+                int pos = 0;
+                object rootObj = ParseMobileJsonValue(json, ref pos, 0);
+                if (!(rootObj is Dictionary<string, object> root)) return false;
+
+                Vector3 hips = Vector3.zero;
+                if (root.TryGetValue("hipsOffset", out object hoObj) && hoObj is List<object> ho && ho.Count >= 3 &&
+                    TryReadFiniteFloat(ho[0], out float hx) &&
+                    TryReadFiniteFloat(ho[1], out float hy) &&
+                    TryReadFiniteFloat(ho[2], out float hz))
+                {
+                    hips = new Vector3(
+                        Mathf.Clamp(hx, -0.65f, 0.65f),
+                        Mathf.Clamp(hy, -0.45f, 0.25f),
+                        Mathf.Clamp(hz, -0.65f, 0.65f));
+                }
+
+                _livePoseRotBuffer.Clear();
+                if (root.TryGetValue("bones", out object bonesObj) && bonesObj is Dictionary<string, object> bonesDict)
+                {
+                    bool usesVrm1ThumbNaming = false;
+                    foreach (string k in bonesDict.Keys)
+                    {
+                        if (string.Equals(k, "leftThumbMetacarpal", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(k, "rightThumbMetacarpal", StringComparison.OrdinalIgnoreCase))
+                        {
+                            usesVrm1ThumbNaming = true;
+                            break;
+                        }
+                    }
+
+                    foreach (var kvp in bonesDict)
+                    {
+                        if (!(kvp.Value is List<object> qList) || qList.Count < 4) continue;
+                        if (!TryResolveMobileHumanoidBone(kvp.Key, usesVrm1ThumbNaming, out HumanBodyBones bone)) continue;
+                        if (!TryReadFiniteFloat(qList[0], out float qx) ||
+                            !TryReadFiniteFloat(qList[1], out float qy) ||
+                            !TryReadFiniteFloat(qList[2], out float qz) ||
+                            !TryReadFiniteFloat(qList[3], out float qw)) continue;
+                        float lenSq = qx * qx + qy * qy + qz * qz + qw * qw;
+                        if (lenSq <= 1e-8f) continue;
+                        float invLen = 1f / Mathf.Sqrt(lenSq);
+                        _livePoseRotBuffer[bone] = new Quaternion(qx * invLen, qy * invLen, qz * invLen, qw * invLen);
+                    }
+                }
+
+                _livePoseArkit52.Clear();
+                _livePoseLegacyExprs.Clear();
+                _livePoseHasArkit52 = false;
+
+                if (root.TryGetValue("expressions", out object exprObj) && exprObj is Dictionary<string, object> exprDict)
+                {
+                    foreach (var kvp in exprDict)
+                    {
+                        if (!TryReadFiniteFloat(kvp.Value, out float ev)) continue;
+                        float clamped = Mathf.Clamp01(ev);
+                        _livePoseLegacyExprs[kvp.Key] = clamped;
+                        if (MobileArkitCanonicalLookup.TryGetValue(kvp.Key, out string canonical))
+                        {
+                            _livePoseArkit52[canonical] = clamped;
+                            _livePoseHasArkit52 = true;
+                        }
+                    }
+                }
+                if (root.TryGetValue("arkit52", out object arObj) && arObj is Dictionary<string, object> arDict)
+                {
+                    foreach (var kvp in arDict)
+                    {
+                        if (!TryReadFiniteFloat(kvp.Value, out float av)) continue;
+                        if (MobileArkitCanonicalLookup.TryGetValue(kvp.Key, out string canonical))
+                        {
+                            _livePoseArkit52[canonical] = Mathf.Clamp01(av);
+                            _livePoseHasArkit52 = true;
+                        }
+                    }
+                }
+
+                _livePoseHipsOffset = hips;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static bool TryResolveMobileHumanoidBone(string rawName, bool usesVrm1ThumbNaming, out HumanBodyBones bone)
+        {
+            bone = HumanBodyBones.LastBone;
+            if (string.IsNullOrWhiteSpace(rawName)) return false;
+            string k = rawName.Trim();
+            if (usesVrm1ThumbNaming)
+            {
+                if (string.Equals(k, "leftThumbMetacarpal", StringComparison.OrdinalIgnoreCase)) { bone = HumanBodyBones.LeftThumbProximal; return true; }
+                if (string.Equals(k, "leftThumbProximal", StringComparison.OrdinalIgnoreCase)) { bone = HumanBodyBones.LeftThumbIntermediate; return true; }
+                if (string.Equals(k, "rightThumbMetacarpal", StringComparison.OrdinalIgnoreCase)) { bone = HumanBodyBones.RightThumbProximal; return true; }
+                if (string.Equals(k, "rightThumbProximal", StringComparison.OrdinalIgnoreCase)) { bone = HumanBodyBones.RightThumbIntermediate; return true; }
+            }
+            if (Enum.TryParse(k, ignoreCase: true, out HumanBodyBones parsed) && parsed != HumanBodyBones.LastBone)
+            {
+                bone = parsed;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryReadFiniteFloat(object val, out float result)
+        {
+            if (val is double d && !double.IsNaN(d) && !double.IsInfinity(d))
+            {
+                result = (float)d;
+                return true;
+            }
+            if (val is long l)
+            {
+                result = l;
+                return true;
+            }
+            result = 0f;
+            return false;
+        }
+
+        private static object ParseMobileJsonValue(string s, ref int i, int depth)
+        {
+            if (depth > 8) return null;
+            SkipMobileJsonWs(s, ref i);
+            if (i >= s.Length) return null;
+            char c = s[i];
+            if (c == '{') return ParseMobileJsonObject(s, ref i, depth + 1);
+            if (c == '[') return ParseMobileJsonArray(s, ref i, depth + 1);
+            if (c == '"') return ParseMobileJsonString(s, ref i);
+            if (c == 't' && i + 4 <= s.Length && string.CompareOrdinal(s, i, "true", 0, 4) == 0) { i += 4; return true; }
+            if (c == 'f' && i + 5 <= s.Length && string.CompareOrdinal(s, i, "false", 0, 5) == 0) { i += 5; return false; }
+            if (c == 'n' && i + 4 <= s.Length && string.CompareOrdinal(s, i, "null", 0, 4) == 0) { i += 4; return null; }
+            return ParseMobileJsonNumber(s, ref i);
+        }
+
+        private static Dictionary<string, object> ParseMobileJsonObject(string s, ref int i, int depth)
+        {
+            var dict = new Dictionary<string, object>(StringComparer.Ordinal);
+            i++; // '{'
+            SkipMobileJsonWs(s, ref i);
+            if (i < s.Length && s[i] == '}') { i++; return dict; }
+            while (i < s.Length)
+            {
+                SkipMobileJsonWs(s, ref i);
+                if (i >= s.Length || s[i] != '"') return null;
+                string key = ParseMobileJsonString(s, ref i);
+                if (key == null) return null;
+                SkipMobileJsonWs(s, ref i);
+                if (i >= s.Length || s[i] != ':') return null;
+                i++;
+                object val = ParseMobileJsonValue(s, ref i, depth);
+                dict[key] = val;
+                SkipMobileJsonWs(s, ref i);
+                if (i < s.Length && s[i] == ',') { i++; continue; }
+                if (i < s.Length && s[i] == '}') { i++; return dict; }
+                return null;
+            }
+            return null;
+        }
+
+        private static List<object> ParseMobileJsonArray(string s, ref int i, int depth)
+        {
+            var list = new List<object>(4);
+            i++; // '['
+            SkipMobileJsonWs(s, ref i);
+            if (i < s.Length && s[i] == ']') { i++; return list; }
+            while (i < s.Length)
+            {
+                object val = ParseMobileJsonValue(s, ref i, depth);
+                list.Add(val);
+                SkipMobileJsonWs(s, ref i);
+                if (i < s.Length && s[i] == ',') { i++; continue; }
+                if (i < s.Length && s[i] == ']') { i++; return list; }
+                return null;
+            }
+            return null;
+        }
+
+        private static string ParseMobileJsonString(string s, ref int i)
+        {
+            i++; // '"'
+            int start = i;
+            bool hasEscape = false;
+            while (i < s.Length)
+            {
+                char c = s[i++];
+                if (c == '"')
+                {
+                    if (!hasEscape) return s.Substring(start, i - start - 1);
+                    break;
+                }
+                if (c == '\\')
+                {
+                    hasEscape = true;
+                    if (i < s.Length) i++;
+                }
+            }
+            if (!hasEscape) return null;
+            var sb = new System.Text.StringBuilder(i - start);
+            for (int p = start; p < i - 1; p++)
+            {
+                char ch = s[p];
+                if (ch == '\\' && p + 1 < i - 1)
+                {
+                    char esc = s[++p];
+                    sb.Append(esc == 'n' ? '\n' : esc == 'r' ? '\r' : esc == 't' ? '\t' : esc);
+                }
+                else sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
+        private static object ParseMobileJsonNumber(string s, ref int i)
+        {
+            int start = i;
+            while (i < s.Length)
+            {
+                char c = s[i];
+                if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') i++;
+                else break;
+            }
+            if (i == start) return null;
+            string token = s.Substring(start, i - start);
+            if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) &&
+                !double.IsNaN(d) && !double.IsInfinity(d))
+            {
+                return d;
+            }
+            return null;
+        }
+
+        private static void SkipMobileJsonWs(string s, ref int i)
+        {
+            while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
         }
 
         private void EnsureMobileStageCollidersCreated()
@@ -1418,6 +1864,7 @@ namespace JoyfulPascal.Mobile
             }
             if (string.Equals(_performanceTier, "severe", StringComparison.OrdinalIgnoreCase))
             {
+                ClearLivePose();
                 ReleaseHoloChalkLookAt();
                 _holoChalkBoard.ConfigureResolution(512, 320);
             }
@@ -1509,6 +1956,7 @@ namespace JoyfulPascal.Mobile
         public void SetArPassthrough(bool enabled)
         {
             _arPassthrough = enabled;
+            if (enabled) ClearLivePose();
             if (mainCamera != null)
             {
                 mainCamera.clearFlags = CameraClearFlags.SolidColor;
@@ -1574,6 +2022,7 @@ namespace JoyfulPascal.Mobile
                     clip?.Dispose();
                     return;
                 }
+                ClearLivePose();
                 DisposeActiveVrma();
                 _activeVrma = clip;
                 _vrmaLoop = loop;
@@ -1698,6 +2147,7 @@ namespace JoyfulPascal.Mobile
 
         private void DisposeActiveVrm(bool clearModularLayers = true)
         {
+            ClearLivePose();
             _speechDamper.Reset();
             _hasSpeechArticulation = false;
             _speechArticulationExpiry = 0f;

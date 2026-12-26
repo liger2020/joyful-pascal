@@ -131,6 +131,7 @@ namespace JoyfulPascal.Miyuki.Core
         public GroupCameraMode CameraMode = GroupCameraMode.WideFormation;
         public DanceStageMode StageMode = DanceStageMode.CrystalHoloStage;
         public string RoutineId = MiyukiDanceController.CrystalIdolStepId;
+        public string PartnerVrmaPath;
         public float BpmOverride;
 
         public GroupDanceLaunchOptions Sanitize()
@@ -153,6 +154,9 @@ namespace JoyfulPascal.Miyuki.Core
                 RoutineId = string.IsNullOrWhiteSpace(RoutineId)
                     ? MiyukiDanceController.CrystalIdolStepId
                     : RoutineId.Trim(),
+                PartnerVrmaPath = string.IsNullOrWhiteSpace(PartnerVrmaPath)
+                    ? null
+                    : PartnerVrmaPath.Trim(),
                 BpmOverride = safeBpm
             };
         }

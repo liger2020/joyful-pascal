@@ -190,6 +190,12 @@ namespace JoyfulPascal.Mobile
                 case "pointAtHoloChalk":
                     _bootstrap.PointAtHoloChalk(env.strArg, env.i0, env.f0);
                     break;
+                case "setLivePoseFrame":
+                    _bootstrap.SetLivePoseFrame(env.strArg);
+                    break;
+                case "clearLivePose":
+                    _bootstrap.ClearLivePose();
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":

@@ -69,6 +69,8 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI PracticeAbStatusText;
         public Button RecordVrmaButton;
         public TextMeshProUGUI RecordVrmaLabel;
+        public Button StageDuetManifestButton;
+        public TextMeshProUGUI WebcamU5TelemetryText;
         public TextMeshProUGUI WebcamStatusText;
 
         // Tab 2 — 4K Photo & Diary
@@ -366,7 +368,14 @@ namespace JoyfulPascal.Desktop.UI
             v.PracticeClearAbButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             v.PracticeAbStatusText = DesktopUiTheme.CreateText("AbStatus", col, theme, "A-B Loop: Off", 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);
-            v.RecordVrmaButton = DesktopUiTheme.CreateButton("RecordVrmaBtn", col, theme, "Record -> .vrma Take", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 10f, null, 26f, pill: true, out v.RecordVrmaLabel);
+
+            RectTransform recRow = DesktopUiTheme.CreateRow("RecordAndDuetRow", col, 4f, 26f);
+            v.RecordVrmaButton = DesktopUiTheme.CreateButton("RecordVrmaBtn", recRow, theme, "Record -> .vrma Take", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentRose, 9.5f, null, 25f, pill: true, out v.RecordVrmaLabel);
+            v.RecordVrmaButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1.25f;
+            v.StageDuetManifestButton = DesktopUiTheme.CreateButton("StageDuetBtn", recRow, theme, "Stage Duet", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, null, 25f, pill: true, out _);
+            v.StageDuetManifestButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 0.85f;
+
+            v.WebcamU5TelemetryText = DesktopUiTheme.CreateText("WebcamU5Telemetry", col, theme, "U5 Mocap 2.0 • 47 Bones (30 Fingers) • 52 ARKit • Slot-3 Idle", 8.8f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft);
 
             Image statusCard = DesktopUiTheme.CreatePanel("WebcamStatusCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             statusCard.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;

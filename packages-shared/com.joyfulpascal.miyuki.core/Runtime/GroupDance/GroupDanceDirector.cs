@@ -33,6 +33,7 @@ namespace JoyfulPascal.Miyuki.Core
         private VmdMotionData _activeVmdData;
         private VmdMotionData _activeCameraVmdData;
         private VrmaMotionClip _activeVrmaClip;
+        private VrmaMotionClip _partnerVrmaClip;
         private ChoreographySequenceDto _activeChoreography;
 
         private bool _isGroupDanceActive, _isSharedRoomHangoutActive, _isDestroyed, _hasDspOrigin, _wasUsingDspClock, _hasPendingExternalRoutineOverride;
@@ -124,40 +125,41 @@ namespace JoyfulPascal.Miyuki.Core
             StopSharedRoomHangout();
             CancellationToken ct = BeginPendingStart(cancellationToken, out int gen);
             GroupDanceLaunchOptions sanitized = (options ?? new GroupDanceLaunchOptions()).Sanitize();
-            VrmaMotionClip loadedVrma = null;
-            if (!string.IsNullOrWhiteSpace(sanitized.RoutineId) && File.Exists(sanitized.RoutineId) &&
-                string.Equals(Path.GetExtension(sanitized.RoutineId), ".vrma", StringComparison.OrdinalIgnoreCase))
-            {
-                loadedVrma = await VrmaMotionLoader.LoadAsync(sanitized.RoutineId, ct);
-                if (!IsPendingStartValid(ct, gen)) { loadedVrma?.Dispose(); return false; }
-            }
+            VrmaMotionClip loadedVrma = await TryLoadExternalVrmaAsync(sanitized.RoutineId, ct);
+            if (!IsPendingStartValid(ct, gen)) { loadedVrma?.Dispose(); return false; }
+            VrmaMotionClip loadedPartnerVrma = loadedVrma != null ? await TryLoadExternalVrmaAsync(sanitized.PartnerVrmaPath, ct) : null;
+            if (!IsPendingStartValid(ct, gen)) { loadedPartnerVrma?.Dispose(); loadedVrma?.Dispose(); return false; }
             Dictionary<int, GameObject> externalRoots = await PreloadExternalRootsAsync(sanitized.SquadCount, slotConfigs, ct, gen);
-            if (externalRoots == null) { loadedVrma?.Dispose(); return false; }
+            if (externalRoots == null) { loadedPartnerVrma?.Dispose(); loadedVrma?.Dispose(); return false; }
 
             CleanupBackupsOnly();
             _activeOptions = sanitized;
             if (loadedVrma != null)
             {
                 DisposeOwnedVrma();
-                _activeVrmaClip = loadedVrma;
-                _activeVmdData = _activeCameraVmdData = null;
-                _activeChoreography = null;
-                _activeKind = DanceRoutineKind.ExternalVrma;
-                _hasPendingExternalRoutineOverride = false;
+                _activeVrmaClip = loadedVrma; _partnerVrmaClip = loadedPartnerVrma;
+                _activeVmdData = _activeCameraVmdData = null; _activeChoreography = null;
+                _activeKind = DanceRoutineKind.ExternalVrma; _hasPendingExternalRoutineOverride = false;
             }
-            else ResolveRoutineSync(_activeOptions.RoutineId);
+            else { loadedPartnerVrma?.Dispose(); ResolveRoutineSync(_activeOptions.RoutineId); }
 
             _primaryContext.NotifyInteractivePlayBlocked(includeRhythmCheer: true, stopSoloDance: true);
             BuildSquadAndActivateSync(slotConfigs, isDanceMode: true, externalRoots);
             return _isGroupDanceActive;
         }
 
+        private static Task<VrmaMotionClip> TryLoadExternalVrmaAsync(string path, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) ||
+                !string.Equals(Path.GetExtension(path), ".vrma", StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult<VrmaMotionClip>(null);
+            return VrmaMotionLoader.LoadAsync(path, ct);
+        }
+
         public bool StartSharedRoomHangout(GroupDanceConfig config)
         {
             if (_isDestroyed || _primaryContext == null || _primaryContext.AvatarRoot == null) return false;
-            StopGroupDance();
-            CancelPendingStart();
-            CleanupBackupsOnly();
+            StopGroupDance(); CancelPendingStart(); CleanupBackupsOnly();
             GroupDanceConfig safeCfg = config ?? new GroupDanceConfig();
             _activeOptions = safeCfg.ToHangoutLaunchOptions();
             BuildSquadAndActivateSync(safeCfg.Slots, isDanceMode: false);
@@ -213,15 +215,10 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (_isPoseFrozen) SetPoseFrozen(false);
 
-            _hasPendingExternalRoutineOverride = false;
-            _slot0LookAtCurrent = Vector2.zero;
-            CleanupBackupsOnly();
-            RestorePrimaryState();
-            DisposeOwnedVrma();
-            _activeVmdData = _activeCameraVmdData = null;
-            _activeChoreography = null;
-            _activeKind = DanceRoutineKind.BuiltIn;
-            _slots.Clear();
+            _hasPendingExternalRoutineOverride = false; _slot0LookAtCurrent = Vector2.zero;
+            CleanupBackupsOnly(); RestorePrimaryState(); DisposeOwnedVrma();
+            _activeVmdData = _activeCameraVmdData = null; _activeChoreography = null;
+            _activeKind = DanceRoutineKind.BuiltIn; _slots.Clear();
             if (wasDance) OnGroupDanceStateChanged?.Invoke(false);
             if (wasHangout) OnSharedRoomHangoutStateChanged?.Invoke(false);
         }
@@ -339,11 +336,8 @@ namespace JoyfulPascal.Miyuki.Core
                 { Debug.LogWarning($"[GroupDanceDirector] Failed to load '{routineId}': {ex.Message}"); }
             }
             if (_hasPendingExternalRoutineOverride) return;
-            DisposeOwnedVrma();
-            _activeVmdData = _activeCameraVmdData = null;
-            _activeChoreography = null;
-            _activeKind = DanceRoutineKind.BuiltIn;
-            _activeOptions.RoutineId = MiyukiDanceController.NormalizeBuiltInId(routineId);
+            DisposeOwnedVrma(); _activeVmdData = _activeCameraVmdData = null; _activeChoreography = null;
+            _activeKind = DanceRoutineKind.BuiltIn; _activeOptions.RoutineId = MiyukiDanceController.NormalizeBuiltInId(routineId);
         }
 
         private CancellationToken BeginPendingStart(CancellationToken ct, out int gen)
@@ -486,7 +480,8 @@ namespace JoyfulPascal.Miyuki.Core
                     masterElapsedSec, _activeOptions.SyncPattern, slot.RankFromCenter, _activeOptions.CanonBeatLag, bpm);
                 if (i == 0) EvaluatePrimarySlot(slot, dancerTime, dt, tempoScale, beatPulse, vocalEnergy);
                 else slot.Actor?.EvaluatePoseAtTime(
-                    _activeKind, _activeOptions.RoutineId, dancerTime, dt, _activeVmdData, _activeVrmaClip,
+                    _activeKind, _activeOptions.RoutineId, dancerTime, dt, _activeVmdData,
+                    (i == 1 && _partnerVrmaClip != null) ? _partnerVrmaClip : _activeVrmaClip,
                     _activeChoreography, tempoScale, slot.MirrorPose, beatPulse, vocalEnergy, beatCount);
             }
 
@@ -643,7 +638,7 @@ namespace JoyfulPascal.Miyuki.Core
             try { _startCts.Cancel(); } catch (ObjectDisposedException) { /* Already disposed on shutdown. */ }
             _startCts.Dispose(); _startCts = null;
         }
-        private void DisposeOwnedVrma() { if (_activeVrmaClip != null) { _activeVrmaClip.Dispose(); _activeVrmaClip = null; } }
+        private void DisposeOwnedVrma() { if (_activeVrmaClip != null) { _activeVrmaClip.Dispose(); _activeVrmaClip = null; } if (_partnerVrmaClip != null) { _partnerVrmaClip.Dispose(); _partnerVrmaClip = null; } }
         private static void DestroySafe(GameObject go) { if (go != null) { if (Application.isPlaying) Destroy(go); else DestroyImmediate(go); } }
     }
 }

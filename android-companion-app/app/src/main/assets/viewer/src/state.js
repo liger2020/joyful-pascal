@@ -110,6 +110,8 @@ export const viewerState = {
   isVrmaDanceActive: false,
   isDanceMirrored: false,
   isSoloPracticeDanceActive: false,
+  isLivePoseMirrorActive: false,
+  livePoseExpiryTimer: 0.0,
   soloPracticeElapsedSec: 0,
   isPoseFrozen: false,
   vrmaDanceSpeed: 1.0,
@@ -184,6 +186,7 @@ export const viewerState = {
   onWardrobeRenderStyleRefreshFn: null,
   onWardrobeActivityChangedFn: null,
   onWardrobeThermalRefreshFn: null,
+  clearLivePoseFn: null,
   wardrobeDeskChairCollidersEnabled: true,
 
   // AR Desk tap-to-walk state

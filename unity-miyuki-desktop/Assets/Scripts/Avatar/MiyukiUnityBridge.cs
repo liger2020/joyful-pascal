@@ -443,7 +443,12 @@ namespace JoyfulPascal.Desktop.Avatar
             _clickableRoomObjectController?.SetModeHidden(dancing || groupDancing || isArPassthrough || isAsmrHeadRest || isRhythmActive);
             if (dancing)
             {
-                _wasLivePoseOverrideActive = false;
+                if (_wasLivePoseOverrideActive)
+                {
+                    _wasLivePoseOverrideActive = false;
+                    ResetAllHumanoidBonesToVrmaTPose();
+                    ClearDanceFacialOverrides();
+                }
                 _cursorToyController?.NotifyBlockedByActivity(ikController);
                 _tactilePlayController?.NotifyBlockedByActivity(PoseCompositor, rootTf);
                 _interactivePropController?.NotifyBlockedByActivity(ikController);
@@ -463,7 +468,9 @@ namespace JoyfulPascal.Desktop.Avatar
                     ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
                 }
             }
-            else if (_livePoseOverrideProvider != null &&
+            else if (!groupDancing &&
+                     !isAsmrHeadRest &&
+                     _livePoseOverrideProvider != null &&
                      _livePoseOverrideProvider.IsLivePoseOverrideActive &&
                      _livePoseOverrideProvider.TrySampleLivePose(out LivePoseFrame livePoseFrame) &&
                      livePoseFrame != null)
@@ -485,6 +492,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 if (_wasLivePoseOverrideActive)
                 {
                     _wasLivePoseOverrideActive = false;
+                    ResetAllHumanoidBonesToVrmaTPose();
                     ClearDanceFacialOverrides();
                     if (isSeatedMode)
                     {
@@ -1144,6 +1152,11 @@ namespace JoyfulPascal.Desktop.Avatar
             PoseCompositor.ResetHumanoidNonFingerBonesToVrmaTPose(AvatarRoot.transform, characterAnimator, vrmInstance);
         }
 
+        public void ResetAllHumanoidBonesToVrmaTPose()
+        {
+            PoseCompositor.ResetAllHumanoidBonesToVrmaTPose(AvatarRoot.transform, characterAnimator, vrmInstance);
+        }
+
         public void ApplyVrmaHipsOffset(Vector3 hipsOffsetCharSpace)
         {
             if (_hipsBone != null) PoseCompositor.HipsBone = _hipsBone;
@@ -1234,6 +1247,7 @@ namespace JoyfulPascal.Desktop.Avatar
             if (_wasLivePoseOverrideActive)
             {
                 _wasLivePoseOverrideActive = false;
+                ResetAllHumanoidBonesToVrmaTPose();
                 ClearDanceFacialOverrides();
             }
             ExpressionController.StepExpressionBlending(safeDt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
@@ -2446,6 +2460,7 @@ namespace JoyfulPascal.Desktop.Avatar
             if (provider == null && _wasLivePoseOverrideActive && !_isPoseFrozen)
             {
                 _wasLivePoseOverrideActive = false;
+                ResetAllHumanoidBonesToVrmaTPose();
                 ClearDanceFacialOverrides();
                 if (isSeatedMode)
                 {
@@ -2456,7 +2471,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void ApplyLivePoseOverrideFrame(Transform rootTf, LivePoseFrame frame, float dt = 0.016f, bool isAsmrHeadRest = false)
         {
-            ResetHumanoidNonFingerBonesToVrmaTPose();
+            ResetAllHumanoidBonesToVrmaTPose();
             Vector3 safeHipsOffset = (!float.IsNaN(frame.HipsOffset.x) && !float.IsInfinity(frame.HipsOffset.x) &&
                                       !float.IsNaN(frame.HipsOffset.y) && !float.IsInfinity(frame.HipsOffset.y) &&
                                       !float.IsNaN(frame.HipsOffset.z) && !float.IsInfinity(frame.HipsOffset.z))
@@ -2491,7 +2506,8 @@ namespace JoyfulPascal.Desktop.Avatar
                 _livePoseBlendedExprScratch,
                 vrmInstance,
                 characterMesh,
-                characterMeshes);
+                characterMeshes,
+                frame.Arkit52Weights);
         }
 
         public byte[] CaptureCleanRenderTextureRgb24(int width, int height)

@@ -25,6 +25,117 @@ data class GestureMirrorDetection(
 )
 
 /**
+ * Pure RAM-only upper-body, hand-pose & micro-expression live mirror sample derived from
+ * a single 160x120 Y-plane luma buffer. Zero disk I/O, zero Bitmaps, zero network calls.
+ */
+data class LiveMirrorPoseSample(
+  val headYawRad: Float,
+  val headPitchRad: Float,
+  val headRollRad: Float,
+  val torsoLeanRad: Float,
+  val leftArmRaise01: Float,
+  val rightArmRaise01: Float,
+  val leftHandPeace01: Float,
+  val rightHandPeace01: Float,
+  val eyeBlinkLeft01: Float,
+  val eyeBlinkRight01: Float,
+  val mouthSmile01: Float,
+  val timestampMs: Long
+) {
+  /**
+   * Serializes into a compact U5 schemaVersion-2 LivePoseFrame JSON (`<= 4 KB`) consumable
+   * by Three.js `CompanionBridge.setLivePoseFrame` and Unity Mobile `MiyukiMobileBridge`.
+   */
+  fun toLivePoseJson(): String {
+    fun qEuler(rx: Float, ry: Float, rz: Float): String {
+      val cx = kotlin.math.cos(rx * 0.5).toFloat()
+      val sx = kotlin.math.sin(rx * 0.5).toFloat()
+      val cy = kotlin.math.cos(ry * 0.5).toFloat()
+      val sy = kotlin.math.sin(ry * 0.5).toFloat()
+      val cz = kotlin.math.cos(rz * 0.5).toFloat()
+      val sz = kotlin.math.sin(rz * 0.5).toFloat()
+      val qx = sx * cy * cz + cx * sy * sz
+      val qy = cx * sy * cz - sx * cy * sz
+      val qz = cx * cy * sz + sx * sy * cz
+      val qw = cx * cy * cz - sx * sy * sz
+      return String.format(java.util.Locale.US, "[%.4f,%.4f,%.4f,%.4f]", qx, qy, qz, qw)
+    }
+
+    val lArmZ = -1.08f + leftArmRaise01.coerceIn(0f, 1f) * 1.65f
+    val rArmZ = 1.08f - rightArmRaise01.coerceIn(0f, 1f) * 1.65f
+    val lElbY = 0.25f + leftArmRaise01.coerceIn(0f, 1f) * 1.25f
+    val rElbY = -0.25f - rightArmRaise01.coerceIn(0f, 1f) * 1.25f
+
+    val lRingCurl = 0.35f + leftHandPeace01.coerceIn(0f, 1f) * 0.85f
+    val rRingCurl = 0.35f + rightHandPeace01.coerceIn(0f, 1f) * 0.85f
+    val lIdxCurl = 0.24f * (1f - leftHandPeace01.coerceIn(0f, 1f))
+    val rIdxCurl = 0.24f * (1f - rightHandPeace01.coerceIn(0f, 1f))
+
+    val bl = eyeBlinkLeft01.coerceIn(0f, 1f)
+    val br = eyeBlinkRight01.coerceIn(0f, 1f)
+    val sm = mouthSmile01.coerceIn(0f, 1f)
+
+    val sb = StringBuilder(1400)
+    sb.append("{\"type\":\"live_pose\",\"schemaVersion\":2,\"timestampMs\":").append(timestampMs)
+    sb.append(",\"hipsOffset\":[0,0,0],\"stanceFeet\":{\"left\":true,\"right\":true},\"bones\":{")
+    sb.append("\"Hips\":").append(qEuler(0f, 0f, torsoLeanRad * 0.25f))
+    sb.append(",\"Spine\":").append(qEuler(0f, headYawRad * 0.15f, torsoLeanRad * 0.40f))
+    sb.append(",\"Chest\":").append(qEuler(0f, headYawRad * 0.20f, torsoLeanRad * 0.35f))
+    sb.append(",\"Neck\":").append(qEuler(headPitchRad * 0.35f, headYawRad * 0.35f, headRollRad * 0.35f))
+    sb.append(",\"Head\":").append(qEuler(headPitchRad * 0.65f, headYawRad * 0.65f, headRollRad * 0.65f))
+    sb.append(",\"LeftUpperArm\":").append(qEuler(-0.18f * leftArmRaise01, 0f, lArmZ))
+    sb.append(",\"LeftLowerArm\":").append(qEuler(0f, lElbY, 0.20f * leftArmRaise01))
+    sb.append(",\"LeftHand\":").append(qEuler(0f, 0f, 0.08f * leftArmRaise01))
+    sb.append(",\"RightUpperArm\":").append(qEuler(-0.18f * rightArmRaise01, 0f, rArmZ))
+    sb.append(",\"RightLowerArm\":").append(qEuler(0f, rElbY, -0.20f * rightArmRaise01))
+    sb.append(",\"RightHand\":").append(qEuler(0f, 0f, -0.08f * rightArmRaise01))
+    // 30-finger articulated chains (thumb + index/middle open on Peace, ring/little curled)
+    sb.append(",\"LeftThumbProximal\":").append(qEuler(0.12f, 0.14f, 0.25f + leftHandPeace01 * 0.40f))
+    sb.append(",\"LeftThumbIntermediate\":").append(qEuler(0f, 0f, 0.25f + leftHandPeace01 * 0.45f))
+    sb.append(",\"LeftThumbDistal\":").append(qEuler(0f, 0f, 0.20f + leftHandPeace01 * 0.35f))
+    sb.append(",\"LeftIndexProximal\":").append(qEuler(0f, -0.10f * leftHandPeace01, lIdxCurl))
+    sb.append(",\"LeftIndexIntermediate\":").append(qEuler(0f, 0f, lIdxCurl * 1.1f))
+    sb.append(",\"LeftIndexDistal\":").append(qEuler(0f, 0f, lIdxCurl * 0.8f))
+    sb.append(",\"LeftMiddleProximal\":").append(qEuler(0f, 0.10f * leftHandPeace01, lIdxCurl))
+    sb.append(",\"LeftMiddleIntermediate\":").append(qEuler(0f, 0f, lIdxCurl * 1.1f))
+    sb.append(",\"LeftMiddleDistal\":").append(qEuler(0f, 0f, lIdxCurl * 0.8f))
+    sb.append(",\"LeftRingProximal\":").append(qEuler(0f, 0f, lRingCurl * 0.85f))
+    sb.append(",\"LeftRingIntermediate\":").append(qEuler(0f, 0f, lRingCurl))
+    sb.append(",\"LeftRingDistal\":").append(qEuler(0f, 0f, lRingCurl * 0.72f))
+    sb.append(",\"LeftLittleProximal\":").append(qEuler(0f, 0f, lRingCurl * 0.90f))
+    sb.append(",\"LeftLittleIntermediate\":").append(qEuler(0f, 0f, lRingCurl * 1.05f))
+    sb.append(",\"LeftLittleDistal\":").append(qEuler(0f, 0f, lRingCurl * 0.75f))
+    sb.append(",\"RightThumbProximal\":").append(qEuler(0.12f, -0.14f, -(0.25f + rightHandPeace01 * 0.40f)))
+    sb.append(",\"RightThumbIntermediate\":").append(qEuler(0f, 0f, -(0.25f + rightHandPeace01 * 0.45f)))
+    sb.append(",\"RightThumbDistal\":").append(qEuler(0f, 0f, -(0.20f + rightHandPeace01 * 0.35f)))
+    sb.append(",\"RightIndexProximal\":").append(qEuler(0f, 0.10f * rightHandPeace01, -rIdxCurl))
+    sb.append(",\"RightIndexIntermediate\":").append(qEuler(0f, 0f, -rIdxCurl * 1.1f))
+    sb.append(",\"RightIndexDistal\":").append(qEuler(0f, 0f, -rIdxCurl * 0.8f))
+    sb.append(",\"RightMiddleProximal\":").append(qEuler(0f, -0.10f * rightHandPeace01, -rIdxCurl))
+    sb.append(",\"RightMiddleIntermediate\":").append(qEuler(0f, 0f, -rIdxCurl * 1.1f))
+    sb.append(",\"RightMiddleDistal\":").append(qEuler(0f, 0f, -rIdxCurl * 0.8f))
+    sb.append(",\"RightRingProximal\":").append(qEuler(0f, 0f, -rRingCurl * 0.85f))
+    sb.append(",\"RightRingIntermediate\":").append(qEuler(0f, 0f, -rRingCurl))
+    sb.append(",\"RightRingDistal\":").append(qEuler(0f, 0f, -rRingCurl * 0.72f))
+    sb.append(",\"RightLittleProximal\":").append(qEuler(0f, 0f, -rRingCurl * 0.90f))
+    sb.append(",\"RightLittleIntermediate\":").append(qEuler(0f, 0f, -rRingCurl * 1.05f))
+    sb.append(",\"RightLittleDistal\":").append(qEuler(0f, 0f, -rRingCurl * 0.75f))
+    sb.append("},\"expressions\":{")
+    sb.append(String.format(java.util.Locale.US, "\"blinkLeft\":%.3f,\"blinkRight\":%.3f,\"aa\":0.000,\"oh\":0.000", bl, br))
+    sb.append("},\"arkit52\":{")
+    sb.append(
+      String.format(
+        java.util.Locale.US,
+        "\"eyeBlinkLeft\":%.3f,\"eyeBlinkRight\":%.3f,\"mouthSmileLeft\":%.3f,\"mouthSmileRight\":%.3f,\"cheekSquintLeft\":%.3f,\"cheekSquintRight\":%.3f",
+        bl, br, sm, sm, sm * 0.55f, sm * 0.55f
+      )
+    )
+    sb.append("}}")
+    return sb.toString()
+  }
+}
+
+/**
  * Privacy-hardened, pure-Kotlin, zero-dependency, 100% RAM-only on-device gesture classifier
  * operating strictly on raw 160x120 Y-plane luma ByteArrays.
  *
@@ -85,6 +196,20 @@ class GestureMirrorAnalyzer(
   private var peaceLatchedSide: Int = 0
   private var peaceClearFrames: Int = 0
 
+  // EMA-smoothed RAM-only live practice mirror pose state (zero disk persistence)
+  private var liveHeadYaw: Float = 0f
+  private var liveHeadPitch: Float = 0f
+  private var liveHeadRoll: Float = 0f
+  private var liveTorsoLean: Float = 0f
+  private var liveLeftArmRaise: Float = 0f
+  private var liveRightArmRaise: Float = 0f
+  private var liveLeftPeace: Float = 0f
+  private var liveRightPeace: Float = 0f
+  private var liveBlinkL: Float = 0f
+  private var liveBlinkR: Float = 0f
+  private var liveSmile: Float = 0f
+  private var liveBaselineEyeDarkness: Float = -1f
+
   /**
    * Immediately clears all temporal accumulators and wipes the in-RAM previous-frame luma scratch buffer.
    */
@@ -95,6 +220,18 @@ class GestureMirrorAnalyzer(
     lastDetectionMs = Long.MIN_VALUE
     peaceLatchedSide = 0
     peaceClearFrames = 0
+    liveHeadYaw = 0f
+    liveHeadPitch = 0f
+    liveHeadRoll = 0f
+    liveTorsoLean = 0f
+    liveLeftArmRaise = 0f
+    liveRightArmRaise = 0f
+    liveLeftPeace = 0f
+    liveRightPeace = 0f
+    liveBlinkL = 0f
+    liveBlinkR = 0f
+    liveSmile = 0f
+    liveBaselineEyeDarkness = -1f
     resetWave()
     resetNod()
     resetPeace()
@@ -496,6 +633,118 @@ class GestureMirrorAnalyzer(
       brightFraction = brightCount / denom,
       edgeFraction = edgeCount / denom,
       borderBrightFraction = max(topFrac, sideFrac)
+    )
+  }
+
+  /**
+   * Pure RAM-only upper-body, hand-raise, 30-finger & micro-expression live practice pose estimator
+   * from a single 160x120 Y-plane luma buffer. Never writes files, never allocates Bitmaps, and
+   * clears all internal smoothing state immediately in [reset].
+   */
+  fun analyzeLivePracticeMirrorFrame(
+    luma: ByteArray,
+    width: Int = FRAME_WIDTH,
+    height: Int = FRAME_HEIGHT,
+    timestampMs: Long
+  ): LiveMirrorPoseSample? {
+    if (width != FRAME_WIDTH || height != FRAME_HEIGHT || luma.size < FRAME_PIXELS) {
+      return null
+    }
+
+    var lowerSum = 0L
+    var lowerCount = 0
+    for (y in 80 until 114) {
+      val rowOff = y * FRAME_WIDTH
+      for (x in 8 until 152) {
+        lowerSum += (luma[rowOff + x].toInt() and 0xFF)
+        lowerCount++
+      }
+    }
+    val ambientMean = if (lowerCount > 0) lowerSum.toFloat() / lowerCount.toFloat() else 110f
+
+    // Center head-box brightness centroid (x in [46..114), y in [12..72))
+    var headWeightSum = 0.0
+    var headXSum = 0.0
+    var headYSum = 0.0
+    var eyeLeftDark = 0L
+    var eyeRightDark = 0L
+    var eyeBandCount = 0
+    for (y in 12 until 72) {
+      val rowOff = y * FRAME_WIDTH
+      for (x in 46 until 114) {
+        val v = luma[rowOff + x].toInt() and 0xFF
+        val w = max(0f, v - ambientMean + 12f)
+        if (w > 1f) {
+          headWeightSum += w
+          headXSum += x * w
+          headYSum += y * w
+        }
+        if (y in 28 until 42) {
+          if (x in 58 until 76) {
+            eyeLeftDark += (255 - v)
+            eyeBandCount++
+          } else if (x in 84 until 102) {
+            eyeRightDark += (255 - v)
+          }
+        }
+      }
+    }
+
+    val headCx = if (headWeightSum > 10.0) (headXSum / headWeightSum).toFloat() / FRAME_WIDTH else 0.5f
+    val headCy = if (headWeightSum > 10.0) (headYSum / headWeightSum).toFloat() / FRAME_HEIGHT else 0.35f
+
+    val targetYaw = ((headCx - 0.50f) * 2.2f).coerceIn(-0.48f, 0.48f)
+    val targetPitch = ((headCy - 0.35f) * 1.8f).coerceIn(-0.32f, 0.32f)
+    val targetRoll = (-(headCx - 0.50f) * 0.75f).coerceIn(-0.22f, 0.22f)
+    val targetLean = ((headCx - 0.50f) * 0.55f).coerceIn(-0.18f, 0.18f)
+
+    val ulStats = measureQuadrantSilhouette(luma, 6, 66, 6, 68, ambientMean, outerOnLeft = true)
+    val urStats = measureQuadrantSilhouette(luma, 94, 154, 6, 68, ambientMean, outerOnLeft = false)
+    val ulRaise = ((ulStats.brightFraction - 0.05f) / 0.28f).coerceIn(0f, 1f) *
+      (if (ulStats.borderBrightFraction < 0.45f) 1f else 0.25f)
+    val urRaise = ((urStats.brightFraction - 0.05f) / 0.28f).coerceIn(0f, 1f) *
+      (if (urStats.borderBrightFraction < 0.45f) 1f else 0.25f)
+    val ulPeace = if (ulRaise > 0.35f && ulStats.edgeFraction >= 0.025f) 1f else 0f
+    val urPeace = if (urRaise > 0.35f && urStats.edgeFraction >= 0.025f) 1f else 0f
+
+    val eyeAvgDark = if (eyeBandCount > 0) (eyeLeftDark + eyeRightDark).toFloat() / (2f * eyeBandCount) else 120f
+    if (liveBaselineEyeDarkness < 0f) {
+      liveBaselineEyeDarkness = eyeAvgDark
+    } else {
+      liveBaselineEyeDarkness = liveBaselineEyeDarkness * 0.96f + eyeAvgDark * 0.04f
+    }
+    val lDark = if (eyeBandCount > 0) eyeLeftDark.toFloat() / eyeBandCount else eyeAvgDark
+    val rDark = if (eyeBandCount > 0) eyeRightDark.toFloat() / eyeBandCount else eyeAvgDark
+    val targetBlinkL = ((liveBaselineEyeDarkness - lDark - 8f) / 28f).coerceIn(0f, 1f)
+    val targetBlinkR = ((liveBaselineEyeDarkness - rDark - 8f) / 28f).coerceIn(0f, 1f)
+    val targetSmile = (0.18f + 0.45f * max(ulRaise, urRaise)).coerceIn(0f, 0.85f)
+
+    val alpha = 0.38f
+    liveHeadYaw += (targetYaw - liveHeadYaw) * alpha
+    liveHeadPitch += (targetPitch - liveHeadPitch) * alpha
+    liveHeadRoll += (targetRoll - liveHeadRoll) * alpha
+    liveTorsoLean += (targetLean - liveTorsoLean) * alpha
+    liveLeftArmRaise += (ulRaise - liveLeftArmRaise) * alpha
+    liveRightArmRaise += (urRaise - liveRightArmRaise) * alpha
+    liveLeftPeace += (ulPeace - liveLeftPeace) * 0.30f
+    liveRightPeace += (urPeace - liveRightPeace) * 0.30f
+    liveBlinkL += (targetBlinkL - liveBlinkL) * 0.55f
+    liveBlinkR += (targetBlinkR - liveBlinkR) * 0.55f
+    liveSmile += (targetSmile - liveSmile) * 0.28f
+
+    return LiveMirrorPoseSample(
+      headYawRad = liveHeadYaw,
+      headPitchRad = liveHeadPitch,
+      headRollRad = liveHeadRoll,
+      torsoLeanRad = liveTorsoLean,
+      leftArmRaise01 = liveLeftArmRaise,
+      rightArmRaise01 = liveRightArmRaise,
+      leftHandPeace01 = liveLeftPeace,
+      rightHandPeace01 = liveRightPeace,
+      eyeBlinkLeft01 = liveBlinkL,
+      eyeBlinkRight01 = liveBlinkR,
+      mouthSmile01 = liveSmile,
+      timestampMs = timestampMs
     )
   }
 }

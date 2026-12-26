@@ -913,6 +913,28 @@ object MiyukiBridgeScriptBuilder {
     val qSide = quote(cleanSide)
     return "window.CompanionBridge && window.CompanionBridge.pointAtHoloChalk($qSide, $safeIdx, $safeDur);"
   }
+
+  const val MAX_LIVE_POSE_JSON_CHARS = 16_384
+
+  fun sanitizeLivePoseFrameJson(frameJson: String?): String {
+    if (frameJson.isNullOrBlank()) return "{}"
+    val trimmed = frameJson.trim()
+    if (trimmed.length > MAX_LIVE_POSE_JSON_CHARS || trimmed.contains('<') || trimmed.contains('>')) {
+      return "{}"
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject ?: return "{}"
+    return parsed.toString()
+  }
+
+  fun buildSetLivePoseFrame(frameJson: String): String {
+    val safeJson = sanitizeLivePoseFrameJson(frameJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.CompanionBridge && window.CompanionBridge.setLivePoseFrame($quoted);"
+  }
+
+  fun buildClearLivePose(): String {
+    return "window.CompanionBridge && window.CompanionBridge.clearLivePose();"
+  }
 }
 
 @Serializable
@@ -1462,6 +1484,19 @@ class VrmViewportController {
     val safeDur = MiyukiBridgeScriptBuilder.sanitizeFloat(durationSec, 0.4f, 8.0f, 2.8f)
     currentBackend()?.let { it.pointAtHoloChalk(cleanSide, safeIdx, safeDur); return }
     evalJs(MiyukiBridgeScriptBuilder.buildPointAtHoloChalk(cleanSide, safeIdx, safeDur))
+  }
+
+  fun setLivePoseFrame(frameJson: String) {
+    currentBackend()?.let { it.setLivePoseFrame(frameJson); return }
+    // Check readiness BEFORE sanitizing/building JS so unready 20-30Hz live frames incur zero JSON parse work
+    val ready = synchronized(lock) { webViewRef?.get() != null && isPageLoaded }
+    if (!ready) return
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetLivePoseFrame(frameJson))
+  }
+
+  fun clearLivePose() {
+    currentBackend()?.let { it.clearLivePose(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildClearLivePose())
   }
 }
 

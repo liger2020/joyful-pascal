@@ -652,6 +652,7 @@ def retarget_and_export_vrma(
         r_thumb_opp = data["r_thumb_opp"].copy()
 
         expr_tracks: Dict[str, np.ndarray] = {}
+        custom_arkit_tracks: Dict[str, np.ndarray] = {}
         if has_face and not no_face:
             for npz_k, vrm_k in (
                 ("expr_blink_left", "blinkLeft"),
@@ -661,6 +662,14 @@ def retarget_and_export_vrma(
             ):
                 if npz_k in data:
                     expr_tracks[vrm_k] = data[npz_k].copy()
+            if "expr_arkit52" in data and "expr_arkit52_names" in data:
+                ark_mat = data["expr_arkit52"]
+                ark_names = [str(n) for n in data["expr_arkit52_names"]]
+                if ark_mat.ndim == 2 and ark_mat.shape[1] == len(ark_names):
+                    for col_idx, cname in enumerate(ark_names):
+                        col = ark_mat[:, col_idx].astype(np.float64)
+                        if float(np.max(col)) > 0.015:
+                            custom_arkit_tracks[cname] = col.copy()
 
     clear_scene()
     arm = import_vrm_armature(vrm_path)
@@ -813,10 +822,20 @@ def retarget_and_export_vrma(
         raise RuntimeError(f"bpy.ops.export_scene.vrma failed: {res}")
 
     glb_info = inspect_vrma_glb(output_vrma)
-    # Fallback expression injection if native exporter did not emit expected preset expressions
-    if expr_tracks and not glb_info["preset_expressions"]:
-        print("[mocap-vrma] Native export omitted expression presets; running VRMC_vrm_animation 1.0 injector...")
-        inject_vrma_expressions(output_vrma, expr_tracks, fps=fps)
+    # Fallback preset expression injection + custom ARKit-52 expression track injection (VRMC_vrm_animation 1.0)
+    need_preset_inject = bool(expr_tracks and not glb_info["preset_expressions"])
+    need_custom_inject = bool(custom_arkit_tracks)
+    if need_preset_inject or need_custom_inject:
+        print(
+            f"[mocap-vrma] Injecting VRMC_vrm_animation 1.0 expressions "
+            f"(presets={need_preset_inject}, custom_arkit52={len(custom_arkit_tracks)})..."
+        )
+        inject_vrma_expressions(
+            output_vrma,
+            expr_tracks if need_preset_inject else {},
+            fps=fps,
+            custom_expressions=custom_arkit_tracks if need_custom_inject else None,
+        )
         glb_info = inspect_vrma_glb(output_vrma)
 
     if glb_info["animation_channels"] < 15:

@@ -291,6 +291,83 @@ class PrimaryPersonTracker:
         return self.track_bbox, "lost_stale"
 
 
+class DualPersonTracker:
+    """
+    2-Person Duet tracker wrapping two PrimaryPersonTracker instances (Dancer A & Dancer B)
+    with cross-track IoU exclusion so crossing dancers keep separate, non-colliding identities.
+    Initializes Dancer A on stage-left (smaller cx) and Dancer B on stage-right (larger cx)
+    among the top-2 area*centrality candidates.
+    """
+
+    def __init__(
+        self,
+        frame_w: int,
+        frame_h: int,
+        min_iou: float = 0.30,
+        exclusion_iou: float = 0.35,
+        max_lost_frames: int = 15,
+    ):
+        self.frame_w = max(1, int(frame_w))
+        self.frame_h = max(1, int(frame_h))
+        self.exclusion_iou = float(exclusion_iou)
+        self.tracker_a = PrimaryPersonTracker(
+            frame_w=self.frame_w, frame_h=self.frame_h, person_index=0, min_iou=min_iou, max_lost_frames=max_lost_frames
+        )
+        self.tracker_b = PrimaryPersonTracker(
+            frame_w=self.frame_w, frame_h=self.frame_h, person_index=1, min_iou=min_iou, max_lost_frames=max_lost_frames
+        )
+        self._seeded_pair = False
+
+    def notify_shot_cut(self) -> None:
+        self.tracker_a.notify_shot_cut()
+        self.tracker_b.notify_shot_cut()
+        self._seeded_pair = False
+
+    def update(
+        self, bboxes: Optional[Sequence]
+    ) -> Tuple[Optional[Tuple[float, float, float, float]], str, Optional[Tuple[float, float, float, float]], str]:
+        cands = self.tracker_a._filter_candidates(bboxes)
+
+        # Deterministic left/right initialization when 2+ people first appear
+        if not self._seeded_pair and len(cands) >= 2:
+            ranked = self.tracker_a._rank_by_area_centrality(cands)[:2]
+            top_two = sorted([item[2] for item in ranked], key=lambda bb: _bbox_center(bb)[0])
+            self.tracker_a.track_bbox = top_two[0]
+            self.tracker_a.velocity = (0.0, 0.0)
+            self.tracker_a.lost_frames = 0
+            self.tracker_b.track_bbox = top_two[1]
+            self.tracker_b.velocity = (0.0, 0.0)
+            self.tracker_b.lost_frames = 0
+            self._seeded_pair = True
+            return top_two[0], "initialized", top_two[1], "initialized"
+
+        raw_list = [bb for _, bb in cands]
+        active_states = ("initialized", "cut_reinitialized", "matched", "reacquired", "seed_matched")
+        a_timed_out = self.tracker_a.track_bbox is not None and self.tracker_a.lost_frames >= self.tracker_a.max_lost_frames
+        b_timed_out = self.tracker_b.track_bbox is not None and self.tracker_b.lost_frames >= self.tracker_b.max_lost_frames
+
+        # Active tracks always match before a timed-out track re-acquires so a lost Track A
+        # can never hijack an actively tracked Dancer B.
+        if a_timed_out and not b_timed_out and self.tracker_b.track_bbox is not None:
+            bb_b, st_b = self.tracker_b.update(raw_list)
+            filtered_for_a = [
+                bb for bb in raw_list
+                if not (bb_b is not None and st_b in active_states and _bbox_iou(bb, bb_b) >= self.exclusion_iou)
+            ]
+            bb_a, st_a = self.tracker_a.update(filtered_for_a)
+        else:
+            bb_a, st_a = self.tracker_a.update(raw_list)
+            # Exclude candidates heavily overlapping Dancer A's matched bbox so Track B never collapses onto Track A
+            filtered_for_b = [
+                bb for bb in raw_list
+                if not (bb_a is not None and st_a in active_states and _bbox_iou(bb, bb_a) >= self.exclusion_iou)
+            ]
+            bb_b, st_b = self.tracker_b.update(filtered_for_b)
+        if bb_a is not None and bb_b is not None:
+            self._seeded_pair = True
+        return bb_a, st_a, bb_b, st_b
+
+
 def select_primary_bbox(
     bboxes,
     prev_bbox: Optional[Tuple[float, float, float, float]],
@@ -1123,10 +1200,229 @@ def run_extraction(
     return meta
 
 
+def run_duet_extraction(
+    video_path: Path,
+    output_a_npz: Path,
+    output_b_npz: Path,
+    target_fps: float = 0.0,
+    max_frames: int = 0,
+    start_sec: float = 0.0,
+    end_sec: float = 0.0,
+    cache_dir: Optional[Path] = None,
+    device: str = "cuda",
+    extract_audio: bool = True,
+    audio_out: Optional[Path] = None,
+    offline: bool = False,
+    shot_cut_thresh: float = 0.42,
+) -> dict:
+    """
+    2-Person Duet extractor using DualPersonTracker (cross-track IoU exclusion) and a single
+    batched RTMW3D-x pose_model(bgr, bboxes=[bbA, bbB]) pass per frame.
+    Writes `<stem>_dancerA_raw_pose.npz`, `<stem>_dancerB_raw_pose.npz`, and `<stem>_duet_extract.json`.
+    """
+    assert_not_protected_venv()
+    register_cuda_dll_paths()
+
+    import numpy as np
+    from rtmlib import Wholebody3d
+
+    t_start = time.perf_counter()
+    if not video_path.exists():
+        raise FileNotFoundError(f"Input video not found: {video_path}")
+    if end_sec > 0.0 and end_sec <= start_sec:
+        raise ValueError(f"--end ({end_sec}s) must be greater than --start ({start_sec}s).")
+
+    resolved_cache = resolve_mocap_paths(cache_dir=cache_dir)["cache_dir"]
+    models = ensure_model_weights(resolved_cache, offline=offline, verify_sha=True)
+
+    print(f"[mocap-extract-duet] Loading Wholebody3d (RTMW3D-x) on device='{device}'...")
+    wb = Wholebody3d(
+        det=str(models["det"]["path"]),
+        det_input_size=tuple(models["det"]["input_size"]),
+        pose=str(models["pose"]["path"]),
+        pose_input_size=tuple(models["pose"]["input_size"]),
+        backend="onnxruntime",
+        device=device,
+    )
+    pose_providers = wb.pose_model.session.get_providers()
+    if device.startswith("cuda") and "CUDAExecutionProvider" not in pose_providers:
+        raise RuntimeError(f"Requested CUDA device but pose session fell back to {pose_providers}")
+
+    stream_info: Dict[str, object] = {}
+    buffers = {
+        "a": {"k3": [], "k2": [], "sc": [], "bb": [], "det": [], "fb": [], "last_k3": None, "last_k2": None, "last_bb": None},
+        "b": {"k3": [], "k2": [], "sc": [], "bb": [], "det": [], "fb": [], "last_k3": None, "last_k2": None, "last_bb": None},
+    }
+    timestamps_list: List[float] = []
+    shot_cut_list: List[bool] = []
+    duet_tracker: Optional[DualPersonTracker] = None
+    cut_detector = ShotCutDetector(hist_thresh=shot_cut_thresh)
+    vid_w = vid_h = 0
+    native_fps = 30.0
+
+    for item in iter_decoded_video_frames(
+        video_path,
+        start_sec=start_sec,
+        end_sec=end_sec,
+        max_frames=max_frames,
+        stream_info_out=stream_info,
+    ):
+        idx = int(item["index"])
+        bgr = item["bgr"]
+        rel_sec = float(item["rel_sec"])
+        native_fps = float(item["native_fps"])
+        w, h = int(item["width"]), int(item["height"])
+
+        if duet_tracker is None:
+            vid_w, vid_h = w, h
+            duet_tracker = DualPersonTracker(frame_w=vid_w, frame_h=vid_h)
+
+        is_cut, _, _ = cut_detector.update(bgr, idx)
+        if is_cut:
+            duet_tracker.notify_shot_cut()
+
+        bboxes = wb.det_model(bgr)
+        bb_a, st_a, bb_b, st_b = duet_tracker.update(bboxes)
+
+        batch_boxes: List[List[float]] = []
+        slot_indices: Dict[str, int] = {}
+        for slot_key, bb in (("a", bb_a), ("b", bb_b)):
+            if bb is not None:
+                slot_indices[slot_key] = len(batch_boxes)
+                batch_boxes.append(list(bb))
+
+        pose_k3_batch = pose_sc_batch = pose_k2_batch = None
+        if batch_boxes:
+            pose_k3_batch, pose_sc_batch, _, pose_k2_batch = wb.pose_model(bgr, bboxes=batch_boxes)
+
+        for slot_key, bb, status in (("a", bb_a, st_a), ("b", bb_b, st_b)):
+            buf = buffers[slot_key]
+            frame_k3 = np.zeros((133, 3), dtype=np.float32)
+            frame_k2 = np.zeros((133, 2), dtype=np.float32)
+            frame_sc = np.zeros((133,), dtype=np.float32)
+            frame_bb = np.zeros((4,), dtype=np.float32)
+            is_det = False
+
+            if slot_key in slot_indices and pose_k3_batch is not None:
+                bi = slot_indices[slot_key]
+                cand_k3 = pose_k3_batch[bi].astype(np.float32)
+                cand_k2 = pose_k2_batch[bi].astype(np.float32)
+                cand_sc = pose_sc_batch[bi].astype(np.float32)
+                if status == "lost_stale":
+                    if float(np.mean(cand_sc[BODY_INDICES])) >= 0.30:
+                        frame_k3, frame_k2, frame_sc = cand_k3, cand_k2, (cand_sc * 0.85).astype(np.float32)
+                        frame_bb = np.array(bb, dtype=np.float32)
+                        is_det = True
+                        buf["last_k3"], buf["last_k2"], buf["last_bb"] = frame_k3, frame_k2, frame_bb
+                    elif buf["last_k3"] is not None:
+                        frame_k3, frame_k2, frame_bb = buf["last_k3"].copy(), buf["last_k2"].copy(), buf["last_bb"].copy()
+                else:
+                    frame_k3, frame_k2, frame_sc = cand_k3, cand_k2, cand_sc
+                    frame_bb = np.array(bb, dtype=np.float32)
+                    is_det = True
+                    buf["last_k3"], buf["last_k2"], buf["last_bb"] = frame_k3, frame_k2, frame_bb
+            elif buf["last_k3"] is not None:
+                frame_k3, frame_k2, frame_bb = buf["last_k3"].copy(), buf["last_k2"].copy(), buf["last_bb"].copy()
+
+            is_fb = bool(is_det and float(min(frame_sc[15], frame_sc[16])) >= 0.25 and float(min(frame_sc[11], frame_sc[12])) >= 0.25)
+            buf["k3"].append(frame_k3)
+            buf["k2"].append(frame_k2)
+            buf["sc"].append(frame_sc)
+            buf["bb"].append(frame_bb)
+            buf["det"].append(is_det)
+            buf["fb"].append(is_fb)
+
+        timestamps_list.append(rel_sec)
+        shot_cut_list.append(is_cut)
+
+    n_frames = len(timestamps_list)
+    if n_frames == 0:
+        raise RuntimeError(f"Decoded 0 video frames from {video_path}")
+
+    timestamps = np.array(timestamps_list, dtype=np.float64)
+    shot_cut_mask = np.array(shot_cut_list, dtype=bool)
+    eff_fps = native_fps if target_fps <= 0.0 else float(target_fps)
+    first_pts_sec = float(stream_info.get("first_pts_sec", 0.0))
+    last_pts_sec = float(stream_info.get("last_pts_sec", first_pts_sec + timestamps[-1]))
+    rot_deg = int(stream_info.get("rotation_deg", 0))
+
+    saved_audio_path: Optional[Path] = None
+    if extract_audio:
+        target_audio = audio_out if audio_out is not None else output_a_npz.with_suffix(".wav")
+        saved_audio_path = extract_audio_wav(
+            video_path,
+            target_audio,
+            win_start_sec=first_pts_sec,
+            win_end_sec=last_pts_sec + (1.0 / max(1.0, native_fps)),
+        )
+
+    out_metas: Dict[str, dict] = {}
+    for slot_key, out_npz in (("a", output_a_npz), ("b", output_b_npz)):
+        buf = buffers[slot_key]
+        k3 = np.stack(buf["k3"], axis=0)
+        k2 = np.stack(buf["k2"], axis=0)
+        sc = np.stack(buf["sc"], axis=0)
+        bb = np.stack(buf["bb"], axis=0)
+        det = np.array(buf["det"], dtype=bool)
+        fb = np.array(buf["fb"], dtype=bool)
+        if int(det.sum()) == 0:
+            raise RuntimeError(
+                f"Duet extraction detected 0 frames for dancer '{slot_key.upper()}' in {video_path}. "
+                "Verify two dancers are visible or use solo extraction."
+            )
+        first_v = int(np.argmax(det))
+        if first_v > 0:
+            k3[:first_v], k2[:first_v], bb[:first_v] = k3[first_v], k2[first_v], bb[first_v]
+        out_npz.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            out_npz,
+            keypoints_3d=k3,
+            keypoints_2d=k2,
+            scores=sc,
+            bboxes=bb,
+            detected_mask=det,
+            shot_cut_mask=shot_cut_mask,
+            full_body_mask=fb,
+            timestamps=timestamps,
+            fps=np.float64(eff_fps),
+            native_fps=np.float64(native_fps),
+            target_fps=np.float64(eff_fps),
+            first_pts_sec=np.float64(first_pts_sec),
+            rotation_deg=np.int32(rot_deg),
+            video_size=np.array([vid_w, vid_h], dtype=np.int32),
+        )
+        qual = compute_quality_report(sc, det, timestamps, native_fps, video_path=video_path, shot_cut_mask=shot_cut_mask, full_body_mask=fb)
+        out_metas[slot_key] = {
+            "output_npz": str(out_npz.resolve()),
+            "detected_frames": int(det.sum()),
+            "detection_rate": qual["detection_rate"],
+            "mean_body_score": qual["mean_body_score"],
+            "mean_hand_score": qual["mean_hand_score"],
+            "mean_face_score": qual["mean_face_score"],
+        }
+
+    duet_meta = {
+        "mode": "duet",
+        "video_path": str(video_path.resolve()),
+        "audio_path": str(saved_audio_path.resolve()) if saved_audio_path is not None else None,
+        "fps": round(eff_fps, 4),
+        "native_fps": round(native_fps, 4),
+        "frame_count": n_frames,
+        "dancer_a": out_metas["a"],
+        "dancer_b": out_metas["b"],
+        "elapsed_seconds": round(time.perf_counter() - t_start, 3),
+    }
+    meta_path = output_a_npz.with_name(f"{output_a_npz.stem}_duet_extract.json")
+    meta_path.write_text(json.dumps(duet_meta, indent=2), encoding="utf-8")
+    return duet_meta
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Extract 133 whole-body 3D keypoints from local video via RTMW3D-x CUDA.")
     parser.add_argument("--video", type=Path, required=True, help="Input local video (.mp4/.mov/.webm).")
-    parser.add_argument("--output", type=Path, required=True, help="Output intermediate .npz path.")
+    parser.add_argument("--output", type=Path, required=True, help="Output intermediate .npz path (or Dancer A path in --duet mode).")
+    parser.add_argument("--duet", action="store_true", help="Extract two simultaneous dancers (Dancer A & Dancer B) in a single batched pass.")
+    parser.add_argument("--output-b", type=Path, default=None, help="Output .npz path for Dancer B when using --duet.")
     parser.add_argument("--fps", type=float, default=0.0, help="Target output FPS (0 = keep true native video FPS).")
     parser.add_argument("--max-frames", type=int, default=0, help="Optional frame cap (0 = full video).")
     parser.add_argument("--start", type=float, default=0.0, help="Optional trim start time in seconds.")
@@ -1142,6 +1438,25 @@ def main() -> int:
     parser.add_argument("--quality-json", type=Path, default=None, help="Optional explicit path for quality JSON report.")
     parser.add_argument("--shot-cut-thresh", type=float, default=0.42, help="Shot-cut histogram diff threshold (0 disables cut reset).")
     args = parser.parse_args()
+
+    if args.duet:
+        out_b = args.output_b if args.output_b is not None else args.output.with_name(f"{args.output.stem}_dancerB.npz")
+        run_duet_extraction(
+            video_path=args.video,
+            output_a_npz=args.output,
+            output_b_npz=out_b,
+            target_fps=args.fps,
+            max_frames=args.max_frames,
+            start_sec=args.start,
+            end_sec=args.end,
+            cache_dir=args.cache_dir,
+            device=args.device,
+            extract_audio=not args.no_audio,
+            audio_out=args.audio_out,
+            offline=args.offline,
+            shot_cut_thresh=args.shot_cut_thresh,
+        )
+        return 0
 
     run_extraction(
         video_path=args.video,

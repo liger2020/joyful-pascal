@@ -67,6 +67,9 @@ export function clearCurrentModel() {
   if (typeof viewerState.clearHoloChalkPointingFn === 'function') {
     viewerState.clearHoloChalkPointingFn();
   }
+  if (typeof viewerState.clearLivePoseFn === 'function') {
+    viewerState.clearLivePoseFn();
+  }
   if (typeof viewerState.stopGroupDanceFn === 'function') {
     viewerState.stopGroupDanceFn(true);
   }

@@ -299,7 +299,7 @@ namespace JoyfulPascal.Desktop
                 eventBus,
                 clock);
             MusicVideoDirectorService = new MusicVideoDirectorService(bridge, SoundscapeMixer, eventBus);
-            WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock);
+            WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock, vramScheduler: VramBudgetScheduler);
             PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
             LivingPhotoWallService = new LivingPhotoWallService(Storage, PhotoModeDiaryService, bridge, LlmProvider, BondAndRoutineService, eventBus, clock);
             WardrobeStudioService = new WardrobeStudioService(Storage, bridge, eventBus, clock, storageRoot);

@@ -341,6 +341,15 @@ class UnityViewportBackend(
   override fun pointAtHoloChalk(side: String, bulletIndex: Int, durationSec: Float) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildPointAtHoloChalk(side, bulletIndex, durationSec))
 
+  override fun setLivePoseFrame(frameJson: String) {
+    // Check readiness BEFORE sanitizing/building envelope so unready 20-30Hz live frames incur zero JSON parse work
+    if (!synchronized(lock) { bridgeReady }) return
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetLivePoseFrame(frameJson))
+  }
+
+  override fun clearLivePose() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearLivePose())
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

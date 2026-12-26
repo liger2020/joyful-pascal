@@ -110,7 +110,7 @@ namespace JoyfulPascal.Miyuki.Core
 
     public sealed class LivePoseFrame
     {
-        public Dictionary<HumanBodyBones, Quaternion> BoneLocalRotations = new Dictionary<HumanBodyBones, Quaternion>(24);
+        public Dictionary<HumanBodyBones, Quaternion> BoneLocalRotations = new Dictionary<HumanBodyBones, Quaternion>(56);
         public Vector3 HipsOffset;
         public float BlinkLeft;
         public float BlinkRight;
@@ -123,7 +123,33 @@ namespace JoyfulPascal.Miyuki.Core
         public float Surprised;
         public float Relaxed;
         public long TimestampMs;
+        public int SchemaVersion = 1;
+        public bool LeftFootStance;
+        public bool RightFootStance;
         public Dictionary<string, float> ExpressionWeights;
+        public Dictionary<string, float> Arkit52Weights;
+
+        public static bool IsFingerBone(HumanBodyBones bone)
+        {
+            return bone >= HumanBodyBones.LeftThumbProximal && bone <= HumanBodyBones.RightLittleDistal;
+        }
+
+        public int FingerBoneCount
+        {
+            get
+            {
+                if (BoneLocalRotations == null || BoneLocalRotations.Count == 0) return 0;
+                int count = 0;
+                foreach (var kvp in BoneLocalRotations)
+                {
+                    if (IsFingerBone(kvp.Key)) count++;
+                }
+                return count;
+            }
+        }
+
+        public bool HasFingerBones => FingerBoneCount > 0;
+        public bool HasArkit52Weights => Arkit52Weights != null && Arkit52Weights.Count > 0;
 
         public void CopyExpressionsTo(Dictionary<string, float> target)
         {
@@ -143,10 +169,24 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 foreach (var kvp in ExpressionWeights)
                 {
-                    if (!string.IsNullOrEmpty(kvp.Key))
+                    if (!string.IsNullOrEmpty(kvp.Key) && !float.IsNaN(kvp.Value) && !float.IsInfinity(kvp.Value))
                     {
                         target[kvp.Key] = Mathf.Clamp01(kvp.Value);
                     }
+                }
+            }
+        }
+
+        public void CopyArkit52WeightsTo(Dictionary<string, float> target)
+        {
+            if (target == null) return;
+            target.Clear();
+            if (Arkit52Weights == null || Arkit52Weights.Count == 0) return;
+            foreach (var kvp in Arkit52Weights)
+            {
+                if (!string.IsNullOrEmpty(kvp.Key) && !float.IsNaN(kvp.Value) && !float.IsInfinity(kvp.Value))
+                {
+                    target[kvp.Key] = Mathf.Clamp01(kvp.Value);
                 }
             }
         }

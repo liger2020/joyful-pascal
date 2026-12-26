@@ -115,8 +115,11 @@ namespace JoyfulPascal.Miyuki.Core
         private readonly Dictionary<string, float> _arkitMicroInputScratch = new Dictionary<string, float>(8, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _arkitMicroWeightsBuffer = new Dictionary<string, float>(16, StringComparer.Ordinal);
         private readonly Dictionary<string, float> _arkitSpeechWeightsBuffer = new Dictionary<string, float>(32, StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _liveArkit52WeightsBuffer = new Dictionary<string, float>(64, StringComparer.Ordinal);
+        private readonly Dictionary<string, float> _liveArkitVrmSynthScratch = new Dictionary<string, float>(24, StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _hybridArkitMicroTouchedShapes = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _hybridArkitSpeechTouchedShapes = new HashSet<string>(StringComparer.Ordinal);
+        private bool _hasActiveLiveArkit52;
         private readonly Dictionary<string, bool> _nativeCustomExprPresenceCache = new Dictionary<string, bool>(8, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _arkitWeightsBuffer = new Dictionary<string, float>(64, StringComparer.Ordinal);
 
@@ -271,6 +274,8 @@ namespace JoyfulPascal.Miyuki.Core
             _nativeCustomExprPresenceCache.Clear();
             _hybridArkitMicroTouchedShapes.Clear();
             _hybridArkitSpeechTouchedShapes.Clear();
+            _hasActiveLiveArkit52 = false;
+            _liveArkit52WeightsBuffer.Clear();
         }
 
         public static bool IsVrmRuntimeReady(Vrm10Instance vrmInstance)
@@ -916,7 +921,9 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
-        /// Deterministic blend arbiter between Webcam face mocap (U5) and live TTS/Singing speech (U8).
+        /// Deterministic blend arbiter between Webcam face mocap (U5, including full ARKit-52)
+        /// and live TTS/Singing speech (U8). Drives native ARKit-52 directly on Tier 1/2 avatars
+        /// and synthesizes smoothly onto VRM 1.0 presets + micro-expressions on Tier 3 (shiba_miyuki.vrm).
         /// </summary>
         public void ArbitrateLivePoseWithSpeech(
             float dt,
@@ -927,7 +934,8 @@ namespace JoyfulPascal.Miyuki.Core
             Dictionary<string, float> outBlendedWeights,
             Vrm10Instance vrmInstance,
             SkinnedMeshRenderer characterMesh,
-            SkinnedMeshRenderer[] characterMeshes)
+            SkinnedMeshRenderer[] characterMeshes,
+            IReadOnlyDictionary<string, float> webcamArkit52 = null)
         {
             SpeechArticulationFrame speechFrame = default;
             if (_useSpeechArticulation)
@@ -965,14 +973,52 @@ namespace JoyfulPascal.Miyuki.Core
             float dom = _facialArbiter.SpeechDominance01;
 
             EnsureArkit52FallbackDetection(vrmInstance, characterMesh, characterMeshes);
+            bool hasLiveArkitInput = webcamArkit52 != null && webcamArkit52.Count > 0;
+            if (hasLiveArkitInput)
+            {
+                FacialBlendArbiter.ArbitrateArkit52WithDominance(webcamArkit52, in speechFrame, dom, _liveArkit52WeightsBuffer);
+                // Tier 3 (VRM10/VRoid without native ARKit-52 morphs): synthesize rich VRM presets + micro-expressions
+                if (_detectedArkit52Count <= 0 && outBlendedWeights != null)
+                {
+                    Arkit52BlendShapeRemapper.SynthesizeVrmPresetsFromArkit52(_liveArkit52WeightsBuffer, _liveArkitVrmSynthScratch);
+                    foreach (var kvp in _liveArkitVrmSynthScratch)
+                    {
+                        bool isViseme = ValidVisemes.Contains(kvp.Key);
+                        if (isViseme && dom > 0.01f)
+                        {
+                            // Preserve speech dominance on mouth visemes during live TTS
+                            float speechVis = kvp.Key switch
+                            {
+                                "aa" => speechFrame.Aa,
+                                "ih" => speechFrame.Ih,
+                                "ou" => speechFrame.Ou,
+                                "ee" => speechFrame.Ee,
+                                "oh" => speechFrame.Oh,
+                                _ => 0f
+                            };
+                            outBlendedWeights[kvp.Key] = Mathf.Clamp01(Mathf.Lerp(kvp.Value, speechVis, dom));
+                        }
+                        else if (!outBlendedWeights.TryGetValue(kvp.Key, out float cur) || kvp.Value > cur)
+                        {
+                            outBlendedWeights[kvp.Key] = kvp.Value;
+                        }
+                    }
+                }
+            }
+            else if (_hasActiveLiveArkit52)
+            {
+                ClearLiveArkit52IfActive(vrmInstance, characterMesh, characterMeshes);
+            }
+
             bool hasHybridArkitSpeech = !_hasArkit52Fallback && _detectedArkit52Count > 0 &&
                                         HasAnyArkitSpeechMouthShape(characterMesh, characterMeshes);
             bool driveHybridSpeech = hasHybridArkitSpeech && dom > 0.01f && !speechFrame.IsNearZero();
 
-            // Prevent Tier 2 double-driving: attenuate VRM10 vowels inversely with ARKit speech dominance
-            if (driveHybridSpeech && outBlendedWeights != null)
+            // Prevent Tier 2 double-driving: attenuate VRM10 vowels when direct ARKit52 owns the mouth
+            bool driveDirectArkit52 = hasLiveArkitInput && _detectedArkit52Count > 0;
+            if ((driveHybridSpeech || driveDirectArkit52) && outBlendedWeights != null)
             {
-                float vrmScale = 1f - dom;
+                float vrmScale = driveDirectArkit52 ? 0f : (1f - dom);
                 if (outBlendedWeights.TryGetValue("aa", out float bAa)) outBlendedWeights["aa"] = bAa * vrmScale;
                 if (outBlendedWeights.TryGetValue("ih", out float bIh)) outBlendedWeights["ih"] = bIh * vrmScale;
                 if (outBlendedWeights.TryGetValue("ou", out float bOu)) outBlendedWeights["ou"] = bOu * vrmScale;
@@ -990,7 +1036,12 @@ namespace JoyfulPascal.Miyuki.Core
                 _livePoseDirectSpeechBlend = -1f;
             }
 
-            if (hasHybridArkitSpeech)
+            if (driveDirectArkit52)
+            {
+                _hasActiveLiveArkit52 = true;
+                ApplyFullArkit52MapToMeshesAndVrm(_liveArkit52WeightsBuffer, vrmInstance, characterMesh, characterMeshes);
+            }
+            else if (hasHybridArkitSpeech)
             {
                 if (driveHybridSpeech)
                 {
@@ -1697,6 +1748,7 @@ namespace JoyfulPascal.Miyuki.Core
                 _effectiveMicroExpressionWeights[microKey] = _microExpressionWeights.TryGetValue(microKey, out float saved) ? saved : 0f;
             }
             _facialArbiter.Reset();
+            ClearLiveArkit52IfActive(vrmInstance, characterMesh, characterMeshes);
             ClearHybridArkitSpeechIfTouched(vrmInstance, characterMesh, characterMeshes);
             ApplyDanceVrmaLookAt(null, vrmInstance, poseCompositor);
             SetViseme(null, 0f, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
@@ -2089,15 +2141,58 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
-        /// Re-applies active Tier 2 Hybrid ARKit-52 raw mesh blendshape weights after UniVRM10's
-        /// MorphTargetBindingMerger (LateUpdate order 11000) so VRM10 never zeroes raw ARKit speech shapes.
+        /// Re-applies active Tier 2 Hybrid ARKit-52 raw mesh blendshape weights (both U8 speech and U5 live
+        /// webcam ARKit-52) after UniVRM10's MorphTargetBindingMerger (LateUpdate order 11000) so VRM10
+        /// never zeroes raw ARKit shapes.
         /// </summary>
         public void ReapplyHybridArkitSpeechPostVrmIfActive(
             SkinnedMeshRenderer characterMesh,
             SkinnedMeshRenderer[] characterMeshes)
         {
+            if (_hasActiveLiveArkit52)
+            {
+                ApplyArkitWeightMapToMeshes(_liveArkit52WeightsBuffer, onlyActiveOrTouched: false, characterMesh, characterMeshes);
+                return;
+            }
             if (_hasArkit52Fallback || _hybridArkitSpeechTouchedShapes.Count == 0) return;
             ApplyArkitSpeechWeightMapToMeshes(_arkitSpeechWeightsBuffer, vrmInstance: null, characterMesh, characterMeshes);
+        }
+
+        private void ApplyFullArkit52MapToMeshesAndVrm(
+            Dictionary<string, float> weightMap,
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (IsVrmRuntimeReady(vrmInstance))
+            {
+                EnsureVrmExpressionCache(vrmInstance);
+                for (int i = 0; i < Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames.Length; i++)
+                {
+                    string shape = Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames[i];
+                    ExpressionKey customKey = GetOrCreateCustomExpressionKey(shape);
+                    if (_vrmRuntimeExpressionKeys.Contains(customKey))
+                    {
+                        float w01 = weightMap.TryGetValue(shape, out float val) ? Mathf.Clamp01(val) : 0f;
+                        vrmInstance.Runtime.Expression.SetWeight(customKey, w01);
+                    }
+                }
+            }
+            ApplyArkitWeightMapToMeshes(weightMap, onlyActiveOrTouched: false, characterMesh, characterMeshes);
+        }
+
+        private void ClearLiveArkit52IfActive(
+            Vrm10Instance vrmInstance,
+            SkinnedMeshRenderer characterMesh,
+            SkinnedMeshRenderer[] characterMeshes)
+        {
+            if (!_hasActiveLiveArkit52) return;
+            _hasActiveLiveArkit52 = false;
+            for (int i = 0; i < Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames.Length; i++)
+            {
+                _liveArkit52WeightsBuffer[Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames[i]] = 0f;
+            }
+            ApplyFullArkit52MapToMeshesAndVrm(_liveArkit52WeightsBuffer, vrmInstance, characterMesh, characterMeshes);
         }
 
         private void ClearHybridArkitSpeechIfTouched(

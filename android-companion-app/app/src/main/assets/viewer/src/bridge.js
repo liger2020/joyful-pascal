@@ -1,5 +1,5 @@
 /**
- * Native <-> WebView unified CompanionBridge (59 methods) + pure sanitization helpers.
+ * Native <-> WebView unified CompanionBridge (61 methods) + pure sanitization helpers.
  * @module bridge
  */
 import * as THREE from 'three';
@@ -97,6 +97,10 @@ import {
   applyHoloChalkThermalProfile,
   syncHoloChalkBoardVisibility,
 } from './holoChalkBoard.js';
+import {
+  setLivePoseFrame,
+  clearLivePose,
+} from './livePoseMirror.js';
 
 export { VALID_TOUCH_ZONES, VALID_TOY_KINDS, VALID_PROP_KINDS, VALID_KEEPSAKE_SLOTS, VALID_TEACUP_STYLES, VALID_HIGHLIGHT_SIDES };
 export const VALID_GESTURES = ['Idle', 'Wave', 'Peace', 'Nod', 'Think', 'Bow', 'HeartBow', 'Headpat_React'];
@@ -243,10 +247,11 @@ export function sanitizeTheme(themeName) {
 }
 
 /**
- * Creates the 59-method `CompanionBridge` API object (keeping all prior 56 methods intact).
+ * Creates the 61-method `CompanionBridge` API object (keeping all prior 59 methods intact).
  * @returns {Record<string, Function>}
  */
 export function createCompanionBridge() {
+  viewerState.clearLivePoseFn = clearLivePose;
   return {
     setExpression(emotion) {
       viewerState.activeEmotion = sanitizeExpression(emotion);
@@ -435,6 +440,7 @@ export function createCompanionBridge() {
         cancelArWalk(true);
         clearTransientInteractivePlay(false);
         clearHoloChalkPointing();
+        clearLivePose();
       }
       applyActivityState(activity);
       syncHoloChalkBoardVisibility();
@@ -455,6 +461,7 @@ export function createCompanionBridge() {
       cancelArWalk(true);
       clearTransientInteractivePlay(false);
       clearHoloChalkPointing();
+      clearLivePose();
       loadVrmaDance(url, name, loop !== false);
       syncHoloChalkBoardVisibility();
     },
@@ -492,6 +499,7 @@ export function createCompanionBridge() {
       cancelArWalk(true);
       clearTransientInteractivePlay(false);
       clearHoloChalkPointing();
+      clearLivePose();
       setGroupDanceSquad(squadJson);
       syncHoloChalkBoardVisibility();
     },
@@ -519,6 +527,7 @@ export function createCompanionBridge() {
         cancelArWalk(true);
         clearTransientInteractivePlay(false);
         clearHoloChalkPointing();
+        clearLivePose();
       }
       if (flag && viewerState.groupDance && viewerState.groupDance.isActive) {
         stopGroupDance(true);
@@ -678,6 +687,9 @@ export function createCompanionBridge() {
       applyDeskPhotoWallThermalProfile();
       applyWardrobeStudioThermalProfile();
       applyHoloChalkThermalProfile();
+      if (!profile.gestureMirrorAllowed) {
+        clearLivePose();
+      }
       applyEffectivePixelRatio();
     },
 
@@ -755,6 +767,17 @@ export function createCompanionBridge() {
 
     pointAtHoloChalk(side, bulletIndex = 0, durationSec = 2.8) {
       return pointAtHoloChalk(side, bulletIndex, durationSec);
+    },
+
+    setLivePoseFrame(frameJson) {
+      cancelArWalk(true);
+      clearTransientInteractivePlay(false);
+      clearHoloChalkPointing();
+      return setLivePoseFrame(frameJson);
+    },
+
+    clearLivePose() {
+      clearLivePose();
     },
   };
 }

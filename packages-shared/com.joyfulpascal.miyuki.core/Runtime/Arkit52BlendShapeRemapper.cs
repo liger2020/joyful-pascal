@@ -76,7 +76,131 @@ namespace JoyfulPascal.Miyuki.Core
             "cheekSquintRight"
         };
 
+        public static readonly (string left, string right)[] Arkit52MirrorPairs =
+        {
+            ("eyeBlinkLeft", "eyeBlinkRight"),
+            ("eyeLookDownLeft", "eyeLookDownRight"),
+            ("eyeLookInLeft", "eyeLookInRight"),
+            ("eyeLookOutLeft", "eyeLookOutRight"),
+            ("eyeLookUpLeft", "eyeLookUpRight"),
+            ("eyeSquintLeft", "eyeSquintRight"),
+            ("eyeWideLeft", "eyeWideRight"),
+            ("jawLeft", "jawRight"),
+            ("mouthLeft", "mouthRight"),
+            ("mouthSmileLeft", "mouthSmileRight"),
+            ("mouthFrownLeft", "mouthFrownRight"),
+            ("mouthDimpleLeft", "mouthDimpleRight"),
+            ("mouthStretchLeft", "mouthStretchRight"),
+            ("mouthPressLeft", "mouthPressRight"),
+            ("mouthLowerDownLeft", "mouthLowerDownRight"),
+            ("mouthUpperUpLeft", "mouthUpperUpRight"),
+            ("browDownLeft", "browDownRight"),
+            ("browOuterUpLeft", "browOuterUpRight"),
+            ("cheekSquintLeft", "cheekSquintRight"),
+            ("noseSneerLeft", "noseSneerRight")
+        };
+
         private static readonly Dictionary<string, string> NormalizedToCanonicalMap = BuildNormalizedLookup();
+        private static readonly Dictionary<string, string> Arkit52MirrorLookup = BuildArkitMirrorLookup();
+
+        private static Dictionary<string, string> BuildArkitMirrorLookup()
+        {
+            var map = new Dictionary<string, string>(Arkit52MirrorPairs.Length * 2, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < Arkit52MirrorPairs.Length; i++)
+            {
+                var (l, r) = Arkit52MirrorPairs[i];
+                map[l] = r;
+                map[r] = l;
+            }
+            return map;
+        }
+
+        public static bool TryGetMirroredArkit52Key(string key, out string mirrored)
+        {
+            if (!string.IsNullOrEmpty(key) && Arkit52MirrorLookup.TryGetValue(key, out mirrored))
+            {
+                return true;
+            }
+            mirrored = key;
+            return false;
+        }
+
+        /// <summary>
+        /// Synthesizes VRM 1.0 preset and Character 2.0 micro-expression weights from incoming
+        /// live ARKit-52 blendshape weights for Tier 3 avatars (such as shiba_miyuki.vrm) that
+        /// do not carry native ARKit-52 mesh morphs.
+        /// </summary>
+        public static void SynthesizeVrmPresetsFromArkit52(
+            IReadOnlyDictionary<string, float> arkit52,
+            Dictionary<string, float> outVrmWeights)
+        {
+            if (outVrmWeights == null) return;
+            outVrmWeights.Clear();
+            if (arkit52 == null || arkit52.Count == 0) return;
+
+            float R(string key)
+            {
+                if (!arkit52.TryGetValue(key, out float val)) return 0f;
+                return (!float.IsNaN(val) && !float.IsInfinity(val)) ? Mathf.Clamp01(val) : 0f;
+            }
+
+            float blinkL = R("eyeBlinkLeft");
+            float blinkR = R("eyeBlinkRight");
+            float blinkCommon = Mathf.Min(blinkL, blinkR);
+            if (blinkCommon > 0.001f) outVrmWeights["blink"] = blinkCommon;
+            if (blinkL > 0.001f) outVrmWeights["blinkLeft"] = blinkL;
+            if (blinkR > 0.001f) outVrmWeights["blinkRight"] = blinkR;
+
+            float lookUp = 0.5f * (R("eyeLookUpLeft") + R("eyeLookUpRight"));
+            float lookDown = 0.5f * (R("eyeLookDownLeft") + R("eyeLookDownRight"));
+            float lookLeft = 0.5f * (R("eyeLookOutLeft") + R("eyeLookInRight"));
+            float lookRight = 0.5f * (R("eyeLookInLeft") + R("eyeLookOutRight"));
+            if (lookUp > 0.005f) outVrmWeights["lookUp"] = lookUp;
+            if (lookDown > 0.005f) outVrmWeights["lookDown"] = lookDown;
+            if (lookLeft > 0.005f) outVrmWeights["lookLeft"] = lookLeft;
+            if (lookRight > 0.005f) outVrmWeights["lookRight"] = lookRight;
+
+            float jawOpen = R("jawOpen");
+            float mouthClose = R("mouthClose");
+            float mouthFunnel = R("mouthFunnel");
+            float mouthPucker = R("mouthPucker");
+            float stretch = 0.5f * (R("mouthStretchLeft") + R("mouthStretchRight"));
+            float smile = 0.5f * (R("mouthSmileLeft") + R("mouthSmileRight"));
+            float frown = 0.5f * (R("mouthFrownLeft") + R("mouthFrownRight"));
+            float cheekSquint = 0.5f * (R("cheekSquintLeft") + R("cheekSquintRight"));
+            float eyeWide = 0.5f * (R("eyeWideLeft") + R("eyeWideRight"));
+            float browInnerUp = R("browInnerUp");
+            float browOuterUp = 0.5f * (R("browOuterUpLeft") + R("browOuterUpRight"));
+            float browDown = 0.5f * (R("browDownLeft") + R("browDownRight"));
+            float noseSneer = 0.5f * (R("noseSneerLeft") + R("noseSneerRight"));
+            float eyeSquint = 0.5f * (R("eyeSquintLeft") + R("eyeSquintRight"));
+
+            float openSuppress = 1f - mouthClose * 0.85f;
+            float oh = Mathf.Clamp01((mouthFunnel * 0.85f + jawOpen * mouthPucker * 0.45f) * openSuppress);
+            float ou = Mathf.Clamp01((mouthPucker * 0.88f - oh * 0.30f) * openSuppress);
+            float aa = Mathf.Clamp01((jawOpen * 0.95f - oh * 0.55f - ou * 0.35f) * openSuppress);
+            float ee = Mathf.Clamp01((stretch * 0.72f + smile * 0.30f) * Mathf.Clamp01(0.35f + jawOpen) * openSuppress);
+            float ih = Mathf.Clamp01((stretch * 0.65f * (1f - jawOpen * 0.55f)) * openSuppress);
+
+            if (aa > 0.005f) outVrmWeights["aa"] = aa;
+            if (oh > 0.005f) outVrmWeights["oh"] = oh;
+            if (ou > 0.005f) outVrmWeights["ou"] = ou;
+            if (ee > 0.005f) outVrmWeights["ee"] = ee;
+            if (ih > 0.005f) outVrmWeights["ih"] = ih;
+
+            float happy = Mathf.Clamp01(smile * 0.75f + cheekSquint * 0.35f);
+            float surprised = Mathf.Clamp01(eyeWide * 0.65f + browInnerUp * 0.35f + browOuterUp * 0.30f);
+            float angry = Mathf.Clamp01(browDown * 0.75f + noseSneer * 0.40f);
+            float sad = Mathf.Clamp01(frown * 0.75f + browInnerUp * 0.35f * (1f - eyeWide));
+            if (happy > 0.02f) outVrmWeights["happy"] = Mathf.Min(0.75f, happy);
+            if (surprised > 0.02f) outVrmWeights["surprised"] = Mathf.Min(0.85f, surprised);
+            if (angry > 0.02f) outVrmWeights["angry"] = Mathf.Min(0.85f, angry);
+            if (sad > 0.02f) outVrmWeights["sad"] = Mathf.Min(0.85f, sad);
+
+            if (smile > 0.05f) outVrmWeights["softCatSmile"] = Mathf.Clamp01(smile * 0.85f);
+            if (mouthPucker > 0.20f && jawOpen < 0.25f) outVrmWeights["curiousPout"] = Mathf.Clamp01(mouthPucker * 0.80f);
+            if (eyeSquint > 0.25f && blinkCommon < 0.50f) outVrmWeights["sleepyHalfLid"] = Mathf.Clamp01(eyeSquint * 0.65f);
+        }
 
         private static Dictionary<string, string> BuildNormalizedLookup()
         {

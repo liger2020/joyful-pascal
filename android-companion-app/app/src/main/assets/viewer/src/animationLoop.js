@@ -57,6 +57,12 @@ import {
 } from './lipSyncCoarticulation.js';
 import { stepWardrobeStudioColliders } from './wardrobeStudio.js';
 import { updateHoloChalkBoard, syncHoloChalkBoardVisibility } from './holoChalkBoard.js';
+import {
+  applyLivePoseMirrorFrame,
+  stepLivePoseFacialArbitration,
+  applyPostVrmLiveArkit52,
+  isLivePoseMirrorActive,
+} from './livePoseMirror.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -382,6 +388,8 @@ export function updateProceduralAnimation(dt) {
       }
     }
     currentVRM.humanoid.update();
+  } else if (viewerState.isLivePoseMirrorActive) {
+    applyLivePoseMirrorFrame(dt);
   } else if (viewerState.isSoloPracticeDanceActive && currentVRM && currentVRM.humanoid) {
     currentVRM.humanoid.autoUpdateHumanBones = true;
     viewerState.soloPracticeElapsedSec += dt * (viewerState.vrmaDanceSpeed || 1.0);
@@ -601,6 +609,7 @@ export function updateProceduralAnimation(dt) {
   if (
     !viewerState.isVrmaDanceActive &&
     !viewerState.isSoloPracticeDanceActive &&
+    !viewerState.isLivePoseMirrorActive &&
     !(viewerState.groupDance && viewerState.groupDance.isActive) &&
     (Math.abs(currentLookAtYaw) > 1e-4 || Math.abs(currentLookAtPitch) > 1e-4 ||
     Math.abs(eyeLookAtYaw) > 1e-4 || Math.abs(eyeLookAtPitch) > 1e-4 ||
@@ -658,6 +667,7 @@ export function updateProceduralAnimation(dt) {
   stepLipSyncCoarticulation(dt, isAsmr);
   const u8SpeechActive = isSpeechArticulationActive();
   const speechAccents = getSpeechMicroAccents();
+  const livePoseActive = isLivePoseMirrorActive();
 
   if (viewerState.isSpeaking && !u8SpeechActive && viewerState.explicitVisemeTimer <= 0 && t >= nextTalkStep) {
     nextTalkStep = t + 0.10 + Math.random() * 0.08;
@@ -695,6 +705,12 @@ export function updateProceduralAnimation(dt) {
     morphTargetsGoal['surprised'] = combinedSurprisedBoost > 0.005 ? combinedSurprisedBoost : 0.0;
   }
 
+  // Run U5 live ARKit-52 & Tier-3 VRM synthesis AFTER procedural micro-expressions so synthesized
+  // micro-expressions (softCatSmile, curiousPout) and surprised are not clobbered.
+  if (livePoseActive) {
+    stepLivePoseFacialArbitration(dt, u8SpeechActive);
+  }
+
   if (viewerState.isVrmaDanceActive && viewerState.vrmaExprEntries.length > 0) {
     for (let i = 0; i < viewerState.vrmaExprEntries.length; i++) {
       const exprEntry = viewerState.vrmaExprEntries[i];
@@ -717,8 +733,14 @@ export function updateProceduralAnimation(dt) {
   const visemeCloseLerp = Math.min(1.0, dt * 11.8);
   for (const key in morphTargetsGoal) {
     if (!Object.prototype.hasOwnProperty.call(morphTargetsGoal, key)) continue;
-    // Skip legacy viseme lerp while U8 asymmetric co-articulation damper owns the mouth
-    if (u8SpeechActive && VISEMES.includes(key)) continue;
+    // When live pose + U8 speech coexist, apply the 120 ms cross-faded viseme goal directly onto
+    // morphTargetsCurrent (Tier 3 shiba_miyuki.vrm parity); otherwise let U8 damper own visemes.
+    if (u8SpeechActive && VISEMES.includes(key)) {
+      if (livePoseActive) {
+        morphTargetsCurrent[key] = morphTargetsGoal[key];
+      }
+      continue;
+    }
     const rate = VISEMES.includes(key)
       ? (morphTargetsGoal[key] > morphTargetsCurrent[key] ? visemeOpenLerp : visemeCloseLerp)
       : morphLerp;
@@ -728,14 +750,18 @@ export function updateProceduralAnimation(dt) {
       rate
     );
   }
-  morphTargetsCurrent['blink'] = morphTargetsGoal['blink'];
+  if (!livePoseActive) {
+    morphTargetsCurrent['blink'] = morphTargetsGoal['blink'];
+  }
 
-  const peaceWinkGoal = viewerState.activeGesture === 'Peace' && !viewerState.isVrmaDanceActive ? 0.90 : 0.0;
-  morphTargetsCurrent['blinkRight'] = THREE.MathUtils.lerp(
-    morphTargetsCurrent['blinkRight'] || 0.0,
-    peaceWinkGoal,
-    morphLerp
-  );
+  const peaceWinkGoal = viewerState.activeGesture === 'Peace' && !viewerState.isVrmaDanceActive && !livePoseActive ? 0.90 : 0.0;
+  if (!livePoseActive) {
+    morphTargetsCurrent['blinkRight'] = THREE.MathUtils.lerp(
+      morphTargetsCurrent['blinkRight'] || 0.0,
+      peaceWinkGoal,
+      morphLerp
+    );
+  }
   if (peaceWinkGoal > 0.01) {
     morphTargetsCurrent['blink'] = 0.0;
     // Soften full-eye-closing happy joy preset so the open left eye stays bright during the Peace wink
@@ -750,6 +776,7 @@ export function updateProceduralAnimation(dt) {
       const expName = ALL_VRM_EXPRESSIONS[i];
       currentVRM.expressionManager.setValue(expName, morphTargetsCurrent[expName]);
     }
+    currentVRM.expressionManager.setValue('blinkLeft', livePoseActive ? (morphTargetsCurrent['blinkLeft'] || 0.0) : 0.0);
     currentVRM.expressionManager.setValue('blinkRight', morphTargetsCurrent['blinkRight'] || 0.0);
   }
 
@@ -786,7 +813,11 @@ export function updateProceduralAnimation(dt) {
       }
     }
   }
-  applyPostVrmArkitSpeech();
+  if (livePoseActive) {
+    applyPostVrmLiveArkit52();
+  } else {
+    applyPostVrmArkitSpeech();
+  }
 }
 
 let lastRenderTimestampMs = 0;

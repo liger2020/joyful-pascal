@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Creative;
+using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -23,6 +24,7 @@ namespace JoyfulPascal.Desktop.UI
         private readonly List<Action> _busUnsubs = new List<Action>(4);
         private int _activeTab;
         private bool _isRecording;
+        private bool _isTogglingWebcam;
         private bool _mvStatusShowingLive;
         private string _lastMvStatusPresetId;
         private MvShotStyle _lastMvStatusShot;
@@ -63,7 +65,7 @@ namespace JoyfulPascal.Desktop.UI
             v.MvCancelExportButton?.onClick.AddListener(() => _ctx.MusicVideoDirectorService?.CancelExport());
 
             // Tab 1 — Webcam & Practice
-            v.WebcamMirrorToggleButton?.onClick.AddListener(OnToggleWebcamMirrorClicked);
+            v.WebcamMirrorToggleButton?.onClick.AddListener(() => OnToggleWebcamMirrorClickedAsync().SafeFireAndForget(nameof(OnToggleWebcamMirrorClickedAsync)));
             v.WebcamFlipToggleButton?.onClick.AddListener(OnToggleMirrorFlipClicked);
             v.PracticeStartButton?.onClick.AddListener(OnTogglePracticeClicked);
             v.PracticeTempoMinusButton?.onClick.AddListener(() => AdjustPracticeTempo(-0.10f));
@@ -72,6 +74,7 @@ namespace JoyfulPascal.Desktop.UI
             v.PracticeSetBButton?.onClick.AddListener(OnSetLoopBClicked);
             v.PracticeClearAbButton?.onClick.AddListener(OnClearAbLoopClicked);
             v.RecordVrmaButton?.onClick.AddListener(() => OnToggleRecordVrmaClickedAsync().SafeFireAndForget(nameof(OnToggleRecordVrmaClickedAsync)));
+            v.StageDuetManifestButton?.onClick.AddListener(() => OnStageDuetManifestClickedAsync().SafeFireAndForget(nameof(OnStageDuetManifestClickedAsync)));
 
             // Tab 2 — Photo Mode & Diary
             _photoSection.Bind(v);
@@ -154,6 +157,11 @@ namespace JoyfulPascal.Desktop.UI
 
             WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
             if (wm == null) return;
+
+            if (_activeTab == 1 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && wm.IsMirrorEnabled)
+            {
+                SyncWebcamU5Telemetry(v, wm);
+            }
 
             DancePracticeState ps = wm.PracticeState;
             bool showCountIn = ps.IsActive && !string.IsNullOrEmpty(ps.CountInLabel);
@@ -291,6 +299,11 @@ namespace JoyfulPascal.Desktop.UI
             WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
             if (wm == null) return;
 
+            if (_activeTab == 1 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio && wm.IsMirrorEnabled)
+            {
+                SyncWebcamU5Telemetry(v, wm);
+            }
+
             bool streaming = wm.IsMirrorEnabled;
             if (v.WebcamLiveBadgeRoot != null) v.WebcamLiveBadgeRoot.SetActive(streaming);
             if (v.WebcamMirrorToggleLabel != null) v.WebcamMirrorToggleLabel.text = streaming ? "Stop Webcam Mirror" : "Start Webcam Mirror";
@@ -310,6 +323,20 @@ namespace JoyfulPascal.Desktop.UI
                     : "A-B Loop: Off";
             }
             if (v.RecordVrmaLabel != null) v.RecordVrmaLabel.text = _isRecording ? "Stop & Solve .vrma" : "Record -> .vrma Take";
+            SyncWebcamU5Telemetry(v, wm);
+        }
+
+        private static void SyncWebcamU5Telemetry(CreativeStudioModalView v, WebcamPoseMirrorService wm)
+        {
+            if (v?.WebcamU5TelemetryText == null || wm == null) return;
+            WebcamMirrorState ms = wm.MirrorState;
+            string slotTag = ms.VramBurstLeaseActive ? "Slot-3 Active" : "Slot-3 Idle";
+            string stanceTag = (ms.LeftFootStance || ms.RightFootStance)
+                ? $"Stance:{(ms.LeftFootStance ? "L" : "-")}{(ms.RightFootStance ? "R" : "-")}"
+                : "Air";
+            v.WebcamU5TelemetryText.text = ms.IsStreaming
+                ? $"U5 Live • {ms.ActiveBoneCount}B ({ms.ActiveFingerBoneCount}F) • {ms.ActiveArkit52Count} ARKit • {stanceTag} • {slotTag}"
+                : $"U5 Mocap 2.0 • 47 Bones (30 Fingers) • 52 ARKit • {slotTag}";
         }
 
         private void OnToggleMvIntervalClicked()
@@ -383,22 +410,48 @@ namespace JoyfulPascal.Desktop.UI
             SyncMvTab(v);
         }
 
-        private void OnToggleWebcamMirrorClicked()
+        private async Task OnToggleWebcamMirrorClickedAsync()
         {
+            if (_isTogglingWebcam) return;
             WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
             CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
-            if (wm == null || v == null) return;
+            if (wm == null || v == null || _ctx.IsShutdown) return;
             _ctx.ResetPointerIdle();
-            if (wm.IsMirrorEnabled) wm.StopMirror();
-            else wm.StartMirror("0", 30);
 
-            if (v.WebcamStatusText != null)
+            if (wm.IsMirrorEnabled)
             {
-                v.WebcamStatusText.text = wm.IsMirrorEnabled
-                    ? "Streaming live pose via loopback UDP (zero disk frames)."
-                    : (string.IsNullOrEmpty(wm.MirrorState.LastError) ? "Webcam mirror stopped." : wm.MirrorState.LastError);
+                wm.StopMirror();
+                if (v.WebcamStatusText != null)
+                {
+                    v.WebcamStatusText.text = string.IsNullOrEmpty(wm.MirrorState.LastError)
+                        ? "Webcam mirror stopped."
+                        : wm.MirrorState.LastError;
+                }
+                SyncFromState();
+                return;
             }
-            SyncFromState();
+
+            _isTogglingWebcam = true;
+            try
+            {
+                if (v.WebcamStatusText != null)
+                {
+                    v.WebcamStatusText.text = "Acquiring Slot-3 VRAM burst & starting 30-Finger + ARKit-52 mirror...";
+                }
+                await wm.StartMirrorAsync("0", 30, ct: _ctx.ShutdownToken);
+                if (_ctx.IsShutdown || _ctx.View == null) return;
+                if (v.WebcamStatusText != null)
+                {
+                    v.WebcamStatusText.text = wm.IsMirrorEnabled
+                        ? "Streaming live pose via loopback UDP (zero disk frames)."
+                        : (string.IsNullOrEmpty(wm.MirrorState.LastError) ? "Webcam mirror stopped." : wm.MirrorState.LastError);
+                }
+                SyncFromState();
+            }
+            finally
+            {
+                _isTogglingWebcam = false;
+            }
         }
 
         private void OnStopWebcamClicked()
@@ -501,6 +554,63 @@ namespace JoyfulPascal.Desktop.UI
                 v.WebcamStatusText.text = !string.IsNullOrEmpty(vrmaPath)
                     ? $"Loaded recorded dance: {Path.GetFileName(vrmaPath)}"
                     : $"Record -> .vrma failed: {wm.MirrorState.LastError}";
+            }
+            SyncFromState();
+        }
+
+        private async Task OnStageDuetManifestClickedAsync()
+        {
+            WebcamPoseMirrorService wm = _ctx?.WebcamPoseMirrorService;
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            if (wm == null || v == null || _ctx.IsShutdown) return;
+            _ctx.ResetPointerIdle();
+
+            string path = _ctx.WindowAdapter?.OpenFileDialog(
+                "Load Duet Manifest (.json)", "Duet Manifest (*.json)|*.json|All Files (*.*)|*.*", "json");
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            if (!WebcamPoseMirrorService.TryLoadDuetManifest(path, out DuetStageManifest manifest, out string err))
+            {
+                if (v.WebcamStatusText != null) v.WebcamStatusText.text = $"Duet manifest error: {err}";
+                return;
+            }
+
+            wm.MirrorState.ActiveDuetTitle = manifest.Title;
+            bool stagedDuo = false;
+            if (_ctx.RosterService?.Director != null)
+            {
+                var duoSlots = new List<GroupDancerSlot>(2)
+                {
+                    new GroupDancerSlot { AvatarId = "miyuki_primary", DisplayName = "Shiba Miyuki", RenderStyleMode = AvatarRenderStyleMode.AnimeToon, HeightScale = 1.0f },
+                    new GroupDancerSlot { AvatarId = "duet_partner", DisplayName = "Duet Partner", RenderStyleMode = AvatarRenderStyleMode.AnimeToon, HeightScale = 0.98f }
+                };
+                var duoOpts = new GroupDanceLaunchOptions
+                {
+                    SquadCount = 2,
+                    Formation = GroupFormationPreset.Duo,
+                    SyncPattern = GroupSyncPattern.Unison,
+                    StageMode = DanceStageMode.CrystalHoloStage,
+                    CameraMode = GroupCameraMode.WideFormation,
+                    RoutineId = manifest.DancerAVrmaPath,
+                    PartnerVrmaPath = manifest.DancerBVrmaPath,
+                    BpmOverride = manifest.Bpm
+                };
+                stagedDuo = await _ctx.RosterService.Director.StartGroupDanceAsync(duoOpts, duoSlots, _ctx.ShutdownToken);
+            }
+            if (!stagedDuo && _ctx.Bridge?.DanceController != null)
+            {
+                await _ctx.Bridge.DanceController.LoadExternalDanceFileAsync(
+                    manifest.DancerAVrmaPath, enterDanceIfInactive: true, externalToken: _ctx.ShutdownToken);
+            }
+            if (!string.IsNullOrEmpty(manifest.PairedAudioPath))
+            {
+                _ctx.SoundscapeMixer?.PlayExternalDanceAudio(manifest.PairedAudioPath, loop: true);
+            }
+            if (_ctx.IsShutdown || _ctx.View == null) return;
+            if (v.WebcamStatusText != null)
+            {
+                string modeTag = stagedDuo ? "2-Dancer Duo" : "Solo fallback";
+                v.WebcamStatusText.text = $"Duet '{manifest.Title}' staged ({modeTag}, >= {manifest.MinSeparationMeters:0.00}m sep, {manifest.Bpm:0} BPM).";
             }
             SyncFromState();
         }

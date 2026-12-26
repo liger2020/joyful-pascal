@@ -31,6 +31,7 @@ data class InteractivePlayUiState(
   val motionSensorsEnabled: Boolean = true,
   val hapticsEnabled: Boolean = true,
   val frontCameraGestureMirrorEnabled: Boolean = false,
+  val livePracticeMirrorEnabled: Boolean = false,
   val isGestureMirrorActive: Boolean = false,
   val isGestureMirrorPausedByThermal: Boolean = false,
   val lastMirroredGesture: String? = null,
@@ -74,6 +75,7 @@ class InteractivePlayDelegate(
         motionSensorsEnabled = saved.motionSensorsEnabled,
         hapticsEnabled = saved.hapticsEnabled,
         frontCameraGestureMirrorEnabled = false,
+        livePracticeMirrorEnabled = false,
         isGestureMirrorActive = false
       )
     }
@@ -224,6 +226,9 @@ class InteractivePlayDelegate(
     clearPropAndToy: Boolean = true
   ) {
     val cur = _state.value
+    if (cur.livePracticeMirrorEnabled) {
+      viewportController.clearLivePose()
+    }
     if (cancelWalk && (cur.isArWalking || cur.arWalkTargetLabel != null)) {
       viewportController.cancelArWalk()
     }
@@ -237,7 +242,9 @@ class InteractivePlayDelegate(
         activeProp = if (clearPropAndToy) "none" else it.activeProp,
         lastTouchZone = null,
         isArWalking = if (cancelWalk) false else it.isArWalking,
-        arWalkTargetLabel = if (cancelWalk) null else it.arWalkTargetLabel
+        arWalkTargetLabel = if (cancelWalk) null else it.arWalkTargetLabel,
+        livePracticeMirrorEnabled = false,
+        isGestureMirrorActive = if (!it.frontCameraGestureMirrorEnabled) false else it.isGestureMirrorActive
       )
     }
   }
@@ -306,17 +313,72 @@ class InteractivePlayDelegate(
     return true
   }
 
+  /**
+   * Explicitly toggles opt-in RAM-only front-camera Live Practice Mirror mode (U5).
+   * Strictly OFF by default, never persisted, mutually exclusive with rear AR Desk camera,
+   * auto-paused under severe thermal tier, and cleared immediately on pause/stop.
+   */
+  fun setLivePracticeMirrorEnabled(enabled: Boolean): Boolean {
+    if (!enabled) {
+      val wasEnabled = _state.value.livePracticeMirrorEnabled
+      _state.update {
+        it.copy(
+          livePracticeMirrorEnabled = false,
+          isGestureMirrorActive = if (!it.frontCameraGestureMirrorEnabled) false else it.isGestureMirrorActive
+        )
+      }
+      if (wasEnabled) {
+        viewportController.clearLivePose()
+      }
+      return false
+    }
+
+    if (_state.value.performanceTier == "severe") {
+      _state.update {
+        it.copy(
+          livePracticeMirrorEnabled = false,
+          isGestureMirrorPausedByThermal = true
+        )
+      }
+      viewportController.clearLivePose()
+      onStatusBanner("Thermal protection active: Live Practice Mirror paused to protect Pixel headroom.")
+      return false
+    }
+
+    onExitArDeskForGestureMirror()
+    _state.update {
+      it.copy(
+        livePracticeMirrorEnabled = true,
+        isGestureMirrorPausedByThermal = false
+      )
+    }
+    haptics.play(HapticPulseKind.TICK, _state.value.hapticsEnabled)
+    onStatusBanner("Opt-In Live Practice Mirror active (100% RAM-only, zero frames saved).")
+    return true
+  }
+
+  fun onLivePracticeMirrorPoseFrame(frameJson: String) {
+    val s = _state.value
+    if (!s.livePracticeMirrorEnabled || s.performanceTier == "severe") return
+    viewportController.setLivePoseFrame(frameJson)
+  }
+
   fun onArDeskModeChanged(isArDesk: Boolean) {
     if (isArDesk) {
-      val wasMirrorEnabled = _state.value.frontCameraGestureMirrorEnabled || _state.value.isGestureMirrorActive
+      val wasMirrorEnabled = _state.value.frontCameraGestureMirrorEnabled ||
+        _state.value.livePracticeMirrorEnabled ||
+        _state.value.isGestureMirrorActive
       if (wasMirrorEnabled) {
+        val wasLive = _state.value.livePracticeMirrorEnabled
         _state.update {
           it.copy(
             frontCameraGestureMirrorEnabled = false,
+            livePracticeMirrorEnabled = false,
             isGestureMirrorActive = false
           )
         }
-        onStatusBanner("AR Desk Mode active — Front-camera Gesture Mirror turned off.")
+        if (wasLive) viewportController.clearLivePose()
+        onStatusBanner("AR Desk Mode active — Front-camera Mirror turned off.")
       }
     } else if (_state.value.isArWalking || _state.value.arWalkTargetLabel != null) {
       cancelArWalk()
@@ -325,13 +387,15 @@ class InteractivePlayDelegate(
 
   fun onThermalTierChanged(tierWireToken: String) {
     val clean = MiyukiBridgeScriptBuilder.normalizePerformanceTier(tierWireToken)
+    val wasLive = _state.value.livePracticeMirrorEnabled
     val shouldPauseMirror = clean == "severe" &&
-      (_state.value.frontCameraGestureMirrorEnabled || _state.value.isGestureMirrorActive)
+      (_state.value.frontCameraGestureMirrorEnabled || wasLive || _state.value.isGestureMirrorActive)
 
     _state.update {
       it.copy(
         performanceTier = clean,
         frontCameraGestureMirrorEnabled = if (clean == "severe") false else it.frontCameraGestureMirrorEnabled,
+        livePracticeMirrorEnabled = if (clean == "severe") false else it.livePracticeMirrorEnabled,
         isGestureMirrorActive = if (clean == "severe") false else it.isGestureMirrorActive,
         isGestureMirrorPausedByThermal = if (clean == "severe") {
           shouldPauseMirror || it.isGestureMirrorPausedByThermal
@@ -341,21 +405,27 @@ class InteractivePlayDelegate(
       )
     }
     if (shouldPauseMirror) {
-      onStatusBanner("Severe thermal tier: Front-camera Gesture Mirror auto-paused (RAM cleared).")
+      if (wasLive) viewportController.clearLivePose()
+      onStatusBanner("Severe thermal tier: Front-camera Mirror auto-paused (RAM cleared).")
     }
   }
 
   fun onGestureMirrorActiveChanged(active: Boolean) {
-    _state.update { it.copy(isGestureMirrorActive = active && it.frontCameraGestureMirrorEnabled) }
+    _state.update {
+      it.copy(isGestureMirrorActive = active && (it.frontCameraGestureMirrorEnabled || it.livePracticeMirrorEnabled))
+    }
   }
 
   fun onGestureMirrorError(message: String) {
+    val wasLive = _state.value.livePracticeMirrorEnabled
     _state.update {
       it.copy(
         frontCameraGestureMirrorEnabled = false,
+        livePracticeMirrorEnabled = false,
         isGestureMirrorActive = false
       )
     }
+    if (wasLive) viewportController.clearLivePose()
     onStatusBanner(message)
   }
 
@@ -374,14 +444,17 @@ class InteractivePlayDelegate(
   }
 
   fun onHostPaused() {
+    val wasLive = _state.value.livePracticeMirrorEnabled
     _state.update {
       it.copy(
         frontCameraGestureMirrorEnabled = false,
+        livePracticeMirrorEnabled = false,
         isGestureMirrorActive = false,
         isArWalking = false,
         arWalkTargetLabel = null
       )
     }
+    if (wasLive) viewportController.clearLivePose()
     viewportController.cancelArWalk()
     viewportController.setDeviceTilt(0f, 0f)
   }

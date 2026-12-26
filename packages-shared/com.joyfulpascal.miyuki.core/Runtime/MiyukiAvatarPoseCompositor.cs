@@ -56,6 +56,20 @@ namespace JoyfulPascal.Miyuki.Core
             HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, HumanBodyBones.RightToes,
         };
 
+        private static readonly HumanBodyBones[] VrmaFingerHumanoidBones =
+        {
+            HumanBodyBones.LeftThumbProximal, HumanBodyBones.LeftThumbIntermediate, HumanBodyBones.LeftThumbDistal,
+            HumanBodyBones.LeftIndexProximal, HumanBodyBones.LeftIndexIntermediate, HumanBodyBones.LeftIndexDistal,
+            HumanBodyBones.LeftMiddleProximal, HumanBodyBones.LeftMiddleIntermediate, HumanBodyBones.LeftMiddleDistal,
+            HumanBodyBones.LeftRingProximal, HumanBodyBones.LeftRingIntermediate, HumanBodyBones.LeftRingDistal,
+            HumanBodyBones.LeftLittleProximal, HumanBodyBones.LeftLittleIntermediate, HumanBodyBones.LeftLittleDistal,
+            HumanBodyBones.RightThumbProximal, HumanBodyBones.RightThumbIntermediate, HumanBodyBones.RightThumbDistal,
+            HumanBodyBones.RightIndexProximal, HumanBodyBones.RightIndexIntermediate, HumanBodyBones.RightIndexDistal,
+            HumanBodyBones.RightMiddleProximal, HumanBodyBones.RightMiddleIntermediate, HumanBodyBones.RightMiddleDistal,
+            HumanBodyBones.RightRingProximal, HumanBodyBones.RightRingIntermediate, HumanBodyBones.RightRingDistal,
+            HumanBodyBones.RightLittleProximal, HumanBodyBones.RightLittleIntermediate, HumanBodyBones.RightLittleDistal,
+        };
+
         private static readonly HumanBodyBones[] AllHumanBodyBones = (HumanBodyBones[])Enum.GetValues(typeof(HumanBodyBones));
 
         private readonly QuaternionSpringDamper _boneSpringDamper = new QuaternionSpringDamper();
@@ -1590,6 +1604,28 @@ namespace JoyfulPascal.Miyuki.Core
             for (int i = 0; i < VrmaCoreHumanoidBones.Length; i++)
             {
                 Transform tf = GetHumanoidBoneTransform(VrmaCoreHumanoidBones[i], characterAnimator, vrmInstance);
+                if (tf != null && _vrmaTPoseByTransform.TryGetValue(tf, out MiyukiBoneRestPose tPose))
+                {
+                    tf.localRotation = tPose.localRotation;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Resets all 52 VRMA humanoid bones (22 core body + 30 finger bones) to their captured T-pose
+        /// local rotation so omitted finger channels or webcam mirror exit never leave curled fingers stuck.
+        /// </summary>
+        public void ResetAllHumanoidBonesToVrmaTPose(
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            ResetHumanoidNonFingerBonesToVrmaTPose(rootTf, characterAnimator, vrmInstance);
+            if (_vrmaTPoseByTransform == null || _vrmaTPoseByTransform.Count == 0) return;
+
+            for (int i = 0; i < VrmaFingerHumanoidBones.Length; i++)
+            {
+                Transform tf = GetHumanoidBoneTransform(VrmaFingerHumanoidBones[i], characterAnimator, vrmInstance);
                 if (tf != null && _vrmaTPoseByTransform.TryGetValue(tf, out MiyukiBoneRestPose tPose))
                 {
                     tf.localRotation = tPose.localRotation;

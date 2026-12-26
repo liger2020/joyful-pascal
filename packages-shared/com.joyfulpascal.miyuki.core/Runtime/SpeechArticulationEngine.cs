@@ -1172,6 +1172,17 @@ namespace JoyfulPascal.Miyuki.Core
     {
         public const float CrossFadeSeconds = 0.12f;
 
+        public static readonly string[] LowerFaceSpeechArkit52Shapes =
+        {
+            "jawOpen", "jawForward", "jawLeft", "jawRight",
+            "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
+            "mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight",
+            "mouthDimpleLeft", "mouthDimpleRight", "mouthStretchLeft", "mouthStretchRight",
+            "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
+            "mouthPressLeft", "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight",
+            "mouthUpperUpLeft", "mouthUpperUpRight", "tongueOut"
+        };
+
         private float _speechDominance01;
         public float SpeechDominance01 => _speechDominance01;
 
@@ -1241,6 +1252,102 @@ namespace JoyfulPascal.Miyuki.Core
             if (speechBrow > 0.01f)
             {
                 MaxKey(outBlendedWeights, "surprised", Mathf.Min(0.16f, speechBrow * d));
+            }
+        }
+
+        /// <summary>
+        /// Arbitrates full 52-channel ARKit webcam weights against live U8 speech articulation,
+        /// advancing the 120 ms dominance cross-fade clock.
+        /// </summary>
+        public void ArbitrateArkit52WebcamWithSpeech(
+            IReadOnlyDictionary<string, float> webcamArkit52,
+            in SpeechArticulationFrame speechFrame,
+            float dt,
+            bool isSpeechActive,
+            Dictionary<string, float> outBlendedArkit52)
+        {
+            float goalDominance = (isSpeechActive || !speechFrame.IsNearZero()) ? 1f : 0f;
+            float step = (!float.IsNaN(dt) && !float.IsInfinity(dt) && dt > 0f)
+                ? Mathf.Clamp01(dt / CrossFadeSeconds)
+                : 0f;
+            _speechDominance01 = Mathf.MoveTowards(_speechDominance01, goalDominance, step);
+            ArbitrateArkit52WithDominance(webcamArkit52, in speechFrame, _speechDominance01, outBlendedArkit52);
+        }
+
+        /// <summary>
+        /// Arbitrates full 52-channel ARKit webcam weights against live U8 speech articulation using
+        /// an already-stepped speech dominance factor [0..1] (avoids double-stepping dt within a single frame).
+        /// Speech smoothly owns all 28 lower-face jaw/mouth/tongue shapes; webcam retains all 14 eye
+        /// blink/gaze/squint/wide shapes untouched; upper-face brow/cheek prosody max-blends cleanly.
+        /// </summary>
+        public static void ArbitrateArkit52WithDominance(
+            IReadOnlyDictionary<string, float> webcamArkit52,
+            in SpeechArticulationFrame speechFrame,
+            float speechDominance01,
+            Dictionary<string, float> outBlendedArkit52)
+        {
+            if (outBlendedArkit52 == null) return;
+            for (int i = 0; i < Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames.Length; i++)
+            {
+                outBlendedArkit52[Arkit52BlendShapeRemapper.CanonicalArkit52ShapeNames[i]] = 0f;
+            }
+
+            if (webcamArkit52 != null)
+            {
+                foreach (var kvp in webcamArkit52)
+                {
+                    if (string.IsNullOrEmpty(kvp.Key)) continue;
+                    if (Arkit52BlendShapeRemapper.TryMatchCanonicalArkit52Name(kvp.Key, out string canonical))
+                    {
+                        outBlendedArkit52[canonical] = SpeechArticulationFrame.ClampSafe01(kvp.Value);
+                    }
+                }
+            }
+
+            float d = SpeechArticulationFrame.ClampSafe01(speechDominance01);
+            if (d <= 0.001f) return;
+
+            // Lower-face mouth/jaw/tongue (28 shapes): smooth cross-fade from webcam to live speech
+            BlendKey(outBlendedArkit52, "jawOpen", speechFrame.JawOpen, d);
+            BlendKey(outBlendedArkit52, "jawForward", 0f, d);
+            BlendKey(outBlendedArkit52, "jawLeft", 0f, d);
+            BlendKey(outBlendedArkit52, "jawRight", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthClose", speechFrame.MouthClose, d);
+            BlendKey(outBlendedArkit52, "mouthFunnel", speechFrame.MouthFunnel, d);
+            BlendKey(outBlendedArkit52, "mouthPucker", speechFrame.MouthPucker, d);
+            BlendKey(outBlendedArkit52, "mouthLeft", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthRight", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthSmileLeft", speechFrame.MouthSmile, d);
+            BlendKey(outBlendedArkit52, "mouthSmileRight", speechFrame.MouthSmile, d);
+            BlendKey(outBlendedArkit52, "mouthFrownLeft", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthFrownRight", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthDimpleLeft", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthDimpleRight", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthStretchLeft", speechFrame.MouthStretch, d);
+            BlendKey(outBlendedArkit52, "mouthStretchRight", speechFrame.MouthStretch, d);
+            BlendKey(outBlendedArkit52, "mouthRollLower", speechFrame.MouthRollLower, d);
+            BlendKey(outBlendedArkit52, "mouthRollUpper", speechFrame.MouthRollUpper, d);
+            BlendKey(outBlendedArkit52, "mouthShrugLower", 0f, d);
+            BlendKey(outBlendedArkit52, "mouthShrugUpper", speechFrame.MouthShrugUpper, d);
+            BlendKey(outBlendedArkit52, "mouthPressLeft", speechFrame.MouthPress, d);
+            BlendKey(outBlendedArkit52, "mouthPressRight", speechFrame.MouthPress, d);
+            BlendKey(outBlendedArkit52, "mouthLowerDownLeft", speechFrame.MouthLowerDown, d);
+            BlendKey(outBlendedArkit52, "mouthLowerDownRight", speechFrame.MouthLowerDown, d);
+            BlendKey(outBlendedArkit52, "mouthUpperUpLeft", speechFrame.MouthUpperUp, d);
+            BlendKey(outBlendedArkit52, "mouthUpperUpRight", speechFrame.MouthUpperUp, d);
+            BlendKey(outBlendedArkit52, "tongueOut", speechFrame.TongueOut, d);
+
+            // Upper-face speech prosody accents: max-blend cleanly (never overrides webcam eye blinks/gaze)
+            if (speechFrame.BrowInnerUp > 0.005f) MaxKey(outBlendedArkit52, "browInnerUp", speechFrame.BrowInnerUp * d);
+            if (speechFrame.BrowOuterUp > 0.005f)
+            {
+                MaxKey(outBlendedArkit52, "browOuterUpLeft", speechFrame.BrowOuterUp * d);
+                MaxKey(outBlendedArkit52, "browOuterUpRight", speechFrame.BrowOuterUp * d);
+            }
+            if (speechFrame.CheekSquint > 0.005f)
+            {
+                MaxKey(outBlendedArkit52, "cheekSquintLeft", speechFrame.CheekSquint * d);
+                MaxKey(outBlendedArkit52, "cheekSquintRight", speechFrame.CheekSquint * d);
             }
         }
 
