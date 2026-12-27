@@ -53,6 +53,10 @@ internal class ChatAndMemoryStore(
     private const val SEARCH_BATCH_SIZE = 250
     private const val INITIAL_WELCOME_MESSAGE_ID = "initial_welcome_msg"
     private const val CORRUPTED_MESSAGE_PLACEHOLDER = "[Encrypted message could not be restored]"
+    internal const val SQLITE_JOURNAL_MODE = "WAL"
+    internal const val SQLITE_SYNCHRONOUS_MODE = "NORMAL"
+    internal const val SQLITE_WAL_AUTOCHECKPOINT_PAGES = 200
+    private val VALID_WAL_CHECKPOINT_MODES = setOf("PASSIVE", "TRUNCATE")
   }
 
   private val dbHelper = CompanionDatabaseHelper(context)
@@ -74,6 +78,24 @@ internal class ChatAndMemoryStore(
       }
       null
     }
+  }
+
+  /**
+   * Runs a bounded SQLite WAL checkpoint (whitelisted PASSIVE/TRUNCATE only) to keep WAL growth
+   * controlled and minimize flash wear when the app backgrounds.
+   */
+  fun checkpointDatabaseWal(mode: String = "PASSIVE"): Boolean = synchronized(repoLock) {
+    val safeMode = mode.trim().uppercase()
+    if (safeMode !in VALID_WAL_CHECKPOINT_MODES) return@synchronized false
+    val db = openWritableDbOrNull("checkpointDatabaseWal") ?: return@synchronized false
+    runCatching {
+      db.rawQuery("PRAGMA wal_checkpoint($safeMode)", null).use { cursor ->
+        cursor.moveToFirst()
+      }
+      true
+    }.onFailure { err ->
+      safeRepoLogW(TAG, "SQLite WAL checkpoint ($safeMode) warning", err)
+    }.getOrDefault(false)
   }
 
   private fun buildMessageContentValues(msg: ChatMessage): ContentValues? {
@@ -1158,6 +1180,20 @@ internal class ChatAndMemoryStore(
 
   private class CompanionDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+      super.onConfigure(db)
+      runCatching {
+        db.enableWriteAheadLogging()
+        db.execSQL("PRAGMA synchronous = $SQLITE_SYNCHRONOUS_MODE")
+        db.execSQL("PRAGMA wal_autocheckpoint = $SQLITE_WAL_AUTOCHECKPOINT_PAGES")
+      }.onFailure { err ->
+        val msg = err.message.orEmpty()
+        if (!msg.contains("not mocked", ignoreCase = true)) {
+          safeRepoLogW(TAG, "SQLite WAL configuration warning", err)
+        }
+      }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
       db.execSQL(

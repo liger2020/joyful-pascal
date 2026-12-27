@@ -330,6 +330,20 @@ namespace JoyfulPascal.Desktop.AI
         private readonly LocalPersonaFallback _fallback;
         private readonly CompanionEventBus _eventBus;
         private IGpuVramBudgetScheduler _vramScheduler;
+        private KvCacheQuantMode _activeKvQuantMode = KvCacheQuantMode.Auto;
+        private int _ollamaKeepAliveSecondsOverride;
+
+        public KvCacheQuantMode ActiveKvQuantMode
+        {
+            get => _activeKvQuantMode;
+            set => _activeKvQuantMode = value;
+        }
+
+        public int OllamaKeepAliveSecondsOverride
+        {
+            get => _ollamaKeepAliveSecondsOverride;
+            set => _ollamaKeepAliveSecondsOverride = value <= 0 ? 0 : Math.Clamp(value, 30, 86400);
+        }
 
         public LlmConnectionState LastConnectionState { get; private set; } = LlmConnectionState.Unknown;
         public string ActiveBackendLabel { get; private set; } = "Offline Persona";
@@ -667,6 +681,10 @@ namespace JoyfulPascal.Desktop.AI
             int effectiveCtx = request.TargetContextLength > 0
                 ? request.TargetContextLength
                 : (scheduler != null ? scheduler.ActiveProfile.DefaultContextLength : 0);
+            if (effectiveCtx > 0 && _activeKvQuantMode != KvCacheQuantMode.Auto)
+            {
+                effectiveCtx = LongevityProfileCatalog.ScaleContextLength(effectiveCtx, _activeKvQuantMode);
+            }
 
             IVramLease brainLease = null;
             if (scheduler != null)
@@ -686,7 +704,7 @@ namespace JoyfulPascal.Desktop.AI
 
             try
             {
-                string payloadJson = BuildChatCompletionsPayloadJson(request, resolvedModel, effectivePrefixCache);
+                string payloadJson = BuildChatCompletionsPayloadJson(request, resolvedModel, effectivePrefixCache, _activeKvQuantMode);
                 var accumulator = new SseStreamAccumulator();
                 float startSeconds = _clock.RealtimeSinceStartup;
 
@@ -705,7 +723,12 @@ namespace JoyfulPascal.Desktop.AI
                     string.IsNullOrEmpty(accumulator.LatestCleanText) &&
                     TryBuildV1Endpoint(request.BaseUrl, "/api/chat", out Uri ollamaUri, out _))
                 {
-                    string ollamaJson = BuildOllamaChatPayloadJson(request, resolvedModel, effectiveCtx);
+                    int keepAliveSec = _ollamaKeepAliveSecondsOverride > 0
+                        ? _ollamaKeepAliveSecondsOverride
+                        : (_activeKvQuantMode != KvCacheQuantMode.Auto
+                            ? LongevityProfileCatalog.GetKvQuantSpec(_activeKvQuantMode).KeepAliveSeconds
+                            : 0);
+                    string ollamaJson = BuildOllamaChatPayloadJson(request, resolvedModel, effectiveCtx, _activeKvQuantMode, keepAliveSec);
                     accumulator = new SseStreamAccumulator();
                     (requestSucceeded, responseCode, errorMsg) = await StreamPostAsync(
                         ollamaUri.AbsoluteUri,
@@ -963,13 +986,16 @@ namespace JoyfulPascal.Desktop.AI
         public static string BuildOllamaChatPayloadJson(
             LlmChatRequest request,
             string resolvedModel,
-            int? targetContextLengthOverride)
+            int? targetContextLengthOverride,
+            KvCacheQuantMode kvQuantMode = KvCacheQuantMode.Auto,
+            int keepAliveSecondsOverride = 0)
         {
             List<object> messages = BuildChatMessagesList(request, useOllamaNativeImages: true);
             float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
                 ? 0.65f
                 : Math.Clamp(request.Temperature, 0f, 2f);
-            int maxTokens = Math.Clamp(request.MaxTokens, 32, 2048);
+            KvQuantProfileSpec kvSpec = LongevityProfileCatalog.GetKvQuantSpec(kvQuantMode);
+            int maxTokens = Math.Clamp(request.MaxTokens, 32, kvSpec.MaxTokensCap);
 
             var options = new Dictionary<string, object>
             {
@@ -979,8 +1005,15 @@ namespace JoyfulPascal.Desktop.AI
             int ctx = targetContextLengthOverride ?? request.TargetContextLength;
             if (ctx > 0)
             {
-                options["num_ctx"] = Math.Clamp(ctx, 512, 65536);
+                int safeCtx = kvQuantMode != KvCacheQuantMode.Auto && !targetContextLengthOverride.HasValue
+                    ? LongevityProfileCatalog.ScaleContextLength(ctx, kvQuantMode)
+                    : Math.Clamp(ctx, 512, 65536);
+                options["num_ctx"] = safeCtx;
             }
+
+            string keepAlive = keepAliveSecondsOverride > 0
+                ? $"{Math.Clamp(keepAliveSecondsOverride, 30, 86400)}s"
+                : "5m";
 
             var payload = new Dictionary<string, object>
             {
@@ -988,7 +1021,7 @@ namespace JoyfulPascal.Desktop.AI
                 { "messages", messages },
                 { "stream", true },
                 { "options", options },
-                { "keep_alive", "5m" }
+                { "keep_alive", keepAlive }
             };
 
             return MiniJson.Serialize(payload, prettyPrint: false);
@@ -1007,14 +1040,16 @@ namespace JoyfulPascal.Desktop.AI
         public static string BuildChatCompletionsPayloadJson(
             LlmChatRequest request,
             string resolvedModel,
-            bool? enablePrefixCacheOverride)
+            bool? enablePrefixCacheOverride,
+            KvCacheQuantMode kvQuantMode = KvCacheQuantMode.Auto)
         {
             List<object> messages = BuildChatMessagesList(request, useOllamaNativeImages: false);
 
             float temp = float.IsNaN(request.Temperature) || float.IsInfinity(request.Temperature)
                 ? 0.65f
                 : Math.Clamp(request.Temperature, 0f, 2f);
-            int maxTokens = Math.Clamp(request.MaxTokens, 32, 2048);
+            KvQuantProfileSpec kvSpec = LongevityProfileCatalog.GetKvQuantSpec(kvQuantMode);
+            int maxTokens = Math.Clamp(request.MaxTokens, 32, kvSpec.MaxTokensCap);
 
             var payload = new Dictionary<string, object>
             {

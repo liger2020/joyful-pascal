@@ -33,6 +33,7 @@ namespace JoyfulPascal.Desktop.UI
         public ICompanionStorage Storage;
         public ILlmProvider LlmProvider;
         public IGpuVramBudgetScheduler VramBudgetScheduler;
+        public MiyukiLongevityService LongevityService;
         public McpActionUndoJournal McpUndoJournal;
         public ILmStudioProcessManager LmStudioManager;
         public DesktopWindowController WindowController;
@@ -141,6 +142,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.Storage);
             context.TryGetService(out ctx.LlmProvider);
             context.TryGetService(out ctx.VramBudgetScheduler);
+            context.TryGetService(out ctx.LongevityService);
             context.TryGetService(out ctx.McpUndoJournal);
             context.TryGetService(out ctx.LmStudioManager);
             context.TryGetService(out ctx.WindowController);

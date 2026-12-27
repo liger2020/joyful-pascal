@@ -1,6 +1,10 @@
 package com.joyfulpascal.companion.ui.components
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -60,6 +64,27 @@ enum class ThermalPerformanceTier(
       }
       return if (isGeminiNanoStreaming) MODERATE else NOMINAL
     }
+
+    /**
+     * F8 Longevity Engine eco & Android battery-saver aware tier resolver.
+     * Preserves the 2-arg [resolveDesired] contract while applying Eco (MODERATE) and
+     * Power-Save (MODERATE_30) floors without ever weakening SEVERE thermal protection.
+     */
+    fun resolveDesired(
+      thermalStatus: Int,
+      isGeminiNanoStreaming: Boolean,
+      ecoLongevityEnabled: Boolean,
+      isPowerSaveMode: Boolean
+    ): ThermalPerformanceTier {
+      val base = resolveDesired(thermalStatus, isGeminiNanoStreaming)
+      if (base == SEVERE) return SEVERE
+      val ecoFloor = when {
+        isPowerSaveMode -> MODERATE_30
+        ecoLongevityEnabled -> MODERATE
+        else -> NOMINAL
+      }
+      return if (ecoFloor.severityRank > base.severityRank) ecoFloor else base
+    }
   }
 }
 
@@ -86,6 +111,8 @@ class ThermalPerformanceMonitor(
 
   private var currentThermalStatus: Int = PowerManager.THERMAL_STATUS_NONE
   private var isGeminiNanoStreaming: Boolean = false
+  private var ecoLongevityEnabled: Boolean = false
+  private var isPowerSaveMode: Boolean = false
   private var activeTier: ThermalPerformanceTier = ThermalPerformanceTier.NOMINAL
   private var lastDispatchedTier: ThermalPerformanceTier = ThermalPerformanceTier.NOMINAL
   private var lastDesiredRank: Int = ThermalPerformanceTier.NOMINAL.severityRank
@@ -95,13 +122,25 @@ class ThermalPerformanceMonitor(
   private var isStarted: Boolean = false
   private var isStopped: Boolean = false
   private var registeredPowerManager: PowerManager? = null
+  private var powerSaveReceiverRegistered: Boolean = false
 
   private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
     onThermalStatusChanged(status)
   }
 
+  private val powerSaveReceiver = object : BroadcastReceiver() {
+    override fun onReceive(ctx: Context?, intent: Intent?) {
+      if (intent?.action != PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) return
+      val pm = runCatching { (ctx ?: context)?.getSystemService(PowerManager::class.java) }.getOrNull()
+      if (pm != null) {
+        setPowerSaveMode(runCatching { pm.isPowerSaveMode }.getOrDefault(false))
+      }
+    }
+  }
+
   fun start() {
     var initialStatus: Int? = null
+    var initialPowerSave: Boolean? = null
     synchronized(lock) {
       if (isStarted) return
       isStarted = true
@@ -112,9 +151,24 @@ class ThermalPerformanceMonitor(
           pm.addThermalStatusListener(thermalListener)
           registeredPowerManager = pm
           initialStatus = pm.currentThermalStatus
+          initialPowerSave = pm.isPowerSaveMode
+        }
+      }
+      val appCtx = context
+      if (appCtx != null && !powerSaveReceiverRegistered) {
+        runCatching {
+          val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            appCtx.registerReceiver(powerSaveReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+          } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            appCtx.registerReceiver(powerSaveReceiver, filter)
+          }
+          powerSaveReceiverRegistered = true
         }
       }
     }
+    initialPowerSave?.let { setPowerSaveMode(it) }
     initialStatus?.let { status ->
       onThermalStatusChanged(status)
     }
@@ -122,6 +176,7 @@ class ThermalPerformanceMonitor(
 
   fun stop() {
     val pmToUnregister: PowerManager?
+    val shouldUnregisterReceiver: Boolean
     val jobToCancel: Job?
     synchronized(lock) {
       isStarted = false
@@ -132,8 +187,13 @@ class ThermalPerformanceMonitor(
       recoveryJob = null
       pmToUnregister = registeredPowerManager
       registeredPowerManager = null
+      shouldUnregisterReceiver = powerSaveReceiverRegistered
+      powerSaveReceiverRegistered = false
     }
     jobToCancel?.cancel()
+    if (shouldUnregisterReceiver) {
+      runCatching { context?.unregisterReceiver(powerSaveReceiver) }
+    }
     if (pmToUnregister != null) {
       runCatching { pmToUnregister.removeThermalStatusListener(thermalListener) }
     }
@@ -183,6 +243,50 @@ class ThermalPerformanceMonitor(
     if (shouldDispatch) dispatchLatestTier()
   }
 
+  fun setEcoLongevityEnabled(enabled: Boolean) {
+    var shouldDispatch = false
+    var jobToCancel: Job? = null
+    var scheduleDelayMs: Long? = null
+    var scheduleToken = 0L
+
+    synchronized(lock) {
+      if (isStopped) return
+      if (ecoLongevityEnabled == enabled) return
+      ecoLongevityEnabled = enabled
+      val transition = evaluateLocked(clockMs())
+      shouldDispatch = transition.shouldDispatch
+      jobToCancel = transition.cancelledJob
+      scheduleDelayMs = transition.scheduleRecoveryDelayMs
+      scheduleToken = transition.recoveryToken
+    }
+
+    jobToCancel?.cancel()
+    scheduleDelayMs?.let { launchRecoveryJob(it, scheduleToken) }
+    if (shouldDispatch) dispatchLatestTier()
+  }
+
+  fun setPowerSaveMode(enabled: Boolean) {
+    var shouldDispatch = false
+    var jobToCancel: Job? = null
+    var scheduleDelayMs: Long? = null
+    var scheduleToken = 0L
+
+    synchronized(lock) {
+      if (isStopped) return
+      if (isPowerSaveMode == enabled) return
+      isPowerSaveMode = enabled
+      val transition = evaluateLocked(clockMs())
+      shouldDispatch = transition.shouldDispatch
+      jobToCancel = transition.cancelledJob
+      scheduleDelayMs = transition.scheduleRecoveryDelayMs
+      scheduleToken = transition.recoveryToken
+    }
+
+    jobToCancel?.cancel()
+    scheduleDelayMs?.let { launchRecoveryJob(it, scheduleToken) }
+    if (shouldDispatch) dispatchLatestTier()
+  }
+
   private data class TransitionAction(
     val shouldDispatch: Boolean = false,
     val cancelledJob: Job? = null,
@@ -191,7 +295,12 @@ class ThermalPerformanceMonitor(
   )
 
   private fun evaluateLocked(nowMs: Long): TransitionAction {
-    val desired = ThermalPerformanceTier.resolveDesired(currentThermalStatus, isGeminiNanoStreaming)
+    val desired = ThermalPerformanceTier.resolveDesired(
+      currentThermalStatus,
+      isGeminiNanoStreaming,
+      ecoLongevityEnabled,
+      isPowerSaveMode
+    )
     val prevDesiredRank = lastDesiredRank
     lastDesiredRank = desired.severityRank
 
@@ -274,7 +383,12 @@ class ThermalPerformanceMonitor(
             recoveryJob = null
             return@launch
           }
-          val desired = ThermalPerformanceTier.resolveDesired(currentThermalStatus, isGeminiNanoStreaming)
+          val desired = ThermalPerformanceTier.resolveDesired(
+            currentThermalStatus,
+            isGeminiNanoStreaming,
+            ecoLongevityEnabled,
+            isPowerSaveMode
+          )
           if (desired.severityRank >= activeTier.severityRank) {
             cooldownStartMs = null
             recoveryJob = null

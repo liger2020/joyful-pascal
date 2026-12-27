@@ -117,6 +117,8 @@ export const PERFORMANCE_TIER_PROFILES = {
     toyTrailScale: 1.0,
     propShadows: true,
     gestureMirrorAllowed: true,
+    springBoneStride: 1,
+    splatSortStride: 1,
   },
   moderate: {
     targetFps: 45,
@@ -127,6 +129,8 @@ export const PERFORMANCE_TIER_PROFILES = {
     toyTrailScale: 0.5,
     propShadows: true,
     gestureMirrorAllowed: true,
+    springBoneStride: 1,
+    splatSortStride: 2,
   },
   moderate_30: {
     targetFps: 30,
@@ -137,6 +141,8 @@ export const PERFORMANCE_TIER_PROFILES = {
     toyTrailScale: 0.0,
     propShadows: true,
     gestureMirrorAllowed: true,
+    springBoneStride: 2,
+    splatSortStride: 2,
   },
   severe: {
     targetFps: 30,
@@ -147,6 +153,8 @@ export const PERFORMANCE_TIER_PROFILES = {
     toyTrailScale: 0.0,
     propShadows: false,
     gestureMirrorAllowed: false,
+    springBoneStride: 2,
+    splatSortStride: 3,
   },
 };
 
@@ -683,6 +691,8 @@ export function createCompanionBridge() {
       viewerState.toyTrailScale = profile.toyTrailScale;
       viewerState.propShadows = profile.propShadows;
       viewerState.gestureMirrorAllowed = profile.gestureMirrorAllowed;
+      viewerState.springBoneStride = profile.springBoneStride || 1;
+      viewerState.splatSortStride = profile.splatSortStride || 1;
       applyInteractiveThermalProfile();
       applyDeskPhotoWallThermalProfile();
       applyWardrobeStudioThermalProfile();

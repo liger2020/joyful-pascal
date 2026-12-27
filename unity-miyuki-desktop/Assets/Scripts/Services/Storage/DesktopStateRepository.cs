@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -64,12 +64,100 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        private static readonly HashSet<string> CoalescableStoreFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            CompanionSettingsFileName,
+            DesktopSettingsFileName,
+            CompanionBondStateFileName,
+            FocusArchiveFileName,
+            TasksAndRemindersFileName,
+            QuickNotesFileName,
+            WatchAlongSettingsFileName,
+            PhotoWallStateFileName,
+            WardrobeStudioStateFileName,
+            SocraticDebateStateFileName,
+            ScrapbookStateFileName
+        };
+
         private readonly object _gate = new object();
         private long _ragStoreRevision;
+        private int _writeCoalesceWindowMs;
+        private readonly Dictionary<string, (byte[] EncryptedBytes, long EnqueuedAtMs)> _pendingWrites =
+            new Dictionary<string, (byte[], long)>(StringComparer.OrdinalIgnoreCase);
+        private long _totalCoalescedFlushes;
+        private long _totalWritesAvoided;
 
         public long RagStoreRevision
         {
             get { lock (_gate) return _ragStoreRevision; }
+        }
+
+        public int WriteCoalesceWindowMs
+        {
+            get { lock (_gate) return _writeCoalesceWindowMs; }
+            set
+            {
+                lock (_gate)
+                {
+                    _writeCoalesceWindowMs = Math.Clamp(
+                        value,
+                        LongevityProfileCatalog.MinCoalesceWindowMs,
+                        LongevityProfileCatalog.MaxCoalesceWindowMs);
+                    if (_writeCoalesceWindowMs <= 0 && _pendingWrites.Count > 0)
+                    {
+                        FlushPendingWritesLocked(forceAll: true);
+                    }
+                }
+            }
+        }
+
+        public int PendingWriteCount
+        {
+            get { lock (_gate) return _pendingWrites.Count; }
+        }
+
+        public long TotalCoalescedFlushes
+        {
+            get { lock (_gate) return _totalCoalescedFlushes; }
+        }
+
+        public long TotalWritesAvoided
+        {
+            get { lock (_gate) return _totalWritesAvoided; }
+        }
+
+        public int FlushPendingWrites(bool forceAll = true)
+        {
+            lock (_gate)
+            {
+                return FlushPendingWritesLocked(forceAll);
+            }
+        }
+
+        private int FlushPendingWritesLocked(bool forceAll)
+        {
+            if (_pendingWrites.Count == 0) return 0;
+
+            long nowMs = _clock.UtcNowMs;
+            int windowMs = _writeCoalesceWindowMs;
+            var due = new List<(string TargetPath, byte[] EncryptedBytes)>(_pendingWrites.Count);
+            foreach (var kvp in _pendingWrites)
+            {
+                if (forceAll || windowMs <= 0 || nowMs < kvp.Value.EnqueuedAtMs || nowMs - kvp.Value.EnqueuedAtMs >= windowMs)
+                {
+                    due.Add((kvp.Key, kvp.Value.EncryptedBytes));
+                }
+            }
+
+            if (due.Count == 0) return 0;
+
+            CommitEncryptedBatchStaged(due);
+            for (int i = 0; i < due.Count; i++)
+            {
+                _pendingWrites.Remove(due[i].TargetPath);
+            }
+            _totalCoalescedFlushes++;
+            return due.Count;
         }
         private readonly object _photoBlobGate = new object();
         private readonly ICryptoProvider _crypto;
@@ -1105,6 +1193,9 @@ namespace JoyfulPascal.Desktop.Storage
                     syncQuickNotesRaw,
                     CompanionBackupSerializer.MaxQuickNotes);
 
+                // Ensure any coalesced pending writes are durably persisted before exporting a backup snapshot.
+                FlushPendingWritesLocked(forceAll: true);
+
                 return CompanionBackupSerializer.SanitizeBundle(new CompanionBackupBundleDto
                 {
                     schemaVersion = CompanionBackupBundleDto.CurrentSchemaVersion,
@@ -1531,6 +1622,10 @@ namespace JoyfulPascal.Desktop.Storage
 
                 // Phase 3: Stage all .tmp files with WriteThrough, then commit swap with rollback on error.
                 CommitEncryptedBatchStaged(batch);
+                for (int i = 0; i < batch.Count; i++)
+                {
+                    _pendingWrites.Remove(batch[i].TargetPath);
+                }
                 if (ragStoreUpdated)
                 {
                     _ragStoreRevision++;
@@ -1912,7 +2007,25 @@ namespace JoyfulPascal.Desktop.Storage
         private bool TryReadEncryptedJsonAtPath<T>(string path, out T result) where T : class
         {
             result = null;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            if (string.IsNullOrEmpty(path)) return false;
+
+            if (_pendingWrites.TryGetValue(path, out var pending))
+            {
+                try
+                {
+                    byte[] pendingPlain = _crypto.Unprotect(pending.EncryptedBytes);
+                    string pendingJson = Encoding.UTF8.GetString(pendingPlain);
+                    result = !string.IsNullOrWhiteSpace(pendingJson) ? JsonUtility.FromJson<T>(pendingJson) : null;
+                    return result != null;
+                }
+                catch (Exception)
+                {
+                    result = null;
+                    return false;
+                }
+            }
+
+            if (!File.Exists(path)) return false;
 
             try
             {
@@ -2164,7 +2277,22 @@ namespace JoyfulPascal.Desktop.Storage
         private void WriteEncryptedJsonAtomic<T>(string fileName, T payload)
         {
             Directory.CreateDirectory(StorageDirectory);
-            WriteEncryptedJsonAtomicAtPath(Path.Combine(StorageDirectory, fileName), payload);
+            string targetPath = Path.Combine(StorageDirectory, fileName);
+            if (_writeCoalesceWindowMs > 0 && CoalescableStoreFileNames.Contains(fileName))
+            {
+                byte[] encryptedBytes = SerializeAndEncryptPayload(payload);
+                long firstEnqueuedAtMs = _clock.UtcNowMs;
+                if (_pendingWrites.TryGetValue(targetPath, out var existing))
+                {
+                    _totalWritesAvoided++;
+                    firstEnqueuedAtMs = existing.EnqueuedAtMs;
+                }
+                _pendingWrites[targetPath] = (encryptedBytes, firstEnqueuedAtMs);
+                return;
+            }
+
+            WriteEncryptedJsonAtomicAtPath(targetPath, payload);
+            _pendingWrites.Remove(targetPath);
         }
 
         private void WriteEncryptedJsonAtomicAtPath<T>(string targetPath, T payload)

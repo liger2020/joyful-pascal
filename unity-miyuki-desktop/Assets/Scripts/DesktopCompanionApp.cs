@@ -17,6 +17,8 @@ using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace JoyfulPascal.Desktop
 {
@@ -54,6 +56,7 @@ namespace JoyfulPascal.Desktop
         public ICompanionStorage Storage { get; private set; }
         public ILlmProvider LlmProvider { get; private set; }
         public IGpuVramBudgetScheduler VramBudgetScheduler { get; private set; }
+        public MiyukiLongevityService LongevityService { get; private set; }
         public McpActionUndoJournal McpUndoJournal { get; private set; }
         public IVoiceSidecarManager VoiceSidecarManager { get; private set; }
         public ILmStudioProcessManager LmStudioManager { get; private set; }
@@ -144,6 +147,7 @@ namespace JoyfulPascal.Desktop
             RpsActivityService?.Tick(dt);
             DoodleActivityService?.Tick(dt);
             StudyTriviaService?.Tick(dt);
+            LongevityService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -259,9 +263,17 @@ namespace JoyfulPascal.Desktop
                 startupDesktop.voiceVoxUrl);
 
             Context = new CompanionContext(clock, eventBus, bridge, _windowAdapter, AvatarLoader);
+            LongevityService = new MiyukiLongevityService(
+                VramBudgetScheduler,
+                _windowAdapter,
+                Storage,
+                LlmProvider,
+                eventBus,
+                clock);
             Context.RegisterService<ICompanionStorage>(Storage);
             Context.RegisterService<ILlmProvider>(LlmProvider);
             Context.RegisterService<IGpuVramBudgetScheduler>(VramBudgetScheduler);
+            Context.RegisterService(LongevityService);
             Context.RegisterService<IVoiceSidecarManager>(VoiceSidecarManager);
             Context.RegisterService<ILmStudioProcessManager>(LmStudioManager);
             Context.RegisterService<ISttProvider>(SttProvider);
@@ -442,6 +454,80 @@ namespace JoyfulPascal.Desktop
 
             eventBus.Subscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
 
+            var originalUrpScales = new Dictionary<UniversalRenderPipelineAsset, float>();
+            if (Application.isPlaying && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset startupUrp)
+            {
+                originalUrpScales[startupUrp] = startupUrp.renderScale;
+            }
+            LongevityService?.BindRuntimeHooks(
+                isInteractiveBusy: () =>
+                {
+                    VramBudgetSnapshot vramSnap = VramBudgetScheduler?.GetSnapshot();
+                    bool hasActiveVramLease = vramSnap != null &&
+                        ((vramSnap.Slot2 != null && vramSnap.Slot2.IsOccupied) ||
+                         (vramSnap.Slot3 != null && vramSnap.Slot3.IsOccupied));
+                    return hasActiveVramLease ||
+                        (CompanionUi != null && CompanionUi.IsStreamingChat) ||
+                        (VoiceManager != null && VoiceManager.IsSpeaking) ||
+                        (PushToTalkController != null && PushToTalkController.IsRecording) ||
+                        (FullDuplexVoiceService != null && (FullDuplexVoiceService.IsEnabled || FullDuplexVoiceService.IsUserSpeaking)) ||
+                        (SingingService != null && SingingService.IsSinging) ||
+                        (MusicVideoDirectorService != null && (MusicVideoDirectorService.IsDirectorActive || MusicVideoDirectorService.IsExporting)) ||
+                        (WebcamPoseMirrorService != null && (WebcamPoseMirrorService.IsMirrorEnabled || WebcamPoseMirrorService.IsLivePoseOverrideActive)) ||
+                        (StoryController != null && StoryController.IsStoryActive) ||
+                        (SocraticDebateService != null && SocraticDebateService.IsActive) ||
+                        (RpsActivityService != null && RpsActivityService.IsActive) ||
+                        (DoodleActivityService != null && DoodleActivityService.IsActive) ||
+                        (StudyTriviaService != null && StudyTriviaService.IsActive) ||
+                        (WatchAlongService != null && WatchAlongService.IsWatching) ||
+                        (VirtualCameraService != null && VirtualCameraService.IsRunning) ||
+                        (LanQrSyncService != null && LanQrSyncService.IsListening) ||
+                        (bridge?.DanceController != null && bridge.DanceController.IsDanceActive);
+                },
+                applyRenderScale: scale =>
+                {
+                    if (!Application.isPlaying) return;
+                    if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+                    {
+                        if (!originalUrpScales.ContainsKey(urp))
+                        {
+                            originalUrpScales[urp] = urp.renderScale;
+                        }
+                        urp.renderScale = Mathf.Clamp(scale, 0.5f, 1.0f);
+                    }
+                },
+                applySplatGovernor: (density, paused) =>
+                {
+                    GaussianSplatRenderer splat = bridge?.BackdropController?.ActiveGaussianSplatRenderer;
+                    if (splat != null)
+                    {
+                        splat.SetDensityScale(density);
+                        splat.SetPausedForHibernation(paused);
+                    }
+                },
+                applySpringBoneTickInterval: interval =>
+                {
+                    bridge?.SetSpringBoneTickInterval(interval);
+                },
+                applyFramePacing: (fps, frameInterval) =>
+                {
+                    if (!Application.isPlaying) return;
+                    Application.targetFrameRate = Mathf.Clamp(fps, 1, 120);
+                    OnDemandRendering.renderFrameInterval = Mathf.Clamp(frameInterval, 1, 30);
+                },
+                restoreRenderScaleOnDispose: () =>
+                {
+                    foreach (var kvp in originalUrpScales)
+                    {
+                        if (kvp.Key != null)
+                        {
+                            kvp.Key.renderScale = kvp.Value;
+                        }
+                    }
+                    originalUrpScales.Clear();
+                    OnDemandRendering.renderFrameInterval = 1;
+                });
+
             ApplyPersistedStartupState();
             IsInitialized = true;
         }
@@ -490,6 +576,7 @@ namespace JoyfulPascal.Desktop
                 Context.Bridge.BindExternalRhythmClockProvider(null);
             }
 
+            DisposeSafe(LongevityService);
             DisposeSafe(SocraticDebateService);
             DisposeSafe(StudyTriviaService);
             DisposeSafe(DoodleActivityService);
@@ -523,6 +610,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(LlmProvider as IDisposable);
             DisposeSafe(LmStudioManager as IDisposable);
             DisposeSafe(VramBudgetScheduler);
+            (Storage as ICoalescedStorageControl)?.FlushPendingWrites(forceAll: true);
 
             _modules.Clear();
             IsInitialized = false;
@@ -557,7 +645,9 @@ namespace JoyfulPascal.Desktop
                 LmStudioConnectResult result;
                 if (LmStudioManager is ILmStudioVramControl vramCtrl && VramBudgetScheduler != null)
                 {
-                    var loadOpts = new VramLoadOptions { ContextLength = VramBudgetScheduler.ActiveProfile.DefaultContextLength };
+                    VramLoadOptions loadOpts = LongevityService != null
+                        ? LongevityService.BuildActiveVramLoadOptions()
+                        : new VramLoadOptions { ContextLength = VramBudgetScheduler.ActiveProfile.DefaultContextLength };
                     result = await vramCtrl.StartServerAndLoadModelAsync(targetModel, loadOpts, linkedCts.Token);
                 }
                 else
@@ -636,6 +726,7 @@ namespace JoyfulPascal.Desktop
             }
             Context?.Bridge?.SetAvatarRenderStyle(companion.avatarRenderStyle);
             WardrobeStudioService?.ApplyPersistedStateToBridge();
+            LongevityService?.ApplySettings(desktop);
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),
                 desktop.autoManageVoiceEngines,

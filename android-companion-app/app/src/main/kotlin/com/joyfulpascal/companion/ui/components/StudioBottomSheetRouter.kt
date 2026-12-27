@@ -173,7 +173,8 @@ fun StudioBottomSheetModal(
           onDeleteReminder = viewModel::deleteAssistantReminder,
           onDeleteQuickNote = viewModel::deleteAssistantQuickNote,
           onUndoAssistantAction = viewModel::undoAssistantAction,
-          onUndoLastAssistantAction = viewModel::undoLastAssistantAction
+          onUndoLastAssistantAction = viewModel::undoLastAssistantAction,
+          onToggleEcoLongevity = viewModel::setEcoLongevityMode
         )
         3 -> StudioSoundStoryDanceTab(
           state = state,

@@ -80,6 +80,8 @@ export const viewerState = {
   toyTrailScale: 1.0,
   propShadows: true,
   gestureMirrorAllowed: true,
+  springBoneStride: 1,
+  splatSortStride: 1,
   pmremEnvTarget: null,
   pmremBakedKey: '',
   hdriEnvCache: {},

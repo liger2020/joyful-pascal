@@ -209,7 +209,9 @@ namespace JoyfulPascal.Desktop.AI
             {
                 if (loadOptions.ContextLength > 0)
                 {
-                    int safeCtx = Math.Clamp(loadOptions.ContextLength, 512, 65536);
+                    int safeCtx = loadOptions.KvQuantMode != KvCacheQuantMode.Auto
+                        ? LongevityProfileCatalog.ScaleContextLength(loadOptions.ContextLength, loadOptions.KvQuantMode)
+                        : Math.Clamp(loadOptions.ContextLength, 512, 65536);
                     args.Add("--context-length");
                     args.Add(safeCtx.ToString(CultureInfo.InvariantCulture));
                 }
@@ -220,6 +222,42 @@ namespace JoyfulPascal.Desktop.AI
                     args.Add("--gpu");
                     args.Add(ratio >= 0.999f ? "max" : ratio.ToString("0.##", CultureInfo.InvariantCulture));
                 }
+
+                if (loadOptions.KeepAliveSeconds > 0)
+                {
+                    int safeTtl = Math.Clamp(loadOptions.KeepAliveSeconds, 30, 86400);
+                    args.Add("--ttl");
+                    args.Add(safeTtl.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            return args.ToArray();
+        }
+
+        /// <summary>
+        /// Builds safe, enum-validated llama.cpp server arguments for F8 1.58-bit / 4-bit KV-cache survival profiles.
+        /// Zero user string interpolation.
+        /// </summary>
+        public static string[] BuildLlamaCppSurvivalArgs(VramLoadOptions loadOptions)
+        {
+            if (loadOptions == null) return Array.Empty<string>();
+            KvQuantProfileSpec spec = LongevityProfileCatalog.GetKvQuantSpec(loadOptions.KvQuantMode);
+            var args = new List<string>(8);
+            if (loadOptions.ContextLength > 0)
+            {
+                int safeCtx = LongevityProfileCatalog.ScaleContextLength(loadOptions.ContextLength, loadOptions.KvQuantMode);
+                args.Add("-c");
+                args.Add(safeCtx.ToString(CultureInfo.InvariantCulture));
+            }
+            if (loadOptions.KvQuantMode != KvCacheQuantMode.Auto)
+            {
+                args.Add("--cache-type-k");
+                args.Add(spec.KvQuantToken);
+                args.Add("--cache-type-v");
+                args.Add(spec.KvQuantToken);
+            }
+            if (loadOptions.FlashAttention || spec.FlashAttention)
+            {
+                args.Add("-fa");
             }
             return args.ToArray();
         }

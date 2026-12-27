@@ -174,12 +174,15 @@ namespace JoyfulPascal.Desktop.AI
     }
 
     /// <summary>
-    /// Optional model load tuning options passed safely via ArgumentList to lms.exe.
+    /// Optional model load tuning options passed safely via ArgumentList to lms.exe or llama.cpp.
     /// </summary>
     public sealed class VramLoadOptions
     {
         public int ContextLength { get; set; }
         public float GpuOffloadRatio { get; set; } = -1f;
+        public KvCacheQuantMode KvQuantMode { get; set; } = KvCacheQuantMode.Auto;
+        public bool FlashAttention { get; set; }
+        public int KeepAliveSeconds { get; set; }
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using JoyfulPascal.Desktop.AI;
 using UnityEngine;
 
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -15,7 +16,7 @@ namespace JoyfulPascal.Desktop.Desktop
     /// Windows Win32 implementation of <see cref="IWindowNativeAdapter"/> using pure P/Invoke
     /// (user32, dwmapi, shell32, comdlg32) in standalone builds and a safe in-memory stub in Editor/tests.
     /// </summary>
-    public sealed class Win32WindowNativeAdapter : IWindowNativeAdapter
+    public sealed class Win32WindowNativeAdapter : IWindowNativeAdapter, IWin32LongevityProbe
     {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         public event Action<TrayMenuCommand> OnTrayCommand;
@@ -368,6 +369,53 @@ namespace JoyfulPascal.Desktop.Desktop
 
             IntPtr fg = NativeMethods.GetForegroundWindow();
             return fg == IntPtr.Zero || fg != _hwnd;
+        }
+
+        public bool TryGetSystemIdleSeconds(out double idleSeconds)
+        {
+            idleSeconds = 0.0;
+            var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+            if (!NativeMethods.GetLastInputInfo(ref info))
+            {
+                return false;
+            }
+
+            ulong nowTicks = NativeMethods.GetTickCount64();
+            uint nowLow32 = unchecked((uint)nowTicks);
+            int signedDeltaMs = unchecked((int)(nowLow32 - info.dwTime));
+            uint elapsedMs = signedDeltaMs > 0 ? (uint)signedDeltaMs : 0u;
+            idleSeconds = elapsedMs / 1000.0;
+            return true;
+        }
+
+        public bool TryGetPowerStatus(out bool onAcPower, out int batteryPercent)
+        {
+            onAcPower = true;
+            batteryPercent = 100;
+            if (!NativeMethods.GetSystemPowerStatus(out SYSTEM_POWER_STATUS status))
+            {
+                return false;
+            }
+
+            // ACLineStatus: 0 = Offline (Battery), 1 = Online (AC), 255 = Unknown
+            onAcPower = status.ACLineStatus != 0;
+            batteryPercent = status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : -1;
+            return true;
+        }
+
+        public bool TryGetMemoryStatus(out float memoryLoadPercent, out ulong availablePhysicalMb)
+        {
+            memoryLoadPercent = 0f;
+            availablePhysicalMb = 0UL;
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            if (!NativeMethods.GlobalMemoryStatusEx(ref mem))
+            {
+                return false;
+            }
+
+            memoryLoadPercent = Math.Clamp((float)mem.dwMemoryLoad, 0f, 100f);
+            availablePhysicalMb = mem.ullAvailPhys / (1024UL * 1024UL);
+            return true;
         }
 
         public IReadOnlyList<MonitorWorkArea> GetMonitorWorkAreas()
@@ -1216,6 +1264,57 @@ namespace JoyfulPascal.Desktop.Desktop
             [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool GetSaveFileNameW(ref OPENFILENAMEW lpofn);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("user32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("kernel32.dll")]
+            public static extern ulong GetTickCount64();
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("kernel32.dll")]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("kernel32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LASTINPUTINFO
+        {
+            public uint cbSize;
+            public uint dwTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_POWER_STATUS
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public uint BatteryLifeTime;
+            public uint BatteryFullLifeTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
         }
 #else
         public event Action<TrayMenuCommand> OnTrayCommand { add { } remove { } }
@@ -1278,6 +1377,26 @@ namespace JoyfulPascal.Desktop.Desktop
             return true;
         }
         public bool IsFullscreenAppActive() => false;
+
+        public bool TryGetSystemIdleSeconds(out double idleSeconds)
+        {
+            idleSeconds = 0.0;
+            return false;
+        }
+
+        public bool TryGetPowerStatus(out bool onAcPower, out int batteryPercent)
+        {
+            onAcPower = true;
+            batteryPercent = 100;
+            return true;
+        }
+
+        public bool TryGetMemoryStatus(out float memoryLoadPercent, out ulong availablePhysicalMb)
+        {
+            memoryLoadPercent = 0f;
+            availablePhysicalMb = 0UL;
+            return false;
+        }
 
         public IReadOnlyList<MonitorWorkArea> GetMonitorWorkAreas()
         {

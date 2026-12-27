@@ -305,6 +305,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public bool HasPhotoLightingOverride => _hasPhotoLightingOverride;
         public bool HasSplatLightingOverride => _hasSplatLightingOverride;
         public ILivePoseOverrideProvider LivePoseOverrideProvider => _livePoseOverrideProvider;
+        public int SpringBoneTickInterval => PoseCompositor != null ? PoseCompositor.SpringBoneTickInterval : 1;
+        public void SetSpringBoneTickInterval(int interval) => PoseCompositor?.SetSpringBoneTickInterval(interval);
 
         private void Awake()
         {
@@ -576,7 +578,7 @@ namespace JoyfulPascal.Desktop.Avatar
             UpdateContactShadowsPublic();
             PoseCompositor.StepTouchSpringColliderPosition(dt);
             PoseCompositor.StepSeatedStageColliders(rootTf, isSeatedMode);
-            PoseCompositor.StepTurnSafeSpringBoneDamping(dt, rootTf, vrmInstance, IsVrmRuntimeReady(), dancing);
+            PoseCompositor.StepTurnSafeSpringBoneDamping(dt, rootTf, vrmInstance, IsVrmRuntimeReady(), dancing || groupDancing, _isPoseFrozen);
             StepCameraTransition(dt);
             StepLightingTransition(dt);
             ShaderGlobals.UpdateGlobals(dt, rootTf, PoseCompositor.HeadBone, ExpressionController.HappyWeight, PoseCompositor.ElapsedDynamicsTime, PoseCompositor);

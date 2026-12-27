@@ -331,6 +331,7 @@ namespace JoyfulPascal.Desktop.UI
                 ds.voiceVoxUrl);
             (_ctx.LmStudioManager as LmStudioProcessManager)?.ConfigureBaseUrl(ds.lmStudioUrl);
             if (_ctx.VramBudgetScheduler != null) { _ctx.VramBudgetScheduler.ConfigureProfile(VramProfileCatalog.ParseConfigString(ds.vramProfileMode)); _ctx.VramBudgetScheduler.PromptPrefixCacheEnabled = ds.vramPromptPrefixCacheEnabled; }
+            _ctx.LongevityService?.ApplySettings(ds);
 
             _ctx.AutonomyController?.ConfigureFromSettings(ds);
             _ctx.PomodoroController?.Configure(

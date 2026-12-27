@@ -782,7 +782,49 @@ export function updateProceduralAnimation(dt) {
 
   if (currentVRM) {
     stepWardrobeStudioColliders();
-    currentVRM.update(dt);
+    const isAnyDanceActive = Boolean(
+      viewerState.isVrmaDanceActive ||
+      viewerState.isSoloPracticeDanceActive ||
+      (viewerState.groupDance && viewerState.groupDance.isActive)
+    );
+    const sbStride = (!isAnyDanceActive && !isAsmr && Number.isFinite(viewerState.springBoneStride))
+      ? Math.max(1, Math.round(viewerState.springBoneStride))
+      : 1;
+    if (sbStride > 1 && currentVRM.springBoneManager) {
+      // Preserve canonical VRM 1.0 update order every rendered frame; stride ONLY SpringBone Verlet simulation.
+      if (currentVRM.humanoid && typeof currentVRM.humanoid.update === 'function') {
+        currentVRM.humanoid.update();
+      }
+      if (currentVRM.lookAt && typeof currentVRM.lookAt.update === 'function') {
+        currentVRM.lookAt.update(dt);
+      }
+      if (currentVRM.expressionManager && typeof currentVRM.expressionManager.update === 'function') {
+        currentVRM.expressionManager.update();
+      }
+      if (currentVRM.nodeConstraintManager && typeof currentVRM.nodeConstraintManager.update === 'function') {
+        currentVRM.nodeConstraintManager.update();
+      }
+      springBoneAccumDt = Math.min(springBoneAccumDt + dt, 0.067);
+      springBoneFrameCounter++;
+      if ((springBoneFrameCounter % sbStride) === 0) {
+        if (typeof currentVRM.springBoneManager.update === 'function') {
+          currentVRM.springBoneManager.update(springBoneAccumDt);
+        }
+        springBoneAccumDt = 0;
+      }
+      if (Array.isArray(currentVRM.materials)) {
+        for (let mi = 0; mi < currentVRM.materials.length; mi++) {
+          const mat = currentVRM.materials[mi];
+          if (mat && typeof mat.update === 'function') {
+            mat.update(dt);
+          }
+        }
+      }
+    } else {
+      springBoneAccumDt = 0;
+      springBoneFrameCounter = 0;
+      currentVRM.update(dt);
+    }
   }
 
   if (viewerState.hasArkit52Fallback) {
@@ -821,6 +863,23 @@ export function updateProceduralAnimation(dt) {
 }
 
 let lastRenderTimestampMs = 0;
+let springBoneFrameCounter = 0;
+let springBoneAccumDt = 0;
+let splatSortFrameCounter = 0;
+
+/**
+ * Pure stride gate used by F8 Longevity Engine to throttle Gaussian Splat sort cadence
+ * under moderate/severe thermal or eco tiers without stalling rendering.
+ * @param {number} frameIndex
+ * @param {number} stride
+ * @returns {boolean}
+ */
+export function shouldRunStridedTask(frameIndex, stride) {
+  const s = Number.isFinite(stride) && stride >= 1 ? Math.round(stride) : 1;
+  if (s <= 1) return true;
+  const idx = Number.isFinite(frameIndex) ? Math.max(0, Math.floor(frameIndex)) : 0;
+  return (idx % s) === 0;
+}
 
 /**
  * Pure frame-pacing predicate used by the adaptive thermal governor (30 / 45 / 60 FPS).
@@ -861,7 +920,9 @@ export function animate(nowMs) {
     sceneContext.controls.update();
   }
   if (sceneContext.camera) {
-    updateGaussianSplatSort(sceneContext.camera);
+    if (shouldRunStridedTask(splatSortFrameCounter++, viewerState.splatSortStride)) {
+      updateGaussianSplatSort(sceneContext.camera);
+    }
   }
   if (sceneContext.renderer && sceneContext.scene && sceneContext.camera) {
     renderSceneWithPostFx(sceneContext.renderer, sceneContext.scene, sceneContext.camera);

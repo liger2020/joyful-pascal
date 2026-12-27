@@ -377,6 +377,16 @@ namespace JoyfulPascal.Desktop.Storage
         public string vramProfileMode = "Auto";
         public bool vramPromptPrefixCacheEnabled = true;
 
+        // F8 Miyuki Longevity Engine (Cold Hibernation, Dynamic Scaler & Write Coalescing)
+        public bool longevityModeEnabled = false;
+        public string longevityPowerTier = "Balanced";
+        public bool coldHibernateOnFullscreenGame = true;
+        public int coldHibernateIdleMinutes = 15;
+        public string survivalKvQuantMode = "Auto";
+        public bool dynamicRenderScaleEnabled = true;
+        public bool springBoneThrottleEnabled = true;
+        public int storageWriteCoalesceMs = 0;
+
         public LlmBackendKind ResolveLlmBackendKind()
         {
             return LlmBackendHelper.ParseBackendKind(llmBackend);
@@ -488,7 +498,15 @@ namespace JoyfulPascal.Desktop.Storage
                 fullDuplexBargeInMultiplier = fullDuplexBargeInMultiplier,
                 fullDuplexBackChannelEnabled = fullDuplexBackChannelEnabled,
                 vramProfileMode = vramProfileMode,
-                vramPromptPrefixCacheEnabled = vramPromptPrefixCacheEnabled
+                vramPromptPrefixCacheEnabled = vramPromptPrefixCacheEnabled,
+                longevityModeEnabled = longevityModeEnabled,
+                longevityPowerTier = longevityPowerTier,
+                coldHibernateOnFullscreenGame = coldHibernateOnFullscreenGame,
+                coldHibernateIdleMinutes = coldHibernateIdleMinutes,
+                survivalKvQuantMode = survivalKvQuantMode,
+                dynamicRenderScaleEnabled = dynamicRenderScaleEnabled,
+                springBoneThrottleEnabled = springBoneThrottleEnabled,
+                storageWriteCoalesceMs = storageWriteCoalesceMs
             };
         }
 

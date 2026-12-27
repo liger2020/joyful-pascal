@@ -217,7 +217,8 @@ fun StudioNanoTab(
   onDeleteReminder: (String) -> Unit = {},
   onDeleteQuickNote: (String) -> Unit = {},
   onUndoAssistantAction: (String) -> Unit = {},
-  onUndoLastAssistantAction: () -> Unit = {}
+  onUndoLastAssistantAction: () -> Unit = {},
+  onToggleEcoLongevity: (Boolean) -> Unit = {}
 ) {
   val deviceModel = Build.MODEL.ifBlank { "Android Device" }
   var personaNameDraft by remember(state.settings.characterName) {
@@ -289,6 +290,27 @@ fun StudioNanoTab(
         fontSize = 11.sp,
         lineHeight = 15.sp
       )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = "F8 Longevity Eco Mode (Cool Battery + SQLite WAL)",
+          color = TextMuted,
+          fontSize = 11.sp,
+          modifier = Modifier.weight(1f)
+        )
+        FilterChip(
+          selected = state.ecoLongevityEnabled,
+          onClick = { onToggleEcoLongevity(!state.ecoLongevityEnabled) },
+          label = { Text(if (state.ecoLongevityEnabled) "Eco ON" else "Eco OFF", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MintAccent.copy(alpha = 0.25f),
+            selectedLabelColor = MintAccent
+          )
+        )
+      }
     }
   }
 

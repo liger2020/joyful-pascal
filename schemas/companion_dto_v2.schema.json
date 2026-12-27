@@ -791,6 +791,47 @@
         },
         "vramPromptPrefixCacheEnabled": {
           "type": "boolean"
+        },
+        "longevityModeEnabled": {
+          "type": "boolean"
+        },
+        "longevityPowerTier": {
+          "type": "string",
+          "enum": [
+            "Performance",
+            "Balanced",
+            "EcoBattery",
+            "Survival6Gb"
+          ]
+        },
+        "coldHibernateOnFullscreenGame": {
+          "type": "boolean"
+        },
+        "coldHibernateIdleMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 240
+        },
+        "survivalKvQuantMode": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "F16",
+            "Q8_0",
+            "Q4_0",
+            "Ternary158"
+          ]
+        },
+        "dynamicRenderScaleEnabled": {
+          "type": "boolean"
+        },
+        "springBoneThrottleEnabled": {
+          "type": "boolean"
+        },
+        "storageWriteCoalesceMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30000
         }
       }
     },

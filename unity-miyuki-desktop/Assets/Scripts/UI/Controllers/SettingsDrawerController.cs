@@ -22,6 +22,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private SettingsAiTabSection _aiSection;
+        private SettingsLongevitySection _longevitySection;
         private SettingsVoiceDuplexSection _voiceDuplexSection;
         private int _activeSettingsTab;
         private volatile VramBudgetSnapshot _pendingVramSnapshot;
@@ -36,6 +37,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             _ctx = context;
             _aiSection = new SettingsAiTabSection(_ctx, SyncSettingsControlsFromDto);
+            _longevitySection = new SettingsLongevitySection(_ctx, SyncSettingsControlsFromDto);
             _voiceDuplexSection = new SettingsVoiceDuplexSection(_ctx);
             DesktopUiView view = _ctx?.View;
             if (view == null) return;
@@ -47,6 +49,7 @@ namespace JoyfulPascal.Desktop.UI
 
             BindAvatarTab(view);
             _aiSection.Bind(view);
+            _longevitySection.Bind(view);
             BindDesktopTab(view);
             _voiceDuplexSection.Bind(view);
         }
@@ -72,9 +75,12 @@ namespace JoyfulPascal.Desktop.UI
                 _pendingVramSnapshot = null;
                 _aiSection?.SyncVramBudgetUi(pending);
             }
+            _longevitySection?.Tick();
         }
         public void Dispose()
         {
+            _longevitySection?.Dispose();
+            _longevitySection = null;
             _voiceDuplexSection?.Dispose();
             _voiceDuplexSection = null;
         }
@@ -245,6 +251,7 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx.SyncImportCalibrationControls();
                 _voiceDuplexSection?.SyncControls();
                 _aiSection?.SyncVramBudgetUi();
+                _longevitySection?.SyncControls();
             }
             finally
             {

@@ -63,6 +63,8 @@ namespace JoyfulPascal.Miyuki.Core
         private int _maxSortBlocks;
         private float _exposure = 1.0f;
         private float _splatScale = 1.0f;
+        private float _densityScale = 1.0f;
+        private bool _pausedForHibernation;
         private Color _moodTint = Color.white;
         private bool _hasShL1;
 
@@ -104,6 +106,12 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _subscribedToBeginCamera;
 
         public int SplatCount => _splatCount;
+        public float DensityScale => _densityScale;
+        public bool PausedForHibernation => _pausedForHibernation;
+        public int EffectiveSplatCount =>
+            _splatCount <= 0 || _pausedForHibernation
+                ? 0
+                : Mathf.Clamp(Mathf.RoundToInt(_splatCount * _densityScale), 1, _splatCount);
         public float Exposure => _exposure;
         public float SplatScale => _splatScale;
         public Color MoodTint => _moodTint;
@@ -248,8 +256,37 @@ namespace JoyfulPascal.Miyuki.Core
             _splatScale = safe;
             if (_material != null)
             {
-                _material.SetFloat(ShaderIdSplatScale, _splatScale);
+                _material.SetFloat(ShaderIdSplatScale, ComputeEffectiveSplatScale());
             }
+        }
+
+        public void SetDensityScale(float densityScale)
+        {
+            float safe = (!float.IsNaN(densityScale) && !float.IsInfinity(densityScale))
+                ? Mathf.Clamp(densityScale, 0.25f, 1.0f)
+                : 1.0f;
+            if (Mathf.Abs(safe - _densityScale) > 1e-4f)
+            {
+                _hasSortedCameraState = false;
+            }
+            _densityScale = safe;
+            if (_material != null)
+            {
+                _material.SetFloat(ShaderIdSplatScale, ComputeEffectiveSplatScale());
+            }
+        }
+
+        public void SetPausedForHibernation(bool paused)
+        {
+            _pausedForHibernation = paused;
+        }
+
+        private float ComputeEffectiveSplatScale()
+        {
+            float densityCompensation = _densityScale < 0.999f
+                ? Mathf.Min(1.65f, Mathf.Sqrt(1f / Mathf.Max(0.25f, _densityScale)))
+                : 1.0f;
+            return Mathf.Clamp(_splatScale * densityCompensation, 0.1f, 3.5f);
         }
 
         public void SetMoodTint(Color tint)
@@ -272,10 +309,13 @@ namespace JoyfulPascal.Miyuki.Core
         /// </summary>
         public bool DispatchGpuSort(Camera cam, bool enableFrustumCull = true)
         {
-            if (cam == null || !IsGpuSortReady || _splatCount <= 0)
+            int activeCount = EffectiveSplatCount;
+            if (cam == null || !IsGpuSortReady || activeCount <= 0)
             {
                 return false;
             }
+            int activeBlocks = Math.Max(1, (activeCount + RadixBlockSize - 1) / RadixBlockSize);
+            float effectiveScale = ComputeEffectiveSplatScale();
 
             Transform camTf = cam.transform;
             Vector3 camPos = camTf.position;
@@ -291,9 +331,9 @@ namespace JoyfulPascal.Miyuki.Core
                 _frustumPlaneVecScratch[p] = new Vector4(n.x, n.y, n.z, _frustumPlanesScratch[p].distance);
             }
 
-            _sortCompute.SetInt(CsIdSplatCount, _splatCount);
+            _sortCompute.SetInt(CsIdSplatCount, activeCount);
             _sortCompute.SetInt(CsIdEnableFrustumCull, enableFrustumCull ? 1 : 0);
-            _sortCompute.SetFloat(ShaderIdSplatScale, _splatScale);
+            _sortCompute.SetFloat(ShaderIdSplatScale, effectiveScale);
             _sortCompute.SetFloat(CsIdMaxStageAxisScale, maxAxisScale);
             _sortCompute.SetVector(CsIdCameraPosWS, new Vector4(camPos.x, camPos.y, camPos.z, 1f));
             _sortCompute.SetVector(CsIdCameraFwdWS, new Vector4(camFwd.x, camFwd.y, camFwd.z, 0f));
@@ -309,7 +349,7 @@ namespace JoyfulPascal.Miyuki.Core
             _sortCompute.SetBuffer(_kernelFrustumCull, CsIdVisibleCountBuffer, _visibleCountBuffer);
             _sortCompute.SetBuffer(_kernelFrustumCull, CsIdKeysOut, _keysABuffer);
             _sortCompute.SetBuffer(_kernelFrustumCull, CsIdValuesOut, _sortIndexBuffer);
-            _sortCompute.Dispatch(_kernelFrustumCull, _maxSortBlocks, 1, 1);
+            _sortCompute.Dispatch(_kernelFrustumCull, activeBlocks, 1, 1);
 
             // 3. Prepare indirect draw args + indirect sort dispatch args
             _sortCompute.SetBuffer(_kernelPrepareSort, CsIdVisibleCountBuffer, _visibleCountBuffer);
@@ -402,7 +442,11 @@ namespace JoyfulPascal.Miyuki.Core
             Vector3 localCamFwd = worldToLocal.MultiplyVector(camFwd);
 
             SplatGpuData[] splats = _asset.Splats;
-            int n = _splatCount;
+            int n = EffectiveSplatCount;
+            if (n <= 0)
+            {
+                return false;
+            }
             for (int i = 0; i < n; i++)
             {
                 _sortIndices[i] = (uint)i;
@@ -440,11 +484,16 @@ namespace JoyfulPascal.Miyuki.Core
 
         private void HandleBeginCameraRendering(ScriptableRenderContext context, Camera cam)
         {
+            if (_pausedForHibernation)
+            {
+                return;
+            }
             if (cam == null || !isActiveAndEnabled || !gameObject.activeInHierarchy)
             {
                 return;
             }
-            if (_splatCount <= 0 || _material == null || _quadMesh == null || !HasGpuBuffers)
+            int activeCount = EffectiveSplatCount;
+            if (activeCount <= 0 || _material == null || _quadMesh == null || !HasGpuBuffers)
             {
                 return;
             }
@@ -490,7 +539,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             else
             {
-                Graphics.RenderMeshPrimitives(rp, _quadMesh, 0, _splatCount);
+                Graphics.RenderMeshPrimitives(rp, _quadMesh, 0, activeCount);
             }
         }
 
@@ -578,7 +627,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
             _material.SetFloat(ShaderIdHasShL1, _hasShL1 ? 1f : 0f);
             _material.SetFloat(ShaderIdExposure, _exposure);
-            _material.SetFloat(ShaderIdSplatScale, _splatScale);
+            _material.SetFloat(ShaderIdSplatScale, ComputeEffectiveSplatScale());
             _material.SetColor(ShaderIdMoodTint, _moodTint);
             _material.SetMatrix(ShaderIdLocalToWorld, transform.localToWorldMatrix);
         }

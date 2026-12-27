@@ -3035,14 +3035,50 @@ namespace JoyfulPascal.Miyuki.Core
         /// stiffness, and collider hit-radius during rapid 180/360-degree K-pop turns (&gt; 120 deg/s)
         /// so Verlet hair chains cannot tunnel across neck/shoulder colliders, then relaxes cleanly.
         /// </summary>
+        private int _springBoneTickInterval = 1;
+        private int _springBoneTickCounter;
+        private bool _wasSpringBoneTickThrottled;
+
+        public int SpringBoneTickInterval => _springBoneTickInterval;
+
+        public void SetSpringBoneTickInterval(int interval)
+        {
+            _springBoneTickInterval = Mathf.Clamp(interval, 1, 4);
+        }
+
         public void StepTurnSafeSpringBoneDamping(
             float dt,
             Transform rootTf,
             Vrm10Instance vrmInstance,
             bool isVrmRuntimeReady,
-            bool isDancing)
+            bool isDancing,
+            bool isPoseFrozen = false)
         {
-            if (rootTf == null || dt <= 1e-5f) return;
+            if (rootTf == null || dt <= 1e-5f || isPoseFrozen) return;
+
+            // F8 Longevity SpringBone tick governor: throttles hair/cloth writeback on Eco/Survival/Hibernated tiers
+            // while never degrading dance fidelity or Option 1 Visible-Hands ASMR stability.
+            if (Application.isPlaying && isVrmRuntimeReady && vrmInstance?.Runtime?.SpringBone != null)
+            {
+                bool allowThrottle = _springBoneTickInterval > 1 && !isDancing && !IsAsmrHeadRestPoseActive;
+                if (allowThrottle)
+                {
+                    _springBoneTickCounter = (_springBoneTickCounter + 1) % _springBoneTickInterval;
+                    bool skipWriteback = _springBoneTickCounter != 0;
+                    vrmInstance.Runtime.SpringBone.SetModelLevel(
+                        vrmInstance.transform,
+                        new BlittableModelLevel(stopSpringBoneWriteback: skipWriteback));
+                    _wasSpringBoneTickThrottled = true;
+                }
+                else if (_wasSpringBoneTickThrottled)
+                {
+                    vrmInstance.Runtime.SpringBone.SetModelLevel(
+                        vrmInstance.transform,
+                        new BlittableModelLevel(stopSpringBoneWriteback: false));
+                    _wasSpringBoneTickThrottled = false;
+                    _springBoneTickCounter = 0;
+                }
+            }
 
             Quaternion invRoot = Quaternion.Inverse(rootTf.rotation);
             Quaternion curHeadChar = _headBone != null ? Quaternion.Normalize(invRoot * _headBone.rotation) : Quaternion.identity;

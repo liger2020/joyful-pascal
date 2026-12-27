@@ -57,9 +57,6 @@ import com.joyfulpascal.companion.voice.SingingPcmSynthesizer
 import com.joyfulpascal.companion.voice.SingingUiState
 import com.joyfulpascal.companion.voice.SoundscapeUiState
 import com.joyfulpascal.companion.voice.VoiceAndLipSyncManager
-import com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider
-import com.joyfulpascal.companion.widget.WidgetCompanionSummary
-import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -143,6 +140,7 @@ data class CompanionUiState(
   val installedModPacks: List<ModPackSummary> = emptyList(),
   val syncedRemoteModPacks: List<ModPackSummary> = emptyList(),
   val performanceTier: String = "nominal",
+  val ecoLongevityEnabled: Boolean = false,
   val pendingAssistantAction: AssistantActionProposal? = null,
   val assistantReminders: List<CompanionReminder> = emptyList(),
   val assistantQuickNotes: List<QuickNoteItem> = emptyList(),
@@ -354,6 +352,17 @@ class MainScreenViewModel(
     wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, viewportController = viewportController, uiState = _uiState,
     onSyncWidgetSummaryCache = ::syncWidgetSummaryCache
   )
+  private val audioStoryWidgetDelegate: AudioVoiceAndWidgetDelegate = AudioVoiceAndWidgetDelegate(
+    application = application, scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,
+    viewportController = viewportController, storyEngine = storyEngine, soundscapeEngine = soundscapeEngine,
+    singingController = singingController, voiceManager = voiceManager, thermalMonitor = thermalMonitor,
+    bondDelegate = bondDelegate, interactivePlay = interactivePlay, photoWall = photoWall, debate = debate,
+    scrapbook = scrapbook, uiState = _uiState, isDanceHigherPriority = ::isDanceHigherPriority,
+    cancelCozyActivities = { cozyActivities.cancelActiveActivities() }, onSetEmotion = ::setEmotion,
+    onSetGesture = ::setGesture, onSetCameraPreset = ::setCameraPreset, onSetActivity = ::setActivity,
+    onSendMessage = ::sendMessage, onToggleVoiceListening = ::toggleVoiceListening,
+    onToggleSoundscapePlayPause = ::toggleSoundscapePlayPause, onSetStudioSheetOpen = ::setStudioSheetOpen
+  )
 
   init {
     geminiNanoEngine.onInferenceActiveChanged = { active -> thermalMonitor.setGeminiNanoStreaming(active) }
@@ -439,6 +448,7 @@ class MainScreenViewModel(
       val savedAssistantVault = repository.loadAssistantVaultStore()
       val (savedBondState, initialSlot) = bondDelegate.hydrateFromDisk(repository.loadCompanionBondState())
       interactivePlay.hydrateSettings(repository.loadMobilePlaySettings())
+      audioStoryWidgetDelegate.hydrateEcoLongevityMode(repository.loadEcoLongevityEnabled())
       val activeSplatUrl = repository.resolveActiveSplatUrl()
 
       if (!hasUserToggledSoundscape) {
@@ -1111,7 +1121,10 @@ class MainScreenViewModel(
     if (_uiState.value.isAutoTalkEnabled) toggleSpeakingLoop()
     voiceManager.stopVoiceListening(); voiceManager.stopSpeaking()
     if (_uiState.value.isCameraActive) setCameraActive(false)
+    audioStoryWidgetDelegate.checkpointWalOnBackground()
   }
+
+  fun setEcoLongevityMode(enabled: Boolean) = audioStoryWidgetDelegate.setEcoLongevityMode(enabled)
 
   fun stopGeneration() {
     singingController.stopSinging()
@@ -1173,149 +1186,25 @@ class MainScreenViewModel(
     nightAmbience: Float = _uiState.value.soundscapeState.settings.nightAmbienceVolume
   ) = soundscapeEngine.setAmbientVolumes(rain = rain, snowWind = snowWind, windChimes = windChimes, nightAmbience = nightAmbience)
 
-  // ---------------------------------------------------------------------------
-  // Round 2.4-B Bilingual Story & 3-Day Arc Controls
-  // ---------------------------------------------------------------------------
-
-  fun startStoryEpisode(episodeId: String) {
-    if (isDanceHigherPriority()) return
-    if (bondDelegate.checkStoryUnlockedOrNotify(storyEngine, episodeId)) {
-      storyEngine.startEpisodeWithBondCheck(episodeId, _uiState.value.bondState)?.let(::applyStoryPresentation)
-    }
-  }
+  // Round 2.4-B Bilingual Story, 3-Day Arc & VRMA Controls (delegated to AudioVoiceAndWidgetDelegate)
+  fun startStoryEpisode(episodeId: String) = audioStoryWidgetDelegate.startStoryEpisode(episodeId)
   fun cycleCompanionRoutineOverride() = bondDelegate.cycleRoutineOverride()
   fun recordBondInteraction(interactionKind: String) = bondDelegate.recordInteraction(interactionKind)
+  fun startTimeOfDayStory() = audioStoryWidgetDelegate.startTimeOfDayStory()
+  fun startOrResumeResearchArc() = audioStoryWidgetDelegate.startOrResumeResearchArc()
+  fun selectStoryChoice(choiceIndex: Int) = audioStoryWidgetDelegate.selectStoryChoice(choiceIndex)
+  fun dismissStory() = audioStoryWidgetDelegate.dismissStory()
+  private fun applyStoryPresentation(presentation: StoryBeatPresentation): Unit = audioStoryWidgetDelegate.applyStoryPresentation(presentation)
 
-  fun startTimeOfDayStory() {
-    if (isDanceHigherPriority()) return
-    val presentation = storyEngine.startTimeOfDayEpisode() ?: return
-    applyStoryPresentation(presentation)
-  }
-
-  fun startOrResumeResearchArc() {
-    if (isDanceHigherPriority()) return
-    val presentation = storyEngine.startOrResumeStoryArc() ?: return
-    applyStoryPresentation(presentation)
-  }
-
-  fun selectStoryChoice(choiceIndex: Int) {
-    val state = _uiState.value
-    val outcome = storyEngine.selectChoice(
-      choiceIndex = choiceIndex, settings = state.settings, memoryBlocks = state.memoryBlocks,
-      pinnedMemories = state.pinnedMemories, dailyFocusHistory = state.dailyFocusHistory,
-      redactedMemoryIds = scrapbook.redactedMemoryIdsSnapshot()
-    ) ?: return
-
-    setEmotion(outcome.reactionEmotion)
-    setGesture(outcome.reactionGesture, durationSec = 2.6f)
-    outcome.reactionCameraPreset?.let { setCameraPreset(it) }
-    outcome.reactionActivity?.let { setActivity(it) }
-
-    outcome.presentation?.let { applyStoryPresentation(it) }
-    outcome.continuation?.let { cont ->
-      sendMessage(cont.enrichedPrompt)
-    }
-  }
-
-  fun dismissStory() {
-    storyEngine.dismissStory()
-    scrapbook.storyPriorStagePreset?.let { scrapbook.storyPriorStagePreset = null; viewportController.setRoomStage(it) }
-    scrapbook.storyPriorSoundscape?.let { scrapbook.storyPriorSoundscape = null; soundscapeEngine.updateSettings(it, persist = false) }
-    if (scrapbook.storyTransientWallArtApplied) { scrapbook.storyTransientWallArtApplied = false; photoWall.reapplyVisualsToViewport() }
-  }
-
-  private fun applyStoryPresentation(presentation: StoryBeatPresentation) {
-    interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for Story episode.")
-    setEmotion(presentation.emotion)
-    setGesture(presentation.gesture, durationSec = 3.0f)
-    presentation.cameraPreset?.let { setCameraPreset(it) }
-    presentation.activity?.let { setActivity(it) }
-    if (!presentation.isAsmrWhisper) presentation.stagePreset?.takeIf { it.isNotBlank() }?.let { scrapbook.storyPriorStagePreset = scrapbook.storyPriorStagePreset ?: _uiState.value.settings.backdropPreset; viewportController.setRoomStage(it) }
-    presentation.photoEntryId?.takeIf { it.isNotBlank() }?.let { scrapbook.storyTransientWallArtApplied = true; photoWall.previewPhotoOnDeskTransient(it) }
-    presentation.soundscapeTrackId?.takeIf { it.isNotBlank() }?.let { scrapbook.storyPriorSoundscape = scrapbook.storyPriorSoundscape ?: soundscapeEngine.uiState.value.settings; soundscapeEngine.selectTrack(it, autoPlay = true, persist = false) }
-
-    val settings = _uiState.value.settings
-    if (settings.ttsEnabled && presentation.englishLine.isNotBlank()) {
-      singingController.stopSinging()
-      val rate = if (presentation.isAsmrWhisper) (settings.speechRate * 0.90f).coerceIn(0.6f, 1.4f) else settings.speechRate
-      val pitch = if (presentation.isAsmrWhisper) (settings.speechPitch * 0.96f).coerceIn(0.6f, 1.4f) else settings.speechPitch
-      voiceManager.speak(presentation.englishLine, rate = rate, pitch = pitch)
-    }
-  }
-
-  // ---------------------------------------------------------------------------
   // Round 2.4-B Encrypted LAN QR Sync Controls (delegated to LanSyncDelegate)
-  // ---------------------------------------------------------------------------
-
   fun updateLanSyncUriDraft(uri: String) = lanSyncDelegate.updateLanSyncUriDraft(uri)
   fun performLanSync(rawUri: String = _uiState.value.lanSyncUriDraft) = lanSyncDelegate.performLanSync(rawUri)
 
-  fun importVrmaDanceFromUri(uri: Uri) {
-    viewModelScope.launch {
-      val imported = withContext(ioDispatcher) { repository.importVrmaDance(uri) }
-      if (imported == null) {
-        _uiState.update {
-          it.copy(statusBannerMessage = "Invalid .vrma file (missing VRMC_vrm_animation or >32MB).")
-        }
-        return@launch
-      }
-      val (dance, _) = imported
-      val list = withContext(ioDispatcher) { repository.loadImportedVrmaDances() }
-      _uiState.update {
-        it.copy(
-          importedVrmaDances = list,
-          statusBannerMessage = "Imported dance '${dance.displayName}'"
-        )
-      }
-      playVrmaDance(dance)
-    }
-  }
-
-  fun playVrmaDance(dance: ImportedVrmaDance) {
-    dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for dance.")
-    val url = repository.buildCustomDanceUrl(dance.fileName)
-    val speed = _uiState.value.vrmaDanceSpeed.coerceIn(0.25f, 2.0f)
-    viewportController.setVrmaDanceSpeed(speed)
-    viewportController.loadVrmaDance(url, dance.displayName, loop = true)
-    _uiState.update {
-      it.copy(
-        activeVrmaDanceId = dance.id,
-        activeVrmaDanceName = dance.displayName,
-        isVrmaDancePlaying = true
-      )
-    }
-  }
-
-  fun stopVrmaDance() {
-    viewportController.stopVrmaDance()
-    _uiState.update {
-      it.copy(isVrmaDancePlaying = false)
-    }
-  }
-
-  fun setVrmaDanceSpeed(speed: Float) {
-    val clamped = if (speed.isFinite()) speed.coerceIn(0.25f, 2.0f) else 1.0f
-    viewportController.setVrmaDanceSpeed(clamped)
-    _uiState.update {
-      it.copy(vrmaDanceSpeed = clamped)
-    }
-  }
-
-  fun deleteVrmaDance(dance: ImportedVrmaDance) {
-    if (_uiState.value.activeVrmaDanceId == dance.id && _uiState.value.isVrmaDancePlaying) {
-      stopVrmaDance()
-    }
-    _uiState.update {
-      it.copy(
-        importedVrmaDances = it.importedVrmaDances.filterNot { item -> item.id == dance.id },
-        activeVrmaDanceId = if (it.activeVrmaDanceId == dance.id) null else it.activeVrmaDanceId,
-        activeVrmaDanceName = if (it.activeVrmaDanceId == dance.id) null else it.activeVrmaDanceName
-      )
-    }
-    viewModelScope.launch(ioDispatcher) {
-      repository.deleteImportedVrmaDance(dance.id)
-    }
-  }
+  fun importVrmaDanceFromUri(uri: Uri) = audioStoryWidgetDelegate.importVrmaDanceFromUri(uri)
+  fun playVrmaDance(dance: ImportedVrmaDance) = audioStoryWidgetDelegate.playVrmaDance(dance)
+  fun stopVrmaDance() = audioStoryWidgetDelegate.stopVrmaDance()
+  fun setVrmaDanceSpeed(speed: Float) = audioStoryWidgetDelegate.setVrmaDanceSpeed(speed)
+  fun deleteVrmaDance(dance: ImportedVrmaDance) = audioStoryWidgetDelegate.deleteVrmaDance(dance)
 
   fun selectRosterCharacter(characterId: String) = rosterAndDanceDelegate.selectRosterCharacter(characterId)
   fun cloneMixedRosterCharacter(sourceId: String? = null) = rosterAndDanceDelegate.cloneMixedRosterCharacter(sourceId)
@@ -1382,47 +1271,8 @@ class MainScreenViewModel(
   fun setChatSearchActive(active: Boolean) = personalAssistantDelegate.setChatSearchActive(active)
   fun updateChatSearchQuery(query: String) = personalAssistantDelegate.updateChatSearchQuery(query)
 
-  fun handleWidgetAction(rawToken: String?) {
-    val action = MiyukiQuickWidgetProvider.sanitizeWidgetAction(rawToken) ?: return
-    when (action) {
-      MiyukiQuickWidgetProvider.ACTION_CHAT -> {
-        _uiState.update {
-          it.copy(
-            isStudioSheetOpen = false,
-            isPureAvatarMode = false,
-            isChatExpanded = true
-          )
-        }
-      }
-      MiyukiQuickWidgetProvider.ACTION_VOICE -> {
-        _uiState.update { it.copy(isStudioSheetOpen = false) }
-        if (!_uiState.value.isListeningVoice) {
-          toggleVoiceListening()
-        }
-      }
-      MiyukiQuickWidgetProvider.ACTION_SOUNDSCAPE -> {
-        toggleSoundscapePlayPause()
-      }
-      MiyukiQuickWidgetProvider.ACTION_PHOTO_DIARY -> {
-        setStudioSheetOpen(true, tabIndex = 7)
-      }
-    }
-  }
-
-  private fun syncWidgetSummaryCache() {
-    val state = _uiState.value
-    val latestFocus = state.dailyFocusHistory.lastOrNull()?.focusMinutes ?: 0
-    val summary = WidgetCompanionSummary(
-      companionName = state.settings.characterName,
-      mood = state.activeEmotion,
-      stage = state.settings.backdropPreset,
-      focusMinutes = latestFocus,
-      soundscapePlaying = state.soundscapeState.settings.isPlaying
-    )
-    val appCtx = getApplication<Application>().applicationContext
-    WidgetSummaryCache.saveSummary(appCtx, summary)
-    WidgetSummaryCache.requestWidgetRefresh(appCtx)
-  }
+  fun handleWidgetAction(rawToken: String?) = audioStoryWidgetDelegate.handleWidgetAction(rawToken)
+  private fun syncWidgetSummaryCache(): Unit = audioStoryWidgetDelegate.syncWidgetSummaryCache()
 
   override fun onCleared() {
     super.onCleared()

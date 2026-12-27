@@ -34,6 +34,20 @@ namespace JoyfulPascal.Desktop.UI
         // MCP Bridge Modal: Reversible Action Undo Journal
         public Button McpUndoLastButton;
         public RectTransform McpUndoJournalListContent;
+
+        // Settings AI Tab: F8 Miyuki Longevity Engine (Cold Hibernation, Dynamic Scaler & Write Coalescing)
+        public GameObject LongevityCardRoot;
+        public TextMeshProUGUI LongevityStatusText;
+        public TextMeshProUGUI LongevityHardwareText;
+        public Toggle LongevityEnabledToggle;
+        public Button LongevityHibernateButton;
+        public TextMeshProUGUI LongevityHibernateLabel;
+        public Toggle LongevityFullscreenHibernateToggle;
+        public Toggle LongevityDynamicScaleToggle;
+        public Toggle LongevitySpringBoneThrottleToggle;
+        public Button LongevityFlushWritesButton;
+        public readonly Dictionary<LongevityPowerTier, Button> LongevityTierButtons = new Dictionary<LongevityPowerTier, Button>();
+        public readonly Dictionary<KvCacheQuantMode, Button> LongevityKvButtons = new Dictionary<KvCacheQuantMode, Button>();
     }
 
     /// <summary>
@@ -182,6 +196,175 @@ namespace JoyfulPascal.Desktop.UI
                 "Pinned-RAM Persona Prefix KV-Cache",
                 10.2f,
                 true);
+        }
+
+        internal static void BuildLongevityEngineSection(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
+        {
+            U14InfraUiView u14 = EnsureView(view);
+
+            Image card = DesktopUiTheme.CreatePanel(
+                "F8LongevityEngineCard",
+                parent,
+                theme.RoundedPanelSprite,
+                DesktopUiTheme.PanelCardBg,
+                theme.RoundedBorderSprite,
+                DesktopUiTheme.AccentEmerald,
+                raycastTarget: false);
+            var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(8, 8, 6, 6);
+            vlg.spacing = 4f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            u14.LongevityCardRoot = card.gameObject;
+
+            RectTransform hdr = DesktopUiTheme.CreateRow("LongevityHeaderRow", card.transform, 4f, 20f);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText(
+                "LongevityHeader",
+                hdr,
+                theme,
+                "F8 Longevity Engine & Cold Hibernation",
+                10.5f,
+                DesktopUiTheme.AccentEmerald,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold);
+            title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            u14.LongevityHibernateButton = DesktopUiTheme.CreateButton(
+                "LongevityHibernateBtn",
+                hdr,
+                theme,
+                "Hibernate",
+                DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentAmber,
+                9.2f,
+                74f,
+                20f,
+                true,
+                out u14.LongevityHibernateLabel);
+
+            u14.LongevityStatusText = DesktopUiTheme.CreateText(
+                "LongevityStatus",
+                card.transform,
+                theme,
+                "Tier: Performance • Scale: 100% • 60 FPS • AI VRAM Active",
+                9.4f,
+                DesktopUiTheme.TextPrimary,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold,
+                wrap: true);
+
+            u14.LongevityHardwareText = DesktopUiTheme.CreateText(
+                "LongevityHardware",
+                card.transform,
+                theme,
+                "Power: AC • Write Coalescing: Off (0 avoided)",
+                9.0f,
+                DesktopUiTheme.TextMuted,
+                TextAlignmentOptions.MidlineLeft,
+                wrap: true);
+
+            u14.LongevityEnabledToggle = DesktopUiTheme.CreateToggle(
+                "LongevityEnabledToggle",
+                card.transform,
+                theme,
+                "Enable F8 Longevity & Eco Scaling",
+                10.2f,
+                false);
+
+            RectTransform tierRow = DesktopUiTheme.CreateRow("LongevityTierRow", card.transform, 3f, 22f);
+            u14.LongevityTierButtons.Clear();
+            var tiers = new[]
+            {
+                ("Perf", LongevityPowerTier.Performance),
+                ("Balanced", LongevityPowerTier.Balanced),
+                ("Eco", LongevityPowerTier.EcoBattery),
+                ("6GB", LongevityPowerTier.Survival6Gb)
+            };
+            for (int i = 0; i < tiers.Length; i++)
+            {
+                (string lbl, LongevityPowerTier tier) = tiers[i];
+                Button btn = DesktopUiTheme.CreateButton(
+                    $"LongevityTier_{tier}",
+                    tierRow,
+                    theme,
+                    lbl,
+                    DesktopUiTheme.ButtonBg,
+                    DesktopUiTheme.TextPrimary,
+                    9.0f,
+                    null,
+                    22f,
+                    true,
+                    out _);
+                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                u14.LongevityTierButtons[tier] = btn;
+            }
+
+            RectTransform kvRow = DesktopUiTheme.CreateRow("LongevityKvRow", card.transform, 3f, 22f);
+            u14.LongevityKvButtons.Clear();
+            var kvs = new[]
+            {
+                ("KV Auto", KvCacheQuantMode.Auto),
+                ("Q8_0", KvCacheQuantMode.Q8_0),
+                ("Q4_0", KvCacheQuantMode.Q4_0),
+                ("1.58b", KvCacheQuantMode.Ternary158)
+            };
+            for (int i = 0; i < kvs.Length; i++)
+            {
+                (string lbl, KvCacheQuantMode mode) = kvs[i];
+                Button btn = DesktopUiTheme.CreateButton(
+                    $"LongevityKv_{mode}",
+                    kvRow,
+                    theme,
+                    lbl,
+                    DesktopUiTheme.ButtonBg,
+                    DesktopUiTheme.AccentCyan,
+                    8.8f,
+                    null,
+                    22f,
+                    true,
+                    out _);
+                btn.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+                u14.LongevityKvButtons[mode] = btn;
+            }
+
+            u14.LongevityFullscreenHibernateToggle = DesktopUiTheme.CreateToggle(
+                "LongevityFullscreenHibernateToggle",
+                card.transform,
+                theme,
+                "Zero-VRAM Cold Hibernate on Fullscreen Game",
+                9.8f,
+                true);
+
+            u14.LongevityDynamicScaleToggle = DesktopUiTheme.CreateToggle(
+                "LongevityDynamicScaleToggle",
+                card.transform,
+                theme,
+                "Dynamic URP Render Scale & Splat Density",
+                9.8f,
+                true);
+
+            RectTransform footerRow = DesktopUiTheme.CreateRow("LongevityFooterRow", card.transform, 4f, 22f);
+            u14.LongevitySpringBoneThrottleToggle = DesktopUiTheme.CreateToggle(
+                "LongevitySpringThrottleToggle",
+                footerRow,
+                theme,
+                "30Hz Eco SpringBone",
+                9.4f,
+                true);
+            u14.LongevitySpringBoneThrottleToggle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            u14.LongevityFlushWritesButton = DesktopUiTheme.CreateButton(
+                "LongevityFlushWritesBtn",
+                footerRow,
+                theme,
+                "Flush Disk",
+                DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentEmerald,
+                8.8f,
+                68f,
+                20f,
+                true,
+                out _);
         }
 
         internal static void BuildMcpConsentTaintAndDryRun(Transform consentCardTransform, DesktopUiThemeResources theme, DesktopUiView view)

@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "featureCode": "F8",
+  "featureName": "Miyuki Longevity Engine",
+  "kvQuantProfiles": [
+    {
+      "mode": "Auto",
+      "kvQuant": "auto",
+      "contextScale": 1.0,
+      "keepAliveSeconds": 300,
+      "flashAttention": false,
+      "maxTokensCap": 2048,
+      "preferBitNet158": false
+    },
+    {
+      "mode": "F16",
+      "kvQuant": "f16",
+      "contextScale": 1.0,
+      "keepAliveSeconds": 300,
+      "flashAttention": false,
+      "maxTokensCap": 2048,
+      "preferBitNet158": false
+    },
+    {
+      "mode": "Q8_0",
+      "kvQuant": "q8_0",
+      "contextScale": 1.0,
+      "keepAliveSeconds": 240,
+      "flashAttention": true,
+      "maxTokensCap": 1536,
+      "preferBitNet158": false
+    },
+    {
+      "mode": "Q4_0",
+      "kvQuant": "q4_0",
+      "contextScale": 0.75,
+      "keepAliveSeconds": 180,
+      "flashAttention": true,
+      "maxTokensCap": 1024,
+      "preferBitNet158": false
+    },
+    {
+      "mode": "Ternary158",
+      "kvQuant": "q4_0",
+      "contextScale": 0.5,
+      "keepAliveSeconds": 120,
+      "flashAttention": true,
+      "maxTokensCap": 512,
+      "preferBitNet158": true
+    }
+  ],
+  "desktopPowerTiers": [
+    {
+      "tier": "Performance",
+      "renderScale": 1.0,
+      "splatDensityScale": 1.0,
+      "springBoneTickInterval": 1,
+      "targetFps": 60,
+      "renderFrameInterval": 1,
+      "splatsPaused": false
+    },
+    {
+      "tier": "Balanced",
+      "renderScale": 0.9,
+      "splatDensityScale": 0.8,
+      "springBoneTickInterval": 1,
+      "targetFps": 60,
+      "renderFrameInterval": 1,
+      "splatsPaused": false
+    },
+    {
+      "tier": "EcoBattery",
+      "renderScale": 0.85,
+      "splatDensityScale": 0.6,
+      "springBoneTickInterval": 2,
+      "targetFps": 45,
+      "renderFrameInterval": 1,
+      "splatsPaused": false
+    },
+    {
+      "tier": "Survival6Gb",
+      "renderScale": 0.75,
+      "splatDensityScale": 0.45,
+      "springBoneTickInterval": 2,
+      "targetFps": 30,
+      "renderFrameInterval": 1,
+      "splatsPaused": false
+    },
+    {
+      "tier": "ColdHibernated",
+      "renderScale": 0.75,
+      "splatDensityScale": 0.25,
+      "springBoneTickInterval": 4,
+      "targetFps": 6,
+      "renderFrameInterval": 10,
+      "splatsPaused": true
+    }
+  ],
+  "coldHibernationVectors": [
+    {
+      "id": "fullscreen_game_hibernates",
+      "longevityEnabled": true,
+      "hibernateOnFullscreenGame": true,
+      "fullscreenAppActive": true,
+      "idleMinutes": 0,
+      "idleThresholdMinutes": 15,
+      "isInteractiveBusy": false,
+      "expectHibernate": true,
+      "expectReason": "FullscreenGame"
+    },
+    {
+      "id": "idle_threshold_hibernates",
+      "longevityEnabled": true,
+      "hibernateOnFullscreenGame": true,
+      "fullscreenAppActive": false,
+      "idleMinutes": 16,
+      "idleThresholdMinutes": 15,
+      "isInteractiveBusy": false,
+      "expectHibernate": true,
+      "expectReason": "IdleTimeout"
+    },
+    {
+      "id": "busy_blocks_idle_hibernate",
+      "longevityEnabled": true,
+      "hibernateOnFullscreenGame": true,
+      "fullscreenAppActive": false,
+      "idleMinutes": 30,
+      "idleThresholdMinutes": 15,
+      "isInteractiveBusy": true,
+      "expectHibernate": false,
+      "expectReason": "None"
+    },
+    {
+      "id": "disabled_skips_auto_hibernate",
+      "longevityEnabled": false,
+      "hibernateOnFullscreenGame": true,
+      "fullscreenAppActive": true,
+      "idleMinutes": 45,
+      "idleThresholdMinutes": 15,
+      "isInteractiveBusy": false,
+      "expectHibernate": false,
+      "expectReason": "None"
+    }
+  ],
+  "androidEcoAlignmentVectors": [
+    {
+      "id": "nominal_normal",
+      "thermalStatus": 0,
+      "isGeminiNanoStreaming": false,
+      "ecoLongevityEnabled": false,
+      "isPowerSaveMode": false,
+      "expectedTier": "nominal",
+      "expectedSpringBoneStride": 1,
+      "expectedSplatSortStride": 1
+    },
+    {
+      "id": "eco_caps_to_moderate_45",
+      "thermalStatus": 0,
+      "isGeminiNanoStreaming": false,
+      "ecoLongevityEnabled": true,
+      "isPowerSaveMode": false,
+      "expectedTier": "moderate",
+      "expectedSpringBoneStride": 1,
+      "expectedSplatSortStride": 2
+    },
+    {
+      "id": "power_save_caps_to_moderate_30",
+      "thermalStatus": 0,
+      "isGeminiNanoStreaming": false,
+      "ecoLongevityEnabled": false,
+      "isPowerSaveMode": true,
+      "expectedTier": "moderate_30",
+      "expectedSpringBoneStride": 2,
+      "expectedSplatSortStride": 2
+    },
+    {
+      "id": "severe_overrides_eco",
+      "thermalStatus": 3,
+      "isGeminiNanoStreaming": false,
+      "ecoLongevityEnabled": true,
+      "isPowerSaveMode": true,
+      "expectedTier": "severe",
+      "expectedSpringBoneStride": 2,
+      "expectedSplatSortStride": 3
+    }
+  ],
+  "storageLongevityContract": {
+    "desktopCoalesceWindowMsMin": 0,
+    "desktopCoalesceWindowMsMax": 30000,
+    "desktopDefaultCoalesceWindowMs": 2500,
+    "androidSqliteJournalMode": "WAL",
+    "androidSqliteSynchronous": "NORMAL",
+    "androidWalAutoCheckpointPages": 200
+  }
+}

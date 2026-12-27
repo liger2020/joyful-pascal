@@ -39,6 +39,7 @@ internal class SettingsStore(
     private const val KEY_SOUNDSCAPE_SETTINGS_ENCRYPTED = "soundscape_settings_encrypted"
     internal const val KEY_COMPANION_BOND_STATE_ENCRYPTED = "companion_bond_state_encrypted"
     private const val KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED = "mobile_play_settings_encrypted"
+    private const val KEY_ECO_LONGEVITY_ENABLED = "f8_eco_longevity_enabled"
     internal const val MAX_DAILY_FOCUS_DAYS = 28
   }
 
@@ -237,6 +238,14 @@ internal class SettingsStore(
       return@synchronized
     }
     prefs.edit { putString(KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED, encrypted) }
+  }
+
+  fun loadEcoLongevityEnabled(): Boolean = synchronized(repoLock) {
+    prefs.getBoolean(KEY_ECO_LONGEVITY_ENABLED, false)
+  }
+
+  fun saveEcoLongevityEnabled(enabled: Boolean) = synchronized(repoLock) {
+    prefs.edit { putBoolean(KEY_ECO_LONGEVITY_ENABLED, enabled) }
   }
 
   internal fun saveCompanionBondStateLocked(state: CompanionBondState) {

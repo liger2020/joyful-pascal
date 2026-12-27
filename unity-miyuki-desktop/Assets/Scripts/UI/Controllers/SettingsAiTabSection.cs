@@ -293,7 +293,9 @@ namespace JoyfulPascal.Desktop.UI
                 LmStudioConnectResult result;
                 if (_ctx.LmStudioManager is ILmStudioVramControl vramCtrl && _ctx.VramBudgetScheduler != null)
                 {
-                    var loadOpts = new VramLoadOptions { ContextLength = _ctx.VramBudgetScheduler.ActiveProfile.DefaultContextLength };
+                    VramLoadOptions loadOpts = _ctx.LongevityService != null
+                        ? _ctx.LongevityService.BuildActiveVramLoadOptions()
+                        : new VramLoadOptions { ContextLength = _ctx.VramBudgetScheduler.ActiveProfile.DefaultContextLength };
                     result = await vramCtrl.StartServerAndLoadModelAsync(candidateModel, loadOpts, _ctx.ShutdownToken);
                 }
                 else

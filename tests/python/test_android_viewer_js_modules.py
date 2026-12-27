@@ -3328,5 +3328,140 @@ def test_u5_live_pose_mirror_30_fingers_arkit52_and_u8_speech_arbiter_v8():
     assert payload["passed"] == payload["total"] and payload["total"] >= 14
 
 
+def test_f8_longevity_stride_and_eco_tiers_v8():
+    """F8 Longevity Engine V8 test: verifies springBoneStride, splatSortStride, and shouldRunStridedTask."""
+    runner_html = """<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <pre id="f8-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { viewerState } from './src/state.js';
+    import { createCompanionBridge, PERFORMANCE_TIER_PROFILES } from './src/bridge.js';
+    import { shouldRunStridedTask, updateProceduralAnimation } from './src/animationLoop.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(`${name}${detail ? ': ' + detail : ''}`);
+    }
+
+    try {
+      const bridge = createCompanionBridge();
+
+      // 1. Verify PERFORMANCE_TIER_PROFILES stride metadata matches f8_longevity_engine_vectors.json
+      check('f8_nominal_strides',
+        PERFORMANCE_TIER_PROFILES.nominal.springBoneStride === 1 &&
+        PERFORMANCE_TIER_PROFILES.nominal.splatSortStride === 1);
+      check('f8_moderate_strides',
+        PERFORMANCE_TIER_PROFILES.moderate.springBoneStride === 1 &&
+        PERFORMANCE_TIER_PROFILES.moderate.splatSortStride === 2);
+      check('f8_moderate30_strides',
+        PERFORMANCE_TIER_PROFILES.moderate_30.springBoneStride === 2 &&
+        PERFORMANCE_TIER_PROFILES.moderate_30.splatSortStride === 2);
+      check('f8_severe_strides',
+        PERFORMANCE_TIER_PROFILES.severe.springBoneStride === 2 &&
+        PERFORMANCE_TIER_PROFILES.severe.splatSortStride === 3);
+
+      // 2. Verify setPerformanceTier propagates strides cleanly
+      bridge.setPerformanceTier('moderate_30');
+      check('f8_set_tier_moderate30', viewerState.springBoneStride === 2 && viewerState.splatSortStride === 2);
+      bridge.setPerformanceTier('severe');
+      check('f8_set_tier_severe', viewerState.springBoneStride === 2 && viewerState.splatSortStride === 3);
+      bridge.setPerformanceTier('nominal');
+      check('f8_set_tier_nominal', viewerState.springBoneStride === 1 && viewerState.splatSortStride === 1);
+
+      // 3. Verify shouldRunStridedTask cadence math
+      check('f8_stride_1_every_frame', shouldRunStridedTask(0, 1) && shouldRunStridedTask(1, 1) && shouldRunStridedTask(5, 1));
+      check('f8_stride_2_alternates', shouldRunStridedTask(0, 2) && !shouldRunStridedTask(1, 2) && shouldRunStridedTask(2, 2));
+      check('f8_stride_3_every_third', shouldRunStridedTask(0, 3) && !shouldRunStridedTask(1, 3) && !shouldRunStridedTask(2, 3) && shouldRunStridedTask(3, 3));
+
+      // 4. Verify canonical VRM 1.0 order every frame while ONLY springBoneManager.update is strided (clamped <= 0.067s)
+      let fullUpdateCount = 0;
+      let springBoneCalls = 0;
+      let lastSpringBoneDt = 0;
+      let lookAtDtSum = 0;
+      let constraintCalls = 0;
+      let materialCalls = 0;
+      const frameOrder = [];
+      const stubVrm = {
+        humanoid: { update() { frameOrder.push('humanoid'); } },
+        lookAt: { update(d) { frameOrder.push('lookAt'); lookAtDtSum += d; } },
+        expressionManager: { setValue() {}, update() { frameOrder.push('expression'); } },
+        nodeConstraintManager: { update() { frameOrder.push('constraint'); constraintCalls++; } },
+        springBoneManager: { update(d) { frameOrder.push('springBone'); springBoneCalls++; lastSpringBoneDt = d; } },
+        materials: [{ update() { frameOrder.push('material'); materialCalls++; } }],
+        update() { fullUpdateCount++; }
+      };
+      viewerState.currentModelRoot = new THREE.Group();
+      viewerState.currentVRM = stubVrm;
+      bridge.setPerformanceTier('moderate_30');
+      viewerState.hasExplicitActivity = false;
+      viewerState.currentActionName = 'Idle';
+      updateProceduralAnimation(0.016);
+      updateProceduralAnimation(0.016);
+      check('f8_moderate30_strides_only_springbones',
+        fullUpdateCount === 0 && springBoneCalls === 1 && constraintCalls === 2 && materialCalls === 2,
+        `full=${fullUpdateCount}, sb=${springBoneCalls}, constraint=${constraintCalls}, mat=${materialCalls}`);
+      check('f8_moderate30_no_double_stepped_lookAt',
+        Math.abs(lookAtDtSum - 0.032) < 1e-4 && Math.abs(lastSpringBoneDt - 0.032) < 1e-4,
+        `lookAtSum=${lookAtDtSum}, sbDt=${lastSpringBoneDt}`);
+      check('f8_canonical_vrm_order_preserved',
+        frameOrder.slice(0, 5).join(',') === 'humanoid,lookAt,expression,constraint,material' &&
+        frameOrder.slice(5, 11).join(',') === 'humanoid,lookAt,expression,constraint,springBone,material',
+        frameOrder.join(','));
+
+      // Hitch safety: SpringBone accumulated dt clamps to <= 0.067s
+      springBoneCalls = 0;
+      lastSpringBoneDt = 0;
+      updateProceduralAnimation(0.05);
+      updateProceduralAnimation(0.05);
+      check('f8_springbone_accum_dt_clamped', springBoneCalls === 1 && lastSpringBoneDt <= 0.0671, String(lastSpringBoneDt));
+
+      // During Option 1 AsmrHeadRest, never stride SpringBones (calls full VRM.update every frame)
+      fullUpdateCount = 0;
+      viewerState.hasExplicitActivity = true;
+      viewerState.currentActivity = 'AsmrHeadRest';
+      updateProceduralAnimation(0.016);
+      updateProceduralAnimation(0.016);
+      check('f8_asmr_preserves_full_update', fullUpdateCount === 2, `full=${fullUpdateCount}`);
+
+      bridge.setPerformanceTier('nominal');
+      viewerState.currentVRM = null;
+      viewerState.currentModelRoot = null;
+    } catch (err) {
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }
+    document.getElementById('f8-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__f8_runner.html",
+        {"/__f8_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "f8-results")
+    assert payload["failures"] == [], f"F8 Longevity Engine V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 12
+
+
+
 
 

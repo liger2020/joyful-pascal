@@ -272,6 +272,9 @@ class DataRepository(
   fun saveCompanionBondState(state: CompanionBondState) = settingsStore.saveCompanionBondState(state)
   fun loadMobilePlaySettings(): MobilePlaySettings = settingsStore.loadMobilePlaySettings()
   fun saveMobilePlaySettings(settings: MobilePlaySettings) = settingsStore.saveMobilePlaySettings(settings)
+  fun loadEcoLongevityEnabled(): Boolean = settingsStore.loadEcoLongevityEnabled()
+  fun saveEcoLongevityEnabled(enabled: Boolean) = settingsStore.saveEcoLongevityEnabled(enabled)
+  fun checkpointDatabaseWal(mode: String = "PASSIVE"): Boolean = chatAndMemoryStore.checkpointDatabaseWal(mode)
   @Volatile private var ragStoreRevisionCounter: Long = 0L
 
   fun ragStoreRevision(): Long = ragStoreRevisionCounter

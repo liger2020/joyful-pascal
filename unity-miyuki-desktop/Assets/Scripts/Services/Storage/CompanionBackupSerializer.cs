@@ -543,7 +543,15 @@ namespace JoyfulPascal.Desktop.Storage
                 fullDuplexBargeInMultiplier = SanitizeFloat(src.fullDuplexBargeInMultiplier, 3.0f, 3.0f, 5.0f),
                 fullDuplexBackChannelEnabled = src.fullDuplexBackChannelEnabled,
                 vramProfileMode = VramProfileCatalog.ToConfigString(VramProfileCatalog.ParseConfigString(src.vramProfileMode)),
-                vramPromptPrefixCacheEnabled = src.vramPromptPrefixCacheEnabled
+                vramPromptPrefixCacheEnabled = src.vramPromptPrefixCacheEnabled,
+                longevityModeEnabled = src.longevityModeEnabled,
+                longevityPowerTier = LongevityProfileCatalog.ToConfigString(LongevityProfileCatalog.ParsePowerTier(src.longevityPowerTier)),
+                coldHibernateOnFullscreenGame = src.coldHibernateOnFullscreenGame,
+                coldHibernateIdleMinutes = Math.Clamp(src.coldHibernateIdleMinutes, LongevityProfileCatalog.MinIdleHibernateMinutes, LongevityProfileCatalog.MaxIdleHibernateMinutes),
+                survivalKvQuantMode = LongevityProfileCatalog.ToConfigString(LongevityProfileCatalog.ParseKvQuantMode(src.survivalKvQuantMode)),
+                dynamicRenderScaleEnabled = src.dynamicRenderScaleEnabled,
+                springBoneThrottleEnabled = src.springBoneThrottleEnabled,
+                storageWriteCoalesceMs = Math.Clamp(src.storageWriteCoalesceMs, LongevityProfileCatalog.MinCoalesceWindowMs, LongevityProfileCatalog.MaxCoalesceWindowMs)
             };
         }
 
@@ -1272,6 +1280,14 @@ namespace JoyfulPascal.Desktop.Storage
             dto.fullDuplexBackChannelEnabled = ReadBool(obj, "fullDuplexBackChannelEnabled", dto.fullDuplexBackChannelEnabled);
             dto.vramProfileMode = ReadString(obj, "vramProfileMode", dto.vramProfileMode);
             dto.vramPromptPrefixCacheEnabled = ReadBool(obj, "vramPromptPrefixCacheEnabled", dto.vramPromptPrefixCacheEnabled);
+            dto.longevityModeEnabled = ReadBool(obj, "longevityModeEnabled", dto.longevityModeEnabled);
+            dto.longevityPowerTier = ReadString(obj, "longevityPowerTier", dto.longevityPowerTier);
+            dto.coldHibernateOnFullscreenGame = ReadBool(obj, "coldHibernateOnFullscreenGame", dto.coldHibernateOnFullscreenGame);
+            dto.coldHibernateIdleMinutes = ReadInt(obj, "coldHibernateIdleMinutes", dto.coldHibernateIdleMinutes, int.MinValue, int.MaxValue);
+            dto.survivalKvQuantMode = ReadString(obj, "survivalKvQuantMode", dto.survivalKvQuantMode);
+            dto.dynamicRenderScaleEnabled = ReadBool(obj, "dynamicRenderScaleEnabled", dto.dynamicRenderScaleEnabled);
+            dto.springBoneThrottleEnabled = ReadBool(obj, "springBoneThrottleEnabled", dto.springBoneThrottleEnabled);
+            dto.storageWriteCoalesceMs = ReadInt(obj, "storageWriteCoalesceMs", dto.storageWriteCoalesceMs, int.MinValue, int.MaxValue);
             return dto;
         }
 
@@ -1669,7 +1685,15 @@ namespace JoyfulPascal.Desktop.Storage
                 { "fullDuplexBargeInMultiplier", d.fullDuplexBargeInMultiplier },
                 { "fullDuplexBackChannelEnabled", d.fullDuplexBackChannelEnabled },
                 { "vramProfileMode", d.vramProfileMode ?? "Auto" },
-                { "vramPromptPrefixCacheEnabled", d.vramPromptPrefixCacheEnabled }
+                { "vramPromptPrefixCacheEnabled", d.vramPromptPrefixCacheEnabled },
+                { "longevityModeEnabled", d.longevityModeEnabled },
+                { "longevityPowerTier", d.longevityPowerTier ?? "Balanced" },
+                { "coldHibernateOnFullscreenGame", d.coldHibernateOnFullscreenGame },
+                { "coldHibernateIdleMinutes", d.coldHibernateIdleMinutes },
+                { "survivalKvQuantMode", d.survivalKvQuantMode ?? "Auto" },
+                { "dynamicRenderScaleEnabled", d.dynamicRenderScaleEnabled },
+                { "springBoneThrottleEnabled", d.springBoneThrottleEnabled },
+                { "storageWriteCoalesceMs", d.storageWriteCoalesceMs }
             };
         }
 

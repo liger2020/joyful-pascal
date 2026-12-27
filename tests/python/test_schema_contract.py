@@ -942,12 +942,12 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert cs_calib_ser_keys == set(cs_dto_calib_types.keys()) == set(defs["AvatarCalibrationEntry"]["properties"].keys()) == set(kt_calib_types.keys())
     assert len(cs_calib_ser_keys) == 5
 
-    # 3. DesktopSettings (74 fields)
+    # 3. DesktopSettings (82 fields)
     cs_desktop_keys = _extract_cs_dict_keys(
         _extract_brace_block(cs_ser, "private static Dictionary<string, object> SerializeDesktopSettings(")
     )
     cs_dto_desktop_types = _extract_cs_public_field_types(_extract_brace_block(cs_models, "public sealed class DesktopSettingsDto"))
-    assert len(cs_desktop_keys) == 74
+    assert len(cs_desktop_keys) == 82
     assert cs_desktop_keys == set(cs_dto_desktop_types.keys()) == set(defs["DesktopSettings"]["properties"].keys())
 
     # 4. ChatMessage
