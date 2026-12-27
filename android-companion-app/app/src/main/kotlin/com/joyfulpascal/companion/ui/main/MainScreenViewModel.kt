@@ -255,7 +255,7 @@ class MainScreenViewModel(
     onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
   )
 
-  private val studyCoachDelegate = StudyCoachDelegate(
+  internal val studyCoachDelegate = StudyCoachDelegate(
     application = application,
     scope = viewModelScope,
     ioDispatcher = ioDispatcher,

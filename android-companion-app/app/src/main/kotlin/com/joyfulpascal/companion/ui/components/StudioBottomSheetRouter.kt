@@ -79,6 +79,7 @@ fun StudioBottomSheetModal(
   val wardrobeState by viewModel.wardrobe.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   val scrapbookState by viewModel.scrapbook.state.collectAsStateWithLifecycle()
+  val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -255,6 +256,8 @@ fun StudioBottomSheetModal(
           onRevealRagQuizAnswer = viewModel::revealRagQuizAnswer,
           onRecordRagQuizAttempt = viewModel::recordRagQuizAttempt,
           onRateRagQuizCard = viewModel::reviewRagQuizCard,
+          vaultState = studyVaultState,
+          onDrillWeakConcept = viewModel.studyCoachDelegate::drillWeakConcept,
           debateState = debateState,
           onSelectDebatePartner = { preset -> viewModel.debate.setPartnerPreset(preset) },
           onToggleDebateBoard = viewModel.debate::setBoardVisibleOnDesk,

@@ -24,6 +24,7 @@ namespace JoyfulPascal.Desktop.UI
         private long _watchScreenSeq;
         private long _ragQuerySeq;
         private SocraticDebateController _debateController;
+        private StudyVaultGraphSection _vaultGraphSection;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.WatchAlongAndRag;
         public GameObject RootObject => _ctx?.View?.WatchAlongRagModalRoot;
@@ -43,6 +44,8 @@ namespace JoyfulPascal.Desktop.UI
             v.TabDebateButton?.onClick.AddListener(() => SelectTab(2));
             _debateController = new SocraticDebateController();
             _debateController.Bind(context, v.DebateView);
+            _vaultGraphSection = new StudyVaultGraphSection();
+            _vaultGraphSection.Bind(context, v.VaultGraphView, cid => GenerateQuizCard(null, cid));
 
             v.WatchToggleButton?.onClick.AddListener(OnToggleWatchingClicked);
             DesktopUiControllerContext.BindButtonDictionary(v.ModeButtons, OnSelectMode);
@@ -98,6 +101,7 @@ namespace JoyfulPascal.Desktop.UI
 
             SyncLiveBadgeAndWatchTab(v);
             SyncStudyRagTab(v);
+            _vaultGraphSection?.SyncFromState();
             _debateController?.SyncFromState();
             _ctx.UpdateStudioPillDockHighlights();
         }
@@ -116,7 +120,7 @@ namespace JoyfulPascal.Desktop.UI
             if (v.TabRagBg != null) v.TabRagBg.color = _activeTab == 1 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
             if (v.TabDebateBg != null) v.TabDebateBg.color = _activeTab == 2 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
             if (_activeTab == 0) SyncLiveBadgeAndWatchTab(v);
-            else if (_activeTab == 1) SyncStudyRagTab(v);
+            else if (_activeTab == 1) { SyncStudyRagTab(v); _vaultGraphSection?.SyncFromState(); }
             else _debateController?.SyncFromState();
             _ctx?.UpdateStudioPillDockHighlights();
         }
@@ -124,6 +128,7 @@ namespace JoyfulPascal.Desktop.UI
         public void Dispose()
         {
             _debateController?.Dispose();
+            _vaultGraphSection?.Dispose();
             for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
             _busUnsubs.Clear();
         }
@@ -150,7 +155,7 @@ namespace JoyfulPascal.Desktop.UI
         private void HandleRagIndexUpdated(RagIndexUpdatedEvent evt)
         {
             if (_ctx == null || _ctx.IsShutdown || _ctx.View == null) return;
-            SyncStudyRagTab(_ctx.View.WatchAlongRagView);
+            SyncStudyRagTab(_ctx.View.WatchAlongRagView); _vaultGraphSection?.SyncFromState();
         }
 
         private void SyncLiveBadgeAndWatchTab(WatchAlongRagModalView v)
@@ -395,7 +400,7 @@ namespace JoyfulPascal.Desktop.UI
                 if (v?.QuizOptionsGridRoot != null) v.QuizOptionsGridRoot.SetActive(false);
                 StudioWatchAlongRagBuilder.ResetFsrsRatingButtons(v, SetButtonHighlight);
             }
-            SyncStudyRagTab(_ctx.View?.WatchAlongRagView);
+            SyncStudyRagTab(_ctx.View?.WatchAlongRagView); _vaultGraphSection?.SyncFromState();
         }
 
         private async Task OnAskRagClickedAsync()
@@ -453,14 +458,16 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private void GenerateQuizCard(string docId)
+        private void GenerateQuizCard(string docId, string conceptId = null)
         {
             WatchAlongRagModalView v = _ctx?.View?.WatchAlongRagView;
             LocalRagStudyService rag = _ctx?.RagStudyService;
             if (v == null || rag == null) return;
 
             _ctx.ResetPointerIdle();
-            _currentQuizCard = rag.GenerateQuizCard(docId);
+            _currentQuizCard = !string.IsNullOrWhiteSpace(conceptId)
+                ? rag.GenerateQuizCardForConcept(conceptId)
+                : rag.GenerateQuizCard(docId);
             _quizAnswered = false;
 
             if (_currentQuizCard == null)
@@ -626,12 +633,7 @@ namespace JoyfulPascal.Desktop.UI
             };
         }
 
-        private static string FormatModeBadge(WatchAlongMode mode) => mode switch
-        {
-            WatchAlongMode.Gaming => "Gaming",
-            WatchAlongMode.CodingStudy => "Study",
-            _ => "Anime"
-        };
+        private static string FormatModeBadge(WatchAlongMode mode) => mode == WatchAlongMode.Gaming ? "Gaming" : (mode == WatchAlongMode.CodingStudy ? "Study" : "Anime");
 
         private static void SetButtonHighlight(Button btn, bool active, Color activeText, Color inactiveText)
         {

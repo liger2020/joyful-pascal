@@ -771,6 +771,14 @@ internal class ChatAndMemoryStore(
     val scrapbookState = scrapbookStoreManager.loadStateLocked()
     val choreographyCoachState = settingsStore.loadChoreographyCoachStateLocked()
 
+    val exportedFsrs = if (ragStore.fsrsCards.size > com.joyfulpascal.companion.ai.StudyVaultCaps.MAX_SYNCED_FSRS_CARDS) {
+      ragStore.fsrsCards
+        .sortedWith(compareByDescending<FsrsCardState> { it.updatedAtUtcMs }.thenBy { it.cardKey })
+        .take(com.joyfulpascal.companion.ai.StudyVaultCaps.MAX_SYNCED_FSRS_CARDS)
+    } else {
+      ragStore.fsrsCards
+    }
+
     return CompanionSyncBundle(
       schemaVersion = 2,
       exportedAtMs = nowMs,
@@ -787,7 +795,7 @@ internal class ChatAndMemoryStore(
       reminders = exportedAssistantVault.reminders,
       quickNotes = exportedAssistantVault.quickNotes,
       companionBondState = bondState,
-      fsrsCards = ragStore.fsrsCards,
+      fsrsCards = exportedFsrs,
       photoWallState = photoWallState,
       wardrobeStudioState = wardrobeStudioState,
       socraticDebateState = socraticDebateState,
@@ -995,13 +1003,13 @@ internal class ChatAndMemoryStore(
       (hash.isEmpty() || hash !in localHashes) && id !in localIds
     }
     val mergedFsrsCards = LanSyncMergeEngine.mergeFsrsCards(currentRag.fsrsCards, merged.fsrsCards)
+    val mergedRagStore = currentRag.copy(
+      syncedRemoteSummaries = remoteOnlySummaries,
+      fsrsCards = mergedFsrsCards
+    )
     pendingPrefStrings[RagKnowledgeStoreManager.KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED] =
-      ragStoreManager.encryptStoreOrThrow(
-        currentRag.copy(
-          syncedRemoteSummaries = remoteOnlySummaries,
-          fsrsCards = mergedFsrsCards
-        )
-      ).second
+      ragStoreManager.encryptStoreOrThrow(mergedRagStore).second
+    val preparedRagSqliteSync = ragStoreManager.prepareSqliteSyncOrNull(mergedRagStore)
 
     val currentPhotos = photoDiaryStoreManager.loadStoreLocked()
     val localPhotoIds = currentPhotos.entries.mapTo(HashSet()) { it.entryId.trim().lowercase() }
@@ -1165,6 +1173,8 @@ internal class ChatAndMemoryStore(
             }
           }
         }
+        // C-3: Atomically commit synced RAG metadata + FSRS cards to rag_study_vault.db on Android devices
+        ragStoreManager.commitSqliteSyncIfPrepared(preparedRagSqliteSync)
       }
     } catch (t: Throwable) {
       val rollbackEditor = prefs.edit()

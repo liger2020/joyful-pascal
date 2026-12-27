@@ -5,7 +5,9 @@ import android.net.Uri
 import com.joyfulpascal.companion.ai.AssistantVaultStore
 import com.joyfulpascal.companion.ai.ChatHistoryPage
 import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.QuantizedVector
 import com.joyfulpascal.companion.ai.QuickNoteItem
+import com.joyfulpascal.companion.ai.StudyConceptGraph
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -240,7 +242,7 @@ class DataRepository(
 
   private val settingsStore = SettingsStore(prefs, json, cryptoManager, repoLock)
   private val rosterStore = RosterStore(prefs, json, cryptoManager, repoLock)
-  private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock)
+  private val ragStoreManager = RagKnowledgeStoreManager(prefs, json, cryptoManager, repoLock, context)
   private val photoDiaryStoreManager = PhotoDiaryStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val wardrobeStoreManager = WardrobeStoreManager(context, prefs, json, cryptoManager, repoLock, ioDispatcher)
   private val socraticDebateStoreManager = SocraticDebateStoreManager(prefs, json, cryptoManager, repoLock)
@@ -274,7 +276,11 @@ class DataRepository(
   fun saveMobilePlaySettings(settings: MobilePlaySettings) = settingsStore.saveMobilePlaySettings(settings)
   fun loadEcoLongevityEnabled(): Boolean = settingsStore.loadEcoLongevityEnabled()
   fun saveEcoLongevityEnabled(enabled: Boolean) = settingsStore.saveEcoLongevityEnabled(enabled)
-  fun checkpointDatabaseWal(mode: String = "PASSIVE"): Boolean = chatAndMemoryStore.checkpointDatabaseWal(mode)
+  fun checkpointDatabaseWal(mode: String = "PASSIVE"): Boolean {
+    val mainOk = chatAndMemoryStore.checkpointDatabaseWal(mode)
+    ragStoreManager.checkpointWalPassive()
+    return mainOk
+  }
   @Volatile private var ragStoreRevisionCounter: Long = 0L
 
   fun ragStoreRevision(): Long = ragStoreRevisionCounter
@@ -315,6 +321,13 @@ class DataRepository(
     ragStoreManager.saveStore(store).also { ragStoreRevisionCounter++ }
   fun updateRagKnowledgeStore(transform: (RagKnowledgeStore) -> RagKnowledgeStore): RagKnowledgeStore =
     ragStoreManager.updateStore(transform).also { ragStoreRevisionCounter++ }
+  fun isRagSqliteVaultActive(): Boolean = ragStoreManager.isEncryptedSqliteActive
+  fun saveRagDocumentVectors(docId: String, vectors: Map<String, QuantizedVector>) =
+    ragStoreManager.saveDocumentVectors(docId, vectors)
+  fun loadRagDocumentVectors(docId: String): Map<String, QuantizedVector>? =
+    ragStoreManager.loadDocumentVectors(docId)
+  fun saveRagConceptGraph(graph: StudyConceptGraph) = ragStoreManager.saveConceptGraph(graph)
+  fun loadRagConceptGraph(): StudyConceptGraph = ragStoreManager.loadConceptGraph()
   fun loadPhotoDiaryStore(): PhotoDiaryStore = photoDiaryStoreManager.loadStore()
   fun savePhotoDiaryEntry(entry: PhotoDiaryEntrySummary, jpegBytes: ByteArray): Result<PhotoDiaryEntrySummary> = photoDiaryStoreManager.savePhotoEntry(entry, jpegBytes)
   fun loadPhotoDiaryImageBytes(entryId: String): ByteArray? = photoDiaryStoreManager.loadPhotoBytes(entryId)

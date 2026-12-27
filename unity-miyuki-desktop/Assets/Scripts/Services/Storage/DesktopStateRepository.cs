@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -165,8 +165,10 @@ namespace JoyfulPascal.Desktop.Storage
         private readonly ICryptoProvider _crypto;
         private readonly ISystemClock _clock;
         private readonly CompanionEventBus _eventBus;
+        private readonly StudyVaultStorageService _studyVault;
 
         public string StorageDirectory { get; }
+        public bool IsShardedStudyVaultActive => true;
 
         public DesktopStateRepository(
             string storageRootDir = null,
@@ -181,6 +183,7 @@ namespace JoyfulPascal.Desktop.Storage
             _crypto = cryptoProvider ?? new PassthroughCryptoProvider();
             _clock = clock ?? new SystemClock();
             _eventBus = eventBus;
+            _studyVault = new StudyVaultStorageService(StorageDirectory, _crypto);
         }
 
         public static string GetDefaultStorageDirectory()
@@ -773,12 +776,10 @@ namespace JoyfulPascal.Desktop.Storage
         {
             lock (_gate)
             {
-                if (TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loaded) && loaded != null)
-                {
-                    return CompanionBackupSerializer.SanitizeRagKnowledgeStore(loaded);
-                }
-
-                return new RagKnowledgeStoreDto();
+                string legacyPath = Path.Combine(StorageDirectory, RagKnowledgeFileName);
+                return _studyVault.LoadStoreLocked(
+                    () => TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loaded) ? loaded : null,
+                    legacyFilePathToRetire: legacyPath);
             }
         }
 
@@ -787,8 +788,65 @@ namespace JoyfulPascal.Desktop.Storage
             RagKnowledgeStoreDto safe = CompanionBackupSerializer.SanitizeRagKnowledgeStore(store);
             lock (_gate)
             {
-                WriteEncryptedJsonAtomic(RagKnowledgeFileName, safe);
+                _studyVault.SaveStoreLocked(safe);
                 _ragStoreRevision++;
+            }
+        }
+
+        public StudyConceptGraphDto LoadStudyConceptGraph()
+        {
+            lock (_gate)
+            {
+                return _studyVault.LoadConceptGraphLocked();
+            }
+        }
+
+        public void SaveStudyConceptGraph(StudyConceptGraphDto graph)
+        {
+            lock (_gate)
+            {
+                _studyVault.SaveConceptGraphLocked(graph);
+            }
+        }
+
+        public bool TryLoadDocumentVectorShard(
+            string docId,
+            out Dictionary<string, (float Scale, sbyte[] Quantized)> vectors,
+            out int dim,
+            out string backendLabel)
+        {
+            lock (_gate)
+            {
+                return _studyVault.TryLoadDocumentVectorShardLocked(docId, out vectors, out dim, out backendLabel);
+            }
+        }
+
+        public void SaveDocumentVectorShard(
+            string docId,
+            int dim,
+            string backendLabel,
+            IReadOnlyDictionary<string, (float Scale, sbyte[] Quantized)> vectors)
+        {
+            lock (_gate)
+            {
+                _studyVault.SaveDocumentVectorShardLocked(docId, dim, backendLabel, vectors);
+                _ragStoreRevision++;
+            }
+        }
+
+        public void DeleteDocumentVaultArtifacts(string docId)
+        {
+            lock (_gate)
+            {
+                _studyVault.DeleteDocumentArtifactsLocked(docId);
+            }
+        }
+
+        public long GetStudyVaultDiskUsageBytes()
+        {
+            lock (_gate)
+            {
+                return _studyVault.GetDiskUsageBytesLocked();
             }
         }
 
@@ -1216,6 +1274,17 @@ namespace JoyfulPascal.Desktop.Storage
                     syncQuickNotesRaw,
                     CompanionBackupSerializer.MaxQuickNotes);
 
+                var exportFsrs = new List<FsrsCardStateDto>(ragStore.fsrsCards);
+                if (exportFsrs.Count > StudyVaultCaps.MaxSyncedFsrsCards)
+                {
+                    exportFsrs.Sort((a, b) =>
+                    {
+                        int tCmp = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                        return tCmp != 0 ? tCmp : string.CompareOrdinal(a.cardKey, b.cardKey);
+                    });
+                    exportFsrs.RemoveRange(StudyVaultCaps.MaxSyncedFsrsCards, exportFsrs.Count - StudyVaultCaps.MaxSyncedFsrsCards);
+                }
+
                 // Ensure any coalesced pending writes are durably persisted before exporting a backup snapshot.
                 FlushPendingWritesLocked(forceAll: true);
 
@@ -1237,7 +1306,7 @@ namespace JoyfulPascal.Desktop.Storage
                     photoDiaryEntries = new List<PhotoDiaryEntrySummaryDto>(LoadPhotoDiaryEntries()),
                     creatorPacks = new List<ModPackSummaryDto>(LoadModPackStore().packs),
                     companionBondState = LoadCompanionBondState(),
-                    fsrsCards = new List<FsrsCardStateDto>(ragStore.fsrsCards),
+                    fsrsCards = exportFsrs,
                     photoWallState = LoadPhotoWallState(),
                     wardrobeStudioState = LoadWardrobeStudioState(),
                     socraticDebateState = LoadSocraticDebateState(),
@@ -1522,9 +1591,8 @@ namespace JoyfulPascal.Desktop.Storage
                 }
 
                 // Non-destructively merge remote RAG summaries & FSRS review schedules while preserving all local chunks
-                RagKnowledgeStoreDto existingRag = TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) && loadedRag != null
-                    ? CompanionBackupSerializer.SanitizeRagKnowledgeStore(loadedRag)
-                    : new RagKnowledgeStoreDto();
+                RagKnowledgeStoreDto existingRag = _studyVault.LoadStoreReadOnlyLocked(() =>
+                    TryReadEncryptedJson(RagKnowledgeFileName, out RagKnowledgeStoreDto loadedRag) ? loadedRag : null);
                 var localRagIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var localRagHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < existingRag.documents.Count; i++)
@@ -1654,7 +1722,11 @@ namespace JoyfulPascal.Desktop.Storage
                 }
                 if (ragStoreUpdated && updatedRagStore != null)
                 {
-                    EnqueueFile(RagKnowledgeFileName, updatedRagStore);
+                    List<(string TargetPath, byte[] EncryptedBytes)> ragBatch = _studyVault.BuildBackupApplyBatchEntriesLocked(updatedRagStore);
+                    for (int i = 0; i < ragBatch.Count; i++)
+                    {
+                        batch.Add(ragBatch[i]);
+                    }
                 }
 
                 // Phase 3: Stage all .tmp files with WriteThrough, then commit swap with rollback on error.
@@ -1665,6 +1737,7 @@ namespace JoyfulPascal.Desktop.Storage
                 }
                 if (ragStoreUpdated)
                 {
+                    _studyVault.CommitBackupApplyCacheLocked(updatedRagStore, Path.Combine(StorageDirectory, RagKnowledgeFileName));
                     _ragStoreRevision++;
                 }
             }

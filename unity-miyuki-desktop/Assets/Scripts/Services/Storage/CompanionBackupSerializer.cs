@@ -30,8 +30,9 @@ namespace JoyfulPascal.Desktop.Storage
         public const int MaxRosterCharacters = 24;
         public const int MaxGroupSquadMembers = 5;
         public const int MaxRecentGroupTurns = 60;
-        public const int MaxRagDocuments = 16;
-        public const int MaxRagChunks = 400;
+        public const int MaxRagDocuments = StudyVaultCaps.MaxDocuments;
+        public const int MaxRagChunks = StudyVaultCaps.MaxTotalChunks;
+        public const int MaxRagChunksPerDocument = StudyVaultCaps.MaxChunksPerDocument;
         public const int MaxPhotoDiaryEntries = 32;
         public const int MaxCreatorModPacks = 32;
         public const int MaxScrapbookChapters = ScrapbookStateDto.MaxChapters;
@@ -2138,7 +2139,7 @@ namespace JoyfulPascal.Desktop.Storage
                     var chunks = new List<RagChunkDto>();
                     if (raw.chunks != null)
                     {
-                        for (int c = 0; c < raw.chunks.Count && totalChunks < MaxRagChunks; c++)
+                        for (int c = 0; c < raw.chunks.Count && chunks.Count < MaxRagChunksPerDocument && totalChunks < MaxRagChunks; c++)
                         {
                             RagChunkDto rc = raw.chunks[c];
                             if (rc == null) continue;

@@ -193,22 +193,22 @@ class LocalRagAndVisionTest {
     assertEquals(1, storeAfterQuiz.quizCorrectCount)
     assertEquals(2, storeAfterQuiz.quizTotalCount)
 
-    // 16-document cap enforcement
+    // 1,000-document cap enforcement
     val (capApp, _) = createTestContext()
     val capRepo = DataRepository(capApp, CryptoManager(context = null))
     val capEngine = LocalRagStudyEngine(capRepo)
     repeat(RagKnowledgeStoreManager.MAX_RAG_DOCUMENTS) { i ->
       assertTrue(capEngine.ingestText("doc_$i.txt", "Unique study note content number $i for cap check.", "txt").isSuccess)
     }
-    assertTrue(capEngine.ingestText("doc_17.txt", "Overflow document 17", "txt").isFailure)
+    assertTrue(capEngine.ingestText("doc_overflow.txt", "Overflow document beyond cap", "txt").isFailure)
 
-    // 400-chunk cap enforcement
+    // 25,000-chunk cap enforcement (respecting 256 chunks/doc cap)
     val (chunkApp, _) = createTestContext()
     val chunkRepo = DataRepository(chunkApp, CryptoManager(context = null))
     val chunkEngine = LocalRagStudyEngine(chunkRepo)
-    val hugeParagraph = (1..260).joinToString(" ") { "Sentence $it explains Fourier transforms and harmonic analysis clearly." }
+    val hugeParagraph = (1..1400).joinToString(" ") { "Sentence $it explains Fourier transforms and harmonic analysis clearly." }
     var totalCreated = 0
-    for (d in 1..16) {
+    for (d in 1..RagKnowledgeStoreManager.MAX_RAG_DOCUMENTS) {
       val res = chunkEngine.ingestText("big_$d.txt", "Batch $d: $hugeParagraph", "txt")
       if (res.isFailure) break
       totalCreated += res.getOrThrow().chunkCount

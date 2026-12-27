@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.SocraticDebateUiState
+import com.joyfulpascal.companion.ui.main.StudyVaultUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -73,6 +74,8 @@ fun StudioStudyCoachTab(
   onRevealRagQuizAnswer: () -> Unit,
   onRecordRagQuizAttempt: (Boolean) -> Unit,
   onRateRagQuizCard: ((FsrsRating) -> Unit)? = null,
+  vaultState: StudyVaultUiState? = null,
+  onDrillWeakConcept: (String) -> Unit = {},
   debateState: SocraticDebateUiState? = null,
   onSelectDebatePartner: (String) -> Unit = {},
   onToggleDebateBoard: (Boolean) -> Unit = {},
@@ -220,6 +223,50 @@ fun StudioStudyCoachTab(
         Text("Synced from Desktop (re-import file for offline chunks)", color = TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         state.ragRemoteSummaries.forEach { remote ->
           Text("• ${remote.fileName} (${remote.sourceKind.uppercase()} • ${remote.chunkCount} chunks)", color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+
+      if (vaultState != null) {
+        val vs = vaultState.stats
+        Surface(color = Color(0xFF0F172A), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, MintAccent.copy(alpha = 0.25f))) {
+          Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val storageLabel = if (vs.isEncryptedSqliteVault) "Encrypted SQLite WAL" else "Encrypted Sharded Vault"
+            Text(
+              "Vault Capacity: ${vs.documentCount}/${vs.maxDocuments} docs • ${vs.totalChunkCount}/${vs.maxTotalChunks} chunks ($storageLabel)",
+              color = MintAccent,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.SemiBold
+            )
+            Text(
+              "Hybrid ${vs.vectorBackendLabel} • ${vs.vectorChunkCount} vectors • ${vs.conceptNodeCount} concepts / ${vs.conceptEdgeCount} edges • ${vs.ocrDiagramChunkCount} OCR diagrams",
+              color = TextMuted,
+              fontSize = 10.sp
+            )
+            if (!vaultState.lastOcrNote.isNullOrBlank()) {
+              Text(vaultState.lastOcrNote, color = Color(0xFFF59E0B), fontSize = 10.sp)
+            }
+            if (vaultState.weakestConcepts.isNotEmpty()) {
+              Text("Concept Knowledge-Graph • Tap to Drill Weakest", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                vaultState.weakestConcepts.take(6).forEach { concept ->
+                  val pct = (concept.mastery01 * 100f).toInt().coerceIn(0, 100)
+                  val chipTint = when {
+                    pct < 40 -> MaterialTheme.colorScheme.error
+                    pct < 70 -> Color(0xFFF59E0B)
+                    else -> MintAccent
+                  }
+                  FilterChip(
+                    selected = false,
+                    onClick = { onDrillWeakConcept(concept.conceptId) },
+                    label = { Text("${concept.label} $pct%", fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    border = FilterChipDefaults.filterChipBorder(enabled = true, selected = false, borderColor = chipTint.copy(alpha = 0.65f)),
+                    colors = FilterChipDefaults.filterChipColors(containerColor = Color(0xFF172544), labelColor = chipTint),
+                    modifier = Modifier.defaultMinSize(minHeight = 40.dp).semantics { contentDescription = "Drill weak concept ${concept.label}" }
+                  )
+                }
+              }
+            }
+          }
         }
       }
     }

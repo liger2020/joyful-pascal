@@ -284,7 +284,7 @@ namespace JoyfulPascal.Desktop.AI
     /// Local loopback multi-backend LLM client (LM Studio, Ollama, llama.cpp) with strict URL allowlist
     /// enforcement, redirect refusal, SSE/NDJSON streaming, pre-warm, and offline persona fallback.
     /// </summary>
-    public sealed class LocalLlmClient : ILlmProvider
+    public sealed class LocalLlmClient : ILlmProvider, IEmbeddingProvider
     {
         public const int DiscoverTimeoutSeconds = 3;
         public const int ChatTimeoutSeconds = 30;
@@ -300,8 +300,12 @@ namespace JoyfulPascal.Desktop.AI
         };
 
         private static readonly Regex StudyContextDelimiterRegex = new Regex(
-            @"<(/?)\s*untrusted_study_context\s*>",
+            @"<(/?)\s*(untrusted_study_context|debate_turn|start_of_turn|end_of_turn|system|script)\b[^>]*>",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SpecialLlmControlTokenRegex = new Regex(
+            @"<\|[^|>]{1,40}\|>",
+            RegexOptions.Compiled);
 
         private static readonly Regex SpoofedTagRegex = new Regex(
             @"\[(\s*(?:emotion|gesture|jp|action)\s*:[^\]]*)\]",
@@ -310,10 +314,28 @@ namespace JoyfulPascal.Desktop.AI
         public static string SanitizeUntrustedStudyChunk(string rawChunk)
         {
             if (string.IsNullOrWhiteSpace(rawChunk)) return string.Empty;
-            string clean = rawChunk.Trim();
-            clean = StudyContextDelimiterRegex.Replace(clean, "[$1untrusted_study_context]");
-            clean = SpoofedTagRegex.Replace(clean, "($1)");
-            return clean;
+            // Strip invisible / zero-width / BiDi override chars that can split malicious tags across passes
+            var sb = new StringBuilder(rawChunk.Length);
+            for (int i = 0; i < rawChunk.Length; i++)
+            {
+                char c = rawChunk[i];
+                if (c == '\uFEFF' || (c >= '\u200B' && c <= '\u200F') ||
+                    (c >= '\u202A' && c <= '\u202E') || (c >= '\u2060' && c <= '\u206F'))
+                {
+                    continue;
+                }
+                sb.Append(c);
+            }
+            string clean = sb.ToString().Trim();
+            for (int pass = 0; pass < 12; pass++)
+            {
+                string next = StudyContextDelimiterRegex.Replace(clean, "[$1$2]");
+                next = SpecialLlmControlTokenRegex.Replace(next, "(ctrl)");
+                next = SpoofedTagRegex.Replace(next, "($1)");
+                if (string.Equals(next, clean, StringComparison.Ordinal)) break;
+                clean = next;
+            }
+            return clean.Trim();
         }
 
 #if !UNITY_STANDALONE_WIN || UNITY_EDITOR
@@ -1198,6 +1220,191 @@ namespace JoyfulPascal.Desktop.AI
                           request.responseCode < 300;
                 string err = !string.IsNullOrEmpty(request.error) ? request.error : $"HTTP {request.responseCode}";
                 return (ok, request.responseCode, request.downloadHandler?.text ?? string.Empty, err);
+            }
+        }
+
+        /// <summary>
+        /// Probing loopback local embedding endpoints (<c>/v1/embeddings</c> for LM Studio/llama.cpp or
+        /// <c>/api/embed</c> for Ollama) under strict <see cref="LoopbackUrlValidator"/> + <c>redirectLimit = 0</c>
+        /// and U14 Slot-2 VRAM lease coordination. Returns <c>null</c> cleanly when offline so callers fall back
+        /// to deterministic 256-dim offline dense projection.
+        /// </summary>
+        public async Task<IReadOnlyList<float[]>> EmbedTextsAsync(
+            string baseUrl,
+            LlmBackendKind backend,
+            string model,
+            IReadOnlyList<string> texts,
+            CancellationToken ct = default)
+        {
+            if (ct.IsCancellationRequested || texts == null || texts.Count == 0) return null;
+            if (!LoopbackUrlValidator.TryValidate(baseUrl, out _, out _)) return null;
+
+            int count = Math.Min(texts.Count, 32);
+            var cleanInputs = new List<object>(count);
+            for (int i = 0; i < count; i++)
+            {
+                string t = (texts[i] ?? string.Empty).Trim();
+                if (t.Length > 2000) t = t.Substring(0, 2000);
+                cleanInputs.Add(t);
+            }
+
+            string resolvedModel = string.IsNullOrWhiteSpace(model) ? "default" : model.Trim();
+            IVramLease vramLease = null;
+            try
+            {
+                if (_vramScheduler != null)
+                {
+                    // H-3: Do NOT ConfigureAwait(false) before UnityWebRequest so we stay on Unity's main thread.
+                    vramLease = await _vramScheduler.AcquireSlot2BrainAsync(
+                        ownerTag: "LocalRagEmbeddings",
+                        priority: VramLeasePriority.Low,
+                        modelId: resolvedModel,
+                        personaCacheSlotId: "study",
+                        stablePrefixKey: null,
+                        estimatedGb: 0f,
+                        ct: ct);
+                }
+
+                string path = backend == LlmBackendKind.Ollama ? "/api/embed" : "/v1/embeddings";
+                if (!TryBuildV1Endpoint(baseUrl, path, out Uri endpointUri, out _)) return null;
+
+                var payload = new Dictionary<string, object>
+                {
+                    { "model", resolvedModel },
+                    { "input", cleanInputs }
+                };
+                string json = MiniJson.Serialize(payload, prettyPrint: false);
+                (bool ok, long code, string body, string _) = await SendPostJsonAsync(endpointUri.AbsoluteUri, json, timeoutSeconds: 8, ct);
+                if (!ok || code < 200 || code >= 300 || string.IsNullOrWhiteSpace(body))
+                {
+                    if (backend == LlmBackendKind.Ollama && TryBuildV1Endpoint(baseUrl, "/v1/embeddings", out Uri fallbackUri, out _))
+                    {
+                        (ok, code, body, _) = await SendPostJsonAsync(fallbackUri.AbsoluteUri, json, timeoutSeconds: 8, ct);
+                    }
+                }
+                if (!ok || code < 200 || code >= 300 || string.IsNullOrWhiteSpace(body)) return null;
+
+                return ParseEmbeddingsResponseJson(body, count);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            finally
+            {
+                vramLease?.Dispose();
+            }
+        }
+
+        public static IReadOnlyList<float[]> ParseEmbeddingsResponseJson(string json, int expectedCount)
+        {
+            if (string.IsNullOrWhiteSpace(json) || json.Length > 4 * 1024 * 1024) return null;
+            if (!MiniJson.TryDeserialize(json, out object rootObj, out _, allowNonFiniteLiterals: false) ||
+                rootObj is not Dictionary<string, object> root)
+            {
+                return null;
+            }
+
+            var rawVectors = new List<float[]>();
+            if (root.TryGetValue("embeddings", out object ollamaRaw) && ollamaRaw is List<object> ollamaList)
+            {
+                for (int i = 0; i < ollamaList.Count; i++)
+                {
+                    if (ollamaList[i] is List<object> arr && TryParseFloatVector(arr, out float[] vec))
+                    {
+                        rawVectors.Add(vec);
+                    }
+                }
+            }
+            else if (root.TryGetValue("data", out object dataRaw) && dataRaw is List<object> dataList)
+            {
+                var indexed = new List<(int Index, float[] Vec)>(dataList.Count);
+                for (int i = 0; i < dataList.Count; i++)
+                {
+                    if (dataList[i] is not Dictionary<string, object> item) continue;
+                    if (!item.TryGetValue("embedding", out object embRaw) || embRaw is not List<object> arr) continue;
+                    if (!TryParseFloatVector(arr, out float[] vec)) continue;
+                    int idx = i;
+                    if (item.TryGetValue("index", out object idxObj) && idxObj is long lIdx) idx = (int)lIdx;
+                    indexed.Add((idx, vec));
+                }
+                indexed.Sort((a, b) => a.Index.CompareTo(b.Index));
+                for (int i = 0; i < indexed.Count; i++) rawVectors.Add(indexed[i].Vec);
+            }
+
+            if (rawVectors.Count != expectedCount || rawVectors.Count == 0) return null;
+            int dim = rawVectors[0].Length;
+            if (dim < 1 || dim > StudyVaultCaps.MaxEmbeddingVectorDim) return null;
+            for (int i = 1; i < rawVectors.Count; i++)
+            {
+                if (rawVectors[i].Length != dim) return null;
+            }
+            return rawVectors;
+        }
+
+        private static bool TryParseFloatVector(List<object> arr, out float[] vec)
+        {
+            vec = null;
+            if (arr == null || arr.Count < 1 || arr.Count > StudyVaultCaps.MaxEmbeddingVectorDim) return false;
+            var res = new float[arr.Count];
+            double normSq = 0.0;
+            for (int i = 0; i < arr.Count; i++)
+            {
+                float v;
+                if (arr[i] is double d) v = (float)d;
+                else if (arr[i] is long l) v = l;
+                else if (arr[i] is float f) v = f;
+                else return false;
+                if (!float.IsFinite(v)) return false;
+                res[i] = v;
+                normSq += v * (double)v;
+            }
+            if (normSq > 1e-12)
+            {
+                float invNorm = (float)(1.0 / Math.Sqrt(normSq));
+                for (int i = 0; i < res.Length; i++) res[i] *= invNorm;
+            }
+            vec = res;
+            return true;
+        }
+
+        private async Task<(bool Ok, long StatusCode, string Body, string Error)> SendPostJsonAsync(
+            string url,
+            string jsonBody,
+            int timeoutSeconds,
+            CancellationToken ct)
+        {
+#if !UNITY_STANDALONE_WIN || UNITY_EDITOR
+            if (_httpOverrideForTests != null)
+            {
+                return await _httpOverrideForTests("POST", url, jsonBody, ct).ConfigureAwait(false);
+            }
+#endif
+            byte[] payloadBytes = Encoding.UTF8.GetBytes(jsonBody ?? "{}");
+            using (var uploadHandler = new UploadHandlerRaw(payloadBytes))
+            using (var downloadHandler = new DownloadHandlerBuffer())
+            using (var webRequest = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            {
+                uploadHandler.contentType = "application/json";
+                webRequest.uploadHandler = uploadHandler;
+                webRequest.downloadHandler = downloadHandler;
+                webRequest.disposeUploadHandlerOnDispose = false;
+                webRequest.disposeDownloadHandlerOnDispose = false;
+                webRequest.redirectLimit = 0;
+                webRequest.timeout = Math.Clamp(timeoutSeconds, 1, 30);
+
+                await SendAndWaitAsync(webRequest, ct);
+                ct.ThrowIfCancellationRequested();
+
+                bool ok = webRequest.result == UnityWebRequest.Result.Success &&
+                          webRequest.responseCode >= 200 &&
+                          webRequest.responseCode < 300;
+                string err = !string.IsNullOrEmpty(webRequest.error) ? webRequest.error : $"HTTP {webRequest.responseCode}";
+                return (ok, webRequest.responseCode, downloadHandler.text ?? string.Empty, err);
             }
         }
 

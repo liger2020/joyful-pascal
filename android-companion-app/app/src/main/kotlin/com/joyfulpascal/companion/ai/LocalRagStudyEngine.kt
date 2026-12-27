@@ -165,7 +165,7 @@ class LocalRagStudyEngine(
       if (remainingBudget <= 0) {
         failure = IllegalStateException("Maximum total chunks ($MAX_TOTAL_CHUNKS) reached."); return@updateRagKnowledgeStore store
       }
-      val chunks = buildOverlappingChunks(docId, safeName, normalized, remainingBudget)
+      val chunks = buildOverlappingChunks(docId, safeName, normalized, minOf(remainingBudget, StudyVaultCaps.MAX_CHUNKS_PER_DOCUMENT))
       if (chunks.isEmpty()) {
         failure = IllegalStateException("Failed to produce chunks from document."); return@updateRagKnowledgeStore store
       }
@@ -179,20 +179,173 @@ class LocalRagStudyEngine(
       }
       store.copy(documents = store.documents + record, syncedRemoteSummaries = filteredRemote)
     }
+    resultDoc?.let { persistOfflineVectorShard(it) }
     return failure?.let { Result.failure(it) } ?: resultDoc?.let { Result.success(it) }
       ?: Result.failure(IllegalStateException("Failed to ingest document."))
+  }
+
+  private fun persistOfflineVectorShard(record: RagDocumentRecord) {
+    if (record.chunks.isEmpty()) return
+    val vectors = HashMap<String, QuantizedVector>(record.chunks.size)
+    for (ch in record.chunks) {
+      if (ch.chunkId.isBlank()) continue
+      val proj = StudyDenseVectorMath.projectOfflineDense256("${ch.sectionHeading} ${ch.text}")
+      vectors[ch.chunkId] = StudyDenseVectorMath.quantizeInt8(proj)
+    }
+    if (vectors.isNotEmpty()) {
+      repository.saveRagDocumentVectors(record.docId, vectors)
+    }
+  }
+
+  /**
+   * Round 3 (#10 / U11) bounded multimodal PDF / image ingestion with on-device diagram & math OCR.
+   * Every OCR string is sanitized via [GeminiNanoEngine.sanitizeUntrustedStudyChunk] before indexing
+   * under `# Diagram OCR p.N` so diagram-embedded prompt injections cannot steer assistant actions.
+   */
+  suspend fun ingestPdfWithDiagramOcr(
+    fileName: String,
+    pdfBytes: ByteArray,
+    ocrTranscriber: (suspend (ExtractedPdfDiagramImage) -> String?)? = null
+  ): Result<Pair<RagDocumentRecord, Int>> {
+    val textRes = ManagedPdfTextExtractor.tryExtractText(pdfBytes)
+    val imgRes = ManagedPdfTextExtractor.extractEmbeddedDiagramImages(pdfBytes)
+    // M-2: Never swallow decompression-bomb / pixel-bomb / budget failures even if sibling extractor succeeded
+    textRes.exceptionOrNull()?.let { err -> if (isSecurityLimitError(err.message)) return Result.failure(err) }
+    imgRes.exceptionOrNull()?.let { err -> if (isSecurityLimitError(err.message)) return Result.failure(err) }
+    if (imgRes.isFailure && textRes.isFailure) {
+      return Result.failure(imgRes.exceptionOrNull() ?: textRes.exceptionOrNull()!!)
+    }
+
+    val sb = StringBuilder()
+    textRes.getOrNull()?.takeIf { it.isNotBlank() }?.let { sb.append(it) }
+
+    val diagrams = imgRes.getOrNull().orEmpty()
+    var ocrCount = 0
+    for (img in diagrams) {
+      val rawOcr = ocrTranscriber?.invoke(img)
+      val cleanOcr = rawOcr?.let { neutralizeOcrHeadings(GeminiNanoEngine.sanitizeUntrustedStudyChunk(it)) }?.takeIf { it.isNotBlank() }
+        ?: "Embedded diagram #${img.imageIndex + 1} from $fileName (${img.width}x${img.height} px, ${img.filterKind}). Enable Gemini Nano for automatic math and chart OCR."
+      if (sb.isNotEmpty()) sb.append("\n\n")
+      sb.append("# Diagram OCR p.").append(img.imageIndex + 1).append('\n').append(cleanOcr)
+      ocrCount++
+    }
+
+    if (sb.isEmpty()) {
+      return Result.failure(textRes.exceptionOrNull() ?: IllegalStateException("No readable text or diagrams found in PDF."))
+    }
+    return ingestText(fileName, sb.toString(), "pdf").map { it to ocrCount }
+  }
+
+  private fun isSecurityLimitError(msg: String?): Boolean {
+    if (msg.isNullOrBlank()) return false
+    return msg.contains("bomb", ignoreCase = true) ||
+      msg.contains("pixel-bomb", ignoreCase = true) ||
+      msg.contains("safety cap", ignoreCase = true) ||
+      msg.contains("budget", ignoreCase = true) ||
+      msg.contains("stream count limit", ignoreCase = true)
+  }
+
+  private fun neutralizeOcrHeadings(ocrText: String): String {
+    if (ocrText.isBlank()) return ""
+    val lines = ocrText.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+    val sb = StringBuilder(ocrText.length + 16)
+    for (line in lines) {
+      val trimmed = line.trim()
+      if (trimmed.isEmpty()) continue
+      if (sb.isNotEmpty()) sb.append('\n')
+      if (HEADING_LINE_REGEX.matches(trimmed) || trimmed.startsWith("#")) {
+        sb.append("• ").append(trimmed.trimStart('#', ' '))
+      } else {
+        sb.append(trimmed)
+      }
+    }
+    return sb.toString()
+  }
+
+  private fun resolveDisplayName(context: Context, uri: Uri): String {
+    var name = "study_document.txt"
+    runCatching {
+      context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0 && cursor.moveToFirst()) {
+          cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { name = it }
+        }
+      }
+    }
+    return name
+  }
+
+  suspend fun ingestDocumentUriWithOcr(
+    context: Context,
+    uri: Uri,
+    geminiNanoEngine: GeminiNanoEngine?
+  ): Result<Pair<RagDocumentRecord, Int>> = withContext(Dispatchers.IO) {
+    val fileName = resolveDisplayName(context, uri)
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+
+    // Direct image diagram / whiteboard OCR ingestion (bounded via StudyImageDecoder)
+    if (ext in setOf("png", "jpg", "jpeg", "webp")) {
+      val decoded = StudyImageDecoder.decodeSampledBitmapFromUri(context.contentResolver, uri)
+      val bmp = decoded.getOrElse { return@withContext Result.failure(it) }
+      return@withContext try {
+        val rawOcr = geminiNanoEngine?.transcribeStudyDiagramOrNull(bmp, fileName)
+        val cleanOcr = rawOcr?.let { neutralizeOcrHeadings(GeminiNanoEngine.sanitizeUntrustedStudyChunk(it)) }?.takeIf { it.isNotBlank() }
+          ?: "Study diagram image $fileName (${bmp.width}x${bmp.height} px). Enable Gemini Nano for automatic math and chart OCR."
+        ingestText(fileName, "# Diagram OCR p.1\n$cleanOcr", "ocr_image").map { it to 1 }
+      } finally {
+        runCatching { bmp.recycle() }
+      }
+    }
+
+    if (ext == "pdf") {
+      val bytes = readBoundedUriBytes(context, uri).getOrElse { return@withContext Result.failure(it) }
+      return@withContext ingestPdfWithDiagramOcr(fileName, bytes) { img ->
+        if (geminiNanoEngine == null) return@ingestPdfWithDiagramOcr null
+        val decoded = StudyImageDecoder.decodeSampledBitmapFromBytes(img.imageBytes)
+        val bmp = decoded.getOrNull() ?: return@ingestPdfWithDiagramOcr null
+        try {
+          geminiNanoEngine.transcribeStudyDiagramOrNull(bmp, "$fileName (diagram #${img.imageIndex + 1})")
+        } finally {
+          runCatching { bmp.recycle() }
+        }
+      }
+    }
+
+    ingestDocumentUri(context, uri).map { it to 0 }
+  }
+
+  private fun readBoundedUriBytes(context: Context, uri: Uri): Result<ByteArray> = runCatching {
+    val input = context.contentResolver.openInputStream(uri)
+      ?: throw IllegalStateException("Unable to read selected document.")
+    input.use { stream ->
+      val out = java.io.ByteArrayOutputStream()
+      val buf = ByteArray(16384)
+      var total = 0
+      while (true) {
+        val n = stream.read(buf)
+        if (n <= 0) break
+        total += n
+        if (total > MAX_FILE_BYTES) throw IllegalArgumentException("File exceeds 16 MB safety limit.")
+        out.write(buf, 0, n)
+      }
+      out.toByteArray()
+    }
   }
 
   private data class CachedChunkEntry(
     val chunk: RagChunk,
     val tokenFreqs: Map<String, Int>,
     val trigrams: Map<String, Int>,
-    val docLength: Int
+    val docLength: Int,
+    val denseVec: QuantizedVector
   )
 
   private data class CachedRagIndex(
     val revision: Long,
     val store: RagKnowledgeStore,
+    val graph: StudyConceptGraph,
+    val vectorChunkCount: Int,
+    val ocrDiagramChunkCount: Int,
     val entries: List<CachedChunkEntry>,
     val df: Map<String, Int>,
     val avgDocLen: Double
@@ -209,19 +362,117 @@ class LocalRagStudyEngine(
     val entries = ArrayList<CachedChunkEntry>()
     val df = HashMap<String, Int>()
     var totalLen = 0.0
+    var vecCount = 0
+    var ocrCount = 0
     for (doc in store.documents) {
+      val savedVectors = repository.loadRagDocumentVectors(doc.docId)
       for (ch in doc.chunks) {
+        if (ch.sectionHeading.startsWith("Diagram OCR", ignoreCase = true)) ocrCount++
         val tokens = tokenizeWords("${ch.fileName} ${ch.sectionHeading} ${ch.text}")
         val docLen = maxOf(1, tokens.size)
         totalLen += docLen
         val tf = HashMap<String, Int>()
         for (t in tokens) tf[t] = (tf[t] ?: 0) + 1
         for (uniqueTerm in tf.keys) df[uniqueTerm] = (df[uniqueTerm] ?: 0) + 1
-        entries.add(CachedChunkEntry(ch, tf, buildCharTrigrams("${ch.sectionHeading} ${ch.text}"), docLen))
+        val qvec = savedVectors?.get(ch.chunkId)
+          ?: StudyDenseVectorMath.quantizeInt8(StudyDenseVectorMath.projectOfflineDense256("${ch.sectionHeading} ${ch.text}"))
+        if (qvec.scale > 0f && qvec.values.isNotEmpty()) vecCount++
+        entries.add(CachedChunkEntry(ch, tf, buildCharTrigrams("${ch.sectionHeading} ${ch.text}"), docLen, qvec))
       }
     }
     val avgDocLen = if (entries.isNotEmpty()) maxOf(1.0, totalLen / entries.size) else 1.0
-    return CachedRagIndex(rev, store, entries, df, avgDocLen).also { cachedIndex = it }
+    val graph = StudyConceptGraphBuilder.buildGraph(store, nowMsProvider())
+    repository.saveRagConceptGraph(graph)
+    return CachedRagIndex(rev, store, graph, vecCount, ocrCount, entries, df, avgDocLen).also { cachedIndex = it }
+  }
+
+  fun getConceptGraph(): StudyConceptGraph = getOrBuildIndexCache().graph
+
+  fun getWeakestConcepts(topN: Int = 6): List<StudyConceptNode> =
+    StudyConceptGraphBuilder.getWeakestConcepts(getConceptGraph(), topN)
+
+  fun getVaultStats(): StudyVaultStats {
+    val cache = getOrBuildIndexCache()
+    return StudyVaultStats(
+      documentCount = cache.store.documents.size,
+      maxDocuments = MAX_DOCUMENTS,
+      totalChunkCount = cache.entries.size,
+      maxTotalChunks = MAX_TOTAL_CHUNKS,
+      vectorChunkCount = cache.vectorChunkCount,
+      conceptNodeCount = cache.graph.nodes.size,
+      conceptEdgeCount = cache.graph.edges.size,
+      ocrDiagramChunkCount = cache.ocrDiagramChunkCount,
+      vectorBackendLabel = "offline-hash-256",
+      isEncryptedSqliteVault = repository.isRagSqliteVaultActive()
+    )
+  }
+
+  fun generateQuizCardForConcept(conceptId: String): RagQuizCard? {
+    val graph = getConceptGraph()
+    val target = graph.nodes.firstOrNull { it.conceptId.equals(conceptId.trim(), ignoreCase = true) }
+      ?: return generateQuizCard()
+    if (target.chunkIds.isEmpty()) return generateQuizCard()
+
+    val allowed = target.chunkIds.mapTo(HashSet(target.chunkIds.size)) { it.lowercase() }
+    val store = repository.loadRagKnowledgeStore()
+    val nowUtcMs = nowMsProvider()
+    val fsrsByKey = store.fsrsCards.associateBy { it.cardKey.lowercase() }
+    val vocab = ArrayList<String>()
+    var bestChunk: RagChunk? = null
+    var bestBucket = 99
+    var bestDue = Long.MAX_VALUE
+
+    for (doc in store.documents) {
+      for (ch in doc.chunks) {
+        if (ch.text.isBlank()) continue
+        collectVocabTerms(ch.text, vocab)
+        if (ch.chunkId.lowercase() !in allowed) continue
+        val fsrs = fsrsByKey[ch.chunkId.lowercase()]
+        val bucket = when {
+          fsrs == null -> 1
+          fsrs.dueUtcMs <= nowUtcMs -> 0
+          else -> 2
+        }
+        val due = fsrs?.dueUtcMs ?: 0L
+        if (bestChunk == null || bucket < bestBucket || (bucket == bestBucket && due < bestDue)) {
+          bestChunk = ch
+          bestBucket = bucket
+          bestDue = due
+        }
+      }
+    }
+    val picked = bestChunk ?: return generateQuizCard()
+    val (question, answer) = extractQuestionAndAnswer(picked)
+    val options = ArrayList<String>(4).apply { add(answer) }
+    val used = HashSet<String>().apply { add(answer.lowercase()) }
+    for (v in vocab) {
+      if (options.size >= 4) break
+      if (used.add(v.lowercase())) options.add(v)
+    }
+    for (d in FALLBACK_DISTRACTORS) {
+      if (options.size >= 4) break
+      if (used.add(d.lowercase())) options.add(d)
+    }
+    // M-5: Rotate options deterministically so Option A is not always the correct answer
+    if (options.size > 1) {
+      val rot = (StudyDenseVectorMath.computeFnv1a32("$conceptId:${picked.chunkId}") % options.size.toLong()).toInt()
+      if (rot > 0) {
+        val first = options[0]
+        options[0] = options[rot]
+        options[rot] = first
+      }
+    }
+    return RagQuizCard(
+      cardId = java.util.UUID.randomUUID().toString().replace("-", ""),
+      docId = picked.docId,
+      fileName = picked.fileName,
+      sectionHeading = picked.sectionHeading,
+      question = question,
+      answer = answer,
+      hint = "Concept: ${target.label} • ${picked.formatCitation()}",
+      options = options,
+      chunkId = picked.chunkId
+    )
   }
 
   fun search(query: String, topK: Int = 4, docIdFilter: String? = null): List<RagSearchHit> =
@@ -237,6 +488,8 @@ class LocalRagStudyEngine(
     val filteredTerms = rawTerms.filterNot { it in QUERY_STOPWORDS }
     val queryTerms = if (filteredTerms.isNotEmpty()) filteredTerms else rawTerms
     val queryTrigrams = buildCharTrigrams(query)
+    val queryQVec = StudyDenseVectorMath.quantizeInt8(StudyDenseVectorMath.projectOfflineDense256(query))
+    val graphBoosts = StudyConceptGraphBuilder.computeQueryGraphBoosts(cache.graph, query)
 
     val n = cache.entries.size
     val avgDocLen = cache.avgDocLen
@@ -257,9 +510,20 @@ class LocalRagStudyEngine(
         bm25 += idf * ((freq * (k1 + 1.0)) / maxOf(0.0001, freq + k1 * (1.0 - b + b * (entry.docLength / avgDocLen))))
       }
       val trigramSim = cosineSimilarity(queryTrigrams, entry.trigrams)
-      if (bm25 < minBm25 && trigramSim < minTrigram) continue
-      val hybridScore = bm25 + trigramSim * 2.5
-      hits.add(RagSearchHit(chunk.docId, chunk.fileName, chunk.sectionHeading, chunk.chunkIndex, chunk.text, hybridScore.toFloat()))
+      val denseCos = if (entry.denseVec.values.size == queryQVec.values.size && entry.denseVec.scale > 0f && queryQVec.scale > 0f) {
+        StudyDenseVectorMath.computeCosineInt8(queryQVec.values, queryQVec.scale, entry.denseVec.values, entry.denseVec.scale)
+      } else {
+        0f
+      }
+      val graphBoost = graphBoosts[chunk.chunkId.lowercase()] ?: 0f
+      val passesGate = if (strictChatGate) {
+        bm25 >= minBm25 || trigramSim >= minTrigram || (denseCos >= 0.48f && (bm25 > 0.05 || graphBoost > 0f))
+      } else {
+        bm25 >= minBm25 || trigramSim >= minTrigram || denseCos >= 0.35f || graphBoost >= 0.12f
+      }
+      if (!passesGate) continue
+      val hybridScore = StudyDenseVectorMath.computeHybridScore(denseCos, bm25.toFloat(), trigramSim.toFloat(), graphBoost)
+      hits.add(RagSearchHit(chunk.docId, chunk.fileName, chunk.sectionHeading, chunk.chunkIndex, chunk.text, hybridScore))
     }
     return hits.sortedWith(compareByDescending<RagSearchHit> { it.score }.thenBy { it.chunkIndex }).take(topK)
   }

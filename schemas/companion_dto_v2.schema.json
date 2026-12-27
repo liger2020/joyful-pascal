@@ -123,7 +123,7 @@
     },
     "fsrsCards": {
       "type": "array",
-      "maxItems": 400,
+      "maxItems": 25000,
       "items": {
         "$ref": "#/$defs/FsrsCardState"
       }

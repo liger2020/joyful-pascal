@@ -22,6 +22,7 @@ namespace JoyfulPascal.Desktop.UI
         public GameObject TabRagBody;
         public GameObject TabDebateBody;
         public SocraticDebateSubView DebateView;
+        public StudyVaultGraphUiView VaultGraphView;
 
         // Tab 0 — Watch-Along VLM
         public TextMeshProUGUI PrivacyNoteText;
@@ -315,8 +316,9 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildStudyRagTab(Transform parent, DesktopUiThemeResources theme, WatchAlongRagModalView v)
         {
-            RectTransform col = DesktopUiTheme.CreateColumn("TabRagBody", parent, 4f);
-            col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            RectTransform tabCol = DesktopUiTheme.CreateColumn("TabRagBody", parent, 4f);
+            tabCol.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            v.VaultGraphView = StudioStudyVaultGraphBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
 
             RectTransform topRow = DesktopUiTheme.CreateRow("RagTopRow", col, 6f, 25f);
             v.AddDocButton = DesktopUiTheme.CreateButton(
@@ -330,25 +332,25 @@ namespace JoyfulPascal.Desktop.UI
             ScrollRect docsScroll = DesktopUiTheme.CreateScrollView(
                 "RagDocsScroll", col, theme, DesktopUiTheme.InputBg, out v.DocsListContent);
             LayoutElement docsLe = docsScroll.gameObject.AddComponent<LayoutElement>();
-            docsLe.preferredHeight = 90f;
-            docsLe.minHeight = 82f;
+            docsLe.preferredHeight = 68f;
+            docsLe.minHeight = 56f;
 
-            RectTransform qaRow = DesktopUiTheme.CreateRow("RagQaRow", col, 6f, 28f);
+            RectTransform qaRow = DesktopUiTheme.CreateRow("RagQaRow", col, 6f, 26f);
             v.RagQuestionInput = DesktopUiTheme.CreateInputField(
-                "RagQuestionInput", qaRow, theme, "Ask your indexed study docs...", 10.5f, false, 28f);
+                "RagQuestionInput", qaRow, theme, "Ask your indexed study docs...", 10f, false, 26f);
             v.RagAskButton = DesktopUiTheme.CreateButton(
                 "RagAskBtn", qaRow, theme, "Ask", DesktopUiTheme.ButtonActiveBg,
-                DesktopUiTheme.AccentCyan, 10.5f, 54f, 28f, pill: false, out _);
+                DesktopUiTheme.AccentCyan, 10f, 54f, 26f, pill: false, out _);
 
             Image ansCard = DesktopUiTheme.CreatePanel(
                 "RagAnswerCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
                 theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             LayoutElement ansLe = ansCard.gameObject.AddComponent<LayoutElement>();
-            ansLe.preferredHeight = 96f;
-            ansLe.minHeight = 82f;
+            ansLe.preferredHeight = 64f;
+            ansLe.minHeight = 50f;
             ansLe.flexibleHeight = 1f;
             var ansVlg = ansCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            ansVlg.padding = new RectOffset(8, 8, 5, 5);
+            ansVlg.padding = new RectOffset(8, 8, 4, 4);
             ansVlg.childForceExpandWidth = true;
             ansVlg.childForceExpandHeight = true;
             ansVlg.childControlWidth = true;
@@ -359,17 +361,17 @@ namespace JoyfulPascal.Desktop.UI
                 "Add a PDF, Markdown, text, or code doc for grounded [File §Section] study answers.",
                 10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
             v.RagAnswerText.enableAutoSizing = true;
-            v.RagAnswerText.fontSizeMin = 8.5f;
+            v.RagAnswerText.fontSizeMin = 8.2f;
             v.RagAnswerText.fontSizeMax = 10f;
             v.RagAnswerText.overflowMode = TextOverflowModes.Truncate;
 
             Image quizCard = DesktopUiTheme.CreatePanel(
                 "RagQuizCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg,
                 theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: true);
-            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 188f;
+            quizCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 166f;
             var qVlg = quizCard.gameObject.AddComponent<VerticalLayoutGroup>();
-            qVlg.padding = new RectOffset(8, 8, 5, 5);
-            qVlg.spacing = 3f;
+            qVlg.padding = new RectOffset(8, 8, 4, 4);
+            qVlg.spacing = 2f;
             qVlg.childForceExpandWidth = true;
             qVlg.childForceExpandHeight = false;
             qVlg.childControlWidth = true;
@@ -413,11 +415,11 @@ namespace JoyfulPascal.Desktop.UI
             v.QuizQuestionText.fontSizeMin = 8.2f;
             v.QuizQuestionText.fontSizeMax = 9.5f;
             v.QuizQuestionText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 36f;
+            v.QuizQuestionText.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
 
             // Optional A/B/C/D multiple-choice grading grid (populated when a quiz card is active)
             var optCol = DesktopUiTheme.CreateColumn("QuizOptionsGrid", quizCard.transform, 2f);
-            optCol.gameObject.AddComponent<LayoutElement>().preferredHeight = 42f;
+            optCol.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
             string[] prefixes = { "A", "B", "C", "D" };
             for (int row = 0; row < 2; row++)
             {
@@ -464,9 +466,10 @@ namespace JoyfulPascal.Desktop.UI
             v.QuizAnswerText.fontSizeMin = 8.0f;
             v.QuizAnswerText.fontSizeMax = 9.2f;
             v.QuizAnswerText.overflowMode = TextOverflowModes.Truncate;
-            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+            v.QuizAnswerText.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
 
-            v.TabRagBody = col.gameObject;
+            StudioStudyVaultGraphBuilder.BuildVaultGraphSubBody(tabCol, theme, v.VaultGraphView);
+            v.TabRagBody = tabCol.gameObject;
         }
 
         internal static void UpdateQuizScoreAndDueBadge(WatchAlongRagModalView v, int correct, int total, int dueCount)

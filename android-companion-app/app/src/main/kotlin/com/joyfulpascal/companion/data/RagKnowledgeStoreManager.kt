@@ -1,27 +1,57 @@
 package com.joyfulpascal.companion.data
 
+import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.joyfulpascal.companion.ai.QuantizedVector
+import com.joyfulpascal.companion.ai.StudyConceptGraph
+import com.joyfulpascal.companion.ai.StudyVaultCaps
 import kotlin.math.floor
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * Encrypted SharedPreferences store for local RAG study documents, chunks, quiz stats,
- * and remote Desktop RAG document summaries.
+ * Round 3 (#10 / U11) encrypted Study Vault manager backing up to 1,000 docs / 25,000 chunks:
+ * - On Pixel/Android devices: persists fail-closed AES-256-GCM rows inside WAL-enabled SQLite
+ *   (`rag_study_vault.db`, automatically excluded from Android backup), transparently migrating
+ *   any legacy SharedPreferences blob on first load.
+ * - In pure-JVM unit tests (where Android SQLiteOpenHelper is unmocked): persists fail-closed
+ *   encrypted sharded doc entries + encrypted manifest under SharedPreferences (`enc:v1:`).
  */
 internal class RagKnowledgeStoreManager(
   private val prefs: SharedPreferences,
   private val json: Json,
   private val cryptoManager: CryptoManager,
-  private val repoLock: Any
+  private val repoLock: Any,
+  context: Context? = null
 ) {
+
+  private val sqliteVault: RagVaultDatabaseHelper? = context?.let { RagVaultDatabaseHelper(it, json, cryptoManager) }
+  private val jvmVectorCache = HashMap<String, Map<String, QuantizedVector>>()
+  private var jvmConceptGraph: StudyConceptGraph = StudyConceptGraph()
+  private val persistedShardFingerprints = HashMap<String, Pair<String, Int>>()
+  @Volatile private var prefsDecryptBlocked: Boolean = false
+
+  @Serializable
+  private data class ShardedPrefsManifest(
+    val version: Int = 2,
+    val sharded: Boolean = true,
+    val ragChatContextEnabled: Boolean = true,
+    val quizCorrectCount: Int = 0,
+    val quizTotalCount: Int = 0,
+    val docIds: List<String> = emptyList(),
+    val syncedRemoteSummaries: List<RagDocumentSummary> = emptyList(),
+    val fsrsCards: List<FsrsCardState> = emptyList()
+  )
 
   companion object {
     private const val TAG = "RagKnowledgeStoreManager"
     const val KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED = "rag_knowledge_store_encrypted"
-    const val MAX_RAG_DOCUMENTS = 16
-    const val MAX_RAG_CHUNKS = 400
+    private const val KEY_RAG_DOC_SHARD_PREFIX = "rag_vault_doc_enc_"
+    const val MAX_RAG_DOCUMENTS = StudyVaultCaps.MAX_DOCUMENTS
+    const val MAX_RAG_CHUNKS = StudyVaultCaps.MAX_TOTAL_CHUNKS
+    const val MAX_CHUNKS_PER_DOCUMENT = StudyVaultCaps.MAX_CHUNKS_PER_DOCUMENT
     const val MAX_DOC_ID_LEN = 64
     const val MAX_FILE_NAME_LEN = 200
     const val MAX_CONTENT_HASH_LEN = 128
@@ -90,9 +120,9 @@ internal class RagKnowledgeStoreManager(
         val hash = cleanString(raw.contentHash, "", MAX_CONTENT_HASH_LEN, allowNewlines = false)
         if (hash.isNotEmpty() && !seenHashes.add(hash.lowercase())) continue
 
-        val cleanChunks = ArrayList<RagChunk>(raw.chunks.size)
+        val cleanChunks = ArrayList<RagChunk>(minOf(raw.chunks.size, MAX_CHUNKS_PER_DOCUMENT))
         for (rc in raw.chunks) {
-          if (totalChunks >= MAX_RAG_CHUNKS) break
+          if (cleanChunks.size >= MAX_CHUNKS_PER_DOCUMENT || totalChunks >= MAX_RAG_CHUNKS) break
           val text = cleanString(rc.text, "", MAX_CHUNK_TEXT_LEN, allowNewlines = true)
           if (text.isEmpty()) continue
           val fallbackChunkId = "${docId}_c${cleanChunks.size}".take(MAX_DOC_ID_LEN)
@@ -220,42 +250,195 @@ internal class RagKnowledgeStoreManager(
     }
   }
 
+  val isEncryptedSqliteActive: Boolean
+    get() = sqliteVault?.isSqliteOperational() == true
+
+  fun checkpointWalPassive(): Boolean = synchronized(repoLock) {
+    sqliteVault?.checkpointWalPassive() ?: false
+  }
+
+  fun saveDocumentVectors(docId: String, vectors: Map<String, QuantizedVector>) = synchronized(repoLock) {
+    val cleanId = cleanString(docId, "", MAX_DOC_ID_LEN, allowNewlines = false)
+    if (cleanId.isEmpty()) return@synchronized
+    when (sqliteVault?.saveDocumentVectorsIfAvailable(cleanId, vectors) ?: VaultPersistResult.SQLITE_UNAVAILABLE) {
+      VaultPersistResult.PERSISTED -> Unit
+      VaultPersistResult.ENCRYPTION_FAILED -> safeRepoLogW(TAG, "Refused vector persistence for $cleanId: encryption unavailable")
+      VaultPersistResult.SQLITE_UNAVAILABLE -> jvmVectorCache[cleanId] = HashMap(vectors)
+    }
+  }
+
+  fun loadDocumentVectors(docId: String): Map<String, QuantizedVector>? = synchronized(repoLock) {
+    val cleanId = cleanString(docId, "", MAX_DOC_ID_LEN, allowNewlines = false)
+    if (cleanId.isEmpty()) return@synchronized null
+    sqliteVault?.loadDocumentVectorsOrNull(cleanId) ?: jvmVectorCache[cleanId]
+  }
+
+  fun saveConceptGraph(graph: StudyConceptGraph) = synchronized(repoLock) {
+    when (sqliteVault?.saveConceptGraphIfAvailable(graph) ?: VaultPersistResult.SQLITE_UNAVAILABLE) {
+      VaultPersistResult.PERSISTED -> Unit
+      VaultPersistResult.ENCRYPTION_FAILED -> safeRepoLogW(TAG, "Refused concept graph persistence: encryption unavailable")
+      VaultPersistResult.SQLITE_UNAVAILABLE -> jvmConceptGraph = graph
+    }
+  }
+
+  fun loadConceptGraph(): StudyConceptGraph = synchronized(repoLock) {
+    sqliteVault?.loadConceptGraphOrNull() ?: jvmConceptGraph
+  }
+
   fun loadStore(): RagKnowledgeStore = synchronized(repoLock) { loadStoreLocked() }
 
   internal fun loadStoreLocked(): RagKnowledgeStore {
-    val encrypted = prefs.getString(KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED, null) ?: return RagKnowledgeStore()
-    return runCatching {
+    // 1. Prefer encrypted SQLite WAL vault when available on Android
+    val fromSqlite = sqliteVault?.loadStoreOrNull()
+    if (fromSqlite != null) return fromSqlite
+    // C-4: If encrypted rows exist in SQLite but hit transient Keystore failure, refuse falling through
+    if (sqliteVault?.hadEncryptedReadFailure == true) return RagKnowledgeStore()
+
+    // 2. Fallback / one-time migration from encrypted SharedPreferences (legacy inline or sharded manifest)
+    val encrypted = prefs.getString(KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED, null) ?: run {
+      prefsDecryptBlocked = false
+      return RagKnowledgeStore()
+    }
+    var readFailed = false
+    val loaded = runCatching {
       val decrypted = cryptoManager.decrypt(encrypted)
       if (cryptoManager.isEncrypted(decrypted)) {
+        readFailed = true
         RagKnowledgeStore()
+      } else if (decrypted.contains("\"sharded\":true")) {
+        val manifest = json.decodeFromString<ShardedPrefsManifest>(decrypted)
+        val docs = ArrayList<RagDocumentRecord>(manifest.docIds.size)
+        for (docId in manifest.docIds) {
+          val encDoc = prefs.getString(KEY_RAG_DOC_SHARD_PREFIX + docId, null) ?: continue
+          val decDoc = cryptoManager.decrypt(encDoc)
+          if (!cryptoManager.isEncrypted(decDoc)) {
+            runCatching { docs.add(json.decodeFromString<RagDocumentRecord>(decDoc)) }
+          }
+        }
+        sanitizeStore(
+          RagKnowledgeStore(
+            version = manifest.version,
+            ragChatContextEnabled = manifest.ragChatContextEnabled,
+            quizCorrectCount = manifest.quizCorrectCount,
+            quizTotalCount = manifest.quizTotalCount,
+            documents = docs,
+            syncedRemoteSummaries = manifest.syncedRemoteSummaries,
+            fsrsCards = manifest.fsrsCards
+          )
+        )
       } else {
         sanitizeStore(json.decodeFromString<RagKnowledgeStore>(decrypted))
       }
     }.getOrElse { e ->
-      safeRepoLogW(TAG, "Failed to decode encrypted RAG knowledge store; returning empty store", e)
+      readFailed = true
+      safeRepoLogW(TAG, "Failed to decode encrypted RAG knowledge store; locking against destructive overwrite", e)
       RagKnowledgeStore()
     }
+    prefsDecryptBlocked = readFailed
+    if (readFailed) return loaded
+
+    // Transparently migrate legacy SharedPrefs payload into encrypted SQLite WAL on device
+    if (sqliteVault != null && sqliteVault.isSqliteOperational() &&
+      (loaded.documents.isNotEmpty() || loaded.fsrsCards.isNotEmpty() || loaded.syncedRemoteSummaries.isNotEmpty())
+    ) {
+      sqliteVault.saveStoreIfAvailable(loaded)
+    }
+    return loaded
   }
 
   fun saveStore(store: RagKnowledgeStore): RagKnowledgeStore = synchronized(repoLock) {
     saveStoreLocked(store)
   }
 
+  /**
+   * C-3: Pre-encrypts ONLY the compact sharded manifest (zero monolithic chunk serialization in SharedPrefs!)
+   * so LAN sync Phase 2 stays a single lightweight commit() without OOM or clobbering sharded keys.
+   */
   internal fun encryptStoreOrThrow(store: RagKnowledgeStore): Pair<RagKnowledgeStore, String> {
     val safe = sanitizeStore(store)
-    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
-      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for RagKnowledgeStore")
+    val manifest = ShardedPrefsManifest(
+      version = safe.version,
+      sharded = true,
+      ragChatContextEnabled = safe.ragChatContextEnabled,
+      quizCorrectCount = safe.quizCorrectCount,
+      quizTotalCount = safe.quizTotalCount,
+      docIds = safe.documents.map { it.docId },
+      syncedRemoteSummaries = safe.syncedRemoteSummaries,
+      fsrsCards = safe.fsrsCards
+    )
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(manifest))
+      ?: throw IllegalStateException("Fail-closed AES-256-GCM encryption failed for RagKnowledgeStore manifest")
     return safe to encrypted
   }
 
+  internal fun prepareSqliteSyncOrNull(store: RagKnowledgeStore): PreparedRagSqliteSync? =
+    sqliteVault?.prepareSyncedMetadataAndFsrsOrNull(sanitizeStore(store))
+
+  internal fun commitSqliteSyncIfPrepared(prepared: PreparedRagSqliteSync?) {
+    if (prepared != null) {
+      sqliteVault?.commitPreparedSyncMetadataAndFsrs(prepared)
+    }
+  }
+
   internal fun saveStoreLocked(store: RagKnowledgeStore): RagKnowledgeStore {
+    if (sqliteVault?.hadEncryptedReadFailure == true || prefsDecryptBlocked) {
+      safeRepoLogW(TAG, "Refusing destructive RAG vault write while existing encrypted vault failed decryption.")
+      return store
+    }
     val safe = sanitizeStore(store)
-    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
-    if (encrypted == null) {
+    val activeIds = safe.documents.mapTo(HashSet(safe.documents.size)) { it.docId }
+    jvmVectorCache.keys.retainAll(activeIds)
+
+    // 1. Persist to encrypted SQLite WAL when available on Android device
+    if (sqliteVault != null) {
+      when (sqliteVault.saveStoreIfAvailable(safe)) {
+        VaultPersistResult.PERSISTED -> return safe
+        VaultPersistResult.ENCRYPTION_FAILED -> {
+          safeRepoLogW(TAG, "Fail-closed SQLite vault write refused: encryption unavailable")
+          return safe
+        }
+        VaultPersistResult.SQLITE_UNAVAILABLE -> { /* Fall through to sharded encrypted prefs in pure-JVM tests */ }
+      }
+    }
+
+    // 2. Sharded encrypted SharedPreferences fallback for JVM unit tests (fast at 1,000 docs / 25,000 chunks!)
+    val manifest = ShardedPrefsManifest(
+      version = safe.version,
+      sharded = true,
+      ragChatContextEnabled = safe.ragChatContextEnabled,
+      quizCorrectCount = safe.quizCorrectCount,
+      quizTotalCount = safe.quizTotalCount,
+      docIds = safe.documents.map { it.docId },
+      syncedRemoteSummaries = safe.syncedRemoteSummaries,
+      fsrsCards = safe.fsrsCards
+    )
+    val encManifest = cryptoManager.encryptOrNull(json.encodeToString(manifest))
+    if (encManifest == null) {
       safeRepoLogW(TAG, "Refusing to persist plaintext RAG knowledge store: encryption unavailable")
       return safe
     }
-    prefs.edit { putString(KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED, encrypted) }
+
+    val docsToEncrypt = ArrayList<Pair<String, String>>()
+    for (doc in safe.documents) {
+      val prev = persistedShardFingerprints[doc.docId]
+      val shardKey = KEY_RAG_DOC_SHARD_PREFIX + doc.docId
+      if (prev != null && prev.first == doc.contentHash && prev.second == doc.chunks.size && prefs.contains(shardKey)) {
+        continue
+      }
+      val encDoc = cryptoManager.encryptOrNull(json.encodeToString(doc)) ?: return safe
+      docsToEncrypt.add(shardKey to encDoc)
+    }
+
+    val staleIds = persistedShardFingerprints.keys.filter { it !in activeIds }
+    prefs.edit {
+      putString(KEY_RAG_KNOWLEDGE_STORE_ENCRYPTED, encManifest)
+      for ((k, v) in docsToEncrypt) putString(k, v)
+      for (rem in staleIds) remove(KEY_RAG_DOC_SHARD_PREFIX + rem)
+    }
+    for (doc in safe.documents) {
+      persistedShardFingerprints[doc.docId] = doc.contentHash to doc.chunks.size
+    }
+    for (rem in staleIds) persistedShardFingerprints.remove(rem)
     return safe
   }
 

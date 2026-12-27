@@ -306,7 +306,7 @@ namespace JoyfulPascal.Desktop
             CharacterRosterService = new CharacterRosterService(Storage, eventBus, clock, storageRoot, AvatarLoader, SoundscapeMixer);
             GroupChatDirectorService = new GroupChatDirectorService(CharacterRosterService, Storage, LlmProvider, VoiceManager, eventBus, clock);
             ScreenCaptureProvider = ScreenCaptureOverrideForTests ?? new Win32ScreenCaptureProvider();
-            RagStudyService = new LocalRagStudyService(Storage, LlmProvider, eventBus, clock);
+            RagStudyService = new LocalRagStudyService(Storage, LlmProvider, eventBus, clock, VramBudgetScheduler);
             WatchAlongService = new WatchAlongVlmService(
                 ScreenCaptureProvider,
                 Storage,

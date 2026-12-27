@@ -6,16 +6,26 @@ import android.provider.OpenableColumns
 import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ai.GeminiNanoEngine
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
+import com.joyfulpascal.companion.ai.StudyConceptNode
 import com.joyfulpascal.companion.ai.StudyImageDecoder
+import com.joyfulpascal.companion.ai.StudyVaultStats
 import com.joyfulpascal.companion.data.RagKnowledgeStore
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class StudyVaultUiState(
+  val stats: StudyVaultStats = StudyVaultStats(),
+  val weakestConcepts: List<StudyConceptNode> = emptyList(),
+  val lastOcrNote: String? = null
+)
 
 /**
  * Focused delegate owning offline RAG Study Vault ingestion/search/summarization/quizzing
@@ -31,8 +41,10 @@ internal class StudyCoachDelegate(
 ) {
   private var activeQuizFilterDocId: String? = null
   @Volatile private var isQuizReviewInFlight: Boolean = false
+  private val _vaultState = MutableStateFlow(StudyVaultUiState())
+  val vaultState: StateFlow<StudyVaultUiState> = _vaultState.asStateFlow()
 
-  fun applyRagStore(store: RagKnowledgeStore, statusBanner: String? = null) {
+  fun applyRagStore(store: RagKnowledgeStore, statusBanner: String? = null, ocrNote: String? = null) {
     val dueCount = ragStudyEngine.countDueCards(store)
     uiState.update {
       it.copy(
@@ -46,18 +58,48 @@ internal class StudyCoachDelegate(
         statusBannerMessage = statusBanner ?: it.statusBannerMessage
       )
     }
+    // H-5: Offload SQLite decryption + Concept Knowledge-Graph stats off the Android Main Thread
+    scope.launch(ioDispatcher) {
+      val stats = runCatching { ragStudyEngine.getVaultStats() }
+        .getOrDefault(StudyVaultStats(documentCount = store.documents.size))
+      val weakest = runCatching { ragStudyEngine.getWeakestConcepts(topN = 6) }
+        .getOrDefault(emptyList())
+      _vaultState.update {
+        it.copy(
+          stats = stats,
+          weakestConcepts = weakest,
+          lastOcrNote = ocrNote ?: it.lastOcrNote
+        )
+      }
+    }
   }
 
   fun importStudyDocument(uri: Uri) {
     scope.launch {
       uiState.update { it.copy(isRagBusy = true) }
-      val res = ragStudyEngine.ingestDocumentUri(application, uri)
+      val res = ragStudyEngine.ingestDocumentUriWithOcr(application, uri, geminiNanoEngine)
       val store = withContext(ioDispatcher) { ragStudyEngine.loadStore() }
       uiState.update { it.copy(isRagBusy = false) }
-      res.onSuccess { doc ->
-        applyRagStore(store, "Indexed '${doc.fileName}' (${doc.chunkCount} chunks)")
+      res.onSuccess { (doc, ocrCount) ->
+        val ocrSuffix = if (ocrCount > 0) " • $ocrCount OCR diagram(s)" else ""
+        applyRagStore(
+          store,
+          statusBanner = "Indexed '${doc.fileName}' (${doc.chunkCount} chunks$ocrSuffix)",
+          ocrNote = if (ocrCount > 0) "Extracted $ocrCount diagram(s) from ${doc.fileName} (untrusted RAG taint)." else null
+        )
       }.onFailure { err ->
         uiState.update { it.copy(statusBannerMessage = "Study import failed: ${err.message ?: "Unsupported file"}") }
+      }
+    }
+  }
+
+  fun drillWeakConcept(conceptId: String) {
+    scope.launch {
+      val card = withContext(ioDispatcher) { ragStudyEngine.generateQuizCardForConcept(conceptId) }
+      if (card == null) {
+        uiState.update { it.copy(statusBannerMessage = "Import study notes first to drill concept clusters.") }
+      } else {
+        uiState.update { it.copy(activeQuizCard = card, isQuizAnswerRevealed = false) }
       }
     }
   }
