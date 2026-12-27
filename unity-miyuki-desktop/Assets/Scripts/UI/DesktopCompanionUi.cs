@@ -392,6 +392,7 @@ namespace JoyfulPascal.Desktop.UI
             ctx.OnToggleVoiceLanguage = ToggleVoiceLanguage;
             ctx.OnCycleVoicePreset = CycleVoicePreset;
             ctx.OnUpdateStudioPillDockHighlights = () => _hudCtrl?.UpdateStudioPillDockHighlights();
+            ctx.OnOpenShowdownCoach = () => { SetActiveDrawer(ActiveDrawer.CreativeStudio); _creativeCtrl?.OpenShowdownCoachTab(); };
             return ctx;
         }
 

@@ -197,4 +197,13 @@ namespace JoyfulPascal.Miyuki.Core
         bool IsLivePoseOverrideActive { get; }
         bool TrySampleLivePose(out LivePoseFrame frame);
     }
+
+    /// <summary>
+    /// Optional read-only normalized upper-body pose sampler implemented by <c>MiyukiUnityBridge</c>
+    /// for Roadmap #18 (C7) Live Webcam Choreography Coach without modifying <see cref="IMiyukiAvatarPoseHost"/>.
+    /// </summary>
+    public interface IMiyukiReferencePoseSampler
+    {
+        bool TryCopyReferenceUpperBodyRotations(Dictionary<HumanBodyBones, Quaternion> dst);
+    }
 }

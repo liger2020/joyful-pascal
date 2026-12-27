@@ -825,6 +825,107 @@ data class ScrapbookState(
 }
 
 @Serializable
+data class ChoreographyCoachRecord(
+  val routineId: String = "",
+  val routineDisplayName: String = "",
+  val bestScore: Int = 0,
+  val bestAccuracy01: Float = 0f,
+  val bestMaxCombo: Int = 0,
+  val sessionsCompleted: Int = 0,
+  val lastPlayedAtUtcMs: Long = 0L,
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    private fun cleanCoachString(raw: String): String {
+      val sb = StringBuilder(minOf(raw.length, 96))
+      for (ch in raw) {
+        if (ch >= ' ' && ch != '\u007F') {
+          sb.append(ch)
+          if (sb.length >= 96) break
+        }
+      }
+      return sb.toString().trim()
+    }
+
+    fun sanitize(input: ChoreographyCoachRecord?): ChoreographyCoachRecord? {
+      if (input == null) return null
+      val rid = cleanCoachString(input.routineId)
+      if (rid.isEmpty()) return null
+      val display = cleanCoachString(input.routineDisplayName).ifEmpty { rid }
+      val safeAcc = if (input.bestAccuracy01.isFinite()) input.bestAccuracy01.coerceIn(0f, 1f) else 0f
+      return ChoreographyCoachRecord(
+        routineId = rid,
+        routineDisplayName = display,
+        bestScore = input.bestScore.coerceIn(0, 1_000_000),
+        bestAccuracy01 = safeAcc,
+        bestMaxCombo = input.bestMaxCombo.coerceIn(0, 10_000),
+        sessionsCompleted = input.sessionsCompleted.coerceIn(0, 1_000_000),
+        lastPlayedAtUtcMs = input.lastPlayedAtUtcMs.coerceAtLeast(0L),
+        updatedAtUtcMs = input.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
+  }
+}
+
+@Serializable
+data class ChoreographyCoachState(
+  val latencyOffsetMs: Int = 0,
+  val totalSessionsCompleted: Int = 0,
+  val totalPerfectBeats: Int = 0,
+  val records: List<ChoreographyCoachRecord> = emptyList(),
+  val updatedAtUtcMs: Long = 0L
+) {
+  companion object {
+    const val MAX_RECORDS = 64
+    const val MIN_LATENCY_OFFSET_MS = -250
+    const val MAX_LATENCY_OFFSET_MS = 250
+
+    fun createDefault(): ChoreographyCoachState = ChoreographyCoachState()
+
+    fun sanitize(input: ChoreographyCoachState?): ChoreographyCoachState {
+      val src = input ?: return createDefault()
+      val dedup = LinkedHashMap<String, ChoreographyCoachRecord>()
+      for (raw in src.records) {
+        val clean = ChoreographyCoachRecord.sanitize(raw) ?: continue
+        val key = clean.routineId.lowercase()
+        val existing = dedup[key]
+        if (existing == null) {
+          dedup[key] = clean
+        } else {
+          val preferCleanName = clean.updatedAtUtcMs > existing.updatedAtUtcMs ||
+            (clean.updatedAtUtcMs == existing.updatedAtUtcMs && clean.routineDisplayName > existing.routineDisplayName)
+          val canonicalId = if (clean.routineId < existing.routineId) clean.routineId else existing.routineId
+          dedup[key] = ChoreographyCoachRecord(
+            routineId = canonicalId,
+            routineDisplayName = if (preferCleanName) clean.routineDisplayName else existing.routineDisplayName,
+            bestScore = maxOf(existing.bestScore, clean.bestScore),
+            bestAccuracy01 = maxOf(existing.bestAccuracy01, clean.bestAccuracy01),
+            bestMaxCombo = maxOf(existing.bestMaxCombo, clean.bestMaxCombo),
+            sessionsCompleted = maxOf(existing.sessionsCompleted, clean.sessionsCompleted),
+            lastPlayedAtUtcMs = maxOf(existing.lastPlayedAtUtcMs, clean.lastPlayedAtUtcMs),
+            updatedAtUtcMs = maxOf(existing.updatedAtUtcMs, clean.updatedAtUtcMs)
+          )
+        }
+      }
+      val sorted = dedup.values
+        .sortedWith(
+          compareByDescending<ChoreographyCoachRecord> { it.bestScore }
+            .thenByDescending { it.updatedAtUtcMs }
+            .thenBy { it.routineId }
+        )
+        .take(MAX_RECORDS)
+      return ChoreographyCoachState(
+        latencyOffsetMs = src.latencyOffsetMs.coerceIn(MIN_LATENCY_OFFSET_MS, MAX_LATENCY_OFFSET_MS),
+        totalSessionsCompleted = src.totalSessionsCompleted.coerceIn(0, 1_000_000),
+        totalPerfectBeats = src.totalPerfectBeats.coerceIn(0, 10_000_000),
+        records = sorted,
+        updatedAtUtcMs = src.updatedAtUtcMs.coerceAtLeast(0L)
+      )
+    }
+  }
+}
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -846,7 +947,8 @@ data class CompanionSyncBundle(
   val photoWallState: PhotoWallState? = null,
   val wardrobeStudioState: WardrobeStudioState? = null,
   val socraticDebateState: SocraticDebateState? = null,
-  val scrapbookState: ScrapbookState? = null
+  val scrapbookState: ScrapbookState? = null,
+  val choreographyCoachState: ChoreographyCoachState? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

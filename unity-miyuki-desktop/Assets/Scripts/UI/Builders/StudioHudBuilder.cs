@@ -543,27 +543,29 @@ namespace JoyfulPascal.Desktop.UI
             rt.sizeDelta = new Vector2(648f, 38f);
 
             var hlg = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(8, 8, 5, 5);
-            hlg.spacing = 4f;
+            hlg.padding = new RectOffset(6, 6, 5, 5);
+            hlg.spacing = 3f;
             hlg.childAlignment = TextAnchor.MiddleCenter;
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
             hlg.childControlWidth = true;
             hlg.childControlHeight = true;
 
-            Button bCozy = DesktopUiTheme.CreateButton("DanceCozyBtn", rt, theme, "Cozy Pop", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 62f, 26f, true, out _);
-            Button bCrystal = DesktopUiTheme.CreateButton("DanceCrystalBtn", rt, theme, "Crystal Idol", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, 72f, 26f, true, out _);
-            Button bMellow = DesktopUiTheme.CreateButton("DanceMellowBtn", rt, theme, "Mellow Sway", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 10f, 74f, 26f, true, out _);
+            Button bCozy = DesktopUiTheme.CreateButton("DanceCozyBtn", rt, theme, "Cozy Pop", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.8f, 60f, 26f, true, out _);
+            Button bCrystal = DesktopUiTheme.CreateButton("DanceCrystalBtn", rt, theme, "Crystal Idol", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 9.8f, 72f, 26f, true, out _);
+            Button bMellow = DesktopUiTheme.CreateButton("DanceMellowBtn", rt, theme, "Mellow Sway", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextPrimary, 9.8f, 74f, 26f, true, out _);
             view.DanceRoutineButtons.Clear();
             view.DanceRoutineButtons["Dance_Cozy_Pop_Groove"] = bCozy;
             view.DanceRoutineButtons["Dance_Crystal_Idol_Step"] = bCrystal;
             view.DanceRoutineButtons["Dance_Mellow_Sway"] = bMellow;
 
-            view.DanceStudioOpenButton = DesktopUiTheme.CreateButton("DanceStudioOpenBtn", rt, theme, "Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 10f, 54f, 26f, true, out _);
-            view.DanceImportButton = DesktopUiTheme.CreateButton("DanceImportBtn", rt, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 10f, 78f, 26f, true, out _);
-            view.DanceStageButton = DesktopUiTheme.CreateButton("DanceStageBtn", rt, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 82f, 26f, true, out view.DanceStageLabel);
-            view.DanceMvCamButton = DesktopUiTheme.CreateButton("DanceMvCamBtn", rt, theme, "MV Cam: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 10f, 76f, 26f, true, out view.DanceMvCamLabel);
-            view.DanceExitButton = DesktopUiTheme.CreateButton("DanceExitBtn", rt, theme, "Exit", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 10f, 42f, 26f, true, out _);
+            view.DanceStudioOpenButton = DesktopUiTheme.CreateButton("DanceStudioOpenBtn", rt, theme, "Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.8f, 52f, 26f, true, out _);
+            (view.CreativeStudioView ??= new CreativeStudioModalView()).CoachView ??= new ChoreographyCoachUiView();
+            view.CreativeStudioView.CoachView.DanceBarOpenCoachButton = DesktopUiTheme.CreateButton("DanceCoachOpenBtn", rt, theme, "Coach", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 9.8f, 50f, 26f, true, out _);
+            view.DanceImportButton = DesktopUiTheme.CreateButton("DanceImportBtn", rt, theme, "+ .vrma/.vmd", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentEmerald, 9.8f, 78f, 26f, true, out _);
+            view.DanceStageButton = DesktopUiTheme.CreateButton("DanceStageBtn", rt, theme, "Stage: Open", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.8f, 82f, 26f, true, out view.DanceStageLabel);
+            view.DanceMvCamButton = DesktopUiTheme.CreateButton("DanceMvCamBtn", rt, theme, "MV Cam: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 9.8f, 76f, 26f, true, out view.DanceMvCamLabel);
+            view.DanceExitButton = DesktopUiTheme.CreateButton("DanceExitBtn", rt, theme, "Exit", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 9.8f, 40f, 26f, true, out _);
 
             view.StudioDanceBarRoot = bar.gameObject;
             view.StudioDanceBarRect = rt;

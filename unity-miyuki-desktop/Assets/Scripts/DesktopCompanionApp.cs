@@ -86,6 +86,7 @@ namespace JoyfulPascal.Desktop
         public WatchAlongVlmService WatchAlongService { get; private set; }
         public MusicVideoDirectorService MusicVideoDirectorService { get; private set; }
         public WebcamPoseMirrorService WebcamPoseMirrorService { get; private set; }
+        public ChoreographyCoachService ChoreographyCoachService { get; private set; }
         public PhotoModeDiaryService PhotoModeDiaryService { get; private set; }
         public LivingPhotoWallService LivingPhotoWallService { get; private set; }
         public LivingScrapbookService LivingScrapbookService { get; private set; }
@@ -138,6 +139,7 @@ namespace JoyfulPascal.Desktop
             WatchAlongService?.Tick(dt);
             MusicVideoDirectorService?.Tick(dt);
             WebcamPoseMirrorService?.Tick(dt);
+            ChoreographyCoachService?.Tick(dt);
             FullDuplexVoiceService?.Tick(dt);
             SingingService?.Tick(dt);
             VirtualCameraService?.Tick(dt);
@@ -316,6 +318,7 @@ namespace JoyfulPascal.Desktop
                 clock);
             MusicVideoDirectorService = new MusicVideoDirectorService(bridge, SoundscapeMixer, eventBus);
             WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock, vramScheduler: VramBudgetScheduler);
+            ChoreographyCoachService = new ChoreographyCoachService(bridge, WebcamPoseMirrorService, Storage, BondAndRoutineService, SoundscapeMixer, eventBus, clock, StoryController);
             PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
             LivingPhotoWallService = new LivingPhotoWallService(Storage, PhotoModeDiaryService, bridge, LlmProvider, BondAndRoutineService, eventBus, clock);
             LivingScrapbookService = new LivingScrapbookService(Storage, LivingPhotoWallService, StoryController, BondAndRoutineService, bridge, eventBus, clock);
@@ -386,6 +389,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(WatchAlongService);
             Context.RegisterService(MusicVideoDirectorService);
             Context.RegisterService(WebcamPoseMirrorService);
+            Context.RegisterService(ChoreographyCoachService);
             Context.RegisterService(PhotoModeDiaryService);
             Context.RegisterService(LivingPhotoWallService);
             Context.RegisterService(LivingScrapbookService);
@@ -474,6 +478,7 @@ namespace JoyfulPascal.Desktop
                         (SingingService != null && SingingService.IsSinging) ||
                         (MusicVideoDirectorService != null && (MusicVideoDirectorService.IsDirectorActive || MusicVideoDirectorService.IsExporting)) ||
                         (WebcamPoseMirrorService != null && (WebcamPoseMirrorService.IsMirrorEnabled || WebcamPoseMirrorService.IsLivePoseOverrideActive)) ||
+                        (ChoreographyCoachService != null && ChoreographyCoachService.IsActive) ||
                         (StoryController != null && StoryController.IsStoryActive) ||
                         (SocraticDebateService != null && SocraticDebateService.IsActive) ||
                         (RpsActivityService != null && RpsActivityService.IsActive) ||
@@ -593,6 +598,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(FullDuplexVoiceService);
             DisposeSafe(CreatorModPackService);
             DisposeSafe(PhotoModeDiaryService);
+            DisposeSafe(ChoreographyCoachService);
             DisposeSafe(WebcamPoseMirrorService);
             DisposeSafe(MusicVideoDirectorService);
             DisposeSafe(WatchAlongService);

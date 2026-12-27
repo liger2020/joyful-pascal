@@ -89,6 +89,7 @@ namespace JoyfulPascal.Desktop.Sync
             WardrobeStudioStateDto mergedWardrobeStudio = MergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState);
             SocraticDebateStateDto mergedSocraticDebate = MergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState);
             ScrapbookStateDto mergedScrapbook = MergeScrapbookStates(local.scrapbookState, remote.scrapbookState);
+            ChoreographyCoachStateDto mergedChoreographyCoach = MergeChoreographyCoachStates(local.choreographyCoachState, remote.choreographyCoachState);
             ReconcileScrapbookRedactions(mergedScrapbook, mergedPhotoWall, mergedBlocks, local.scrapbookState, remote.scrapbookState);
             if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && mergedDesktop != null)
             {
@@ -127,7 +128,8 @@ namespace JoyfulPascal.Desktop.Sync
                 photoWallState = mergedPhotoWall,
                 wardrobeStudioState = mergedWardrobeStudio,
                 socraticDebateState = mergedSocraticDebate,
-                scrapbookState = mergedScrapbook
+                scrapbookState = mergedScrapbook,
+                choreographyCoachState = mergedChoreographyCoach
             });
         }
 
@@ -1608,6 +1610,40 @@ namespace JoyfulPascal.Desktop.Sync
             }
 
             return changed;
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, and idempotent merge for ChoreographyCoachStateDto matching
+        /// Android LanSyncMergeEngine.mergeChoreographyCoachStates 1:1.
+        /// </summary>
+        public static ChoreographyCoachStateDto MergeChoreographyCoachStates(
+            ChoreographyCoachStateDto localState,
+            ChoreographyCoachStateDto remoteState)
+        {
+            if (localState == null && remoteState == null) return ChoreographyCoachStateDto.CreateDefault();
+            if (localState == null) return CompanionBackupSerializer.SanitizeChoreographyCoachState(remoteState);
+            if (remoteState == null) return CompanionBackupSerializer.SanitizeChoreographyCoachState(localState);
+
+            ChoreographyCoachStateDto l = CompanionBackupSerializer.SanitizeChoreographyCoachState(localState);
+            ChoreographyCoachStateDto r = CompanionBackupSerializer.SanitizeChoreographyCoachState(remoteState);
+
+            int mergedLatency;
+            if (l.updatedAtUtcMs > r.updatedAtUtcMs) mergedLatency = l.latencyOffsetMs;
+            else if (r.updatedAtUtcMs > l.updatedAtUtcMs) mergedLatency = r.latencyOffsetMs;
+            else mergedLatency = Math.Max(l.latencyOffsetMs, r.latencyOffsetMs);
+
+            var combined = new List<ChoreographyCoachRecordDto>(l.records.Count + r.records.Count);
+            combined.AddRange(l.records);
+            combined.AddRange(r.records);
+
+            return CompanionBackupSerializer.SanitizeChoreographyCoachState(new ChoreographyCoachStateDto
+            {
+                latencyOffsetMs = mergedLatency,
+                totalSessionsCompleted = Math.Max(l.totalSessionsCompleted, r.totalSessionsCompleted),
+                totalPerfectBeats = Math.Max(l.totalPerfectBeats, r.totalPerfectBeats),
+                records = combined,
+                updatedAtUtcMs = Math.Max(l.updatedAtUtcMs, r.updatedAtUtcMs)
+            });
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

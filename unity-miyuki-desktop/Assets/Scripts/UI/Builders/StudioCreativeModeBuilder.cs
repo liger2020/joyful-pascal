@@ -72,6 +72,7 @@ namespace JoyfulPascal.Desktop.UI
         public Button StageDuetManifestButton;
         public TextMeshProUGUI WebcamU5TelemetryText;
         public TextMeshProUGUI WebcamStatusText;
+        public ChoreographyCoachUiView CoachView;
 
         // Tab 2 — 4K Photo & Diary
         public Button PhotoFreezeToggleButton;
@@ -153,6 +154,8 @@ namespace JoyfulPascal.Desktop.UI
             BuildWebcamLiveBadge(badgeParent, theme, cv);
             BuildPracticeCountInBanner(contentRoot, theme, cv);
             BuildPhotoFloatingToolbar(contentRoot, theme, cv);
+            cv.CoachView ??= new ChoreographyCoachUiView();
+            StudioChoreographyCoachBuilder.BuildShowdownHudOverlay(contentRoot, theme, cv.CoachView);
         }
 
         private static void BuildWebcamLiveBadge(RectTransform parent, DesktopUiThemeResources theme, CreativeStudioModalView cv)
@@ -342,8 +345,21 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildWebcamTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)
         {
-            RectTransform col = DesktopUiTheme.CreateColumn("TabWebcamBody", parent, 5f);
-            col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            RectTransform tabCol = DesktopUiTheme.CreateColumn("TabWebcamBody", parent, 4f);
+            tabCol.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+
+            ChoreographyCoachUiView existingCoach = v.CoachView;
+            ChoreographyCoachUiView coach = StudioChoreographyCoachBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
+            if (existingCoach != null)
+            {
+                coach.ShowdownHudRoot = existingCoach.ShowdownHudRoot;
+                coach.ShowdownHudTitleText = existingCoach.ShowdownHudTitleText;
+                coach.ShowdownHudJudgmentText = existingCoach.ShowdownHudJudgmentText;
+                coach.ShowdownHudHintText = existingCoach.ShowdownHudHintText;
+                coach.ShowdownHudStopButton = existingCoach.ShowdownHudStopButton;
+                coach.DanceBarOpenCoachButton = existingCoach.DanceBarOpenCoachButton;
+            }
+            v.CoachView = coach;
 
             Image noteCard = DesktopUiTheme.CreatePanel("WebcamPrivacyCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             noteCard.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
@@ -383,7 +399,8 @@ namespace JoyfulPascal.Desktop.UI
             v.WebcamStatusText = DesktopUiTheme.CreateText("WebcamStatusText", statusCard.transform, theme, "Ready. Toggle Webcam Mirror or start Dance-With-Me Practice.", 9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
             DesktopUiTheme.StretchFill(v.WebcamStatusText.rectTransform, 8f, 6f);
 
-            v.TabWebcamBody = col.gameObject;
+            StudioChoreographyCoachBuilder.BuildCoachSubBody(tabCol, theme, v.CoachView);
+            v.TabWebcamBody = tabCol.gameObject;
         }
 
         private static void BuildPhotoTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)

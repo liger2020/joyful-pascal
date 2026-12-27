@@ -543,6 +543,16 @@ namespace JoyfulPascal.Desktop.Creative
         public WebcamMirrorState MirrorState => _mirrorState;
         public DancePracticeState PracticeState => _practiceState;
         public bool IsMirrorEnabled => _mirrorState.IsStreaming;
+        public int ActiveMirrorSessionSeq
+        {
+            get
+            {
+                lock (_mirrorGate)
+                {
+                    return _mirrorSessionSeq;
+                }
+            }
+        }
         public bool MirrorFlip
         {
             get => _mirrorState.MirrorFlip;
@@ -855,6 +865,8 @@ namespace JoyfulPascal.Desktop.Creative
                 _latestRawFrame = null;
                 _hasSmoothedFrame = false;
                 _lastSmoothedSourceTimestamp = -1L;
+                _hasCoachSmoothedFrame = false;
+                _lastCoachSmoothedTimestamp = -1L;
             }
             ReleaseVramLeaseSafe();
             _provider.Stop();
@@ -913,6 +925,77 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 SafeExecution.TryBestEffort(() => leaseToRelease.Dispose());
             }
+        }
+
+        private readonly LivePoseFrame _coachMirroredScratch = new LivePoseFrame();
+        private readonly LivePoseFrame _coachSmoothedScratch = new LivePoseFrame();
+        private bool _hasCoachSmoothedFrame;
+        private bool _lastCoachMirrorApplied = true;
+        private long _lastCoachSmoothedTimestamp = -1L;
+
+        /// <summary>
+        /// Non-destructive RAM-only peek of the latest smoothed webcam pose for Roadmap #18 (C7)
+        /// Choreography Coach Showdown while Miyuki dances the reference routine (so MiyukiUnityBridge
+        /// skips live pose override on Miyuki while the coach still receives fresh webcam frames).
+        /// Explicit <paramref name="applyMirror"/> avoids accidental double-mirroring.
+        /// </summary>
+        public bool TryPeekLatestSmoothedPose(out LivePoseFrame frame, bool applyMirror = true)
+        {
+            if (_disposed)
+            {
+                frame = null;
+                return false;
+            }
+
+            LivePoseFrame rawSnapshot;
+            lock (_mirrorGate)
+            {
+                if (!_mirrorState.IsStreaming)
+                {
+                    _hasCoachSmoothedFrame = false;
+                    frame = null;
+                    return false;
+                }
+                if (_provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+                {
+                    _latestRawFrame = dequeued;
+                }
+                rawSnapshot = _latestRawFrame;
+            }
+
+            if (rawSnapshot == null)
+            {
+                frame = null;
+                return false;
+            }
+
+            LivePoseFrame target;
+            if (applyMirror)
+            {
+                ApplySagittalMirror(rawSnapshot, _coachMirroredScratch);
+                target = _coachMirroredScratch;
+            }
+            else
+            {
+                target = rawSnapshot;
+            }
+
+            if (!_hasCoachSmoothedFrame || _lastCoachMirrorApplied != applyMirror)
+            {
+                CopyPoseFrame(target, _coachSmoothedScratch);
+                _hasCoachSmoothedFrame = true;
+                _lastCoachMirrorApplied = applyMirror;
+                _lastCoachSmoothedTimestamp = target.TimestampMs;
+            }
+            else
+            {
+                bool sameRawFrame = target.TimestampMs == _lastCoachSmoothedTimestamp && target.TimestampMs != 0L;
+                SmoothPoseFrameTowards(_coachSmoothedScratch, target, sameRawFrame ? 0.30f : 0.50f);
+                _lastCoachSmoothedTimestamp = target.TimestampMs;
+            }
+
+            frame = _coachSmoothedScratch;
+            return true;
         }
 
         public bool TrySampleLivePose(out LivePoseFrame frame)
@@ -994,7 +1077,10 @@ namespace JoyfulPascal.Desktop.Creative
             dst.LeftFootStance = src.LeftFootStance;
             dst.RightFootStance = src.RightFootStance;
             dst.BoneLocalRotations.Clear();
-            foreach (var kvp in src.BoneLocalRotations) dst.BoneLocalRotations[kvp.Key] = kvp.Value;
+            foreach (var kvp in src.BoneLocalRotations)
+            {
+                dst.BoneLocalRotations[kvp.Key] = ChoreographyCoachEvaluator.SanitizeQuaternion(kvp.Value);
+            }
             if (src.ExpressionWeights != null && src.ExpressionWeights.Count > 0)
             {
                 dst.ExpressionWeights ??= new Dictionary<string, float>(src.ExpressionWeights.Count, StringComparer.OrdinalIgnoreCase);
@@ -1055,16 +1141,18 @@ namespace JoyfulPascal.Desktop.Creative
 
             foreach (var kvp in target.BoneLocalRotations)
             {
+                Quaternion safeTarget = ChoreographyCoachEvaluator.SanitizeQuaternion(kvp.Value);
                 if (cur.BoneLocalRotations.TryGetValue(kvp.Key, out Quaternion prevQ))
                 {
-                    float angleDeg = Quaternion.Angle(prevQ, kvp.Value);
+                    Quaternion safePrev = ChoreographyCoachEvaluator.SanitizeQuaternion(prevQ);
+                    float angleDeg = Quaternion.Angle(safePrev, safeTarget);
                     // One-Euro velocity adaptation: smooth micro-jitter when still, snap quickly on fast swings
                     float rotAlpha = Mathf.Clamp(baseAlpha + (angleDeg / 45f) * 0.45f, 0.25f, 0.92f);
-                    cur.BoneLocalRotations[kvp.Key] = Quaternion.Slerp(prevQ, kvp.Value, rotAlpha);
+                    cur.BoneLocalRotations[kvp.Key] = Quaternion.Slerp(safePrev, safeTarget, rotAlpha);
                 }
                 else
                 {
-                    cur.BoneLocalRotations[kvp.Key] = kvp.Value;
+                    cur.BoneLocalRotations[kvp.Key] = safeTarget;
                 }
             }
 

@@ -297,6 +297,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(performanceTier = tier.wireToken) }
       viewportController.setPerformanceTier(tier.wireToken)
       interactivePlay.onThermalTierChanged(tier.wireToken)
+      choreographyCoach.onThermalTierChanged(tier.wireToken)
     }
   )
 
@@ -346,10 +347,24 @@ class MainScreenViewModel(
     onRecordBondInteraction = { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) },
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
+  val choreographyCoach = ChoreographyCoachDelegate(
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,
+    haptics = PixelHapticsFeedback(application.applicationContext),
+    isHapticsEnabled = { interactivePlay.state.value.hapticsEnabled },
+    isArDeskActive = { _uiState.value.settings.environmentPreset == "AR Desk Mode" || _uiState.value.isCameraActive },
+    isSevereThermal = { _uiState.value.performanceTier == "severe" },
+    isMirrored = { _uiState.value.isDanceMirrored },
+    activeTempoScale = { _uiState.value.vrmaDanceSpeed },
+    onApplyCompanionReaction = { em, g, dur, b -> setEmotion(em); if (g.isNotEmpty()) setGesture(g, dur); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } },
+    onRecordBondInteraction = { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) },
+    onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
+    onBeforeStartShowdown = { interactivePlay.setLivePracticeMirrorEnabled(false) }
+  )
   private val lanSyncDelegate = LanSyncDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, lanSyncClient = lanSyncClient,
     storyEngine = storyEngine, ragStudyEngine = ragStudyEngine, bondDelegate = bondDelegate, photoWall = photoWall,
-    wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, viewportController = viewportController, uiState = _uiState,
+    wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, choreographyCoach = choreographyCoach,
+    viewportController = viewportController, uiState = _uiState,
     onSyncWidgetSummaryCache = ::syncWidgetSummaryCache
   )
   private val audioStoryWidgetDelegate: AudioVoiceAndWidgetDelegate = AudioVoiceAndWidgetDelegate(
@@ -398,7 +413,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(isGroupDanceActive = false) }
     }
     viewportController.onSnapshotCapturedListener = { payload -> onSnapshotPayloadReceived(payload) }
-    viewportController.onViewportPausedListener = { stopDancePractice(); interactivePlay.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
+    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
     viewportController.onArWalkStateChangedListener = { st, x, z -> interactivePlay.onArWalkStateChanged(st, x, z) }
 
     viewModelScope.launch(ioDispatcher) {
@@ -449,6 +464,7 @@ class MainScreenViewModel(
       val (savedBondState, initialSlot) = bondDelegate.hydrateFromDisk(repository.loadCompanionBondState())
       interactivePlay.hydrateSettings(repository.loadMobilePlaySettings())
       audioStoryWidgetDelegate.hydrateEcoLongevityMode(repository.loadEcoLongevityEnabled())
+      choreographyCoach.hydrateFromStorage()
       val activeSplatUrl = repository.resolveActiveSplatUrl()
 
       if (!hasUserToggledSoundscape) {
@@ -913,7 +929,7 @@ class MainScreenViewModel(
     val cameraActive = if (clean == "AR Desk Mode") _uiState.value.isCameraActive else false
     _uiState.update { it.copy(settings = updated, isCameraActive = cameraActive) }
     viewportController.setEnvironmentPreset(clean)
-    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode")
+    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode")
     scheduleSaveSettings(updated)
   }
 
@@ -1088,7 +1104,7 @@ class MainScreenViewModel(
     }
     if (newSettings.environmentPreset != prev.environmentPreset) {
       viewportController.setEnvironmentPreset(newSettings.environmentPreset)
-      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode")
+      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode")
     }
     if (newSettings.workPeriod != prev.workPeriod) {
       viewportController.setWorkPeriod(newSettings.workPeriod)
@@ -1116,7 +1132,7 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
-    stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
+    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
     if (_uiState.value.isGroupDanceActive) stopGroupDance()
     if (_uiState.value.isAutoTalkEnabled) toggleSpeakingLoop()
     voiceManager.stopVoiceListening(); voiceManager.stopSpeaking()
@@ -1187,11 +1203,11 @@ class MainScreenViewModel(
   ) = soundscapeEngine.setAmbientVolumes(rain = rain, snowWind = snowWind, windChimes = windChimes, nightAmbience = nightAmbience)
 
   // Round 2.4-B Bilingual Story, 3-Day Arc & VRMA Controls (delegated to AudioVoiceAndWidgetDelegate)
-  fun startStoryEpisode(episodeId: String) = audioStoryWidgetDelegate.startStoryEpisode(episodeId)
+  fun startStoryEpisode(episodeId: String) { choreographyCoach.stopShowdown(commitResults = false); audioStoryWidgetDelegate.startStoryEpisode(episodeId) }
   fun cycleCompanionRoutineOverride() = bondDelegate.cycleRoutineOverride()
   fun recordBondInteraction(interactionKind: String) = bondDelegate.recordInteraction(interactionKind)
-  fun startTimeOfDayStory() = audioStoryWidgetDelegate.startTimeOfDayStory()
-  fun startOrResumeResearchArc() = audioStoryWidgetDelegate.startOrResumeResearchArc()
+  fun startTimeOfDayStory() { choreographyCoach.stopShowdown(commitResults = false); audioStoryWidgetDelegate.startTimeOfDayStory() }
+  fun startOrResumeResearchArc() { choreographyCoach.stopShowdown(commitResults = false); audioStoryWidgetDelegate.startOrResumeResearchArc() }
   fun selectStoryChoice(choiceIndex: Int) = audioStoryWidgetDelegate.selectStoryChoice(choiceIndex)
   fun dismissStory() = audioStoryWidgetDelegate.dismissStory()
   private fun applyStoryPresentation(presentation: StoryBeatPresentation): Unit = audioStoryWidgetDelegate.applyStoryPresentation(presentation)
@@ -1218,7 +1234,7 @@ class MainScreenViewModel(
     canonBeatLag: Float = _uiState.value.characterRoster.groupConfig.canonBeatLag
   ) = rosterAndDanceDelegate.setGroupSyncPattern(pattern, canonBeatLag)
   fun setGroupCanonBeatLag(lag: Float) = rosterAndDanceDelegate.setGroupCanonBeatLag(lag)
-  fun startGroupDance() { dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for group dance."); rosterAndDanceDelegate.startGroupDance() }
+  fun startGroupDance() { choreographyCoach.stopShowdown(commitResults = false); dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for group dance."); rosterAndDanceDelegate.startGroupDance() }
   fun stopGroupDance() = rosterAndDanceDelegate.stopGroupDance()
 
   // Release 3.0-B Offline RAG Study & Zero-Disk Vision Q&A (delegated to StudyCoachDelegate)
@@ -1241,7 +1257,7 @@ class MainScreenViewModel(
   fun setDanceMirror(mirrored: Boolean) = rosterAndDanceDelegate.setDanceMirror(mirrored)
   fun setPracticeTempo(tempo: Float) = rosterAndDanceDelegate.setPracticeTempo(tempo)
   fun startDancePractice(countInStepMs: Long = 500L) { dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for dance practice."); rosterAndDanceDelegate.startDancePractice(countInStepMs) }
-  fun stopDancePractice() { interactivePlay.setLivePracticeMirrorEnabled(false); rosterAndDanceDelegate.stopDancePractice() }
+  fun stopDancePractice() { interactivePlay.setLivePracticeMirrorEnabled(false); choreographyCoach.stopShowdown(commitResults = true); rosterAndDanceDelegate.stopDancePractice() }
   fun setPoseFrozen(frozen: Boolean) = rosterAndDanceDelegate.setPoseFrozen(frozen)
   fun snapPhotoDiaryEntry(
     customTitle: String = "",
@@ -1253,7 +1269,7 @@ class MainScreenViewModel(
   fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = creativeAndPackDelegate.loadPhotoDiaryBitmapBytes(entryId)
   fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) = creativeAndPackDelegate.onArLightEstimateChanged(luxNormalized, r, g, b)
   fun importGaussianSplatFromUri(uri: Uri) = creativeAndPackDelegate.importGaussianSplatFromUri(uri)
-  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) = creativeAndPackDelegate.startSinging(songId)
+  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) { choreographyCoach.stopShowdown(commitResults = false); creativeAndPackDelegate.startSinging(songId) }
   fun stopSinging() = creativeAndPackDelegate.stopSinging()
   fun importCreatorPackFromUri(uri: Uri) = creativeAndPackDelegate.importCreatorPackFromUri(uri)
   fun selectVoicePack(voicePresetId: String) = creativeAndPackDelegate.selectVoicePack(voicePresetId)

@@ -98,6 +98,7 @@ namespace JoyfulPascal.Desktop.Storage
             root["wardrobeStudioState"] = safe.wardrobeStudioState != null ? (object)SerializeWardrobeStudioState(safe.wardrobeStudioState) : null;
             root["socraticDebateState"] = safe.socraticDebateState != null ? (object)SerializeSocraticDebateState(safe.socraticDebateState) : null;
             root["scrapbookState"] = safe.scrapbookState != null ? (object)SerializeScrapbookState(safe.scrapbookState) : null;
+            root["choreographyCoachState"] = safe.choreographyCoachState != null ? (object)SerializeChoreographyCoachState(safe.choreographyCoachState) : null;
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -163,7 +164,8 @@ namespace JoyfulPascal.Desktop.Storage
                                         root.ContainsKey("photoWallState") ||
                                         root.ContainsKey("wardrobeStudioState") ||
                                         root.ContainsKey("socraticDebateState") ||
-                                        root.ContainsKey("scrapbookState");
+                                        root.ContainsKey("scrapbookState") ||
+                                        root.ContainsKey("choreographyCoachState");
                 if (!hasBundleContent)
                 {
                     error = "Backup JSON is missing required schemaVersion.";
@@ -200,7 +202,8 @@ namespace JoyfulPascal.Desktop.Storage
                 photoWallState = ParsePhotoWallState(GetObject(root, "photoWallState")),
                 wardrobeStudioState = ParseWardrobeStudioState(GetObject(root, "wardrobeStudioState")),
                 socraticDebateState = ParseSocraticDebateState(GetObject(root, "socraticDebateState")),
-                scrapbookState = ParseScrapbookState(GetObject(root, "scrapbookState"))
+                scrapbookState = ParseScrapbookState(GetObject(root, "scrapbookState")),
+                choreographyCoachState = ParseChoreographyCoachState(GetObject(root, "choreographyCoachState"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -288,7 +291,8 @@ namespace JoyfulPascal.Desktop.Storage
                 photoWallState = src.photoWallState != null ? SanitizePhotoWallState(src.photoWallState) : null,
                 wardrobeStudioState = src.wardrobeStudioState != null ? SanitizeWardrobeStudioState(src.wardrobeStudioState) : null,
                 socraticDebateState = src.socraticDebateState != null ? SanitizeSocraticDebateState(src.socraticDebateState) : null,
-                scrapbookState = src.scrapbookState != null ? SanitizeScrapbookState(src.scrapbookState) : null
+                scrapbookState = src.scrapbookState != null ? SanitizeScrapbookState(src.scrapbookState) : null,
+                choreographyCoachState = src.choreographyCoachState != null ? SanitizeChoreographyCoachState(src.choreographyCoachState) : null
             };
         }
 
@@ -3308,6 +3312,156 @@ namespace JoyfulPascal.Desktop.Storage
                 { "chapters", chaptersOut },
                 { "watchedAnniversaryEpisodeIds", new List<object>(safe.watchedAnniversaryEpisodeIds) },
                 { "redactedMemoryIds", new List<object>(safe.redactedMemoryIds) },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        public static ChoreographyCoachStateDto ParseChoreographyCoachState(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            var records = new List<ChoreographyCoachRecordDto>();
+            List<object> rawRecords = GetArray(obj, "records");
+            if (rawRecords != null)
+            {
+                for (int i = 0; i < rawRecords.Count; i++)
+                {
+                    if (rawRecords[i] is not Dictionary<string, object> recObj) continue;
+                    records.Add(new ChoreographyCoachRecordDto
+                    {
+                        routineId = ReadString(recObj, "routineId", string.Empty),
+                        routineDisplayName = ReadString(recObj, "routineDisplayName", string.Empty),
+                        bestScore = ReadInt(recObj, "bestScore", 0, 0, 1_000_000),
+                        bestAccuracy01 = ReadFloat(recObj, "bestAccuracy01", 0f),
+                        bestMaxCombo = ReadInt(recObj, "bestMaxCombo", 0, 0, 10_000),
+                        sessionsCompleted = ReadInt(recObj, "sessionsCompleted", 0, 0, 1_000_000),
+                        lastPlayedAtUtcMs = ReadLong(recObj, "lastPlayedAtUtcMs", 0L, 0L, long.MaxValue),
+                        updatedAtUtcMs = ReadLong(recObj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+                    });
+                }
+            }
+
+            return SanitizeChoreographyCoachState(new ChoreographyCoachStateDto
+            {
+                latencyOffsetMs = ReadInt(obj, "latencyOffsetMs", 0, -250, 250),
+                totalSessionsCompleted = ReadInt(obj, "totalSessionsCompleted", 0, 0, 1_000_000),
+                totalPerfectBeats = ReadInt(obj, "totalPerfectBeats", 0, 0, 10_000_000),
+                records = records,
+                updatedAtUtcMs = ReadLong(obj, "updatedAtUtcMs", 0L, 0L, long.MaxValue)
+            });
+        }
+
+        public static ChoreographyCoachRecordDto SanitizeChoreographyCoachRecord(ChoreographyCoachRecordDto input)
+        {
+            if (input == null) return null;
+            string rid = CleanString(input.routineId, string.Empty, 96, allowNewlines: false);
+            if (rid.Length == 0) return null;
+            string display = CleanString(input.routineDisplayName, rid, 96, allowNewlines: false);
+            return new ChoreographyCoachRecordDto
+            {
+                routineId = rid,
+                routineDisplayName = display,
+                bestScore = Math.Clamp(input.bestScore, 0, 1_000_000),
+                bestAccuracy01 = SanitizeFloat(input.bestAccuracy01, 0f, 0f, 1f),
+                bestMaxCombo = Math.Clamp(input.bestMaxCombo, 0, 10_000),
+                sessionsCompleted = Math.Clamp(input.sessionsCompleted, 0, 1_000_000),
+                lastPlayedAtUtcMs = Math.Max(0L, input.lastPlayedAtUtcMs),
+                updatedAtUtcMs = Math.Max(0L, input.updatedAtUtcMs)
+            };
+        }
+
+        public static ChoreographyCoachStateDto SanitizeChoreographyCoachState(ChoreographyCoachStateDto input)
+        {
+            ChoreographyCoachStateDto src = input ?? ChoreographyCoachStateDto.CreateDefault();
+            var dedup = new Dictionary<string, ChoreographyCoachRecordDto>(StringComparer.OrdinalIgnoreCase);
+            if (src.records != null)
+            {
+                for (int i = 0; i < src.records.Count; i++)
+                {
+                    ChoreographyCoachRecordDto clean = SanitizeChoreographyCoachRecord(src.records[i]);
+                    if (clean == null) continue;
+                    if (!dedup.TryGetValue(clean.routineId, out ChoreographyCoachRecordDto existing))
+                    {
+                        dedup[clean.routineId] = clean;
+                    }
+                    else
+                    {
+                        bool preferCleanName = clean.updatedAtUtcMs > existing.updatedAtUtcMs ||
+                            (clean.updatedAtUtcMs == existing.updatedAtUtcMs &&
+                             string.CompareOrdinal(clean.routineDisplayName, existing.routineDisplayName) > 0);
+                        string canonicalId = string.CompareOrdinal(clean.routineId, existing.routineId) < 0
+                            ? clean.routineId
+                            : existing.routineId;
+                        dedup[clean.routineId] = new ChoreographyCoachRecordDto
+                        {
+                            routineId = canonicalId,
+                            routineDisplayName = preferCleanName ? clean.routineDisplayName : existing.routineDisplayName,
+                            bestScore = Math.Max(existing.bestScore, clean.bestScore),
+                            bestAccuracy01 = Math.Max(existing.bestAccuracy01, clean.bestAccuracy01),
+                            bestMaxCombo = Math.Max(existing.bestMaxCombo, clean.bestMaxCombo),
+                            sessionsCompleted = Math.Max(existing.sessionsCompleted, clean.sessionsCompleted),
+                            lastPlayedAtUtcMs = Math.Max(existing.lastPlayedAtUtcMs, clean.lastPlayedAtUtcMs),
+                            updatedAtUtcMs = Math.Max(existing.updatedAtUtcMs, clean.updatedAtUtcMs)
+                        };
+                    }
+                }
+            }
+
+            var list = new List<ChoreographyCoachRecordDto>(dedup.Values);
+            list.Sort((a, b) =>
+            {
+                int cmp = b.bestScore.CompareTo(a.bestScore);
+                if (cmp != 0) return cmp;
+                cmp = b.updatedAtUtcMs.CompareTo(a.updatedAtUtcMs);
+                if (cmp != 0) return cmp;
+                return string.CompareOrdinal(a.routineId, b.routineId);
+            });
+            if (list.Count > ChoreographyCoachStateDto.MaxRecords)
+            {
+                list.RemoveRange(ChoreographyCoachStateDto.MaxRecords, list.Count - ChoreographyCoachStateDto.MaxRecords);
+            }
+
+            return new ChoreographyCoachStateDto
+            {
+                latencyOffsetMs = ChoreographyCoachEvaluator.ClampLatencyOffsetMs(src.latencyOffsetMs),
+                totalSessionsCompleted = Math.Clamp(src.totalSessionsCompleted, 0, 1_000_000),
+                totalPerfectBeats = Math.Clamp(src.totalPerfectBeats, 0, 10_000_000),
+                records = list,
+                updatedAtUtcMs = Math.Max(0L, src.updatedAtUtcMs)
+            };
+        }
+
+        public static Dictionary<string, object> SerializeChoreographyCoachRecord(ChoreographyCoachRecordDto input)
+        {
+            ChoreographyCoachRecordDto safe = SanitizeChoreographyCoachRecord(input);
+            if (safe == null) return null;
+            return new Dictionary<string, object>
+            {
+                { "routineId", safe.routineId },
+                { "routineDisplayName", safe.routineDisplayName },
+                { "bestScore", safe.bestScore },
+                { "bestAccuracy01", safe.bestAccuracy01 },
+                { "bestMaxCombo", safe.bestMaxCombo },
+                { "sessionsCompleted", safe.sessionsCompleted },
+                { "lastPlayedAtUtcMs", safe.lastPlayedAtUtcMs },
+                { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        public static Dictionary<string, object> SerializeChoreographyCoachState(ChoreographyCoachStateDto input)
+        {
+            ChoreographyCoachStateDto safe = SanitizeChoreographyCoachState(input);
+            var recordsOut = new List<object>(safe.records.Count);
+            for (int i = 0; i < safe.records.Count; i++)
+            {
+                Dictionary<string, object> item = SerializeChoreographyCoachRecord(safe.records[i]);
+                if (item != null) recordsOut.Add(item);
+            }
+            return new Dictionary<string, object>
+            {
+                { "latencyOffsetMs", safe.latencyOffsetMs },
+                { "totalSessionsCompleted", safe.totalSessionsCompleted },
+                { "totalPerfectBeats", safe.totalPerfectBeats },
+                { "records", recordsOut },
                 { "updatedAtUtcMs", safe.updatedAtUtcMs }
             };
         }

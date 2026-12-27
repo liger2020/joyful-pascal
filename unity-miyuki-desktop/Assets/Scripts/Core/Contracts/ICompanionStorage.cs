@@ -82,6 +82,9 @@ namespace JoyfulPascal.Desktop.Storage
         ScrapbookStateDto LoadScrapbookState();
         void SaveScrapbookState(ScrapbookStateDto state);
 
+        ChoreographyCoachStateDto LoadChoreographyCoachState();
+        void SaveChoreographyCoachState(ChoreographyCoachStateDto state);
+
         CompanionBackupBundleDto ExportBackupBundle();
         void ApplyBackupBundle(CompanionBackupBundleDto bundle);
     }

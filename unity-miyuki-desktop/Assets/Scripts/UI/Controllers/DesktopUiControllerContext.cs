@@ -58,6 +58,7 @@ namespace JoyfulPascal.Desktop.UI
         public LocalRagStudyService RagStudyService;
         public MusicVideoDirectorService MusicVideoDirectorService;
         public WebcamPoseMirrorService WebcamPoseMirrorService;
+        public ChoreographyCoachService ChoreographyCoachService;
         public PhotoModeDiaryService PhotoModeDiaryService;
         public LivingPhotoWallService LivingPhotoWallService;
         public LivingScrapbookService LivingScrapbookService;
@@ -124,6 +125,7 @@ namespace JoyfulPascal.Desktop.UI
         public Action OnToggleVoiceLanguage;
         public Action OnCycleVoicePreset;
         public Action OnUpdateStudioPillDockHighlights;
+        public Action OnOpenShowdownCoach;
 
         /// <summary>
         /// Resolves all services from <paramref name="context"/> and constructs a shared controller context.
@@ -168,6 +170,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.SocraticDebateService);
             context.TryGetService(out ctx.MusicVideoDirectorService);
             context.TryGetService(out ctx.WebcamPoseMirrorService);
+            context.TryGetService(out ctx.ChoreographyCoachService);
             context.TryGetService(out ctx.PhotoModeDiaryService);
             context.TryGetService(out ctx.LivingPhotoWallService);
             context.TryGetService(out ctx.LivingScrapbookService);

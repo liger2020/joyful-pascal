@@ -769,6 +769,7 @@ internal class ChatAndMemoryStore(
     val wardrobeStudioState = wardrobeStoreManager.loadStateLocked()
     val socraticDebateState = socraticDebateStoreManager.loadStateLocked()
     val scrapbookState = scrapbookStoreManager.loadStateLocked()
+    val choreographyCoachState = settingsStore.loadChoreographyCoachStateLocked()
 
     return CompanionSyncBundle(
       schemaVersion = 2,
@@ -790,7 +791,8 @@ internal class ChatAndMemoryStore(
       photoWallState = photoWallState,
       wardrobeStudioState = wardrobeStudioState,
       socraticDebateState = socraticDebateState,
-      scrapbookState = scrapbookState
+      scrapbookState = scrapbookState,
+      choreographyCoachState = choreographyCoachState
     )
   }
 
@@ -880,6 +882,7 @@ internal class ChatAndMemoryStore(
     val wardrobeChanged = currentLocal.wardrobeStudioState != exportedLocalBundle.wardrobeStudioState
     val debateChanged = currentLocal.socraticDebateState != exportedLocalBundle.socraticDebateState
     val scrapbookChanged = currentLocal.scrapbookState != exportedLocalBundle.scrapbookState
+    val coachChanged = currentLocal.choreographyCoachState != exportedLocalBundle.choreographyCoachState
 
     val hasLocalUpdates = newMessages.isNotEmpty() ||
       newBlocks.isNotEmpty() ||
@@ -897,7 +900,8 @@ internal class ChatAndMemoryStore(
       photoWallChanged ||
       wardrobeChanged ||
       debateChanged ||
-      scrapbookChanged
+      scrapbookChanged ||
+      coachChanged
 
     val finalBundle = if (hasLocalUpdates) {
       val catchupDelta = CompanionSyncBundle(
@@ -920,7 +924,8 @@ internal class ChatAndMemoryStore(
         photoWallState = if (photoWallChanged) currentLocal.photoWallState else null,
         wardrobeStudioState = if (wardrobeChanged) currentLocal.wardrobeStudioState else null,
         socraticDebateState = if (debateChanged) currentLocal.socraticDebateState else null,
-        scrapbookState = if (scrapbookChanged) currentLocal.scrapbookState else null
+        scrapbookState = if (scrapbookChanged) currentLocal.scrapbookState else null,
+        choreographyCoachState = if (coachChanged) currentLocal.choreographyCoachState else null
       )
       LanSyncMergeEngine.mergeBundles(merged, catchupDelta).first
     } else {
@@ -1038,6 +1043,13 @@ internal class ChatAndMemoryStore(
     if (shouldWriteScrapbook) {
       pendingPrefStrings[ScrapbookStoreManager.KEY_SCRAPBOOK_STATE_ENCRYPTED] =
         scrapbookStoreManager.encryptOrThrow(reconciledScrapbook).second
+    }
+
+    merged.choreographyCoachState?.let { incomingCoach ->
+      val existingCoach = settingsStore.loadChoreographyCoachStateLocked()
+      val mergedCoach = LanSyncMergeEngine.mergeChoreographyCoachStates(existingCoach, incomingCoach)
+      pendingPrefStrings[SettingsStore.KEY_CHOREOGRAPHY_COACH_STATE_ENCRYPTED] =
+        settingsStore.encryptChoreographyCoachStateOrThrow(mergedCoach).second
     }
 
     val currentPacks = creatorPackStoreManager.loadStoreLocked()

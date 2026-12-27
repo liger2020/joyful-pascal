@@ -85,6 +85,7 @@ fun MainScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
+  val coachState by viewModel.choreographyCoach.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
   val listState = rememberLazyListState()
@@ -161,9 +162,22 @@ fun MainScreen(
     contract = ActivityResultContracts.RequestPermission()
   ) { granted ->
     if (granted) {
+      viewModel.choreographyCoach.stopShowdown(commitResults = true)
       viewModel.interactivePlay.setLivePracticeMirrorEnabled(true)
     } else {
       viewModel.interactivePlay.onGestureMirrorError("Camera permission required for opt-in Live Practice Mirror.")
+    }
+  }
+
+  val coachPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (granted) {
+      if (state.isDancePracticeActive || state.danceCountInLabel != null) {
+        viewModel.choreographyCoach.startShowdown(state.activeVrmaDanceName ?: com.joyfulpascal.companion.camera.ChoreographyCoachEngine.ROUTINE_CRYSTAL_IDOL)
+      }
+    } else {
+      viewModel.interactivePlay.onGestureMirrorError("Camera permission required for opt-in Choreography Showdown Coach.")
     }
   }
 
@@ -211,12 +225,29 @@ fun MainScreen(
         Manifest.permission.CAMERA
       ) == PackageManager.PERMISSION_GRANTED
       if (hasCameraPerm) {
+        viewModel.choreographyCoach.stopShowdown(commitResults = true)
         viewModel.interactivePlay.setLivePracticeMirrorEnabled(true)
       } else {
         livePracticeMirrorPermissionLauncher.launch(Manifest.permission.CAMERA)
       }
     } else {
       viewModel.interactivePlay.setLivePracticeMirrorEnabled(false)
+    }
+  }
+
+  val requestShowdownCoachToggle: (Boolean) -> Unit = { enable ->
+    if (enable) {
+      val hasCameraPerm = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA
+      ) == PackageManager.PERMISSION_GRANTED
+      if (hasCameraPerm) {
+        viewModel.choreographyCoach.startShowdown(state.activeVrmaDanceName ?: com.joyfulpascal.companion.camera.ChoreographyCoachEngine.ROUTINE_CRYSTAL_IDOL)
+      } else {
+        coachPermissionLauncher.launch(Manifest.permission.CAMERA)
+      }
+    } else {
+      viewModel.choreographyCoach.stopShowdown(commitResults = true)
     }
   }
 
@@ -279,9 +310,14 @@ fun MainScreen(
       isSevereThermal = state.performanceTier == "severe",
       onGestureDetected = viewModel.interactivePlay::onGestureMirrorDetected,
       onActiveChanged = viewModel.interactivePlay::onGestureMirrorActiveChanged,
-      onError = viewModel.interactivePlay::onGestureMirrorError,
+      onError = { msg ->
+        viewModel.choreographyCoach.onCameraError()
+        viewModel.interactivePlay.onGestureMirrorError(msg)
+      },
       livePracticeMirrorEnabled = interactivePlayState.livePracticeMirrorEnabled && (state.isDancePracticeActive || state.danceCountInLabel != null),
-      onLivePoseFrame = viewModel.interactivePlay::onLivePracticeMirrorPoseFrame
+      onLivePoseFrame = viewModel.interactivePlay::onLivePracticeMirrorPoseFrame,
+      coachSampleEnabled = coachState.isActive && state.isDancePracticeActive,
+      onLivePoseSample = viewModel.choreographyCoach::onLivePoseSample
     )
 
     Column(
@@ -351,7 +387,10 @@ fun MainScreen(
               viewModel.stopDancePractice()
             },
             isLivePracticeMirrorEnabled = interactivePlayState.livePracticeMirrorEnabled,
-            onToggleLivePracticeMirror = requestLivePracticeMirrorToggle
+            onToggleLivePracticeMirror = requestLivePracticeMirrorToggle,
+            coachState = coachState,
+            onToggleShowdownCoach = requestShowdownCoachToggle,
+            onAdjustCoachLatencyMs = viewModel.choreographyCoach::adjustLatencyOffsetMs
           )
         }
 

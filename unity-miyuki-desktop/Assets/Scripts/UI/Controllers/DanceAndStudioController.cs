@@ -60,6 +60,11 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx.ResetPointerIdle();
                 _ctx.SetActiveDrawer(_ctx.ActiveDrawer == ActiveDrawer.DanceStudio ? ActiveDrawer.None : ActiveDrawer.DanceStudio);
             });
+            view.CreativeStudioView?.CoachView?.DanceBarOpenCoachButton?.onClick.AddListener(() =>
+            {
+                _ctx.ResetPointerIdle();
+                _ctx.OnOpenShowdownCoach?.Invoke();
+            });
             view.DanceStageButton?.onClick.AddListener(() => { _ctx.ResetPointerIdle(); OnToggleDanceStageClicked(); });
             view.DanceMvCamButton?.onClick.AddListener(() =>
             {

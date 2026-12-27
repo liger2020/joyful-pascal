@@ -327,6 +327,8 @@ class DataRepository(
   fun saveSocraticDebateState(state: SocraticDebateState): SocraticDebateState = socraticDebateStoreManager.saveState(state)
   fun loadScrapbookState(): ScrapbookState = scrapbookStoreManager.loadState()
   fun saveScrapbookState(state: ScrapbookState): ScrapbookState = scrapbookStoreManager.saveState(state)
+  fun loadChoreographyCoachState(): ChoreographyCoachState = settingsStore.loadChoreographyCoachState()
+  fun saveChoreographyCoachState(state: ChoreographyCoachState): ChoreographyCoachState = settingsStore.saveChoreographyCoachState(state)
   fun loadCustomAccessorySlotUrls(): Map<String, Pair<String, String>> = wardrobeStoreManager.loadCustomAccessorySlotUrls()
   suspend fun importCustomAccessoryGlb(slot: String, uri: Uri): Result<Pair<String, String>> = wardrobeStoreManager.importCustomAccessoryGlb(slot, uri)
   fun clearCustomAccessoryGlb(slot: String) = wardrobeStoreManager.clearCustomAccessoryGlb(slot)

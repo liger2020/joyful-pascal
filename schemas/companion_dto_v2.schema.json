@@ -167,6 +167,16 @@
           "type": "null"
         }
       ]
+    },
+    "choreographyCoachState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ChoreographyCoachState"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -2119,6 +2129,99 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          }
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ChoreographyCoachRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "routineId",
+        "routineDisplayName",
+        "bestScore",
+        "bestAccuracy01",
+        "bestMaxCombo",
+        "sessionsCompleted",
+        "lastPlayedAtUtcMs",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "routineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "routineDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "bestScore": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "bestAccuracy01": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "bestMaxCombo": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "sessionsCompleted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "lastPlayedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAtUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ChoreographyCoachState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "latencyOffsetMs",
+        "totalSessionsCompleted",
+        "totalPerfectBeats",
+        "records",
+        "updatedAtUtcMs"
+      ],
+      "properties": {
+        "latencyOffsetMs": {
+          "type": "integer",
+          "minimum": -250,
+          "maximum": 250
+        },
+        "totalSessionsCompleted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "totalPerfectBeats": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "records": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/ChoreographyCoachRecord"
           }
         },
         "updatedAtUtcMs": {

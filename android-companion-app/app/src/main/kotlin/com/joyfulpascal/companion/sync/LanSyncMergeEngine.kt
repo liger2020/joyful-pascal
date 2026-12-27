@@ -8,6 +8,7 @@ import com.joyfulpascal.companion.data.AssistantVaultStoreManager
 import com.joyfulpascal.companion.data.CharacterRosterEntry
 import com.joyfulpascal.companion.data.CharacterRosterStore
 import com.joyfulpascal.companion.data.ChatMessage
+import com.joyfulpascal.companion.data.ChoreographyCoachState
 import com.joyfulpascal.companion.data.CompanionBondState
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
@@ -98,6 +99,7 @@ object LanSyncMergeEngine {
     val mergedWardrobeStudio = mergeWardrobeStudioStates(local.wardrobeStudioState, remote.wardrobeStudioState)
     val mergedSocraticDebate = mergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState)
     val rawMergedScrapbook = mergeScrapbookStates(local.scrapbookState, remote.scrapbookState)
+    val mergedChoreographyCoach = mergeChoreographyCoachStates(local.choreographyCoachState, remote.choreographyCoachState)
     val (mergedScrapbook, reconciledPhotoWall) = reconcileScrapbookRedactions(
       mergedScrapbook = rawMergedScrapbook,
       mergedPhotoWall = mergedPhotoWall,
@@ -126,7 +128,8 @@ object LanSyncMergeEngine {
       photoWallState = reconciledPhotoWall,
       wardrobeStudioState = mergedWardrobeStudio,
       socraticDebateState = mergedSocraticDebate,
-      scrapbookState = mergedScrapbook
+      scrapbookState = mergedScrapbook,
+      choreographyCoachState = mergedChoreographyCoach
     )
 
     val report = LanSyncMergeReport(
@@ -1041,6 +1044,38 @@ object LanSyncMergeEngine {
         chapters = sortedChapters,
         watchedAnniversaryEpisodeIds = cappedWatched,
         redactedMemoryIds = cappedRedacted,
+        updatedAtUtcMs = maxOf(l.updatedAtUtcMs, r.updatedAtUtcMs)
+      )
+    )
+  }
+
+  /**
+   * Deterministic, commutative, associative, and idempotent join-semilattice merge
+   * for ChoreographyCoachState matching Desktop LanSyncMergeEngine.MergeChoreographyCoachStates 1:1.
+   */
+  fun mergeChoreographyCoachStates(
+    local: ChoreographyCoachState?,
+    remote: ChoreographyCoachState?
+  ): ChoreographyCoachState {
+    if (local == null && remote == null) return ChoreographyCoachState.createDefault()
+    if (local == null) return ChoreographyCoachState.sanitize(remote)
+    if (remote == null) return ChoreographyCoachState.sanitize(local)
+
+    val l = ChoreographyCoachState.sanitize(local)
+    val r = ChoreographyCoachState.sanitize(remote)
+
+    val mergedLatency = when {
+      l.updatedAtUtcMs > r.updatedAtUtcMs -> l.latencyOffsetMs
+      r.updatedAtUtcMs > l.updatedAtUtcMs -> r.latencyOffsetMs
+      else -> maxOf(l.latencyOffsetMs, r.latencyOffsetMs)
+    }
+
+    return ChoreographyCoachState.sanitize(
+      ChoreographyCoachState(
+        latencyOffsetMs = mergedLatency,
+        totalSessionsCompleted = maxOf(l.totalSessionsCompleted, r.totalSessionsCompleted),
+        totalPerfectBeats = maxOf(l.totalPerfectBeats, r.totalPerfectBeats),
+        records = l.records + r.records,
         updatedAtUtcMs = maxOf(l.updatedAtUtcMs, r.updatedAtUtcMs)
       )
     )

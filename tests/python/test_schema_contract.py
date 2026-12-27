@@ -348,6 +348,8 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "SocraticDebateTakeaway",
         "ScrapbookState",
         "ScrapbookChapter",
+        "ChoreographyCoachState",
+        "ChoreographyCoachRecord",
     ):
         out = {"object"}
     else:
@@ -1201,6 +1203,37 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_sbc_types.keys())
     )
 
+    # 9l. ChoreographyCoachState (5 fields) & ChoreographyCoachRecord (8 fields — C7 Live Webcam Choreography Coach)
+    cs_cc_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeChoreographyCoachState(")
+    )
+    cs_dto_cc_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class ChoreographyCoachStateDto")
+    )
+    kt_cc_types = _extract_kt_data_class_field_types(kt_models, "ChoreographyCoachState")
+    assert len(cs_dto_cc_types) == 5
+    assert (
+        cs_cc_ser_keys
+        == set(cs_dto_cc_types.keys())
+        == set(defs["ChoreographyCoachState"]["properties"].keys())
+        == set(kt_cc_types.keys())
+    )
+
+    cs_ccr_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeChoreographyCoachRecord(")
+    )
+    cs_dto_ccr_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class ChoreographyCoachRecordDto")
+    )
+    kt_ccr_types = _extract_kt_data_class_field_types(kt_models, "ChoreographyCoachRecord")
+    assert len(cs_dto_ccr_types) == 8
+    assert (
+        cs_ccr_ser_keys
+        == set(cs_dto_ccr_types.keys())
+        == set(defs["ChoreographyCoachRecord"]["properties"].keys())
+        == set(kt_ccr_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -1231,6 +1264,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["SocraticDebateTakeaway"]["properties"], cs_dto_sdt_types, kt_sdt_types),
         (defs["ScrapbookState"]["properties"], cs_dto_sb_types, kt_sb_types),
         (defs["ScrapbookChapter"]["properties"], cs_dto_sbc_types, kt_sbc_types),
+        (defs["ChoreographyCoachState"]["properties"], cs_dto_cc_types, kt_cc_types),
+        (defs["ChoreographyCoachRecord"]["properties"], cs_dto_ccr_types, kt_ccr_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1258,6 +1293,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert kt_bundle_types["socraticDebateState"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["socraticDebateState"], defs)
     assert kt_bundle_types["scrapbookState"].endswith("?")
+    assert kt_bundle_types["choreographyCoachState"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["choreographyCoachState"], defs)
     assert "null" in _schema_allowed_types(schema["properties"]["scrapbookState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)

@@ -41,6 +41,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string WardrobeStudioStateFileName = "wardrobe_studio_v2.dat";
         public const string SocraticDebateStateFileName = "socratic_debate_state.dat";
         public const string ScrapbookStateFileName = "scrapbook_state.dat";
+        public const string ChoreographyCoachStateFileName = "choreography_coach.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -76,7 +77,8 @@ namespace JoyfulPascal.Desktop.Storage
             PhotoWallStateFileName,
             WardrobeStudioStateFileName,
             SocraticDebateStateFileName,
-            ScrapbookStateFileName
+            ScrapbookStateFileName,
+            ChoreographyCoachStateFileName
         };
 
         private readonly object _gate = new object();
@@ -1101,6 +1103,27 @@ namespace JoyfulPascal.Desktop.Storage
             }
         }
 
+        public ChoreographyCoachStateDto LoadChoreographyCoachState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(ChoreographyCoachStateFileName, out ChoreographyCoachStateDto loaded) && loaded != null)
+                {
+                    return CompanionBackupSerializer.SanitizeChoreographyCoachState(loaded);
+                }
+                return ChoreographyCoachStateDto.CreateDefault();
+            }
+        }
+
+        public void SaveChoreographyCoachState(ChoreographyCoachStateDto state)
+        {
+            ChoreographyCoachStateDto safe = CompanionBackupSerializer.SanitizeChoreographyCoachState(state);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(ChoreographyCoachStateFileName, safe);
+            }
+        }
+
         private static CharacterRosterStoreDto CreateDefaultCharacterRosterStore(long nowMs)
         {
             var store = new CharacterRosterStoreDto { version = 1, activeCharacterId = "miyuki_primary" };
@@ -1218,7 +1241,8 @@ namespace JoyfulPascal.Desktop.Storage
                     photoWallState = LoadPhotoWallState(),
                     wardrobeStudioState = LoadWardrobeStudioState(),
                     socraticDebateState = LoadSocraticDebateState(),
-                    scrapbookState = LoadScrapbookState()
+                    scrapbookState = LoadScrapbookState(),
+                    choreographyCoachState = LoadChoreographyCoachState()
                 });
             }
         }
@@ -1243,6 +1267,7 @@ namespace JoyfulPascal.Desktop.Storage
             WardrobeStudioStateDto mergedWardrobeStudio = null;
             SocraticDebateStateDto mergedSocraticDebate = null;
             ScrapbookStateDto mergedScrapbook = null;
+            ChoreographyCoachStateDto mergedChoreographyCoach = null;
             bool ragStoreUpdated = false;
 
             lock (_gate)
@@ -1473,6 +1498,14 @@ namespace JoyfulPascal.Desktop.Storage
                     }
                 }
 
+                if (safe.choreographyCoachState != null)
+                {
+                    ChoreographyCoachStateDto existingCoach = TryReadEncryptedJson(ChoreographyCoachStateFileName, out ChoreographyCoachStateDto loadedCoach) && loadedCoach != null
+                        ? CompanionBackupSerializer.SanitizeChoreographyCoachState(loadedCoach)
+                        : ChoreographyCoachStateDto.CreateDefault();
+                    mergedChoreographyCoach = LanSyncMergeEngine.MergeChoreographyCoachStates(existingCoach, safe.choreographyCoachState);
+                }
+
                 if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && safe.desktopSettings != null)
                 {
                     safe.desktopSettings.deskKeepsakeSlot = mergedPhotoWall.activeKeepsakeSlot;
@@ -1615,6 +1648,10 @@ namespace JoyfulPascal.Desktop.Storage
                 {
                     EnqueueFile(ScrapbookStateFileName, mergedScrapbook);
                 }
+                if (mergedChoreographyCoach != null)
+                {
+                    EnqueueFile(ChoreographyCoachStateFileName, mergedChoreographyCoach);
+                }
                 if (ragStoreUpdated && updatedRagStore != null)
                 {
                     EnqueueFile(RagKnowledgeFileName, updatedRagStore);
@@ -1654,6 +1691,13 @@ namespace JoyfulPascal.Desktop.Storage
                     _eventBus?.Publish(new ScrapbookStateUpdatedEvent(
                         mergedScrapbook.Clone(),
                         "Synced Living Memory Scrapbook state.",
+                        isExternalSync: true));
+                }
+                if (mergedChoreographyCoach != null)
+                {
+                    _eventBus?.Publish(new ChoreographyCoachStateUpdatedEvent(
+                        mergedChoreographyCoach.Clone(),
+                        "Synced Choreography Coach Showdown records.",
                         isExternalSync: true));
                 }
                 if (mergedPhotoWall != null)

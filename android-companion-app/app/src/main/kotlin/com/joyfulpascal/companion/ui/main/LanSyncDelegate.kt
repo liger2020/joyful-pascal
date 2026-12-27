@@ -32,6 +32,7 @@ internal class LanSyncDelegate(
   private val wardrobe: WardrobeStudioDelegate,
   private val debate: SocraticDebateDelegate,
   private val scrapbook: LivingScrapbookDelegate,
+  private val choreographyCoach: ChoreographyCoachDelegate? = null,
   private val viewportController: VrmViewportController,
   private val uiState: MutableStateFlow<CompanionUiState>,
   private val onSyncWidgetSummaryCache: () -> Unit
@@ -146,6 +147,7 @@ internal class LanSyncDelegate(
           viewportController.setRoomRealismBlend(merged.settings.roomRealismBlend)
           wardrobe.applySyncedState(merged.wardrobeStudioState)
           debate.applySyncedState(merged.socraticDebateState)
+          choreographyCoach?.applySyncedState(merged.choreographyCoachState)
         }.onFailure { err ->
           if (err is CancellationException) throw err
           uiState.update {

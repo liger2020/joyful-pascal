@@ -18,7 +18,7 @@ namespace JoyfulPascal.Desktop.Avatar
     /// </summary>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(100)]
-    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiActivityBridgeHost, IMiyukiWardrobeBridgeHost, IMiyukiBridgeCommandTarget
+    public class MiyukiUnityBridge : MonoBehaviour, IMiyukiActivityBridgeHost, IMiyukiWardrobeBridgeHost, IMiyukiBridgeCommandTarget, IMiyukiReferencePoseSampler
     {
         public static readonly HashSet<string> ValidEmotions = MiyukiBridgeSharedHelpers.ValidEmotions;
         public static readonly HashSet<string> ValidGestures = MiyukiBridgeSharedHelpers.ValidGestures;
@@ -307,6 +307,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public ILivePoseOverrideProvider LivePoseOverrideProvider => _livePoseOverrideProvider;
         public int SpringBoneTickInterval => PoseCompositor != null ? PoseCompositor.SpringBoneTickInterval : 1;
         public void SetSpringBoneTickInterval(int interval) => PoseCompositor?.SetSpringBoneTickInterval(interval);
+        public bool TryCopyReferenceUpperBodyRotations(Dictionary<HumanBodyBones, Quaternion> dst) =>
+            PoseCompositor != null && PoseCompositor.TryCopyUpperBodyNormalizedRotations(dst, AvatarRoot != null ? AvatarRoot.transform : transform, characterAnimator, vrmInstance);
 
         private void Awake()
         {
@@ -459,7 +461,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
                 ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
                 danceController.StepDancePose(dt);
-                if (_rhythmCheerController != null && _rhythmCheerController.IsActive)
+                if (_rhythmCheerController != null && _rhythmCheerController.HasActiveFeedback)
                 {
                     _rhythmCheerController.BindControllers(danceController, backdropController);
                     _rhythmCheerController.Step(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isDanceActive: true, isAsmrHeadRest: false, viewCamera: mainCamera != null ? mainCamera : Camera.main);
@@ -558,6 +560,10 @@ namespace JoyfulPascal.Desktop.Avatar
                 {
                     _rhythmCheerController.BindControllers(danceController, backdropController);
                     _rhythmCheerController.Step(dt, rootTf, PoseCompositor, characterAnimator, vrmInstance, isDanceActive: false, isAsmrHeadRest: isAsmrHeadRest, viewCamera: mainCamera != null ? mainCamera : Camera.main);
+                }
+                else if (_rhythmCheerController != null && _rhythmCheerController.HasActiveFeedback)
+                {
+                    _rhythmCheerController.NotifyBlockedByActivity();
                 }
                 ExpressionController.StepExpressionBlending(dt, currentEmotion, isSpeaking, vrmInstance, characterMesh, characterMeshes);
                 ExpressionController.StepSaccadeMicroBlinkOverlay(ikController, currentEmotion, vrmInstance, characterMesh, characterMeshes);

@@ -481,7 +481,23 @@ namespace JoyfulPascal.Miyuki.Core
 
             if (!_isActive)
             {
-                if (_vfxRoot != null && _vfxRoot.activeSelf) _vfxRoot.SetActive(false);
+                bool hasExternalFx = _burstElapsedSec >= 0f || _winkRemainingSec > 0f || _cheerFlourishRemainingSec > 0f;
+                if (!hasExternalFx)
+                {
+                    if (_vfxRoot != null && _vfxRoot.activeSelf) _vfxRoot.SetActive(false);
+                    return;
+                }
+                _sessionElapsedSec += safeDt;
+                _judgmentDisplayAgeSec += safeDt;
+                if (_winkRemainingSec > 0f) _winkRemainingSec = Mathf.Max(0f, _winkRemainingSec - safeDt);
+                if (_cheerFlourishRemainingSec > 0f) _cheerFlourishRemainingSec = Mathf.Max(0f, _cheerFlourishRemainingSec - safeDt);
+                UpdateFacialOverlay();
+                float extFlourishW = CurrentCheerFlourishWeight;
+                if (extFlourishW > 0.005f && avatarRoot != null && poseCompositor != null)
+                {
+                    ApplyFootSafeIdolCheerFlourish(avatarRoot, poseCompositor, animator, vrmInstance, extFlourishW, isDanceActive);
+                }
+                StepStageVfxBurst(safeDt, avatarRoot, viewCamera);
                 return;
             }
 
@@ -523,7 +539,7 @@ namespace JoyfulPascal.Miyuki.Core
             SkinnedMeshRenderer[] allMeshes)
         {
             if (expressionController == null) return;
-            if (!_isActive)
+            if (!_isActive && _winkRemainingSec <= 0.01f)
             {
                 expressionController.ClearRhythmCheerWinkIfActive(vrmInstance, primaryMesh, allMeshes);
                 return;
@@ -594,6 +610,51 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             _boundBackdropController?.TriggerRhythmCheerStageBurst(_burstIntensity01, comboTier);
+        }
+
+        /// <summary>
+        /// True when either a standalone Rhythm Cheer session is active or an external C7 Choreography Coach
+        /// VFX/wink/flourish envelope is animating.
+        /// </summary>
+        public bool HasActiveFeedback =>
+            _isActive || _burstElapsedSec >= 0f || _winkRemainingSec > 0.01f || _cheerFlourishRemainingSec > 0.01f;
+
+        /// <summary>
+        /// Triggers idol winks, cheer flourishes, and additive stage sparkle bursts on behalf of
+        /// Roadmap #18 (C7) Choreography Coach Showdown without starting a standalone cheer tap session.
+        /// </summary>
+        public void TriggerExternalCoachFeedback(RhythmHitJudgment judgment, int currentCombo, Transform avatarRoot = null)
+        {
+            if (_isActive) return;
+            int tier = ResolveComboMilestoneTier(Math.Max(0, currentCombo));
+            _activeComboTier = tier;
+            _judgmentDisplayAgeSec = 0f;
+
+            bool milestone =
+                currentCombo == ComboTier1Threshold ||
+                currentCombo == ComboTier2Threshold ||
+                currentCombo == ComboTier3Threshold ||
+                (currentCombo > ComboTier3Threshold && currentCombo % 10 == 0);
+
+            if (milestone && tier > 0)
+            {
+                TriggerComboReaction(tier, avatarRoot);
+            }
+            else if (judgment == RhythmHitJudgment.Perfect)
+            {
+                float intensity = tier >= 3 ? 0.95f : (tier >= 2 ? 0.72f : (tier >= 1 ? 0.54f : 0.42f));
+                TriggerStageVfxBurst(intensity, Mathf.Max(1, tier), avatarRoot);
+                if (_winkRemainingSec <= 0.02f)
+                {
+                    TriggerWink(0.38f);
+                }
+            }
+            else if (judgment == RhythmHitJudgment.Great && tier >= 1)
+            {
+                TriggerStageVfxBurst(0.50f, tier, avatarRoot);
+            }
+
+            UpdateFacialOverlay();
         }
 
         private void SampleActiveClock(out float beatFloat, out float bpm)

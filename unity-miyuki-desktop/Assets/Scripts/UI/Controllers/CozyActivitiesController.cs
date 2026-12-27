@@ -208,6 +208,7 @@ namespace JoyfulPascal.Desktop.UI
         public bool StartRhythmCheerOnStage(float durationSec = 60f, bool enterHoloDanceIfIdle = true)
         {
             if (_ctx?.Bridge == null || IsBlockedByModeOrAsmr()) return false;
+            _ctx.ChoreographyCoachService?.StopShowdown(emitSummary: false);
             bool dancing = _ctx.Bridge.DanceController != null && _ctx.Bridge.DanceController.IsDanceActive;
             bool singing = _ctx.SingingService != null && _ctx.SingingService.IsSinging;
             if (!dancing && !singing && enterHoloDanceIfIdle && _ctx.Bridge.DanceController != null)

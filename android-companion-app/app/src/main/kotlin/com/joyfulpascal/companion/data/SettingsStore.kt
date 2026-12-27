@@ -40,6 +40,7 @@ internal class SettingsStore(
     internal const val KEY_COMPANION_BOND_STATE_ENCRYPTED = "companion_bond_state_encrypted"
     private const val KEY_MOBILE_PLAY_SETTINGS_ENCRYPTED = "mobile_play_settings_encrypted"
     private const val KEY_ECO_LONGEVITY_ENABLED = "f8_eco_longevity_enabled"
+    internal const val KEY_CHOREOGRAPHY_COACH_STATE_ENCRYPTED = "c7_choreography_coach_state_encrypted"
     internal const val MAX_DAILY_FOCUS_DAYS = 28
   }
 
@@ -246,6 +247,37 @@ internal class SettingsStore(
 
   fun saveEcoLongevityEnabled(enabled: Boolean) = synchronized(repoLock) {
     prefs.edit { putBoolean(KEY_ECO_LONGEVITY_ENABLED, enabled) }
+  }
+
+  fun loadChoreographyCoachState(): ChoreographyCoachState = synchronized(repoLock) {
+    loadChoreographyCoachStateLocked()
+  }
+
+  internal fun loadChoreographyCoachStateLocked(): ChoreographyCoachState {
+    val encrypted = prefs.getString(KEY_CHOREOGRAPHY_COACH_STATE_ENCRYPTED, null)
+      ?: return ChoreographyCoachState.createDefault()
+    return runCatching {
+      val raw = cryptoManager.decrypt(encrypted)
+      ChoreographyCoachState.sanitize(json.decodeFromString<ChoreographyCoachState>(raw))
+    }.getOrDefault(ChoreographyCoachState.createDefault())
+  }
+
+  fun saveChoreographyCoachState(state: ChoreographyCoachState): ChoreographyCoachState = synchronized(repoLock) {
+    val safe = ChoreographyCoachState.sanitize(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+    if (encrypted == null) {
+      safeRepoLogW(TAG, "Refusing to persist plaintext choreography coach state: encryption unavailable")
+      return@synchronized safe
+    }
+    prefs.edit { putString(KEY_CHOREOGRAPHY_COACH_STATE_ENCRYPTED, encrypted) }
+    safe
+  }
+
+  internal fun encryptChoreographyCoachStateOrThrow(state: ChoreographyCoachState): Pair<ChoreographyCoachState, String> {
+    val safe = ChoreographyCoachState.sanitize(state)
+    val encrypted = cryptoManager.encryptOrNull(json.encodeToString(safe))
+      ?: throw IllegalStateException("Encryption unavailable for choreography coach state")
+    return safe to encrypted
   }
 
   internal fun saveCompanionBondStateLocked(state: CompanionBondState) {

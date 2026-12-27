@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "feature": "C7_LiveWebcamChoreographyCoach",
+  "thresholds": {
+    "perfectMinSimilarity": 0.88,
+    "greatMinSimilarity": 0.74,
+    "goodMinSimilarity": 0.58,
+    "limbHintThreshold": 0.78,
+    "minLatencyOffsetMs": -250,
+    "maxLatencyOffsetMs": 250,
+    "defaultSessionDurationSec": 60,
+    "minSessionDurationSec": 20,
+    "maxSessionDurationSec": 180
+  },
+  "upperBodyBoneWeights": {
+    "LeftUpperArm": 0.20,
+    "RightUpperArm": 0.20,
+    "LeftLowerArm": 0.14,
+    "RightLowerArm": 0.14,
+    "Spine": 0.10,
+    "Chest": 0.10,
+    "Head": 0.06,
+    "LeftHand": 0.03,
+    "RightHand": 0.03
+  },
+  "angleCosineVectors": [
+    {
+      "id": "exact_match_0deg",
+      "userQuat": [0.0, 0.0, 0.0, 1.0],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 1.0
+    },
+    {
+      "id": "antipodal_quaternion_same_rotation",
+      "userQuat": [0.0, 0.0, 0.0, -1.0],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 1.0
+    },
+    {
+      "id": "small_20deg_z_deviation",
+      "userQuat": [0.0, 0.0, 0.17364818, 0.98480775],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 0.939693
+    },
+    {
+      "id": "moderate_40deg_z_deviation",
+      "userQuat": [0.0, 0.0, 0.34202014, 0.93969262],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 0.766044
+    },
+    {
+      "id": "borderline_50deg_z_deviation",
+      "userQuat": [0.0, 0.0, 0.42261826, 0.90630779],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 0.642788
+    },
+    {
+      "id": "large_75deg_miss",
+      "userQuat": [0.0, 0.0, 0.60876143, 0.79335334],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 0.258819
+    },
+    {
+      "id": "obtuse_120deg_clamped_zero",
+      "userQuat": [0.0, 0.0, 0.86602540, 0.50000000],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 0.0
+    },
+    {
+      "id": "zero_norm_sanitized_to_identity",
+      "userQuat": [0.0, 0.0, 0.0, 0.0],
+      "refQuat": [0.0, 0.0, 0.0, 1.0],
+      "expectedSimilarity": 1.0
+    }
+  ],
+  "poseEvaluationVectors": [
+    {
+      "id": "perfect_identical_upper_body",
+      "userPose": {
+        "LeftUpperArm": [0.0, 0.0, -0.38268343, 0.92387953],
+        "RightUpperArm": [0.0, 0.0, 0.38268343, 0.92387953],
+        "LeftLowerArm": [0.0, 0.25881905, 0.0, 0.96592583],
+        "RightLowerArm": [0.0, -0.25881905, 0.0, 0.96592583],
+        "Spine": [0.0, 0.0, 0.04361939, 0.99904822],
+        "Chest": [0.0, 0.0, 0.04361939, 0.99904822],
+        "Head": [0.0, 0.08715574, 0.0, 0.99619470],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "refPose": {
+        "LeftUpperArm": [0.0, 0.0, -0.38268343, 0.92387953],
+        "RightUpperArm": [0.0, 0.0, 0.38268343, 0.92387953],
+        "LeftLowerArm": [0.0, 0.25881905, 0.0, 0.96592583],
+        "RightLowerArm": [0.0, -0.25881905, 0.0, 0.96592583],
+        "Spine": [0.0, 0.0, 0.04361939, 0.99904822],
+        "Chest": [0.0, 0.0, 0.04361939, 0.99904822],
+        "Head": [0.0, 0.08715574, 0.0, 0.99619470],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "expectedSimilarityMin": 0.999,
+      "expectedSimilarityMax": 1.0,
+      "expectedJudgment": "Perfect",
+      "expectedWeakestLimb": "None"
+    },
+    {
+      "id": "left_arm_off_90deg_great_with_left_arm_hint",
+      "userPose": {
+        "LeftUpperArm": [0.0, 0.0, 0.70710678, 0.70710678],
+        "RightUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "LeftLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "RightLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "Spine": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [0.0, 0.0, 0.0, 1.0],
+        "Head": [0.0, 0.0, 0.0, 1.0],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "refPose": {
+        "LeftUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "RightUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "LeftLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "RightLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "Spine": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [0.0, 0.0, 0.0, 1.0],
+        "Head": [0.0, 0.0, 0.0, 1.0],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "expectedSimilarityMin": 0.799,
+      "expectedSimilarityMax": 0.801,
+      "expectedJudgment": "Great",
+      "expectedWeakestLimb": "LeftArm"
+    },
+    {
+      "id": "both_arms_off_90deg_good_boundary",
+      "userPose": {
+        "LeftUpperArm": [0.0, 0.0, 0.70710678, 0.70710678],
+        "RightUpperArm": [0.0, 0.0, -0.70710678, 0.70710678],
+        "LeftLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "RightLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "Spine": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [0.0, 0.0, 0.0, 1.0],
+        "Head": [0.0, 0.0, 0.0, 1.0],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "refPose": {
+        "LeftUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "RightUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "LeftLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "RightLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "Spine": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [0.0, 0.0, 0.0, 1.0],
+        "Head": [0.0, 0.0, 0.0, 1.0],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "expectedSimilarityMin": 0.599,
+      "expectedSimilarityMax": 0.601,
+      "expectedJudgment": "Good",
+      "expectedWeakestLimb": "LeftArm"
+    },
+    {
+      "id": "arms_and_forearms_off_90deg_miss",
+      "userPose": {
+        "LeftUpperArm": [0.0, 0.0, 0.70710678, 0.70710678],
+        "RightUpperArm": [0.0, 0.0, -0.70710678, 0.70710678],
+        "LeftLowerArm": [0.0, 0.70710678, 0.0, 0.70710678],
+        "RightLowerArm": [0.0, -0.70710678, 0.0, 0.70710678],
+        "Spine": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [0.0, 0.0, 0.0, 1.0],
+        "Head": [0.0, 0.0, 0.0, 1.0],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "refPose": {
+        "LeftUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "RightUpperArm": [0.0, 0.0, 0.0, 1.0],
+        "LeftLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "RightLowerArm": [0.0, 0.0, 0.0, 1.0],
+        "Spine": [0.0, 0.0, 0.0, 1.0],
+        "Chest": [0.0, 0.0, 0.0, 1.0],
+        "Head": [0.0, 0.0, 0.0, 1.0],
+        "LeftHand": [0.0, 0.0, 0.0, 1.0],
+        "RightHand": [0.0, 0.0, 0.0, 1.0]
+      },
+      "expectedSimilarityMin": 0.319,
+      "expectedSimilarityMax": 0.321,
+      "expectedJudgment": "Miss",
+      "expectedWeakestLimb": "LeftArm"
+    }
+  ],
+  "latencyOffsetVectors": [
+    {
+      "id": "zero_offset_120bpm",
+      "beatFloat": 8.0,
+      "bpm": 120.0,
+      "latencyOffsetMs": 0,
+      "expectedEffectiveBeat": 8.0
+    },
+    {
+      "id": "positive_125ms_delay_120bpm",
+      "beatFloat": 8.0,
+      "bpm": 120.0,
+      "latencyOffsetMs": 125,
+      "expectedEffectiveBeat": 7.75
+    },
+    {
+      "id": "negative_250ms_advance_120bpm",
+      "beatFloat": 8.0,
+      "bpm": 120.0,
+      "latencyOffsetMs": -250,
+      "expectedEffectiveBeat": 8.5
+    },
+    {
+      "id": "clamped_out_of_range_500ms",
+      "beatFloat": 4.0,
+      "bpm": 120.0,
+      "latencyOffsetMs": 500,
+      "expectedEffectiveBeat": 3.5
+    }
+  ],
+  "bondXpVectors": [
+    { "id": "zero_beats", "totalScore": 0, "maxCombo": 0, "accuracy01": 0.0, "totalBeats": 0, "expectedXp": 0 },
+    { "id": "casual_session", "totalScore": 600, "maxCombo": 4, "accuracy01": 0.65, "totalBeats": 12, "expectedXp": 18 },
+    { "id": "solid_combo12", "totalScore": 2400, "maxCombo": 12, "accuracy01": 0.85, "totalBeats": 24, "expectedXp": 33 },
+    { "id": "idol_perfect_streak", "totalScore": 8000, "maxCombo": 28, "accuracy01": 0.98, "totalBeats": 32, "expectedXp": 45 }
+  ]
+}

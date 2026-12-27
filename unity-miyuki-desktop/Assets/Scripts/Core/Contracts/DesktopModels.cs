@@ -1181,6 +1181,77 @@ namespace JoyfulPascal.Desktop.Storage
         public WardrobeStudioStateDto wardrobeStudioState = WardrobeStudioStateDto.CreateDefault();
         public SocraticDebateStateDto socraticDebateState = SocraticDebateStateDto.CreateDefault();
         public ScrapbookStateDto scrapbookState = ScrapbookStateDto.CreateDefault();
+        public ChoreographyCoachStateDto choreographyCoachState = ChoreographyCoachStateDto.CreateDefault();
+    }
+
+    /// <summary>
+    /// Per-routine personal best record for Roadmap #18 (C7) Live Webcam Choreography Coach &amp; Rhythm Showdown.
+    /// Matches Android CompanionModels.ChoreographyCoachRecord 1:1 (8 fields).
+    /// </summary>
+    [Serializable]
+    public sealed class ChoreographyCoachRecordDto
+    {
+        public string routineId = string.Empty;
+        public string routineDisplayName = string.Empty;
+        public int bestScore;
+        public float bestAccuracy01;
+        public int bestMaxCombo;
+        public int sessionsCompleted;
+        public long lastPlayedAtUtcMs;
+        public long updatedAtUtcMs;
+
+        public ChoreographyCoachRecordDto Clone()
+        {
+            return new ChoreographyCoachRecordDto
+            {
+                routineId = routineId,
+                routineDisplayName = routineDisplayName,
+                bestScore = bestScore,
+                bestAccuracy01 = bestAccuracy01,
+                bestMaxCombo = bestMaxCombo,
+                sessionsCompleted = sessionsCompleted,
+                lastPlayedAtUtcMs = lastPlayedAtUtcMs,
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+        }
+    }
+
+    /// <summary>
+    /// Encrypted synced state for Roadmap #18 (C7) Live Webcam Choreography Coach &amp; Rhythm Showdown.
+    /// Matches Android CompanionModels.ChoreographyCoachState 1:1 (5 fields).
+    /// </summary>
+    [Serializable]
+    public sealed class ChoreographyCoachStateDto
+    {
+        public const int MaxRecords = 64;
+
+        public int latencyOffsetMs;
+        public int totalSessionsCompleted;
+        public int totalPerfectBeats;
+        public List<ChoreographyCoachRecordDto> records = new List<ChoreographyCoachRecordDto>();
+        public long updatedAtUtcMs;
+
+        public static ChoreographyCoachStateDto CreateDefault() => new ChoreographyCoachStateDto();
+
+        public ChoreographyCoachStateDto Clone()
+        {
+            var copy = new ChoreographyCoachStateDto
+            {
+                latencyOffsetMs = latencyOffsetMs,
+                totalSessionsCompleted = totalSessionsCompleted,
+                totalPerfectBeats = totalPerfectBeats,
+                records = new List<ChoreographyCoachRecordDto>(records != null ? records.Count : 0),
+                updatedAtUtcMs = updatedAtUtcMs
+            };
+            if (records != null)
+            {
+                for (int i = 0; i < records.Count; i++)
+                {
+                    if (records[i] != null) copy.records.Add(records[i].Clone());
+                }
+            }
+            return copy;
+        }
     }
 
     /// <summary>
@@ -1358,6 +1429,26 @@ namespace JoyfulPascal.Desktop.Storage
 
         public ScrapbookStateUpdatedEvent(
             ScrapbookStateDto state,
+            string statusNote = null,
+            bool isExternalSync = false)
+        {
+            State = state;
+            StatusNote = statusNote ?? string.Empty;
+            IsExternalSync = isExternalSync;
+        }
+    }
+
+    /// <summary>
+    /// Published on CompanionEventBus when Live Webcam Choreography Coach &amp; Rhythm Showdown state updates or syncs.
+    /// </summary>
+    public readonly struct ChoreographyCoachStateUpdatedEvent
+    {
+        public readonly ChoreographyCoachStateDto State;
+        public readonly string StatusNote;
+        public readonly bool IsExternalSync;
+
+        public ChoreographyCoachStateUpdatedEvent(
+            ChoreographyCoachStateDto state,
             string statusNote = null,
             bool isExternalSync = false)
         {

@@ -464,12 +464,14 @@ class OnDeviceGestureMirrorController(
   private val onGestureDetected: (GestureMirrorDetection) -> Unit,
   private val onActiveChanged: (Boolean) -> Unit = {},
   private val onError: (String) -> Unit = {},
-  private val onLivePoseFrame: ((String) -> Unit)? = null
+  private val onLivePoseFrame: ((String) -> Unit)? = null,
+  private val onLivePoseSample: ((LiveMirrorPoseSample) -> Unit)? = null
 ) : LifecycleEventObserver {
 
   private val lock = Any()
   @Volatile private var userOptedIn: Boolean = false
   @Volatile private var livePracticeMirrorOptedIn: Boolean = false
+  @Volatile private var coachSampleOptedIn: Boolean = false
   @Volatile private var isArDeskActive: Boolean = false
   @Volatile private var isSevereThermal: Boolean = false
   @Volatile private var isResumed: Boolean = false
@@ -480,11 +482,13 @@ class OnDeviceGestureMirrorController(
     userOptedIn: Boolean,
     isArDeskActive: Boolean,
     isSevereThermal: Boolean,
-    livePracticeMirrorOptedIn: Boolean = false
+    livePracticeMirrorOptedIn: Boolean = false,
+    coachSampleOptedIn: Boolean = false
   ) {
     synchronized(lock) {
       this.userOptedIn = userOptedIn
       this.livePracticeMirrorOptedIn = livePracticeMirrorOptedIn
+      this.coachSampleOptedIn = coachSampleOptedIn
       this.isArDeskActive = isArDeskActive
       this.isSevereThermal = isSevereThermal
     }
@@ -509,7 +513,7 @@ class OnDeviceGestureMirrorController(
 
   private fun reconcile() {
     val shouldRun = synchronized(lock) {
-      (userOptedIn || livePracticeMirrorOptedIn) && !isArDeskActive && !isSevereThermal && isResumed
+      (userOptedIn || livePracticeMirrorOptedIn || coachSampleOptedIn) && !isArDeskActive && !isSevereThermal && isResumed
     }
     if (shouldRun) {
       startIfNeeded()
@@ -524,24 +528,31 @@ class OnDeviceGestureMirrorController(
       analyzer.reset()
       val started = backend.start(
         onLumaFrame = { luma, w, h, ts ->
-          val (detection, liveJson) = synchronized(lock) {
+          val (detection, liveSample, emitLiveJson) = synchronized(lock) {
             if (!isRunning) {
-              null to null
+              Triple(null, null, false)
             } else {
               val det = if (userOptedIn) analyzer.analyzeLumaFrame(luma, w, h, ts) else null
-              val poseJson = if (livePracticeMirrorOptedIn && onLivePoseFrame != null) {
-                analyzer.analyzeLivePracticeMirrorFrame(luma, w, h, ts)?.toLivePoseJson()
+              val needSample = (livePracticeMirrorOptedIn && onLivePoseFrame != null) ||
+                (coachSampleOptedIn && onLivePoseSample != null)
+              val sample = if (needSample) {
+                analyzer.analyzeLivePracticeMirrorFrame(luma, w, h, ts)
               } else {
                 null
               }
-              det to poseJson
+              Triple(det, sample, livePracticeMirrorOptedIn && onLivePoseFrame != null)
             }
           }
           if (detection != null) {
             onGestureDetected(detection)
           }
-          if (liveJson != null) {
-            onLivePoseFrame?.invoke(liveJson)
+          if (liveSample != null) {
+            if (coachSampleOptedIn) {
+              onLivePoseSample?.invoke(liveSample)
+            }
+            if (emitLiveJson) {
+              onLivePoseFrame?.invoke(liveSample.toLivePoseJson())
+            }
           }
         },
         onActiveChanged = { active ->
@@ -583,7 +594,9 @@ fun FrontCameraGestureMirrorEffect(
   onActiveChanged: (Boolean) -> Unit,
   onError: (String) -> Unit,
   livePracticeMirrorEnabled: Boolean = false,
-  onLivePoseFrame: ((String) -> Unit)? = null
+  onLivePoseFrame: ((String) -> Unit)? = null,
+  coachSampleEnabled: Boolean = false,
+  onLivePoseSample: ((LiveMirrorPoseSample) -> Unit)? = null
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -591,6 +604,7 @@ fun FrontCameraGestureMirrorEffect(
   val currentOnActive by rememberUpdatedState(onActiveChanged)
   val currentOnError by rememberUpdatedState(onError)
   val currentOnLivePose by rememberUpdatedState(onLivePoseFrame)
+  val currentOnLiveSample by rememberUpdatedState(onLivePoseSample)
 
   val controller = remember(context) {
     OnDeviceGestureMirrorController(
@@ -598,16 +612,18 @@ fun FrontCameraGestureMirrorEffect(
       onGestureDetected = { currentOnGesture(it) },
       onActiveChanged = { currentOnActive(it) },
       onError = { currentOnError(it) },
-      onLivePoseFrame = { json -> currentOnLivePose?.invoke(json) }
+      onLivePoseFrame = { json -> currentOnLivePose?.invoke(json) },
+      onLivePoseSample = { sample -> currentOnLiveSample?.invoke(sample) }
     )
   }
 
-  LaunchedEffect(controller, enabled, livePracticeMirrorEnabled, isArDeskActive, isSevereThermal) {
+  LaunchedEffect(controller, enabled, livePracticeMirrorEnabled, coachSampleEnabled, isArDeskActive, isSevereThermal) {
     controller.updateState(
       userOptedIn = enabled,
       isArDeskActive = isArDeskActive,
       isSevereThermal = isSevereThermal,
-      livePracticeMirrorOptedIn = livePracticeMirrorEnabled
+      livePracticeMirrorOptedIn = livePracticeMirrorEnabled,
+      coachSampleOptedIn = coachSampleEnabled
     )
   }
 

@@ -1531,6 +1531,46 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        /// <summary>
+        /// Exact inverse of <see cref="ApplyVrmaBoneNormalizedRotation"/> / <see cref="ApplyDanceBoneNormalizedRotation"/>
+        /// in the canonical VRMA T-pose coordinate basis (falling back to rest pose when no skeleton T-pose exists)
+        /// for the 9 upper-body bones evaluated by <see cref="ChoreographyCoachEvaluator"/>. Zero per-call allocations.
+        /// </summary>
+        public bool TryCopyUpperBodyNormalizedRotations(
+            Dictionary<HumanBodyBones, Quaternion> dst,
+            Transform rootTf,
+            Animator characterAnimator,
+            Vrm10Instance vrmInstance)
+        {
+            if (dst == null) return false;
+            dst.Clear();
+            EnsureVrmaTPoseCache(rootTf, characterAnimator);
+            int copied = 0;
+            for (int i = 0; i < ChoreographyCoachEvaluator.UpperBodyBones.Length; i++)
+            {
+                HumanBodyBones boneId = ChoreographyCoachEvaluator.UpperBodyBones[i].Bone;
+                Transform bone = GetHumanoidBoneTransform(boneId, characterAnimator, vrmInstance);
+                if (bone == null) continue;
+
+                Quaternion normalized;
+                if ((_vrmaTPoseByTransform != null && _vrmaTPoseByTransform.TryGetValue(bone, out MiyukiBoneRestPose basis)) ||
+                    _restPoseByTransform.TryGetValue(bone, out basis))
+                {
+                    Quaternion localDelta = Quaternion.Inverse(basis.localRotation) * bone.localRotation;
+                    normalized = ChoreographyCoachEvaluator.SanitizeQuaternion(
+                        basis.initWorldRotation * localDelta * Quaternion.Inverse(basis.initWorldRotation));
+                }
+                else
+                {
+                    normalized = ChoreographyCoachEvaluator.SanitizeQuaternion(bone.localRotation);
+                }
+
+                dst[boneId] = normalized;
+                copied++;
+            }
+            return copied > 0;
+        }
+
         private void EnsureVrmaTPoseCache(Transform rootTf, Animator characterAnimator)
         {
             if (_vrmaTPoseCacheBuilt) return;

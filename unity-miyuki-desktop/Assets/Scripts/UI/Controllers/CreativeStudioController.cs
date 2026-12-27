@@ -21,6 +21,7 @@ namespace JoyfulPascal.Desktop.UI
         private DesktopUiControllerContext _ctx;
         private CreativePhotoDiarySection _photoSection;
         private CreativeBroadcastModPackSection _broadcastSection;
+        private CreativeChoreographyCoachSection _coachSection;
         private readonly List<Action> _busUnsubs = new List<Action>(4);
         private int _activeTab;
         private bool _isRecording;
@@ -38,6 +39,7 @@ namespace JoyfulPascal.Desktop.UI
             _ctx = context;
             _photoSection = new CreativePhotoDiarySection(_ctx);
             _broadcastSection = new CreativeBroadcastModPackSection(_ctx);
+            _coachSection = new CreativeChoreographyCoachSection(_ctx);
             CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
             if (v == null) return;
 
@@ -64,7 +66,8 @@ namespace JoyfulPascal.Desktop.UI
             v.MvExportMp4Button?.onClick.AddListener(() => OnExportMp4ClickedAsync().SafeFireAndForget(nameof(OnExportMp4ClickedAsync)));
             v.MvCancelExportButton?.onClick.AddListener(() => _ctx.MusicVideoDirectorService?.CancelExport());
 
-            // Tab 1 — Webcam & Practice
+            // Tab 1 — Webcam, Practice & C7 Showdown Coach
+            _coachSection.Bind(v);
             v.WebcamMirrorToggleButton?.onClick.AddListener(() => OnToggleWebcamMirrorClickedAsync().SafeFireAndForget(nameof(OnToggleWebcamMirrorClickedAsync)));
             v.WebcamFlipToggleButton?.onClick.AddListener(OnToggleMirrorFlipClicked);
             v.PracticeStartButton?.onClick.AddListener(OnTogglePracticeClicked);
@@ -123,6 +126,7 @@ namespace JoyfulPascal.Desktop.UI
 
             SyncMvTab(v);
             SyncWebcamAndPracticeTab(v);
+            _coachSection?.SyncControls(v);
             _photoSection?.SyncPhotoControls(rebuildDiary: false);
             _broadcastSection?.SyncAll(rebuildPacks: false);
             _ctx.UpdateStudioPillDockHighlights();
@@ -158,6 +162,7 @@ namespace JoyfulPascal.Desktop.UI
                 _broadcastSection?.SyncAudioStemControlsThrottled(dt);
             }
 
+            _coachSection?.Tick(v);
             WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
             if (wm == null) return;
 
@@ -202,10 +207,13 @@ namespace JoyfulPascal.Desktop.UI
             else if (_activeTab == 3) _broadcastSection?.OnTabActivated();
         }
 
+        public void OpenShowdownCoachTab() { SelectTab(1); _coachSection?.SetCoachModeVisible(true); }
+
         public void Dispose()
         {
             for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
             _busUnsubs.Clear();
+            _coachSection?.Dispose(); _coachSection = null;
             _broadcastSection?.Dispose();
             _broadcastSection = null;
             _photoSection?.Dispose();
@@ -299,6 +307,7 @@ namespace JoyfulPascal.Desktop.UI
 
         private void SyncWebcamAndPracticeTab(CreativeStudioModalView v)
         {
+            _coachSection?.Tick(v);
             WebcamPoseMirrorService wm = _ctx.WebcamPoseMirrorService;
             if (wm == null) return;
 

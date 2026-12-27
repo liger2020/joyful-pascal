@@ -234,6 +234,52 @@ namespace JoyfulPascal.Miyuki.Core
         // Dance mode always drives facial state (either from external morph/VRMA tracks or the procedural smile/blink/lip overlay).
         public bool ControlsFacialExpressions => isDanceActive;
 
+        /// <summary>
+        /// Copies Miyuki's current reference upper-body normalized rotations into <paramref name="dst"/>
+        /// for Roadmap #18 (C7) Choreography Coach scoring across BuiltIn, VMD, VRMA, and CustomChoreography routines.
+        /// Zero-allocation when <paramref name="dst"/> is pre-allocated by the caller.
+        /// </summary>
+        public bool TryCopyReferenceNormalizedRotations(Dictionary<HumanBodyBones, Quaternion> dst)
+        {
+            if (dst == null) return false;
+            dst.Clear();
+
+            if (PoseHost is IMiyukiReferencePoseSampler sampler && sampler.TryCopyReferenceUpperBodyRotations(dst))
+            {
+                return true;
+            }
+
+            if (_activeKind == DanceRoutineKind.ExternalVmd && _vmdPoseScratch.BoneLocalRotationsCharSpace != null &&
+                _vmdPoseScratch.BoneLocalRotationsCharSpace.Count > 0)
+            {
+                for (int i = 0; i < ChoreographyCoachEvaluator.UpperBodyBones.Length; i++)
+                {
+                    HumanBodyBones boneId = ChoreographyCoachEvaluator.UpperBodyBones[i].Bone;
+                    if (_vmdPoseScratch.BoneLocalRotationsCharSpace.TryGetValue(boneId, out Quaternion rot))
+                    {
+                        dst[boneId] = ChoreographyCoachEvaluator.SanitizeQuaternion(rot);
+                    }
+                }
+                if (dst.Count > 0) return true;
+            }
+
+            if (_activeKind == DanceRoutineKind.ExternalVrma && _vrmaRotScratch.Count > 0)
+            {
+                for (int i = 0; i < ChoreographyCoachEvaluator.UpperBodyBones.Length; i++)
+                {
+                    HumanBodyBones boneId = ChoreographyCoachEvaluator.UpperBodyBones[i].Bone;
+                    if (_vrmaRotScratch.TryGetValue(boneId, out Quaternion rot))
+                    {
+                        dst[boneId] = ChoreographyCoachEvaluator.SanitizeQuaternion(rot);
+                    }
+                }
+                if (dst.Count > 0) return true;
+            }
+
+            ChoreographyCoachEvaluator.SampleBuiltInBeatReferencePose(activeRoutineId, CurrentBeatIndex, dst);
+            return dst.Count > 0;
+        }
+
         private void Awake()
         {
             ResolveReferences();
