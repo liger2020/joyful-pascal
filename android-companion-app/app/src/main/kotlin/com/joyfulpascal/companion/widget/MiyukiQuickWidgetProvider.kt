@@ -23,13 +23,19 @@ class MiyukiQuickWidgetProvider : AppWidgetProvider() {
     const val ACTION_VOICE = "voice"
     const val ACTION_SOUNDSCAPE = "soundscape"
     const val ACTION_PHOTO_DIARY = "photo_diary"
+    const val ACTION_POMODORO_TOGGLE = "pomodoro_toggle"
+    const val ACTION_STUDY_FLASHCARD = "study_flashcard"
+    const val ACTION_LAN_SYNC_NOW = "lan_sync_now"
     const val ACTION_URI_PREFIX = "miyuki-widget://action/"
 
     val VALID_WIDGET_ACTIONS = setOf(
       ACTION_CHAT,
       ACTION_VOICE,
       ACTION_SOUNDSCAPE,
-      ACTION_PHOTO_DIARY
+      ACTION_PHOTO_DIARY,
+      ACTION_POMODORO_TOGGLE,
+      ACTION_STUDY_FLASHCARD,
+      ACTION_LAN_SYNC_NOW
     )
 
     private const val REQ_CODE_CHAT = 4101

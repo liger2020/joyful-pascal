@@ -177,6 +177,16 @@
           "type": "null"
         }
       ]
+    },
+    "crdtSyncMeta": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CrdtSyncMeta"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
@@ -2227,6 +2237,84 @@
         "updatedAtUtcMs": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "CrdtDomainWatermark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "watermarkMs"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "watermarkMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "CrdtTombstone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain",
+        "itemId",
+        "deletedAtMs"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "deletedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "CrdtSyncMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peerId",
+        "hlcUtcMs",
+        "domainWatermarks",
+        "tombstones"
+      ],
+      "properties": {
+        "peerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "hlcUtcMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "domainWatermarks": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/CrdtDomainWatermark"
+          }
+        },
+        "tombstones": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "$ref": "#/$defs/CrdtTombstone"
+          }
         }
       }
     }

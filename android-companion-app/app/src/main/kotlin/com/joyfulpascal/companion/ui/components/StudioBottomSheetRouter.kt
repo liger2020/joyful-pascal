@@ -80,6 +80,7 @@ fun StudioBottomSheetModal(
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   val scrapbookState by viewModel.scrapbook.state.collectAsStateWithLifecycle()
   val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
+  val lanMeshState by viewModel.lanSyncDelegate.meshState.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -219,7 +220,12 @@ fun StudioBottomSheetModal(
         4 -> StudioLanSyncTab(
           state = state,
           onLanSyncUriChanged = viewModel::updateLanSyncUriDraft,
-          onPerformLanSync = { viewModel.performLanSync() }
+          onPerformLanSync = { viewModel.performLanSync() },
+          meshState = lanMeshState,
+          onToggleAutoMesh = viewModel.lanSyncDelegate::setAutoMeshEnabled,
+          onTogglePeerBinarySync = viewModel.lanSyncDelegate::setPeerBinarySyncEnabled,
+          onSyncPairedPeerNow = viewModel.lanSyncDelegate::syncPairedPeerNow,
+          onRevokePeer = viewModel.lanSyncDelegate::revokePeer
         )
         5 -> StudioSquadTab(
           state = state,

@@ -1182,6 +1182,7 @@ namespace JoyfulPascal.Desktop.Storage
         public SocraticDebateStateDto socraticDebateState = SocraticDebateStateDto.CreateDefault();
         public ScrapbookStateDto scrapbookState = ScrapbookStateDto.CreateDefault();
         public ChoreographyCoachStateDto choreographyCoachState = ChoreographyCoachStateDto.CreateDefault();
+        public CrdtSyncMetaDto crdtSyncMeta = null;
     }
 
     /// <summary>
@@ -1248,6 +1249,92 @@ namespace JoyfulPascal.Desktop.Storage
                 for (int i = 0; i < records.Count; i++)
                 {
                     if (records[i] != null) copy.records.Add(records[i].Clone());
+                }
+            }
+            return copy;
+        }
+    }
+
+    /// <summary>
+    /// Per-domain CRDT delta watermark entry for Roadmap #12 (U18) Continuous Encrypted LAN CRDT Mesh Sync.
+    /// Matches Android CompanionModels.CrdtDomainWatermark 1:1 (2 fields).
+    /// </summary>
+    [Serializable]
+    public sealed class CrdtDomainWatermarkDto
+    {
+        public string domain = string.Empty;
+        public long watermarkMs;
+
+        public CrdtDomainWatermarkDto Clone()
+        {
+            return new CrdtDomainWatermarkDto
+            {
+                domain = domain,
+                watermarkMs = watermarkMs
+            };
+        }
+    }
+
+    /// <summary>
+    /// Per-item CRDT deletion tombstone entry for Roadmap #12 (U18) Continuous Encrypted LAN CRDT Mesh Sync.
+    /// Matches Android CompanionModels.CrdtTombstone 1:1 (3 fields).
+    /// </summary>
+    [Serializable]
+    public sealed class CrdtTombstoneDto
+    {
+        public string domain = string.Empty;
+        public string itemId = string.Empty;
+        public long deletedAtMs;
+
+        public CrdtTombstoneDto Clone()
+        {
+            return new CrdtTombstoneDto
+            {
+                domain = domain,
+                itemId = itemId,
+                deletedAtMs = deletedAtMs
+            };
+        }
+    }
+
+    /// <summary>
+    /// Hybrid logical clock &amp; domain delta watermark metadata for Roadmap #12 (U18) LAN CRDT Mesh Sync.
+    /// Matches Android CompanionModels.CrdtSyncMeta 1:1 (4 fields).
+    /// </summary>
+    [Serializable]
+    public sealed class CrdtSyncMetaDto
+    {
+        public const int MaxDomainWatermarks = 32;
+        public const int MaxTombstones = 512;
+
+        public string peerId = string.Empty;
+        public long hlcUtcMs;
+        public List<CrdtDomainWatermarkDto> domainWatermarks = new List<CrdtDomainWatermarkDto>();
+        public List<CrdtTombstoneDto> tombstones = new List<CrdtTombstoneDto>();
+
+        public static CrdtSyncMetaDto CreateDefault() => new CrdtSyncMetaDto();
+
+        public CrdtSyncMetaDto Clone()
+        {
+            var copy = new CrdtSyncMetaDto
+            {
+                peerId = peerId,
+                hlcUtcMs = hlcUtcMs,
+                domainWatermarks = new List<CrdtDomainWatermarkDto>(domainWatermarks != null ? domainWatermarks.Count : 0),
+                tombstones = new List<CrdtTombstoneDto>(tombstones != null ? tombstones.Count : 0)
+            };
+            if (domainWatermarks != null)
+            {
+                for (int i = 0; i < domainWatermarks.Count; i++)
+                {
+                    if (domainWatermarks[i] != null) copy.domainWatermarks.Add(domainWatermarks[i].Clone());
+                }
+            }
+            if (tombstones != null)
+            {
+                for (int i = 0; i < tombstones.Count; i++)
+                {
+                    if (tombstones[i] != null) copy.tombstones.Add(tombstones[i].Clone());
                 }
             }
             return copy;

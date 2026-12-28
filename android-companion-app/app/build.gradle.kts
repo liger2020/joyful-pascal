@@ -102,6 +102,11 @@ dependencies {
   // WebViewAssetLoader for offline 60-120Hz Three.js + @pixiv/three-vrm 3D Viewport
   implementation(libs.androidx.webkit)
 
+  // U18: Wi-Fi-only Background LAN CRDT Mesh Sync & Interactive Jetpack Glance Home-Screen Widgets
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.glance.appwidget)
+  implementation(libs.androidx.glance.material3)
+
   // Opt-In Unity 6 ARM64 Vulkan URP Unity-as-a-Library module (enabled only via -PmiyukiEnableUnity=true)
   if (miyukiUnityEnabled) {
     implementation(project(":unityLibrary"))
@@ -113,6 +118,7 @@ dependencies {
   // Tests
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.androidx.work.testing)
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)

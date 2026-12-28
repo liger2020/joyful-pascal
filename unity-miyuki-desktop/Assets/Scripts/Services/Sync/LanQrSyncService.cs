@@ -69,8 +69,12 @@ namespace JoyfulPascal.Desktop.Sync
         private string _statusText = "Idle — Click Start QR Session";
         private int _completedSyncCount;
         private LanSyncMergeReport _lastReport;
+        private string _displayPairingUri = string.Empty;
         private bool _initialized;
         private bool _disposed;
+
+        public Func<string, string, string> QrUriEnricher { get; set; }
+        public Action<string, byte[], string> OnPairingSyncSucceeded { get; set; }
 
         public string ModuleId => nameof(LanQrSyncService);
         public bool IsListening
@@ -81,7 +85,17 @@ namespace JoyfulPascal.Desktop.Sync
         {
             get { lock (_sessionLock) return _activeSession; }
         }
-        public string PairingUri => ActiveSession?.PairingUri ?? string.Empty;
+        public string PairingUri
+        {
+            get
+            {
+                lock (_sessionLock)
+                {
+                    if (_activeSession == null) return string.Empty;
+                    return !string.IsNullOrEmpty(_displayPairingUri) ? _displayPairingUri : _activeSession.PairingUri;
+                }
+            }
+        }
         public long ExpiresAtUtcMs => ActiveSession?.ExpiresAtUtcMs ?? 0L;
         public Texture2D QrTexture => _qrTexture;
         public string StatusText => _statusText;
@@ -165,7 +179,12 @@ namespace JoyfulPascal.Desktop.Sync
             long expiresAt = NowUtcMs() + safeTtl * 1000L;
 
             var session = new LanSyncSession(host, port, sessionId, masterKey, expiresAt);
-            bool[,] qrModules = QrMatrixEncoder.EncodeUtf8(session.PairingUri, out _);
+            string displayUri = QrUriEnricher != null ? QrUriEnricher(session.PairingUri, sessionId) : session.PairingUri;
+            if (string.IsNullOrWhiteSpace(displayUri) || Encoding.UTF8.GetByteCount(displayUri) > 250)
+            {
+                displayUri = session.PairingUri;
+            }
+            bool[,] qrModules = QrMatrixEncoder.EncodeUtf8(displayUri, out _);
             Texture2D newTex = QrMatrixEncoder.RenderToTexture2D(qrModules, pixelsPerModule: 6, quietZone: 4);
 
             var cts = new CancellationTokenSource();
@@ -173,6 +192,7 @@ namespace JoyfulPascal.Desktop.Sync
             {
                 _listener = listener;
                 _activeSession = session;
+                _displayPairingUri = displayUri;
                 _acceptCts = cts;
                 _qrTexture = newTex;
                 _statusText = $"Listening on {host}:{port} • Encrypted LAN Sync";
@@ -197,6 +217,7 @@ namespace JoyfulPascal.Desktop.Sync
 
                 _listener = null;
                 _activeSession = null;
+                _displayPairingUri = string.Empty;
                 _acceptCts = null;
                 _qrTexture = null;
                 _statusText = string.IsNullOrWhiteSpace(statusOverride)
@@ -466,6 +487,15 @@ namespace JoyfulPascal.Desktop.Sync
                             string mergedJson = CompanionBackupSerializer.ExportJson(merged, prettyPrint: false);
                             LanSyncEnvelope replyEnv = session.EncryptDesktopReply(mergedJson, NowUtcMs());
                             await LanSyncCrypto.WriteFramedUtf8Async(stream, replyEnv.ToJson(), ioCt).ConfigureAwait(false);
+
+                            string remoteIp = (client.Client?.RemoteEndPoint as IPEndPoint)?.Address?.ToString() ?? string.Empty;
+                            Action<string, byte[], string> onPaired = OnPairingSyncSucceeded;
+                            if (onPaired != null)
+                            {
+                                byte[] keyCopy = new byte[session.MasterKey.Length];
+                                Buffer.BlockCopy(session.MasterKey, 0, keyCopy, 0, keyCopy.Length);
+                                SafeExecution.TryBestEffort(() => onPaired(session.SessionId, keyCopy, remoteIp));
+                            }
 
                             _mainThreadQueue.Enqueue(() =>
                             {

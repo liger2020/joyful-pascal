@@ -56,8 +56,12 @@
     public <init>(android.app.Application);
 }
 
-# 7. Home-Screen Quick Companion AppWidget Receiver
+# 7. Home-Screen Quick Companion AppWidget Receiver & U18 Jetpack Glance + WorkManager
 -keep class com.joyfulpascal.companion.widget.MiyukiQuickWidgetProvider { *; }
+-keep class com.joyfulpascal.companion.widget.MiyukiGlanceWidget { *; }
+-keep class com.joyfulpascal.companion.widget.MiyukiGlanceWidgetReceiver { *; }
+-keep class com.joyfulpascal.companion.widget.** implements androidx.glance.appwidget.action.ActionCallback { *; }
+-keep class com.joyfulpascal.companion.sync.LanMeshSyncWorker { *; }
 
 # 8. Opt-In Unity 6 Unity-as-a-Library (UaaL) Bridge
 -keep class com.joyfulpascal.companion.ui.components.MiyukiUnityReceiver { *; }

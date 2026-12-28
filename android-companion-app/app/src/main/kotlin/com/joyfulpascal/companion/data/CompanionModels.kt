@@ -926,6 +926,74 @@ data class ChoreographyCoachState(
 }
 
 @Serializable
+data class CrdtDomainWatermark(
+  val domain: String = "",
+  val watermarkMs: Long = 0L
+)
+
+@Serializable
+data class CrdtTombstone(
+  val domain: String = "",
+  val itemId: String = "",
+  val deletedAtMs: Long = 0L
+)
+
+@Serializable
+data class CrdtSyncMeta(
+  val peerId: String = "",
+  val hlcUtcMs: Long = 0L,
+  val domainWatermarks: List<CrdtDomainWatermark> = emptyList(),
+  val tombstones: List<CrdtTombstone> = emptyList()
+) {
+  companion object {
+    const val MAX_DOMAIN_WATERMARKS = 32
+    const val MAX_TOMBSTONES = 512
+
+    private fun cleanCrdtToken(raw: String, maxLen: Int): String =
+      raw.filterNot { it.code < 0x20 || it.code == 0x7F }.trim().take(maxLen)
+
+    fun sanitize(input: CrdtSyncMeta?): CrdtSyncMeta? {
+      if (input == null) return null
+      val wmMap = linkedMapOf<String, Long>()
+      for (w in input.domainWatermarks) {
+        val d = cleanCrdtToken(w.domain, 64)
+        if (d.isEmpty()) continue
+        val ts = w.watermarkMs.coerceAtLeast(0L)
+        val prev = wmMap[d]
+        if (prev == null || ts > prev) wmMap[d] = ts
+      }
+      val sortedWm = wmMap.entries
+        .sortedBy { it.key }
+        .take(MAX_DOMAIN_WATERMARKS)
+        .map { CrdtDomainWatermark(domain = it.key, watermarkMs = it.value) }
+
+      val tombMap = linkedMapOf<String, CrdtTombstone>()
+      for (t in input.tombstones) {
+        val d = cleanCrdtToken(t.domain, 64)
+        val id = cleanCrdtToken(t.itemId, 128)
+        if (d.isEmpty() || id.isEmpty()) continue
+        val ts = t.deletedAtMs.coerceAtLeast(0L)
+        val key = "$d:$id"
+        val prev = tombMap[key]
+        if (prev == null || ts > prev.deletedAtMs) {
+          tombMap[key] = CrdtTombstone(domain = d, itemId = id, deletedAtMs = ts)
+        }
+      }
+      val sortedTombs = tombMap.values
+        .sortedWith(compareByDescending<CrdtTombstone> { it.deletedAtMs }.thenBy { it.domain }.thenBy { it.itemId })
+        .take(MAX_TOMBSTONES)
+
+      return CrdtSyncMeta(
+        peerId = cleanCrdtToken(input.peerId, 64),
+        hlcUtcMs = input.hlcUtcMs.coerceAtLeast(0L),
+        domainWatermarks = sortedWm,
+        tombstones = sortedTombs
+      )
+    }
+  }
+}
+
+@Serializable
 data class CompanionSyncBundle(
   val schemaVersion: Int = 2,
   val exportedAtMs: Long = 0L,
@@ -948,7 +1016,8 @@ data class CompanionSyncBundle(
   val wardrobeStudioState: WardrobeStudioState? = null,
   val socraticDebateState: SocraticDebateState? = null,
   val scrapbookState: ScrapbookState? = null,
-  val choreographyCoachState: ChoreographyCoachState? = null
+  val choreographyCoachState: ChoreographyCoachState? = null,
+  val crdtSyncMeta: CrdtSyncMeta? = null
 ) {
   fun resolveDailyFocusHistory(): List<DailyFocusBucket> {
     return if (dailyFocusHistory.isNotEmpty()) {

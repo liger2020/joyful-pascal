@@ -77,6 +77,8 @@ namespace JoyfulPascal.Desktop
         public MemoryDistillationService MemoryDistillationService { get; private set; }
         public LocalMcpBridgeService McpBridgeService { get; private set; }
         public LanQrSyncService LanQrSyncService { get; private set; }
+        public LanContinuousMeshSyncService LanMeshSyncService { get; private set; }
+        public WindowsWidgetSummaryService WindowsWidgetSummaryService { get; private set; }
         public TextToDanceService TextToDanceService { get; private set; }
         public MixamoFbxImportService MixamoFbxImportService { get; private set; }
         public CharacterRosterService CharacterRosterService { get; private set; }
@@ -149,6 +151,7 @@ namespace JoyfulPascal.Desktop
             RpsActivityService?.Tick(dt);
             DoodleActivityService?.Tick(dt);
             StudyTriviaService?.Tick(dt);
+            LanMeshSyncService?.Tick(dt);
             LongevityService?.Tick(dt);
         }
 
@@ -301,6 +304,12 @@ namespace JoyfulPascal.Desktop
             MemoryDistillationService = new MemoryDistillationService();
             McpBridgeService = new LocalMcpBridgeService();
             LanQrSyncService = new LanQrSyncService();
+            LanMeshSyncService = new LanContinuousMeshSyncService(Storage, eventBus, clock);
+            LanQrSyncService.QrUriEnricher = (baseUri, sid) => LanMeshSyncService.EnrichQrUriWithMeshHints(baseUri, sid);
+            LanQrSyncService.OnPairingSyncSucceeded = (sid, masterKey, remoteIp) =>
+                LanMeshSyncService.EnrollFromCompletedQrPairing(sid, masterKey, remoteIp, autoStartListener: true);
+            WindowsWidgetSummaryService = new WindowsWidgetSummaryService(
+                Storage, eventBus, clock, _windowAdapter as IWin32TrayNotificationHost, storageRoot);
             TextToDanceService = new TextToDanceService();
             MixamoFbxImportService = new MixamoFbxImportService(bridge?.DanceController);
             CharacterRosterService = new CharacterRosterService(Storage, eventBus, clock, storageRoot, AvatarLoader, SoundscapeMixer);
@@ -380,6 +389,8 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(MemoryDistillationService);
             Context.RegisterService(McpBridgeService);
             Context.RegisterService(LanQrSyncService);
+            Context.RegisterService(LanMeshSyncService);
+            Context.RegisterService(WindowsWidgetSummaryService);
             Context.RegisterService(TextToDanceService);
             Context.RegisterService(MixamoFbxImportService);
             Context.RegisterService(CharacterRosterService);
@@ -487,6 +498,7 @@ namespace JoyfulPascal.Desktop
                         (WatchAlongService != null && WatchAlongService.IsWatching) ||
                         (VirtualCameraService != null && VirtualCameraService.IsRunning) ||
                         (LanQrSyncService != null && LanQrSyncService.IsListening) ||
+                        (LanMeshSyncService != null && LanMeshSyncService.IsBinaryTransferInProgress) ||
                         (bridge?.DanceController != null && bridge.DanceController.IsDanceActive);
                 },
                 applyRenderScale: scale =>
@@ -606,6 +618,8 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(ScreenCaptureProvider);
             DisposeSafe(GroupChatDirectorService);
             DisposeSafe(CharacterRosterService);
+            DisposeSafe(WindowsWidgetSummaryService);
+            DisposeSafe(LanMeshSyncService);
             DisposeSafe(LanQrSyncService);
             DisposeSafe(SoundscapeMixer);
             DisposeSafe(PushToTalkController);

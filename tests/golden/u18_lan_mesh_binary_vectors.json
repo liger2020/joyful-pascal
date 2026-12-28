@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "feature": "U18 Continuous Encrypted LAN CRDT Mesh Sync, Binary Resume, SPZ & Widgets",
+  "caps": {
+    "maxFrameBytes": 8388608,
+    "chunkSizeBytes": 262144,
+    "maxBinaryAssetBytes": 67108864,
+    "maxSpzDecompressedBytes": 67108864,
+    "maxSpzPoints": 250000,
+    "maxPairedPeers": 16,
+    "maxDomainWatermarks": 32,
+    "maxTombstones": 512,
+    "maxWidgetFlashcardPromptChars": 96,
+    "allowedBinaryAssetKinds": [
+      "photo_diary",
+      "vrma_dance",
+      "splat_room"
+    ]
+  },
+  "v3SessionKeyVector": {
+    "longTermKeyHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "peerId": "peer_pixel10_a1b2",
+    "clientNonceHex": "00112233445566778899aabbccddeeff",
+    "serverNonceHex": "ffeeddccbbaa99887766554433221100",
+    "clientTimestampMs": 1766800000000,
+    "serverTimestampMs": 1766800000250,
+    "expectedHelloMacHex": "ca68c3532fe0d7d5501ae07f23eda14741b4f9087d927de295eba635e3fcb0cd",
+    "expectedAckMacHex": "69efe65e2f8c6ff708531abdfe1e3b4621b2e89c76b10e29bee4306137336bfc",
+    "expectedSessionKeyHex": "221ec214d7d1975084481ceb99c32e37f253398236988a643628d2afdb50b1c6",
+    "expectedEncKeyHex": "bd983d22af543ebf885cf7218ec6edbb429b93c38e68708d36d95d03b60d3319",
+    "expectedMacKeyHex": "47038e267820beabe4be46c5fa4ee9f1570528da194872c2c97f11480f8cd914"
+  },
+  "binaryChunkMacVector": {
+    "peerId": "peer_pixel10_a1b2",
+    "assetKind": "splat_room",
+    "assetId": "cozy_balcony_spz",
+    "fileName": "cozy_balcony.spz",
+    "assetSha256": "6ac37dbf773a2a31860e6f86b0c48fd175154c5296ab05b97c67a72fb150393c",
+    "offset": 0,
+    "totalBytes": 42,
+    "chunkIndex": 0,
+    "payloadB64": "TUlZVUtJX1NQWl9DSFVOS19HT0xERU5fUEFZTE9BRF8wMTIzNDU2Nzg5",
+    "expectedChunkMacHex": "1806942db1fde6990810a9bc73054c8450c88606fb9ad91d5e6bde1dc7ab33fb"
+  },
+  "spzVectors": {
+    "validSpzV2Base64": "H4sIAAAAAAAACvNzDw5gYmBgYARiBh4GBPiwoOdOXl4ekAUAhoAwfCMAAAA=",
+    "validSpzV2UncompressedBytes": 35,
+    "validSpzV2Points": 1,
+    "invalidMagicSpzBase64": "H4sIAAAAAAAACnu/b+09JgYGBkYgZuBhQIAPC3ru5OXlAVkAbNtsaSMAAAA=",
+    "overPointCapSpzBase64": "H4sIAAAAAAAACvNzDw5gYmBgUFjIzsDAw8AAAJsL0wEQAAAA"
+  },
+  "crdtMergeVector": {
+    "local": {
+      "peerId": "desktop_main",
+      "hlcUtcMs": 1766800001000,
+      "domainWatermarks": [
+        {
+          "domain": "memoryBlocks",
+          "watermarkMs": 1766800000500
+        },
+        {
+          "domain": "fsrsCards",
+          "watermarkMs": 1766800001000
+        }
+      ],
+      "tombstones": [
+        {
+          "domain": "quickNotes",
+          "itemId": "note_1",
+          "deletedAtMs": 1766800000800
+        }
+      ]
+    },
+    "remote": {
+      "peerId": "pixel10_xl",
+      "hlcUtcMs": 1766800002500,
+      "domainWatermarks": [
+        {
+          "domain": "memoryBlocks",
+          "watermarkMs": 1766800002000
+        },
+        {
+          "domain": "choreographyCoachState",
+          "watermarkMs": 1766800002500
+        }
+      ],
+      "tombstones": [
+        {
+          "domain": "quickNotes",
+          "itemId": "note_1",
+          "deletedAtMs": 1766800000900
+        },
+        {
+          "domain": "reminders",
+          "itemId": "rem_7",
+          "deletedAtMs": 1766800002100
+        }
+      ]
+    },
+    "expectedHlcUtcMs": 1766800002500,
+    "expectedWatermarks": {
+      "choreographyCoachState": 1766800002500,
+      "fsrsCards": 1766800001000,
+      "memoryBlocks": 1766800002000
+    },
+    "expectedTombstoneDeletedAt": {
+      "quickNotes:note_1": 1766800000900,
+      "reminders:rem_7": 1766800002100
+    }
+  },
+  "widgetPromptScrubberVectors": [
+    {
+      "raw": "Explain Gradient Descent?\nEmail alice@example.com or visit https://evil.test/key=abc123",
+      "mustNotContain": [
+        "alice@example.com",
+        "https://",
+        "\n"
+      ],
+      "mustContain": [
+        "Gradient Descent"
+      ]
+    },
+    {
+      "raw": "Bearer sk-1234567890abcdef1234567890abcdef token for Backpropagation",
+      "mustNotContain": [
+        "sk-1234567890abcdef",
+        "Bearer"
+      ],
+      "mustContain": [
+        "Backpropagation"
+      ]
+    }
+  ]
+}

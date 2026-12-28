@@ -266,21 +266,72 @@ internal class AudioVoiceAndWidgetDelegate(
       MiyukiQuickWidgetProvider.ACTION_PHOTO_DIARY -> {
         onSetStudioSheetOpen(true, 7)
       }
+      MiyukiQuickWidgetProvider.ACTION_POMODORO_TOGGLE -> {
+        uiState.update {
+          it.copy(statusBannerMessage = "Pomodoro Focus toggled from Home-Screen Glance Widget.")
+        }
+        syncWidgetSummaryCache()
+      }
+      MiyukiQuickWidgetProvider.ACTION_STUDY_FLASHCARD -> {
+        onSetStudioSheetOpen(true, 6)
+      }
+      MiyukiQuickWidgetProvider.ACTION_LAN_SYNC_NOW -> {
+        onSetStudioSheetOpen(true, 4)
+      }
     }
   }
 
   fun syncWidgetSummaryCache() {
     val state = uiState.value
     val latestFocus = state.dailyFocusHistory.lastOrNull()?.focusMinutes ?: 0
-    val summary = WidgetCompanionSummary(
+    val dueCards = state.ragDueCardCount
+    val safePrompt = if (dueCards > 0) {
+      "Review $dueCards due flashcard(s) in Study Coach."
+    } else {
+      "All caught up on FSRS flashcards."
+    }
+    val appCtx = application.applicationContext
+    // M6: Never invoke KeyStore AES-GCM / repoLock synchronously on the UI thread!
+    // Write immediately with non-sensitive UI snapshot, then enrich peer status on ioDispatcher.
+    val prev = WidgetSummaryCache.loadSummary(appCtx)
+    val immediateSummary = WidgetCompanionSummary(
       companionName = state.settings.characterName,
       mood = state.activeEmotion,
       stage = state.settings.backdropPreset,
       focusMinutes = latestFocus,
-      soundscapePlaying = state.soundscapeState.settings.isPlaying
+      soundscapePlaying = state.soundscapeState.settings.isPlaying,
+      focusRemainingSec = prev.focusRemainingSec,
+      focusTimerRunning = prev.focusTimerRunning,
+      dueCardCount = dueCards,
+      safeFlashcardFrontPrompt = WidgetSummaryCache.scrubSafeFlashcardPrompt(safePrompt),
+      lanMeshStatus = if (state.isLanSyncing) "Syncing" else prev.lanMeshStatus,
+      pairedPeerCount = prev.pairedPeerCount,
+      updatedAtUtcMs = System.currentTimeMillis()
     )
-    val appCtx = application.applicationContext
-    WidgetSummaryCache.saveSummary(appCtx, summary)
+    WidgetSummaryCache.saveSummary(appCtx, immediateSummary)
     WidgetSummaryCache.requestWidgetRefresh(appCtx)
+
+    scope.launch(ioDispatcher) {
+      val peerStore = runCatching { repository.loadPairedLanPeers() }.getOrNull() ?: return@launch
+      val activePeers = peerStore.peers.count { !it.revoked }
+      val meshLabel = when {
+        uiState.value.isLanSyncing -> "Syncing"
+        peerStore.autoMeshEnabled && activePeers > 0 -> "Mesh ($activePeers)"
+        activePeers > 0 -> "Paired ($activePeers)"
+        else -> "Idle"
+      }
+      if (meshLabel != immediateSummary.lanMeshStatus || activePeers != immediateSummary.pairedPeerCount) {
+        val latest = WidgetSummaryCache.loadSummary(appCtx)
+        WidgetSummaryCache.saveSummary(
+          appCtx,
+          latest.copy(
+            lanMeshStatus = meshLabel,
+            pairedPeerCount = activePeers,
+            updatedAtUtcMs = System.currentTimeMillis()
+          )
+        )
+        WidgetSummaryCache.requestWidgetRefresh(appCtx)
+      }
+    }
   }
 }

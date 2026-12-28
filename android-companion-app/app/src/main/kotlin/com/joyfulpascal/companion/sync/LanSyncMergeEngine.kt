@@ -12,6 +12,7 @@ import com.joyfulpascal.companion.data.ChoreographyCoachState
 import com.joyfulpascal.companion.data.CompanionBondState
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.CompanionSyncBundle
+import com.joyfulpascal.companion.data.CrdtSyncMeta
 import com.joyfulpascal.companion.data.CreatorPackStoreManager
 import com.joyfulpascal.companion.data.DailyFocusBucket
 import com.joyfulpascal.companion.data.DataRepository
@@ -100,6 +101,9 @@ object LanSyncMergeEngine {
     val mergedSocraticDebate = mergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState)
     val rawMergedScrapbook = mergeScrapbookStates(local.scrapbookState, remote.scrapbookState)
     val mergedChoreographyCoach = mergeChoreographyCoachStates(local.choreographyCoachState, remote.choreographyCoachState)
+    val mergedCrdtMeta = mergeCrdtSyncMeta(local.crdtSyncMeta, remote.crdtSyncMeta)
+    val finalMergedNotes = applyCrdtNoteTombstones(mergedCrdtMeta, mergedNotes)
+    val finalMergedReminders = applyCrdtReminderTombstones(mergedCrdtMeta, mergedReminders)
     val (mergedScrapbook, reconciledPhotoWall) = reconcileScrapbookRedactions(
       mergedScrapbook = rawMergedScrapbook,
       mergedPhotoWall = mergedPhotoWall,
@@ -121,15 +125,16 @@ object LanSyncMergeEngine {
       ragDocuments = mergedRagDocs,
       photoDiaryEntries = mergedPhotos,
       creatorPacks = mergedPacks,
-      reminders = mergedReminders,
-      quickNotes = mergedNotes,
+      reminders = finalMergedReminders,
+      quickNotes = finalMergedNotes,
       companionBondState = mergedBond,
       fsrsCards = mergedFsrsCards,
       photoWallState = reconciledPhotoWall,
       wardrobeStudioState = mergedWardrobeStudio,
       socraticDebateState = mergedSocraticDebate,
       scrapbookState = mergedScrapbook,
-      choreographyCoachState = mergedChoreographyCoach
+      choreographyCoachState = mergedChoreographyCoach,
+      crdtSyncMeta = mergedCrdtMeta
     )
 
     val report = LanSyncMergeReport(
@@ -140,8 +145,8 @@ object LanSyncMergeEngine {
       ragDocumentsCount = mergedRagDocs.size,
       photoDiaryCount = mergedPhotos.size,
       creatorPacksCount = mergedPacks.size,
-      remindersCount = mergedReminders.count { !it.deleted },
-      quickNotesCount = mergedNotes.count { !it.deleted },
+      remindersCount = finalMergedReminders.count { !it.deleted },
+      quickNotesCount = finalMergedNotes.count { !it.deleted },
       fsrsCardsCount = mergedFsrsCards.size
     )
     return Pair(mergedBundle, report)
@@ -1241,6 +1246,68 @@ object LanSyncMergeEngine {
     }
 
     return nextScrapbook to nextWall
+  }
+
+  fun mergeCrdtSyncMeta(local: CrdtSyncMeta?, remote: CrdtSyncMeta?): CrdtSyncMeta? {
+    if (local == null && remote == null) return null
+    if (local == null) return CrdtSyncMeta.sanitize(remote)
+    if (remote == null) return CrdtSyncMeta.sanitize(local)
+    val l = CrdtSyncMeta.sanitize(local) ?: return CrdtSyncMeta.sanitize(remote)
+    val r = CrdtSyncMeta.sanitize(remote) ?: return l
+    val mergedPeerId = when {
+      l.hlcUtcMs > r.hlcUtcMs -> l.peerId
+      r.hlcUtcMs > l.hlcUtcMs -> r.peerId
+      else -> if (l.peerId >= r.peerId) l.peerId else r.peerId
+    }
+    return CrdtSyncMeta.sanitize(
+      CrdtSyncMeta(
+        peerId = mergedPeerId,
+        hlcUtcMs = maxOf(l.hlcUtcMs, r.hlcUtcMs),
+        domainWatermarks = l.domainWatermarks + r.domainWatermarks,
+        tombstones = l.tombstones + r.tombstones
+      )
+    )
+  }
+
+  private fun applyCrdtNoteTombstones(
+    crdtMeta: CrdtSyncMeta?,
+    notes: List<QuickNoteItem>
+  ): List<QuickNoteItem> {
+    val tombs = crdtMeta?.tombstones
+      ?.filter { it.domain == "quickNotes" && it.itemId.isNotEmpty() }
+      ?.groupBy { it.itemId }
+      ?.mapValues { (_, list) -> list.maxOf { it.deletedAtMs } }
+      ?: return notes
+    if (tombs.isEmpty()) return notes
+    return notes.map { n ->
+      val delAt = tombs[n.id]
+      if (delAt != null && delAt >= n.updatedAtMs) n.copy(deleted = true, pinned = false, updatedAtMs = delAt) else n
+    }.sortedWith(
+      compareBy<QuickNoteItem> { it.deleted }
+        .thenByDescending { it.pinned }
+        .thenByDescending { it.updatedAtMs }
+        .thenBy { it.id }
+    )
+  }
+
+  private fun applyCrdtReminderTombstones(
+    crdtMeta: CrdtSyncMeta?,
+    reminders: List<CompanionReminder>
+  ): List<CompanionReminder> {
+    val tombs = crdtMeta?.tombstones
+      ?.filter { it.domain == "reminders" && it.itemId.isNotEmpty() }
+      ?.groupBy { it.itemId }
+      ?.mapValues { (_, list) -> list.maxOf { it.deletedAtMs } }
+      ?: return reminders
+    if (tombs.isEmpty()) return reminders
+    return reminders.map { r ->
+      val delAt = tombs[r.id]
+      if (delAt != null && delAt >= r.updatedAtMs) r.copy(deleted = true, enabled = false, updatedAtMs = delAt) else r
+    }.sortedWith(
+      compareBy<CompanionReminder> { it.deleted }
+        .thenByDescending { maxOf(it.updatedAtMs, it.dueAtMs) }
+        .thenBy { it.id }
+    )
   }
 
   private fun isValidAndroidModelSource(source: String): Boolean {

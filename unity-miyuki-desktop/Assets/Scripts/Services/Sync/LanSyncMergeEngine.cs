@@ -90,6 +90,8 @@ namespace JoyfulPascal.Desktop.Sync
             SocraticDebateStateDto mergedSocraticDebate = MergeSocraticDebateStates(local.socraticDebateState, remote.socraticDebateState);
             ScrapbookStateDto mergedScrapbook = MergeScrapbookStates(local.scrapbookState, remote.scrapbookState);
             ChoreographyCoachStateDto mergedChoreographyCoach = MergeChoreographyCoachStates(local.choreographyCoachState, remote.choreographyCoachState);
+            CrdtSyncMetaDto mergedCrdtMeta = MergeCrdtSyncMeta(local.crdtSyncMeta, remote.crdtSyncMeta);
+            ApplyCrdtTombstones(mergedCrdtMeta, mergedQuickNotes, mergedReminders);
             ReconcileScrapbookRedactions(mergedScrapbook, mergedPhotoWall, mergedBlocks, local.scrapbookState, remote.scrapbookState);
             if (mergedPhotoWall != null && mergedPhotoWall.updatedAtUtcMs > 0 && mergedDesktop != null)
             {
@@ -129,7 +131,8 @@ namespace JoyfulPascal.Desktop.Sync
                 wardrobeStudioState = mergedWardrobeStudio,
                 socraticDebateState = mergedSocraticDebate,
                 scrapbookState = mergedScrapbook,
-                choreographyCoachState = mergedChoreographyCoach
+                choreographyCoachState = mergedChoreographyCoach,
+                crdtSyncMeta = mergedCrdtMeta
             });
         }
 
@@ -1644,6 +1647,113 @@ namespace JoyfulPascal.Desktop.Sync
                 records = combined,
                 updatedAtUtcMs = Math.Max(l.updatedAtUtcMs, r.updatedAtUtcMs)
             });
+        }
+
+        /// <summary>
+        /// Deterministic, commutative, and idempotent join-semilattice merge for U18 CRDT delta watermarks
+        /// and deletion tombstones, matching Android LanSyncMergeEngine.mergeCrdtSyncMeta 1:1.
+        /// </summary>
+        public static CrdtSyncMetaDto MergeCrdtSyncMeta(CrdtSyncMetaDto localMeta, CrdtSyncMetaDto remoteMeta)
+        {
+            if (localMeta == null && remoteMeta == null) return null;
+            if (localMeta == null) return CompanionBackupSerializer.SanitizeCrdtSyncMeta(remoteMeta);
+            if (remoteMeta == null) return CompanionBackupSerializer.SanitizeCrdtSyncMeta(localMeta);
+
+            CrdtSyncMetaDto l = CompanionBackupSerializer.SanitizeCrdtSyncMeta(localMeta);
+            CrdtSyncMetaDto r = CompanionBackupSerializer.SanitizeCrdtSyncMeta(remoteMeta);
+
+            var combinedWm = new List<CrdtDomainWatermarkDto>(l.domainWatermarks.Count + r.domainWatermarks.Count);
+            combinedWm.AddRange(l.domainWatermarks);
+            combinedWm.AddRange(r.domainWatermarks);
+
+            var combinedTombs = new List<CrdtTombstoneDto>(l.tombstones.Count + r.tombstones.Count);
+            combinedTombs.AddRange(l.tombstones);
+            combinedTombs.AddRange(r.tombstones);
+
+            string mergedPeerId;
+            if (l.hlcUtcMs > r.hlcUtcMs) mergedPeerId = l.peerId;
+            else if (r.hlcUtcMs > l.hlcUtcMs) mergedPeerId = r.peerId;
+            else mergedPeerId = string.CompareOrdinal(l.peerId, r.peerId) >= 0 ? l.peerId : r.peerId;
+
+            return CompanionBackupSerializer.SanitizeCrdtSyncMeta(new CrdtSyncMetaDto
+            {
+                peerId = mergedPeerId,
+                hlcUtcMs = Math.Max(l.hlcUtcMs, r.hlcUtcMs),
+                domainWatermarks = combinedWm,
+                tombstones = combinedTombs
+            });
+        }
+
+        private static void ApplyCrdtTombstones(
+            CrdtSyncMetaDto crdtMeta,
+            List<QuickNoteDto> quickNotes,
+            List<CompanionReminderDto> reminders)
+        {
+            if (crdtMeta?.tombstones == null || crdtMeta.tombstones.Count == 0) return;
+
+            var noteTombs = new Dictionary<string, long>(StringComparer.Ordinal);
+            var remTombs = new Dictionary<string, long>(StringComparer.Ordinal);
+            for (int i = 0; i < crdtMeta.tombstones.Count; i++)
+            {
+                CrdtTombstoneDto t = crdtMeta.tombstones[i];
+                if (t == null || string.IsNullOrEmpty(t.itemId)) continue;
+                if (string.Equals(t.domain, "quickNotes", StringComparison.Ordinal))
+                {
+                    if (!noteTombs.TryGetValue(t.itemId, out long prev) || t.deletedAtMs > prev)
+                        noteTombs[t.itemId] = t.deletedAtMs;
+                }
+                else if (string.Equals(t.domain, "reminders", StringComparison.Ordinal))
+                {
+                    if (!remTombs.TryGetValue(t.itemId, out long prev) || t.deletedAtMs > prev)
+                        remTombs[t.itemId] = t.deletedAtMs;
+                }
+            }
+
+            if (quickNotes != null && noteTombs.Count > 0)
+            {
+                for (int i = 0; i < quickNotes.Count; i++)
+                {
+                    QuickNoteDto n = quickNotes[i];
+                    if (n != null && noteTombs.TryGetValue(n.id, out long delAt) && delAt >= n.updatedAtMs)
+                    {
+                        n.deleted = true;
+                        n.pinned = false;
+                        n.updatedAtMs = delAt;
+                    }
+                }
+                quickNotes.Sort((a, b) =>
+                {
+                    int delCmp = a.deleted.CompareTo(b.deleted);
+                    if (delCmp != 0) return delCmp;
+                    int pinCmp = b.pinned.CompareTo(a.pinned);
+                    if (pinCmp != 0) return pinCmp;
+                    int tsCmp = b.updatedAtMs.CompareTo(a.updatedAtMs);
+                    return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+                });
+            }
+
+            if (reminders != null && remTombs.Count > 0)
+            {
+                for (int i = 0; i < reminders.Count; i++)
+                {
+                    CompanionReminderDto rem = reminders[i];
+                    if (rem != null && remTombs.TryGetValue(rem.id, out long delAt) && delAt >= rem.updatedAtMs)
+                    {
+                        rem.deleted = true;
+                        rem.enabled = false;
+                        rem.updatedAtMs = delAt;
+                    }
+                }
+                reminders.Sort((a, b) =>
+                {
+                    int delCmp = a.deleted.CompareTo(b.deleted);
+                    if (delCmp != 0) return delCmp;
+                    long aKey = Math.Max(a.updatedAtMs, a.dueAtMs);
+                    long bKey = Math.Max(b.updatedAtMs, b.dueAtMs);
+                    int tsCmp = bKey.CompareTo(aKey);
+                    return tsCmp != 0 ? tsCmp : string.CompareOrdinal(a.id, b.id);
+                });
+            }
         }
 
         private static CompanionSettingsDto MergeCompanionSettings(

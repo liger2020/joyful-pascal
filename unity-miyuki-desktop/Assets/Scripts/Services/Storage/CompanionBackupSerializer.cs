@@ -100,6 +100,7 @@ namespace JoyfulPascal.Desktop.Storage
             root["socraticDebateState"] = safe.socraticDebateState != null ? (object)SerializeSocraticDebateState(safe.socraticDebateState) : null;
             root["scrapbookState"] = safe.scrapbookState != null ? (object)SerializeScrapbookState(safe.scrapbookState) : null;
             root["choreographyCoachState"] = safe.choreographyCoachState != null ? (object)SerializeChoreographyCoachState(safe.choreographyCoachState) : null;
+            root["crdtSyncMeta"] = safe.crdtSyncMeta != null ? (object)SerializeCrdtSyncMeta(safe.crdtSyncMeta) : null;
             if (safe.characterRoster != null) root["characterRoster"] = SerializeCharacterRosterStore(safe.characterRoster);
 
             return MiniJson.Serialize(root, prettyPrint);
@@ -204,7 +205,8 @@ namespace JoyfulPascal.Desktop.Storage
                 wardrobeStudioState = ParseWardrobeStudioState(GetObject(root, "wardrobeStudioState")),
                 socraticDebateState = ParseSocraticDebateState(GetObject(root, "socraticDebateState")),
                 scrapbookState = ParseScrapbookState(GetObject(root, "scrapbookState")),
-                choreographyCoachState = ParseChoreographyCoachState(GetObject(root, "choreographyCoachState"))
+                choreographyCoachState = ParseChoreographyCoachState(GetObject(root, "choreographyCoachState")),
+                crdtSyncMeta = ParseCrdtSyncMeta(GetObject(root, "crdtSyncMeta"))
             };
 
             sanitizedBundle = SanitizeBundle(rawBundle);
@@ -293,7 +295,8 @@ namespace JoyfulPascal.Desktop.Storage
                 wardrobeStudioState = src.wardrobeStudioState != null ? SanitizeWardrobeStudioState(src.wardrobeStudioState) : null,
                 socraticDebateState = src.socraticDebateState != null ? SanitizeSocraticDebateState(src.socraticDebateState) : null,
                 scrapbookState = src.scrapbookState != null ? SanitizeScrapbookState(src.scrapbookState) : null,
-                choreographyCoachState = src.choreographyCoachState != null ? SanitizeChoreographyCoachState(src.choreographyCoachState) : null
+                choreographyCoachState = src.choreographyCoachState != null ? SanitizeChoreographyCoachState(src.choreographyCoachState) : null,
+                crdtSyncMeta = src.crdtSyncMeta != null ? SanitizeCrdtSyncMeta(src.crdtSyncMeta) : null
             };
         }
 
@@ -3464,6 +3467,172 @@ namespace JoyfulPascal.Desktop.Storage
                 { "totalPerfectBeats", safe.totalPerfectBeats },
                 { "records", recordsOut },
                 { "updatedAtUtcMs", safe.updatedAtUtcMs }
+            };
+        }
+
+        public static CrdtSyncMetaDto ParseCrdtSyncMeta(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+
+            var watermarks = new List<CrdtDomainWatermarkDto>();
+            List<object> wmArr = GetArray(obj, "domainWatermarks");
+            if (wmArr != null)
+            {
+                for (int i = 0; i < wmArr.Count; i++)
+                {
+                    if (wmArr[i] is not Dictionary<string, object> item) continue;
+                    watermarks.Add(new CrdtDomainWatermarkDto
+                    {
+                        domain = ReadString(item, "domain", string.Empty),
+                        watermarkMs = ReadLong(item, "watermarkMs", 0L, 0L, long.MaxValue)
+                    });
+                }
+            }
+
+            var tombstones = new List<CrdtTombstoneDto>();
+            List<object> tombArr = GetArray(obj, "tombstones");
+            if (tombArr != null)
+            {
+                for (int i = 0; i < tombArr.Count; i++)
+                {
+                    if (tombArr[i] is not Dictionary<string, object> item) continue;
+                    tombstones.Add(new CrdtTombstoneDto
+                    {
+                        domain = ReadString(item, "domain", string.Empty),
+                        itemId = ReadString(item, "itemId", string.Empty),
+                        deletedAtMs = ReadLong(item, "deletedAtMs", 0L, 0L, long.MaxValue)
+                    });
+                }
+            }
+
+            return SanitizeCrdtSyncMeta(new CrdtSyncMetaDto
+            {
+                peerId = ReadString(obj, "peerId", string.Empty),
+                hlcUtcMs = ReadLong(obj, "hlcUtcMs", 0L, 0L, long.MaxValue),
+                domainWatermarks = watermarks,
+                tombstones = tombstones
+            });
+        }
+
+        public static CrdtSyncMetaDto SanitizeCrdtSyncMeta(CrdtSyncMetaDto input)
+        {
+            if (input == null) return null;
+
+            var wmMap = new Dictionary<string, long>(StringComparer.Ordinal);
+            if (input.domainWatermarks != null)
+            {
+                for (int i = 0; i < input.domainWatermarks.Count; i++)
+                {
+                    CrdtDomainWatermarkDto w = input.domainWatermarks[i];
+                    if (w == null) continue;
+                    string domain = CleanString(w.domain, string.Empty, 64, allowNewlines: false);
+                    if (domain.Length == 0) continue;
+                    long ts = Math.Max(0L, w.watermarkMs);
+                    if (!wmMap.TryGetValue(domain, out long existing) || ts > existing)
+                    {
+                        wmMap[domain] = ts;
+                    }
+                }
+            }
+            var wmList = new List<CrdtDomainWatermarkDto>(wmMap.Count);
+            foreach (var kvp in wmMap)
+            {
+                wmList.Add(new CrdtDomainWatermarkDto { domain = kvp.Key, watermarkMs = kvp.Value });
+            }
+            wmList.Sort((a, b) => string.CompareOrdinal(a.domain, b.domain));
+            if (wmList.Count > CrdtSyncMetaDto.MaxDomainWatermarks)
+            {
+                wmList.RemoveRange(CrdtSyncMetaDto.MaxDomainWatermarks, wmList.Count - CrdtSyncMetaDto.MaxDomainWatermarks);
+            }
+
+            var tombMap = new Dictionary<string, CrdtTombstoneDto>(StringComparer.Ordinal);
+            if (input.tombstones != null)
+            {
+                for (int i = 0; i < input.tombstones.Count; i++)
+                {
+                    CrdtTombstoneDto t = input.tombstones[i];
+                    if (t == null) continue;
+                    string domain = CleanString(t.domain, string.Empty, 64, allowNewlines: false);
+                    string itemId = CleanString(t.itemId, string.Empty, 128, allowNewlines: false);
+                    if (domain.Length == 0 || itemId.Length == 0) continue;
+                    long ts = Math.Max(0L, t.deletedAtMs);
+                    string key = domain + ":" + itemId;
+                    if (!tombMap.TryGetValue(key, out CrdtTombstoneDto existing) || ts > existing.deletedAtMs)
+                    {
+                        tombMap[key] = new CrdtTombstoneDto { domain = domain, itemId = itemId, deletedAtMs = ts };
+                    }
+                }
+            }
+            var tombList = new List<CrdtTombstoneDto>(tombMap.Values);
+            tombList.Sort((a, b) =>
+            {
+                int cmp = b.deletedAtMs.CompareTo(a.deletedAtMs);
+                if (cmp != 0) return cmp;
+                cmp = string.CompareOrdinal(a.domain, b.domain);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.itemId, b.itemId);
+            });
+            if (tombList.Count > CrdtSyncMetaDto.MaxTombstones)
+            {
+                tombList.RemoveRange(CrdtSyncMetaDto.MaxTombstones, tombList.Count - CrdtSyncMetaDto.MaxTombstones);
+            }
+
+            return new CrdtSyncMetaDto
+            {
+                peerId = CleanString(input.peerId, string.Empty, 64, allowNewlines: false),
+                hlcUtcMs = Math.Max(0L, input.hlcUtcMs),
+                domainWatermarks = wmList,
+                tombstones = tombList
+            };
+        }
+
+        public static Dictionary<string, object> SerializeCrdtDomainWatermark(CrdtDomainWatermarkDto input)
+        {
+            if (input == null) return null;
+            string domain = CleanString(input.domain, string.Empty, 64, allowNewlines: false);
+            if (domain.Length == 0) return null;
+            return new Dictionary<string, object>
+            {
+                { "domain", domain },
+                { "watermarkMs", Math.Max(0L, input.watermarkMs) }
+            };
+        }
+
+        public static Dictionary<string, object> SerializeCrdtTombstone(CrdtTombstoneDto input)
+        {
+            if (input == null) return null;
+            string domain = CleanString(input.domain, string.Empty, 64, allowNewlines: false);
+            string itemId = CleanString(input.itemId, string.Empty, 128, allowNewlines: false);
+            if (domain.Length == 0 || itemId.Length == 0) return null;
+            return new Dictionary<string, object>
+            {
+                { "domain", domain },
+                { "itemId", itemId },
+                { "deletedAtMs", Math.Max(0L, input.deletedAtMs) }
+            };
+        }
+
+        public static Dictionary<string, object> SerializeCrdtSyncMeta(CrdtSyncMetaDto input)
+        {
+            CrdtSyncMetaDto safe = SanitizeCrdtSyncMeta(input);
+            if (safe == null) return null;
+            var wmOut = new List<object>(safe.domainWatermarks.Count);
+            for (int i = 0; i < safe.domainWatermarks.Count; i++)
+            {
+                Dictionary<string, object> item = SerializeCrdtDomainWatermark(safe.domainWatermarks[i]);
+                if (item != null) wmOut.Add(item);
+            }
+            var tombOut = new List<object>(safe.tombstones.Count);
+            for (int i = 0; i < safe.tombstones.Count; i++)
+            {
+                Dictionary<string, object> item = SerializeCrdtTombstone(safe.tombstones[i]);
+                if (item != null) tombOut.Add(item);
+            }
+            return new Dictionary<string, object>
+            {
+                { "peerId", safe.peerId },
+                { "hlcUtcMs", safe.hlcUtcMs },
+                { "domainWatermarks", wmOut },
+                { "tombstones", tombOut }
             };
         }
     }

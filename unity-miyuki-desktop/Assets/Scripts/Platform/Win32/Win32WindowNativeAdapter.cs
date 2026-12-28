@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Core;
 using UnityEngine;
 
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -16,7 +17,7 @@ namespace JoyfulPascal.Desktop.Desktop
     /// Windows Win32 implementation of <see cref="IWindowNativeAdapter"/> using pure P/Invoke
     /// (user32, dwmapi, shell32, comdlg32) in standalone builds and a safe in-memory stub in Editor/tests.
     /// </summary>
-    public sealed class Win32WindowNativeAdapter : IWindowNativeAdapter, IWin32LongevityProbe
+    public sealed class Win32WindowNativeAdapter : IWindowNativeAdapter, IWin32LongevityProbe, IWin32TrayNotificationHost
     {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         public event Action<TrayMenuCommand> OnTrayCommand;
@@ -72,6 +73,9 @@ namespace JoyfulPascal.Desktop.Desktop
         private const uint NifMessage = 0x00000001u;
         private const uint NifIcon = 0x00000002u;
         private const uint NifTip = 0x00000004u;
+        private const uint NifInfo = 0x00000010u;
+        private const uint NiifInfo = 0x00000001u;
+        private const uint NiifWarning = 0x00000002u;
 
         private const uint MfString = 0x00000000u;
         private const uint MfChecked = 0x00000008u;
@@ -106,6 +110,10 @@ namespace JoyfulPascal.Desktop.Desktop
         private const int CmdFocusTimer = 1004;
         private const int CmdSnapBottomRight = 1005;
         private const int CmdQuit = 1006;
+        private const int CmdSyncLanNow = 1007;
+        private const int CmdQuickDueCard = 1008;
+        private const int CmdToggleHibernate = 1009;
+        private const int CmdToggleMiniWidget = 1010;
 
         private static readonly IntPtr HwndTopMost = new IntPtr(-1);
         private static readonly IntPtr HwndNoTopMost = new IntPtr(-2);
@@ -531,6 +539,22 @@ namespace JoyfulPascal.Desktop.Desktop
             _trayCreated = false;
         }
 
+        public bool ShowTrayBalloonToast(string title, string message, bool isWarning = false)
+        {
+            if (_disposed || !_trayCreated || !EnsureWindowAndHook()) return false;
+            string safeTitle = string.IsNullOrWhiteSpace(title) ? "Shiba Miyuki" : title.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (safeTitle.Length > 63) safeTitle = safeTitle.Substring(0, 63);
+            string safeMsg = string.IsNullOrWhiteSpace(message) ? "Ready." : message.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (safeMsg.Length > 255) safeMsg = safeMsg.Substring(0, 255);
+
+            NOTIFYICONDATAW nid = CreateNotifyIconData();
+            nid.uFlags = NifMessage | NifIcon | NifTip | NifInfo;
+            nid.szInfoTitle = safeTitle;
+            nid.szInfo = safeMsg;
+            nid.dwInfoFlags = isWarning ? NiifWarning : NiifInfo;
+            return NativeMethods.Shell_NotifyIconW(NimModify, ref nid);
+        }
+
         private NOTIFYICONDATAW CreateNotifyIconData()
         {
             return new NOTIFYICONDATAW
@@ -778,6 +802,10 @@ namespace JoyfulPascal.Desktop.Desktop
                     new UIntPtr(CmdClickThroughLock), "Click-Through Lock");
                 NativeMethods.AppendMenuW(hMenu, MfString | (_trayFocusTimerRunning ? MfChecked : MfUnchecked),
                     new UIntPtr(CmdFocusTimer), "Focus Timer");
+                NativeMethods.AppendMenuW(hMenu, MfString, new UIntPtr(CmdQuickDueCard), "Quick Study Flashcard");
+                NativeMethods.AppendMenuW(hMenu, MfString, new UIntPtr(CmdSyncLanNow), "Sync LAN Mesh Now");
+                NativeMethods.AppendMenuW(hMenu, MfString, new UIntPtr(CmdToggleMiniWidget), "Toggle Live Mini-Widget");
+                NativeMethods.AppendMenuW(hMenu, MfString, new UIntPtr(CmdToggleHibernate), "Toggle Cold Hibernation");
                 NativeMethods.AppendMenuW(hMenu, MfString, new UIntPtr(CmdSnapBottomRight), "Snap Bottom-Right");
                 NativeMethods.AppendMenuW(hMenu, MfSeparator, UIntPtr.Zero, null);
                 NativeMethods.AppendMenuW(hMenu, MfString, new UIntPtr(CmdQuit), "Quit");
@@ -836,6 +864,18 @@ namespace JoyfulPascal.Desktop.Desktop
                         break;
                     case CmdSnapBottomRight:
                         OnTrayCommand?.Invoke(TrayMenuCommand.SnapBottomRight);
+                        break;
+                    case CmdSyncLanNow:
+                        OnTrayCommand?.Invoke(TrayMenuCommand.SyncLanNow);
+                        break;
+                    case CmdQuickDueCard:
+                        OnTrayCommand?.Invoke(TrayMenuCommand.QuickDueCard);
+                        break;
+                    case CmdToggleHibernate:
+                        OnTrayCommand?.Invoke(TrayMenuCommand.ToggleHibernate);
+                        break;
+                    case CmdToggleMiniWidget:
+                        OnTrayCommand?.Invoke(TrayMenuCommand.ToggleMiniWidget);
                         break;
                     case CmdQuit:
                         OnTrayCommand?.Invoke(TrayMenuCommand.Quit);
@@ -1408,6 +1448,17 @@ namespace JoyfulPascal.Desktop.Desktop
         public void ShowTrayIcon(string tooltip) { }
         public void UpdateTrayMenuState(bool isVisible, DesktopWindowMode mode, bool clickThroughLocked, bool focusTimerRunning = false) { }
         public void HideTrayIcon() { }
+
+        public string LastToastTitle { get; private set; } = string.Empty;
+        public string LastToastMessage { get; private set; } = string.Empty;
+
+        public bool ShowTrayBalloonToast(string title, string message, bool isWarning = false)
+        {
+            if (_disposed) return false;
+            LastToastTitle = title ?? string.Empty;
+            LastToastMessage = message ?? string.Empty;
+            return true;
+        }
         public bool RegisterSummonHotkey() { if (_disposed) return false; _hotkeyRegistered = true; return _hotkeyRegistered; }
         public void UnregisterSummonHotkey() { _hotkeyRegistered = false; }
         public bool RegisterPushToTalkHotkey() { if (_disposed) return false; _pttHotkeyRegistered = true; return _pttHotkeyRegistered; }

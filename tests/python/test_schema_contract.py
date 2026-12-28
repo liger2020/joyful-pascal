@@ -350,6 +350,9 @@ def _kt_type_to_schema_types(kt_type: str) -> Set[str]:
         "ScrapbookChapter",
         "ChoreographyCoachState",
         "ChoreographyCoachRecord",
+        "CrdtSyncMeta",
+        "CrdtDomainWatermark",
+        "CrdtTombstone",
     ):
         out = {"object"}
     else:
@@ -1234,6 +1237,52 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         == set(kt_ccr_types.keys())
     )
 
+    # 9m. CrdtSyncMeta (4 fields), CrdtDomainWatermark (2 fields), CrdtTombstone (3 fields — U18 LAN CRDT Mesh)
+    cs_crdt_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeCrdtSyncMeta(")
+    )
+    cs_dto_crdt_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class CrdtSyncMetaDto")
+    )
+    kt_crdt_types = _extract_kt_data_class_field_types(kt_models, "CrdtSyncMeta")
+    assert len(cs_dto_crdt_types) == 4
+    assert (
+        cs_crdt_ser_keys
+        == set(cs_dto_crdt_types.keys())
+        == set(defs["CrdtSyncMeta"]["properties"].keys())
+        == set(kt_crdt_types.keys())
+    )
+
+    cs_crdt_wm_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeCrdtDomainWatermark(")
+    )
+    cs_dto_crdt_wm_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class CrdtDomainWatermarkDto")
+    )
+    kt_crdt_wm_types = _extract_kt_data_class_field_types(kt_models, "CrdtDomainWatermark")
+    assert len(cs_dto_crdt_wm_types) == 2
+    assert (
+        cs_crdt_wm_ser_keys
+        == set(cs_dto_crdt_wm_types.keys())
+        == set(defs["CrdtDomainWatermark"]["properties"].keys())
+        == set(kt_crdt_wm_types.keys())
+    )
+
+    cs_crdt_tomb_ser_keys = _extract_cs_dict_keys(
+        _extract_brace_block(cs_ser, "public static Dictionary<string, object> SerializeCrdtTombstone(")
+    )
+    cs_dto_crdt_tomb_types = _extract_cs_public_field_types(
+        _extract_brace_block(cs_models, "public sealed class CrdtTombstoneDto")
+    )
+    kt_crdt_tomb_types = _extract_kt_data_class_field_types(kt_models, "CrdtTombstone")
+    assert len(cs_dto_crdt_tomb_types) == 3
+    assert (
+        cs_crdt_tomb_ser_keys
+        == set(cs_dto_crdt_tomb_types.keys())
+        == set(defs["CrdtTombstone"]["properties"].keys())
+        == set(kt_crdt_tomb_types.keys())
+    )
+
     # 10. Type & Nullability compatibility across C#, Kotlin, and Schema
     type_checks = [
         (schema["properties"], cs_dto_bundle_types, kt_bundle_types),
@@ -1266,6 +1315,9 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
         (defs["ScrapbookChapter"]["properties"], cs_dto_sbc_types, kt_sbc_types),
         (defs["ChoreographyCoachState"]["properties"], cs_dto_cc_types, kt_cc_types),
         (defs["ChoreographyCoachRecord"]["properties"], cs_dto_ccr_types, kt_ccr_types),
+        (defs["CrdtSyncMeta"]["properties"], cs_dto_crdt_types, kt_crdt_types),
+        (defs["CrdtDomainWatermark"]["properties"], cs_dto_crdt_wm_types, kt_crdt_wm_types),
+        (defs["CrdtTombstone"]["properties"], cs_dto_crdt_tomb_types, kt_crdt_tomb_types),
     ]
     for schema_props, cs_fields, kt_fields in type_checks:
         for prop_name, prop_schema in schema_props.items():
@@ -1295,6 +1347,8 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     assert kt_bundle_types["scrapbookState"].endswith("?")
     assert kt_bundle_types["choreographyCoachState"].endswith("?")
     assert "null" in _schema_allowed_types(schema["properties"]["choreographyCoachState"], defs)
+    assert kt_bundle_types["crdtSyncMeta"].endswith("?")
+    assert "null" in _schema_allowed_types(schema["properties"]["crdtSyncMeta"], defs)
     assert "null" in _schema_allowed_types(schema["properties"]["scrapbookState"], defs)
 
     # 11. Canonical Enum parity across ALL 14 schema enums (C#, Kotlin, and JSON Schema)

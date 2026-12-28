@@ -9,6 +9,7 @@ using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Voice;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Storage
@@ -31,7 +32,7 @@ namespace JoyfulPascal.Desktop.Storage
 
         public static readonly HashSet<string> AllowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".json", ".wav", ".ogg", ".mp3", ".vrm", ".vrma", ".vmd", ".splat", ".ply", ".png", ".jpg", ".lrc"
+            ".json", ".wav", ".ogg", ".mp3", ".vrm", ".vrma", ".vmd", ".splat", ".ply", ".spz", ".png", ".jpg", ".lrc"
         };
 
         private readonly ICompanionStorage _storage;
@@ -505,6 +506,13 @@ namespace JoyfulPascal.Desktop.Storage
                             }
                         }
 
+                        if (string.Equals(entryExt, ".spz", StringComparison.OrdinalIgnoreCase) &&
+                            !GaussianSplatParser.TryValidateSpzFile(destFull, out string spzErr))
+                        {
+                            error = $"Invalid .spz Gaussian splat entry '{rawName}': {spzErr}";
+                            return false;
+                        }
+
                         extractedRelPaths.Add(normalizedRel);
                     }
                 }
@@ -640,6 +648,12 @@ namespace JoyfulPascal.Desktop.Storage
                     }
                     string dstDir = Path.GetDirectoryName(dstAsset);
                     if (!string.IsNullOrEmpty(dstDir)) Directory.CreateDirectory(dstDir);
+                    if (string.Equals(assetExt, ".spz", StringComparison.OrdinalIgnoreCase) &&
+                        !GaussianSplatParser.TryValidateSpzFile(srcAsset, out string spzErr))
+                    {
+                        error = $"Invalid .spz Gaussian splat asset '{rel}': {spzErr}";
+                        return false;
+                    }
                     File.Copy(srcAsset, dstAsset, overwrite: true);
                     copiedRelPaths.Add(rel);
                 }
@@ -807,8 +821,8 @@ namespace JoyfulPascal.Desktop.Storage
                 }
             }
 
-            // 2. Register Gaussian Splat room (.splat / .ply)
-            string splatPath = ResolvePackAssetPath(packDir, manifest?.splatRoomFile, ".splat", ".ply");
+            // 2. Register Gaussian Splat room (.splat / .ply / .spz)
+            string splatPath = ResolvePackAssetPath(packDir, manifest?.splatRoomFile, ".splat", ".ply", ".spz");
             if (!string.IsNullOrEmpty(splatPath) && File.Exists(splatPath))
             {
                 _registeredSplatRooms[summary.packId] = splatPath;
@@ -976,7 +990,7 @@ namespace JoyfulPascal.Desktop.Storage
             for (int i = 0; i < relPaths.Count; i++)
             {
                 string ext = Path.GetExtension(relPaths[i]).ToLowerInvariant();
-                if (ext == ".splat" || ext == ".ply") hasSplat = true;
+                if (ext == ".splat" || ext == ".ply" || ext == ".spz") hasSplat = true;
                 else if (ext == ".wav" || ext == ".ogg" || ext == ".mp3") hasVoice = true;
                 else if (ext == ".vrma" || ext == ".vmd") hasDance = true;
                 else if (ext == ".vrm") hasAvatar = true;

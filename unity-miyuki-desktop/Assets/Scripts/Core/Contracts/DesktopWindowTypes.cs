@@ -33,7 +33,24 @@ namespace JoyfulPascal.Desktop.Desktop
         ToggleClickThroughLock = 2,
         FocusTimer = 3,
         SnapBottomRight = 4,
-        Quit = 5
+        Quit = 5,
+        SyncLanNow = 6,
+        QuickDueCard = 7,
+        ToggleHibernate = 8,
+        ToggleMiniWidget = 9
+    }
+
+    /// <summary>
+    /// Published when a U18 tray quick-action (LAN sync, quick due card, hibernation, or live mini-widget) is clicked.
+    /// </summary>
+    public readonly struct TrayQuickActionRequestedEvent
+    {
+        public readonly TrayMenuCommand Command;
+
+        public TrayQuickActionRequestedEvent(TrayMenuCommand command)
+        {
+            Command = command;
+        }
     }
 
     /// <summary>

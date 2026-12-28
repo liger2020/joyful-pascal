@@ -48,6 +48,9 @@ namespace JoyfulPascal.Desktop.UI
         public Button LongevityFlushWritesButton;
         public readonly Dictionary<LongevityPowerTier, Button> LongevityTierButtons = new Dictionary<LongevityPowerTier, Button>();
         public readonly Dictionary<KvCacheQuantMode, Button> LongevityKvButtons = new Dictionary<KvCacheQuantMode, Button>();
+
+        // LAN Sync Modal & Overlay: U18 Continuous Encrypted LAN CRDT Mesh & Windows Live Mini-Widget
+        public LanMeshSyncUiView LanMeshView;
     }
 
     /// <summary>

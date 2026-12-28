@@ -8,6 +8,9 @@ import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.QuantizedVector
 import com.joyfulpascal.companion.ai.QuickNoteItem
 import com.joyfulpascal.companion.ai.StudyConceptGraph
+import com.joyfulpascal.companion.sync.LanPairedPeerStoreManager
+import com.joyfulpascal.companion.sync.PairedLanPeerRecord
+import com.joyfulpascal.companion.sync.PairedLanPeerStore
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -33,6 +36,7 @@ class DataRepository(
     private const val GLTF_MAGIC_LE = 0x46546C67 // "glTF" in ASCII, little-endian uint32
     internal const val MAX_MODEL_BYTES = 100L * 1024L * 1024L // 100MB maximum
     private const val PREFS_NAME = "miyuki_companion_prefs"
+    internal val SHARED_REPO_LOCK = Any()
     internal const val DEFAULT_BUNDLED_MODEL = "shiba_miyuki.vrm"
     internal const val MOBILE_V2_BUNDLED_MODEL = "shiba_miyuki_v2_mobile.vrm"
 
@@ -238,7 +242,7 @@ class DataRepository(
   }
 
   private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-  private val repoLock = Any()
+  private val repoLock = SHARED_REPO_LOCK
 
   private val settingsStore = SettingsStore(prefs, json, cryptoManager, repoLock)
   private val rosterStore = RosterStore(prefs, json, cryptoManager, repoLock)
@@ -249,6 +253,7 @@ class DataRepository(
   private val scrapbookStoreManager = ScrapbookStoreManager(prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
+  private val pairedPeerStoreManager = LanPairedPeerStoreManager(prefs, cryptoManager, repoLock)
   private val chatAndMemoryStore = ChatAndMemoryStore(context, prefs, json, cryptoManager, repoLock, settingsStore, rosterStore, ragStoreManager, photoDiaryStoreManager, wardrobeStoreManager, socraticDebateStoreManager, scrapbookStoreManager, creatorPackStoreManager, assistantVaultStoreManager, ioDispatcher)
   private val mediaImportStore = MediaImportStore(context, prefs, json, cryptoManager, repoLock, ioDispatcher)
 
@@ -362,4 +367,12 @@ class DataRepository(
   fun addAssistantQuickNote(note: QuickNoteItem): AssistantVaultStore = assistantVaultStoreManager.addQuickNote(note)
   fun toggleAssistantQuickNotePin(noteId: String): AssistantVaultStore = assistantVaultStoreManager.toggleQuickNotePin(noteId)
   fun deleteAssistantQuickNote(noteId: String): AssistantVaultStore = assistantVaultStoreManager.deleteQuickNote(noteId)
+  fun loadPairedLanPeers(): PairedLanPeerStore = pairedPeerStoreManager.loadStore()
+  fun savePairedLanPeers(store: PairedLanPeerStore): PairedLanPeerStore = pairedPeerStoreManager.saveStore(store)
+  fun enrollPairedLanPeer(record: PairedLanPeerRecord, autoMesh: Boolean? = null): PairedLanPeerStore =
+    pairedPeerStoreManager.enrollPeer(record, autoMesh)
+  fun revokePairedLanPeer(peerId: String): PairedLanPeerStore = pairedPeerStoreManager.revokePeer(peerId)
+  fun setLanAutoMeshEnabled(enabled: Boolean): PairedLanPeerStore = pairedPeerStoreManager.setAutoMeshEnabled(enabled)
+  fun setLanPeerBinarySyncEnabled(peerId: String, enabled: Boolean): PairedLanPeerStore =
+    pairedPeerStoreManager.setBinarySyncEnabled(peerId, enabled)
 }

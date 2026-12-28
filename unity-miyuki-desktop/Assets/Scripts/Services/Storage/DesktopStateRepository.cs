@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -42,6 +42,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string SocraticDebateStateFileName = "socratic_debate_state.dat";
         public const string ScrapbookStateFileName = "scrapbook_state.dat";
         public const string ChoreographyCoachStateFileName = "choreography_coach.dat";
+        public const string LanMeshPeersFileName = "lan_mesh_peers.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -166,6 +167,7 @@ namespace JoyfulPascal.Desktop.Storage
         private readonly ISystemClock _clock;
         private readonly CompanionEventBus _eventBus;
         private readonly StudyVaultStorageService _studyVault;
+        private bool _lanMeshPeersDecryptBlocked;
 
         public string StorageDirectory { get; }
         public bool IsShardedStudyVaultActive => true;
@@ -848,6 +850,135 @@ namespace JoyfulPascal.Desktop.Storage
             {
                 return _studyVault.GetDiskUsageBytesLocked();
             }
+        }
+
+        public PairedLanPeerStoreDto LoadPairedLanPeers()
+        {
+            lock (_gate)
+            {
+                string path = Path.Combine(StorageDirectory, LanMeshPeersFileName);
+                if (!File.Exists(path))
+                {
+                    _lanMeshPeersDecryptBlocked = false;
+                    return new PairedLanPeerStoreDto
+                    {
+                        version = 1,
+                        localPeerId = "desktop_" + Guid.NewGuid().ToString("N").Substring(0, 12)
+                    };
+                }
+
+                try
+                {
+                    byte[] raw = File.ReadAllBytes(path);
+                    byte[] plain = _crypto.Unprotect(raw);
+                    string json = Encoding.UTF8.GetString(plain);
+                    PairedLanPeerStoreDto loaded = JsonUtility.FromJson<PairedLanPeerStoreDto>(json);
+                    if (loaded == null)
+                    {
+                        _lanMeshPeersDecryptBlocked = true;
+                        return new PairedLanPeerStoreDto { version = 1, localPeerId = "desktop_locked" };
+                    }
+                    _lanMeshPeersDecryptBlocked = false;
+                    return SanitizePairedLanPeerStore(loaded);
+                }
+                catch (Exception)
+                {
+                    // H6: Transient DPAPI/I/O wipe-guard — NEVER quarantine or overwrite existing paired peer trust keys!
+                    _lanMeshPeersDecryptBlocked = true;
+                    return new PairedLanPeerStoreDto { version = 1, localPeerId = "desktop_locked" };
+                }
+            }
+        }
+
+        public void SavePairedLanPeers(PairedLanPeerStoreDto store)
+        {
+            PairedLanPeerStoreDto safe = SanitizePairedLanPeerStore(store);
+            lock (_gate)
+            {
+                string path = Path.Combine(StorageDirectory, LanMeshPeersFileName);
+                if (_lanMeshPeersDecryptBlocked && File.Exists(path))
+                {
+                    throw new IOException("Refusing to overwrite encrypted lan_mesh_peers.dat while existing DPAPI file failed decryption.");
+                }
+                WriteEncryptedJsonAtomic(LanMeshPeersFileName, safe);
+                _lanMeshPeersDecryptBlocked = false;
+            }
+        }
+
+        private static PairedLanPeerStoreDto SanitizePairedLanPeerStore(PairedLanPeerStoreDto input)
+        {
+            var src = input ?? new PairedLanPeerStoreDto();
+            string localId = (src.localPeerId ?? string.Empty).Trim();
+            if (localId.Length == 0 || localId.Length > 64)
+            {
+                localId = "desktop_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            }
+
+            var dedup = new Dictionary<string, PairedLanPeerRecordDto>(StringComparer.Ordinal);
+            if (src.peers != null)
+            {
+                for (int i = 0; i < src.peers.Count; i++)
+                {
+                    PairedLanPeerRecordDto p = src.peers[i];
+                    if (p == null) continue;
+                    string pid = (p.peerId ?? string.Empty).Trim();
+                    if (pid.Length == 0 || pid.Length > 64) continue;
+                    string host = (p.lastKnownHost ?? string.Empty).Trim();
+                    if (host.Length > 0 && !LanIpValidator.IsAllowedPrivateLanOrLoopback(host))
+                    {
+                        host = string.Empty;
+                    }
+                    string keyB64 = (p.longTermKeyB64 ?? string.Empty).Trim();
+                    bool validKey = false;
+                    if (keyB64.Length > 0 && keyB64.Length <= 80)
+                    {
+                        try
+                        {
+                            validKey = Convert.FromBase64String(keyB64).Length == LanSyncCrypto.MasterKeyBytes;
+                        }
+                        catch (FormatException)
+                        {
+                            validKey = false;
+                        }
+                    }
+                    if (!validKey) continue;
+
+                    string devName = (p.deviceName ?? "Companion Peer").Replace("\r", "").Replace("\n", "").Trim();
+                    if (devName.Length == 0) devName = "Companion Peer";
+                    if (devName.Length > 64) devName = devName.Substring(0, 64);
+
+                    dedup[pid] = new PairedLanPeerRecordDto
+                    {
+                        peerId = pid,
+                        deviceName = devName,
+                        longTermKeyB64 = keyB64,
+                        lastKnownHost = host,
+                        lastKnownPort = Math.Clamp(p.lastKnownPort, 0, 65535),
+                        lastSyncWatermarkUtcMs = Math.Max(0L, p.lastSyncWatermarkUtcMs),
+                        binarySyncEnabled = p.binarySyncEnabled,
+                        revoked = p.revoked,
+                        pairedAtUtcMs = Math.Max(0L, p.pairedAtUtcMs),
+                        lastSyncedAtUtcMs = Math.Max(0L, p.lastSyncedAtUtcMs)
+                    };
+                }
+            }
+
+            var peersList = new List<PairedLanPeerRecordDto>(dedup.Values);
+            peersList.Sort((a, b) => b.pairedAtUtcMs.CompareTo(a.pairedAtUtcMs));
+            if (peersList.Count > LanMeshCaps.MaxPairedPeers)
+            {
+                peersList.RemoveRange(LanMeshCaps.MaxPairedPeers, peersList.Count - LanMeshCaps.MaxPairedPeers);
+            }
+
+            return new PairedLanPeerStoreDto
+            {
+                version = 1,
+                localPeerId = localId,
+                autoMeshEnabled = src.autoMeshEnabled,
+                preferredPort = Math.Clamp(src.preferredPort, 0, 65535),
+                peers = peersList,
+                localCrdtMeta = CompanionBackupSerializer.SanitizeCrdtSyncMeta(src.localCrdtMeta) ?? CrdtSyncMetaDto.CreateDefault()
+            };
         }
 
         public WatchAlongSettingsDto LoadWatchAlongSettings()

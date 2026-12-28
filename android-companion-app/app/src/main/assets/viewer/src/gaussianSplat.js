@@ -1021,7 +1021,160 @@ export function getGaussianSplatDiagnostics() {
 }
 
 /**
- * Fetches and parses a .splat or binary little-endian .ply file into the Gaussian Splat stage.
+ * Parses an uncompressed Niantic Labs SPZ v2/v3 payload (NGSP 0x5053474E) into mobile-decimated splat arrays.
+ * @param {ArrayBuffer} rawBuf
+ */
+export function parseSpzRawBuffer(rawBuf) {
+  const bytes = new Uint8Array(rawBuf);
+  if (bytes.byteLength < 16) {
+    throw new Error('SPZ header truncated');
+  }
+  const view = new DataView(rawBuf, bytes.byteOffset, bytes.byteLength);
+  const magic = view.getUint32(0, true);
+  if (magic !== 0x5053474e) {
+    throw new Error('Invalid SPZ magic (expected NGSP)');
+  }
+  const version = view.getUint32(4, true);
+  if (version !== 2 && version !== 3) {
+    throw new Error(`Unsupported SPZ version ${version}`);
+  }
+  const numPoints = view.getUint32(8, true);
+  if (numPoints <= 0 || numPoints > 250000) {
+    throw new Error(`SPZ point count ${numPoints} out of bounds`);
+  }
+  const shDegree = bytes[12];
+  const fracBits = bytes[13];
+  if (shDegree > 3 || fracBits > 24) {
+    throw new Error('Invalid SPZ header flags');
+  }
+  const rotBytesPerPoint = version === 3 ? 4 : 3;
+  const shPerChan = shDegree === 1 ? 3 : (shDegree === 2 ? 8 : (shDegree === 3 ? 15 : 0));
+  const minExpected = 16 + numPoints * (9 + 1 + 3 + 3 + rotBytesPerPoint + shPerChan * 3);
+  if (bytes.byteLength < minExpected) {
+    throw new Error('SPZ payload truncated');
+  }
+
+  const posOff = 16;
+  const alphaOff = posOff + numPoints * 9;
+  const colorOff = alphaOff + numPoints;
+  const scaleOff = colorOff + numPoints * 3;
+  const rotOff = scaleOff + numPoints * 3;
+  const invPosScale = 1.0 / (1 << fracBits);
+  const shC0 = 0.28209479177387814;
+
+  const stride = Math.max(1, Math.ceil(numPoints / MAX_MOBILE_SPLATS));
+  const outCount = Math.min(MAX_MOBILE_SPLATS, Math.ceil(numPoints / stride));
+  const positions = new Float32Array(outCount * 3);
+  const colors = new Float32Array(outCount * 4);
+  const scales = new Float32Array(outCount * 3);
+  const rotations = new Float32Array(outCount * 4);
+
+  const readS24 = (o) => {
+    let v = bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16);
+    if (v & 0x800000) v |= 0xff000000;
+    return v;
+  };
+
+  let out = 0;
+  for (let i = 0; i < numPoints && out < outCount; i += stride) {
+    const pIdx = posOff + i * 9;
+    const px = readS24(pIdx) * invPosScale;
+    const py = readS24(pIdx + 3) * invPosScale;
+    const pz = readS24(pIdx + 6) * invPosScale;
+    if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) ||
+        Math.abs(px) > 1000 || Math.abs(py) > 1000 || Math.abs(pz) > 1000) {
+      continue;
+    }
+    positions[out * 3] = px;
+    positions[out * 3 + 1] = py;
+    positions[out * 3 + 2] = pz;
+
+    const alpha = Math.max(0, Math.min(1, bytes[alphaOff + i] / 255));
+    const cIdx = colorOff + i * 3;
+    colors[out * 4] = Math.max(0, Math.min(1, 0.5 + shC0 * ((bytes[cIdx] - 128) / (0.15 * 255))));
+    colors[out * 4 + 1] = Math.max(0, Math.min(1, 0.5 + shC0 * ((bytes[cIdx + 1] - 128) / (0.15 * 255))));
+    colors[out * 4 + 2] = Math.max(0, Math.min(1, 0.5 + shC0 * ((bytes[cIdx + 2] - 128) / (0.15 * 255))));
+    colors[out * 4 + 3] = alpha;
+
+    const sIdx = scaleOff + i * 3;
+    scales[out * 3] = Math.max(0.001, Math.min(5.0, Math.exp(bytes[sIdx] / 16 - 10)));
+    scales[out * 3 + 1] = Math.max(0.001, Math.min(5.0, Math.exp(bytes[sIdx + 1] / 16 - 10)));
+    scales[out * 3 + 2] = Math.max(0.001, Math.min(5.0, Math.exp(bytes[sIdx + 2] / 16 - 10)));
+
+    if (version === 3) {
+      // H5: Official nianticlabs/spz v3 smallest-three packs non-largest axes in DESCENDING order (3 -> 0)
+      const rIdx = rotOff + i * 4;
+      const packed = view.getUint32(rIdx, true);
+      const largest = (packed >>> 30) & 3;
+      const comps = [0, 0, 0, 0];
+      let sumSq = 0;
+      let comp = packed;
+      for (let c = 3; c >= 0; c--) {
+        if (c === largest) continue;
+        const mag = comp & 0x1ff;
+        const neg = (comp & 0x200) !== 0;
+        comp >>>= 10;
+        let v = (mag / 511) * 0.70710678;
+        if (neg) v = -v;
+        comps[c] = v;
+        sumSq += v * v;
+      }
+      comps[largest] = Math.sqrt(Math.max(0, 1 - sumSq));
+      const invLen3 = 1 / Math.max(1e-6, Math.hypot(comps[0], comps[1], comps[2], comps[3]));
+      rotations[out * 4] = comps[0] * invLen3;
+      rotations[out * 4 + 1] = comps[1] * invLen3;
+      rotations[out * 4 + 2] = comps[2] * invLen3;
+      rotations[out * 4 + 3] = comps[3] * invLen3;
+    } else {
+      const rIdx = rotOff + i * 3;
+      const rx = bytes[rIdx] / 127.5 - 1;
+      const ry = bytes[rIdx + 1] / 127.5 - 1;
+      const rz = bytes[rIdx + 2] / 127.5 - 1;
+      const rw = Math.sqrt(Math.max(0, 1 - (rx * rx + ry * ry + rz * rz)));
+      const invLen = 1 / Math.max(1e-6, Math.hypot(rx, ry, rz, rw));
+      rotations[out * 4] = rx * invLen;
+      rotations[out * 4 + 1] = ry * invLen;
+      rotations[out * 4 + 2] = rz * invLen;
+      rotations[out * 4 + 3] = rw * invLen;
+    }
+    out++;
+  }
+
+  return { count: out, positions, colors, scales, rotations };
+}
+
+async function gunzipSpzBounded(gzBuf, maxBytes = 64 * 1024 * 1024) {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('DecompressionStream unavailable for .spz decoding');
+  }
+  const ds = new DecompressionStream('gzip');
+  const writer = ds.writable.getWriter();
+  writer.write(new Uint8Array(gzBuf)).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = ds.readable.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch (_) {}
+      throw new Error('SPZ decompressed stream exceeded 64 MB cap');
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    merged.set(c, off);
+    off += c.byteLength;
+  }
+  return merged.buffer;
+}
+
+/**
+ * Fetches and parses a .splat, .spz, or binary little-endian .ply file into the Gaussian Splat stage.
  * @param {string} url
  * @returns {Promise<boolean>}
  */
@@ -1035,16 +1188,33 @@ export async function loadGaussianSplatFromUrl(url) {
       throw new Error(`HTTP ${res.status}`);
     }
     const buf = await res.arrayBuffer();
+    if (buf.byteLength > 64 * 1024 * 1024) {
+      throw new Error('Gaussian splat payload exceeds 64 MB cap');
+    }
     if (token !== viewerState.gaussianSplatLoadToken) return false;
 
     const headBytes = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+    const lowerCleanUrl = cleanUrl.split('?')[0].toLowerCase();
+    const isGzipMagic = headBytes.length >= 2 && headBytes[0] === 0x1f && headBytes[1] === 0x8b;
+    const isSpzExt = lowerCleanUrl.endsWith('.spz');
     const isPlyMagic =
       headBytes.length >= 3 &&
       headBytes[0] === 0x70 &&
       headBytes[1] === 0x6c &&
       headBytes[2] === 0x79;
-    const isPlyExt = cleanUrl.split('?')[0].toLowerCase().endsWith('.ply');
-    const parsed = (isPlyMagic || isPlyExt) ? parsePlyBuffer(buf) : parseSplatBuffer(buf);
+    const isPlyExt = lowerCleanUrl.endsWith('.ply');
+    let parsed;
+    if (isGzipMagic || isSpzExt) {
+      if (!isGzipMagic) {
+        throw new Error('SPZ payload missing required gzip magic header');
+      }
+      const rawSpz = await gunzipSpzBounded(buf);
+      parsed = parseSpzRawBuffer(rawSpz);
+    } else if (isPlyMagic || isPlyExt) {
+      parsed = parsePlyBuffer(buf);
+    } else {
+      parsed = parseSplatBuffer(buf);
+    }
 
     if (token !== viewerState.gaussianSplatLoadToken) return false;
     ensureGaussianSplatGroup();

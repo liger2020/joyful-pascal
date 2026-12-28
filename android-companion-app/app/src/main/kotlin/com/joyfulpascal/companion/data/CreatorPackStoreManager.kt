@@ -49,12 +49,100 @@ internal class CreatorPackStoreManager(
     const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
     const val MAX_SPLAT_BYTES = 64L * 1024L * 1024L
     const val SPLAT_RECORD_BYTES = 32
+    const val SPZ_MAGIC_NGSP = 0x5053474E
+    const val MAX_SPZ_POINTS = 250_000
 
     val VALID_PACK_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
     val VALID_KINDS = setOf("VoicePack", "SplatRoom", "DancePack", "AvatarPack", "Bundle")
     val ALLOWED_EXTENSIONS = setOf(
-      ".json", ".wav", ".ogg", ".mp3", ".vrm", ".vrma", ".vmd", ".splat", ".ply", ".png", ".jpg", ".lrc"
+      ".json", ".wav", ".ogg", ".mp3", ".vrm", ".vrma", ".vmd", ".splat", ".ply", ".spz", ".png", ".jpg", ".lrc"
     )
+
+    /**
+     * Validates a gzipped Niantic Labs .spz Gaussian Splat stream with strict <= 64 MiB decompression-bomb cap,
+     * gzip magic (0x1F 0x8B), NGSP magic (0x5053474E), version 2..3, and point count <= 250,000.
+     */
+    fun validateSpzBytes(gzBytes: ByteArray): Result<Int> {
+      if (gzBytes.size < 18 || gzBytes.size.toLong() > MAX_SPLAT_BYTES) {
+        return Result.failure(IllegalArgumentException(".spz payload size out of bounds"))
+      }
+      return validateSpzStream(java.io.ByteArrayInputStream(gzBytes), gzBytes.size.toLong())
+    }
+
+    /**
+     * M3: Streaming .spz validation without loading up to 64 MB into heap RAM.
+     */
+    fun validateSpzStream(inputStream: InputStream, compressedLength: Long): Result<Int> {
+      if (compressedLength < 18L || compressedLength > MAX_SPLAT_BYTES) {
+        return Result.failure(IllegalArgumentException(".spz payload size out of bounds"))
+      }
+      return runCatching {
+        val bis = java.io.BufferedInputStream(inputStream, 16384)
+        bis.mark(4)
+        val b0 = bis.read()
+        val b1 = bis.read()
+        if (b0 != 0x1F || b1 != 0x8B) {
+          throw IllegalArgumentException(".spz missing gzip magic header")
+        }
+        bis.reset()
+        java.util.zip.GZIPInputStream(bis).use { gz ->
+          val header = ByteArray(16)
+          var headerRead = 0
+          var totalOut = 0L
+          val buf = ByteArray(16384)
+          while (true) {
+            val n = gz.read(buf)
+            if (n <= 0) break
+            totalOut += n
+            if (totalOut > MAX_SPLAT_BYTES) {
+              throw IllegalArgumentException(".spz decompressed stream exceeded 64 MB decompression-bomb cap")
+            }
+            if (headerRead < 16) {
+              val take = minOf(n, 16 - headerRead)
+              System.arraycopy(buf, 0, header, headerRead, take)
+              headerRead += take
+            }
+          }
+          if (headerRead < 16) throw IllegalArgumentException(".spz header truncated")
+          val magic = (header[0].toInt() and 0xFF) or
+            ((header[1].toInt() and 0xFF) shl 8) or
+            ((header[2].toInt() and 0xFF) shl 16) or
+            ((header[3].toInt() and 0xFF) shl 24)
+          if (magic != SPZ_MAGIC_NGSP) throw IllegalArgumentException("Invalid .spz NGSP magic")
+          val version = (header[4].toInt() and 0xFF) or
+            ((header[5].toInt() and 0xFF) shl 8) or
+            ((header[6].toInt() and 0xFF) shl 16) or
+            ((header[7].toInt() and 0xFF) shl 24)
+          if (version != 2 && version != 3) throw IllegalArgumentException("Unsupported .spz version $version")
+          val numPoints = (header[8].toInt() and 0xFF) or
+            ((header[9].toInt() and 0xFF) shl 8) or
+            ((header[10].toInt() and 0xFF) shl 16) or
+            ((header[11].toInt() and 0xFF) shl 24)
+          if (numPoints <= 0 || numPoints > MAX_SPZ_POINTS) {
+            throw IllegalArgumentException(".spz point count $numPoints out of bounds [1..$MAX_SPZ_POINTS]")
+          }
+          val shDegree = header[12].toInt() and 0xFF
+          val fracBits = header[13].toInt() and 0xFF
+          if (shDegree > 3 || fracBits > 24) {
+            throw IllegalArgumentException(".spz invalid shDegree=$shDegree or fractionalBits=$fracBits")
+          }
+          val rotPerPt = if (version == 3) 4 else 3
+          val shPerChan = when (shDegree) { 1 -> 3; 2 -> 8; 3 -> 15; else -> 0 }
+          val minExpected = 16L + numPoints.toLong() * (9 + 1 + 3 + 3 + rotPerPt + shPerChan * 3)
+          if (totalOut < minExpected) {
+            throw IllegalArgumentException(".spz payload truncated ($totalOut < $minExpected)")
+          }
+          numPoints
+        }
+      }
+    }
+
+    fun validateSpzFile(file: File): Result<Int> {
+      if (!file.isFile || file.length() < 18L || file.length() > MAX_SPLAT_BYTES) {
+        return Result.failure(IllegalArgumentException(".spz file length out of bounds"))
+      }
+      return file.inputStream().use { fis -> validateSpzStream(fis, file.length()) }
+    }
 
     fun normalizeKind(raw: String): String {
       return when (raw.trim().lowercase().replace("_", "").replace("-", "").replace(" ", "")) {
@@ -136,7 +224,7 @@ internal class CreatorPackStoreManager(
       val safeSplatFile = input.activeSplatFileName.trim().let { fn ->
         val valid = fn.isNotEmpty() &&
           !fn.contains('/') && !fn.contains('\\') && !fn.contains("..") &&
-          (fn.endsWith(".splat", ignoreCase = true) || fn.endsWith(".ply", ignoreCase = true))
+          (fn.endsWith(".splat", ignoreCase = true) || fn.endsWith(".ply", ignoreCase = true) || fn.endsWith(".spz", ignoreCase = true))
         if (valid) fn else ""
       }
 
@@ -177,7 +265,8 @@ internal class CreatorPackStoreManager(
 
     private fun ownedSplatFileNames(safePackId: String): Set<String> = setOf(
       "${safePackId}_room.splat",
-      "${safePackId}_room.ply"
+      "${safePackId}_room.ply",
+      "${safePackId}_room.spz"
     )
 
     fun isSafeDirectoryEntryName(entryName: String): Boolean {
@@ -480,7 +569,13 @@ internal class CreatorPackStoreManager(
             manifestBytes = manifestCapture.toByteArray()
           }
           val lowerLeaf = safeFile.name.lowercase()
-          if (lowerLeaf.endsWith(".splat") || lowerLeaf.endsWith(".ply")) {
+          if (lowerLeaf.endsWith(".splat") || lowerLeaf.endsWith(".ply") || lowerLeaf.endsWith(".spz")) {
+            if (lowerLeaf.endsWith(".spz")) {
+              val spzCheck = validateSpzFile(safeFile)
+              if (spzCheck.isFailure) {
+                return Result.failure(spzCheck.exceptionOrNull() ?: IllegalArgumentException("Invalid .spz in pack"))
+              }
+            }
             splatRelPaths.add(normName)
           }
           zis.closeEntry()
@@ -523,15 +618,22 @@ internal class CreatorPackStoreManager(
       var destSplatFile: File? = null
       if (chosenSplatSource != null && chosenSplatSource.isFile && chosenSplatSource.length() in 1L..MAX_SPLAT_BYTES) {
         val isPly = chosenSplatSource.name.endsWith(".ply", ignoreCase = true)
-        val validSplat = if (isPly) {
-          val head = ByteArray(4096)
-          val n = chosenSplatSource.inputStream().use { it.read(head) }.coerceAtLeast(0)
-          isValidPlyHeaderBytes(head, n)
-        } else {
-          chosenSplatSource.length() >= SPLAT_RECORD_BYTES && (chosenSplatSource.length() % SPLAT_RECORD_BYTES) == 0L
+        val isSpz = chosenSplatSource.name.endsWith(".spz", ignoreCase = true)
+        val validSplat = when {
+          isSpz -> true // Already validated during streaming extraction above
+          isPly -> {
+            val head = ByteArray(4096)
+            val n = chosenSplatSource.inputStream().use { it.read(head) }.coerceAtLeast(0)
+            isValidPlyHeaderBytes(head, n)
+          }
+          else -> chosenSplatSource.length() >= SPLAT_RECORD_BYTES && (chosenSplatSource.length() % SPLAT_RECORD_BYTES) == 0L
         }
         if (validSplat) {
-          val ext = if (isPly) ".ply" else ".splat"
+          val ext = when {
+            isSpz -> ".spz"
+            isPly -> ".ply"
+            else -> ".splat"
+          }
           val safeLeaf = "${packId}_room$ext"
           val splatsDir = customSplatsDir()
           val tmpSplat = File(splatsDir, "$safeLeaf.tmp.${UUID.randomUUID().toString().take(6)}")
@@ -640,12 +742,17 @@ internal class CreatorPackStoreManager(
     )
     val isPly = cleanDisplay.endsWith(".ply", ignoreCase = true)
     val isSplat = cleanDisplay.endsWith(".splat", ignoreCase = true)
-    if (!isPly && !isSplat) {
-      return Result.failure(IllegalArgumentException("Only .splat or binary little-endian .ply files are supported"))
+    val isSpz = cleanDisplay.endsWith(".spz", ignoreCase = true)
+    if (!isPly && !isSplat && !isSpz) {
+      return Result.failure(IllegalArgumentException("Only .splat, .spz, or binary little-endian .ply files are supported"))
     }
 
     val splatDir = customSplatsDir()
-    val ext = if (isPly) "ply" else "splat"
+    val ext = when {
+      isSpz -> "spz"
+      isPly -> "ply"
+      else -> "splat"
+    }
     val safeFileName = "splat_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.$ext"
     val destFile = File(splatDir, safeFileName)
     val tmpFile = File(splatDir, "$safeFileName.tmp")
@@ -682,6 +789,12 @@ internal class CreatorPackStoreManager(
       }
       if (isPly && !isValidPlyHeaderBytes(headerSample, headerSampleLen)) {
         return Result.failure(IllegalArgumentException("Invalid .ply file (expected binary_little_endian 3DGS header)"))
+      }
+      if (isSpz) {
+        val spzRes = validateSpzFile(tmpFile)
+        if (spzRes.isFailure) {
+          return Result.failure(spzRes.exceptionOrNull() ?: IllegalArgumentException("Invalid .spz file"))
+        }
       }
 
       // Acquire repoLock ONLY for atomic rename + index persist.

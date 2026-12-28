@@ -620,6 +620,12 @@ namespace JoyfulPascal.Desktop.Desktop
                 case TrayMenuCommand.SnapBottomRight:
                     SnapToAnchor(DesktopCornerAnchor.BottomRight);
                     break;
+                case TrayMenuCommand.SyncLanNow:
+                case TrayMenuCommand.QuickDueCard:
+                case TrayMenuCommand.ToggleHibernate:
+                case TrayMenuCommand.ToggleMiniWidget:
+                    _eventBus?.Publish(new TrayQuickActionRequestedEvent(command));
+                    break;
                 case TrayMenuCommand.Quit:
                     _eventBus?.Publish(new CompanionQuitRequestedEvent());
                     break;

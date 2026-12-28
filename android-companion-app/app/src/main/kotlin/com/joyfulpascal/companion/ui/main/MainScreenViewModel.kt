@@ -360,12 +360,12 @@ class MainScreenViewModel(
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
     onBeforeStartShowdown = { interactivePlay.setLivePracticeMirrorEnabled(false) }
   )
-  private val lanSyncDelegate = LanSyncDelegate(
+  internal val lanSyncDelegate = LanSyncDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, lanSyncClient = lanSyncClient,
     storyEngine = storyEngine, ragStudyEngine = ragStudyEngine, bondDelegate = bondDelegate, photoWall = photoWall,
     wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, choreographyCoach = choreographyCoach,
     viewportController = viewportController, uiState = _uiState,
-    onSyncWidgetSummaryCache = ::syncWidgetSummaryCache
+    onSyncWidgetSummaryCache = ::syncWidgetSummaryCache, appContext = application.applicationContext
   )
   private val audioStoryWidgetDelegate: AudioVoiceAndWidgetDelegate = AudioVoiceAndWidgetDelegate(
     application = application, scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,

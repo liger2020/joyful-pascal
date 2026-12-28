@@ -267,11 +267,14 @@ namespace JoyfulPascal.Desktop.UI
                 parent, theme, "LanSyncModal", 404f, 456f, 10f, 6f, out GameObject rootGo);
 
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
-            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Encrypted LAN QR Sync", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
+            TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Encrypted LAN Sync & Mesh", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
             title.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             view.LanSyncCloseButton = DesktopUiTheme.CreateButton("CloseBtn", header, theme, "x", DesktopUiTheme.ButtonBg, DesktopUiTheme.TextMuted, 11f, 24f, 22f, true, out _);
 
-            RectTransform statusRow = DesktopUiTheme.CreateRow("StatusRow", rt, 6f, 20f);
+            // U18: 2-pill sub-tab switcher (QR Pair | Mesh Peers & Widget) + dockable Live Mini-Widget HUD
+            StudioLanMeshWidgetBuilder.BuildSubTabSwitcherAndMeshBody(rt, parent, theme, view, out Transform qrParent);
+
+            RectTransform statusRow = DesktopUiTheme.CreateRow("StatusRow", qrParent, 6f, 20f);
             view.LanSyncStatusText = DesktopUiTheme.CreateText("StatusText", statusRow, theme, "Idle — Click Start QR Session", 10.5f, DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.LanSyncStatusText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
@@ -279,10 +282,10 @@ namespace JoyfulPascal.Desktop.UI
             view.LanSyncExpiryText.gameObject.AddComponent<LayoutElement>().preferredWidth = 84f;
 
             var qrRowGo = new GameObject("QrCenterRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
-            qrRowGo.transform.SetParent(rt, false);
+            qrRowGo.transform.SetParent(qrParent, false);
             var qrRowLe = qrRowGo.GetComponent<LayoutElement>();
-            qrRowLe.preferredHeight = 200f;
-            qrRowLe.minHeight = 200f;
+            qrRowLe.preferredHeight = 178f;
+            qrRowLe.minHeight = 178f;
             var qrRowHlg = qrRowGo.GetComponent<HorizontalLayoutGroup>();
             qrRowHlg.childAlignment = TextAnchor.MiddleCenter;
             qrRowHlg.childForceExpandWidth = false;
@@ -292,8 +295,8 @@ namespace JoyfulPascal.Desktop.UI
 
             Image qrCard = DesktopUiTheme.CreatePanel("LanSyncQrCard", qrRowGo.transform, theme.RoundedPanelSprite, Color.white, theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: false);
             var cardLe = qrCard.gameObject.AddComponent<LayoutElement>();
-            cardLe.preferredWidth = 196f;
-            cardLe.preferredHeight = 196f;
+            cardLe.preferredWidth = 174f;
+            cardLe.preferredHeight = 174f;
             view.LanSyncQrCardRoot = qrCard.gameObject;
 
             var qrRawGo = new GameObject("LanSyncQrRawImage", typeof(RectTransform), typeof(RawImage));
@@ -302,26 +305,26 @@ namespace JoyfulPascal.Desktop.UI
             qrRawRt.anchorMin = new Vector2(0.5f, 0.5f);
             qrRawRt.anchorMax = new Vector2(0.5f, 0.5f);
             qrRawRt.pivot = new Vector2(0.5f, 0.5f);
-            qrRawRt.sizeDelta = new Vector2(176f, 176f);
+            qrRawRt.sizeDelta = new Vector2(158f, 158f);
             view.LanSyncQrRawImage = qrRawGo.GetComponent<RawImage>();
             view.LanSyncQrRawImage.color = Color.white;
             view.LanSyncQrRawImage.raycastTarget = false;
 
-            DesktopUiTheme.CreateText("UriHeader", rt, theme, "Pairing URI (miyuki-sync://v2)", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
+            DesktopUiTheme.CreateText("UriHeader", qrParent, theme, "Pairing URI (miyuki-sync://v2)", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
 
-            RectTransform uriRow = DesktopUiTheme.CreateRow("UriRow", rt, 6f, 28f);
-            view.LanSyncUriInput = DesktopUiTheme.CreateInputField("LanSyncUriInput", uriRow, theme, "Start QR session to generate pairing URI...", 10f, false, 28f);
+            RectTransform uriRow = DesktopUiTheme.CreateRow("UriRow", qrParent, 6f, 26f);
+            view.LanSyncUriInput = DesktopUiTheme.CreateInputField("LanSyncUriInput", uriRow, theme, "Start QR session to generate pairing URI...", 10f, false, 26f);
             view.LanSyncUriInput.readOnly = true;
-            view.LanSyncCopyUriButton = DesktopUiTheme.CreateButton("CopyUriBtn", uriRow, theme, "Copy", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, 58f, 28f, true, out _);
+            view.LanSyncCopyUriButton = DesktopUiTheme.CreateButton("CopyUriBtn", uriRow, theme, "Copy", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, 58f, 26f, true, out _);
 
-            RectTransform actionRow = DesktopUiTheme.CreateRow("ActionRow", rt, 6f, 28f);
-            view.LanSyncStartRefreshButton = DesktopUiTheme.CreateButton("StartRefreshQrBtn", actionRow, theme, "Start QR Session", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 11f, null, 28f, true, out view.LanSyncStartRefreshLabel);
+            RectTransform actionRow = DesktopUiTheme.CreateRow("ActionRow", qrParent, 6f, 26f);
+            view.LanSyncStartRefreshButton = DesktopUiTheme.CreateButton("StartRefreshQrBtn", actionRow, theme, "Start QR Session", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 11f, null, 26f, true, out view.LanSyncStartRefreshLabel);
             view.LanSyncStartRefreshButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            view.LanSyncStopButton = DesktopUiTheme.CreateButton("StopQrBtn", actionRow, theme, "Stop", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 11f, 76f, 28f, true, out _);
+            view.LanSyncStopButton = DesktopUiTheme.CreateButton("StopQrBtn", actionRow, theme, "Stop", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 11f, 76f, 26f, true, out _);
 
             view.LanSyncSummaryText = DesktopUiTheme.CreateText(
                 "SummaryText",
-                rt,
+                qrParent,
                 theme,
                 "Synced: 0 memories, 0 chat msgs, 0 focus days\nAES-256-CBC + HMAC-SHA256 • Private LAN Only",
                 10f,

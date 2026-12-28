@@ -1,24 +1,40 @@
 package com.joyfulpascal.companion.ui.main
 
+import android.content.Context
 import com.joyfulpascal.companion.ai.LocalRagStudyEngine
 import com.joyfulpascal.companion.ai.MiyukiStoryEngine
 import com.joyfulpascal.companion.data.DataRepository
+import com.joyfulpascal.companion.sync.LanMeshProtocol
+import com.joyfulpascal.companion.sync.LanMeshSyncClient
+import com.joyfulpascal.companion.sync.LanMeshSyncWorker
 import com.joyfulpascal.companion.sync.LanSyncClient
+import com.joyfulpascal.companion.sync.LanSyncPairingUri
 import com.joyfulpascal.companion.sync.LanSyncResult
+import com.joyfulpascal.companion.sync.PairedLanPeerRecord
 import com.joyfulpascal.companion.ui.components.VrmViewportController
+import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class LanMeshUiState(
+  val autoMeshEnabled: Boolean = false,
+  val peers: List<PairedLanPeerRecord> = emptyList(),
+  val meshStatusText: String = "Pair once via QR to enable background Wi-Fi CRDT mesh sync.",
+  val isMeshSyncing: Boolean = false
+)
+
 /**
- * Coordinates Round 2.4-B Encrypted LAN QR Sync (AES-256-CBC + HMAC-SHA256) and post-sync
- * hydration across repositories, delegates, and viewport controls off MainScreenViewModel
- * (giving MainScreenViewModel ~130 lines of architectural headroom below the 1,550-line cap).
+ * Coordinates Encrypted LAN QR Sync (v2) AND U18 Continuous Encrypted LAN CRDT Mesh Sync (v3),
+ * paired peer management, Wi-Fi-only WorkManager scheduling, and post-sync hydration off
+ * MainScreenViewModel so MainScreenViewModel remains strictly under 1,350 lines.
  */
 internal class LanSyncDelegate(
   private val scope: CoroutineScope,
@@ -35,13 +51,135 @@ internal class LanSyncDelegate(
   private val choreographyCoach: ChoreographyCoachDelegate? = null,
   private val viewportController: VrmViewportController,
   private val uiState: MutableStateFlow<CompanionUiState>,
-  private val onSyncWidgetSummaryCache: () -> Unit
+  private val onSyncWidgetSummaryCache: () -> Unit,
+  private val appContext: Context? = null,
+  private val meshClient: LanMeshSyncClient = LanMeshSyncClient(ioDispatcher = ioDispatcher)
 ) {
 
   private var lanSyncJob: Job? = null
+  private val _meshState = MutableStateFlow(LanMeshUiState())
+  val meshState: StateFlow<LanMeshUiState> = _meshState.asStateFlow()
+
+  init {
+    refreshMeshStateAsync()
+  }
 
   fun updateLanSyncUriDraft(uri: String) {
     uiState.update { it.copy(lanSyncUriDraft = uri) }
+  }
+
+  fun refreshMeshStateAsync() {
+    scope.launch {
+      val store = withContext(ioDispatcher) { repository.loadPairedLanPeers() }
+      val activeCount = store.peers.count { !it.revoked }
+      _meshState.update {
+        it.copy(
+          autoMeshEnabled = store.autoMeshEnabled,
+          peers = store.peers,
+          meshStatusText = if (store.autoMeshEnabled && activeCount > 0) {
+            "Wi-Fi Auto-Mesh armed ($activeCount paired peer(s), battery-safe WorkManager)."
+          } else if (activeCount > 0) {
+            "$activeCount paired peer(s) saved — toggle Auto-Mesh for background Wi-Fi CRDT sync."
+          } else {
+            "Pair once via QR to enable background Wi-Fi CRDT mesh sync."
+          }
+        )
+      }
+    }
+  }
+
+  fun setAutoMeshEnabled(enabled: Boolean) {
+    scope.launch {
+      val updated = withContext(ioDispatcher) { repository.setLanAutoMeshEnabled(enabled) }
+      val activeCount = updated.peers.count { !it.revoked }
+      appContext?.let { LanMeshSyncWorker.scheduleOrCancel(it, updated.autoMeshEnabled, activeCount) }
+      _meshState.update {
+        it.copy(
+          autoMeshEnabled = updated.autoMeshEnabled,
+          peers = updated.peers,
+          meshStatusText = if (updated.autoMeshEnabled && activeCount > 0) {
+            "Wi-Fi Auto-Mesh enabled ($activeCount paired peer(s))."
+          } else {
+            "Wi-Fi Auto-Mesh paused."
+          }
+        )
+      }
+      onSyncWidgetSummaryCache()
+    }
+  }
+
+  fun setPeerBinarySyncEnabled(peerId: String, enabled: Boolean) {
+    scope.launch {
+      val updated = withContext(ioDispatcher) { repository.setLanPeerBinarySyncEnabled(peerId, enabled) }
+      _meshState.update { it.copy(peers = updated.peers) }
+    }
+  }
+
+  fun revokePeer(peerId: String) {
+    scope.launch {
+      val updated = withContext(ioDispatcher) { repository.revokePairedLanPeer(peerId) }
+      val activeCount = updated.peers.count { !it.revoked }
+      appContext?.let { LanMeshSyncWorker.scheduleOrCancel(it, updated.autoMeshEnabled, activeCount) }
+      _meshState.update {
+        it.copy(
+          peers = updated.peers,
+          meshStatusText = "Revoked peer '$peerId' (trust key wiped)."
+        )
+      }
+      onSyncWidgetSummaryCache()
+    }
+  }
+
+  fun syncPairedPeerNow(peerId: String) {
+    if (lanSyncJob?.isActive == true || uiState.value.isLanSyncing) return
+    val peer = _meshState.value.peers.firstOrNull { it.peerId == peerId && !it.revoked } ?: return
+
+    uiState.update {
+      it.copy(isLanSyncing = true, lanSyncStatusText = "Mesh CRDT sync with '${peer.deviceName}'...")
+    }
+    _meshState.update { it.copy(isMeshSyncing = true, meshStatusText = "Syncing v3 CRDT delta with ${peer.deviceName}...") }
+
+    lanSyncJob = scope.launch {
+      try {
+        val result = withContext(ioDispatcher) {
+          runCatching {
+            val localBundle = repository.exportSyncBundle()
+            meshClient.syncCrdtDeltaWithPeer(peer, localBundle).map { syncRes ->
+              val finalBundle = repository.applyMergedSyncBundleWithLocalCatchup(
+                merged = syncRes.mergedBundle,
+                exportedLocalBundle = localBundle
+              )
+              LanSyncResult(
+                mergedBundle = finalBundle,
+                report = syncRes.report.copy(
+                  memoriesCount = finalBundle.memoryBlocks.size,
+                  chatMessagesCount = finalBundle.chatHistory.size,
+                  focusDaysCount = finalBundle.resolveDailyFocusHistory().size,
+                  ragDocumentsCount = finalBundle.ragDocuments.size,
+                  photoDiaryCount = finalBundle.photoDiaryEntries.size,
+                  creatorPacksCount = finalBundle.creatorPacks.size,
+                  remindersCount = finalBundle.reminders.count { !it.deleted },
+                  quickNotesCount = finalBundle.quickNotes.count { !it.deleted },
+                  fsrsCardsCount = finalBundle.fsrsCards.size
+                )
+              )
+            }.getOrThrow()
+          }
+        }
+        result.onSuccess { syncRes ->
+          hydrateAfterSyncSuccess(syncRes)
+          _meshState.update { it.copy(isMeshSyncing = false, meshStatusText = "Mesh sync complete: ${syncRes.report.toSummaryString()}") }
+        }.onFailure { err ->
+          if (err is CancellationException) throw err
+          val msg = err.message ?: "Mesh connection error"
+          uiState.update { it.copy(isLanSyncing = false, lanSyncStatusText = "Mesh sync failed: $msg") }
+          _meshState.update { it.copy(isMeshSyncing = false, meshStatusText = "Mesh sync failed: $msg") }
+        }
+      } finally {
+        uiState.update { if (it.isLanSyncing) it.copy(isLanSyncing = false) else it }
+        _meshState.update { if (it.isMeshSyncing) it.copy(isMeshSyncing = false) else it }
+      }
+    }
   }
 
   fun performLanSync(rawUri: String = uiState.value.lanSyncUriDraft) {
@@ -52,7 +190,6 @@ internal class LanSyncDelegate(
       return
     }
 
-    // Set syncing flag synchronously before launch to close rapid double-tap re-entrancy window.
     uiState.update {
       it.copy(
         isLanSyncing = true,
@@ -70,6 +207,28 @@ internal class LanSyncDelegate(
                 merged = syncRes.mergedBundle,
                 exportedLocalBundle = localBundle
               )
+              // Auto-enroll persistent paired peer when QR URI carries optional U18 mesh hints
+              val parsedUri = LanSyncPairingUri.parse(trimmed, System.currentTimeMillis()).getOrNull()
+              val hints = LanMeshProtocol.extractMeshHintsFromQrUri(trimmed)
+              if (parsedUri != null && hints != null) {
+                val derivedLtk = LanMeshProtocol.deriveLongTermPeerKey(parsedUri.masterKey, parsedUri.sessionId, hints.peerId)
+                val peerRec = PairedLanPeerRecord(
+                  peerId = hints.peerId,
+                  deviceName = "Miyuki Desktop (${parsedUri.host})",
+                  longTermKeyB64 = Base64.getEncoder().encodeToString(derivedLtk),
+                  lastKnownHost = parsedUri.host,
+                  lastKnownPort = hints.meshPort,
+                  lastSyncWatermarkUtcMs = finalBundle.crdtSyncMeta?.hlcUtcMs ?: System.currentTimeMillis(),
+                  binarySyncEnabled = true,
+                  revoked = false,
+                  pairedAtUtcMs = System.currentTimeMillis(),
+                  lastSyncedAtUtcMs = System.currentTimeMillis()
+                )
+                val updated = repository.enrollPairedLanPeer(peerRec)
+                appContext?.let { ctx ->
+                  LanMeshSyncWorker.scheduleOrCancel(ctx, updated.autoMeshEnabled, updated.peers.count { !it.revoked })
+                }
+              }
               val finalReport = syncRes.report.copy(
                 memoriesCount = finalBundle.memoryBlocks.size,
                 chatMessagesCount = finalBundle.chatHistory.size,
@@ -87,67 +246,8 @@ internal class LanSyncDelegate(
         }
 
         result.onSuccess { syncRes ->
-          val merged = syncRes.mergedBundle
-          val summary = syncRes.report.toSummaryString()
-          storyEngine.replaceStoredArcs(merged.storyArcs)
-          val syncedRoster = merged.characterRoster ?: withContext(ioDispatcher) { repository.loadRosterStore() }
-          val syncedRag = withContext(ioDispatcher) { repository.loadRagKnowledgeStore() }
-          val syncedPhotoDiary = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
-          val syncedModPacks = withContext(ioDispatcher) { repository.loadModPackStore() }
-          val syncedAssistantVault = withContext(ioDispatcher) { repository.loadAssistantVaultStore() }
-          val (syncedBondState, syncedRoutineSlot) = withContext(ioDispatcher) {
-            bondDelegate.applySyncedBondState(merged.companionBondState)
-          }
-          val syncedChatPage = withContext(ioDispatcher) { repository.loadChatHistoryPage(limit = 60) }
-          val displayedMessages = if (syncedChatPage.messages.isNotEmpty()) syncedChatPage.messages else merged.chatHistory
-          uiState.update {
-            it.copy(
-              isLanSyncing = false,
-              settings = merged.settings,
-              messages = displayedMessages,
-              pinnedMemories = merged.pinnedMemories,
-              memoryBlocks = merged.memoryBlocks,
-              dailyFocusHistory = merged.resolveDailyFocusHistory(),
-              storyState = storyEngine.uiState.value,
-              bondState = syncedBondState,
-              activeRoutineSlot = syncedRoutineSlot,
-              characterRoster = syncedRoster,
-              ragDocuments = syncedRag.documents,
-              ragRemoteSummaries = syncedRag.syncedRemoteSummaries,
-              ragTotalChunkCount = syncedRag.documents.sumOf { doc -> doc.chunks.size },
-              ragChatContextEnabled = syncedRag.ragChatContextEnabled,
-              ragQuizCorrectCount = syncedRag.quizCorrectCount,
-              ragQuizTotalCount = syncedRag.quizTotalCount,
-              ragDueCardCount = ragStudyEngine.countDueCards(syncedRag),
-              photoDiaryEntries = syncedPhotoDiary.entries,
-              photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
-              installedModPacks = syncedModPacks.packs,
-              syncedRemoteModPacks = syncedModPacks.syncedRemotePacks,
-              assistantReminders = syncedAssistantVault.reminders,
-              assistantQuickNotes = syncedAssistantVault.quickNotes,
-              chatHistoryState = it.chatHistoryState.copy(
-                hasMoreOlder = syncedChatPage.hasMoreOlder,
-                totalMessageCount = maxOf(syncedChatPage.totalCount, displayedMessages.size)
-              ),
-              lanSyncStatusText = "Sync complete! $summary",
-              lanSyncLastSummary = summary,
-              statusBannerMessage = "LAN Sync complete: $summary"
-            )
-          }
-          onSyncWidgetSummaryCache()
-          scrapbook.applySyncedState(merged.scrapbookState)
-          photoWall.applySyncedState(merged.photoWallState, merged.memoryBlocks)
-          viewportController.applyBodyProportions(merged.settings.bodyProportions)
-          viewportController.setOutline(merged.settings.outlineEnabled)
-          viewportController.setWorkPeriod(merged.settings.workPeriod)
-          viewportController.setWeatherPreset(merged.settings.weatherPreset)
-          viewportController.setLiveliness(merged.settings.interactionLiveliness)
-          viewportController.setRenderStyle(merged.settings.avatarRenderStyle)
-          viewportController.setRoomStage(merged.settings.backdropPreset)
-          viewportController.setRoomRealismBlend(merged.settings.roomRealismBlend)
-          wardrobe.applySyncedState(merged.wardrobeStudioState)
-          debate.applySyncedState(merged.socraticDebateState)
-          choreographyCoach?.applySyncedState(merged.choreographyCoachState)
+          hydrateAfterSyncSuccess(syncRes)
+          refreshMeshStateAsync()
         }.onFailure { err ->
           if (err is CancellationException) throw err
           uiState.update {
@@ -172,6 +272,70 @@ internal class LanSyncDelegate(
         uiState.update { if (it.isLanSyncing) it.copy(isLanSyncing = false) else it }
       }
     }
+  }
+
+  private suspend fun hydrateAfterSyncSuccess(syncRes: LanSyncResult) {
+    val merged = syncRes.mergedBundle
+    val summary = syncRes.report.toSummaryString()
+    storyEngine.replaceStoredArcs(merged.storyArcs)
+    val syncedRoster = merged.characterRoster ?: withContext(ioDispatcher) { repository.loadRosterStore() }
+    val syncedRag = withContext(ioDispatcher) { repository.loadRagKnowledgeStore() }
+    val syncedPhotoDiary = withContext(ioDispatcher) { repository.loadPhotoDiaryStore() }
+    val syncedModPacks = withContext(ioDispatcher) { repository.loadModPackStore() }
+    val syncedAssistantVault = withContext(ioDispatcher) { repository.loadAssistantVaultStore() }
+    val (syncedBondState, syncedRoutineSlot) = withContext(ioDispatcher) {
+      bondDelegate.applySyncedBondState(merged.companionBondState)
+    }
+    val syncedChatPage = withContext(ioDispatcher) { repository.loadChatHistoryPage(limit = 60) }
+    val displayedMessages = if (syncedChatPage.messages.isNotEmpty()) syncedChatPage.messages else merged.chatHistory
+    uiState.update {
+      it.copy(
+        isLanSyncing = false,
+        settings = merged.settings,
+        messages = displayedMessages,
+        pinnedMemories = merged.pinnedMemories,
+        memoryBlocks = merged.memoryBlocks,
+        dailyFocusHistory = merged.resolveDailyFocusHistory(),
+        storyState = storyEngine.uiState.value,
+        bondState = syncedBondState,
+        activeRoutineSlot = syncedRoutineSlot,
+        characterRoster = syncedRoster,
+        ragDocuments = syncedRag.documents,
+        ragRemoteSummaries = syncedRag.syncedRemoteSummaries,
+        ragTotalChunkCount = syncedRag.documents.sumOf { doc -> doc.chunks.size },
+        ragChatContextEnabled = syncedRag.ragChatContextEnabled,
+        ragQuizCorrectCount = syncedRag.quizCorrectCount,
+        ragQuizTotalCount = syncedRag.quizTotalCount,
+        ragDueCardCount = ragStudyEngine.countDueCards(syncedRag),
+        photoDiaryEntries = syncedPhotoDiary.entries,
+        photoDiaryRemoteSummaries = syncedPhotoDiary.syncedRemoteSummaries,
+        installedModPacks = syncedModPacks.packs,
+        syncedRemoteModPacks = syncedModPacks.syncedRemotePacks,
+        assistantReminders = syncedAssistantVault.reminders,
+        assistantQuickNotes = syncedAssistantVault.quickNotes,
+        chatHistoryState = it.chatHistoryState.copy(
+          hasMoreOlder = syncedChatPage.hasMoreOlder,
+          totalMessageCount = maxOf(syncedChatPage.totalCount, displayedMessages.size)
+        ),
+        lanSyncStatusText = "Sync complete! $summary",
+        lanSyncLastSummary = summary,
+        statusBannerMessage = "LAN Sync complete: $summary"
+      )
+    }
+    onSyncWidgetSummaryCache()
+    scrapbook.applySyncedState(merged.scrapbookState)
+    photoWall.applySyncedState(merged.photoWallState, merged.memoryBlocks)
+    viewportController.applyBodyProportions(merged.settings.bodyProportions)
+    viewportController.setOutline(merged.settings.outlineEnabled)
+    viewportController.setWorkPeriod(merged.settings.workPeriod)
+    viewportController.setWeatherPreset(merged.settings.weatherPreset)
+    viewportController.setLiveliness(merged.settings.interactionLiveliness)
+    viewportController.setRenderStyle(merged.settings.avatarRenderStyle)
+    viewportController.setRoomStage(merged.settings.backdropPreset)
+    viewportController.setRoomRealismBlend(merged.settings.roomRealismBlend)
+    wardrobe.applySyncedState(merged.wardrobeStudioState)
+    debate.applySyncedState(merged.socraticDebateState)
+    choreographyCoach?.applySyncedState(merged.choreographyCoachState)
   }
 
   fun cancelJobs() {
