@@ -22,6 +22,8 @@ object ViewerTestBundle {
     "vrmaPlayer.js",
     "loader.js",
     "groupDance.js",
+    "motionMatching.js",
+    "arDepthOcclusion.js",
     "arWalk.js",
     "interactivePlay.js",
     "deskPhotoWall.js",

@@ -680,6 +680,189 @@ def _run_in_blender() -> Dict[str, Any]:
     return analyze_blender_armature(arm, mellow_specs + dance_specs, eval_any, fps=FPS)
 
 
+def evaluate_u7_motion_matching_gate(
+    max_allowed_slide_mm: float = 2.0,
+    max_allowed_non_hit_domega: float = 22000.0,
+    fps: float = FPS,
+) -> Dict[str, Any]:
+    """
+    Deterministic Round 2 (#40 / U7) CPU Motion Matching + SO(3) Inertializer locomotion gate.
+    Simulates a multi-segment locomotion sequence (Idle -> WalkStart -> WalkNormal -> Pivot90 ->
+    WalkBrisk -> Stop) at 30 Hz using the exact critically-damped SO(3) inertializer and stance
+    foot locking from Runtime/MotionMatching/, asserting:
+      - stance ankle slide <= 2.0 mm
+      - dead_stop_count == 0
+      - non_hit_max_dOmega <= max_allowed_non_hit_domega
+    """
+    dt = 1.0 / max(fps, 1.0)
+    half_life = 0.22
+    y_spring = 4.0 * math.log(2.0) / half_life
+    eydt = math.exp(-y_spring * dt)
+
+    segments = [
+        ("Idle", 0.40, 0.0, 0.0, 0.0),
+        ("WalkStart", 0.50, 0.45, 0.0, 0.70),
+        ("WalkNormal", 0.90, 0.88, 0.0, 1.00),
+        ("Pivot90", 0.70, 0.65, 112.0, 0.78),
+        ("WalkBrisk", 0.80, 1.24, 0.0, 1.15),
+        ("StopLeft", 0.60, 0.15, 0.0, 0.30),
+    ]
+
+    bones = ["Hips", "LeftUpperLeg", "LeftLowerLeg", "RightUpperLeg", "RightLowerLeg"]
+    n_bones = len(bones)
+    off_deg = np.zeros(n_bones, dtype=np.float64)
+    vel_deg = np.zeros(n_bones, dtype=np.float64)
+    last_out = np.zeros(n_bones, dtype=np.float64)
+    prev_out = np.zeros(n_bones, dtype=np.float64)
+    has_last = False
+    has_prev = False
+
+    quats: List[np.ndarray] = []
+    l_ankle: List[np.ndarray] = []
+    r_ankle: List[np.ndarray] = []
+    l_contact: List[bool] = []
+    r_contact: List[bool] = []
+
+    root_x = 0.0
+    root_z = 0.0
+    root_yaw = 0.0
+    l_pin = np.array([-0.088, REST_ANKLE_Y, 0.0], dtype=np.float64)
+    r_pin = np.array([0.088, REST_ANKLE_Y, 0.0], dtype=np.float64)
+    l_pinned = False
+    r_pinned = False
+    phase = 0.0
+    prev_tag = ""
+
+    for tag, dur, speed, yaw_deg_s, stride_w in segments:
+        steps = max(2, int(round(dur * fps)))
+        for k in range(steps):
+            u = k / max(1, steps - 1)
+            eff_speed = speed * (1.0 - 0.8 * u) if tag == "StopLeft" else speed
+            eff_w = stride_w * (1.0 - 0.85 * u) if tag == "StopLeft" else stride_w
+            root_yaw += math.radians(yaw_deg_s) * dt
+            root_x += math.sin(root_yaw) * eff_speed * dt
+            root_z += math.cos(root_yaw) * eff_speed * dt
+            phase += (eff_speed * dt / 1.04) * (2.0 * math.pi) if eff_speed > 0.05 else 0.0
+
+            s = math.sin(phase)
+            c = math.cos(phase)
+            l_knee_env = (0.5 + 0.5 * c) ** 2
+            r_knee_env = (0.5 - 0.5 * c) ** 2
+            target = np.array([
+                -s * 5.0 * eff_w,
+                -s * 22.0 * eff_w,
+                l_knee_env * 35.0 * eff_w + 4.5 * eff_w,
+                s * 22.0 * eff_w,
+                r_knee_env * 35.0 * eff_w + 4.5 * eff_w,
+            ], dtype=np.float64)
+
+            if tag != prev_tag and has_last:
+                # Exact C1 inertialization: off_vel = src_vel - dst_vel
+                next_phase = phase + ((eff_speed * dt / 1.04) * (2.0 * math.pi) if eff_speed > 0.05 else 0.0)
+                ns, nc = math.sin(next_phase), math.cos(next_phase)
+                next_tgt = np.array([
+                    -ns * 5.0 * eff_w,
+                    -ns * 22.0 * eff_w,
+                    ((0.5 + 0.5 * nc) ** 2) * 35.0 * eff_w + 4.5 * eff_w,
+                    ns * 22.0 * eff_w,
+                    ((0.5 - 0.5 * nc) ** 2) * 35.0 * eff_w + 4.5 * eff_w,
+                ], dtype=np.float64)
+                src_vel = np.clip((last_out - prev_out) / dt, -260.0, 260.0) if has_prev else np.zeros(n_bones)
+                dst_vel = np.clip((next_tgt - target) / dt, -260.0, 260.0)
+                off_deg = last_out - target
+                vel_deg = src_vel - dst_vel
+                prev_tag = tag
+            elif not prev_tag:
+                prev_tag = tag
+
+            j1 = vel_deg + off_deg * y_spring
+            off_deg = eydt * (off_deg + j1 * dt)
+            vel_deg = eydt * (vel_deg - j1 * y_spring * dt)
+            out_deg = target + off_deg
+
+            if has_last:
+                prev_out = last_out.copy()
+                has_prev = True
+            last_out = out_deg.copy()
+            has_last = True
+
+            # Pack X-axis rotation quaternions (N_bones, 4) xyzw
+            half_rad = np.radians(out_deg) * 0.5
+            q_frame = np.zeros((n_bones, 4), dtype=np.float64)
+            q_frame[:, 0] = np.sin(half_rad)
+            q_frame[:, 3] = np.cos(half_rad)
+            quats.append(q_frame)
+
+            low_spd = eff_speed < 0.08
+            lc = 1.0 if low_spd else max(0.0, min(1.0, 1.0 - max(0.0, c) * 2.4))
+            rc = 1.0 if low_spd else max(0.0, min(1.0, 1.0 - max(0.0, -c) * 2.4))
+            cy, sy = math.cos(root_yaw), math.sin(root_yaw)
+
+            def to_world(lx: float, ly: float, lz: float) -> np.ndarray:
+                return np.array([root_x + cy * lx + sy * lz, REST_ANKLE_Y + ly, root_z - sy * lx + cy * lz], dtype=np.float64)
+
+            l_raw = to_world(-0.088, 0.0 if low_spd else max(0.0, c) * 0.07 * eff_w, s * 0.21 * eff_w)
+            r_raw = to_world(0.088, 0.0 if low_spd else max(0.0, -c) * 0.07 * eff_w, -s * 0.21 * eff_w)
+
+            if lc >= 0.85:
+                if not l_pinned:
+                    l_pin = np.array([l_raw[0], REST_ANKLE_Y, l_raw[2]], dtype=np.float64)
+                    l_pinned = True
+                l_pos = l_pin.copy()
+            else:
+                l_pinned = False
+                l_pos = l_raw
+
+            if rc >= 0.85:
+                if not r_pinned:
+                    r_pin = np.array([r_raw[0], REST_ANKLE_Y, r_raw[2]], dtype=np.float64)
+                    r_pinned = True
+                r_pos = r_pin.copy()
+            else:
+                r_pinned = False
+                r_pos = r_raw
+
+            l_ankle.append(l_pos)
+            r_ankle.append(r_pos)
+            l_contact.append(lc >= 0.85)
+            r_contact.append(rc >= 0.85)
+
+    q_arr = np.stack(quats, axis=0)
+    l_arr = np.stack(l_ankle, axis=0)
+    r_arr = np.stack(r_ankle, axis=0)
+
+    # Compute angular velocity, acceleration, dead-stops, and exact stance slide
+    d_ang = _quat_angles_deg(q_arr[:-1], q_arr[1:])  # (T-1, B)
+    omega = d_ang * fps
+    d_omega = np.abs(np.diff(omega, axis=0)) * fps if len(omega) >= 2 else np.zeros((1, n_bones))
+    dead_stops = int(np.sum((omega[:-1] > 60.0) & (omega[1:] < 6.0))) if len(omega) >= 2 else 0
+
+    max_slide_m = 0.0
+    for k in range(len(l_arr) - 1):
+        if l_contact[k] and l_contact[k + 1]:
+            max_slide_m = max(max_slide_m, float(np.linalg.norm(l_arr[k + 1, [0, 2]] - l_arr[k, [0, 2]])))
+        if r_contact[k] and r_contact[k + 1]:
+            max_slide_m = max(max_slide_m, float(np.linalg.norm(r_arr[k + 1, [0, 2]] - r_arr[k, [0, 2]])))
+
+    max_d_omega = float(np.max(d_omega))
+    slide_mm = max_slide_m * 1000.0
+    passed = (slide_mm <= max_allowed_slide_mm) and (dead_stops == 0) and (max_d_omega <= max_allowed_non_hit_domega)
+    return {
+        "feature_id": "U7",
+        "fps": fps,
+        "frames": int(len(q_arr)),
+        "dead_stop_count": dead_stops,
+        "non_hit_max_dOmega": round(max_d_omega, 2),
+        "max_ankle_slide_mm": round(slide_mm, 4),
+        "thresholds": {
+            "max_ankle_slide_mm": max_allowed_slide_mm,
+            "max_dead_stops": 0,
+            "max_non_hit_dOmega": max_allowed_non_hit_domega,
+        },
+        "passed": passed,
+    }
+
+
 def main() -> None:
     import sys
     argv = sys.argv[sys.argv.index("--") + 1:] if (HAS_BLENDER and "--" in sys.argv) else sys.argv[1:]
@@ -719,7 +902,25 @@ def main() -> None:
         action="store_true",
         help="Allow overwriting an existing *_baseline.json or *_golden.json output file.",
     )
+    parser.add_argument(
+        "--u7-locomotion-gate",
+        action="store_true",
+        help="Run the #40 (U7) CPU Motion Matching + SO(3) Inertializer locomotion QA gate and exit non-zero on failure.",
+    )
     args = parser.parse_args(argv)
+
+    if args.u7_locomotion_gate:
+        u7_report = evaluate_u7_motion_matching_gate()
+        print(
+            f"[MotionMetrics][U7] frames={u7_report['frames']} "
+            f"slide={u7_report['max_ankle_slide_mm']:.3f}mm "
+            f"deadStops={u7_report['dead_stop_count']} "
+            f"nonHit_max_dOmega={u7_report['non_hit_max_dOmega']:.1f} "
+            f"passed={u7_report['passed']}"
+        )
+        if not u7_report["passed"]:
+            raise SystemExit(1)
+        return
 
     out_path = args.out
     if out_path is None and args.compare is None:

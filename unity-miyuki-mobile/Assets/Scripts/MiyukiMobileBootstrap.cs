@@ -81,6 +81,14 @@ namespace JoyfulPascal.Mobile
         private readonly LiveFabricStudioController _fabricStudio = new LiveFabricStudioController();
         private readonly ModularWardrobeLayerManager _modularLayers = new ModularWardrobeLayerManager();
         private readonly MiyukiHoloChalkBoardController _holoChalkBoard = new MiyukiHoloChalkBoardController();
+        private readonly CpuMotionMatcher _mobileMotionMatcher = new CpuMotionMatcher();
+        private bool _mobileArWalkActive;
+        private Vector3 _mobileArWalkTarget;
+        private float _mobileArWalkSpeed;
+        private float _mobileArWalkBlend;
+        private float _mobileArSurfaceHeightY;
+        private Vector3 _mobileArSurfaceNormal = Vector3.up;
+        private float _mobileArSurfaceConfidence01;
         private bool _isLivePoseActive;
         private float _livePoseExpiry;
         private float _livePoseSpeechDominance01;
@@ -286,6 +294,10 @@ namespace JoyfulPascal.Mobile
                 {
                     StepLivePosePlayback(Time.deltaTime);
                 }
+                else if (_mobileArWalkActive && _arPassthrough && !string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase))
+                {
+                    StepMobileArMotionMatchedWalk(Time.deltaTime);
+                }
                 else
                 {
                     UpdateProceduralIdleAndHeadLook(Time.deltaTime);
@@ -299,6 +311,7 @@ namespace JoyfulPascal.Mobile
         {
             if (paused)
             {
+                CancelArWalk(resetPosition: false);
                 ClearLivePose();
                 ReleaseHoloChalkLookAt();
                 _holoChalkBoard.SyncVisibility(true, _arPassthrough, _activeVrma != null, null, 0f);
@@ -1357,7 +1370,11 @@ namespace JoyfulPascal.Mobile
         {
             _activity = string.IsNullOrWhiteSpace(activity) ? "SeatedIdle" : activity.Trim();
             bool isAsmr = string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
-            if (isAsmr) ClearLivePose();
+            if (isAsmr)
+            {
+                ClearLivePose();
+                CancelArWalk(resetPosition: true);
+            }
             _modularLayers.SetAsmrRestActive(isAsmr);
             UpdateMobileStageColliderPlacement();
             SyncMobileWeatherParticles();
@@ -1457,6 +1474,7 @@ namespace JoyfulPascal.Mobile
                 ClearLivePose();
                 return;
             }
+            if (_mobileArWalkActive) CancelArWalk(resetPosition: true);
 
             if (!TryParseMobileLivePoseJson(frameJson))
             {
@@ -2233,6 +2251,11 @@ namespace JoyfulPascal.Mobile
         {
             _arPassthrough = enabled;
             if (enabled) ClearLivePose();
+            else
+            {
+                CancelArWalk(resetPosition: true);
+                ClearArDepthSurface();
+            }
             if (mainCamera != null)
             {
                 mainCamera.clearFlags = CameraClearFlags.SolidColor;
@@ -2297,6 +2320,7 @@ namespace JoyfulPascal.Mobile
                 return;
             }
             CancellationToken ct = BeginNewVrmaLoadToken();
+            CancelArWalk(resetPosition: true);
             try
             {
                 VrmaMotionClip clip = await VrmaMotionLoader.LoadAsync(validated, ct);
@@ -2527,6 +2551,176 @@ namespace JoyfulPascal.Mobile
                 if (_backdropMat.HasProperty("_OuterColor")) _backdropMat.SetColor("_OuterColor", outerCol);
                 if (_backdropMat.HasProperty("_BaseColor")) _backdropMat.SetColor("_BaseColor", midCol);
             }
+        }
+
+        [Serializable]
+        private sealed class MobileArDepthSurfaceDto
+        {
+            public bool active;
+            public float surfaceHeightY;
+            public float normalX;
+            public float normalY = 1f;
+            public float normalZ;
+            public float confidence01;
+        }
+
+        public void WalkToArPoint(float worldX, float worldZ)
+        {
+            if (!_arPassthrough || _poseFrozen || _activeVrma != null || _isLivePoseActive ||
+                string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase))
+            {
+                CancelArWalk(resetPosition: !_arPassthrough);
+                return;
+            }
+            float clampedX = Mathf.Clamp(MotionMatchingConstants.SanitizeFinite(worldX, 0f), -1.2f, 1.2f);
+            float clampedZ = Mathf.Clamp(MotionMatchingConstants.SanitizeFinite(worldZ, 0f), -0.8f, 0.8f);
+            _mobileArWalkTarget = new Vector3(clampedX, _mobileArSurfaceHeightY, clampedZ);
+            _mobileArWalkActive = true;
+        }
+
+        public void CancelArWalk(bool resetPosition = false)
+        {
+            _mobileArWalkActive = false;
+            _mobileArWalkSpeed = 0f;
+            _mobileArWalkBlend = 0f;
+            _mobileMotionMatcher.Reset();
+            if (resetPosition && _avatarRoot != null)
+            {
+                _avatarRoot.position = Vector3.zero;
+                _avatarRoot.rotation = Quaternion.identity;
+            }
+            RestoreLocomotionBonesToRest();
+        }
+
+        public void SetArDepthSurfaceJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                ClearArDepthSurface();
+                return;
+            }
+            try
+            {
+                MobileArDepthSurfaceDto dto = JsonUtility.FromJson<MobileArDepthSurfaceDto>(json);
+                if (dto == null || !dto.active || dto.confidence01 <= 0.05f)
+                {
+                    ClearArDepthSurface();
+                    return;
+                }
+                _mobileArSurfaceHeightY = Mathf.Clamp(MotionMatchingConstants.SanitizeFinite(dto.surfaceHeightY, 0f), -0.35f, 0.35f);
+                Vector3 n = MotionMatchingConstants.SanitizeVector(new Vector3(dto.normalX, dto.normalY, dto.normalZ), Vector3.up);
+                if (n.sqrMagnitude < 1e-6f) n = Vector3.up;
+                else n.Normalize();
+                if (n.y < 0f) n = -n;
+                _mobileArSurfaceNormal = n;
+                _mobileArSurfaceConfidence01 = Mathf.Clamp01(MotionMatchingConstants.SanitizeFinite(dto.confidence01, 0f));
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Malformed AR depth surface JSON: {ex.Message}");
+            }
+        }
+
+        public void ClearArDepthSurface()
+        {
+            _mobileArSurfaceHeightY = 0f;
+            _mobileArSurfaceNormal = Vector3.up;
+            _mobileArSurfaceConfidence01 = 0f;
+        }
+
+        private void StepMobileArMotionMatchedWalk(float dt)
+        {
+            if (_avatarRoot == null) return;
+            float safeDt = Mathf.Clamp(dt, 0f, 0.08f);
+            Vector3 cur = _avatarRoot.position;
+            Vector3 delta = new Vector3(_mobileArWalkTarget.x - cur.x, 0f, _mobileArWalkTarget.z - cur.z);
+            float dist = delta.magnitude;
+            if (dist <= 0.03f)
+            {
+                _avatarRoot.position = new Vector3(_mobileArWalkTarget.x, _mobileArSurfaceHeightY, _mobileArWalkTarget.z);
+                _mobileArWalkActive = false;
+                _mobileArWalkSpeed = 0f;
+                _mobileArWalkBlend = 0f;
+                _mobileMotionMatcher.Reset();
+                RestoreLocomotionBonesToRest();
+                return;
+            }
+
+            Vector3 dir = delta / dist;
+            float wantYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+            float curYaw = _avatarRoot.eulerAngles.y;
+            float nextYaw = Mathf.MoveTowardsAngle(curYaw, wantYaw, 360f * safeDt);
+            float yawRateRad = safeDt > 1e-4f ? (Mathf.DeltaAngle(curYaw, nextYaw) * Mathf.Deg2Rad / safeDt) : 0f;
+            _avatarRoot.rotation = Quaternion.Euler(0f, nextYaw, 0f);
+
+            float align = Mathf.Max(0.28f, Mathf.Cos(Mathf.Min(Mathf.PI * 0.5f, Mathf.Abs(Mathf.DeltaAngle(nextYaw, wantYaw)) * Mathf.Deg2Rad)));
+            float goalSpd = Mathf.Lerp(0.30f, 0.72f, Mathf.Clamp01(dist / 0.35f)) * align;
+            _mobileArWalkSpeed = Mathf.Lerp(_mobileArWalkSpeed, goalSpd, 1f - Mathf.Exp(-10f * safeDt));
+            float step = Mathf.Min(dist, _mobileArWalkSpeed * safeDt);
+            _avatarRoot.position = new Vector3(cur.x + dir.x * step, _mobileArSurfaceHeightY, cur.z + dir.z * step);
+            _mobileArWalkBlend = Mathf.Lerp(_mobileArWalkBlend, Mathf.Clamp01(dist / 0.14f), 1f - Mathf.Exp(-12f * safeDt));
+
+            _mobileMotionMatcher.Step(safeDt, new Vector2(0f, _mobileArWalkSpeed), yawRateRad);
+            Vector3 localSurfaceNormal = Quaternion.Inverse(_avatarRoot.rotation) * _mobileArSurfaceNormal;
+            SurfaceContactIkSolver.ComputeSurfaceContactMetrics(
+                rootY: 0f,
+                leftSurfaceY: _mobileArSurfaceHeightY,
+                rightSurfaceY: _mobileArSurfaceHeightY,
+                surfaceNormal: localSurfaceNormal,
+                weight: _mobileArSurfaceConfidence01 > 0.05f ? _mobileArWalkBlend : 0f,
+                out float pelvisDrop,
+                out float slopePitchDeg,
+                out float slopeRollDeg);
+            float slopeMag = Mathf.Sqrt(slopePitchDeg * slopePitchDeg + slopeRollDeg * slopeRollDeg);
+            if (slopeMag > MotionMatchingConstants.MaxAnkleSlopeDeg)
+            {
+                float s = MotionMatchingConstants.MaxAnkleSlopeDeg / slopeMag;
+                slopePitchDeg *= s;
+                slopeRollDeg *= s;
+            }
+
+            if (_hipsBone != null)
+            {
+                Vector3 hp = _hipsRestLocalPos + _mobileMotionMatcher.CurrentHipsOffset * _mobileArWalkBlend;
+                hp.y = Mathf.Max(0.35f, hp.y + pelvisDrop);
+                _hipsBone.localPosition = hp;
+            }
+
+            Quaternion[] rots = _mobileMotionMatcher.CurrentBoneDeltaRotations;
+            for (int i = 0; i < MotionMatchingConstants.BoneCount; i++)
+            {
+                HumanBodyBones bid = MotionMatchingConstants.LocomotionBones[i];
+                if (!_humanoidBones.TryGetValue(bid, out Transform tf) || tf == null) continue;
+                if (!_restLocalRotations.TryGetValue(bid, out Quaternion restLocal)) continue;
+                Quaternion qDelta = Quaternion.Slerp(Quaternion.identity, rots[i], _mobileArWalkBlend);
+                if ((bid == HumanBodyBones.LeftFoot || bid == HumanBodyBones.RightFoot) && _mobileArSurfaceConfidence01 > 0.05f)
+                {
+                    qDelta = Quaternion.Normalize(Quaternion.Euler(slopePitchDeg, 0f, slopeRollDeg) * qDelta);
+                }
+                if (_restWorldRotations.TryGetValue(bid, out Quaternion initWorld))
+                {
+                    Quaternion localDelta = Quaternion.Inverse(initWorld) * qDelta * initWorld;
+                    tf.localRotation = Quaternion.Normalize(restLocal * localDelta);
+                }
+                else
+                {
+                    tf.localRotation = Quaternion.Normalize(restLocal * qDelta);
+                }
+            }
+        }
+
+        private void RestoreLocomotionBonesToRest()
+        {
+            for (int i = 0; i < MotionMatchingConstants.BoneCount; i++)
+            {
+                HumanBodyBones bid = MotionMatchingConstants.LocomotionBones[i];
+                if (_humanoidBones.TryGetValue(bid, out Transform tf) && tf != null &&
+                    _restLocalRotations.TryGetValue(bid, out Quaternion restLocal))
+                {
+                    tf.localRotation = restLocal;
+                }
+            }
+            if (_hipsBone != null) _hipsBone.localPosition = _hipsRestLocalPos;
         }
 
         private static ExpressionPreset MapEmotionPreset(string emotion)

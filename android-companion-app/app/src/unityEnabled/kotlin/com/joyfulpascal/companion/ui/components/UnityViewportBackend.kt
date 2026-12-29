@@ -365,6 +365,14 @@ class UnityViewportBackend(
   override fun setMoodWeatherStateJson(stateJson: String) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetMoodWeatherState(stateJson))
 
+  override fun setArDepthSurfaceJson(surfaceJson: String) {
+    if (!synchronized(lock) { bridgeReady }) return
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetArDepthSurface(surfaceJson))
+  }
+
+  override fun clearArDepthSurface() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearArDepthSurface())
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

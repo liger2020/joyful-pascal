@@ -362,6 +362,9 @@ export function createCompanionBridge() {
       if (typeof viewerState.onMoodWeatherArOrThermalChangedFn === 'function') {
         viewerState.onMoodWeatherArOrThermalChangedFn();
       }
+      if (typeof viewerState.onArDepthModeChangedFn === 'function') {
+        viewerState.onArDepthModeChangedFn();
+      }
     },
 
     setLookAtTarget(normX, normY, active) {
@@ -398,6 +401,9 @@ export function createCompanionBridge() {
       }
       if (typeof viewerState.onMoodWeatherArOrThermalChangedFn === 'function') {
         viewerState.onMoodWeatherArOrThermalChangedFn();
+      }
+      if (typeof viewerState.onArDepthModeChangedFn === 'function') {
+        viewerState.onArDepthModeChangedFn();
       }
     },
 

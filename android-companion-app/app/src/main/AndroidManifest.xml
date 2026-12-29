@@ -51,6 +51,10 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MiyukiCompanion">
+        <!-- U7: Strictly optional ARCore Depth API support (never blocks install on non-ARCore devices) -->
+        <meta-data
+            android:name="com.google.ar.core"
+            android:value="optional" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

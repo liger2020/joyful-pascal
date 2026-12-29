@@ -115,6 +115,9 @@ dependencies {
   // Built-in On-Device Gemini Nano via Google AICore (ML Kit GenAI Prompt API)
   implementation(libs.mlkit.genai.prompt)
 
+  // U7: Strictly Optional Google ARCore Depth API (graceful fallback to Camera2 when unsupported)
+  implementation(libs.google.ar.core)
+
   // Tests
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

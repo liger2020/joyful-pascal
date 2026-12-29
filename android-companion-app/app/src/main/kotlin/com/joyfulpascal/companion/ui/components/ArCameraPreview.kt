@@ -34,6 +34,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.joyfulpascal.companion.ar.ArDepthFrameSnapshot
+import com.joyfulpascal.companion.ar.ArDepthMath
 import kotlin.math.ln
 
 /**
@@ -111,7 +113,9 @@ fun ArCameraPreview(
   onCameraActiveChanged: (Boolean) -> Unit,
   onCameraError: (String) -> Unit,
   modifier: Modifier = Modifier,
-  onLightEstimateChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> }
+  onLightEstimateChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+  onDepthSurfaceChanged: (ArDepthFrameSnapshot) -> Unit = {},
+  onArPaused: () -> Unit = {}
 ) {
   if (!isArActive) return
 
@@ -120,13 +124,16 @@ fun ArCameraPreview(
   val currentOnActiveChanged by rememberUpdatedState(onCameraActiveChanged)
   val currentOnError by rememberUpdatedState(onCameraError)
   val currentOnLightEstimateChanged by rememberUpdatedState(onLightEstimateChanged)
+  val currentOnDepthSurfaceChanged by rememberUpdatedState(onDepthSurfaceChanged)
+  val currentOnArPaused by rememberUpdatedState(onArPaused)
 
   val cameraController = remember {
     ArCameraController(
       mainHandler = mainHandler,
       onActiveChanged = { currentOnActiveChanged(it) },
       onError = { currentOnError(it) },
-      onLightEstimateChanged = { lux, r, g, b -> currentOnLightEstimateChanged(lux, r, g, b) }
+      onLightEstimateChanged = { lux, r, g, b -> currentOnLightEstimateChanged(lux, r, g, b) },
+      onDepthSurfaceChanged = { snap -> currentOnDepthSurfaceChanged(snap) }
     )
   }
 
@@ -135,6 +142,7 @@ fun ArCameraPreview(
       when (event) {
         Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
           cameraController.stopCamera()
+          currentOnArPaused()
         }
         Lifecycle.Event.ON_RESUME -> {
           if (isArActive) {
@@ -148,6 +156,7 @@ fun ArCameraPreview(
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
       cameraController.stopCamera()
+      currentOnArPaused()
     }
   }
 
@@ -189,7 +198,8 @@ internal class ArCameraController(
   private val mainHandler: Handler,
   private val onActiveChanged: (Boolean) -> Unit,
   private val onError: (String) -> Unit,
-  private val onLightEstimateChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> }
+  private val onLightEstimateChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+  private val onDepthSurfaceChanged: (ArDepthFrameSnapshot) -> Unit = {}
 ) {
   private val lock = Any()
   private var context: Context? = null
@@ -207,6 +217,8 @@ internal class ArCameraController(
 
   private var sensorManager: SensorManager? = null
   private var lightSensorListener: SensorEventListener? = null
+  private var gravitySensorListener: SensorEventListener? = null
+  @Volatile private var lastDepthEmitElapsedMs: Long = 0L
   @Volatile private var latestSensorLux: Float = -1f
   @Volatile private var latestTintR: Float = 1f
   @Volatile private var latestTintG: Float = 1f
@@ -571,37 +583,72 @@ internal class ArCameraController(
   private fun registerLightSensorLocked(ctx: Context) {
     val handler = backgroundHandler ?: return
     val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-    val lightSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return
     unregisterLightSensorLocked()
-    val listener = object : SensorEventListener {
-      override fun onSensorChanged(event: SensorEvent?) {
-        val rawLux = event?.values?.firstOrNull() ?: return
-        if (!rawLux.isFinite() || rawLux < 0f) return
-        latestSensorLux = rawLux
-        emitLightEstimateThrottled(
-          ArLightEstimateMath.normalizeLux(rawLux),
-          latestTintR,
-          latestTintG,
-          latestTintB
-        )
-      }
-
-      override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-    }
     sensorManager = sm
-    lightSensorListener = listener
-    runCatching {
-      sm.registerListener(listener, lightSensor, SensorManager.SENSOR_DELAY_UI, handler)
+
+    val lightSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+    if (lightSensor != null) {
+      val listener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+          val rawLux = event?.values?.firstOrNull() ?: return
+          if (!rawLux.isFinite() || rawLux < 0f) return
+          latestSensorLux = rawLux
+          emitLightEstimateThrottled(
+            ArLightEstimateMath.normalizeLux(rawLux),
+            latestTintR,
+            latestTintG,
+            latestTintB
+          )
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+      }
+      lightSensorListener = listener
+      runCatching {
+        sm.registerListener(listener, lightSensor, SensorManager.SENSOR_DELAY_UI, handler)
+      }
+    }
+
+    // Lifecycle-bounded gravity sensor feeds live tabletop slope contact IK with zero Camera2 contention
+    val gravitySensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+    if (gravitySensor != null) {
+      val gListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+          val vals = event?.values ?: return
+          if (vals.size < 3) return
+          val nowMs = runCatching { SystemClock.elapsedRealtime() }.getOrElse { System.currentTimeMillis() }
+          if (nowMs - lastDepthEmitElapsedMs < 80L) return
+          lastDepthEmitElapsedMs = nowMs
+          val snap = ArDepthMath.createSurfaceSnapshotFromGravity(vals[0], vals[1], vals[2])
+          val gen = lightSessionGeneration
+          mainHandler.post {
+            if (lightSessionGeneration == gen) {
+              onDepthSurfaceChanged(snap)
+            }
+          }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+      }
+      gravitySensorListener = gListener
+      runCatching {
+        sm.registerListener(gListener, gravitySensor, SensorManager.SENSOR_DELAY_UI, handler)
+      }
     }
   }
 
   private fun unregisterLightSensorLocked() {
     val listener = lightSensorListener
+    val gListener = gravitySensorListener
     val sm = sensorManager
     lightSensorListener = null
+    gravitySensorListener = null
     sensorManager = null
     if (listener != null && sm != null) {
       runCatching { sm.unregisterListener(listener) }
+    }
+    if (gListener != null && sm != null) {
+      runCatching { sm.unregisterListener(gListener) }
     }
   }
 

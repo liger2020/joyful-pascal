@@ -82,6 +82,8 @@ namespace JoyfulPascal.Miyuki.Core
         public const float SettleDurationSeconds = 0.26f;
 
         private readonly List<Vector3> _waypoints = new List<Vector3>(4);
+        private readonly CpuMotionMatcher _motionMatcher = new CpuMotionMatcher();
+        private ISurfaceContactProvider _surfaceContactProvider;
         private int _waypointIndex;
 
         private StudioBackdropPreset _activePreset = StudioBackdropPreset.CozyStudyDesk;
@@ -99,6 +101,7 @@ namespace JoyfulPascal.Miyuki.Core
         private float _walkCyclePhase;
         private float _walkBlendWeight;
         private float _currentSpeed;
+        private float _currentYawRateRad;
         private float _lastMinFootY;
         private float _floorY;
         private float _idleBreathElapsed;
@@ -118,6 +121,30 @@ namespace JoyfulPascal.Miyuki.Core
         public float FloorY => _floorY;
         public float CurrentWalkCyclePhase => _walkCyclePhase;
         public TactileFacialOverlay CurrentFacialOverlay => _currentFacialOverlay;
+        public CpuMotionMatcher MotionMatcher => _motionMatcher;
+        public MotionMatchingDiagnostics MotionDiagnostics => _motionMatcher.Diagnostics;
+
+        /// <summary>
+        /// Sets an optional surface-contact provider (cached stage raycaster or ARCore Depth estimator)
+        /// for U7 per-foot surface height and slope-normal contact IK. Zero allocations per frame.
+        /// </summary>
+        public void SetSurfaceContactProvider(ISurfaceContactProvider provider)
+        {
+            _surfaceContactProvider = provider;
+        }
+
+        /// <summary>
+        /// Ingests an arbitrary runtime VRMA clip into the CPU Motion Matching pose database.
+        /// </summary>
+        public int RegisterLocomotionVrmaClip(
+            VrmaMotionClip clip,
+            LocomotionActionTag tag = LocomotionActionTag.CustomVrma,
+            float nominalSpeedMps = 0.85f,
+            float nominalYawRateDegPerSec = 0f,
+            bool loop = true)
+        {
+            return _motionMatcher.IngestVrmaLocomotionClip(clip, tag, nominalSpeedMps, nominalYawRateDegPerSec, loop);
+        }
 
         public static RoomAnchorKind ParseAnchorKind(string raw)
         {
@@ -453,6 +480,8 @@ namespace JoyfulPascal.Miyuki.Core
                 _targetAnchor = targetAnchor;
                 _walkBlendWeight = 0f;
                 _currentSpeed = 0f;
+                _currentYawRateRad = 0f;
+                _motionMatcher.Reset();
                 rootTf.position = new Vector3(destPose.Position.x, _homeRootPos.y, destPose.Position.z);
                 rootTf.rotation = Quaternion.Euler(0f, destPose.YawDeg, 0f);
                 setSeatedModeCallback?.Invoke(destPose.IsSeatedAnchor);
@@ -535,7 +564,9 @@ namespace JoyfulPascal.Miyuki.Core
             _waypointIndex = 0;
             _walkBlendWeight = 0f;
             _currentSpeed = 0f;
+            _currentYawRateRad = 0f;
             _currentFacialOverlay = default;
+            _motionMatcher.Reset();
 
             if (snapToHome)
             {
@@ -547,6 +578,10 @@ namespace JoyfulPascal.Miyuki.Core
                 _currentAnchor = RoomAnchorKind.Desk;
                 _targetAnchor = RoomAnchorKind.Desk;
                 ReleaseOwnedCameraOverride(cameraDirector);
+            }
+            else
+            {
+                _targetAnchor = _currentAnchor;
             }
 
             SetState(RoomNavigationState.IdleAtAnchor);
@@ -594,12 +629,14 @@ namespace JoyfulPascal.Miyuki.Core
             _idleBreathElapsed += safeDt;
 
             RoomAnchorPose targetPose = GetAnchorPose(_activePreset, _targetAnchor);
+            _currentYawRateRad = 0f;
 
             if (_state == RoomNavigationState.StandingUp)
             {
                 _stateElapsed += safeDt;
                 float u = Mathf.Clamp01(_stateElapsed / StandUpDurationSeconds);
-                _walkBlendWeight = Mathf.Lerp(_walkBlendWeight, 0.25f, 1f - Mathf.Exp(-10f * safeDt));
+                _walkBlendWeight = Mathf.Lerp(_walkBlendWeight, 0.35f, 1f - Mathf.Exp(-10f * safeDt));
+                _currentSpeed = 0.18f;
                 // Step smoothly backward off the seat cushion toward clearance without touching Desk_Body
                 if (_waypoints.Count > 0)
                 {
@@ -626,6 +663,9 @@ namespace JoyfulPascal.Miyuki.Core
                     float wantYaw = Mathf.Atan2(toWp.x, toWp.z) * Mathf.Rad2Deg;
                     float curYaw = rootTf.eulerAngles.y;
                     float nextYaw = Mathf.MoveTowardsAngle(curYaw, wantYaw, 320f * safeDt);
+                    float yawStepDeg = Mathf.DeltaAngle(curYaw, nextYaw);
+                    _currentYawRateRad = safeDt > 1e-4f ? (yawStepDeg * Mathf.Deg2Rad / safeDt) : 0f;
+                    _walkBlendWeight = Mathf.Lerp(_walkBlendWeight, 0.85f, 1f - Mathf.Exp(-12f * safeDt));
                     rootTf.rotation = Quaternion.Euler(0f, nextYaw, 0f);
                     if (Mathf.Abs(Mathf.DeltaAngle(nextYaw, wantYaw)) < 14f || _stateElapsed >= 0.35f)
                     {
@@ -662,6 +702,8 @@ namespace JoyfulPascal.Miyuki.Core
                         float wantYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
                         float curYaw = rootTf.eulerAngles.y;
                         float nextYaw = Mathf.MoveTowardsAngle(curYaw, wantYaw, 360f * safeDt);
+                        float yawStepDeg = Mathf.DeltaAngle(curYaw, nextYaw);
+                        _currentYawRateRad = safeDt > 1e-4f ? (yawStepDeg * Mathf.Deg2Rad / safeDt) : 0f;
                         rootTf.rotation = Quaternion.Euler(0f, nextYaw, 0f);
 
                         float remainingTotal = dist;
@@ -693,6 +735,8 @@ namespace JoyfulPascal.Miyuki.Core
 
                 float curYaw = rootTf.eulerAngles.y;
                 float nextYaw = Mathf.MoveTowardsAngle(curYaw, targetPose.YawDeg, 340f * safeDt);
+                float yawStepDeg = Mathf.DeltaAngle(curYaw, nextYaw);
+                _currentYawRateRad = safeDt > 1e-4f ? (yawStepDeg * Mathf.Deg2Rad / safeDt) : 0f;
                 rootTf.rotation = Quaternion.Euler(0f, nextYaw, 0f);
                 rootTf.position = Vector3.Lerp(
                     rootTf.position,
@@ -706,6 +750,8 @@ namespace JoyfulPascal.Miyuki.Core
                     rootTf.rotation = Quaternion.Euler(0f, targetPose.YawDeg, 0f);
                     _walkBlendWeight = 0f;
                     _currentSpeed = 0f;
+                    _currentYawRateRad = 0f;
+                    _motionMatcher.Reset();
                     _currentAnchor = _targetAnchor;
                     setSeatedModeCallback?.Invoke(targetPose.IsSeatedAnchor);
                     SyncCameraForAnchor(targetPose, cameraDirector, immediate: false);
@@ -717,24 +763,56 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _walkBlendWeight = 0f;
                 _currentSpeed = 0f;
+                _currentYawRateRad = 0f;
             }
 
-            // Apply procedural bipedal walk stride or relaxed standing/perched anchor posture + floor-guarded foot planting
+            // Apply U7 CPU Motion Matching + SO(3) Inertialization + Surface Contact IK (or relaxed settled posture)
             bool standingOrWalkingPose = IsNavigating || !targetPose.IsSeatedAnchor;
             if (standingOrWalkingPose && poseCompositor != null)
             {
                 if (_walkBlendWeight > 0.01f)
                 {
-                    ApplyBipedalWalkStridePose(rootTf, poseCompositor, animator, vrmInstance, _walkCyclePhase, _walkBlendWeight);
+                    _motionMatcher.Step(safeDt, new Vector2(0f, _currentSpeed), _currentYawRateRad);
+                    _motionMatcher.ApplyPoseAndSurfaceContact(
+                        safeDt,
+                        rootTf,
+                        poseCompositor,
+                        animator,
+                        vrmInstance,
+                        _surfaceContactProvider,
+                        _floorY,
+                        poseBlendWeight: _walkBlendWeight);
                 }
                 else if (IsAwayFromDesk && !targetPose.IsSeatedAnchor)
                 {
                     ApplySettledAnchorPosture(rootTf, poseCompositor, animator, vrmInstance, _currentAnchor, _idleBreathElapsed);
+                    if (_surfaceContactProvider != null)
+                    {
+                        Transform lFoot = poseCompositor.LeftFootBone ?? poseCompositor.GetHumanoidBoneTransform(HumanBodyBones.LeftFoot, animator, vrmInstance);
+                        Transform rFoot = poseCompositor.RightFootBone ?? poseCompositor.GetHumanoidBoneTransform(HumanBodyBones.RightFoot, animator, vrmInstance);
+                        Vector3 lPos = lFoot != null ? lFoot.position : rootTf.position + rootTf.TransformDirection(new Vector3(-0.088f, 0f, 0f));
+                        Vector3 rPos = rFoot != null ? rFoot.position : rootTf.position + rootTf.TransformDirection(new Vector3(0.088f, 0f, 0f));
+                        SurfaceContactSample lSample = _surfaceContactProvider.SampleSurfaceAt(lPos, _floorY);
+                        SurfaceContactSample rSample = _surfaceContactProvider.SampleSurfaceAt(rPos, _floorY);
+                        _motionMatcher.SurfaceIk.ApplySurfaceContactIk(safeDt, rootTf, poseCompositor, animator, vrmInstance, in lSample, in rSample, 1f, 1f, 1f);
+                        float minSurfY = Mathf.Min(lSample.IsValid ? lSample.HeightY : _floorY, rSample.IsValid ? rSample.HeightY : _floorY);
+                        if (minSurfY >= rootTf.position.y - 0.002f)
+                        {
+                            poseCompositor.EnsureDanceFeetAboveFloor(rootTf, DefaultFloorClearanceMeters);
+                        }
+                    }
+                    else
+                    {
+                        poseCompositor.ApplyDanceFootGrounding(safeDt, rootTf, isOverlayClamped: false, hasExplicitFootIk: false);
+                        poseCompositor.EnsureDanceFeetAboveFloor(rootTf, DefaultFloorClearanceMeters);
+                    }
+                }
+                else
+                {
+                    poseCompositor.ApplyDanceFootGrounding(safeDt, rootTf, isOverlayClamped: false, hasExplicitFootIk: false);
+                    poseCompositor.EnsureDanceFeetAboveFloor(rootTf, DefaultFloorClearanceMeters);
                 }
 
-                // Floor-guarded foot planting: 0 mm floor sink!
-                poseCompositor.ApplyDanceFootGrounding(safeDt, rootTf, isOverlayClamped: false, hasExplicitFootIk: false);
-                poseCompositor.EnsureDanceFeetAboveFloor(rootTf, DefaultFloorClearanceMeters);
                 _lastMinFootY = MeasureLowestFootY(poseCompositor, rootTf);
             }
             else if (poseCompositor != null)
@@ -815,50 +893,6 @@ namespace JoyfulPascal.Miyuki.Core
             if (!_ownsCameraOverride) return;
             _ownsCameraOverride = false;
             cameraDirector?.ClearExternalCameraOverride();
-        }
-
-        private void ApplyBipedalWalkStridePose(
-            Transform rootTf,
-            MiyukiAvatarPoseCompositor poseCompositor,
-            Animator animator,
-            Vrm10Instance vrmInstance,
-            float phaseRad,
-            float weight)
-        {
-            float w = Mathf.Clamp01(weight);
-            float s = Mathf.Sin(phaseRad);
-            float c = Mathf.Cos(phaseRad);
-
-            // Vertical double-frequency bounce + subtle hip sway
-            float hipsBob = (Mathf.Abs(s) * 0.018f - 0.012f) * w;
-            float hipsSwayX = s * 0.016f * w;
-            poseCompositor.ApplyDanceHipsOffset(rootTf, new Vector3(hipsSwayX, hipsBob, 0f), animator, vrmInstance);
-
-            // Pelvis & chest counter-rotation
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.Hips, 0f, -s * 5.0f * w, s * 2.2f * w);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.Spine, 2.0f * w, s * 3.5f * w, -s * 1.5f * w);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.UpperChest, 1.5f * w, s * 4.0f * w, 0f);
-
-            // Alternating leg stride + strictly anatomical forward knee bend (>= 0 deg)
-            float leftThighPitch = -s * 24f * w;
-            float rightThighPitch = s * 24f * w;
-            float leftKneeBend = Mathf.Max(0f, c) * 38f * w + 5f * w;
-            float rightKneeBend = Mathf.Max(0f, -c) * 38f * w + 5f * w;
-
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.LeftUpperLeg, leftThighPitch, 0f, -1.5f * w);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.RightUpperLeg, rightThighPitch, 0f, 1.5f * w);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.LeftLowerLeg, leftKneeBend, 0f, 0f);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.RightLowerLeg, rightKneeBend, 0f, 0f);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.LeftFoot, -leftThighPitch * 0.30f - leftKneeBend * 0.25f, 0f, 0f);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.RightFoot, -rightThighPitch * 0.30f - rightKneeBend * 0.25f, 0f, 0f);
-
-            // Natural counter-swinging relaxed arms
-            float leftArmPitch = s * 16f * w;
-            float rightArmPitch = -s * 16f * w;
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.LeftUpperArm, leftArmPitch, 0f, -8f * w);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.RightUpperArm, rightArmPitch, 0f, 8f * w);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.LeftLowerArm, -16f * w - Mathf.Max(0f, -s) * 10f * w, 0f, 0f);
-            ApplyBoneDelta(rootTf, poseCompositor, animator, vrmInstance, HumanBodyBones.RightLowerArm, -16f * w - Mathf.Max(0f, s) * 10f * w, 0f, 0f);
         }
 
         private void ApplySettledAnchorPosture(

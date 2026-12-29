@@ -18,6 +18,13 @@ import {
   applyCharacterWorldDelta,
   forgetPostMixerBoneBaseline,
 } from './vrmaPlayer.js';
+import {
+  stepMotionMatchedArPose,
+  resetMotionMatcher,
+} from './motionMatching.js';
+import {
+  sampleArDepthSurfaceAt,
+} from './arDepthOcclusion.js';
 
 const LOWER_BODY_WALK_BONES = [
   'hips',
@@ -200,6 +207,7 @@ export function cancelArWalk(resetPosition = false) {
   walk.isWalking = false;
   walk.settleTimer = 0.0;
   walk.stridePhase = 0.0;
+  resetMotionMatcher();
   hideTargetRing();
   if (wasActive || resetPosition) {
     restoreLowerBodyRestPose();
@@ -258,43 +266,8 @@ export function handleArGroundTap(ndcX, ndcY, dragDistPx, durationMs, wasMultiTo
   return walkToArPoint(clamped.x, clamped.z);
 }
 
-function applyGroundedBipedalStride(phase, blend) {
-  if (blend <= 0.001) return;
-  // Reset lower-body bones from rest pose every frame because Idle clip has no leg/hips tracks
-  // (prevents infinite quaternion accumulation and guarantees clean standing posture from seated clips).
-  restoreLowerBodyRestPose();
-
-  const swing = Math.sin(phase);
-  const leftLift = Math.max(0, Math.cos(phase));
-  const rightLift = Math.max(0, -Math.cos(phase));
-
-  // Subtle grounded vertical cadence bounce on hips
-  if (boneMap['hips'] && boneInitPositions['hips']) {
-    boneMap['hips'].position.y = boneInitPositions['hips'].y + Math.abs(Math.cos(phase)) * 0.012 * blend;
-  }
-
-  // Pelvis & torso counter-twist
-  applyCharacterWorldDelta('hips', 0.02 * blend, swing * 0.06 * blend, Math.cos(phase) * 0.022 * blend);
-  applyCharacterWorldDelta('spine', 0.03 * blend, -swing * 0.05 * blend, -Math.cos(phase) * 0.018 * blend);
-  applyCharacterWorldDelta('chest', 0, -swing * 0.04 * blend, 0);
-
-  // Legs: -rx swings thigh forward (+Z); +rx bends knee backward (-Z); -rx levels foot
-  applyCharacterWorldDelta('leftUpperLeg', -swing * 0.34 * blend, 0, 0);
-  applyCharacterWorldDelta('rightUpperLeg', swing * 0.34 * blend, 0, 0);
-  applyCharacterWorldDelta('leftLowerLeg', leftLift * 0.42 * blend, 0, 0);
-  applyCharacterWorldDelta('rightLowerLeg', rightLift * 0.42 * blend, 0, 0);
-  applyCharacterWorldDelta('leftFoot', -leftLift * 0.16 * blend, 0, 0);
-  applyCharacterWorldDelta('rightFoot', -rightLift * 0.16 * blend, 0, 0);
-
-  // Arms: natural counter-swing (left leg forward -> right arm forward -rx, left arm back +rx)
-  applyCharacterWorldDelta('leftUpperArm', swing * 0.22 * blend, 0, 0);
-  applyCharacterWorldDelta('rightUpperArm', -swing * 0.22 * blend, 0, 0);
-  applyCharacterWorldDelta('leftLowerArm', -Math.max(0, -swing) * 0.22 * blend, 0, 0);
-  applyCharacterWorldDelta('rightLowerArm', -Math.max(0, swing) * 0.22 * blend, 0, 0);
-}
-
 /**
- * Advances AR tap-to-walk turning, ground movement, bipedal stride, and arrival settle.
+ * Advances AR tap-to-walk turning, ground movement, CPU motion-matched stride, and arrival settle.
  * Called once per rendered frame from `animationLoop.js`.
  * @param {number} dt
  */
@@ -329,6 +302,7 @@ export function updateArWalk(dt) {
       walk.settleTimer = 1.15;
       walk.stridePhase = 0.0;
       walk.hasOffset = Math.hypot(walk.targetX, walk.targetZ) > 0.01;
+      resetMotionMatcher();
       restoreLowerBodyRestPose();
       hideTargetRing();
 
@@ -352,7 +326,8 @@ export function updateArWalk(dt) {
 
     // Slow translation slightly while sharply turning so pivot looks graceful
     const alignment = Math.max(0.28, Math.cos(Math.min(Math.PI * 0.5, Math.abs(angleDiff))));
-    const stepDist = Math.min(dist, AR_WALK_SPEED_MPS * alignment * dt);
+    const effectiveSpeed = AR_WALK_SPEED_MPS * alignment;
+    const stepDist = Math.min(dist, effectiveSpeed * dt);
     root.position.x += (dx / dist) * stepDist;
     root.position.z += (dz / dist) * stepDist;
     root.position.y = 0.0;
@@ -360,7 +335,24 @@ export function updateArWalk(dt) {
 
     walk.stridePhase += dt * 7.2;
     const strideBlend = THREE.MathUtils.clamp(dist / 0.14, 0.25, 1.0);
-    applyGroundedBipedalStride(walk.stridePhase, strideBlend);
+    const yawRateRad = dt > 1e-4 ? (turnStep / dt) : 0.0;
+    restoreLowerBodyRestPose();
+    const cosY = Math.cos(root.rotation.y);
+    const sinY = Math.sin(root.rotation.y);
+    const leftSurface = sampleArDepthSurfaceAt(root.position.x - cosY * 0.088, root.position.z + sinY * 0.088);
+    const rightSurface = sampleArDepthSurfaceAt(root.position.x + cosY * 0.088, root.position.z - sinY * 0.088);
+    stepMotionMatchedArPose(
+      dt,
+      effectiveSpeed,
+      yawRateRad,
+      strideBlend,
+      boneMap,
+      boneInitPositions,
+      leftSurface,
+      applyCharacterWorldDelta,
+      root.rotation.y,
+      rightSurface
+    );
 
     // Subtle animated target ring pulse
     if (targetRingMesh && targetRingMesh.visible) {

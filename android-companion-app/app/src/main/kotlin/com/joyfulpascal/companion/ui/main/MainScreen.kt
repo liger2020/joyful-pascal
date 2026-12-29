@@ -288,7 +288,9 @@ fun MainScreen(
         onCameraActiveChanged = viewModel::setCameraActive,
         onCameraError = { viewModel.onCameraPermissionDenied() },
         modifier = Modifier.fillMaxSize(),
-        onLightEstimateChanged = viewModel::onArLightEstimateChanged
+        onLightEstimateChanged = viewModel::onArLightEstimateChanged,
+        onDepthSurfaceChanged = { viewModel.arDepthContact.submitDepthSnapshot(it) },
+        onArPaused = { viewModel.arDepthContact.onLifecyclePaused() }
       )
     }
 

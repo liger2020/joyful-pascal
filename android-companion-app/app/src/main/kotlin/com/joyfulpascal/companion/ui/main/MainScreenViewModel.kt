@@ -297,7 +297,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(performanceTier = tier.wireToken) }
       viewportController.setPerformanceTier(tier.wireToken)
       interactivePlay.onThermalTierChanged(tier.wireToken)
-      choreographyCoach.onThermalTierChanged(tier.wireToken); moodWeather.setThermalTier(tier.wireToken)
+      choreographyCoach.onThermalTierChanged(tier.wireToken); moodWeather.setThermalTier(tier.wireToken); arDepthContact.onThermalTierChanged(tier.wireToken)
     }
   )
 
@@ -352,6 +352,7 @@ class MainScreenViewModel(
     onRecordBondInteraction = { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) },
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
+  val arDepthContact = ArDepthContactDelegate(application.applicationContext, viewportController)
   val choreographyCoach = ChoreographyCoachDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,
     haptics = PixelHapticsFeedback(application.applicationContext),
@@ -418,7 +419,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(isGroupDanceActive = false) }
     }
     viewportController.onSnapshotCapturedListener = { payload -> onSnapshotPayloadReceived(payload) }
-    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
+    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); debate.yieldForHigherPriority("Debate paused.") }
     viewportController.onArWalkStateChangedListener = { st, x, z -> interactivePlay.onArWalkStateChanged(st, x, z) }
 
     viewModelScope.launch(ioDispatcher) {
@@ -934,7 +935,7 @@ class MainScreenViewModel(
     val cameraActive = if (clean == "AR Desk Mode") _uiState.value.isCameraActive else false
     _uiState.update { it.copy(settings = updated, isCameraActive = cameraActive) }
     viewportController.setEnvironmentPreset(clean)
-    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode")
+    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(clean == "AR Desk Mode")
     scheduleSaveSettings(updated)
   }
 
@@ -1110,7 +1111,7 @@ class MainScreenViewModel(
     }
     if (newSettings.environmentPreset != prev.environmentPreset) {
       viewportController.setEnvironmentPreset(newSettings.environmentPreset)
-      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode")
+      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode")
     }
     if (newSettings.workPeriod != prev.workPeriod) {
       viewportController.setWorkPeriod(newSettings.workPeriod); moodWeather.notifyManualEnvironmentOverride("Work Period")
@@ -1138,7 +1139,7 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
-    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
+    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); debate.yieldForHigherPriority("Debate paused in background.")
     if (_uiState.value.isGroupDanceActive) stopGroupDance()
     if (_uiState.value.isAutoTalkEnabled) toggleSpeakingLoop()
     voiceManager.stopVoiceListening(); voiceManager.stopSpeaking()
@@ -1299,7 +1300,7 @@ class MainScreenViewModel(
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel(); lanSyncDelegate.cancelJobs()
-    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs()
+    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs(); arDepthContact.dispose()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null; viewportController.onVrmaDanceErrorListener = null

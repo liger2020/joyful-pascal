@@ -214,6 +214,18 @@ namespace JoyfulPascal.Mobile
                 case "setMoodWeatherState":
                     _bootstrap.SetMoodWeatherStateJson(env.strArg);
                     break;
+                case "walkToArPoint":
+                    _bootstrap.WalkToArPoint(env.f0, env.f1);
+                    break;
+                case "cancelArWalk":
+                    _bootstrap.CancelArWalk(env.b0);
+                    break;
+                case "setArDepthSurface":
+                    _bootstrap.SetArDepthSurfaceJson(env.strArg);
+                    break;
+                case "clearArDepthSurface":
+                    _bootstrap.ClearArDepthSurface();
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":
@@ -230,8 +242,6 @@ namespace JoyfulPascal.Mobile
                 case "setActiveToy":
                 case "updateToyPointer":
                 case "handProp":
-                case "walkToArPoint":
-                case "cancelArWalk":
                 case "setDeviceTilt":
                 case "triggerPhoneShake":
                     // Accepted gracefully by mobile Vulkan host; extended handlers can bind incrementally.

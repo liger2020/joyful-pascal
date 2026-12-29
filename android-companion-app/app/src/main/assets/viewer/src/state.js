@@ -239,6 +239,10 @@ export const viewerState = {
   onWeatherPresetChangedFn: null,
   onMoodWeatherArOrThermalChangedFn: null,
 
+  // U7 ARCore Depth Occlusion & Surface Contact IK state
+  arDepthOcclusion: { enabled: false, texture: null },
+  onArDepthModeChangedFn: null,
+
   // Group dance squad state
   groupDance: {
     isActive: false,

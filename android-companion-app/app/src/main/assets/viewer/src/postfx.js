@@ -91,11 +91,16 @@ const COMPOSITE_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D tScene;
   uniform sampler2D tBloom;
+  uniform sampler2D tArDepth;
   uniform float uBloomIntensity;
   uniform float uExposure;
   uniform float uToneMappingMode;
   uniform float uVignetteStrength;
   uniform float uContrastBoost;
+  uniform float uArDepthEnabled;
+  uniform vec2 uArDepthRange;
+  uniform float uArAvatarDepth;
+  uniform vec2 uArDepthTexelSize;
   varying vec2 vUv;
 
   vec3 neutralToneMapping(vec3 color) {
@@ -166,6 +171,32 @@ const COMPOSITE_FRAG = /* glsl */ `
     float haloAlpha = clamp(max(mappedHalo.r, max(mappedHalo.g, mappedHalo.b)) * 0.72, 0.0, 0.85);
     vec3 premulRgb = mappedScene * sceneAlpha + mappedHalo * (1.0 - sceneAlpha);
     float outAlpha = clamp(sceneAlpha + haloAlpha * (1.0 - sceneAlpha), 0.0, 1.0);
+
+    // U7: Edge-aware bilateral ARCore Depth occlusion (real tabletop objects closer than Miyuki occlude cleanly)
+    if (uArDepthEnabled > 0.5 && outAlpha > 0.001) {
+      float cRaw = texture2D(tArDepth, vUv).r;
+      if (cRaw > 0.002) {
+        vec2 ts = uArDepthTexelSize;
+        float s0 = texture2D(tArDepth, vUv + vec2( ts.x, 0.0)).r;
+        float s1 = texture2D(tArDepth, vUv + vec2(-ts.x, 0.0)).r;
+        float s2 = texture2D(tArDepth, vUv + vec2(0.0,  ts.y)).r;
+        float s3 = texture2D(tArDepth, vUv + vec2(0.0, -ts.y)).r;
+        float wSum = 1.0;
+        float dSum = cRaw;
+        float w0 = step(0.002, s0) * exp(-abs(s0 - cRaw) * 24.0);
+        float w1 = step(0.002, s1) * exp(-abs(s1 - cRaw) * 24.0);
+        float w2 = step(0.002, s2) * exp(-abs(s2 - cRaw) * 24.0);
+        float w3 = step(0.002, s3) * exp(-abs(s3 - cRaw) * 24.0);
+        dSum += s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3;
+        wSum += w0 + w1 + w2 + w3;
+        float normDepth = clamp((dSum / wSum) * (255.0 / 254.0) - (1.0 / 254.0), 0.0, 1.0);
+        float realDepthM = mix(uArDepthRange.x, uArDepthRange.y, normDepth);
+        float vis = smoothstep(uArAvatarDepth - 0.10, uArAvatarDepth - 0.02, realDepthM);
+        premulRgb *= vis;
+        outAlpha *= vis;
+      }
+    }
+
     gl_FragColor = vec4(premulRgb, outAlpha);
   }
 `;
@@ -192,6 +223,7 @@ const postFxState = {
   upMat: null,
   compositeScene: null,
   compositeMat: null,
+  dummyDepthTex: null,
 };
 
 function canUsePostFx(renderer) {
@@ -233,6 +265,10 @@ function disposeTargets() {
       postFxState[key].dispose();
       postFxState[key] = null;
     }
+  }
+  if (postFxState.dummyDepthTex) {
+    postFxState.dummyDepthTex.dispose();
+    postFxState.dummyDepthTex = null;
   }
 }
 
@@ -325,15 +361,31 @@ function ensureInitialized(renderer) {
     postFxState.upScene = new THREE.Scene();
     postFxState.upScene.add(new THREE.Mesh(postFxState.quadGeo, postFxState.upMat));
 
+    const isWebGL2 = Boolean(renderer.capabilities && renderer.capabilities.isWebGL2);
+    postFxState.dummyDepthTex = new THREE.DataTexture(
+      new Uint8Array([0]),
+      1,
+      1,
+      isWebGL2 ? THREE.RedFormat : THREE.LuminanceFormat,
+      THREE.UnsignedByteType
+    );
+    postFxState.dummyDepthTex.minFilter = THREE.NearestFilter;
+    postFxState.dummyDepthTex.magFilter = THREE.NearestFilter;
+    postFxState.dummyDepthTex.needsUpdate = true;
     postFxState.compositeMat = new THREE.ShaderMaterial({
       uniforms: {
         tScene: { value: null },
         tBloom: { value: null },
+        tArDepth: { value: postFxState.dummyDepthTex },
         uBloomIntensity: { value: 0.22 },
         uExposure: { value: 1.05 },
         uToneMappingMode: { value: 0.0 },
         uVignetteStrength: { value: 0.14 },
         uContrastBoost: { value: 0.03 },
+        uArDepthEnabled: { value: 0.0 },
+        uArDepthRange: { value: new THREE.Vector2(0.15, 4.0) },
+        uArAvatarDepth: { value: 1.45 },
+        uArDepthTexelSize: { value: new THREE.Vector2(1 / 64, 1 / 48) },
       },
       vertexShader: FULLSCREEN_VERT,
       fragmentShader: COMPOSITE_FRAG,
@@ -494,6 +546,19 @@ export function renderSceneWithPostFx(renderer, scene, camera) {
       prevToneMapping === THREE.ACESFilmicToneMapping ? 1.0 : 0.0;
     postFxState.compositeMat.uniforms.uVignetteStrength.value = tuning.vignette;
     postFxState.compositeMat.uniforms.uContrastBoost.value = tuning.contrast;
+
+    const arDepth = viewerState.arDepthOcclusion;
+    const depthOn = Boolean(arDepth && arDepth.enabled && arDepth.texture);
+    postFxState.compositeMat.uniforms.uArDepthEnabled.value = depthOn ? 1.0 : 0.0;
+    postFxState.compositeMat.uniforms.tArDepth.value = depthOn ? arDepth.texture : postFxState.dummyDepthTex;
+    if (depthOn) {
+      postFxState.compositeMat.uniforms.uArDepthRange.value.set(arDepth.minRangeM || 0.15, arDepth.maxRangeM || 4.0);
+      postFxState.compositeMat.uniforms.uArAvatarDepth.value = arDepth.avatarDepthM || 1.45;
+      postFxState.compositeMat.uniforms.uArDepthTexelSize.value.set(
+        1 / Math.max(1, arDepth.gridWidth || 64),
+        1 / Math.max(1, arDepth.gridHeight || 48)
+      );
+    }
 
     renderer.setRenderTarget(prevTarget);
     renderer.setClearColor(0x000000, 0);

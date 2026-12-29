@@ -111,6 +111,9 @@ interface MiyukiViewportBackend {
   // Hybrid SH3 Probe-Grid & Cel/PBR Relighting "Lumen Mirror Light" (F6)
   fun setLumenMirrorConfigJson(configJson: String) {}
   fun setMoodWeatherStateJson(stateJson: String) {}
+  // U7: CPU Motion Matching & ARCore Depth Contact IK
+  fun setArDepthSurfaceJson(surfaceJson: String) {}
+  fun clearArDepthSurface() {}
 
   fun onHostPause() {}
   fun onHostResume() {}
@@ -546,4 +549,11 @@ object UnityCommandEnvelopeBuilder {
     val safeJson = MiyukiBridgeScriptBuilder.sanitizeMoodWeatherStateJson(stateJson)
     return buildEnvelope("setMoodWeatherState", strArg = safeJson)
   }
+
+  fun buildSetArDepthSurface(surfaceJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeArDepthSurfaceJson(surfaceJson)
+    return buildEnvelope("setArDepthSurface", strArg = safeJson)
+  }
+
+  fun buildClearArDepthSurface(): String = buildEnvelope("clearArDepthSurface")
 }

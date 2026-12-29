@@ -1000,6 +1000,25 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
     return "window.MiyukiMoodWeatherBridge && window.MiyukiMoodWeatherBridge.setMoodWeatherState($quoted);"
   }
+
+  fun sanitizeArDepthSurfaceJson(surfaceJson: String): String {
+    val trimmed = surfaceJson.trim()
+    if (trimmed.isEmpty() || trimmed.length > 16384 || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"active":false}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"active":false}"""
+    return parsed.toString()
+  }
+
+  fun buildSetArDepthSurface(surfaceJson: String): String {
+    val safeJson = sanitizeArDepthSurfaceJson(surfaceJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiMotionDepthBridge && window.MiyukiMotionDepthBridge.setArDepthSurface($quoted);"
+  }
+
+  fun buildClearArDepthSurface(): String =
+    "window.MiyukiMotionDepthBridge && window.MiyukiMotionDepthBridge.clearArDepthSurface();"
 }
 
 @Serializable
@@ -1587,6 +1606,18 @@ class VrmViewportController {
   fun setMoodWeatherStateJson(stateJson: String) {
     currentBackend()?.let { it.setMoodWeatherStateJson(stateJson); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetMoodWeatherState(stateJson))
+  }
+
+  fun setArDepthSurfaceJson(surfaceJson: String) {
+    currentBackend()?.let { it.setArDepthSurfaceJson(surfaceJson); return }
+    val ready = synchronized(lock) { webViewRef?.get() != null && isPageLoaded }
+    if (!ready) return
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetArDepthSurface(surfaceJson))
+  }
+
+  fun clearArDepthSurface() {
+    currentBackend()?.let { it.clearArDepthSurface(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildClearArDepthSurface())
   }
 }
 

@@ -4317,6 +4317,156 @@ def test_c14_mood_weather_engine_v8():
     assert payload["passed"] == payload["total"] and payload["total"] >= 7
 
 
+def test_u7_motion_matching_and_ar_depth_v8():
+    """Round 2 (#40 / U7): verifies JS 24D KD-tree, SO(3) critically-damped inertializer, clamped surface contact IK, AR depth occlusion texture, and 61-method CompanionBridge lock."""
+    golden_text = (REPO_ROOT / "tests" / "golden" / "u7_motion_matching_depth_ik_vectors.json").read_text(encoding="utf-8")
+    runner_html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script type="importmap">
+  {{
+    "imports": {{
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }}
+  }}
+  </script>
+</head>
+<body>
+  <pre id="u7-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState, boneMap, boneInitQuats, boneInitPositions }} from './src/state.js';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+    import {{
+      dampSpringExact,
+      clampSurfaceContactMetrics,
+      MotionFeatureKdTreeJs,
+      getMotionMatchingDiagnostics,
+    }} from './src/motionMatching.js';
+    import {{
+      registerArDepthHooks,
+      installMotionDepthBridge,
+      sampleArDepthSurfaceAt,
+      disposeArDepthOcclusion,
+    }} from './src/arDepthOcclusion.js';
+    import {{ walkToArPoint, updateArWalk, cancelArWalk }} from './src/arWalk.js';
+
+    const GOLDEN = {golden_text};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(name + (detail ? ': ' + detail : ''));
+    }}
+
+    try {{
+      const compBridge = createCompanionBridge();
+      check('u7_companion_bridge_locked_61', Object.keys(compBridge).length === 61);
+
+      // 1. Exact inertializer spring golden vectors
+      let springOk = true;
+      for (const c of GOLDEN.inertializer_scalar_cases) {{
+        const [gx, gv] = dampSpringExact(c.x0, c.v0, c.half_life, c.dt);
+        if (Math.abs(gx - c.expected_x) > 1e-4 || Math.abs(gv - c.expected_v) > 1e-3) springOk = false;
+      }}
+      check('u7_js_inertializer_golden', springOk);
+
+      // 2. Exact KD-tree + continuation bias golden vectors
+      let kdOk = true;
+      for (const c of GOLDEN.kd_tree_cases) {{
+        const tree = new MotionFeatureKdTreeJs(GOLDEN.feature_weights);
+        tree.build(c.database);
+        const res = tree.queryNearest(c.query, c.current_index, GOLDEN.continuation_bias);
+        if (res.index !== c.expected_index) kdOk = false;
+      }}
+      check('u7_js_kdtree_golden', kdOk);
+
+      // 3. Surface contact IK clamp golden vectors
+      let surfOk = true;
+      for (const c of GOLDEN.surface_contact_ik_cases) {{
+        const m = clampSurfaceContactMetrics(c.root_y, c.left_surface_y, c.right_surface_y, c.normal, c.weight);
+        if (Math.abs(m.pelvisDrop - c.expected_pelvis_drop_m) > 1e-4 ||
+            Math.abs(m.pitchDeg - c.expected_pitch_deg) > 0.05 ||
+            Math.abs(m.rollDeg - c.expected_roll_deg) > 0.05) surfOk = false;
+      }}
+      check('u7_js_surface_contact_golden', surfOk);
+
+      // 4. Sibling window.MiyukiMotionDepthBridge + DataTexture occlusion + AR exit disable
+      registerArDepthHooks();
+      const mdBridge = installMotionDepthBridge();
+      const rawBytes = new Uint8Array(64 * 48);
+      rawBytes.fill(96);
+      let bin = '';
+      for (let i = 0; i < rawBytes.length; i++) bin += String.fromCharCode(rawBytes[i]);
+      const b64 = btoa(bin);
+
+      compBridge.setArPassthrough(true);
+      const depthDiag = mdBridge.setArDepthSurface(JSON.stringify({{
+        active: true,
+        surfaceHeightY: -0.04,
+        normalX: 0.0,
+        normalY: 0.9781,
+        normalZ: 0.2079,
+        confidence01: 0.92,
+        gridWidth: 64,
+        gridHeight: 48,
+        minRangeM: 0.15,
+        maxRangeM: 4.0,
+        avatarDepthM: 1.35,
+        depthGridBase64: b64,
+      }}));
+      check('u7_ar_depth_occlusion_enabled_in_ar',
+        depthDiag.occlusionEnabled === true &&
+        viewerState.arDepthOcclusion.enabled === true &&
+        Boolean(viewerState.arDepthOcclusion.texture));
+
+      const surf = sampleArDepthSurfaceAt(0.0, 0.0);
+      check('u7_ar_surface_sample_valid', surf.isValid && Math.abs(surf.heightY + 0.04) < 1e-4);
+
+      // 5. Motion-matched AR walk advances Miyuki cleanly with depth contact IK
+      const fakeRoot = {{ position: new THREE.Vector3(0, 0, 0), rotation: new THREE.Euler(0, 0, 0) }};
+      viewerState.currentModelRoot = fakeRoot;
+      boneMap['hips'] = {{ position: new THREE.Vector3(0, 0.85, 0), quaternion: new THREE.Quaternion() }};
+      boneInitPositions['hips'] = new THREE.Vector3(0, 0.85, 0);
+      boneInitQuats['hips'] = new THREE.Quaternion();
+      const started = walkToArPoint(0.55, 0.35);
+      for (let i = 0; i < 20; i++) updateArWalk(1 / 30);
+      const mmDiag = getMotionMatchingDiagnostics();
+      check('u7_ar_walk_uses_motion_matching',
+        started === true && mmDiag.frameCount >= 200 && fakeRoot.position.length() > 0.10 && mmDiag.pelvisDrop < 0,
+        JSON.stringify(mmDiag));
+      cancelArWalk(true);
+
+      // Leaving AR Desk Mode immediately disables AR depth occlusion
+      compBridge.setArPassthrough(false);
+      check('u7_ar_exit_disables_depth_occlusion', viewerState.arDepthOcclusion.enabled === false);
+
+      disposeArDepthOcclusion();
+      viewerState.currentModelRoot = null;
+    }} catch (err) {{
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }}
+    document.getElementById('u7-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u7_runner.html",
+        {"/__u7_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "u7-results")
+    assert payload["failures"] == [], f"U7 Motion Matching & AR Depth V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 7
+
+
+
 
 
 

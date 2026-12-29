@@ -859,6 +859,7 @@ namespace JoyfulPascal.Companion
             }
 
             Transform avatarRootTf = AvatarRoot.transform;
+            _roomNavigationController?.SetSurfaceContactProvider(new PhysicsSurfaceContactProvider(avatarRootTf));
             PoseCompositor.CaptureRestPoses(avatarRootTf, characterAnimator, vrmInstance, _extraTrackTransformsScratch);
             _hipsBone = PoseCompositor.HipsBone;
 
@@ -2884,7 +2885,8 @@ namespace JoyfulPascal.Companion
 
         public bool TryWalkToRoomAnchor(RoomAnchorKind anchor, bool immediate = false)
         {
-            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm();
+            bool isLivePoseBlocked = _livePoseOverrideProvider != null && _livePoseOverrideProvider.IsLivePoseOverrideActive;
+            bool isBlocked = IsAsmrHeadRestActive || IsBlockedByDanceOrRhythm() || isLivePoseBlocked;
             if (!isBlocked && !_isOverlayMode)
             {
                 _cursorToyController?.ClearToy(ikController);
@@ -2909,6 +2911,25 @@ namespace JoyfulPascal.Companion
         public void CancelRoomNavigation(bool snapToHome = false)
         {
             _roomNavigationController?.CancelNavigation(AvatarRoot.transform, snapToHome, cameraDirector);
+        }
+
+        public MotionMatchingDiagnostics CurrentMotionMatchingDiagnostics =>
+            _roomNavigationController != null ? _roomNavigationController.MotionDiagnostics : default;
+
+        public void SetLocomotionSurfaceContactProvider(ISurfaceContactProvider provider)
+        {
+            RoomNavigationController.SetSurfaceContactProvider(
+                provider ?? new PhysicsSurfaceContactProvider(AvatarRoot != null ? AvatarRoot.transform : transform));
+        }
+
+        public int RegisterLocomotionVrmaClip(
+            VrmaMotionClip clip,
+            LocomotionActionTag tag = LocomotionActionTag.CustomVrma,
+            float nominalSpeedMps = 0.85f,
+            float nominalYawRateDegPerSec = 0f,
+            bool loop = true)
+        {
+            return RoomNavigationController.RegisterLocomotionVrmaClip(clip, tag, nominalSpeedMps, nominalYawRateDegPerSec, loop);
         }
 
         public void StepInteractivePlayForPreview(float dt)
@@ -2999,6 +3020,8 @@ namespace JoyfulPascal.Companion
             if (_roomNavigationController == null)
             {
                 _roomNavigationController = new MiyukiRoomNavigationController();
+                _roomNavigationController.SetSurfaceContactProvider(
+                    new PhysicsSurfaceContactProvider(AvatarRoot != null ? AvatarRoot.transform : transform));
                 _roomNavigationController.OnAnchorArrived += HandleRoomAnchorArrived;
             }
             return _roomNavigationController;
