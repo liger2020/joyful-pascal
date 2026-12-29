@@ -259,6 +259,19 @@ namespace JoyfulPascal.Desktop.UI
                 true,
                 out _);
             view.ImportCalibAutoDetectButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            view.VisualLabView = view.VisualLabView ?? new VisualLabUiView();
+            view.VisualLabView.ImportCalibRebakeSdfButton = DesktopUiTheme.CreateButton(
+                "ImportCalibRebakeSdfBtn",
+                actionRow,
+                theme,
+                "Re-Bake SDF",
+                DesktopUiTheme.ButtonBg,
+                DesktopUiTheme.AccentEmerald,
+                10f,
+                84f,
+                28f,
+                true,
+                out _);
             view.ImportCalibResetButton = DesktopUiTheme.CreateButton(
                 "ImportCalibResetBtn",
                 actionRow,

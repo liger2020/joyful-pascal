@@ -860,6 +860,9 @@ export function updateProceduralAnimation(dt) {
   } else {
     applyPostVrmArkitSpeech();
   }
+  if (typeof viewerState.onStepLookDevMicroDetailFn === 'function') {
+    viewerState.onStepLookDevMicroDetailFn(dt);
+  }
 }
 
 let lastRenderTimestampMs = 0;

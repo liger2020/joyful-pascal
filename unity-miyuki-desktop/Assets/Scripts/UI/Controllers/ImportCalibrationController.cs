@@ -42,6 +42,7 @@ namespace JoyfulPascal.Desktop.UI
             view.ImportCalibVoicePresetButton?.onClick.AddListener(OnCalibrationCycleVoicePresetClicked);
             view.ImportCalibVoiceTestButton?.onClick.AddListener(OnCalibrationVoiceTestClicked);
             view.ImportCalibAutoDetectButton?.onClick.AddListener(OnCalibrationAutoDetectClicked);
+            view.VisualLabView?.ImportCalibRebakeSdfButton?.onClick.AddListener(OnCalibrationRebakeSdfClicked);
             view.ImportCalibResetButton?.onClick.AddListener(OnCalibrationResetClicked);
             view.ImportCalibSaveCloseButton?.onClick.AddListener(OnCalibrationSaveAndCloseClicked);
         }
@@ -89,8 +90,11 @@ namespace JoyfulPascal.Desktop.UI
                         : "1.65m";
                     string craftBadge = live.FormatV7CraftBadge();
                     string craftSuffix = string.IsNullOrEmpty(craftBadge) ? string.Empty : $" • {craftBadge}";
+                    string sdfBadge = _ctx.LookDevShaderLabService != null
+                        ? _ctx.LookDevShaderLabService.GetActiveFaceSdfBadge()
+                        : (_ctx.Bridge != null && _ctx.Bridge.ResolveActiveFaceSdfSource(out string sdfLabel) >= 0 ? $"SDF: {sdfLabel}" : "SDF: Default");
                     view.ImportCalibSummaryText.text =
-                        $"Detected: {styleLabel} • Height {heightStr} • ARKit52: {live.detectedArkit52Count}/52{craftSuffix}";
+                        $"Detected: {styleLabel} • Height {heightStr} • ARKit52: {live.detectedArkit52Count}/52 • {sdfBadge}{craftSuffix}";
                 }
 
                 _ctx.OnUpdateRenderStyleButtonLabel?.Invoke();
@@ -104,6 +108,32 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _ctx.SuppressUiEvents = prevSuppress;
             }
+        }
+
+        private void OnCalibrationRebakeSdfClicked()
+        {
+            if (_ctx == null) return;
+            string hint = _ctx.AvatarLoader != null && _ctx.AvatarLoader.IsCustomAvatarActive
+                ? _ctx.AvatarLoader.ActiveModelPath
+                : _activeAvatarCalibrationKey;
+            bool ok;
+            string msg;
+            if (_ctx.LookDevShaderLabService != null)
+            {
+                ok = _ctx.LookDevShaderLabService.RebakeActiveFaceSdf(hint, out msg, forceRebake: true);
+            }
+            else if (_ctx.Bridge != null)
+            {
+                ok = _ctx.Bridge.RebakeActiveAvatarFaceSdf(hint, null, out msg, forceRebake: true);
+            }
+            else
+            {
+                ok = false;
+                msg = "Avatar bridge unavailable.";
+            }
+            SyncImportCalibrationControls();
+            _ctx.OnSyncSettingsControlsFromDto?.Invoke();
+            _ctx.SetSettingsFeedback(msg, isError: !ok);
         }
 
         private void OnImportCalibrationSliderChanged()

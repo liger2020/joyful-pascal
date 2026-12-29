@@ -189,6 +189,11 @@ export const viewerState = {
   onWardrobeActivityChangedFn: null,
   onWardrobeThermalRefreshFn: null,
   clearLivePoseFn: null,
+  onAvatarLoadedLookDevFn: null,
+  onClearLookDevSdfFn: null,
+  onLookDevRenderStyleRefreshFn: null,
+  onStepLookDevMicroDetailFn: null,
+  onLumenMirrorConfigChangedFn: null,
   wardrobeDeskChairCollidersEnabled: true,
 
   // AR Desk tap-to-walk state

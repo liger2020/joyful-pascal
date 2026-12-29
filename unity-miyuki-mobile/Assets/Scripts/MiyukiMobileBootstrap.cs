@@ -543,7 +543,20 @@ namespace JoyfulPascal.Mobile
                 _avatarRoot.position = Vector3.zero;
                 _avatarRoot.rotation = Quaternion.identity;
 
+                _activeModelFileName = string.IsNullOrWhiteSpace(fileName) ? "shiba_miyuki.vrm" : fileName.Trim();
                 CacheHumanoidBones();
+                if (!string.Equals(_activeModelFileName, "shiba_miyuki.vrm", StringComparison.OrdinalIgnoreCase) &&
+                    RuntimeFaceSdfBaker.ResolveActiveFaceSdfSource(_avatarRoot.gameObject, out _) == FaceSdfSourceKind.Default)
+                {
+                    RuntimeFaceSdfBaker.TryBakeFaceSdfForAvatar(
+                        _avatarRoot.gameObject,
+                        _activeModelFileName,
+                        Application.persistentDataPath,
+                        out _,
+                        out _,
+                        128,
+                        forceRebake: false);
+                }
                 _modularLayers.BindAvatarRoot(_avatarRoot.gameObject, _resolvedRenderProfile);
                 _modularLayers.SetAsmrRestActive(string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase));
                 ApplyCurrentRenderStyle();
@@ -601,6 +614,7 @@ namespace JoyfulPascal.Mobile
         private void ApplyCurrentRenderStyle()
         {
             if (_avatarRoot == null) return;
+            _avatarRoot.gameObject.GetComponent<LookDevMaterialBaselineSnapshot>()?.RestoreAll();
             MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(_avatarRoot.gameObject);
             AvatarRenderStyleMode req = AvatarStyleProfileHelper.ParseMode(_renderStyle);
             AvatarStyleDetectionReport report = AvatarStyleDetector.DetectRenderProfile(_avatarRoot.gameObject, req);
@@ -618,6 +632,54 @@ namespace JoyfulPascal.Mobile
             _modularLayers.OnRenderStyleChanged(_resolvedRenderProfile);
             _fabricStudio.OnRenderStyleApplied(_avatarRoot.gameObject, _resolvedRenderProfile);
             _modularLayers.ApplyFabricToActiveLayers(_fabricStudio);
+            if (_activeLookDevProfile != null && !LookDevShaderLabPresetCatalog.IsCalibratedDefault(_activeLookDevProfile))
+            {
+                MiyukiLookDevShaderLabApplier.ApplyProfile(_avatarRoot.gameObject, _activeLookDevProfile, context: null);
+            }
+        }
+
+        private string _activeModelFileName = "shiba_miyuki.vrm";
+        private LookDevShaderLabProfile _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
+        private Vector4 _smoothedMicroDetailWeights;
+
+        public void ApplyLookDevProfileJson(string profileJson)
+        {
+            LookDevShaderLabProfile parsed = null;
+            if (!string.IsNullOrWhiteSpace(profileJson))
+            {
+                try { parsed = JsonUtility.FromJson<LookDevShaderLabProfile>(profileJson); }
+                catch (Exception) { parsed = null; }
+            }
+            _activeLookDevProfile = LookDevShaderLabPresetCatalog.Sanitize(parsed);
+            if (_avatarRoot != null)
+            {
+                MiyukiLookDevShaderLabApplier.ApplyProfile(_avatarRoot.gameObject, _activeLookDevProfile, context: null);
+            }
+        }
+
+        public void ResetLookDevProfile()
+        {
+            _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
+            if (_avatarRoot != null)
+            {
+                MiyukiLookDevShaderLabApplier.ResetToCalibrated(_avatarRoot.gameObject, context: null);
+            }
+        }
+
+        public void RebakeFaceSdf(bool forceRebake)
+        {
+            if (_avatarRoot == null) return;
+            if (RuntimeFaceSdfBaker.TryBakeFaceSdfForAvatar(
+                _avatarRoot.gameObject,
+                _activeModelFileName,
+                Application.persistentDataPath,
+                out _,
+                out _,
+                128,
+                forceRebake))
+            {
+                ApplyCurrentRenderStyle();
+            }
         }
 
         private void UpdateHeadSdfShaderGlobals()
@@ -626,6 +688,17 @@ namespace JoyfulPascal.Mobile
             Shader.SetGlobalVector(HeadForwardWsId, _headBone.forward);
             Shader.SetGlobalVector(HeadRightWsId, _headBone.right);
             Shader.SetGlobalVector(HeadUpWsId, _headBone.up);
+
+            float happy = string.Equals(_emotion, "happy", StringComparison.OrdinalIgnoreCase) ? 0.9f : 0f;
+            float angry = string.Equals(_emotion, "angry", StringComparison.OrdinalIgnoreCase) ? 0.9f : 0f;
+            float sad = string.Equals(_emotion, "sad", StringComparison.OrdinalIgnoreCase) ? 0.9f : 0f;
+            float surprised = string.Equals(_emotion, "surprised", StringComparison.OrdinalIgnoreCase) ? 0.9f : 0f;
+            FaceMicroDetailWeights target = FaceMicroDetailEvaluator.EvaluateRaw(
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+                happy, angry, sad, surprised, 0f, 0f);
+            _smoothedMicroDetailWeights = FaceMicroDetailEvaluator.DampToward(
+                _smoothedMicroDetailWeights, target.ToVector4(), Time.deltaTime);
+            Shader.SetGlobalVector(MiyukiCharacterShaderGlobals.ShaderIdFaceMicroDetailWeights, _smoothedMicroDetailWeights);
         }
 
         private void UpdateProceduralIdleAndHeadLook(float dt)

@@ -106,6 +106,9 @@ Shader "JoyfulPascal/AAAAnimeEye"
 
                 bool isIris = (uv.x >= 0.52 && uv.y >= 0.72);
                 half3 texCol;
+                half creaseScale, tearScale, blushScale;
+                GetMiyukiMicroDetailScale(creaseScale, tearScale, blushScale);
+                half effectiveMeniscus = saturate(_MeniscusStrength * (1.0h + saturate((half)_MiyukiFaceMicroDetailWeights.w) * tearScale * 1.35h));
 
                 if (isIris)
                 {
@@ -142,7 +145,7 @@ Shader "JoyfulPascal/AAAAnimeEye"
 
                     // Crisp wet lower-lid tear meniscus glint
                     float lowerMeniscus = smoothstep(0.032, 0.056, -rel.y) * (1.0 - smoothstep(0.056, 0.072, -rel.y));
-                    texCol += half3(0.52h, 0.64h, 0.85h) * (lowerMeniscus * _MeniscusStrength * 0.36h);
+                    texCol += half3(0.52h, 0.64h, 0.85h) * (lowerMeniscus * effectiveMeniscus * 0.36h);
                 }
                 else
                 {
@@ -159,7 +162,7 @@ Shader "JoyfulPascal/AAAAnimeEye"
 
                     // Wet lower-lid meniscus shimmer
                     float lowerRim = smoothstep(0.22, 0.04, scleraV);
-                    texCol += half3(0.28h, 0.34h, 0.44h) * (lowerRim * _MeniscusStrength * 0.28h);
+                    texCol += half3(0.28h, 0.34h, 0.44h) * (lowerRim * effectiveMeniscus * 0.28h);
                 }
 
                 Light mainLight = GetMainLight();

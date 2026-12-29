@@ -236,6 +236,66 @@ namespace JoyfulPascal.Miyuki.Core
                 : 1.0f;
         }
         public float HappyWeight => _currentEmotionWeights.TryGetValue("happy", out float v) ? v : 0f;
+
+        /// <summary>
+        /// Zero-allocation evaluator computing dynamic 4-channel ARKit-52 micro-detail shader weights
+        /// (browFurrow, smileDimple, cheekBlush, tearMeniscus) from active ARKit-52, emotion, and micro-expression state.
+        /// </summary>
+        public FaceMicroDetailWeights EvaluateCurrentMicroDetailWeights()
+        {
+            float browDown = 0.5f * (ReadMaxArkitWeight("browDownLeft") + ReadMaxArkitWeight("browDownRight"));
+            float noseSneer = 0.5f * (ReadMaxArkitWeight("noseSneerLeft") + ReadMaxArkitWeight("noseSneerRight"));
+            float smileAvg = 0.5f * (ReadMaxArkitWeight("mouthSmileLeft") + ReadMaxArkitWeight("mouthSmileRight"));
+            float cheekSquint = 0.5f * (ReadMaxArkitWeight("cheekSquintLeft") + ReadMaxArkitWeight("cheekSquintRight"));
+            float eyeSquint = 0.5f * (ReadMaxArkitWeight("eyeSquintLeft") + ReadMaxArkitWeight("eyeSquintRight"));
+            float eyeWide = 0.5f * (ReadMaxArkitWeight("eyeWideLeft") + ReadMaxArkitWeight("eyeWideRight"));
+            float browInnerUp = ReadMaxArkitWeight("browInnerUp");
+            float cheekPuff = ReadMaxArkitWeight("cheekPuff");
+
+            float happy = ReadEmotionWeight("happy");
+            float angry = ReadEmotionWeight("angry");
+            float sad = ReadEmotionWeight("sad");
+            float surprised = ReadEmotionWeight("surprised");
+
+            float cheekBlush = Mathf.Max(ReadEffectiveMicroWeight("cheekBlush"), _moodCheekBlushBias);
+            float softCatSmile = Mathf.Max(ReadEffectiveMicroWeight("softCatSmile"), _moodSoftCatSmileBias);
+
+            return FaceMicroDetailEvaluator.EvaluateRaw(
+                browDown,
+                noseSneer,
+                smileAvg,
+                cheekSquint,
+                eyeSquint,
+                eyeWide,
+                browInnerUp,
+                cheekPuff,
+                happy,
+                angry,
+                sad,
+                surprised,
+                cheekBlush,
+                softCatSmile);
+        }
+
+        private float ReadEmotionWeight(string key) =>
+            _currentEmotionWeights.TryGetValue(key, out float v) ? Mathf.Clamp01(v) : 0f;
+
+        private float ReadEffectiveMicroWeight(string key)
+        {
+            float eff = _effectiveMicroExpressionWeights.TryGetValue(key, out float a) ? a : 0f;
+            float direct = _microExpressionWeights.TryGetValue(key, out float b) ? b : 0f;
+            return Mathf.Clamp01(Mathf.Max(eff, direct));
+        }
+
+        private float ReadMaxArkitWeight(string key)
+        {
+            float best = 0f;
+            if (_hasActiveLiveArkit52 && _liveArkit52WeightsBuffer.TryGetValue(key, out float vLive) && vLive > best) best = vLive;
+            if (_arkitWeightsBuffer.TryGetValue(key, out float vFall) && vFall > best) best = vFall;
+            if (_arkitMicroWeightsBuffer.TryGetValue(key, out float vMic) && vMic > best) best = vMic;
+            if (_arkitSpeechWeightsBuffer.TryGetValue(key, out float vSp) && vSp > best) best = vSp;
+            return Mathf.Clamp01(best);
+        }
         public bool IsVrmCacheBuilt => _vrmCacheBuilt;
         public bool HasArkit52Fallback => _hasArkit52Fallback;
         public int DetectedArkit52Count => _detectedArkit52Count;

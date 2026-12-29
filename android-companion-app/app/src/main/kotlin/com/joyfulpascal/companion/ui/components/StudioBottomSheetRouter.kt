@@ -77,6 +77,7 @@ fun StudioBottomSheetModal(
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   val photoWallState by viewModel.photoWall.state.collectAsStateWithLifecycle()
   val wardrobeState by viewModel.wardrobe.state.collectAsStateWithLifecycle()
+  val lookDevLabState by viewModel.lookDevLab.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   val scrapbookState by viewModel.scrapbook.state.collectAsStateWithLifecycle()
   val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
@@ -154,7 +155,12 @@ fun StudioBottomSheetModal(
           onSelectBuiltInAccessory = viewModel.wardrobe::selectBuiltInAccessory,
           onPickCustomAccessoryGlb = onPickCustomAccessoryGlb,
           onClearModularSlot = viewModel.wardrobe::clearModularSlot,
-          onToggleDeskChairColliders = viewModel.wardrobe::setDeskChairCollidersEnabled
+          onToggleDeskChairColliders = viewModel.wardrobe::setDeskChairCollidersEnabled,
+          lookDevLabState = lookDevLabState,
+          onSelectLookDevPreset = viewModel.lookDevLab::selectPreset,
+          onUpdateLookDevProfile = viewModel.lookDevLab::updateProfile,
+          onRebakeFaceSdf = viewModel.lookDevLab::rebakeFaceSdf,
+          onResetLookDevLab = viewModel.lookDevLab::resetToCalibrated
         )
         1 -> StudioRigTab(
           state = state,

@@ -19,6 +19,11 @@ import {
   handleHoloChalkContextRestored,
 } from './holoChalkBoard.js';
 import { resetLipSyncCoarticulation } from './lipSyncCoarticulation.js';
+import {
+  registerLookDevLabHooks,
+  installVisualLabBridge,
+  disposeBakedFaceSdfTexture,
+} from './lookDevLab.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -29,8 +34,10 @@ registerInteractivePlayHooks();
 registerDeskPhotoWallHooks();
 registerWardrobeStudioHooks();
 registerHoloChalkHooks();
+registerLookDevLabHooks();
 viewerState.resetLipSyncCoarticulationFn = resetLipSyncCoarticulation;
 installCompanionBridge();
+installVisualLabBridge();
 attachPointerListeners(renderer);
 attachResizeListener();
 if (renderer && renderer.domElement && typeof renderer.domElement.addEventListener === 'function') {
@@ -39,6 +46,7 @@ if (renderer && renderer.domElement && typeof renderer.domElement.addEventListen
 }
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('pagehide', disposeHoloChalkBoard, false);
+  window.addEventListener('pagehide', disposeBakedFaceSdfTexture, false);
 }
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads

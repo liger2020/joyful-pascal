@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "feature_id": "U4",
+  "description": "Cross-language golden vectors for #25 (U4): Runtime Face SDF Baker, ARKit-52 Expression Micro-Crease/Blush/Tear-Line Evaluator, and Live Non-Destructive Dual-Style Shader Lab.",
+  "sdf_priority_order": [
+    "Sidecar",
+    "Embedded",
+    "AutoBaked",
+    "Default"
+  ],
+  "micro_detail_formula": {
+    "channels": ["browFurrow", "smileDimple", "cheekBlush", "tearMeniscus"],
+    "default_scales": {
+      "microCreaseStrength": 0.45,
+      "tearMeniscusBoost": 0.35,
+      "blushBoost": 0.25
+    },
+    "tolerance": 0.0001,
+    "cases": [
+      {
+        "name": "neutral",
+        "arkit": {},
+        "emotions": { "neutral": 1.0 },
+        "micro": {},
+        "expected": [0.0, 0.0, 0.0, 0.0]
+      },
+      {
+        "name": "angry_furrow",
+        "arkit": {
+          "browDownLeft": 0.85,
+          "browDownRight": 0.75,
+          "noseSneerLeft": 0.40,
+          "noseSneerRight": 0.40
+        },
+        "emotions": { "angry": 0.80 },
+        "micro": {},
+        "expected": [1.0, 0.0, 0.12, 0.0]
+      },
+      {
+        "name": "happy_dimple",
+        "arkit": {
+          "mouthSmileLeft": 0.80,
+          "mouthSmileRight": 0.80,
+          "cheekSquintLeft": 0.60,
+          "cheekSquintRight": 0.60,
+          "eyeSquintLeft": 0.30,
+          "eyeSquintRight": 0.30
+        },
+        "emotions": { "happy": 0.90 },
+        "micro": { "softCatSmile": 0.40, "cheekBlush": 0.20 },
+        "expected": [0.0, 1.0, 0.548, 0.183]
+      },
+      {
+        "name": "sad_teary",
+        "arkit": {
+          "browInnerUp": 0.80,
+          "browDownLeft": 0.20,
+          "browDownRight": 0.20,
+          "eyeSquintLeft": 0.50,
+          "eyeSquintRight": 0.50
+        },
+        "emotions": { "sad": 0.90 },
+        "micro": {},
+        "expected": [0.365, 0.0, 0.0, 0.9]
+      },
+      {
+        "name": "shy_blush",
+        "arkit": {
+          "mouthSmileLeft": 0.30,
+          "mouthSmileRight": 0.30,
+          "cheekSquintLeft": 0.25,
+          "cheekSquintRight": 0.25,
+          "cheekPuff": 0.15
+        },
+        "emotions": { "happy": 0.35 },
+        "micro": { "cheekBlush": 0.90, "softCatSmile": 0.30 },
+        "expected": [0.0, 0.53, 0.947, 0.0175]
+      },
+      {
+        "name": "surprised_glisten",
+        "arkit": {
+          "browInnerUp": 0.45,
+          "eyeWideLeft": 0.85,
+          "eyeWideRight": 0.85
+        },
+        "emotions": { "surprised": 0.90 },
+        "micro": {},
+        "expected": [0.0, 0.0, 0.0, 0.2952]
+      }
+    ]
+  },
+  "sdf_baker_synthetic_hemisphere": {
+    "resolution": 64,
+    "azimuth_slices": 36,
+    "gutter_dilation_px": 4,
+    "grid_subdivisions": 24,
+    "min_sdf_value": 0.02,
+    "max_sdf_value": 0.98,
+    "probe_points": [
+      { "name": "nose_bridge", "u": 0.50, "v": 0.48, "r_min": 0.38, "r_max": 0.66 },
+      { "name": "right_cheek", "u": 0.72, "v": 0.42, "r_min": 0.62, "r_max": 0.96, "g_min": 0.35 },
+      { "name": "left_cheek", "u": 0.28, "v": 0.42, "r_min": 0.08, "r_max": 0.42, "g_min": 0.35 },
+      { "name": "forehead_center", "u": 0.50, "v": 0.78, "b_min": 0.45, "g_max": 0.15 },
+      { "name": "chin_center", "u": 0.50, "v": 0.18, "b_max": 0.15, "g_max": 0.15 },
+      { "name": "right_temple", "u": 0.82, "v": 0.72, "b_min": 0.25 },
+      { "name": "left_temple", "u": 0.18, "v": 0.72, "b_min": 0.25 },
+      { "name": "right_jaw", "u": 0.70, "v": 0.24, "r_min": 0.58, "r_max": 0.95 },
+      { "name": "left_jaw", "u": 0.30, "v": 0.24, "r_min": 0.08, "r_max": 0.46 }
+    ],
+    "max_mirror_complement_error": 0.08
+  },
+  "shader_lab": {
+    "clamp_bounds": {
+      "sdfSoftness": [0.005, 0.12],
+      "coralSssStrength": [0.0, 1.0],
+      "pbrSkinSssStrength": [0.0, 1.0],
+      "rimIntensityScale": [0.0, 2.0],
+      "outlineWidthScale": [0.0, 2.0],
+      "hairAnisoStrength": [0.0, 2.0],
+      "microCreaseStrength": [0.0, 1.5],
+      "tearMeniscusBoost": [0.0, 1.5],
+      "blushBoost": [0.0, 1.5]
+    },
+    "presets": [
+      {
+        "presetId": "MiyukiCalibrated",
+        "displayName": "Miyuki Calibrated",
+        "sdfSoftness": 0.030,
+        "coralSssStrength": 0.40,
+        "pbrSkinSssStrength": 0.44,
+        "rimIntensityScale": 1.00,
+        "outlineWidthScale": 1.00,
+        "hairAnisoStrength": 1.00,
+        "microCreaseStrength": 0.45,
+        "tearMeniscusBoost": 0.35,
+        "blushBoost": 0.25
+      },
+      {
+        "presetId": "CelCrisp",
+        "displayName": "Cel Crisp",
+        "sdfSoftness": 0.012,
+        "coralSssStrength": 0.26,
+        "pbrSkinSssStrength": 0.32,
+        "rimIntensityScale": 1.18,
+        "outlineWidthScale": 1.25,
+        "hairAnisoStrength": 1.15,
+        "microCreaseStrength": 0.35,
+        "tearMeniscusBoost": 0.40,
+        "blushBoost": 0.28
+      },
+      {
+        "presetId": "PorcelainEditorial",
+        "displayName": "Porcelain Editorial",
+        "sdfSoftness": 0.055,
+        "coralSssStrength": 0.56,
+        "pbrSkinSssStrength": 0.62,
+        "rimIntensityScale": 0.92,
+        "outlineWidthScale": 0.78,
+        "hairAnisoStrength": 1.32,
+        "microCreaseStrength": 0.55,
+        "tearMeniscusBoost": 0.52,
+        "blushBoost": 0.34
+      },
+      {
+        "presetId": "WarmGolden",
+        "displayName": "Warm Golden",
+        "sdfSoftness": 0.044,
+        "coralSssStrength": 0.68,
+        "pbrSkinSssStrength": 0.58,
+        "rimIntensityScale": 1.28,
+        "outlineWidthScale": 0.92,
+        "hairAnisoStrength": 1.22,
+        "microCreaseStrength": 0.48,
+        "tearMeniscusBoost": 0.44,
+        "blushBoost": 0.42
+      },
+      {
+        "presetId": "MidnightNeon",
+        "displayName": "Midnight Neon",
+        "sdfSoftness": 0.022,
+        "coralSssStrength": 0.34,
+        "pbrSkinSssStrength": 0.48,
+        "rimIntensityScale": 1.62,
+        "outlineWidthScale": 1.12,
+        "hairAnisoStrength": 1.48,
+        "microCreaseStrength": 0.52,
+        "tearMeniscusBoost": 0.68,
+        "blushBoost": 0.30
+      }
+    ]
+  }
+}

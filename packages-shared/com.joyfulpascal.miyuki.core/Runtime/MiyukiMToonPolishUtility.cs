@@ -173,19 +173,28 @@ namespace JoyfulPascal.Miyuki.Core
             return false;
         }
 
-        private static Texture FindEmbeddedFaceSdfTexture(Material faceMat, IReadOnlyList<Texture> gltfTextures, bool isFullFaceUv)
+        public static Texture FindEmbeddedFaceSdfTexture(Material faceMat, IReadOnlyList<Texture> gltfTextures, bool isFullFaceUv)
         {
             if (faceMat != null)
             {
                 if (faceMat.HasProperty("_FaceSdfMap"))
                 {
                     Texture t = faceMat.GetTexture("_FaceSdfMap");
-                    if (t != null && !IsDefaultMiyukiFaceSdf(t)) return t;
+                    if (t != null && !IsDefaultMiyukiFaceSdf(t) &&
+                        !string.Equals(t.name, RuntimeFaceSdfBaker.BakedTextureName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return t;
+                    }
                 }
                 if (faceMat.HasProperty("_ShadingShiftTex"))
                 {
                     Texture t = faceMat.GetTexture("_ShadingShiftTex");
-                    if (t != null && (IsSdfTextureName(t.name) || (isFullFaceUv && IsGenericUnnamedTexture(t.name)))) return t;
+                    if (t != null &&
+                        !string.Equals(t.name, RuntimeFaceSdfBaker.BakedTextureName, StringComparison.OrdinalIgnoreCase) &&
+                        (IsSdfTextureName(t.name) || (isFullFaceUv && IsGenericUnnamedTexture(t.name))))
+                    {
+                        return t;
+                    }
                 }
             }
             if (gltfTextures != null)
@@ -193,7 +202,12 @@ namespace JoyfulPascal.Miyuki.Core
                 for (int i = 0; i < gltfTextures.Count; i++)
                 {
                     Texture t = gltfTextures[i];
-                    if (t != null && IsSdfTextureName(t.name)) return t;
+                    if (t != null &&
+                        !string.Equals(t.name, RuntimeFaceSdfBaker.BakedTextureName, StringComparison.OrdinalIgnoreCase) &&
+                        IsSdfTextureName(t.name))
+                    {
+                        return t;
+                    }
                 }
             }
             return null;
@@ -242,6 +256,12 @@ namespace JoyfulPascal.Miyuki.Core
         /// Inspects an avatar hierarchy for local-3d-studio v7 VRM craft markers: embedded Face SDF,
         /// embedded Genshin/v7 ILM masks, full-UV face atlas layout, and pre-authored COLOR_0 smooth normals.
         /// </summary>
+        public static IReadOnlyList<Texture> FindAvatarRuntimeGltfTextures(GameObject avatarRoot)
+        {
+            RuntimeGltfInstance inst = FindAvatarRuntimeGltfInstance(avatarRoot);
+            return inst != null ? inst.Textures : null;
+        }
+
         private static RuntimeGltfInstance FindAvatarRuntimeGltfInstance(GameObject avatarRoot)
         {
             if (avatarRoot == null) return null;
@@ -680,9 +700,12 @@ namespace JoyfulPascal.Miyuki.Core
                         bool isFullFaceUv = sidecar != null ? sidecar.ResolveUsesFullFaceUv(detectedFullUv) : detectedFullUv;
                         Vector4 faceUvScaleOffset = isFullFaceUv ? FullUvFaceScaleOffset : VroidTopLeftFaceUvScaleOffset;
                         Texture embeddedFaceSdf = FindEmbeddedFaceSdfTexture(mat, gltfTextures, isFullFaceUv);
+                        RuntimeBakedFaceSdfBinding runtimeBakedSdf = targetRoot.GetComponent<RuntimeBakedFaceSdfBinding>();
+                        Texture autoBakedFaceSdf = (runtimeBakedSdf != null && runtimeBakedSdf.HasBakedSdf) ? runtimeBakedSdf.BakedSdfTexture : null;
+                        // Priority: 1. Sidecar -> 2. Embedded -> 3. Auto-Baked -> 4. Default MiyukiFaceSdfMap
                         Texture targetFaceSdf = (sidecar != null && sidecar.FaceSdfTexture != null)
                             ? sidecar.FaceSdfTexture
-                            : (embeddedFaceSdf != null ? embeddedFaceSdf : faceSdfMap);
+                            : (embeddedFaceSdf != null ? embeddedFaceSdf : (autoBakedFaceSdf != null ? autoBakedFaceSdf : faceSdfMap));
 
                         if (aaaFaceShader != null && mat.shader != aaaFaceShader)
                         {
@@ -1134,6 +1157,7 @@ namespace JoyfulPascal.Miyuki.Core
         public static readonly int ShaderIdOverlaySsaaActive = Shader.PropertyToID("_MiyukiOverlaySsaaActive");
         public static readonly int ShaderIdOverlaySsaaTex = Shader.PropertyToID("_MiyukiOverlaySsaaTex");
         public static readonly int ShaderIdOverlaySsaaTexelSize = Shader.PropertyToID("_MiyukiOverlaySsaaTex_TexelSize");
+        public static readonly int ShaderIdFaceMicroDetailWeights = Shader.PropertyToID("_MiyukiFaceMicroDetailWeights");
 
         private Quaternion _headRestLocalToRootRot = Quaternion.identity;
         private bool _headRestCaptured;
@@ -1143,6 +1167,7 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _hasLastHeadFwdForJiggle;
         private float _wardrobeShimmerRemaining;
         private float _wardrobeShimmerDuration = 0.35f;
+        private Vector4 _smoothedMicroDetailWeights;
         private MiyukiAvatarContext _context;
 
         public void BindContext(MiyukiAvatarContext context) => _context = context;
@@ -1150,6 +1175,17 @@ namespace JoyfulPascal.Miyuki.Core
         public Vector2 EyeSpringPos => _eyeSpringPos;
         public float WardrobeShimmerRemaining => _wardrobeShimmerRemaining;
         public bool HeadRestCaptured => _headRestCaptured;
+        public Vector4 CurrentMicroDetailWeights => _smoothedMicroDetailWeights;
+
+        public void UpdateMicroDetailGlobals(float dt, FaceMicroDetailWeights targetWeights)
+        {
+            Vector4 target = targetWeights.ToVector4();
+            _smoothedMicroDetailWeights = FaceMicroDetailEvaluator.DampToward(_smoothedMicroDetailWeights, target, dt);
+            if (MiyukiAvatarContext.CanWriteGlobals(_context))
+            {
+                Shader.SetGlobalVector(ShaderIdFaceMicroDetailWeights, _smoothedMicroDetailWeights);
+            }
+        }
 
         public void SetHeadRest(Quaternion localToRootRot, bool captured)
         {

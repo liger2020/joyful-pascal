@@ -3768,6 +3768,216 @@ def test_u3_spz_sh3_khr_glb_and_depth_occlusion_v8() -> None:
     assert payload["passed"] == payload["total"] and payload["total"] >= 11
 
 
+def test_u4_lookdev_shader_lab_and_sdf_baker_v8():
+    """Real Chromium V8 verification for Round 2 (#25 / U4) lookDevLab.js:
+    - All 6 golden ARKit-52 micro-detail vectors
+    - 2-pass Felzenszwalb-Huttenlocher synthetic hemisphere SDF bake invariants
+    - Non-destructive Dual-Style Shader Lab apply + exact baseline restore
+    - Bundled shiba_miyuki.vrm skip vs custom VRM auto-bake + clean dispose
+    - Sibling window.MiyukiVisualLabBridge while window.CompanionBridge stays strictly 61 methods
+    """
+    golden_path = REPO_ROOT / "tests" / "golden" / "u4_sdf_microcrease_shaderlab_vectors.json"
+    golden_json = golden_path.read_text(encoding="utf-8")
+
+    runner_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+  {{
+    "imports": {{
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }}
+  }}
+  </script>
+</head>
+<body>
+  <pre id="u4-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState, morphTargetsCurrent, microExpressionOverrides }} from './src/state.js';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+    import {{
+      LOOKDEV_PRESETS,
+      sanitizeLookDevProfile,
+      evaluateFaceMicroDetailWeights,
+      bakeSyntheticHemisphereSdf,
+      bakeRuntimeFaceSdfForCurrentModel,
+      disposeBakedFaceSdfTexture,
+      stepLookDevMicroDetail,
+      installVisualLabBridge,
+      getVisualLabStateSnapshot,
+    }} from './src/lookDevLab.js';
+
+    const GOLDEN = {golden_json};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(name + (detail ? ': ' + detail : ''));
+    }}
+
+    try {{
+      // 1. CompanionBridge strictly 61 methods; sibling MiyukiVisualLabBridge installed cleanly
+      const companionBridge = createCompanionBridge();
+      check('u4_companion_bridge_locked_61', Object.keys(companionBridge).length === 61,
+        'got=' + Object.keys(companionBridge).length);
+
+      const labBridge = installVisualLabBridge();
+      check('u4_sibling_visual_lab_bridge_installed',
+        window.MiyukiVisualLabBridge === labBridge &&
+        typeof labBridge.applyLookDevProfile === 'function' &&
+        typeof labBridge.setLookDevPreset === 'function' &&
+        typeof labBridge.resetLookDevProfile === 'function' &&
+        typeof labBridge.rebakeFaceSdf === 'function' &&
+        typeof labBridge.getVisualLabState === 'function' &&
+        typeof labBridge.setLumenMirrorConfig === 'function');
+
+      // 2. All 6 golden ARKit-52 micro-detail expression vectors
+      const tol = GOLDEN.micro_detail_formula.tolerance;
+      let microOk = true;
+      let microErr = '';
+      for (const c of GOLDEN.micro_detail_formula.cases) {{
+        const got = evaluateFaceMicroDetailWeights(c.arkit || {{}}, c.emotions || {{}}, c.micro || {{}});
+        for (let i = 0; i < 4; i++) {{
+          if (Math.abs(got[i] - c.expected[i]) > tol) {{
+            microOk = false;
+            microErr = `${{c.name}}[${{i}}] got=${{got[i]}} exp=${{c.expected[i]}}`;
+          }}
+        }}
+      }}
+      check('u4_golden_micro_detail_vectors', microOk, microErr);
+
+      // 3. Synthetic hemisphere 2-pass EDT Face SDF bake invariants
+      const spec = GOLDEN.sdf_baker_synthetic_hemisphere;
+      const sdf = bakeSyntheticHemisphereSdf(spec.resolution, spec.azimuth_slices);
+      check('u4_sdf_dimensions', sdf.width === spec.resolution && sdf.height === spec.resolution && sdf.data.length === spec.resolution * spec.resolution * 4);
+      const sample = (u, v) => {{
+        const px = Math.max(0, Math.min(sdf.width - 1, Math.floor(u * sdf.width)));
+        const py = Math.max(0, Math.min(sdf.height - 1, Math.floor(v * sdf.height)));
+        const o = (py * sdf.width + px) * 4;
+        return [sdf.data[o] / 255, sdf.data[o + 1] / 255, sdf.data[o + 2] / 255];
+      }};
+      const rCheek = sample(0.72, 0.42);
+      const midNose = sample(0.50, 0.48);
+      const lCheek = sample(0.28, 0.42);
+      const forehead = sample(0.50, 0.78);
+      const chin = sample(0.50, 0.18);
+      check('u4_sdf_monotonic_and_channels',
+        rCheek[0] > midNose[0] && midNose[0] > lCheek[0] &&
+        rCheek[1] >= 0.35 && forehead[2] >= 0.45 && chin[2] <= 0.15 &&
+        Math.abs((rCheek[0] + lCheek[0]) - 1.02) <= spec.max_mirror_complement_error,
+        `r=${{rCheek[0].toFixed(3)}} mid=${{midNose[0].toFixed(3)}} l=${{lCheek[0].toFixed(3)}}`);
+
+      // 4. NaN/Infinity clamping & presets
+      const san = sanitizeLookDevProfile({{
+        presetId: 'bad',
+        sdfSoftness: NaN,
+        coralSssStrength: 99,
+        pbrSkinSssStrength: -5,
+        rimIntensityScale: Infinity,
+        outlineWidthScale: 8,
+        microCreaseStrength: 5,
+      }});
+      check('u4_sanitize_rejects_nan_and_clamps',
+        san.presetId === 'MiyukiCalibrated' &&
+        Math.abs(san.sdfSoftness - 0.030) < 1e-5 &&
+        san.coralSssStrength === 1.0 &&
+        san.pbrSkinSssStrength === 0.0 &&
+        san.rimIntensityScale === 1.0 &&
+        san.outlineWidthScale === 2.0 &&
+        san.microCreaseStrength === 1.5);
+
+      // 5. Non-destructive dual-style apply & exact reset + bundled skip vs custom auto-bake
+      const root = new THREE.Group();
+      const faceMat = new THREE.MeshPhysicalMaterial({{ name: 'Face_Skin', sheen: 0.50, roughness: 0.48 }});
+      faceMat.outlineWidthFactor = 0.003;
+      faceMat.parametricRimLiftFactor = 0.20;
+      faceMat.shadingShiftTexture = null;
+      const eyeMat = new THREE.MeshPhysicalMaterial({{ name: 'Face_Eye', clearcoat: 0.60, roughness: 0.08 }});
+      const hairMat = new THREE.MeshPhysicalMaterial({{ name: 'Hair_Main', sheen: 0.60, clearcoat: 0.25 }});
+      const faceMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), [faceMat, eyeMat, hairMat]);
+      faceMesh.name = 'Face';
+      root.add(faceMesh);
+
+      viewerState.currentModelRoot = root;
+      viewerState.outlineEnabled = true;
+      viewerState.isShibaMiyukiActive = true;
+      const skipRes = bakeRuntimeFaceSdfForCurrentModel(false, 64);
+      check('u4_bundled_miyuki_skips_autobake', skipRes.ok && skipRes.skippedBundled === true && skipRes.sdfSource === 'Default');
+
+      viewerState.isShibaMiyukiActive = false;
+      const customRes = bakeRuntimeFaceSdfForCurrentModel(false, 64);
+      check('u4_custom_vrm_autobakes_and_binds_sdf',
+        customRes.ok && customRes.sdfSource === 'Auto-Baked (64px)' &&
+        getVisualLabStateSnapshot().hasBakedSdf === true &&
+        faceMat.shadingShiftTexture && faceMat.shadingShiftTexture.userData.isRuntimeBakedFaceSdf === true);
+
+      labBridge.setLookDevPreset('MidnightNeon');
+      check('u4_non_destructive_preset_applies',
+        Math.abs(faceMat.outlineWidthFactor - 0.003 * 1.12) < 1e-6 &&
+        Math.abs(faceMat.parametricRimLiftFactor - 0.20 * 1.62) < 1e-5 &&
+        hairMat.sheen > 0.80 &&
+        eyeMat.clearcoat > 0.60);
+
+      // M2: Disabling outlines must not be resurrected by Shader Lab presets
+      viewerState.outlineEnabled = false;
+      labBridge.setLookDevPreset('CelCrisp');
+      check('u4_respects_outline_disabled', faceMat.outlineWidthFactor === 0.0);
+      viewerState.outlineEnabled = true;
+
+      labBridge.resetLookDevProfile();
+      check('u4_reset_restores_exact_baseline',
+        Math.abs(faceMat.outlineWidthFactor - 0.003) < 1e-6 &&
+        Math.abs(faceMat.parametricRimLiftFactor - 0.20) < 1e-6 &&
+        Math.abs(faceMat.sheen - 0.50) < 1e-6 &&
+        Math.abs(eyeMat.clearcoat - 0.60) < 1e-6 &&
+        Math.abs(hairMat.sheen - 0.60) < 1e-6);
+
+      // H2/M2: Live stepLookDevMicroDetail reads morphTargetsCurrent + microExpressionOverrides and snaps back to 0 cleanly
+      morphTargetsCurrent.happy = 0.9;
+      microExpressionOverrides.cheekBlush = 0.85;
+      stepLookDevMicroDetail(0.0);
+      const activeW = getVisualLabStateSnapshot().microDetailWeights;
+      check('u4_live_micro_detail_reads_state_exports', activeW[1] > 0.35 && activeW[2] > 0.80 && faceMat.sheen > 0.50);
+      morphTargetsCurrent.happy = 0.0;
+      microExpressionOverrides.cheekBlush = 0.0;
+      for (let f = 0; f < 60; f++) stepLookDevMicroDetail(0.05);
+      const idleW = getVisualLabStateSnapshot().microDetailWeights;
+      check('u4_live_micro_detail_snaps_to_zero_and_restores',
+        idleW[1] === 0 && idleW[2] === 0 && Math.abs(faceMat.sheen - 0.50) < 1e-6);
+
+      disposeBakedFaceSdfTexture();
+      check('u4_dispose_baked_sdf_clears_state_and_restores_tex',
+        getVisualLabStateSnapshot().hasBakedSdf === false && faceMat.shadingShiftTexture === null);
+      faceMesh.geometry.dispose();
+      faceMat.dispose();
+      eyeMat.dispose();
+      hairMat.dispose();
+      viewerState.currentModelRoot = null;
+    }} catch (err) {{
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }}
+    document.getElementById('u4-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u4_runner.html",
+        {"/__u4_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "u4-results")
+    assert payload["failures"] == [], f"U4 Look-Dev Shader Lab V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 9
+
+
+
 
 
 

@@ -18,6 +18,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
         _SpecLobe2Smoothness ("Secondary Specular Smoothness", Range(0.05, 0.98)) = 0.66
         _IblIntensity ("IBL Intensity", Range(0, 2.0)) = 0.88
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
+        _FaceUvScaleOffset ("Face UV Scale Offset (0=Body)", Vector) = (0, 0, 0, 0)
     }
 
     SubShader
@@ -82,6 +83,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 half _SpecLobe2Smoothness;
                 half _IblIntensity;
                 half _Cutoff;
+                float4 _FaceUvScaleOffset;
             CBUFFER_END
 
             struct Attributes
@@ -133,8 +135,6 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 #endif
 
                 half3 nTS = UnpackNormalScaleSafe(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv), _BumpScale);
-                float3 N = TransformTangentNormalToWorld(nTS, input.normalWS, input.tangentWS, input.bitangentWS);
-                float3 V = normalize(input.viewDirWS);
 
                 #if defined(_METALLICGLOSSMAP)
                     half4 mgSample = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, input.uv);
@@ -142,6 +142,61 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 #else
                     float smoothness = saturate(_Smoothness);
                 #endif
+
+                // ARKit-52 dynamic face micro-creases, capillary cheek blush, and lower-lid tear sheen (face-only)
+                half3 activeSssColor = _SssColor.rgb;
+                if (abs(_FaceUvScaleOffset.x) > 0.01 && abs(_FaceUvScaleOffset.y) > 0.01)
+                {
+                    half creaseScale, tearScale, blushScale;
+                    GetMiyukiMicroDetailScale(creaseScale, tearScale, blushScale);
+                    half microFurrow = saturate((half)_MiyukiFaceMicroDetailWeights.x) * creaseScale;
+                    half microDimple = saturate((half)_MiyukiFaceMicroDetailWeights.y) * creaseScale;
+                    half microBlush = saturate((half)_MiyukiFaceMicroDetailWeights.z) * blushScale;
+                    half microTear = saturate((half)_MiyukiFaceMicroDetailWeights.w) * tearScale;
+
+                    if ((microFurrow + microDimple + microBlush + microTear) > 0.002h)
+                    {
+                        float2 faceUv = saturate(input.uv * _FaceUvScaleOffset.xy + _FaceUvScaleOffset.zw);
+                        if (microFurrow > 0.002h)
+                        {
+                            float2 gL = (faceUv - float2(0.474, 0.545)) / float2(0.011, 0.028);
+                            float2 gR = (faceUv - float2(0.526, 0.545)) / float2(0.011, 0.028);
+                            float wL = exp(-0.5 * dot(gL, gL));
+                            float wR = exp(-0.5 * dot(gR, gR));
+                            nTS.x += (half)((-gL.x * wL - gR.x * wR) * 0.24 * (float)microFurrow);
+                            nTS.y += (half)((-gL.y * wL - gR.y * wR) * 0.08 * (float)microFurrow);
+                        }
+                        if (microDimple > 0.002h)
+                        {
+                            float2 dL = (faceUv - float2(0.382, 0.312)) / float2(0.026, 0.032);
+                            float2 dR = (faceUv - float2(0.618, 0.312)) / float2(0.026, 0.032);
+                            float wDL = exp(-0.5 * dot(dL, dL));
+                            float wDR = exp(-0.5 * dot(dR, dR));
+                            nTS.x += (half)((dL.x * wDL + dR.x * wDR) * 0.20 * (float)microDimple);
+                            nTS.y += (half)((dL.y * wDL + dR.y * wDR) * 0.14 * (float)microDimple);
+                        }
+                        nTS = SafeNormalize(nTS);
+
+                        if (microBlush > 0.002h)
+                        {
+                            float ax = abs(faceUv.x - 0.5) * 2.0;
+                            float2 ch = float2((ax - 0.44) / 0.22, (faceUv.y - 0.42) / 0.11);
+                            half blushMask = (half)exp(-0.5 * dot(ch, ch));
+                            baseTex.rgb = lerp(baseTex.rgb, baseTex.rgb * half3(1.0h, 0.80h, 0.80h), blushMask * microBlush * 0.48h);
+                            activeSssColor = lerp(activeSssColor, half3(1.0h, 0.48h, 0.46h), blushMask * microBlush * 0.42h);
+                        }
+                        if (microTear > 0.002h)
+                        {
+                            float2 tL = (faceUv - float2(0.360, 0.442)) / float2(0.048, 0.010);
+                            float2 tR = (faceUv - float2(0.640, 0.442)) / float2(0.048, 0.010);
+                            float tearMask = saturate(exp(-0.5 * dot(tL, tL)) + exp(-0.5 * dot(tR, tR)));
+                            smoothness = saturate(smoothness + tearMask * (float)microTear * 0.45);
+                        }
+                    }
+                }
+
+                float3 N = TransformTangentNormalToWorld(nTS, input.normalWS, input.tangentWS, input.bitangentWS);
+                float3 V = normalize(input.viewDirWS);
                 #if defined(_OCCLUSIONMAP)
                     half occ = SAMPLE_TEXTURE2D(_OcclusionMap, sampler_OcclusionMap, input.uv).g;
                 #else
@@ -164,7 +219,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 float rawNdotL = dot(N, effectiveL);
                 half shadowAtten = lerp(0.54h, 1.0h, mainLight.shadowAttenuation) * mainLight.distanceAttenuation;
 
-                half3 skinDiffuseFactor = EvaluatePreIntegratedSkinDiffuse(rawNdotL, _SssColor.rgb, _SssStrength, shadowAtten);
+                half3 skinDiffuseFactor = EvaluatePreIntegratedSkinDiffuse(rawNdotL, activeSssColor, _SssStrength, shadowAtten);
                 half3 effectiveMainColor = max(mainLight.color, half3(0.42h, 0.41h, 0.44h));
                 half3 diffuse = baseTex.rgb * skinDiffuseFactor * effectiveMainColor;
 
@@ -207,7 +262,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
 
                 // Subtle grazing velvet peach rim so PBR silhouettes read cleanly against dark stages
                 float rim = pow(1.0 - saturate(dot(N, V)), 3.2);
-                half3 velvetRim = baseTex.rgb * half3(1.04h, 0.96h, 0.94h) * (half)(rim * 0.09);
+                half3 velvetRim = baseTex.rgb * half3(1.04h, 0.96h, 0.94h) * (half)(rim * 0.09) * GetMiyukiLookDevRimScale();
 
                 half tonemapComp = _MiyukiPbrTonemapComp > 0.01 ? (half)_MiyukiPbrTonemapComp : 1.0h;
                 half3 col = (direct + ibl + velvetRim) * tonemapComp;
@@ -250,6 +305,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 half _SpecLobe2Smoothness;
                 half _IblIntensity;
                 half _Cutoff;
+                float4 _FaceUvScaleOffset;
             CBUFFER_END
 
             float3 _LightDirection;
@@ -324,6 +380,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 half _SpecLobe2Smoothness;
                 half _IblIntensity;
                 half _Cutoff;
+                float4 _FaceUvScaleOffset;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -377,6 +434,7 @@ Shader "JoyfulPascal/SemiRealisticSkinSSS"
                 half _SpecLobe2Smoothness;
                 half _IblIntensity;
                 half _Cutoff;
+                float4 _FaceUvScaleOffset;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };

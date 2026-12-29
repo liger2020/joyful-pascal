@@ -196,6 +196,15 @@ namespace JoyfulPascal.Mobile
                 case "clearLivePose":
                     _bootstrap.ClearLivePose();
                     break;
+                case "applyLookDevProfile":
+                    _bootstrap.ApplyLookDevProfileJson(env.strArg);
+                    break;
+                case "resetLookDevProfile":
+                    _bootstrap.ResetLookDevProfile();
+                    break;
+                case "rebakeFaceSdf":
+                    _bootstrap.RebakeFaceSdf(env.b0);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":

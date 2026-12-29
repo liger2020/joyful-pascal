@@ -68,6 +68,7 @@ namespace JoyfulPascal.Desktop.UI
         public VirtualCameraOutputService VirtualCameraService;
         public AudioStemRoutingService AudioStemRoutingService;
         public CreatorModPackService CreatorModPackService;
+        public LookDevShaderLabService LookDevShaderLabService;
         public PersonalAssistantActionService PersonalAssistantService;
         public CompanionBondAndRoutineService BondAndRoutine;
         public RpsMiniActivityService RpsActivityService;
@@ -173,6 +174,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.ChoreographyCoachService);
             context.TryGetService(out ctx.PhotoModeDiaryService);
             context.TryGetService(out ctx.LivingPhotoWallService);
+            context.TryGetService(out ctx.LookDevShaderLabService);
             context.TryGetService(out ctx.LivingScrapbookService);
             context.TryGetService(out ctx.WardrobeStudioService);
             context.TryGetService(out ctx.FullDuplexVoiceService);

@@ -18,6 +18,30 @@ half2 _EyeMicroJiggle;
 half _EyeDilation;
 half _MiyukiWardrobeShimmerPulse;
 float4 _MiyukiRampTimeBlend;
+float4 _MiyukiFaceMicroDetailWeights;
+float4 _MiyukiFaceMicroDetailScale;
+half _MiyukiLookDevRimScale;
+
+inline void GetMiyukiMicroDetailScale(out half creaseStr, out half tearStr, out half blushStr)
+{
+    if (_MiyukiFaceMicroDetailScale.w > 0.5)
+    {
+        creaseStr = clamp((half)_MiyukiFaceMicroDetailScale.x, 0.0h, 1.5h);
+        tearStr = clamp((half)_MiyukiFaceMicroDetailScale.y, 0.0h, 1.5h);
+        blushStr = clamp((half)_MiyukiFaceMicroDetailScale.z, 0.0h, 1.5h);
+    }
+    else
+    {
+        creaseStr = 0.45h;
+        tearStr = 0.35h;
+        blushStr = 0.25h;
+    }
+}
+
+inline half GetMiyukiLookDevRimScale()
+{
+    return (_MiyukiFaceMicroDetailScale.w > 0.5) ? clamp(_MiyukiLookDevRimScale, 0.0h, 2.0h) : 1.0h;
+}
 
 TEXTURE2D(_RampLutTex);
 SAMPLER(sampler_RampLutTex);
@@ -169,7 +193,7 @@ inline half3 EvaluateDepthRejectedSilhouetteRim(
         ? (_MiyukiRimColor.rgb * _MiyukiRimIntensity)
         : matRimColor;
 
-    return activeRim * (depthDiff * fresnel * sideWeight);
+    return activeRim * (depthDiff * fresnel * sideWeight * GetMiyukiLookDevRimScale());
 }
 
 #endif

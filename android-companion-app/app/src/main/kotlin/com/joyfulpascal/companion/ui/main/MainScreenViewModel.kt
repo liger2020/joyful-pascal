@@ -329,6 +329,10 @@ class MainScreenViewModel(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController,
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
+  val lookDevLab = LookDevShaderLabDelegate(
+    scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController,
+    onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
+  )
   val debate = SocraticDebateDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, ragStudyEngine = ragStudyEngine,
     geminiNanoEngine = geminiNanoEngine, viewportController = viewportController, voiceManager = voiceManager, uiState = _uiState,
@@ -517,7 +521,7 @@ class MainScreenViewModel(
       }
       syncWidgetSummaryCache()
       photoWall.hydrateFromDisk(blocks)
-      wardrobe.hydrateFromDisk()
+      wardrobe.hydrateFromDisk(); lookDevLab.hydrateFromDisk()
       debate.hydrateFromDisk()
       scrapbook.hydrateFromDisk(); scrapbook.startObservingState()
     }
@@ -577,7 +581,7 @@ class MainScreenViewModel(
     viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled || state.singingState.isSinging)
     interactivePlay.reapplyStateToViewport()
     photoWall.reapplyVisualsToViewport()
-    wardrobe.reapplyVisualsToViewport()
+    wardrobe.reapplyVisualsToViewport(); lookDevLab.reapplyVisualsToViewport()
     debate.reapplyVisualsToViewport()
     viewModelScope.launch(ioDispatcher) {
       val splatUrl = repository.resolveActiveSplatUrl()

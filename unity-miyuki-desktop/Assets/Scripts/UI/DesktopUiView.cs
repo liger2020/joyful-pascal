@@ -459,6 +459,8 @@ namespace JoyfulPascal.Desktop.UI
         public RectTransform McpPermissionsListContent;
         public RectTransform McpAuditListContent;
 
+        public VisualLabUiView VisualLabView;
+
         // Round 2.4-B Encrypted LAN QR Sync Drawer (ActiveDrawer.LanSync = 12)
         public GameObject LanSyncModalRoot;
         public RectTransform LanSyncModalRect;

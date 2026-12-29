@@ -738,4 +738,7 @@ export function applyRenderStyleProfile(mode) {
   if (typeof viewerState.onWardrobeRenderStyleRefreshFn === 'function') {
     viewerState.onWardrobeRenderStyleRefreshFn();
   }
+  if (typeof viewerState.onLookDevRenderStyleRefreshFn === 'function') {
+    viewerState.onLookDevRenderStyleRefreshFn();
+  }
 }

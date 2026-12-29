@@ -43,7 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.data.CompanionSettings
+import com.joyfulpascal.companion.data.LookDevShaderLabProfile
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.LookDevLabUiState
 import com.joyfulpascal.companion.ui.main.WardrobeStudioUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -80,7 +82,12 @@ fun StudioAvatarTab(
   onSelectBuiltInAccessory: (String, String) -> Unit = { _, _ -> },
   onPickCustomAccessoryGlb: (String) -> Unit = {},
   onClearModularSlot: (String) -> Unit = {},
-  onToggleDeskChairColliders: (Boolean) -> Unit = {}
+  onToggleDeskChairColliders: (Boolean) -> Unit = {},
+  lookDevLabState: LookDevLabUiState = LookDevLabUiState(),
+  onSelectLookDevPreset: (String) -> Unit = {},
+  onUpdateLookDevProfile: ((LookDevShaderLabProfile) -> LookDevShaderLabProfile) -> Unit = {},
+  onRebakeFaceSdf: () -> Unit = {},
+  onResetLookDevLab: () -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -185,6 +192,14 @@ fun StudioAvatarTab(
     onPickCustomAccessoryGlb = onPickCustomAccessoryGlb,
     onClearModularSlot = onClearModularSlot,
     onToggleDeskChairColliders = onToggleDeskChairColliders
+  )
+
+  StudioLookDevLabCard(
+    labState = lookDevLabState,
+    onSelectPreset = onSelectLookDevPreset,
+    onUpdateProfile = onUpdateLookDevProfile,
+    onRebakeSdf = onRebakeFaceSdf,
+    onResetLab = onResetLookDevLab
   )
 
   Surface(

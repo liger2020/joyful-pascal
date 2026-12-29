@@ -434,6 +434,7 @@ namespace JoyfulPascal.Desktop.Avatar
                 StepCameraTransition(dt);
                 StepLightingTransition(dt);
                 ShaderGlobals.UpdateGlobals(0f, rootTf, PoseCompositor.HeadBone, ExpressionController.HappyWeight, PoseCompositor.ElapsedDynamicsTime, PoseCompositor);
+                ShaderGlobals.UpdateMicroDetailGlobals(0f, ExpressionController.EvaluateCurrentMicroDetailWeights());
                 return;
             }
 
@@ -588,6 +589,8 @@ namespace JoyfulPascal.Desktop.Avatar
             StepCameraTransition(dt);
             StepLightingTransition(dt);
             ShaderGlobals.UpdateGlobals(dt, rootTf, PoseCompositor.HeadBone, ExpressionController.HappyWeight, PoseCompositor.ElapsedDynamicsTime, PoseCompositor);
+            ShaderGlobals.UpdateMicroDetailGlobals(dt, ExpressionController.EvaluateCurrentMicroDetailWeights());
+            EnsureLookDevAppliedToActiveAvatarRoot();
 
             // Decay transient drag velocity so release settles smoothly
             _windowDragVelocityPxPerSec = Vector2.Lerp(_windowDragVelocityPxPerSec, Vector2.zero, 1f - Mathf.Exp(-10f * dt));
@@ -1795,6 +1798,7 @@ namespace JoyfulPascal.Desktop.Avatar
 
         public void SetAvatarRenderStyle(string mode)
         {
+            AvatarRoot?.GetComponent<LookDevMaterialBaselineSnapshot>()?.RestoreAll();
             MiyukiBridgeSharedHelpers.ApplyAvatarRenderStyleCore(
                 AvatarRoot,
                 mode,
@@ -1813,6 +1817,67 @@ namespace JoyfulPascal.Desktop.Avatar
                 out _lastStyleDetectionReport);
             ExpressionController.SetRenderProfile(_activeRenderProfile);
             wardrobeController?.RefreshRenderStyleAndFabric(_activeRenderProfile);
+            if (_activeLookDevProfile != null && !LookDevShaderLabPresetCatalog.IsCalibratedDefault(_activeLookDevProfile))
+            {
+                MiyukiLookDevShaderLabApplier.ApplyProfile(AvatarRoot, _activeLookDevProfile, _avatarContext);
+            }
+        }
+
+        private LookDevShaderLabProfile _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
+        private GameObject _lastLookDevAppliedRoot;
+
+        private void EnsureLookDevAppliedToActiveAvatarRoot()
+        {
+            GameObject curRoot = AvatarRoot;
+            if (curRoot == null || _lastLookDevAppliedRoot == curRoot) return;
+            _lastLookDevAppliedRoot = curRoot;
+            if (_activeLookDevProfile != null && !LookDevShaderLabPresetCatalog.IsCalibratedDefault(_activeLookDevProfile))
+            {
+                MiyukiLookDevShaderLabApplier.ApplyProfile(curRoot, _activeLookDevProfile, _avatarContext);
+            }
+        }
+
+        public LookDevShaderLabProfile ActiveLookDevProfile =>
+            _activeLookDevProfile != null ? _activeLookDevProfile.Clone() : LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
+
+        public int ApplyLookDevShaderLabProfile(LookDevShaderLabProfile profile)
+        {
+            _activeLookDevProfile = LookDevShaderLabPresetCatalog.Sanitize(profile);
+            return MiyukiLookDevShaderLabApplier.ApplyProfile(AvatarRoot, _activeLookDevProfile, _avatarContext);
+        }
+
+        public int ResetLookDevShaderLabToCalibrated()
+        {
+            _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
+            return MiyukiLookDevShaderLabApplier.ResetToCalibrated(AvatarRoot, _avatarContext);
+        }
+
+        public FaceSdfSourceKind ResolveActiveFaceSdfSource(out string sourceLabel)
+        {
+            return RuntimeFaceSdfBaker.ResolveActiveFaceSdfSource(AvatarRoot, out sourceLabel);
+        }
+
+        public bool RebakeActiveAvatarFaceSdf(
+            string cacheKeyHint,
+            string storageRootOverride,
+            out string statusMessage,
+            bool forceRebake = true)
+        {
+            bool ok = RuntimeFaceSdfBaker.TryBakeFaceSdfForAvatar(
+                AvatarRoot,
+                cacheKeyHint,
+                storageRootOverride,
+                out _,
+                out statusMessage,
+                RuntimeFaceSdfBaker.DefaultResolution,
+                forceRebake);
+            if (ok)
+            {
+                AvatarRoot?.GetComponent<LookDevMaterialBaselineSnapshot>()?.RestoreAll();
+                MiyukiMToonPolishUtility.ApplyAnimeMToonPolish(AvatarRoot);
+                SetAvatarRenderStyle(currentRenderStyle);
+            }
+            return ok;
         }
 
         public void SetFabricPreset(string presetId, bool playShimmerFx = true)

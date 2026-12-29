@@ -350,6 +350,15 @@ class UnityViewportBackend(
   override fun clearLivePose() =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearLivePose())
 
+  override fun applyLookDevProfileJson(profileJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildApplyLookDevProfile(profileJson))
+
+  override fun resetLookDevProfile() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildResetLookDevProfile())
+
+  override fun rebakeFaceSdf(forceRebake: Boolean) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildRebakeFaceSdf(forceRebake))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

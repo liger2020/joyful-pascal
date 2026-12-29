@@ -1,0 +1,58 @@
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace JoyfulPascal.Desktop.UI
+{
+    /// <summary>
+    /// View references for the Live Dual-Style Shader Lab (U4) collapsible card inside Settings -> Avatar
+    /// and the Re-Bake Face SDF action inside the Import Calibration modal.
+    /// </summary>
+    public sealed class VisualLabUiView
+    {
+        public GameObject SectionRoot;
+        public Button ToggleBodyButton;
+        public TextMeshProUGUI ToggleBodyLabel;
+        public GameObject BodyRoot;
+
+        public TextMeshProUGUI SdfBadgeText;
+        public TextMeshProUGUI StatusText;
+        public Button StyleToggleButton;
+        public TextMeshProUGUI StyleToggleLabel;
+        public Button RebakeSdfButton;
+        public Button ResetButton;
+
+        public readonly Dictionary<string, Button> PresetButtons = new Dictionary<string, Button>();
+
+        public Slider SdfSoftnessSlider;
+        public TextMeshProUGUI SdfSoftnessValueText;
+
+        public Slider CoralSssSlider;
+        public TextMeshProUGUI CoralSssValueText;
+
+        public Slider PbrSkinSssSlider;
+        public TextMeshProUGUI PbrSkinSssValueText;
+
+        public Slider RimScaleSlider;
+        public TextMeshProUGUI RimScaleValueText;
+
+        public Slider OutlineScaleSlider;
+        public TextMeshProUGUI OutlineScaleValueText;
+
+        public Slider HairAnisoSlider;
+        public TextMeshProUGUI HairAnisoValueText;
+
+        public Slider MicroCreaseSlider;
+        public TextMeshProUGUI MicroCreaseValueText;
+
+        public Slider TearMeniscusSlider;
+        public TextMeshProUGUI TearMeniscusValueText;
+
+        public Slider BlushBoostSlider;
+        public TextMeshProUGUI BlushBoostValueText;
+
+        // Import Calibration modal 1-click Face SDF re-bake button
+        public Button ImportCalibRebakeSdfButton;
+    }
+}

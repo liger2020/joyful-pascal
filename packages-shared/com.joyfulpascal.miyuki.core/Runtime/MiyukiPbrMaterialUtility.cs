@@ -300,13 +300,17 @@ namespace JoyfulPascal.Miyuki.Core
                 Material[] mats = (!useSharedMaterials && Application.isPlaying) ? rend.materials : rend.sharedMaterials;
                 if (mats == null || mats.Length == 0) continue;
 
+                Mesh rendMesh = null;
+                if (rend is SkinnedMeshRenderer smr) rendMesh = smr.sharedMesh;
+                else if (rend.TryGetComponent(out MeshFilter mf)) rendMesh = mf.sharedMesh;
+
                 bool rendererHasOpaqueShadowSurface = false;
                 for (int i = 0; i < mats.Length; i++)
                 {
                     Material mat = mats[i];
                     if (mat == null) continue;
 
-                    ConvertMaterialToPbr(mat, skinShader, hairShader, eyeShader, urpLit, out bool shouldReceiveShadows);
+                    ConvertMaterialToPbr(mat, rendMesh, i, skinShader, hairShader, eyeShader, urpLit, out bool shouldReceiveShadows);
                     if (shouldReceiveShadows)
                     {
                         rendererHasOpaqueShadowSurface = true;
@@ -333,6 +337,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         private static void ConvertMaterialToPbr(
             Material mat,
+            Mesh rendMesh,
+            int subMeshIndex,
             Shader skinShader,
             Shader hairShader,
             Shader eyeShader,
@@ -423,6 +429,13 @@ namespace JoyfulPascal.Miyuki.Core
                 if (mat.HasProperty("_SssStrength")) mat.SetFloat("_SssStrength", isFace ? 0.44f : 0.38f);
                 if (mat.HasProperty("_WrapFactor")) mat.SetFloat("_WrapFactor", 0.30f);
                 if (mat.HasProperty("_IblIntensity")) mat.SetFloat("_IblIntensity", 0.85f);
+                if (mat.HasProperty("_FaceUvScaleOffset"))
+                {
+                    Vector4 faceUvSO = isFace
+                        ? MiyukiMToonPolishUtility.DetectFaceUvScaleOffset(rendMesh, subMeshIndex)
+                        : Vector4.zero;
+                    mat.SetVector("_FaceUvScaleOffset", faceUvSO);
+                }
                 if (wasAlphaTest) mat.EnableKeyword("_ALPHATEST_ON");
                 else mat.DisableKeyword("_ALPHATEST_ON");
                 mat.renderQueue = wasAlphaTest ? (int)RenderQueue.AlphaTest : (int)RenderQueue.Geometry;

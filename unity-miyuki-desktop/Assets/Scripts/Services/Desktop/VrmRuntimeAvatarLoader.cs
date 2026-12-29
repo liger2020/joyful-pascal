@@ -160,6 +160,23 @@ namespace JoyfulPascal.Desktop.Desktop
                     return new AvatarLoadResult(false, ActiveModelPath, "Loaded VRM is missing required Humanoid rig or Head/Hips bones.");
                 }
 
+                // Auto-bake runtime Face SDF for custom VRMs when neither Sidecar nor Embedded FaceSDF is present
+                FaceSdfSourceKind detectedSdfKind = RuntimeFaceSdfBaker.ResolveActiveFaceSdfSource(pendingRoot, out _);
+                if (detectedSdfKind == FaceSdfSourceKind.Default)
+                {
+                    string trimmedDir = (_storageDirectory ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    string parentDir = Path.GetDirectoryName(trimmedDir);
+                    string sdfCacheRoot = !string.IsNullOrWhiteSpace(parentDir) ? parentDir : _storageDirectory;
+                    RuntimeFaceSdfBaker.TryBakeFaceSdfForAvatar(
+                        pendingRoot,
+                        fullSrc,
+                        sdfCacheRoot,
+                        out _,
+                        out _,
+                        RuntimeFaceSdfBaker.DefaultResolution,
+                        forceRebake: false);
+                }
+
                 Vector3? sourceHipsRestLocalPos = ResolveSourceTemplateHipsRestPosition();
                 List<MiyukiUnityBridge.GestureClipData> retargetedClips = RetargetGestureClips(
                     _bridge.GestureClipTemplates,
@@ -220,6 +237,7 @@ namespace JoyfulPascal.Desktop.Desktop
             {
                 if (!committedToBridge && pendingRoot != null)
                 {
+                    pendingRoot.GetComponent<RuntimeBakedFaceSdfBinding>()?.ClearOwnedTexture();
                     DestroyGameObjectSafe(pendingRoot);
                 }
 

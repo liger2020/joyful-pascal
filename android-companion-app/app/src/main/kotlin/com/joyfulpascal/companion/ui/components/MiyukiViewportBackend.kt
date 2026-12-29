@@ -103,6 +103,11 @@ interface MiyukiViewportBackend {
   fun setLivePoseFrame(frameJson: String) {}
   fun clearLivePose() {}
 
+  // Live Dual-Style Shader Lab & Runtime Face SDF Baker (U4)
+  fun applyLookDevProfileJson(profileJson: String) {}
+  fun resetLookDevProfile() {}
+  fun rebakeFaceSdf(forceRebake: Boolean = true) {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -513,5 +518,18 @@ object UnityCommandEnvelopeBuilder {
 
   fun buildClearLivePose(): String {
     return buildEnvelope("clearLivePose")
+  }
+
+  fun buildApplyLookDevProfile(profileJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeLookDevProfileJson(profileJson)
+    return buildEnvelope("applyLookDevProfile", strArg = safeJson)
+  }
+
+  fun buildResetLookDevProfile(): String {
+    return buildEnvelope("resetLookDevProfile")
+  }
+
+  fun buildRebakeFaceSdf(forceRebake: Boolean = true): String {
+    return buildEnvelope("rebakeFaceSdf", b0 = forceRebake)
   }
 }

@@ -200,9 +200,18 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 float termDist = abs(sdfData.r - lightThreshold);
                 float coralBand = (1.0 - smoothstep(0.0, max(0.02, _SdfSoftness * 2.6), termDist)) * frontMask;
 
-                // Tapered coral cheek & nose-bridge blush
-                half3 warmBlushLit = lerp(litCol, litCol * half3(1.0h, 0.78h, 0.79h), sdfData.g * _BlushIntensity);
-                half3 warmBlushShade = lerp(shadeCol, shadeCol * half3(1.0h, 0.76h, 0.79h), sdfData.g * _BlushIntensity * 0.7h);
+                // Dynamic ARKit-52 facial micro-detail weights (0 when neutral -> bit-exact baseline)
+                half creaseScale, tearScale, blushScale;
+                GetMiyukiMicroDetailScale(creaseScale, tearScale, blushScale);
+                half microBrowFurrow = saturate((half)_MiyukiFaceMicroDetailWeights.x) * creaseScale;
+                half microSmileDimple = saturate((half)_MiyukiFaceMicroDetailWeights.y) * creaseScale;
+                half microCheekBlush = saturate((half)_MiyukiFaceMicroDetailWeights.z) * blushScale;
+                half microTearWet = saturate((half)_MiyukiFaceMicroDetailWeights.w) * tearScale;
+
+                // Tapered coral cheek & nose-bridge blush (+ ARKit-52 dynamic blush boost)
+                half effectiveBlush = saturate(_BlushIntensity + microCheekBlush * 0.72h);
+                half3 warmBlushLit = lerp(litCol, litCol * half3(1.0h, 0.78h, 0.79h), sdfData.g * effectiveBlush);
+                half3 warmBlushShade = lerp(shadeCol, shadeCol * half3(1.0h, 0.76h, 0.79h), sdfData.g * effectiveBlush * 0.7h);
 
                 // View-reactive HSR cel nose highlight dot + delicate lower-lip pearl gloss
                 float viewAlign = saturate(dot(V, headFwd));
@@ -225,6 +234,30 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 half coralWeight = coralBand * _CoralSssStrength * lerp(1.0h, 0.42h, saturate(_UseRampLut));
                 surfaceCol = lerp(surfaceCol, surfaceCol * _CoralSssColor.rgb * 1.18h, coralWeight);
                 surfaceCol = lerp(surfaceCol, surfaceCol * _HairShadowColor.rgb, hairShadowMask);
+
+                // Analytical glabella brow-furrow creases, nasolabial smile dimples, and lower-lid tear meniscus
+                if (microBrowFurrow > 0.002h)
+                {
+                    float2 glL = (faceUv - float2(0.474, 0.545)) / float2(0.009, 0.026);
+                    float2 glR = (faceUv - float2(0.526, 0.545)) / float2(0.009, 0.026);
+                    half furrowMask = saturate((half)(exp(-0.5 * dot(glL, glL)) + exp(-0.5 * dot(glR, glR))));
+                    surfaceCol = lerp(surfaceCol, surfaceCol * half3(0.84h, 0.76h, 0.78h), furrowMask * microBrowFurrow * 0.52h);
+                }
+                if (microSmileDimple > 0.002h)
+                {
+                    float2 dmL = (faceUv - float2(0.382, 0.312)) / float2(0.024, 0.030);
+                    float2 dmR = (faceUv - float2(0.618, 0.312)) / float2(0.024, 0.030);
+                    half dimpleMask = saturate((half)(exp(-0.5 * dot(dmL, dmL)) + exp(-0.5 * dot(dmR, dmR))));
+                    surfaceCol = lerp(surfaceCol, surfaceCol * half3(0.96h, 0.87h, 0.88h), dimpleMask * microSmileDimple * 0.42h);
+                }
+                if (microTearWet > 0.002h)
+                {
+                    float2 trL = (faceUv - float2(0.360, 0.442)) / float2(0.048, 0.008);
+                    float2 trR = (faceUv - float2(0.640, 0.442)) / float2(0.048, 0.008);
+                    half tearStrip = saturate((half)(exp(-0.5 * dot(trL, trL)) + exp(-0.5 * dot(trR, trR))));
+                    surfaceCol += half3(0.88h, 0.94h, 1.0h) * (tearStrip * microTearWet * 0.36h * (0.45h + 0.55h * (half)litMask));
+                }
+
                 surfaceCol += half3(1.0h, 0.96h, 0.95h) * noseSpec;
                 surfaceCol += half3(1.0h, 0.93h, 0.94h) * lipSpec;
 

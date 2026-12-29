@@ -162,7 +162,12 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
                 float3 corneaF0 = float3(f0Scalar, f0Scalar, f0Scalar);
                 float corneaRoughness = clamp(1.0 - _CorneaSmoothness, 0.025, 0.45);
 
-                float3 specDirect = EvaluateGGXSpecular(N, V, L, corneaF0, corneaRoughness) * _CatchlightBoost * corneaMask;
+                half creaseScale, tearScale, blushScale;
+                GetMiyukiMicroDetailScale(creaseScale, tearScale, blushScale);
+                half tearWet = saturate((half)_MiyukiFaceMicroDetailWeights.w) * tearScale;
+                half effectiveCatchlight = _CatchlightBoost * (1.0h + tearWet * 0.45h);
+
+                float3 specDirect = EvaluateGGXSpecular(N, V, L, corneaF0, corneaRoughness) * (float)effectiveCatchlight * corneaMask;
                 half3 direct = (albedo * (wrapDiff * shadowAtten + scleraSss) + (half3)specDirect * shadowAtten) * mainLight.color;
 
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.pos);
@@ -183,7 +188,7 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
                             float3 addL = normalize(addLight.direction);
                             half addAtten = addLight.distanceAttenuation * lerp(0.55h, 1.0h, addLight.shadowAttenuation);
                             float addWrap = EvaluateWrapDiffuse(dot(N, addL), 0.32);
-                            half3 addSpec = (half3)EvaluateGGXSpecular(N, V, addL, corneaF0, corneaRoughness) * (_CatchlightBoost * 0.65h * (half)corneaMask);
+                            half3 addSpec = (half3)EvaluateGGXSpecular(N, V, addL, corneaF0, corneaRoughness) * (effectiveCatchlight * 0.65h * (half)corneaMask);
                             direct += (albedo * addWrap + addSpec) * addLight.color * addAtten;
                         }
                     LIGHT_LOOP_END
@@ -195,10 +200,20 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
                 float fresnel = MiyukiFresnelSchlick(corneaF0, ndotv).x;
                 half3 envCatchlight = GlossyEnvironmentReflection((half3)R, input.positionWS, (half)corneaRoughness, 1.0h, screenUV);
                 half3 shGI = EvaluateCalibratedPbrIrradiance(N);
-                half3 ibl = (albedo * shGI * 0.80h + envCatchlight * (fresnel * _CatchlightBoost * (half)corneaMask)) * _IblIntensity;
+                half3 ibl = (albedo * shGI * 0.80h + envCatchlight * (fresnel * effectiveCatchlight * (half)corneaMask)) * _IblIntensity;
+
+                // Dynamic lower-cornea tear meniscus glint driven by ARKit-52 tearMeniscus
+                half3 tearGlint = half3(0.0h, 0.0h, 0.0h);
+                if (tearWet > 0.002h)
+                {
+                    float lowerArc = isMiyukiIrisAtlas
+                        ? (smoothstep(0.030, 0.056, -(uv.y - 0.877)) * (1.0 - smoothstep(0.056, 0.074, -(uv.y - 0.877))))
+                        : smoothstep(0.24, 0.05, uv.y);
+                    tearGlint = half3(0.72h, 0.84h, 1.0h) * ((half)lowerArc * tearWet * 0.42h);
+                }
 
                 half tonemapComp = _MiyukiPbrTonemapComp > 0.01 ? (half)_MiyukiPbrTonemapComp : 1.0h;
-                half3 col = (direct + ibl) * tonemapComp;
+                half3 col = (direct + ibl + tearGlint) * tonemapComp;
                 col = MixFog(col, input.fogCoord);
                 return half4(col, 1.0h);
             }

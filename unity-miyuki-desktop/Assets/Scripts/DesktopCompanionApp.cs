@@ -98,6 +98,7 @@ namespace JoyfulPascal.Desktop
         public VirtualCameraOutputService VirtualCameraService { get; private set; }
         public AudioStemRoutingService AudioStemRoutingService { get; private set; }
         public CreatorModPackService CreatorModPackService { get; private set; }
+        public LookDevShaderLabService LookDevShaderLabService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -353,6 +354,7 @@ namespace JoyfulPascal.Desktop
                 sapiFallbackProbe: () => (VoiceManager != null && VoiceManager.LastPlaybackUsedSapiFallback) ||
                                          (_voiceProvider != null && _voiceProvider.IsSpeaking));
             CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
+            LookDevShaderLabService = new LookDevShaderLabService(bridge, storageRoot);
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -403,6 +405,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(ChoreographyCoachService);
             Context.RegisterService(PhotoModeDiaryService);
             Context.RegisterService(LivingPhotoWallService);
+            Context.RegisterService(LookDevShaderLabService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -746,6 +749,7 @@ namespace JoyfulPascal.Desktop
             }
             Context?.Bridge?.SetAvatarRenderStyle(companion.avatarRenderStyle);
             WardrobeStudioService?.ApplyPersistedStateToBridge();
+            LookDevShaderLabService?.ReapplyToBridge();
             LongevityService?.ApplySettings(desktop);
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),

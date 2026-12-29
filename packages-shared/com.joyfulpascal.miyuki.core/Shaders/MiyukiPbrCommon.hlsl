@@ -98,6 +98,30 @@ float4 _MiyukiPbrEquatorIrradiance;
 float4 _MiyukiPbrGroundIrradiance;
 float _MiyukiPbrTonemapComp;
 float4 _MiyukiCharKeyDir;
+float4 _MiyukiFaceMicroDetailWeights;
+float4 _MiyukiFaceMicroDetailScale;
+half _MiyukiLookDevRimScale;
+
+inline void GetMiyukiMicroDetailScale(out half creaseStr, out half tearStr, out half blushStr)
+{
+    if (_MiyukiFaceMicroDetailScale.w > 0.5)
+    {
+        creaseStr = clamp((half)_MiyukiFaceMicroDetailScale.x, 0.0h, 1.5h);
+        tearStr = clamp((half)_MiyukiFaceMicroDetailScale.y, 0.0h, 1.5h);
+        blushStr = clamp((half)_MiyukiFaceMicroDetailScale.z, 0.0h, 1.5h);
+    }
+    else
+    {
+        creaseStr = 0.45h;
+        tearStr = 0.35h;
+        blushStr = 0.25h;
+    }
+}
+
+inline half GetMiyukiLookDevRimScale()
+{
+    return (_MiyukiFaceMicroDetailScale.w > 0.5) ? clamp(_MiyukiLookDevRimScale, 0.0h, 2.0h) : 1.0h;
+}
 
 inline float EvaluateWrapDiffuse(float ndotl, float wrapFactor)
 {

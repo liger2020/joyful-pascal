@@ -24,6 +24,7 @@ namespace JoyfulPascal.Desktop.UI
         private SettingsAiTabSection _aiSection;
         private SettingsLongevitySection _longevitySection;
         private SettingsVoiceDuplexSection _voiceDuplexSection;
+        private SettingsVisualLabSection _visualLabSection;
         private int _activeSettingsTab;
         private volatile VramBudgetSnapshot _pendingVramSnapshot;
 
@@ -39,6 +40,7 @@ namespace JoyfulPascal.Desktop.UI
             _aiSection = new SettingsAiTabSection(_ctx, SyncSettingsControlsFromDto);
             _longevitySection = new SettingsLongevitySection(_ctx, SyncSettingsControlsFromDto);
             _voiceDuplexSection = new SettingsVoiceDuplexSection(_ctx);
+            _visualLabSection = new SettingsVisualLabSection(_ctx, OnCycleAvatarRenderStyleClicked);
             DesktopUiView view = _ctx?.View;
             if (view == null) return;
 
@@ -48,6 +50,7 @@ namespace JoyfulPascal.Desktop.UI
             view.TabDesktopButton?.onClick.AddListener(() => SelectSettingsTab(2));
 
             BindAvatarTab(view);
+            _visualLabSection.Bind(view);
             _aiSection.Bind(view);
             _longevitySection.Bind(view);
             BindDesktopTab(view);
@@ -76,6 +79,7 @@ namespace JoyfulPascal.Desktop.UI
                 _aiSection?.SyncVramBudgetUi(pending);
             }
             _longevitySection?.Tick();
+            _visualLabSection?.Tick(dt);
         }
         public void Dispose()
         {
@@ -83,6 +87,8 @@ namespace JoyfulPascal.Desktop.UI
             _longevitySection = null;
             _voiceDuplexSection?.Dispose();
             _voiceDuplexSection = null;
+            _visualLabSection?.Dispose();
+            _visualLabSection = null;
         }
 
         public void SelectSettingsTab(int tabIndex)
@@ -252,6 +258,7 @@ namespace JoyfulPascal.Desktop.UI
                 _voiceDuplexSection?.SyncControls();
                 _aiSection?.SyncVramBudgetUi();
                 _longevitySection?.SyncControls();
+                _visualLabSection?.SyncControls();
             }
             finally
             {
@@ -293,6 +300,8 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.View.ActiveAvatarLabel.text = evt.IsCustomAvatar
                 ? $"Active: {evt.DisplayName} (Custom VRM)"
                 : "Active: Shiba Miyuki (Default)";
+            _ctx.LookDevShaderLabService?.ReapplyToBridge();
+            _visualLabSection?.SyncControls();
         }
 
         private void BindAvatarTab(DesktopUiView view)

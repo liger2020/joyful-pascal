@@ -70,6 +70,9 @@ export function clearCurrentModel() {
   if (typeof viewerState.clearLivePoseFn === 'function') {
     viewerState.clearLivePoseFn();
   }
+  if (typeof viewerState.onClearLookDevSdfFn === 'function') {
+    viewerState.onClearLookDevSdfFn();
+  }
   if (typeof viewerState.stopGroupDanceFn === 'function') {
     viewerState.stopGroupDanceFn(true);
   }
@@ -422,6 +425,9 @@ export function setupLoadedGLTF(gltf, displayName) {
   }
   if (typeof viewerState.onAvatarLoadedWardrobeFn === 'function') {
     viewerState.onAvatarLoadedWardrobeFn();
+  }
+  if (typeof viewerState.onAvatarLoadedLookDevFn === 'function') {
+    viewerState.onAvatarLoadedLookDevFn();
   }
   loadSkeletalAnimations(vrm || gltf);
 

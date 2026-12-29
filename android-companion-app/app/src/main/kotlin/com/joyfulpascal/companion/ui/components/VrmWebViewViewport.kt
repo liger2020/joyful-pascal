@@ -940,6 +940,32 @@ object MiyukiBridgeScriptBuilder {
   fun buildClearLivePose(): String {
     return "window.CompanionBridge && window.CompanionBridge.clearLivePose();"
   }
+
+  const val MAX_LOOKDEV_JSON_CHARS = 4_096
+
+  fun sanitizeLookDevProfileJson(profileJson: String?): String {
+    if (profileJson.isNullOrBlank()) return "{}"
+    val trimmed = profileJson.trim()
+    if (trimmed.length > MAX_LOOKDEV_JSON_CHARS || trimmed.contains('<') || trimmed.contains('>')) {
+      return "{}"
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject ?: return "{}"
+    return parsed.toString()
+  }
+
+  fun buildApplyLookDevProfile(profileJson: String): String {
+    val safeJson = sanitizeLookDevProfileJson(profileJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiVisualLabBridge && window.MiyukiVisualLabBridge.applyLookDevProfile($quoted);"
+  }
+
+  fun buildResetLookDevProfile(): String {
+    return "window.MiyukiVisualLabBridge && window.MiyukiVisualLabBridge.resetLookDevProfile();"
+  }
+
+  fun buildRebakeFaceSdf(forceRebake: Boolean = true): String {
+    return "window.MiyukiVisualLabBridge && window.MiyukiVisualLabBridge.rebakeFaceSdf(${if (forceRebake) "true" else "false"});"
+  }
 }
 
 @Serializable
@@ -1502,6 +1528,21 @@ class VrmViewportController {
   fun clearLivePose() {
     currentBackend()?.let { it.clearLivePose(); return }
     evalJs(MiyukiBridgeScriptBuilder.buildClearLivePose())
+  }
+
+  fun applyLookDevProfileJson(profileJson: String) {
+    currentBackend()?.let { it.applyLookDevProfileJson(profileJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildApplyLookDevProfile(profileJson))
+  }
+
+  fun resetLookDevProfile() {
+    currentBackend()?.let { it.resetLookDevProfile(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildResetLookDevProfile())
+  }
+
+  fun rebakeFaceSdf(forceRebake: Boolean = true) {
+    currentBackend()?.let { it.rebakeFaceSdf(forceRebake); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildRebakeFaceSdf(forceRebake))
   }
 }
 
