@@ -89,11 +89,13 @@ namespace JoyfulPascal.Miyuki.Core
         private float _windowBackWallZ = -2.26f;
         private Color _ambientTint = new Color(1f, 0.94f, 0.82f, 1f);
         private float _elapsedTime;
+        private float _densityScale = 1.0f;
         private bool _initializedBuffer;
         private bool _subscribed;
 
         public int ParticleCapacity => _capacity;
         public int ActiveParticleCount => _activeCount;
+        public float DensityScale => _densityScale;
         public WeatherPreset ActivePreset => _preset;
         public float ElapsedTime => _elapsedTime;
         public bool IsBackdropVisible => _backdropVisible;
@@ -223,11 +225,29 @@ namespace JoyfulPascal.Miyuki.Core
             _floorY = floorY;
             _windowBackWallZ = windowBackWallZ;
             _ambientTint = ambientTint;
-            _activeCount = ComputeTargetActiveCount(preset, _capacity);
+            _activeCount = ComputeScaledActiveCount(preset, _capacity, _densityScale);
 
             if (IsReady && (!_initializedBuffer || geometryChanged))
             {
                 ReinitializeParticlesDeterministic();
+            }
+        }
+
+        /// <summary>
+        /// Round 1 (#42 / C14): Smoothly scales active GPU weather particle density &amp; opacity
+        /// without forcing a full particle buffer re-init.
+        /// </summary>
+        public void SetDensityScale(float density01)
+        {
+            float safe = (float.IsNaN(density01) || float.IsInfinity(density01))
+                ? 1.0f
+                : Mathf.Clamp(density01, 0.0f, 1.0f);
+            if (Mathf.Abs(safe - _densityScale) < 0.0005f) return;
+            _densityScale = safe;
+            _activeCount = ComputeScaledActiveCount(_preset, _capacity, _densityScale);
+            if (_indirectDrawArgsBuffer != null && _indirectDrawArgsBuffer.IsValid())
+            {
+                _indirectDrawArgsBuffer.SetData(new uint[] { 6u, (uint)Mathf.Min(_activeCount, _capacity), 0u, 0u, 0u });
             }
         }
 
@@ -287,6 +307,15 @@ namespace JoyfulPascal.Miyuki.Core
             }
             _particleBuffer.GetData(destination, 0, 0, count);
             return true;
+        }
+
+        private static int ComputeScaledActiveCount(WeatherPreset preset, int capacity, float densityScale)
+        {
+            int baseCount = ComputeTargetActiveCount(preset, capacity);
+            if (baseCount <= 0) return 0;
+            float clamped = Mathf.Clamp01(densityScale);
+            if (clamped <= 0.001f) return 0;
+            return Mathf.Clamp(Mathf.RoundToInt(baseCount * clamped), 1, capacity);
         }
 
         private static int ComputeTargetActiveCount(WeatherPreset preset, int capacity)
@@ -380,7 +409,8 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _material.SetTexture(MatIdWeatherAtlas, _atlasTexture);
             }
-            float opacity = _preset == WeatherPreset.Clear ? 0.65f : 1.0f;
+            float baseOpacity = _preset == WeatherPreset.Clear ? 0.65f : 1.0f;
+            float opacity = baseOpacity * Mathf.Lerp(0.45f, 1.0f, Mathf.Clamp01(_densityScale));
             _material.SetFloat(MatIdGlobalOpacity, opacity);
             _material.SetFloat(MatIdInvSoftFadeMeters, _restrictBehindWindow ? 8.0f : 3.5f);
 

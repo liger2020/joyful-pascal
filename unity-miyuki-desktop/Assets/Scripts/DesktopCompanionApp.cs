@@ -99,6 +99,7 @@ namespace JoyfulPascal.Desktop
         public AudioStemRoutingService AudioStemRoutingService { get; private set; }
         public CreatorModPackService CreatorModPackService { get; private set; }
         public LookDevShaderLabService LookDevShaderLabService { get; private set; }
+        public MoodWeatherEngineService MoodWeatherService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -154,6 +155,7 @@ namespace JoyfulPascal.Desktop
             StudyTriviaService?.Tick(dt);
             LanMeshSyncService?.Tick(dt);
             LongevityService?.Tick(dt);
+            MoodWeatherService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -355,6 +357,19 @@ namespace JoyfulPascal.Desktop
                                          (_voiceProvider != null && _voiceProvider.IsSpeaking));
             CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
             LookDevShaderLabService = new LookDevShaderLabService(bridge, storageRoot);
+            MoodWeatherService = new MoodWeatherEngineService(
+                bridge,
+                SoundscapeMixer,
+                BondAndRoutineService,
+                PomodoroController,
+                AutonomyController,
+                eventBus,
+                clock,
+                storageRoot,
+                isHigherPriorityStageActive: () =>
+                    (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
+                    (bridge != null && bridge.IsGroupDanceActive) ||
+                    (StoryController != null && StoryController.IsStoryActive));
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -406,6 +421,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(PhotoModeDiaryService);
             Context.RegisterService(LivingPhotoWallService);
             Context.RegisterService(LookDevShaderLabService);
+            Context.RegisterService(MoodWeatherService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -601,6 +617,7 @@ namespace JoyfulPascal.Desktop
             }
 
             DisposeSafe(LongevityService);
+            DisposeSafe(MoodWeatherService);
             DisposeSafe(SocraticDebateService);
             DisposeSafe(StudyTriviaService);
             DisposeSafe(DoodleActivityService);
@@ -756,6 +773,7 @@ namespace JoyfulPascal.Desktop
             LookDevShaderLabService?.ReapplyToBridge();
             LongevityService?.ApplySettings(desktop);
             SyncLumenMirrorHardwareHints();
+            MoodWeatherService?.ReapplyPersistedStateToStage();
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),
                 desktop.autoManageVoiceEngines,

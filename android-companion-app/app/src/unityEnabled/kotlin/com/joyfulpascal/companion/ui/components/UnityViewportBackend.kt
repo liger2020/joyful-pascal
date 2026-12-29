@@ -362,6 +362,9 @@ class UnityViewportBackend(
   override fun setLumenMirrorConfigJson(configJson: String) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetLumenMirrorConfig(configJson))
 
+  override fun setMoodWeatherStateJson(stateJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetMoodWeatherState(stateJson))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

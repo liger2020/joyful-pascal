@@ -4158,6 +4158,166 @@ def test_f6_lumen_mirror_light_sh3_probe_and_cel_quantizer_v8():
     assert payload["passed"] == payload["total"] and payload["total"] >= 8
 
 
+def test_c14_mood_weather_engine_v8():
+    """Round 1 (#42 / C14): verifies Three.js Mood Weather particles, thermal scaling, AR hiding, clamped SH3 tint, and 61-method CompanionBridge lock."""
+    runner_html = """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <pre id="c14-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import { viewerState } from './src/state.js';
+    import { sceneContext } from './src/scene.js';
+    import { createCompanionBridge } from './src/bridge.js';
+    import { registerLumenMirrorHooks, disposeLumenMirrorLight } from './src/lumenMirrorLight.js';
+    import {
+      registerMoodWeatherHooks,
+      installMoodWeatherBridge,
+      stepMoodWeatherParticles,
+      disposeMoodWeather,
+      getMoodWeatherDiagnostics,
+    } from './src/moodWeather.js';
+
+    const results = { passed: 0, total: 0, failures: [] };
+    function check(name, cond, detail = '') {
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(name + (detail ? ': ' + detail : ''));
+    }
+
+    try {
+      const compBridge = createCompanionBridge();
+      check('c14_companion_bridge_locked_61', Object.keys(compBridge).length === 61);
+
+      sceneContext.scene = new THREE.Scene();
+      registerLumenMirrorHooks();
+      registerMoodWeatherHooks();
+      const mwBridge = installMoodWeatherBridge();
+
+      // 1. Nominal IndigoRainFocus spawns weather points & clamps extreme tint to +/-18%
+      viewerState.performanceTier = 'nominal';
+      viewerState.isArPassthrough = false;
+      viewerState.currentEnvironmentPreset = 'Studio Dark';
+      const rainDiag = mwBridge.setMoodWeatherState(JSON.stringify({
+        preset: 'IndigoRainFocus',
+        weather: 'Light Rain',
+        density: 0.80,
+        tintR: 0.40,
+        tintG: 1.00,
+        tintB: 2.50,
+        active: true,
+      }));
+      check('c14_nominal_rain_spawns_particles', rainDiag.active && rainDiag.activeParticleCount > 180, String(rainDiag.activeParticleCount));
+      check('c14_tint_clamped_18pct',
+        Math.abs(rainDiag.tint[0] - 0.82) < 1e-5 && Math.abs(rainDiag.tint[2] - 1.18) < 1e-5,
+        JSON.stringify(rainDiag.tint));
+
+      // Step particles moves positions cleanly
+      const pts = sceneContext.scene.getObjectByName('MiyukiMoodWeatherPoints');
+      const yBefore = pts.geometry.getAttribute('position').getY(0);
+      stepMoodWeatherParticles(0.05);
+      const yAfter = pts.geometry.getAttribute('position').getY(0);
+      check('c14_particles_step_cleanly', Math.abs(yAfter - yBefore) > 0.01);
+
+      // 2. Single-thermal scaling verification:
+      //    (a) In active Mood Weather mode, Kotlin already scales density01 -> JS must NOT double-scale on setPerformanceTier('severe')
+      const preSevereActiveCount = rainDiag.activeParticleCount;
+      compBridge.setPerformanceTier('severe');
+      const noDoubleScaleDiag = getMoodWeatherDiagnostics();
+      check('c14_active_mood_weather_does_not_double_scale_thermal',
+        noDoubleScaleDiag.activeParticleCount === preSevereActiveCount,
+        `before=${preSevereActiveCount}, after=${noDoubleScaleDiag.activeParticleCount}`);
+
+      //    (b) Receiving Kotlin's severe-scaled density (0.80 * 0.20 = 0.16) scales particle count cleanly <= 25% of nominal
+      const severeActiveDiag = mwBridge.setMoodWeatherState(JSON.stringify({
+        preset: 'IndigoRainFocus',
+        weather: 'Light Rain',
+        density: 0.16,
+        tintR: 0.88,
+        tintG: 0.94,
+        tintB: 1.12,
+        active: true,
+      }));
+      check('c14_severe_density_scales_particles',
+        severeActiveDiag.activeParticleCount > 0 && severeActiveDiag.activeParticleCount <= Math.ceil(rainDiag.activeParticleCount * 0.25),
+        `severe=${severeActiveDiag.activeParticleCount}, nom=${rainDiag.activeParticleCount}`);
+
+      //    (c) Manual weather mode applies JS thermal scaling directly
+      mwBridge.clearMoodWeatherState();
+      compBridge.setPerformanceTier('nominal');
+      compBridge.setWeatherPreset('Light Rain');
+      const manualNomCount = getMoodWeatherDiagnostics().activeParticleCount;
+      compBridge.setPerformanceTier('severe');
+      const manualSevCount = getMoodWeatherDiagnostics().activeParticleCount;
+      check('c14_manual_weather_scales_on_severe_thermal',
+        manualNomCount > 180 && manualSevCount > 0 && manualSevCount <= Math.ceil(manualNomCount * 0.25),
+        `manualNom=${manualNomCount}, manualSev=${manualSevCount}`);
+
+      // 3. AR Desk Mode & AR passthrough hide weather points cleanly
+      compBridge.setPerformanceTier('nominal');
+      mwBridge.setMoodWeatherState(JSON.stringify({
+        preset: 'IndigoRainFocus',
+        weather: 'Light Rain',
+        density: 0.80,
+        tintR: 0.88,
+        tintG: 0.94,
+        tintB: 1.12,
+        active: true,
+      }));
+      compBridge.setEnvironmentPreset('AR Desk Mode');
+      const arEnvDiag = getMoodWeatherDiagnostics();
+      check('c14_ar_desk_env_hides_weather_particles', arEnvDiag.activeParticleCount === 0 && pts.visible === false);
+      compBridge.setEnvironmentPreset('Studio Dark');
+      viewerState.isArPassthrough = true;
+      viewerState.onMoodWeatherArOrThermalChangedFn();
+      const arDiag = getMoodWeatherDiagnostics();
+      check('c14_ar_hides_weather_particles', arDiag.activeParticleCount === 0 && pts.visible === false);
+
+      // 4. Clear restores neutral tint & zero particles
+      viewerState.isArPassthrough = false;
+      compBridge.setWeatherPreset('Clear');
+      const offDiag = mwBridge.clearMoodWeatherState();
+      check('c14_clear_restores_neutral',
+        !offDiag.active &&
+        offDiag.tint[0] === 1.0 && offDiag.tint[1] === 1.0 && offDiag.tint[2] === 1.0 &&
+        viewerState.moodWeatherActive === false);
+
+      disposeMoodWeather();
+      disposeLumenMirrorLight();
+      sceneContext.scene = null;
+    } catch (err) {
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }
+    document.getElementById('c14-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__c14_runner.html",
+        {"/__c14_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "c14-results")
+    assert payload["failures"] == [], f"C14 Mood Weather V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 7
+
+
+
 
 
 

@@ -240,12 +240,67 @@ namespace JoyfulPascal.Miyuki.Core
         private float _currentBlendSmoothT = 1f;
         private MiyukiBackdropController _subscribedBackdrop;
         private bool _isApplyingLookState;
+        private bool _moodAtmosphereActive;
+        private WeatherPreset _preMoodWeatherPreset = WeatherPreset.Clear;
+        private MoodWeatherAtmosphereSpec _moodAtmosphereSpec;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
         public bool IsGpuWeatherActive => _gpuWeather != null && _gpuWeather.IsReady;
+        public bool IsMoodAtmosphereActive => _moodAtmosphereActive;
+        public MoodWeatherAtmosphereSpec ActiveMoodAtmosphere => _moodAtmosphereSpec;
         public float CurtainAmbientScale { get; set; } = 1f;
         public bool IsDeskLampUserOff { get; set; } = false;
+
+        /// <summary>
+        /// Round 1 (#42 / C14): Applies damped Mood Weather atmosphere (weather preset, particle density,
+        /// fog scale, sunbeam scale) non-destructively while respecting Studio Baseline mode and ASMR guards.
+        /// </summary>
+        public void ApplyMoodWeatherAtmosphere(in MoodWeatherAtmosphereSpec spec, bool immediate = false)
+        {
+            if (!_moodAtmosphereActive)
+            {
+                _preMoodWeatherPreset = weatherPreset;
+            }
+            _moodAtmosphereActive = true;
+            _moodAtmosphereSpec = spec;
+            _gpuWeather?.SetDensityScale(spec.Density01);
+            if (weatherPreset != spec.Weather)
+            {
+                SetWeatherPreset(spec.Weather, immediate);
+            }
+            if (_hasInitializedState)
+            {
+                ApplyLookState(_currentState);
+            }
+        }
+
+        public void ClearMoodWeatherAtmosphere(bool immediate = false, bool restoreWeather = true)
+        {
+            if (!_moodAtmosphereActive) return;
+            WeatherPreset priorWeather = _preMoodWeatherPreset;
+            _moodAtmosphereActive = false;
+            _moodAtmosphereSpec = default;
+            _gpuWeather?.SetDensityScale(1.0f);
+            if (restoreWeather && weatherPreset != priorWeather)
+            {
+                SetWeatherPreset(priorWeather, immediate);
+            }
+            if (_hasInitializedState)
+            {
+                if (immediate) ApplyImmediate();
+                else ApplyLookState(_currentState);
+            }
+        }
+
+        private bool IsStudioBaselineLocked()
+        {
+            VolumeProfile activeProfile = ResolveGlobalVolumeProfile();
+            return activeProfile != null &&
+                activeProfile.TryGet<ColorAdjustments>(out var ca) &&
+                ca != null &&
+                !ca.active;
+        }
 
         public void SetWeatherCaptureHidden(bool hidden)
         {
@@ -1464,7 +1519,9 @@ namespace JoyfulPascal.Miyuki.Core
             if (windowLightShaftMaterial != null)
             {
                 float rainDim = weatherPreset == WeatherPreset.LightRain ? 0.35f : 1.0f;
-                float shaftAlpha = Mathf.Lerp(0.075f, 0.030f, Mathf.Clamp01(s.giWeights.z)) * rainDim;
+                bool allowMoodScale = _moodAtmosphereActive && !ExternalLightingOverrideActive && !IsStudioBaselineLocked();
+                float moodSunScale = allowMoodScale ? Mathf.Clamp(_moodAtmosphereSpec.SunbeamScale, 0.2f, 1.35f) : 1.0f;
+                float shaftAlpha = Mathf.Clamp(Mathf.Lerp(0.075f, 0.030f, Mathf.Clamp01(s.giWeights.z)) * rainDim * moodSunScale, 0.008f, 0.14f);
                 Color shaftCol = Color.Lerp(s.keyColor, new Color(0.55f, 0.74f, 1.0f, 1f), Mathf.Clamp01(s.giWeights.z));
                 shaftCol.a = shaftAlpha;
                 if (windowLightShaftMaterial.HasProperty("_BaseColor")) windowLightShaftMaterial.SetColor("_BaseColor", shaftCol);
@@ -1603,7 +1660,9 @@ namespace JoyfulPascal.Miyuki.Core
                         : Color.Lerp(s.skyHorizonColor, s.skyTopColor, 0.40f))
                     : Color.Lerp(s.skyHorizonColor, new Color(0.85f, 0.80f, 0.76f, 1f), 0.15f);
                 Shader.SetGlobalColor("_MiyukiFogColor", fogCol);
-                Shader.SetGlobalFloat("_MiyukiFogDensity", isNightBalcony ? 0.052f : 0.028f);
+                bool allowMoodFog = _moodAtmosphereActive && !ExternalLightingOverrideActive && !IsStudioBaselineLocked();
+                float moodFogScale = allowMoodFog ? Mathf.Clamp(_moodAtmosphereSpec.FogDensityScale, 0.75f, 1.35f) : 1.0f;
+                Shader.SetGlobalFloat("_MiyukiFogDensity", (isNightBalcony ? 0.052f : 0.028f) * moodFogScale);
                 Shader.SetGlobalFloat("_MiyukiFogHeightFalloff", isNightBalcony ? 0.38f : 0.28f);
                 Shader.SetGlobalFloat("_MiyukiFogStartDist", isNightBalcony ? 3.8f : 3.2f);
             }
@@ -1795,6 +1854,16 @@ namespace JoyfulPascal.Miyuki.Core
             Color tint = _currentState.keyColor.maxColorComponent > 0.05f
                 ? _currentState.keyColor
                 : new Color(1f, 0.94f, 0.84f, 1f);
+            if (_moodAtmosphereActive)
+            {
+                Color c = _moodAtmosphereSpec.BounceTint;
+                tint = new Color(
+                    Mathf.Clamp(tint.r * c.r, 0.05f, 1.5f),
+                    Mathf.Clamp(tint.g * c.g, 0.05f, 1.5f),
+                    Mathf.Clamp(tint.b * c.b, 0.05f, 1.5f),
+                    1f);
+                _gpuWeather.SetDensityScale(_moodAtmosphereSpec.Density01);
+            }
 
             _gpuWeather.ApplyState(
                 weatherPreset,

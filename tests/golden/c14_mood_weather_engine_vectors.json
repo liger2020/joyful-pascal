@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "feature_id": "C14",
+  "description": "Cross-language golden vectors for #42 (C14) Emotional Context-Aware Living Stage (Mood Weather Engine): deterministic preset solver, strict >=300s hysteresis dwell, <= +/-18% SH3 tint clamp, thermal density scaling, ASMR sanctuary guard, and non-destructive soundscape overlay.",
+  "hysteresis_min_seconds": 300.0,
+  "dwell_seconds": 20.0,
+  "max_tint_deviation": 0.18,
+  "preset_definitions": [
+    {
+      "id": "SereneClear",
+      "weather": "Clear",
+      "base_density": 0.35,
+      "tint": [1.00, 1.00, 1.00],
+      "fog_scale": 1.00,
+      "sunbeam_scale": 1.05,
+      "rain_audio": 0.00,
+      "snow_audio": 0.00,
+      "chimes_audio": 0.06,
+      "night_audio": 0.00,
+      "pad_warmth": 0.25
+    },
+    {
+      "id": "IndigoRainFocus",
+      "weather": "LightRain",
+      "base_density": 0.78,
+      "tint": [0.88, 0.94, 1.12],
+      "fog_scale": 1.22,
+      "sunbeam_scale": 0.42,
+      "rain_audio": 0.34,
+      "snow_audio": 0.00,
+      "chimes_audio": 0.00,
+      "night_audio": 0.08,
+      "pad_warmth": 0.78
+    },
+    {
+      "id": "GoldenSakuraFinish",
+      "weather": "CherryBlossoms",
+      "base_density": 0.85,
+      "tint": [1.12, 1.01, 0.90],
+      "fog_scale": 0.94,
+      "sunbeam_scale": 1.22,
+      "rain_audio": 0.00,
+      "snow_audio": 0.00,
+      "chimes_audio": 0.24,
+      "night_audio": 0.00,
+      "pad_warmth": 0.62
+    },
+    {
+      "id": "StarlitQuietNight",
+      "weather": "ShootingStars",
+      "base_density": 0.65,
+      "tint": [0.86, 0.92, 1.14],
+      "fog_scale": 1.12,
+      "sunbeam_scale": 0.30,
+      "rain_audio": 0.00,
+      "snow_audio": 0.00,
+      "chimes_audio": 0.04,
+      "night_audio": 0.28,
+      "pad_warmth": 0.84
+    },
+    {
+      "id": "CrispSnowCalm",
+      "weather": "Snowflakes",
+      "base_density": 0.72,
+      "tint": [0.92, 0.98, 1.10],
+      "fog_scale": 1.16,
+      "sunbeam_scale": 0.68,
+      "rain_audio": 0.00,
+      "snow_audio": 0.28,
+      "chimes_audio": 0.08,
+      "night_audio": 0.06,
+      "pad_warmth": 0.55
+    },
+    {
+      "id": "WarmHearthUnwind",
+      "weather": "Clear",
+      "base_density": 0.50,
+      "tint": [1.14, 1.00, 0.88],
+      "fog_scale": 1.04,
+      "sunbeam_scale": 0.92,
+      "rain_audio": 0.08,
+      "snow_audio": 0.00,
+      "chimes_audio": 0.10,
+      "night_audio": 0.12,
+      "pad_warmth": 0.90
+    }
+  ],
+  "solver_cases": [
+    {
+      "name": "asmr_sanctuary_overrides_storm_and_rain",
+      "input": {
+        "mood": "Focused",
+        "energy01": 0.20,
+        "routine_slot": "LateNightSleepy",
+        "pomodoro_phase": "FocusWork",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 50.0,
+        "recent_sentiment01": 0.22,
+        "hrv_relaxation01": 0.20,
+        "asmr_active": true,
+        "thermal_tier": "nominal",
+        "intensity_scale": 1.0
+      },
+      "expected_preset": "StarlitQuietNight",
+      "expected_weather": "Clear",
+      "expected_density": 0.25,
+      "expected_rain_audio": 0.0
+    },
+    {
+      "name": "focus_sprint_completion_blooms_golden_sakura",
+      "input": {
+        "mood": "Focused",
+        "energy01": 0.58,
+        "routine_slot": "DaytimeFocus",
+        "pomodoro_phase": "ShortBreak",
+        "just_completed_focus": true,
+        "uninterrupted_focus_min": 25.0,
+        "recent_sentiment01": 0.60,
+        "hrv_relaxation01": -1.0,
+        "asmr_active": false,
+        "thermal_tier": "nominal",
+        "intensity_scale": 0.80
+      },
+      "expected_preset": "GoldenSakuraFinish",
+      "expected_weather": "CherryBlossoms",
+      "expected_density": 0.68,
+      "expected_rain_audio": 0.0
+    },
+    {
+      "name": "stressful_late_night_sprint_shifts_indigo_rain",
+      "input": {
+        "mood": "Focused",
+        "energy01": 0.35,
+        "routine_slot": "LateNightSleepy",
+        "pomodoro_phase": "FocusWork",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 42.0,
+        "recent_sentiment01": 0.28,
+        "hrv_relaxation01": 0.30,
+        "asmr_active": false,
+        "thermal_tier": "nominal",
+        "intensity_scale": 1.0
+      },
+      "expected_preset": "IndigoRainFocus",
+      "expected_weather": "LightRain",
+      "expected_density": 0.78,
+      "expected_rain_audio": 0.34
+    },
+    {
+      "name": "severe_thermal_scales_rain_density_to_20pct",
+      "input": {
+        "mood": "Focused",
+        "energy01": 0.45,
+        "routine_slot": "EveningChill",
+        "pomodoro_phase": "FocusWork",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 30.0,
+        "recent_sentiment01": 0.45,
+        "hrv_relaxation01": -1.0,
+        "asmr_active": false,
+        "thermal_tier": "severe",
+        "intensity_scale": 1.0
+      },
+      "expected_preset": "IndigoRainFocus",
+      "expected_weather": "LightRain",
+      "expected_density": 0.156,
+      "expected_rain_audio": 0.34
+    },
+    {
+      "name": "steady_daytime_focus_long_block_crisp_snow",
+      "input": {
+        "mood": "Focused",
+        "energy01": 0.72,
+        "routine_slot": "DaytimeFocus",
+        "pomodoro_phase": "FocusWork",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 18.0,
+        "recent_sentiment01": 0.55,
+        "hrv_relaxation01": -1.0,
+        "asmr_active": false,
+        "thermal_tier": "nominal",
+        "intensity_scale": 0.75
+      },
+      "expected_preset": "CrispSnowCalm",
+      "expected_weather": "Snowflakes",
+      "expected_density": 0.54,
+      "expected_rain_audio": 0.0
+    },
+    {
+      "name": "late_night_idle_starlit_quiet",
+      "input": {
+        "mood": "Sleepy",
+        "energy01": 0.24,
+        "routine_slot": "LateNightSleepy",
+        "pomodoro_phase": "Idle",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 0.0,
+        "recent_sentiment01": 0.50,
+        "hrv_relaxation01": -1.0,
+        "asmr_active": false,
+        "thermal_tier": "nominal",
+        "intensity_scale": 0.80
+      },
+      "expected_preset": "StarlitQuietNight",
+      "expected_weather": "ShootingStars",
+      "expected_density": 0.52,
+      "expected_rain_audio": 0.0
+    },
+    {
+      "name": "evening_cozy_unwind_warm_hearth",
+      "input": {
+        "mood": "Cozy",
+        "energy01": 0.62,
+        "routine_slot": "EveningChill",
+        "pomodoro_phase": "Idle",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 0.0,
+        "recent_sentiment01": 0.58,
+        "hrv_relaxation01": 0.78,
+        "asmr_active": false,
+        "thermal_tier": "nominal",
+        "intensity_scale": 0.75
+      },
+      "expected_preset": "WarmHearthUnwind",
+      "expected_weather": "Clear",
+      "expected_density": 0.375,
+      "expected_rain_audio": 0.06
+    },
+    {
+      "name": "morning_joyful_serene_or_sakura",
+      "input": {
+        "mood": "Joyful",
+        "energy01": 0.86,
+        "routine_slot": "Morning",
+        "pomodoro_phase": "Idle",
+        "just_completed_focus": false,
+        "uninterrupted_focus_min": 0.0,
+        "recent_sentiment01": 0.80,
+        "hrv_relaxation01": -1.0,
+        "asmr_active": false,
+        "thermal_tier": "nominal",
+        "intensity_scale": 0.75
+      },
+      "expected_preset": "GoldenSakuraFinish",
+      "expected_weather": "CherryBlossoms",
+      "expected_density": 0.6375,
+      "expected_rain_audio": 0.0
+    }
+  ],
+  "hysteresis_sequence": {
+    "initial_preset": "SereneClear",
+    "initial_transition_epoch": 1000.0,
+    "steps": [
+      {
+        "now_epoch": 1120.0,
+        "dt": 25.0,
+        "candidate": "IndigoRainFocus",
+        "auto_enabled": true,
+        "manual_lock": false,
+        "expected_active": "SereneClear",
+        "expected_switched": false,
+        "note": "Blocked: only 120s elapsed (< 300s hysteresis)"
+      },
+      {
+        "now_epoch": 1310.0,
+        "dt": 10.0,
+        "candidate": "GoldenSakuraFinish",
+        "auto_enabled": true,
+        "manual_lock": false,
+        "expected_active": "SereneClear",
+        "expected_switched": false,
+        "note": "Cooldown met (310s >= 300s) but candidate changed -> dwell resets to 10s (< 20s)"
+      },
+      {
+        "now_epoch": 1325.0,
+        "dt": 15.0,
+        "candidate": "GoldenSakuraFinish",
+        "auto_enabled": true,
+        "manual_lock": false,
+        "expected_active": "GoldenSakuraFinish",
+        "expected_switched": true,
+        "note": "325s >= 300s and dwell 10+15=25s >= 20s -> commits GoldenSakuraFinish"
+      },
+      {
+        "now_epoch": 1650.0,
+        "dt": 30.0,
+        "candidate": "IndigoRainFocus",
+        "auto_enabled": true,
+        "manual_lock": true,
+        "expected_active": "GoldenSakuraFinish",
+        "expected_switched": false,
+        "note": "Blocked by permanent 1-click manual_lock even after 335s"
+      },
+      {
+        "now_epoch": 1680.0,
+        "dt": 30.0,
+        "candidate": "IndigoRainFocus",
+        "auto_enabled": false,
+        "manual_lock": false,
+        "expected_active": "GoldenSakuraFinish",
+        "expected_switched": false,
+        "note": "Blocked because auto_enabled is opt-in false"
+      },
+      {
+        "now_epoch": 1700.0,
+        "dt": 25.0,
+        "candidate": "IndigoRainFocus",
+        "auto_enabled": true,
+        "manual_lock": false,
+        "expected_active": "IndigoRainFocus",
+        "expected_switched": true,
+        "note": "Auto enabled, unlocked, 385s >= 300s, dwell 25s >= 20s -> commits IndigoRainFocus"
+      }
+    ]
+  }
+}

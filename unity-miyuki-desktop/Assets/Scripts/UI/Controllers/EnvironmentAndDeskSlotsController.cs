@@ -17,6 +17,7 @@ namespace JoyfulPascal.Desktop.UI
     internal sealed class EnvironmentAndDeskSlotsController : IDrawerController
     {
         private DesktopUiControllerContext _ctx;
+        private EnvironmentMoodWeatherSection _moodWeatherSection;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Environment;
         public GameObject RootObject => _ctx?.View?.EnvironmentModalRoot;
@@ -83,6 +84,9 @@ namespace JoyfulPascal.Desktop.UI
                     _ctx.Bridge?.SetSplatRoomScale(v);
                 });
             }
+
+            _moodWeatherSection = new EnvironmentMoodWeatherSection(_ctx, UpdateStudioEnvButtons);
+            _moodWeatherSection.Bind(view);
         }
 
         public void OnActivated()
@@ -126,10 +130,14 @@ namespace JoyfulPascal.Desktop.UI
             UpdateStudioEnvButtons();
             UpdateDeskSlotControls();
             SyncBackdropCustomizations();
+            _moodWeatherSection?.SyncControls();
         }
 
         public void Tick(float dt) { }
-        public void Dispose() { }
+        public void Dispose()
+        {
+            _moodWeatherSection?.Dispose();
+        }
 
         public void SyncBackdropCustomizations()
         {
@@ -210,6 +218,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx.CompanionSettings != null) _ctx.CompanionSettings.workPeriod = normalized;
             _ctx.Bridge?.SetWorkPeriod(normalized, immediate: false);
             _ctx.SaveCompanionSettings();
+            _moodWeatherSection?.NotifyManualOverride("Work Period");
             _ctx.UpdateWorkPeriodAndWeatherButtons();
             UpdateStudioEnvButtons();
         }
@@ -220,6 +229,7 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx.CompanionSettings != null) _ctx.CompanionSettings.weatherPreset = normalized;
             _ctx.Bridge?.SetWeatherPreset(normalized, immediate: false);
             _ctx.SaveCompanionSettings();
+            _moodWeatherSection?.NotifyManualOverride("Weather");
             _ctx.UpdateWorkPeriodAndWeatherButtons();
             UpdateStudioEnvButtons();
         }

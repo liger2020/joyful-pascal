@@ -297,7 +297,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(performanceTier = tier.wireToken) }
       viewportController.setPerformanceTier(tier.wireToken)
       interactivePlay.onThermalTierChanged(tier.wireToken)
-      choreographyCoach.onThermalTierChanged(tier.wireToken)
+      choreographyCoach.onThermalTierChanged(tier.wireToken); moodWeather.setThermalTier(tier.wireToken)
     }
   )
 
@@ -333,6 +333,7 @@ class MainScreenViewModel(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController,
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
+  val moodWeather = MoodWeatherDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
   val debate = SocraticDebateDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, ragStudyEngine = ragStudyEngine,
     geminiNanoEngine = geminiNanoEngine, viewportController = viewportController, voiceManager = voiceManager, uiState = _uiState,
@@ -521,7 +522,7 @@ class MainScreenViewModel(
       }
       syncWidgetSummaryCache()
       photoWall.hydrateFromDisk(blocks)
-      wardrobe.hydrateFromDisk(); lookDevLab.hydrateFromDisk()
+      wardrobe.hydrateFromDisk(); lookDevLab.hydrateFromDisk(); moodWeather.hydrateFromDisk(); moodWeather.startObservingSignals(_uiState) { isDanceHigherPriority() || _uiState.value.storyState.isActive }
       debate.hydrateFromDisk()
       scrapbook.hydrateFromDisk(); scrapbook.startObservingState()
     }
@@ -581,7 +582,7 @@ class MainScreenViewModel(
     viewportController.setSpeaking(state.isSpeaking || state.isAutoTalkEnabled || state.singingState.isSinging)
     interactivePlay.reapplyStateToViewport()
     photoWall.reapplyVisualsToViewport()
-    wardrobe.reapplyVisualsToViewport(); lookDevLab.reapplyVisualsToViewport()
+    wardrobe.reapplyVisualsToViewport(); lookDevLab.reapplyVisualsToViewport(); moodWeather.reapplyVisualsToViewport()
     debate.reapplyVisualsToViewport()
     viewModelScope.launch(ioDispatcher) {
       val splatUrl = repository.resolveActiveSplatUrl()
@@ -1025,7 +1026,7 @@ class MainScreenViewModel(
     val clean = MiyukiBridgeScriptBuilder.VALID_WORK_PERIODS.firstOrNull { normalizeToken(it) == norm } ?: "Auto"
     val updated = _uiState.value.settings.copy(workPeriod = clean)
     _uiState.update { it.copy(settings = updated) }
-    viewportController.setWorkPeriod(clean)
+    viewportController.setWorkPeriod(clean); moodWeather.notifyManualEnvironmentOverride("Work Period")
     scheduleSaveSettings(updated)
   }
 
@@ -1034,7 +1035,7 @@ class MainScreenViewModel(
     val clean = MiyukiBridgeScriptBuilder.VALID_WEATHER_PRESETS.firstOrNull { normalizeToken(it) == norm } ?: "Clear"
     val updated = _uiState.value.settings.copy(weatherPreset = clean)
     _uiState.update { it.copy(settings = updated) }
-    viewportController.setWeatherPreset(clean)
+    viewportController.setWeatherPreset(clean); moodWeather.notifyManualEnvironmentOverride("Weather")
     scheduleSaveSettings(updated)
   }
 
@@ -1043,6 +1044,7 @@ class MainScreenViewModel(
     val clean = MiyukiBridgeScriptBuilder.VALID_ACTIVITIES.firstOrNull { normalizeToken(it) == norm } ?: "SeatedIdle"
     hasExplicitActivity = true
     if (clean == "AsmrHeadRest") { interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
+    moodWeather.setAsmrActive(clean == "AsmrHeadRest")
     _uiState.update { it.copy(activeActivity = clean) }
     viewportController.setActivity(clean)
   }
@@ -1111,10 +1113,10 @@ class MainScreenViewModel(
       interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode")
     }
     if (newSettings.workPeriod != prev.workPeriod) {
-      viewportController.setWorkPeriod(newSettings.workPeriod)
+      viewportController.setWorkPeriod(newSettings.workPeriod); moodWeather.notifyManualEnvironmentOverride("Work Period")
     }
     if (newSettings.weatherPreset != prev.weatherPreset) {
-      viewportController.setWeatherPreset(newSettings.weatherPreset)
+      viewportController.setWeatherPreset(newSettings.weatherPreset); moodWeather.notifyManualEnvironmentOverride("Weather")
     }
     if (newSettings.interactionLiveliness != prev.interactionLiveliness) {
       viewportController.setLiveliness(newSettings.interactionLiveliness)

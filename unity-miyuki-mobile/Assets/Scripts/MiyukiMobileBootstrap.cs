@@ -198,6 +198,16 @@ namespace JoyfulPascal.Mobile
                 Destroy(_backdropMat);
                 _backdropMat = null;
             }
+            if (_mobileWeatherParticles != null)
+            {
+                Destroy(_mobileWeatherParticles.gameObject);
+                _mobileWeatherParticles = null;
+            }
+            if (_mobileWeatherParticleMat != null)
+            {
+                Destroy(_mobileWeatherParticleMat);
+                _mobileWeatherParticleMat = null;
+            }
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urpAsset)
             {
                 urpAsset.renderScale = 1.0f;
@@ -643,12 +653,161 @@ namespace JoyfulPascal.Mobile
         private LookDevShaderLabProfile _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
         private Vector4 _smoothedMicroDetailWeights;
         private MiyukiSh3ProbeGridController _sh3ProbeGrid;
+        private ParticleSystem _mobileWeatherParticles;
+        private Material _mobileWeatherParticleMat;
+        private WeatherPreset _manualWeatherPreset = WeatherPreset.Clear;
+        private WeatherPreset _activeWeatherPreset = WeatherPreset.Clear;
+        private bool _moodWeatherActive;
+        private Color _moodWeatherTint = Color.white;
+        private float _mobileWeatherDensity01 = 1.0f;
 
         [Serializable]
         private sealed class MobileLumenConfigPayload
         {
             public string tier = "Auto";
             public bool enabled = true;
+        }
+
+        [Serializable]
+        private sealed class MobileMoodWeatherPayload
+        {
+            public string preset = "SereneClear";
+            public string weather = "Clear";
+            public float density = 0.35f;
+            public float tintR = 1f;
+            public float tintG = 1f;
+            public float tintB = 1f;
+            public bool active = false;
+        }
+
+        public void SetWeatherPreset(string presetName)
+        {
+            _manualWeatherPreset = MiyukiEnvironmentDirector.ParseWeatherPreset(presetName);
+            _moodWeatherActive = false;
+            _moodWeatherTint = Color.white;
+            _activeWeatherPreset = _manualWeatherPreset;
+            _mobileWeatherDensity01 = 1.0f;
+            EnsureSh3ProbeGrid()?.SetExternalBounceTint(Color.white, 0f);
+            SyncMobileWeatherParticles();
+        }
+
+        public void SetMoodWeatherStateJson(string stateJson)
+        {
+            var payload = new MobileMoodWeatherPayload();
+            if (!string.IsNullOrWhiteSpace(stateJson))
+            {
+                try { payload = JsonUtility.FromJson<MobileMoodWeatherPayload>(stateJson) ?? payload; }
+                catch (Exception) { payload = new MobileMoodWeatherPayload(); }
+            }
+
+            if (!payload.active)
+            {
+                _moodWeatherActive = false;
+                _moodWeatherTint = Color.white;
+                _activeWeatherPreset = _manualWeatherPreset;
+                _mobileWeatherDensity01 = 1.0f;
+                EnsureSh3ProbeGrid()?.SetExternalBounceTint(Color.white, 0f);
+                SyncMobileWeatherParticles();
+                return;
+            }
+
+            _moodWeatherActive = true;
+            _activeWeatherPreset = MiyukiEnvironmentDirector.ParseWeatherPreset(payload.weather);
+            _mobileWeatherDensity01 = Mathf.Clamp01(payload.density);
+            _moodWeatherTint = LumenMirrorLightMath.ClampExternalBounceTint(new Color(payload.tintR, payload.tintG, payload.tintB, 1f));
+            if (!_arPassthrough)
+            {
+                EnsureSh3ProbeGrid()?.SetExternalBounceTint(_moodWeatherTint, 0.72f);
+            }
+            SyncMobileWeatherParticles();
+        }
+
+        private void SyncMobileWeatherParticles()
+        {
+            bool showWeather = !_arPassthrough && _activeWeatherPreset != WeatherPreset.Clear && _mobileWeatherDensity01 > 0.02f;
+            if (!showWeather)
+            {
+                if (_mobileWeatherParticles != null)
+                {
+                    _mobileWeatherParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                    _mobileWeatherParticles.gameObject.SetActive(false);
+                }
+                return;
+            }
+
+            if (_mobileWeatherParticles == null)
+            {
+                var go = new GameObject("MiyukiMobileWeatherParticles");
+                go.transform.SetParent(transform, false);
+                go.transform.localPosition = new Vector3(0f, 2.6f, -1.2f);
+                _mobileWeatherParticles = go.AddComponent<ParticleSystem>();
+                var main = _mobileWeatherParticles.main;
+                main.loop = true;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
+                main.maxParticles = 180;
+                var shape = _mobileWeatherParticles.shape;
+                shape.shapeType = ParticleSystemShapeType.Box;
+                shape.scale = new Vector3(3.4f, 0.4f, 1.8f);
+                var rend = go.GetComponent<ParticleSystemRenderer>();
+                Shader s = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
+                if (s != null)
+                {
+                    _mobileWeatherParticleMat = new Material(s);
+                    rend.sharedMaterial = _mobileWeatherParticleMat;
+                }
+            }
+
+            _mobileWeatherParticles.gameObject.SetActive(true);
+            // Avoid double thermal scaling: when _moodWeatherActive is true, payload.density already incorporates thermal scaling
+            float thermalMul = _moodWeatherActive ? 1.0f : MoodWeatherSolver.GetThermalDensityMultiplier(_performanceTier);
+            float rate = Mathf.Clamp(72f * _mobileWeatherDensity01 * thermalMul, 4f, 110f);
+            var m = _mobileWeatherParticles.main;
+            var em = _mobileWeatherParticles.emission;
+            em.rateOverTime = rate;
+
+            switch (_activeWeatherPreset)
+            {
+                case WeatherPreset.LightRain:
+                    m.startLifetime = 1.4f;
+                    m.startSpeed = 3.2f;
+                    m.startSize = 0.022f;
+                    m.startColor = new Color(0.74f, 0.86f, 1.0f, 0.65f);
+                    m.gravityModifier = 0.65f;
+                    break;
+                case WeatherPreset.Snowflakes:
+                    m.startLifetime = 4.2f;
+                    m.startSpeed = 0.35f;
+                    m.startSize = 0.032f;
+                    m.startColor = new Color(0.95f, 0.98f, 1.0f, 0.78f);
+                    m.gravityModifier = 0.06f;
+                    break;
+                case WeatherPreset.CherryBlossoms:
+                    m.startLifetime = 4.0f;
+                    m.startSpeed = 0.45f;
+                    m.startSize = 0.040f;
+                    m.startColor = new Color(1.0f, 0.78f, 0.88f, 0.82f);
+                    m.gravityModifier = 0.05f;
+                    break;
+                case WeatherPreset.ShootingStars:
+                    m.startLifetime = 1.8f;
+                    m.startSpeed = 2.6f;
+                    m.startSize = 0.026f;
+                    m.startColor = new Color(0.86f, 0.92f, 1.0f, 0.85f);
+                    m.gravityModifier = 0.02f;
+                    break;
+                default:
+                    m.startLifetime = 2.2f;
+                    m.startSpeed = 1.2f;
+                    m.startSize = 0.034f;
+                    m.startColor = new Color(1.0f, 0.88f, 0.62f, 0.85f);
+                    m.gravityModifier = 0.08f;
+                    break;
+            }
+
+            if (!_mobileWeatherParticles.isPlaying)
+            {
+                _mobileWeatherParticles.Play();
+            }
         }
 
         private MiyukiSh3ProbeGridController EnsureSh3ProbeGrid()
@@ -1201,6 +1360,7 @@ namespace JoyfulPascal.Mobile
             if (isAsmr) ClearLivePose();
             _modularLayers.SetAsmrRestActive(isAsmr);
             UpdateMobileStageColliderPlacement();
+            SyncMobileWeatherParticles();
             _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
         }
 
@@ -1987,6 +2147,7 @@ namespace JoyfulPascal.Mobile
                 _holoChalkBoard.ConfigureResolution(ChalkBoardTextureRenderer.DefaultWidth, ChalkBoardTextureRenderer.DefaultHeight);
             }
             EnsureSh3ProbeGrid()?.SetThermalPerformanceTier(_performanceTier);
+            SyncMobileWeatherParticles();
         }
 
         private void UpdateAnimeRampTimeBlend()
@@ -2085,8 +2246,13 @@ namespace JoyfulPascal.Mobile
             {
                 ApplyPresetLighting(_environmentPreset);
                 EnsureSh3ProbeGrid()?.SetArLightEstimate(false, 0f, Color.white);
+                if (_moodWeatherActive)
+                {
+                    EnsureSh3ProbeGrid()?.SetExternalBounceTint(_moodWeatherTint, 0.72f);
+                }
             }
             UpdateMobileStageColliderPlacement();
+            SyncMobileWeatherParticles();
             _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
         }
 
@@ -2165,6 +2331,7 @@ namespace JoyfulPascal.Mobile
             DisposeActiveVrma();
             RestoreRestPose();
             UpdateMobileStageColliderPlacement();
+            SyncMobileWeatherParticles();
             _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
             _bridge?.NotifyVrmaDanceStateChanged(false, string.Empty);
         }

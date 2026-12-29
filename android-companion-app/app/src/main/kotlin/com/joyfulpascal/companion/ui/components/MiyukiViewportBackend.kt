@@ -110,6 +110,7 @@ interface MiyukiViewportBackend {
 
   // Hybrid SH3 Probe-Grid & Cel/PBR Relighting "Lumen Mirror Light" (F6)
   fun setLumenMirrorConfigJson(configJson: String) {}
+  fun setMoodWeatherStateJson(stateJson: String) {}
 
   fun onHostPause() {}
   fun onHostResume() {}
@@ -539,5 +540,10 @@ object UnityCommandEnvelopeBuilder {
   fun buildSetLumenMirrorConfig(configJson: String): String {
     val safeJson = MiyukiBridgeScriptBuilder.sanitizeLumenMirrorConfigJson(configJson)
     return buildEnvelope("setLumenMirrorConfig", strArg = safeJson)
+  }
+
+  fun buildSetMoodWeatherState(stateJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeMoodWeatherStateJson(stateJson)
+    return buildEnvelope("setMoodWeatherState", strArg = safeJson)
   }
 }

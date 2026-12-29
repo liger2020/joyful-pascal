@@ -227,6 +227,11 @@ namespace JoyfulPascal.Desktop.Voice
         private readonly Dictionary<FoleyCategory, int> _lastFoleyIndex = new Dictionary<FoleyCategory, int>();
         private readonly List<AudioSource> _foleyPool = new List<AudioSource>(FoleyPoolSize);
         private readonly float[] _ambientVolumes = new float[4];
+        private readonly float[] _moodAmbientTargetOffsets = new float[4];
+        private readonly float[] _moodAmbientCurrentOffsets = new float[4];
+        private float _moodCrossfadeRate = 0.5f;
+        private float _moodPadWarmthTarget01;
+        private float _moodPadWarmthCurrent01;
 
         private CompanionContext _context;
         private CompanionEventBus _eventBus;
@@ -362,6 +367,7 @@ namespace JoyfulPascal.Desktop.Voice
             float dt = Mathf.Clamp(deltaTime, 0f, 0.25f);
 
             UpdateSpeechDucking(dt);
+            UpdateMoodWeatherAudioOverlay(dt);
             PollPendingLocalAudioLoad();
             StepAudioBeatAnalysis(dt);
 
@@ -725,8 +731,94 @@ namespace JoyfulPascal.Desktop.Voice
 
             if (_disposed) return;
 
+            ApplyEffectiveAmbientLayer(layer);
+            PublishStateChanged();
+        }
+
+        public float GetAmbientLayerVolume(AmbientLayerKind layer)
+        {
+            int idx = (int)layer;
+            return (idx >= 0 && idx < _ambientVolumes.Length) ? _ambientVolumes[idx] : 0f;
+        }
+
+        /// <summary>
+        /// Round 1 (#42 / C14): Non-destructive Mood Weather ambient overlay with smooth ramping.
+        /// Never mutates user's persisted _ambientVolumes sliders; clearing restores the exact manual mix.
+        /// </summary>
+        public float CurrentMoodPadWarmth01 => _moodPadWarmthCurrent01;
+
+        public float GetEffectiveAmbientLayerVolume(AmbientLayerKind layer)
+        {
+            int idx = (int)layer;
+            if (idx < 0 || idx >= _ambientVolumes.Length) return 0f;
+            return Mathf.Clamp01(_ambientVolumes[idx] + _moodAmbientCurrentOffsets[idx]);
+        }
+
+        public void SetMoodWeatherAudioOverlay(
+            float rainOffset,
+            float snowOffset,
+            float chimesOffset,
+            float nightOffset,
+            float padWarmth01,
+            float crossfadeSeconds = 3.0f)
+        {
+            _moodAmbientTargetOffsets[(int)AmbientLayerKind.Rain] = Sanitize01(rainOffset, 0f);
+            _moodAmbientTargetOffsets[(int)AmbientLayerKind.SnowWind] = Sanitize01(snowOffset, 0f);
+            _moodAmbientTargetOffsets[(int)AmbientLayerKind.WindChimes] = Sanitize01(chimesOffset, 0f);
+            _moodAmbientTargetOffsets[(int)AmbientLayerKind.NightAmbience] = Sanitize01(nightOffset, 0f);
+            _moodPadWarmthTarget01 = Sanitize01(padWarmth01, 0f);
+            float safeSec = (float.IsNaN(crossfadeSeconds) || float.IsInfinity(crossfadeSeconds)) ? 3.0f : Mathf.Max(0f, crossfadeSeconds);
+            _moodCrossfadeRate = safeSec <= 0.01f ? 100f : (1.0f / safeSec);
+            if (safeSec <= 0.01f)
+            {
+                for (int i = 0; i < 4; i++) _moodAmbientCurrentOffsets[i] = _moodAmbientTargetOffsets[i];
+                _moodPadWarmthCurrent01 = _moodPadWarmthTarget01;
+                if (!_disposed)
+                {
+                    for (int i = 0; i < 4; i++) ApplyEffectiveAmbientLayer((AmbientLayerKind)i);
+                    ApplyAudioVolumes();
+                }
+            }
+        }
+
+        public void ClearMoodWeatherAudioOverlay(float crossfadeSeconds = 2.0f)
+        {
+            SetMoodWeatherAudioOverlay(0f, 0f, 0f, 0f, 0f, crossfadeSeconds);
+        }
+
+        private void UpdateMoodWeatherAudioOverlay(float dt)
+        {
+            if (dt <= 0f) return;
+            float step = dt * _moodCrossfadeRate;
+            bool anyChanged = false;
+            for (int i = 0; i < 4; i++)
+            {
+                float next = Mathf.MoveTowards(_moodAmbientCurrentOffsets[i], _moodAmbientTargetOffsets[i], step);
+                if (!Mathf.Approximately(next, _moodAmbientCurrentOffsets[i]))
+                {
+                    _moodAmbientCurrentOffsets[i] = next;
+                    ApplyEffectiveAmbientLayer((AmbientLayerKind)i);
+                    anyChanged = true;
+                }
+            }
+            float nextWarm = Mathf.MoveTowards(_moodPadWarmthCurrent01, _moodPadWarmthTarget01, step);
+            if (!Mathf.Approximately(nextWarm, _moodPadWarmthCurrent01))
+            {
+                _moodPadWarmthCurrent01 = nextWarm;
+                anyChanged = true;
+            }
+            if (anyChanged && _musicSource != null)
+            {
+                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.90f, _moodPadWarmthCurrent01);
+            }
+        }
+
+        private void ApplyEffectiveAmbientLayer(AmbientLayerKind layer)
+        {
+            if (_disposed) return;
+            float eff = GetEffectiveAmbientLayerVolume(layer);
             EnsureAudioHost();
-            if (safe > 0.005f)
+            if (eff > 0.005f)
             {
                 AudioSource src = GetOrCreateAmbientSource(layer);
                 if (src != null)
@@ -735,7 +827,7 @@ namespace JoyfulPascal.Desktop.Voice
                     {
                         src.clip = GetOrGenerateAmbientClip(layer);
                     }
-                    src.volume = safe * _currentDuckGain;
+                    src.volume = eff * _currentDuckGain;
                     if (!src.isPlaying && src.clip != null)
                     {
                         src.Play();
@@ -750,14 +842,6 @@ namespace JoyfulPascal.Desktop.Voice
                     existing.Pause();
                 }
             }
-
-            PublishStateChanged();
-        }
-
-        public float GetAmbientLayerVolume(AmbientLayerKind layer)
-        {
-            int idx = (int)layer;
-            return (idx >= 0 && idx < _ambientVolumes.Length) ? _ambientVolumes[idx] : 0f;
         }
 
         public void EnsureDanceIdolTrackInPlaylist()
@@ -1404,12 +1488,12 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_musicSource != null)
             {
-                _musicSource.volume = _musicVolume * _currentDuckGain;
+                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.90f, _moodPadWarmthCurrent01);
             }
             foreach (var kvp in _ambientSources)
             {
                 if (kvp.Value == null) continue;
-                kvp.Value.volume = _ambientVolumes[(int)kvp.Key] * _currentDuckGain;
+                kvp.Value.volume = GetEffectiveAmbientLayerVolume(kvp.Key) * _currentDuckGain;
             }
         }
 
@@ -1446,7 +1530,7 @@ namespace JoyfulPascal.Desktop.Voice
                 {
                     _musicSource.clip = clip;
                     _musicSource.time = forceRestart ? Mathf.Clamp(_pendingStartTimeSeconds, 0f, Mathf.Max(0f, clip.length - 0.01f)) : 0f;
-                    _musicSource.volume = _musicVolume * _currentDuckGain;
+                    ApplyAudioVolumes();
                     _musicSource.Play();
                 }
                 _pendingStartTimeSeconds = 0f;
@@ -1503,7 +1587,7 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 _musicSource.clip = clip;
                 _musicSource.time = Mathf.Clamp(startSec, 0f, Mathf.Max(0f, clip.length - 0.01f));
-                _musicSource.volume = _musicVolume * _currentDuckGain;
+                ApplyAudioVolumes();
                 _musicSource.Play();
             }
         }

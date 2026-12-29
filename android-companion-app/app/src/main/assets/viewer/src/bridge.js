@@ -359,6 +359,9 @@ export function createCompanionBridge() {
       if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
         viewerState.onLumenMirrorRefreshFn();
       }
+      if (typeof viewerState.onMoodWeatherArOrThermalChangedFn === 'function') {
+        viewerState.onMoodWeatherArOrThermalChangedFn();
+      }
     },
 
     setLookAtTarget(normX, normY, active) {
@@ -392,6 +395,9 @@ export function createCompanionBridge() {
       syncHoloChalkBoardVisibility();
       if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
         viewerState.onLumenMirrorRefreshFn();
+      }
+      if (typeof viewerState.onMoodWeatherArOrThermalChangedFn === 'function') {
+        viewerState.onMoodWeatherArOrThermalChangedFn();
       }
     },
 
@@ -449,6 +455,9 @@ export function createCompanionBridge() {
 
     setWeatherPreset(preset) {
       applyWeatherMood(preset);
+      if (typeof viewerState.onWeatherPresetChangedFn === 'function') {
+        viewerState.onWeatherPresetChangedFn(viewerState.currentWeatherPreset);
+      }
     },
 
     setActivity(activity) {
@@ -720,6 +729,9 @@ export function createCompanionBridge() {
       applyHoloChalkThermalProfile();
       if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
         viewerState.onLumenMirrorRefreshFn();
+      }
+      if (typeof viewerState.onMoodWeatherArOrThermalChangedFn === 'function') {
+        viewerState.onMoodWeatherArOrThermalChangedFn();
       }
       if (!profile.gestureMirrorAllowed) {
         clearLivePose();

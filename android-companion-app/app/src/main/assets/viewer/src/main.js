@@ -28,6 +28,11 @@ import {
   registerLumenMirrorHooks,
   disposeLumenMirrorLight,
 } from './lumenMirrorLight.js';
+import {
+  registerMoodWeatherHooks,
+  installMoodWeatherBridge,
+  disposeMoodWeather,
+} from './moodWeather.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -40,9 +45,11 @@ registerWardrobeStudioHooks();
 registerHoloChalkHooks();
 registerLookDevLabHooks();
 registerLumenMirrorHooks();
+registerMoodWeatherHooks();
 viewerState.resetLipSyncCoarticulationFn = resetLipSyncCoarticulation;
 installCompanionBridge();
 installVisualLabBridge();
+installMoodWeatherBridge();
 attachPointerListeners(renderer);
 attachResizeListener();
 if (renderer && renderer.domElement && typeof renderer.domElement.addEventListener === 'function') {
@@ -53,6 +60,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('pagehide', disposeHoloChalkBoard, false);
   window.addEventListener('pagehide', disposeBakedFaceSdfTexture, false);
   window.addEventListener('pagehide', disposeLumenMirrorLight, false);
+  window.addEventListener('pagehide', disposeMoodWeather, false);
 }
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads

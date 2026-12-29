@@ -983,6 +983,23 @@ object MiyukiBridgeScriptBuilder {
     val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
     return "window.MiyukiVisualLabBridge && window.MiyukiVisualLabBridge.setLumenMirrorConfig($quoted);"
   }
+
+  fun sanitizeMoodWeatherStateJson(stateJson: String?): String {
+    if (stateJson.isNullOrBlank()) return """{"preset":"SereneClear","weather":"Clear","density":0.0,"tintR":1.0,"tintG":1.0,"tintB":1.0,"active":false}"""
+    val trimmed = stateJson.trim()
+    if (trimmed.length > MAX_LOOKDEV_JSON_CHARS || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"preset":"SereneClear","weather":"Clear","density":0.0,"tintR":1.0,"tintG":1.0,"tintB":1.0,"active":false}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"preset":"SereneClear","weather":"Clear","density":0.0,"tintR":1.0,"tintG":1.0,"tintB":1.0,"active":false}"""
+    return parsed.toString()
+  }
+
+  fun buildSetMoodWeatherState(stateJson: String): String {
+    val safeJson = sanitizeMoodWeatherStateJson(stateJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiMoodWeatherBridge && window.MiyukiMoodWeatherBridge.setMoodWeatherState($quoted);"
+  }
 }
 
 @Serializable
@@ -1565,6 +1582,11 @@ class VrmViewportController {
   fun setLumenMirrorConfigJson(configJson: String) {
     currentBackend()?.let { it.setLumenMirrorConfigJson(configJson); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetLumenMirrorConfig(configJson))
+  }
+
+  fun setMoodWeatherStateJson(stateJson: String) {
+    currentBackend()?.let { it.setMoodWeatherStateJson(stateJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetMoodWeatherState(stateJson))
   }
 }
 

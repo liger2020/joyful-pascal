@@ -232,6 +232,13 @@ export const viewerState = {
     microBoosts: { cheekBlush: 0.0, softCatSmile: 0.0, surprised: 0.0 },
   },
 
+  // C14 Mood Weather Engine state
+  moodWeatherActive: false,
+  moodWeatherBounceTint: [1.0, 1.0, 1.0],
+  onStepMoodWeatherFn: null,
+  onWeatherPresetChangedFn: null,
+  onMoodWeatherArOrThermalChangedFn: null,
+
   // Group dance squad state
   groupDance: {
     isActive: false,

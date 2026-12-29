@@ -208,11 +208,16 @@ namespace JoyfulPascal.Mobile
                 case "setLumenMirrorConfig":
                     _bootstrap.SetLumenMirrorConfigJson(env.strArg);
                     break;
+                case "setWeatherPreset":
+                    _bootstrap.SetWeatherPreset(env.strArg);
+                    break;
+                case "setMoodWeatherState":
+                    _bootstrap.SetMoodWeatherStateJson(env.strArg);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":
                 case "resetBodyMorphs":
-                case "setWeatherPreset":
                 case "setTheme":
                 case "setGroupDanceSquad":
                 case "setGroupFormation":

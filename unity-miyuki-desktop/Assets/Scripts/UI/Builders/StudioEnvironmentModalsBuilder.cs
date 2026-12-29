@@ -158,6 +158,9 @@ namespace JoyfulPascal.Desktop.UI
                 ("Cherry Blossoms", "Cherry Blossoms"), ("Shooting Stars", "Shooting Stars"), ("Fireworks", "Fireworks")
             }, 3, DesktopUiTheme.TextPrimary, view.EnvWeatherButtons);
 
+            view.VisualLabView = view.VisualLabView ?? new VisualLabUiView();
+            StudioMoodWeatherBuilder.BuildMoodWeatherCard(content, theme, view.VisualLabView.MoodWeatherView);
+
             DesktopUiTheme.CreateText("BackdropHdr", content, theme, "Backdrop Preset", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]
             {

@@ -18,6 +18,25 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class MoodWeatherAudioOverlay(
+  val rainOffset: Float = 0f,
+  val snowOffset: Float = 0f,
+  val chimesOffset: Float = 0f,
+  val nightOffset: Float = 0f,
+  val padWarmth01: Float = 0f
+) {
+  val hasAnyAudio: Boolean
+    get() = rainOffset > 0.005f || snowOffset > 0.005f || chimesOffset > 0.005f || nightOffset > 0.005f
+
+  fun sanitized(): MoodWeatherAudioOverlay = MoodWeatherAudioOverlay(
+    rainOffset = if (!rainOffset.isFinite()) 0f else rainOffset.coerceIn(0f, 1f),
+    snowOffset = if (!snowOffset.isFinite()) 0f else snowOffset.coerceIn(0f, 1f),
+    chimesOffset = if (!chimesOffset.isFinite()) 0f else chimesOffset.coerceIn(0f, 1f),
+    nightOffset = if (!nightOffset.isFinite()) 0f else nightOffset.coerceIn(0f, 1f),
+    padWarmth01 = if (!padWarmth01.isFinite()) 0f else padWarmth01.coerceIn(0f, 1f)
+  )
+}
+
 data class SoundscapeTrackMeta(
   val id: String,
   val title: String,
@@ -81,6 +100,12 @@ object SoundscapePcmSynthesizer {
     var chimeEnvelope: Float = 0f
     var chimeFreq: Float = 1318.51f
     var currentDuckGain: Float = 1.0f
+    var musicWarmLp: Float = 0f
+    var curRainOffset: Float = 0f
+    var curSnowOffset: Float = 0f
+    var curChimesOffset: Float = 0f
+    var curNightOffset: Float = 0f
+    var curPadWarmth: Float = 0f
 
     fun nextFloatSigned(): Float {
       rngState = rngState * 6364136223846793005L + 1442695040888963407L
@@ -94,29 +119,54 @@ object SoundscapePcmSynthesizer {
     settings: SoundscapeSettings,
     targetDucking: Boolean,
     state: SynthState = SynthState(),
-    immediateDuck: Boolean = false
+    immediateDuck: Boolean = false,
+    moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
   ): Float {
     val master = settings.masterVolume.coerceIn(0f, 1f)
-    val rainVol = settings.rainVolume.coerceIn(0f, 1f)
-    val snowVol = settings.snowWindVolume.coerceIn(0f, 1f)
-    val chimesVol = settings.windChimesVolume.coerceIn(0f, 1f)
-    val nightVol = settings.nightAmbienceVolume.coerceIn(0f, 1f)
+    val baseRain = settings.rainVolume.coerceIn(0f, 1f)
+    val baseSnow = settings.snowWindVolume.coerceIn(0f, 1f)
+    val baseChimes = settings.windChimesVolume.coerceIn(0f, 1f)
+    val baseNight = settings.nightAmbienceVolume.coerceIn(0f, 1f)
+    val safeOverlay = moodOverlay.sanitized()
+    // ~2.0 s smooth fade across 22,050 Hz PCM frames without abrupt audio clicks
+    val overlayStep = if (immediateDuck) 1.0f else 0.00002f
     val targetDuck = if (targetDucking) DUCK_GAIN_DURING_SPEECH else 1.0f
     val duckStep = if (immediateDuck) 1.0f else 0.0018f
 
     for (i in outSamples.indices) {
       if (immediateDuck) {
         state.currentDuckGain = targetDuck
+        state.curRainOffset = safeOverlay.rainOffset
+        state.curSnowOffset = safeOverlay.snowOffset
+        state.curChimesOffset = safeOverlay.chimesOffset
+        state.curNightOffset = safeOverlay.nightOffset
+        state.curPadWarmth = safeOverlay.padWarmth01
       } else {
         val diff = targetDuck - state.currentDuckGain
         state.currentDuckGain += diff.coerceIn(-duckStep, duckStep)
+        state.curRainOffset += (safeOverlay.rainOffset - state.curRainOffset).coerceIn(-overlayStep, overlayStep)
+        state.curSnowOffset += (safeOverlay.snowOffset - state.curSnowOffset).coerceIn(-overlayStep, overlayStep)
+        state.curChimesOffset += (safeOverlay.chimesOffset - state.curChimesOffset).coerceIn(-overlayStep, overlayStep)
+        state.curNightOffset += (safeOverlay.nightOffset - state.curNightOffset).coerceIn(-overlayStep, overlayStep)
+        state.curPadWarmth += (safeOverlay.padWarmth01 - state.curPadWarmth).coerceIn(-overlayStep, overlayStep)
       }
 
+      val rainVol = (baseRain + state.curRainOffset).coerceIn(0f, 1f)
+      val snowVol = (baseSnow + state.curSnowOffset).coerceIn(0f, 1f)
+      val chimesVol = (baseChimes + state.curChimesOffset).coerceIn(0f, 1f)
+      val nightVol = (baseNight + state.curNightOffset).coerceIn(0f, 1f)
+
       val t = state.sampleIndex.toDouble() / SAMPLE_RATE.toDouble()
-      val musicSample = if (settings.isPlaying && master > 0.0001f) {
+      val rawMusic = if (settings.isPlaying && master > 0.0001f) {
         synthesizeTrackSample(settings.activeTrackId, t, state) * master
       } else {
         0f
+      }
+      val musicSample = if (state.curPadWarmth > 0.05f) {
+        state.musicWarmLp = state.musicWarmLp * 0.72f + rawMusic * 0.28f
+        rawMusic * (1f - state.curPadWarmth * 0.35f) + state.musicWarmLp * (state.curPadWarmth * 0.35f)
+      } else {
+        rawMusic
       }
 
       var ambientSample = 0f
@@ -212,6 +262,7 @@ class MiyukiSoundscapeEngine(
   private val synthState = SoundscapePcmSynthesizer.SynthState()
   @Volatile private var isDuckingFlag: Boolean = false
   @Volatile private var isShutdown: Boolean = false
+  @Volatile private var moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
   private var playbackJob: Job? = null
 
   init {
@@ -284,6 +335,22 @@ class MiyukiSoundscapeEngine(
     }
   }
 
+  fun currentMoodOverlay(): MoodWeatherAudioOverlay = moodOverlay
+
+  fun setMoodWeatherAudioOverlay(overlay: MoodWeatherAudioOverlay) {
+    val safe = overlay.sanitized()
+    moodOverlay = safe
+    if (shouldRunAudioLoop(_uiState.value.settings)) {
+      startPlaybackLoopIfNeeded()
+    } else {
+      stopPlaybackLoop()
+    }
+  }
+
+  fun clearMoodWeatherAudioOverlay() {
+    setMoodWeatherAudioOverlay(MoodWeatherAudioOverlay())
+  }
+
   fun shutdown() {
     isShutdown = true
     stopPlaybackLoop()
@@ -293,7 +360,8 @@ class MiyukiSoundscapeEngine(
     val hasAmbient = s.rainVolume > 0.005f ||
       s.snowWindVolume > 0.005f ||
       s.windChimesVolume > 0.005f ||
-      s.nightAmbienceVolume > 0.005f
+      s.nightAmbienceVolume > 0.005f ||
+      moodOverlay.hasAnyAudio
     return (s.isPlaying && s.masterVolume > 0.005f) || hasAmbient
   }
 
@@ -314,7 +382,8 @@ class MiyukiSoundscapeEngine(
             outSamples = pcmBuffer,
             settings = settings,
             targetDucking = isDuckingFlag,
-            state = synthState
+            state = synthState,
+            moodOverlay = moodOverlay
           )
           _uiState.update { it.copy(currentDuckGain = gain, isDucking = isDuckingFlag) }
           if (audioTrack != null) {
@@ -340,6 +409,11 @@ class MiyukiSoundscapeEngine(
   private fun stopPlaybackLoop() {
     playbackJob?.cancel()
     playbackJob = null
+    synthState.curRainOffset = 0f
+    synthState.curSnowOffset = 0f
+    synthState.curChimesOffset = 0f
+    synthState.curNightOffset = 0f
+    synthState.curPadWarmth = 0f
   }
 
   private fun createAudioTrackOrNull(bufferBytes: Int): AudioTrack? {

@@ -46,6 +46,7 @@ import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.LookDevShaderLabProfile
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.LookDevLabUiState
+import com.joyfulpascal.companion.ui.main.MoodWeatherUiState
 import com.joyfulpascal.companion.ui.main.WardrobeStudioUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -88,7 +89,12 @@ fun StudioAvatarTab(
   onUpdateLookDevProfile: ((LookDevShaderLabProfile) -> LookDevShaderLabProfile) -> Unit = {},
   onRebakeFaceSdf: () -> Unit = {},
   onResetLookDevLab: () -> Unit = {},
-  onSelectLumenMirrorTier: (String) -> Unit = {}
+  onSelectLumenMirrorTier: (String) -> Unit = {},
+  moodWeatherState: MoodWeatherUiState = MoodWeatherUiState(),
+  onToggleMoodWeatherAuto: (Boolean) -> Unit = {},
+  onToggleMoodWeatherLock: (Boolean) -> Unit = {},
+  onPreviewMoodAtmosphere: (String) -> Unit = {},
+  onMoodWeatherIntensityChanged: (Float) -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -202,6 +208,14 @@ fun StudioAvatarTab(
     onRebakeSdf = onRebakeFaceSdf,
     onResetLab = onResetLookDevLab,
     onSelectLumenMirrorTier = onSelectLumenMirrorTier
+  )
+
+  StudioMoodWeatherCard(
+    moodState = moodWeatherState,
+    onToggleAuto = onToggleMoodWeatherAuto,
+    onToggleLock = onToggleMoodWeatherLock,
+    onPreviewPreset = onPreviewMoodAtmosphere,
+    onIntensityChanged = onMoodWeatherIntensityChanged
   )
 
   Surface(

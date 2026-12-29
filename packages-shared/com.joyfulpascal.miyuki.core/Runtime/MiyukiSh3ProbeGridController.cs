@@ -552,6 +552,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (_subscribedToEnvironment || _environmentDirector == null) return;
             _environmentDirector.OnLookStateApplied += HandleLookStateApplied;
+            _environmentDirector.OnWeatherPresetChanged += HandleWeatherPresetChanged;
             _subscribedToEnvironment = true;
         }
 
@@ -559,10 +560,16 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (!_subscribedToEnvironment || _environmentDirector == null) return;
             _environmentDirector.OnLookStateApplied -= HandleLookStateApplied;
+            _environmentDirector.OnWeatherPresetChanged -= HandleWeatherPresetChanged;
             _subscribedToEnvironment = false;
         }
 
         private void HandleLookStateApplied(WorkPeriod _)
+        {
+            _dirtyFullRebuild = true;
+        }
+
+        private void HandleWeatherPresetChanged(WeatherPreset _)
         {
             _dirtyFullRebuild = true;
         }

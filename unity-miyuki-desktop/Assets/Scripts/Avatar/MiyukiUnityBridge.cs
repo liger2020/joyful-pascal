@@ -1866,6 +1866,18 @@ namespace JoyfulPascal.Desktop.Avatar
             EnsureSh3ProbeGridController()?.SetExternalBounceTint(tint, weight);
         }
 
+        public void ApplyMoodWeatherAtmosphere(in MoodWeatherAtmosphereSpec spec, bool immediate = false)
+        {
+            environmentDirector?.ApplyMoodWeatherAtmosphere(in spec, immediate);
+            EnsureSh3ProbeGridController()?.SetExternalBounceTint(spec.BounceTint, 0.72f);
+        }
+
+        public void ClearMoodWeatherAtmosphere(bool immediate = false, bool restoreWeather = true)
+        {
+            environmentDirector?.ClearMoodWeatherAtmosphere(immediate, restoreWeather);
+            EnsureSh3ProbeGridController()?.SetExternalBounceTint(Color.white, 0f);
+        }
+
         private void EnsureLookDevAppliedToActiveAvatarRoot()
         {
             GameObject curRoot = AvatarRoot;

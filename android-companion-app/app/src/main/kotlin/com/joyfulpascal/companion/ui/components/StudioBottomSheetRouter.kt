@@ -78,6 +78,7 @@ fun StudioBottomSheetModal(
   val photoWallState by viewModel.photoWall.state.collectAsStateWithLifecycle()
   val wardrobeState by viewModel.wardrobe.state.collectAsStateWithLifecycle()
   val lookDevLabState by viewModel.lookDevLab.state.collectAsStateWithLifecycle()
+  val moodWeatherState by viewModel.moodWeather.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   val scrapbookState by viewModel.scrapbook.state.collectAsStateWithLifecycle()
   val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
@@ -161,7 +162,12 @@ fun StudioBottomSheetModal(
           onUpdateLookDevProfile = viewModel.lookDevLab::updateProfile,
           onRebakeFaceSdf = viewModel.lookDevLab::rebakeFaceSdf,
           onResetLookDevLab = viewModel.lookDevLab::resetToCalibrated,
-          onSelectLumenMirrorTier = viewModel.lookDevLab::setLumenMirrorTier
+          onSelectLumenMirrorTier = viewModel.lookDevLab::setLumenMirrorTier,
+          moodWeatherState = moodWeatherState,
+          onToggleMoodWeatherAuto = viewModel.moodWeather::setAutoEnabled,
+          onToggleMoodWeatherLock = { viewModel.moodWeather.setManualStageLock(it) },
+          onPreviewMoodAtmosphere = { viewModel.moodWeather.previewPreset(it) },
+          onMoodWeatherIntensityChanged = viewModel.moodWeather::setIntensityScale
         )
         1 -> StudioRigTab(
           state = state,

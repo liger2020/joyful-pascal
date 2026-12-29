@@ -921,6 +921,9 @@ export function animate(nowMs) {
   const dt = Math.min(clock.getDelta(), 0.1);
   updateProceduralAnimation(dt);
   updateDeskPhotoWallPulse(dt);
+  if (typeof viewerState.onStepMoodWeatherFn === 'function') {
+    viewerState.onStepMoodWeatherFn(dt);
+  }
   updateContactShadows();
   if (sceneContext.controls) {
     sceneContext.controls.update();

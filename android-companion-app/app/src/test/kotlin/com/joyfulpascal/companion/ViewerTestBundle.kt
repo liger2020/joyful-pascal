@@ -29,6 +29,7 @@ object ViewerTestBundle {
     "holoChalkBoard.js",
     "lookDevLab.js",
     "lumenMirrorLight.js",
+    "moodWeather.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

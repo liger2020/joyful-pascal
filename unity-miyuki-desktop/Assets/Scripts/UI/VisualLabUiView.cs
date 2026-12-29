@@ -56,5 +56,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Import Calibration modal 1-click Face SDF re-bake button
         public Button ImportCalibRebakeSdfButton;
+
+        // Round 1 (#42 / C14) Mood Weather Engine card inside Environment modal
+        public readonly MoodWeatherUiView MoodWeatherView = new MoodWeatherUiView();
     }
 }

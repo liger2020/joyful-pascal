@@ -331,6 +331,10 @@ namespace JoyfulPascal.Desktop.UI
                 if (_ctx.CompanionSettings != null) _ctx.CompanionSettings.workPeriod = normalized;
                 _ctx.Bridge?.SetWorkPeriod(normalized, immediate: false);
                 _ctx.SaveCompanionSettings();
+                if (_ctx.CompanionContext != null && _ctx.CompanionContext.TryGetService(out Behavior.MoodWeatherEngineService mw))
+                {
+                    mw.NotifyManualEnvironmentOverride("Work Period");
+                }
                 _ctx.UpdateWorkPeriodAndWeatherButtons();
             });
             DesktopUiControllerContext.BindButtonDictionary(view.WeatherPresetButtons, weather =>
@@ -339,6 +343,10 @@ namespace JoyfulPascal.Desktop.UI
                 if (_ctx.CompanionSettings != null) _ctx.CompanionSettings.weatherPreset = normalized;
                 _ctx.Bridge?.SetWeatherPreset(normalized, immediate: false);
                 _ctx.SaveCompanionSettings();
+                if (_ctx.CompanionContext != null && _ctx.CompanionContext.TryGetService(out Behavior.MoodWeatherEngineService mw))
+                {
+                    mw.NotifyManualEnvironmentOverride("Weather");
+                }
                 _ctx.UpdateWorkPeriodAndWeatherButtons();
             });
             DesktopUiControllerContext.BindButtonDictionary(view.ActivityButtons, activity => _ctx.Bridge?.SetActivity(activity, syncCamera: true));
