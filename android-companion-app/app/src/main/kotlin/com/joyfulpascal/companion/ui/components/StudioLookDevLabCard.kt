@@ -44,7 +44,8 @@ fun StudioLookDevLabCard(
   onSelectPreset: (String) -> Unit,
   onUpdateProfile: ((LookDevShaderLabProfile) -> LookDevShaderLabProfile) -> Unit,
   onRebakeSdf: () -> Unit,
-  onResetLab: () -> Unit
+  onResetLab: () -> Unit,
+  onSelectLumenMirrorTier: (String) -> Unit = {}
 ) {
   var expanded by rememberSaveable { mutableStateOf(false) }
   val profile = labState.profile
@@ -71,7 +72,7 @@ fun StudioLookDevLabCard(
             color = MintAccent
           )
           Text(
-            text = "SDF: ${labState.sdfSourceLabel} • ${LookDevShaderLabProfile.displayLabel(profile.presetId)}",
+            text = "SDF: ${labState.sdfSourceLabel} • ${LookDevShaderLabProfile.displayLabel(profile.presetId)} • Lumen: ${LookDevShaderLabProfile.lumenTierDisplayLabel(profile.lumenMirrorTier)}",
             fontSize = 11.sp,
             color = TextMuted
           )
@@ -122,6 +123,26 @@ fun StudioLookDevLabCard(
         }
         LabSliderRow("Blush Boost", profile.blushBoost, 0.0f..1.5f, "%.2f") { v ->
           onUpdateProfile { it.copy(blushBoost = v) }
+        }
+
+        Text(
+          text = "Lumen Mirror Light (SH3 + Cel)",
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = MintAccent
+        )
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          LookDevShaderLabProfile.ORDERED_LUMEN_TIERS.forEach { tierId ->
+            FilterChip(
+              selected = profile.lumenMirrorTier.equals(tierId, ignoreCase = true),
+              onClick = { onSelectLumenMirrorTier(tierId) },
+              label = { Text(LookDevShaderLabProfile.lumenTierDisplayLabel(tierId), fontSize = 11.sp) }
+            )
+          }
         }
 
         Row(

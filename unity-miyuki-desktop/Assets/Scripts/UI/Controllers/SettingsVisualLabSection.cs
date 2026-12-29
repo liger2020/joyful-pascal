@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using JoyfulPascal.Desktop.AI;
+using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
@@ -43,6 +45,7 @@ namespace JoyfulPascal.Desktop.UI
             lab.ResetButton?.onClick.AddListener(OnResetClicked);
 
             DesktopUiControllerContext.BindButtonDictionary(lab.PresetButtons, OnPresetClicked);
+            DesktopUiControllerContext.BindButtonDictionary(lab.LumenTierButtons, OnLumenTierClicked);
 
             lab.SdfSoftnessSlider?.onValueChanged.AddListener(_ => OnSliderChanged());
             lab.CoralSssSlider?.onValueChanged.AddListener(_ => OnSliderChanged());
@@ -58,12 +61,27 @@ namespace JoyfulPascal.Desktop.UI
             {
                 _ctx.LookDevShaderLabService.ProfileChanged += HandleServiceProfileChanged;
             }
+            if (_ctx?.EventBus != null)
+            {
+                _ctx.EventBus.Subscribe<LongevityStateChangedEvent>(HandleLongevityStateChanged);
+                _ctx.EventBus.Subscribe<VramBudgetChangedEvent>(HandleVramBudgetChanged);
+            }
 
             SetExpanded(false);
             SyncControls();
         }
 
         private void HandleServiceProfileChanged(LookDevShaderLabProfile _)
+        {
+            SyncControls();
+        }
+
+        private void HandleLongevityStateChanged(LongevityStateChangedEvent _)
+        {
+            SyncControls();
+        }
+
+        private void HandleVramBudgetChanged(VramBudgetChangedEvent _)
         {
             SyncControls();
         }
@@ -83,6 +101,11 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx?.LookDevShaderLabService != null)
             {
                 _ctx.LookDevShaderLabService.ProfileChanged -= HandleServiceProfileChanged;
+            }
+            if (_ctx?.EventBus != null)
+            {
+                _ctx.EventBus.Unsubscribe<LongevityStateChangedEvent>(HandleLongevityStateChanged);
+                _ctx.EventBus.Unsubscribe<VramBudgetChangedEvent>(HandleVramBudgetChanged);
             }
             FlushPendingDiskSave();
         }
@@ -158,6 +181,33 @@ namespace JoyfulPascal.Desktop.UI
                         img.color = active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
                     }
                 }
+
+                foreach (var kv in lab.LumenTierButtons)
+                {
+                    if (kv.Value == null) continue;
+                    bool active = string.Equals(kv.Key, profile.lumenMirrorTier, StringComparison.OrdinalIgnoreCase);
+                    Image img = kv.Value.GetComponent<Image>();
+                    if (img != null)
+                    {
+                        img.color = active ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+                    }
+                }
+
+                if (lab.LumenStatusText != null)
+                {
+                    MiyukiSh3ProbeGridController probeCtrl = _ctx?.Bridge?.Sh3ProbeGridController;
+                    if (probeCtrl != null)
+                    {
+                        LumenMirrorTierSpec spec = probeCtrl.ActiveSpec;
+                        string ssgiLabel = spec.SsgiEnabled ? $"SSGI {spec.SsgiRayCount}t" : "No SSGI";
+                        lab.LumenStatusText.text =
+                            $"Lumen Mirror: {LumenMirrorLightMath.ToDisplayLabel(spec.EffectiveTier)} • {spec.ProbeCount} SH3 • {ssgiLabel}";
+                    }
+                    else
+                    {
+                        lab.LumenStatusText.text = $"Lumen Mirror: {profile.lumenMirrorTier}";
+                    }
+                }
             }
             finally
             {
@@ -184,6 +234,21 @@ namespace JoyfulPascal.Desktop.UI
             }
             SyncControls();
             SetStatus($"Applied preset: {LookDevShaderLabPresetCatalog.GetDisplayLabel(applied.presetId)}");
+        }
+
+        private void OnLumenTierClicked(string tierName)
+        {
+            if (_ctx == null || _suppressLocalEvents) return;
+            if (_ctx.LookDevShaderLabService != null)
+            {
+                _ctx.LookDevShaderLabService.SetLumenMirrorTier(tierName, persist: true);
+            }
+            else
+            {
+                _ctx.Bridge?.SetLumenMirrorTier(tierName);
+            }
+            SyncControls();
+            SetStatus($"Lumen Mirror Light tier: {tierName}");
         }
 
         private void OnResetClicked()
@@ -251,7 +316,7 @@ namespace JoyfulPascal.Desktop.UI
                 blushBoost = lab.BlushBoostSlider != null ? lab.BlushBoostSlider.value : 0.25f,
                 lumenMirrorTier = _ctx.LookDevShaderLabService != null
                     ? _ctx.LookDevShaderLabService.CurrentProfile.lumenMirrorTier
-                    : "Auto"
+                    : (_ctx.Bridge?.ActiveLookDevProfile?.lumenMirrorTier ?? "Auto")
             };
 
             if (_ctx.LookDevShaderLabService != null)

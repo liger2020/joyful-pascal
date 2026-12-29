@@ -356,6 +356,9 @@ export function createCompanionBridge() {
       }
       applyEnvironmentPreset(preset);
       syncHoloChalkBoardVisibility();
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
+      }
     },
 
     setLookAtTarget(normX, normY, active) {
@@ -387,6 +390,9 @@ export function createCompanionBridge() {
         );
       }
       syncHoloChalkBoardVisibility();
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
+      }
     },
 
     setOutline(enabled) {
@@ -436,6 +442,9 @@ export function createCompanionBridge() {
 
     setWorkPeriod(period) {
       applyWorkPeriodMood(period);
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
+      }
     },
 
     setWeatherPreset(preset) {
@@ -496,6 +505,9 @@ export function createCompanionBridge() {
       recomputeLightingGoal();
       if (viewerState.resolvedRenderProfile === 'SemiRealisticPBR') {
         ensurePbrEnvironment(false);
+      }
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
       }
     },
 
@@ -661,6 +673,9 @@ export function createCompanionBridge() {
       ) {
         viewerState.lightGoalState = computeEffectiveLightingState(viewerState.baseEnvironmentLighting);
       }
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
+      }
     },
 
     loadGaussianSplat(url) {
@@ -668,6 +683,9 @@ export function createCompanionBridge() {
         if (ok) {
           recomputeLightingGoal();
           ensurePbrEnvironment(false);
+          if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+            viewerState.onLumenMirrorRefreshFn();
+          }
         }
         return ok;
       });
@@ -677,6 +695,9 @@ export function createCompanionBridge() {
       clearGaussianSplat();
       recomputeLightingGoal();
       ensurePbrEnvironment(false);
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
+      }
     },
 
     setPerformanceTier(tier) {
@@ -697,6 +718,9 @@ export function createCompanionBridge() {
       applyDeskPhotoWallThermalProfile();
       applyWardrobeStudioThermalProfile();
       applyHoloChalkThermalProfile();
+      if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+        viewerState.onLumenMirrorRefreshFn();
+      }
       if (!profile.gestureMirrorAllowed) {
         clearLivePose();
       }

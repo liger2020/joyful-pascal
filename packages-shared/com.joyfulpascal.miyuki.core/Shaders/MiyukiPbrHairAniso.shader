@@ -39,7 +39,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
             ZTest LEqual
 
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -208,7 +208,7 @@ Shader "JoyfulPascal/SemiRealisticHairAniso"
 
                 // Hair-specific IBL: calibrated irradiance + Forward+ clustered probe sheen
                 half ao = SampleMiyukiSsao(screenUV, 0.35h);
-                half3 shIbl = EvaluateCalibratedPbrIrradiance(N) * baseTex.rgb * (0.78h * _IblIntensity * ao);
+                half3 shIbl = (EvaluateCalibratedPbrIrradiance(N) + EvaluateMiyukiPbrLumenBounce(input.positionWS, N, screenUV, 1.0h)) * baseTex.rgb * (0.78h * _IblIntensity * ao);
                 float3 R = reflect(-V, N);
                 half3 envSpec = GlossyEnvironmentReflection((half3)R, input.positionWS, 0.60h, ao, screenUV);
                 half3 hairSheenIbl = envSpec * lerp(baseTex.rgb, half3(0.76h, 0.84h, 1.0h), 0.24h) * (0.15h * _IblIntensity);

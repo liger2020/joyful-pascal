@@ -24,6 +24,8 @@ namespace JoyfulPascal.Desktop.UI
         public Button ResetButton;
 
         public readonly Dictionary<string, Button> PresetButtons = new Dictionary<string, Button>();
+        public readonly Dictionary<string, Button> LumenTierButtons = new Dictionary<string, Button>();
+        public TextMeshProUGUI LumenStatusText;
 
         public Slider SdfSoftnessSlider;
         public TextMeshProUGUI SdfSoftnessValueText;

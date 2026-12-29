@@ -13,6 +13,19 @@ MonoBehaviour:
   m_Name: MiyukiKawaseBlurRenderFeature
   m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiKawaseBlurRenderFeature
   m_Active: 1
+--- !u!114 &-4891372142165974427
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 958a4a515f4786e44806db8b0c909cb6, type: 3}
+  m_Name: MiyukiLumenMirrorRenderFeature
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiLumenMirrorRenderFeature
+  m_Active: 1
 --- !u!114 &11400000
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -43,7 +56,8 @@ MonoBehaviour:
   - {fileID: 2641818877761534877}
   - {fileID: 5800798440507592709}
   - {fileID: -7045990868392642106}
-  m_RendererFeatureMap: ad6b866f10d7b46cd32eda1e66f2d6539dbbe5b945a0a9240550189c72938050c679cfeea29c379el
+  - {fileID: -4891372142165974427}
+  m_RendererFeatureMap: ad6b866f10d7b46cd32eda1e66f2d6539dbbe5b945a0a9240550189c72938050c679cfeea29c379e65a2f4c9f35a1ebcl
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
   m_PrepassLayerMask:

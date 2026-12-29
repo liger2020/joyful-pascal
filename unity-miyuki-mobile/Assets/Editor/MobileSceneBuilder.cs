@@ -1,4 +1,5 @@
 using System.IO;
+using JoyfulPascal.Miyuki.Core;
 using JoyfulPascal.Mobile;
 using UnityEditor;
 using UnityEditor.Build;
@@ -40,10 +41,65 @@ namespace JoyfulPascal.Mobile.Editor
         public static void BuildAndConfigureMobileProject()
         {
             ConfigureAndroidPlayerSettings();
+            EnsureMobileRendererFeatures();
             BuildMobileCompanionScene();
             VerifyCoreShadersResolve();
             AssetDatabase.SaveAssets();
             Debug.Log("[MobileSceneBuilder] unity-miyuki-mobile configured and MobileCompanion.unity saved cleanly.");
+        }
+
+        public static void EnsureMobileRendererFeatures()
+        {
+            var mobileRpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/Mobile_RPAsset.asset");
+            if (mobileRpAsset != null)
+            {
+                bool dirty = false;
+                if (!mobileRpAsset.supportsCameraOpaqueTexture) { mobileRpAsset.supportsCameraOpaqueTexture = true; dirty = true; }
+                if (!mobileRpAsset.supportsCameraDepthTexture) { mobileRpAsset.supportsCameraDepthTexture = true; dirty = true; }
+                if (dirty) EditorUtility.SetDirty(mobileRpAsset);
+            }
+
+            const string rendererPath = "Assets/Settings/Mobile_Renderer.asset";
+            var rendererData = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(rendererPath);
+            if (rendererData == null) return;
+
+            bool hasLumenMirror = false;
+            if (rendererData.rendererFeatures != null)
+            {
+                foreach (var f in rendererData.rendererFeatures)
+                {
+                    if (f is MiyukiLumenMirrorRenderFeature) hasLumenMirror = true;
+                }
+            }
+
+            if (!hasLumenMirror)
+            {
+                var feature = ScriptableObject.CreateInstance<MiyukiLumenMirrorRenderFeature>();
+                feature.name = "MiyukiLumenMirrorRenderFeature";
+                feature.SetActive(true);
+                AssetDatabase.AddObjectToAsset(feature, rendererData);
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out _, out long localId);
+
+                var so = new SerializedObject(rendererData);
+                SerializedProperty featuresProp = so.FindProperty("m_RendererFeatures");
+                SerializedProperty mapProp = so.FindProperty("m_RendererFeatureMap");
+                if (featuresProp != null && featuresProp.isArray)
+                {
+                    int idx = featuresProp.arraySize;
+                    featuresProp.InsertArrayElementAtIndex(idx);
+                    featuresProp.GetArrayElementAtIndex(idx).objectReferenceValue = feature;
+                }
+                if (mapProp != null && mapProp.isArray)
+                {
+                    int idx = mapProp.arraySize;
+                    mapProp.InsertArrayElementAtIndex(idx);
+                    mapProp.GetArrayElementAtIndex(idx).longValue = localId;
+                }
+                so.ApplyModifiedPropertiesWithoutUndo();
+                rendererData.SetDirty();
+                EditorUtility.SetDirty(rendererData);
+                AssetDatabase.SaveAssets();
+            }
         }
 
         public static void ConfigureAndroidPlayerSettings()

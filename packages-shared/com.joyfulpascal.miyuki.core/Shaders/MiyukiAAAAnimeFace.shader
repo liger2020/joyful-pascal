@@ -53,7 +53,7 @@ Shader "JoyfulPascal/AAAAnimeFace"
             ZTest LEqual
 
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -266,7 +266,9 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 half3 shEq = (SampleSH(float3(0, 1, 0)) + SampleSH(float3(0, -1, 0))) * 0.5h;
                 half3 indirect = lerp(sh, shEq, _GiEqualization);
                 half3 directLight = lerp(mainLight.color, max(mainLight.color, half3(0.78h, 0.80h, 0.88h)), _MiyukiCharKeyDir.w * 0.55h);
-                half3 roomBounce = _MiyukiFillColor.rgb * 0.44h;
+                // F6 Lumen Mirror Light: evaluate face SH3 strictly with horizon-clamped proxyN (never raw cheek normals)
+                half3 lumenBounce = EvaluateMiyukiAnimeLumenBounce(input.positionWS, proxyN, screenUV);
+                half3 roomBounce = _MiyukiFillColor.rgb * 0.44h + lumenBounce;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
@@ -288,7 +290,7 @@ Shader "JoyfulPascal/AAAAnimeFace"
                 LIGHT_LOOP_END
                 #endif
 
-                half3 col = surfaceCol * (directLight * 0.72h + indirect * 0.64h + min(roomBounce, half3(0.45h, 0.40h, 0.36h)));
+                half3 col = surfaceCol * (directLight * 0.72h + indirect * 0.64h + min(roomBounce, half3(0.46h, 0.42h, 0.42h)));
 
                 col += EvaluateDepthRejectedSilhouetteRim(input.pos, N, V, L_raw, _RimColor.rgb, _RimFresnelPower, _RimLift, 2.0h);
 

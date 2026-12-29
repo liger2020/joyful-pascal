@@ -3,6 +3,7 @@
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "./MiyukiLumenMirrorCommon.hlsl"
 
 inline half3 UnpackNormalScaleSafe(half4 packedNormal, half bumpScale)
 {
@@ -203,7 +204,7 @@ inline half3 EvaluatePbrIbl(
     float3 F = MiyukiFresnelSchlickRoughness(F0, ndotv, roughness);
     float3 kD = (1.0 - F) * (1.0 - metallic);
 
-    half3 irradiance = EvaluateCalibratedPbrIrradiance(N);
+    half3 irradiance = EvaluateCalibratedPbrIrradiance(N) + EvaluateMiyukiPbrLumenBounce(positionWS, N, normalizedScreenSpaceUV, 1.0h);
     half3 diffuseIbl = (half3)kD * albedo * irradiance * occlusion;
 
     float3 R = reflect(-V, N);

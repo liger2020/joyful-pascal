@@ -246,6 +246,41 @@ namespace JoyfulPascal.Desktop.UI
                 TextAlignmentOptions.MidlineLeft,
                 wrap: true);
 
+            DesktopUiTheme.CreateText(
+                "VisualLabLumenHdr",
+                body,
+                theme,
+                "Lumen Mirror Light (SH3 + SSGI-Lite)",
+                10f,
+                DesktopUiTheme.AccentCyan,
+                TextAlignmentOptions.MidlineLeft,
+                FontStyles.Bold);
+
+            UiBuilderPrimitives.AddButtonRows(
+                body,
+                theme,
+                new[]
+                {
+                    ("Auto", "Auto"),
+                    ("Ultra", "Ultra12Gb"),
+                    ("Balanced", "Balanced8Gb"),
+                    ("Compact", "Compact6Gb"),
+                    ("Off", "EcoOff")
+                },
+                3,
+                DesktopUiTheme.TextPrimary,
+                lab.LumenTierButtons);
+
+            lab.LumenStatusText = DesktopUiTheme.CreateText(
+                "VisualLabLumenStatus",
+                body,
+                theme,
+                "Lumen Mirror: Auto",
+                9.5f,
+                DesktopUiTheme.TextMuted,
+                TextAlignmentOptions.MidlineLeft,
+                wrap: true);
+
             body.gameObject.SetActive(false);
         }
     }

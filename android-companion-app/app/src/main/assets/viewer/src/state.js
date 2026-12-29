@@ -194,6 +194,8 @@ export const viewerState = {
   onLookDevRenderStyleRefreshFn: null,
   onStepLookDevMicroDetailFn: null,
   onLumenMirrorConfigChangedFn: null,
+  onLumenMirrorRefreshFn: null,
+  onStepLumenMirrorFn: null,
   wardrobeDeskChairCollidersEnabled: true,
 
   // AR Desk tap-to-walk state

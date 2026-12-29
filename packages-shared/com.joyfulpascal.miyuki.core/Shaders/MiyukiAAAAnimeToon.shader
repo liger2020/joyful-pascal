@@ -66,7 +66,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
             ZTest LEqual
 
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -293,7 +293,8 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 half3 shEq = (SampleSH(float3(0, 1, 0)) + SampleSH(float3(0, -1, 0))) * 0.5h;
                 half3 indirect = lerp(sh, shEq, _GiEqualization);
                 half3 directLight = lerp(mainLight.color, max(mainLight.color, half3(0.76h, 0.78h, 0.86h)), _MiyukiCharKeyDir.w * 0.55h);
-                half3 roomBounce = _MiyukiFillColor.rgb * 0.40h;
+                half3 lumenBounce = EvaluateMiyukiAnimeLumenBounce(input.positionWS, N, GetNormalizedScreenSpaceUV(input.pos));
+                half3 roomBounce = _MiyukiFillColor.rgb * 0.40h + lumenBounce;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
@@ -315,7 +316,7 @@ Shader "JoyfulPascal/AAAAnimeToon"
                 LIGHT_LOOP_END
                 #endif
 
-                half3 col = surfaceCol * (directLight * 0.78h + indirect * 0.64h + min(roomBounce, half3(0.45h, 0.40h, 0.36h)));
+                half3 col = surfaceCol * (directLight * 0.78h + indirect * 0.64h + min(roomBounce, half3(0.46h, 0.42h, 0.42h)));
 
                 col += _EmissionColor.rgb;
                 col += EvaluateDepthRejectedSilhouetteRim(input.pos, N, V, L_raw, _RimColor.rgb, _RimFresnelPower, _RimLift, 1.9h) * _BackRimBoost;

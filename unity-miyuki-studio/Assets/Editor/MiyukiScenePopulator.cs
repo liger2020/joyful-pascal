@@ -530,7 +530,7 @@ namespace JoyfulPascal.Companion.Editor
             ConfigureGlbImporter(DanceAnimationsGlbPath);
         }
 
-        private static void EnsureMiyukiRendererFeatures()
+        public static void EnsureMiyukiRendererFeatures()
         {
             var pcRpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
             if (pcRpAsset != null)
@@ -557,6 +557,7 @@ namespace JoyfulPascal.Companion.Editor
                 bool hasOutline = false;
                 bool hasOverlaySsaa = false;
                 bool hasKawaseBlur = false;
+                bool hasLumenMirror = false;
                 if (rendererData.rendererFeatures != null)
                 {
                     foreach (var f in rendererData.rendererFeatures)
@@ -565,6 +566,7 @@ namespace JoyfulPascal.Companion.Editor
                         if (f is MiyukiOutlineRenderFeature) hasOutline = true;
                         if (f is MiyukiOverlaySsaaRenderFeature) hasOverlaySsaa = true;
                         if (f is MiyukiKawaseBlurRenderFeature) hasKawaseBlur = true;
+                        if (f is MiyukiLumenMirrorRenderFeature) hasLumenMirror = true;
                     }
                 }
 
@@ -575,6 +577,10 @@ namespace JoyfulPascal.Companion.Editor
                 if (!hasOutline)
                 {
                     AddRendererFeatureSubAsset<MiyukiOutlineRenderFeature>(rendererData, "MiyukiOutlineRenderFeature");
+                }
+                if (!hasLumenMirror)
+                {
+                    AddRendererFeatureSubAsset<MiyukiLumenMirrorRenderFeature>(rendererData, "MiyukiLumenMirrorRenderFeature");
                 }
                 if (!hasKawaseBlur)
                 {

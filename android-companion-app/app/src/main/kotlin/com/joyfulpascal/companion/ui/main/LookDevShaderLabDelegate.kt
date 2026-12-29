@@ -90,8 +90,15 @@ class LookDevShaderLabDelegate(
 
   fun setLumenMirrorTier(tier: String) {
     val norm = LookDevShaderLabProfile.normalizeLumenTier(tier)
-    val next = _state.value.profile.copy(lumenMirrorTier = norm)
-    applyAndPersist(next, "Lumen Mirror tier: $norm", debounceMs = 0L)
+    val next = LookDevShaderLabProfile.sanitize(_state.value.profile.copy(lumenMirrorTier = norm))
+    _state.update {
+      it.copy(
+        profile = next,
+        statusMessage = "Lumen Mirror tier: ${LookDevShaderLabProfile.lumenTierDisplayLabel(norm)}"
+      )
+    }
+    viewportController.setLumenMirrorConfigJson("""{"tier":"$norm","enabled":${norm != "EcoOff"}}""")
+    schedulePersist(next, debounceMs = 0L)
   }
 
   private fun applyAndPersist(profile: LookDevShaderLabProfile, message: String, debounceMs: Long) {

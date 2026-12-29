@@ -741,4 +741,7 @@ export function applyRenderStyleProfile(mode) {
   if (typeof viewerState.onLookDevRenderStyleRefreshFn === 'function') {
     viewerState.onLookDevRenderStyleRefreshFn();
   }
+  if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+    viewerState.onLumenMirrorRefreshFn();
+  }
 }

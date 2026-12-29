@@ -70,12 +70,14 @@ namespace JoyfulPascal.Desktop.Storage
             {
                 SaveProfileToDisk(_profile);
             }
+            _bridge?.SetLumenMirrorTier(_profile.lumenMirrorTier);
             ProfileChanged?.Invoke(_profile.Clone());
         }
 
         public int ReapplyToBridge()
         {
             if (_bridge == null) return 0;
+            _bridge.SetLumenMirrorTier(_profile.lumenMirrorTier);
             return _bridge.ApplyLookDevShaderLabProfile(_profile);
         }
 

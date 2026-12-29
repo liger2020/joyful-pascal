@@ -42,7 +42,8 @@ MonoBehaviour:
   - {fileID: 5054617179613189951}
   - {fileID: 5537823418310598333}
   - {fileID: 2686850465858291574}
-  m_RendererFeatureMap: 94cc5f73d64e3af03f576e5a8b9b2546bd1e3eed0e4dda4c7687135e439c4925l
+  - {fileID: 8448468562262380571}
+  m_RendererFeatureMap: 94cc5f73d64e3af03f576e5a8b9b2546bd1e3eed0e4dda4c7687135e439c49251b50b43d65fd3e75l
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
   m_PrepassLayerMask:
@@ -108,4 +109,17 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 59526ed2f72788147a5e1f3663369374, type: 3}
   m_Name: MiyukiOverlaySsaaRenderFeature
   m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiOverlaySsaaRenderFeature
+  m_Active: 1
+--- !u!114 &8448468562262380571
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 958a4a515f4786e44806db8b0c909cb6, type: 3}
+  m_Name: MiyukiLumenMirrorRenderFeature
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiLumenMirrorRenderFeature
   m_Active: 1

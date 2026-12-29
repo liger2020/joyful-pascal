@@ -471,6 +471,8 @@ namespace JoyfulPascal.Desktop
             }
 
             eventBus.Subscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
+            eventBus.Subscribe<LongevityStateChangedEvent>(HandleLongevityStateChanged);
+            eventBus.Subscribe<VramBudgetChangedEvent>(HandleVramBudgetChanged);
 
             var originalUrpScales = new Dictionary<UniversalRenderPipelineAsset, float>();
             if (Application.isPlaying && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset startupUrp)
@@ -570,6 +572,8 @@ namespace JoyfulPascal.Desktop
             if (Context?.EventBus != null)
             {
                 Context.EventBus.Unsubscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
+                Context.EventBus.Unsubscribe<LongevityStateChangedEvent>(HandleLongevityStateChanged);
+                Context.EventBus.Unsubscribe<VramBudgetChangedEvent>(HandleVramBudgetChanged);
             }
 
             if (IsInitialized || _initializedModuleCount > 0)
@@ -751,6 +755,7 @@ namespace JoyfulPascal.Desktop
             WardrobeStudioService?.ApplyPersistedStateToBridge();
             LookDevShaderLabService?.ReapplyToBridge();
             LongevityService?.ApplySettings(desktop);
+            SyncLumenMirrorHardwareHints();
             VoiceSidecarManager?.Configure(
                 VoiceProsodyMapper.ParseLanguage(desktop.voiceLanguage),
                 desktop.autoManageVoiceEngines,
@@ -887,6 +892,28 @@ namespace JoyfulPascal.Desktop
         {
             if (_isShutDown || summary.BondXpAwarded <= 0) return;
             BondAndRoutineService?.RecordInteraction("rhythm_cheer", xpOverride: summary.BondXpAwarded, persistImmediately: true);
+        }
+
+        private void HandleLongevityStateChanged(LongevityStateChangedEvent evt)
+        {
+            SyncLumenMirrorHardwareHints(longevityOverride: evt.Snapshot?.ActiveTier.ToString());
+        }
+
+        private void HandleVramBudgetChanged(VramBudgetChangedEvent evt)
+        {
+            SyncLumenMirrorHardwareHints(vramOverride: evt.Snapshot?.ActiveProfile?.ProfileKind.ToString());
+        }
+
+        private void SyncLumenMirrorHardwareHints(string vramOverride = null, string longevityOverride = null)
+        {
+            if (Context?.Bridge == null) return;
+            string vramName = !string.IsNullOrWhiteSpace(vramOverride)
+                ? vramOverride
+                : (VramBudgetScheduler?.ActiveProfile?.ProfileKind.ToString() ?? "Desktop12Gb");
+            string longevityName = !string.IsNullOrWhiteSpace(longevityOverride)
+                ? longevityOverride
+                : (LongevityService?.GetSnapshot()?.ActiveTier.ToString() ?? "Performance");
+            Context.Bridge.SetLumenMirrorBudgetHints(vramName, longevityName);
         }
 
         private void HandleQuitRequested(CompanionQuitRequestedEvent _)

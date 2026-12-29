@@ -34,7 +34,7 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
             ZTest LEqual
 
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -199,7 +199,7 @@ Shader "JoyfulPascal/SemiRealisticEyeCornea"
                 float ndotv = saturate(dot(N, V));
                 float fresnel = MiyukiFresnelSchlick(corneaF0, ndotv).x;
                 half3 envCatchlight = GlossyEnvironmentReflection((half3)R, input.positionWS, (half)corneaRoughness, 1.0h, screenUV);
-                half3 shGI = EvaluateCalibratedPbrIrradiance(N);
+                half3 shGI = EvaluateCalibratedPbrIrradiance(N) + EvaluateMiyukiPbrLumenBounce(input.positionWS, N, screenUV, 1.0h) * 0.65h;
                 half3 ibl = (albedo * shGI * 0.80h + envCatchlight * (fresnel * effectiveCatchlight * (half)corneaMask)) * _IblIntensity;
 
                 // Dynamic lower-cornea tear meniscus glint driven by ARKit-52 tearMeniscus

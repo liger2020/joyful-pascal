@@ -1,0 +1,348 @@
+{
+  "schema_version": 1,
+  "feature_id": "F6",
+  "description": "Cross-language golden vectors for #35 (F6) Lumen Mirror Light: L2 9-coeff SH3 probe irradiance projection/evaluation, analytical 3-band Anime cel quantizer, <= +/-18% external tint clamping, and F8/U14/Thermal tier matrix.",
+  "sh3_irradiance": {
+    "tolerance": 0.0005,
+    "directional_lights": [
+      {
+        "dir": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "color": [
+          0.4,
+          0.65,
+          1.0
+        ]
+      },
+      {
+        "dir": [
+          0.8,
+          0.3,
+          0.51961524
+        ],
+        "color": [
+          1.0,
+          0.72,
+          0.42
+        ]
+      },
+      {
+        "dir": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "color": [
+          0.45,
+          0.34,
+          0.24
+        ]
+      }
+    ],
+    "eval_normals": [
+      {
+        "name": "up",
+        "normal": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "expected": [
+          0.739063,
+          0.91775,
+          1.197594
+        ]
+      },
+      {
+        "name": "down",
+        "normal": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "expected": [
+          0.489062,
+          0.39175,
+          0.311594
+        ]
+      },
+      {
+        "name": "right_window",
+        "normal": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "expected": [
+          0.873438,
+          0.664313,
+          0.449625
+        ]
+      },
+      {
+        "name": "left_shadow",
+        "normal": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "expected": [
+          0.073438,
+          0.088313,
+          0.113625
+        ]
+      },
+      {
+        "name": "front_face_proxy",
+        "normal": [
+          0.0,
+          0.15,
+          0.988686
+        ],
+        "expected": [
+          0.604358,
+          0.500512,
+          0.404499
+        ]
+      }
+    ]
+  },
+  "cel_quantizer_3band": {
+    "band_softness": 0.04,
+    "tolerance": 0.0005,
+    "cases": [
+      {
+        "name": "black",
+        "rgb": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "expected": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "deep_shadow_blue",
+        "rgb": [
+          0.04,
+          0.06,
+          0.12
+        ],
+        "expected": [
+          0.066578,
+          0.099867,
+          0.199734
+        ]
+      },
+      {
+        "name": "shadow_band_edge",
+        "rgb": [
+          0.16,
+          0.15,
+          0.14
+        ],
+        "expected": [
+          0.120836,
+          0.113283,
+          0.105731
+        ]
+      },
+      {
+        "name": "mid_warm_bounce",
+        "rgb": [
+          0.38,
+          0.3,
+          0.22
+        ],
+        "expected": [
+          0.439543,
+          0.347008,
+          0.254473
+        ]
+      },
+      {
+        "name": "mid_cool_window",
+        "rgb": [
+          0.22,
+          0.36,
+          0.48
+        ],
+        "expected": [
+          0.233697,
+          0.382414,
+          0.509885
+        ]
+      },
+      {
+        "name": "highlight_transition",
+        "rgb": [
+          0.6,
+          0.52,
+          0.44
+        ],
+        "expected": [
+          0.544128,
+          0.471578,
+          0.399027
+        ]
+      },
+      {
+        "name": "bright_golden_key",
+        "rgb": [
+          1.2,
+          0.9,
+          0.55
+        ],
+        "expected": [
+          0.920608,
+          0.690456,
+          0.421945
+        ]
+      },
+      {
+        "name": "extreme_hdr_clamped",
+        "rgb": [
+          4.0,
+          0.8,
+          0.2
+        ],
+        "expected": [
+          1.15,
+          0.400835,
+          0.100209
+        ]
+      }
+    ]
+  },
+  "external_tint_clamp": {
+    "max_deviation": 0.18,
+    "min_channel": 0.82,
+    "max_channel": 1.18,
+    "cases": [
+      {
+        "input": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "expected": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "input": [
+          2.5,
+          0.2,
+          0.95
+        ],
+        "expected": [
+          1.18,
+          0.82,
+          0.95
+        ]
+      },
+      {
+        "input": [
+          -1.0,
+          1.1,
+          1.5
+        ],
+        "expected": [
+          0.82,
+          1.1,
+          1.18
+        ]
+      }
+    ]
+  },
+  "tier_resolution_matrix": [
+    {
+      "configured": "Auto",
+      "vram": "Desktop12Gb",
+      "longevity": "Performance",
+      "thermal": "nominal",
+      "compute": true,
+      "expected_tier": "Ultra12Gb",
+      "expected_probes": 256,
+      "expected_ssgi": true
+    },
+    {
+      "configured": "Auto",
+      "vram": "Laptop8Gb",
+      "longevity": "Balanced",
+      "thermal": "nominal",
+      "compute": true,
+      "expected_tier": "Balanced8Gb",
+      "expected_probes": 108,
+      "expected_ssgi": true
+    },
+    {
+      "configured": "Auto",
+      "vram": "Longevity6Gb",
+      "longevity": "Survival6Gb",
+      "thermal": "nominal",
+      "compute": true,
+      "expected_tier": "Compact6Gb",
+      "expected_probes": 48,
+      "expected_ssgi": false
+    },
+    {
+      "configured": "Auto",
+      "vram": "Desktop12Gb",
+      "longevity": "ColdHibernated",
+      "thermal": "nominal",
+      "compute": true,
+      "expected_tier": "EcoOff",
+      "expected_probes": 0,
+      "expected_ssgi": false
+    },
+    {
+      "configured": "Auto",
+      "vram": "Desktop12Gb",
+      "longevity": "Performance",
+      "thermal": "moderate",
+      "compute": true,
+      "expected_tier": "Balanced8Gb",
+      "expected_probes": 108,
+      "expected_ssgi": true
+    },
+    {
+      "configured": "Auto",
+      "vram": "Desktop12Gb",
+      "longevity": "Performance",
+      "thermal": "severe",
+      "compute": true,
+      "expected_tier": "Compact6Gb",
+      "expected_probes": 48,
+      "expected_ssgi": false
+    },
+    {
+      "configured": "Ultra12Gb",
+      "vram": "Laptop8Gb",
+      "longevity": "Performance",
+      "thermal": "nominal",
+      "compute": false,
+      "expected_tier": "Ultra12Gb",
+      "expected_probes": 256,
+      "expected_ssgi": false
+    },
+    {
+      "configured": "EcoOff",
+      "vram": "Desktop12Gb",
+      "longevity": "Performance",
+      "thermal": "nominal",
+      "compute": true,
+      "expected_tier": "EcoOff",
+      "expected_probes": 0,
+      "expected_ssgi": false
+    }
+  ]
+}

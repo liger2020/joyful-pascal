@@ -160,7 +160,8 @@ fun StudioBottomSheetModal(
           onSelectLookDevPreset = viewModel.lookDevLab::selectPreset,
           onUpdateLookDevProfile = viewModel.lookDevLab::updateProfile,
           onRebakeFaceSdf = viewModel.lookDevLab::rebakeFaceSdf,
-          onResetLookDevLab = viewModel.lookDevLab::resetToCalibrated
+          onResetLookDevLab = viewModel.lookDevLab::resetToCalibrated,
+          onSelectLumenMirrorTier = viewModel.lookDevLab::setLumenMirrorTier
         )
         1 -> StudioRigTab(
           state = state,

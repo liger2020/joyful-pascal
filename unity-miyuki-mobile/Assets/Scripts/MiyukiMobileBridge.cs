@@ -205,6 +205,9 @@ namespace JoyfulPascal.Mobile
                 case "rebakeFaceSdf":
                     _bootstrap.RebakeFaceSdf(env.b0);
                     break;
+                case "setLumenMirrorConfig":
+                    _bootstrap.SetLumenMirrorConfigJson(env.strArg);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":

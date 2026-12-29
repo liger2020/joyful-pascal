@@ -53,7 +53,7 @@ Shader "JoyfulPascal/AAAAnimeHair"
             ZTest LEqual
 
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -236,7 +236,8 @@ Shader "JoyfulPascal/AAAAnimeHair"
                 half3 shEq = (SampleSH(float3(0, 1, 0)) + SampleSH(float3(0, -1, 0))) * 0.5h;
                 half3 indirect = lerp(sh, shEq, _GiEqualization);
                 half3 directLight = lerp(mainLight.color, max(mainLight.color, half3(0.76h, 0.80h, 0.92h)), _MiyukiCharKeyDir.w * 0.65h);
-                half3 roomBounce = _MiyukiFillColor.rgb * 0.32h;
+                half3 lumenBounce = EvaluateMiyukiAnimeLumenBounce(input.positionWS, N, GetNormalizedScreenSpaceUV(input.pos)) * 0.72h;
+                half3 roomBounce = _MiyukiFillColor.rgb * 0.32h + lumenBounce;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();

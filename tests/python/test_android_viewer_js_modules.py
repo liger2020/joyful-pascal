@@ -3977,6 +3977,188 @@ def test_u4_lookdev_shader_lab_and_sdf_baker_v8():
     assert payload["passed"] == payload["total"] and payload["total"] >= 9
 
 
+def test_f6_lumen_mirror_light_sh3_probe_and_cel_quantizer_v8():
+    """Real Chromium V8 verification for Round 3 (#35 / F6) lumenMirrorLight.js:
+    - Exact L2 9-coeff SH3 directional irradiance projection & evaluation against golden JSON
+    - Exact 3-band Anime cel quantizer against all 8 golden cases
+    - <= +/-18% external tint clamping
+    - Live THREE.LightProbe attachment for SemiRealisticPBR vs 3-band MToon cel modulation + EcoOff exact restore
+    - Thermal tier coupling & window.CompanionBridge strictly 61 methods
+    """
+    golden_path = REPO_ROOT / "tests" / "golden" / "f6_lumen_mirror_light_vectors.json"
+    golden_json = golden_path.read_text(encoding="utf-8")
+
+    runner_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+  {{
+    "imports": {{
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }}
+  }}
+  </script>
+</head>
+<body>
+  <pre id="f6-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState }} from './src/state.js';
+    import {{ sceneContext }} from './src/scene.js';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+    import {{ installVisualLabBridge }} from './src/lookDevLab.js';
+    import {{
+      projectDirectionalIrradianceSh3,
+      evaluateIrradianceSh3,
+      quantizeAnimeCelRadiance3Band,
+      clampExternalBounceTint,
+      resolveEffectiveLumenTier,
+      registerLumenMirrorHooks,
+      refreshLumenMirrorLighting,
+      disposeLumenMirrorLight,
+      getLumenMirrorDiagnostics,
+    }} from './src/lumenMirrorLight.js';
+
+    const GOLDEN = {golden_json};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(name + (detail ? ': ' + detail : ''));
+    }}
+
+    try {{
+      // 1. Bridge lock: CompanionBridge strictly 61 methods
+      check('f6_companion_bridge_locked_61', Object.keys(createCompanionBridge()).length === 61);
+
+      // 2. Exact L2 SH3 directional irradiance golden vectors
+      const shSpec = GOLDEN.sh3_irradiance;
+      const coeffs = projectDirectionalIrradianceSh3(shSpec.directional_lights);
+      let shOk = true;
+      let shErr = '';
+      for (const c of shSpec.eval_normals) {{
+        const got = evaluateIrradianceSh3(coeffs, c.normal);
+        for (let i = 0; i < 3; i++) {{
+          if (Math.abs(got[i] - c.expected[i]) > shSpec.tolerance) {{
+            shOk = false;
+            shErr = `${{c.name}}[${{i}}] got=${{got[i].toFixed(4)}} exp=${{c.expected[i]}}`;
+          }}
+        }}
+      }}
+      check('f6_sh3_irradiance_golden_vectors', shOk, shErr);
+
+      // 3. Exact 3-band Anime cel quantizer golden vectors
+      const celSpec = GOLDEN.cel_quantizer_3band;
+      let celOk = true;
+      let celErr = '';
+      for (const c of celSpec.cases) {{
+        const got = quantizeAnimeCelRadiance3Band(c.rgb, celSpec.band_softness);
+        for (let i = 0; i < 3; i++) {{
+          if (Math.abs(got[i] - c.expected[i]) > celSpec.tolerance) {{
+            celOk = false;
+            celErr = `${{c.name}}[${{i}}] got=${{got[i].toFixed(4)}} exp=${{c.expected[i]}}`;
+          }}
+        }}
+      }}
+      check('f6_cel_quantizer_3band_golden_vectors', celOk, celErr);
+
+      // 4. External tint clamp <= +/-18%
+      const clamped = clampExternalBounceTint([3.0, 0.1, NaN], 0.18);
+      check('f6_external_tint_clamped_18pct',
+        Math.abs(clamped[0] - 1.18) < 1e-5 && Math.abs(clamped[1] - 0.82) < 1e-5 && Math.abs(clamped[2] - 1.0) < 1e-5);
+
+      // 5. Thermal tier resolution
+      check('f6_thermal_tier_resolution',
+        resolveEffectiveLumenTier('Auto', 'nominal') === 'Ultra12Gb' &&
+        resolveEffectiveLumenTier('Auto', 'moderate') === 'Balanced8Gb' &&
+        resolveEffectiveLumenTier('Auto', 'severe') === 'Compact6Gb' &&
+        resolveEffectiveLumenTier('EcoOff', 'nominal') === 'EcoOff');
+
+      // 6. Live THREE.LightProbe + MToon 3-band cel bounce + EcoOff exact baseline restore
+      sceneContext.scene = new THREE.Scene();
+      registerLumenMirrorHooks();
+      const labBridge = installVisualLabBridge();
+
+      const root = new THREE.Group();
+      const mtoonMat = new THREE.MeshStandardMaterial({{ name: 'Face_Skin' }});
+      mtoonMat.shadeColorFactor = new THREE.Color(0.80, 0.72, 0.74);
+      mtoonMat.parametricRimColorFactor = new THREE.Color(0.50, 0.60, 0.80);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), mtoonMat);
+      root.add(mesh);
+      viewerState.currentModelRoot = root;
+      viewerState.currentWorkPeriod = 'Sunset';
+      viewerState.performanceTier = 'nominal';
+
+      // PBR mode activates THREE.LightProbe with bounded intensity & proper non-PI-attenuated SH radiance magnitude
+      viewerState.resolvedRenderProfile = 'SemiRealisticPBR';
+      const pbrDiag = refreshLumenMirrorLighting();
+      const probeObj = sceneContext.scene.getObjectByName('MiyukiLumenMirrorLightProbe');
+      const dcMag = probeObj && probeObj.sh ? probeObj.sh.coefficients[0].length() : 0;
+      check('f6_pbr_light_probe_active', pbrDiag.hasLightProbe && pbrDiag.probeIntensity > 0.20 && pbrDiag.probeIntensity <= 0.40 && dcMag > 0.35, `dcMag=${{dcMag.toFixed(4)}}`);
+
+      // Hidden Gaussian Splat room must NOT contaminate non-splat stages
+      viewerState.gaussianSplatCount = 500;
+      viewerState.gaussianSplatRoomColor = new THREE.Color(1.0, 0.05, 0.95);
+      viewerState.currentRoomStage = 'Cozy Study Desk';
+      refreshLumenMirrorLighting();
+      const nonSplatDc = probeObj.sh.coefficients[0].clone();
+      viewerState.currentRoomStage = 'Gaussian Splat Room';
+      refreshLumenMirrorLighting();
+      const splatDc = probeObj.sh.coefficients[0].clone();
+      check('f6_hidden_splat_does_not_contaminate_non_splat_stage',
+        splatDc.distanceTo(nonSplatDc) > 0.05,
+        `delta=${{splatDc.distanceTo(nonSplatDc).toFixed(4)}}`);
+      viewerState.currentRoomStage = 'Cozy Study Desk';
+      viewerState.gaussianSplatCount = 0;
+      viewerState.gaussianSplatRoomColor = null;
+
+      // AnimeToon mode modulates MToon shade/rim via 3-band cel bounce, respects wardrobe shade, and sets PBR LightProbe intensity to 0
+      viewerState.resolvedRenderProfile = 'AnimeToon';
+      mtoonMat.userData = {{ _wardrobeShadeColorFactor: new THREE.Color(0.60, 0.70, 0.85) }};
+      const animeDiag = refreshLumenMirrorLighting();
+      const shadeChanged = Math.abs(mtoonMat.shadeColorFactor.r - 0.60) > 0.005 || Math.abs(mtoonMat.shadeColorFactor.b - 0.85) > 0.005;
+      check('f6_anime_cel_bounce_modulates_mtoon', animeDiag.probeIntensity === 0 && shadeChanged);
+
+      // EcoOff via MiyukiVisualLabBridge restores exact active wardrobe shade & rim baseline
+      labBridge.setLumenMirrorConfig(JSON.stringify({{ tier: 'EcoOff', enabled: false }}));
+      const offDiag = getLumenMirrorDiagnostics();
+      check('f6_eco_off_restores_exact_baseline',
+        offDiag.effectiveTier === 'EcoOff' &&
+        offDiag.probeIntensity === 0 &&
+        Math.abs(mtoonMat.shadeColorFactor.r - 0.60) < 1e-5 &&
+        Math.abs(mtoonMat.shadeColorFactor.g - 0.70) < 1e-5 &&
+        Math.abs(mtoonMat.shadeColorFactor.b - 0.85) < 1e-5 &&
+        Math.abs(mtoonMat.parametricRimColorFactor.r - 0.50) < 1e-5);
+
+      disposeLumenMirrorLight();
+      mesh.geometry.dispose();
+      mtoonMat.dispose();
+      viewerState.currentModelRoot = null;
+      sceneContext.scene = null;
+    }} catch (err) {{
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }}
+    document.getElementById('f6-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__f6_runner.html",
+        {"/__f6_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "f6-results")
+    assert payload["failures"] == [], f"F6 Lumen Mirror Light V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 8
+
+
+
 
 
 

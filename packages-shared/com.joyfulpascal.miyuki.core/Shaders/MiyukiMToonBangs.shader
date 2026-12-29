@@ -95,7 +95,7 @@ Shader "JoyfulPascal/MToon10Bangs"
             }
 
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 4.5
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer
@@ -281,7 +281,8 @@ Shader "JoyfulPascal/MToon10Bangs"
                 half3 shEq = (SampleSH(float3(0, 1, 0)) + SampleSH(float3(0, -1, 0))) * 0.5h;
                 half3 indirect = lerp(sh, shEq, _GiEqualization);
                 half3 directLight = lerp(mainLight.color, max(mainLight.color, half3(0.76h, 0.80h, 0.92h)), _MiyukiCharKeyDir.w * 0.65h);
-                half3 roomBounce = _MiyukiFillColor.rgb * 0.32h;
+                half3 lumenBounce = EvaluateMiyukiAnimeLumenBounce(input.positionWS, N, GetNormalizedScreenSpaceUV(input.pos)) * 0.72h;
+                half3 roomBounce = _MiyukiFillColor.rgb * 0.32h + lumenBounce;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();

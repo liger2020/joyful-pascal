@@ -169,6 +169,7 @@ namespace JoyfulPascal.Mobile
 
         private void Start()
         {
+            EnsureSh3ProbeGrid();
             _bridge?.NotifyBridgeReady();
             _ = LoadBundledMiyukiAsync();
         }
@@ -641,6 +642,42 @@ namespace JoyfulPascal.Mobile
         private string _activeModelFileName = "shiba_miyuki.vrm";
         private LookDevShaderLabProfile _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
         private Vector4 _smoothedMicroDetailWeights;
+        private MiyukiSh3ProbeGridController _sh3ProbeGrid;
+
+        [Serializable]
+        private sealed class MobileLumenConfigPayload
+        {
+            public string tier = "Auto";
+            public bool enabled = true;
+        }
+
+        private MiyukiSh3ProbeGridController EnsureSh3ProbeGrid()
+        {
+            if (_sh3ProbeGrid == null)
+            {
+                _sh3ProbeGrid = GetComponent<MiyukiSh3ProbeGridController>();
+                if (_sh3ProbeGrid == null)
+                {
+                    _sh3ProbeGrid = gameObject.AddComponent<MiyukiSh3ProbeGridController>();
+                }
+                _sh3ProbeGrid.ConfigureDependencies(null, null, null, keyLight);
+                _sh3ProbeGrid.SetThermalPerformanceTier(_performanceTier);
+            }
+            return _sh3ProbeGrid;
+        }
+
+        public void SetLumenMirrorConfigJson(string configJson)
+        {
+            var cfg = new MobileLumenConfigPayload();
+            if (!string.IsNullOrWhiteSpace(configJson))
+            {
+                try { cfg = JsonUtility.FromJson<MobileLumenConfigPayload>(configJson) ?? cfg; }
+                catch (Exception) { cfg = new MobileLumenConfigPayload(); }
+            }
+            string effectiveTier = cfg.enabled ? cfg.tier : "EcoOff";
+            _activeLookDevProfile.lumenMirrorTier = LookDevShaderLabPresetCatalog.NormalizeLumenTier(effectiveTier);
+            EnsureSh3ProbeGrid()?.SetConfiguredTierString(_activeLookDevProfile.lumenMirrorTier);
+        }
 
         public void ApplyLookDevProfileJson(string profileJson)
         {
@@ -651,6 +688,7 @@ namespace JoyfulPascal.Mobile
                 catch (Exception) { parsed = null; }
             }
             _activeLookDevProfile = LookDevShaderLabPresetCatalog.Sanitize(parsed);
+            EnsureSh3ProbeGrid()?.SetConfiguredTierString(_activeLookDevProfile.lumenMirrorTier);
             if (_avatarRoot != null)
             {
                 MiyukiLookDevShaderLabApplier.ApplyProfile(_avatarRoot.gameObject, _activeLookDevProfile, context: null);
@@ -659,7 +697,10 @@ namespace JoyfulPascal.Mobile
 
         public void ResetLookDevProfile()
         {
+            string preservedTier = _activeLookDevProfile?.lumenMirrorTier ?? "Auto";
             _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
+            _activeLookDevProfile.lumenMirrorTier = LookDevShaderLabPresetCatalog.NormalizeLumenTier(preservedTier);
+            EnsureSh3ProbeGrid()?.SetConfiguredTierString(_activeLookDevProfile.lumenMirrorTier);
             if (_avatarRoot != null)
             {
                 MiyukiLookDevShaderLabApplier.ResetToCalibrated(_avatarRoot.gameObject, context: null);
@@ -1945,6 +1986,7 @@ namespace JoyfulPascal.Mobile
             {
                 _holoChalkBoard.ConfigureResolution(ChalkBoardTextureRenderer.DefaultWidth, ChalkBoardTextureRenderer.DefaultHeight);
             }
+            EnsureSh3ProbeGrid()?.SetThermalPerformanceTier(_performanceTier);
         }
 
         private void UpdateAnimeRampTimeBlend()
@@ -2042,6 +2084,7 @@ namespace JoyfulPascal.Mobile
             if (!enabled)
             {
                 ApplyPresetLighting(_environmentPreset);
+                EnsureSh3ProbeGrid()?.SetArLightEstimate(false, 0f, Color.white);
             }
             UpdateMobileStageColliderPlacement();
             _holoChalkBoard.SyncVisibility(IsHoloChalkBlocked(), _arPassthrough, _activeVrma != null, null, 0f);
@@ -2076,6 +2119,7 @@ namespace JoyfulPascal.Mobile
                 keyLight.intensity = Mathf.Lerp(0.75f, 1.85f, _arLightLux);
                 keyLight.color = _arLightTint;
             }
+            EnsureSh3ProbeGrid()?.SetArLightEstimate(_arPassthrough, _arLightLux, _arLightTint);
         }
 
         public async Task LoadVrmaDanceAsync(string filePath, string displayName, bool loop)

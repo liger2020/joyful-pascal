@@ -40,7 +40,15 @@ data class LookDevShaderLabProfile(
       PRESET_MIDNIGHT_NEON
     )
 
-    private val VALID_LUMEN_TIERS = setOf("Auto", "Ultra12Gb", "Balanced8Gb", "Compact6Gb", "EcoOff")
+    val ORDERED_LUMEN_TIERS: List<String> = listOf(
+      "Auto",
+      "Ultra12Gb",
+      "Balanced8Gb",
+      "Compact6Gb",
+      "EcoOff"
+    )
+
+    private val VALID_LUMEN_TIERS = ORDERED_LUMEN_TIERS.toSet()
 
     fun createCalibratedDefault(): LookDevShaderLabProfile = LookDevShaderLabProfile()
 
@@ -114,6 +122,53 @@ data class LookDevShaderLabProfile(
       PRESET_MIDNIGHT_NEON -> "Midnight"
       PRESET_CUSTOM -> "Custom"
       else -> "Calibrated"
+    }
+
+    fun lumenTierDisplayLabel(tier: String?): String = when (normalizeLumenTier(tier)) {
+      "Ultra12Gb" -> "Ultra"
+      "Balanced8Gb" -> "Balanced"
+      "Compact6Gb" -> "Compact"
+      "EcoOff" -> "Off"
+      else -> "Auto"
+    }
+
+    fun quantizeAnimeCelRadiance3Band(rgb: FloatArray, bandSoftness: Float = 0.04f): FloatArray {
+      val r = if (rgb.isNotEmpty() && rgb[0].isFinite() && rgb[0] > 0f) rgb[0] else 0f
+      val g = if (rgb.size > 1 && rgb[1].isFinite() && rgb[1] > 0f) rgb[1] else 0f
+      val b = if (rgb.size > 2 && rgb[2].isFinite() && rgb[2] > 0f) rgb[2] else 0f
+      val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+      if (luma <= 1e-5f) return floatArrayOf(0f, 0f, 0f)
+      val s = if (bandSoftness.isFinite()) bandSoftness.coerceIn(0.01f, 0.25f) else 0.04f
+      val t1 = smoothstep(0.18f - s, 0.18f + s, luma)
+      val t2 = smoothstep(0.54f - s, 0.54f + s, luma)
+      val qLuma = (0.10f + (0.36f - 0.10f) * t1) + (0.72f - 0.36f) * t2
+      val scale = qLuma / luma
+      return floatArrayOf(minOf(1.15f, r * scale), minOf(1.15f, g * scale), minOf(1.15f, b * scale))
+    }
+
+    fun clampExternalBounceTint(rgb: FloatArray, maxDeviation: Float = 0.18f): FloatArray {
+      val dev = if (maxDeviation.isFinite()) maxDeviation.coerceIn(0.01f, 0.35f) else 0.18f
+      val lo = 1f - dev
+      val hi = 1f + dev
+      return FloatArray(3) { idx ->
+        val raw = if (idx < rgb.size && rgb[idx].isFinite()) rgb[idx] else 1f
+        raw.coerceIn(lo, hi)
+      }
+    }
+
+    fun resolveEffectiveLumenTier(configuredTier: String?, thermalTier: String = "nominal"): String {
+      val norm = normalizeLumenTier(configuredTier)
+      if (norm == "EcoOff" || norm != "Auto") return norm
+      return when (thermalTier.trim().lowercase()) {
+        "severe" -> "Compact6Gb"
+        "moderate", "moderate_30" -> "Balanced8Gb"
+        else -> "Ultra12Gb"
+      }
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+      val t = ((x - edge0) / maxOf(1e-6f, edge1 - edge0)).coerceIn(0f, 1f)
+      return t * t * (3f - 2f * t)
     }
 
     fun sanitize(input: LookDevShaderLabProfile): LookDevShaderLabProfile {

@@ -108,6 +108,9 @@ interface MiyukiViewportBackend {
   fun resetLookDevProfile() {}
   fun rebakeFaceSdf(forceRebake: Boolean = true) {}
 
+  // Hybrid SH3 Probe-Grid & Cel/PBR Relighting "Lumen Mirror Light" (F6)
+  fun setLumenMirrorConfigJson(configJson: String) {}
+
   fun onHostPause() {}
   fun onHostResume() {}
   fun onHostWindowFocusChanged(hasFocus: Boolean) {}
@@ -531,5 +534,10 @@ object UnityCommandEnvelopeBuilder {
 
   fun buildRebakeFaceSdf(forceRebake: Boolean = true): String {
     return buildEnvelope("rebakeFaceSdf", b0 = forceRebake)
+  }
+
+  fun buildSetLumenMirrorConfig(configJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeLumenMirrorConfigJson(configJson)
+    return buildEnvelope("setLumenMirrorConfig", strArg = safeJson)
   }
 }

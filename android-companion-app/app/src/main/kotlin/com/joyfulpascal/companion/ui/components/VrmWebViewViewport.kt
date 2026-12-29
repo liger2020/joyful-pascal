@@ -966,6 +966,23 @@ object MiyukiBridgeScriptBuilder {
   fun buildRebakeFaceSdf(forceRebake: Boolean = true): String {
     return "window.MiyukiVisualLabBridge && window.MiyukiVisualLabBridge.rebakeFaceSdf(${if (forceRebake) "true" else "false"});"
   }
+
+  fun sanitizeLumenMirrorConfigJson(configJson: String?): String {
+    if (configJson.isNullOrBlank()) return """{"tier":"Auto","enabled":true}"""
+    val trimmed = configJson.trim()
+    if (trimmed.length > MAX_LOOKDEV_JSON_CHARS || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"tier":"Auto","enabled":true}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"tier":"Auto","enabled":true}"""
+    return parsed.toString()
+  }
+
+  fun buildSetLumenMirrorConfig(configJson: String): String {
+    val safeJson = sanitizeLumenMirrorConfigJson(configJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiVisualLabBridge && window.MiyukiVisualLabBridge.setLumenMirrorConfig($quoted);"
+  }
 }
 
 @Serializable
@@ -1543,6 +1560,11 @@ class VrmViewportController {
   fun rebakeFaceSdf(forceRebake: Boolean = true) {
     currentBackend()?.let { it.rebakeFaceSdf(forceRebake); return }
     evalJs(MiyukiBridgeScriptBuilder.buildRebakeFaceSdf(forceRebake))
+  }
+
+  fun setLumenMirrorConfigJson(configJson: String) {
+    currentBackend()?.let { it.setLumenMirrorConfigJson(configJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetLumenMirrorConfig(configJson))
   }
 }
 

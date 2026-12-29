@@ -1,5 +1,18 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
+--- !u!114 &-5612885613148307515
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 958a4a515f4786e44806db8b0c909cb6, type: 3}
+  m_Name: MiyukiLumenMirrorRenderFeature
+  m_EditorClassIdentifier: JoyfulPascal.Miyuki.Core::JoyfulPascal.Miyuki.Core.MiyukiLumenMirrorRenderFeature
+  m_Active: 1
 --- !u!114 &-2190876506885811333
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -42,7 +55,8 @@ MonoBehaviour:
   - {fileID: 6410442978245983556}
   - {fileID: 749587297200450491}
   - {fileID: -2190876506885811333}
-  m_RendererFeatureMap: 43dfc510b249f04344bd3fbbec77f658bb2bc7e1ac11670a7b9352bc6c7198e1l
+  - {fileID: -5612885613148307515}
+  m_RendererFeatureMap: 43dfc510b249f04344bd3fbbec77f658bb2bc7e1ac11670a7b9352bc6c7198e1c5ff64ef45061bb2l
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
   m_PrepassLayerMask:

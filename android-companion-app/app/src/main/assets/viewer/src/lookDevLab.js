@@ -559,7 +559,12 @@ function applyProfileToRoot(root, profile, microWeights) {
 
 export function applyLookDevShaderLabProfile(rawProfile) {
   labState.profile = sanitizeLookDevProfile(rawProfile);
+  labState.lumenMirrorConfig.tier = labState.profile.lumenMirrorTier;
+  labState.lumenMirrorConfig.enabled = labState.profile.lumenMirrorTier !== 'EcoOff';
   applyProfileToRoot(viewerState.currentModelRoot, labState.profile, labState.microDetailWeights);
+  if (typeof viewerState.onLumenMirrorConfigChangedFn === 'function') {
+    viewerState.onLumenMirrorConfigChangedFn(labState.lumenMirrorConfig);
+  }
   return { ...labState.profile };
 }
 

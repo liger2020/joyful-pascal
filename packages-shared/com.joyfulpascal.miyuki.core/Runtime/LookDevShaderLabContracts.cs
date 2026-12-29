@@ -189,13 +189,7 @@ namespace JoyfulPascal.Miyuki.Core
 
         public static string NormalizeLumenTier(string raw)
         {
-            if (string.IsNullOrWhiteSpace(raw)) return "Auto";
-            string t = raw.Trim();
-            if (string.Equals(t, "Ultra12Gb", StringComparison.OrdinalIgnoreCase)) return "Ultra12Gb";
-            if (string.Equals(t, "Balanced8Gb", StringComparison.OrdinalIgnoreCase)) return "Balanced8Gb";
-            if (string.Equals(t, "Compact6Gb", StringComparison.OrdinalIgnoreCase)) return "Compact6Gb";
-            if (string.Equals(t, "EcoOff", StringComparison.OrdinalIgnoreCase)) return "EcoOff";
-            return "Auto";
+            return LumenMirrorLightMath.ToConfigString(LumenMirrorLightMath.ParseTier(raw));
         }
 
         public static string GetDisplayLabel(string presetId)

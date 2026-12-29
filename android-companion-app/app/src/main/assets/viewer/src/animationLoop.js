@@ -863,6 +863,9 @@ export function updateProceduralAnimation(dt) {
   if (typeof viewerState.onStepLookDevMicroDetailFn === 'function') {
     viewerState.onStepLookDevMicroDetailFn(dt);
   }
+  if (typeof viewerState.onStepLumenMirrorFn === 'function') {
+    viewerState.onStepLumenMirrorFn(dt);
+  }
 }
 
 let lastRenderTimestampMs = 0;

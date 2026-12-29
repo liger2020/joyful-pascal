@@ -359,6 +359,9 @@ class UnityViewportBackend(
   override fun rebakeFaceSdf(forceRebake: Boolean) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildRebakeFaceSdf(forceRebake))
 
+  override fun setLumenMirrorConfigJson(configJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetLumenMirrorConfig(configJson))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

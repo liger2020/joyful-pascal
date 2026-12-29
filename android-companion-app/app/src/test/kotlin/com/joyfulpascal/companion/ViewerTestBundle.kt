@@ -28,6 +28,7 @@ object ViewerTestBundle {
     "wardrobeStudio.js",
     "holoChalkBoard.js",
     "lookDevLab.js",
+    "lumenMirrorLight.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

@@ -87,7 +87,8 @@ fun StudioAvatarTab(
   onSelectLookDevPreset: (String) -> Unit = {},
   onUpdateLookDevProfile: ((LookDevShaderLabProfile) -> LookDevShaderLabProfile) -> Unit = {},
   onRebakeFaceSdf: () -> Unit = {},
-  onResetLookDevLab: () -> Unit = {}
+  onResetLookDevLab: () -> Unit = {},
+  onSelectLumenMirrorTier: (String) -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -199,7 +200,8 @@ fun StudioAvatarTab(
     onSelectPreset = onSelectLookDevPreset,
     onUpdateProfile = onUpdateLookDevProfile,
     onRebakeSdf = onRebakeFaceSdf,
-    onResetLab = onResetLookDevLab
+    onResetLab = onResetLookDevLab,
+    onSelectLumenMirrorTier = onSelectLumenMirrorTier
   )
 
   Surface(

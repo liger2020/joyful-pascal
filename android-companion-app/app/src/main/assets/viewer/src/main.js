@@ -24,6 +24,10 @@ import {
   installVisualLabBridge,
   disposeBakedFaceSdfTexture,
 } from './lookDevLab.js';
+import {
+  registerLumenMirrorHooks,
+  disposeLumenMirrorLight,
+} from './lumenMirrorLight.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -35,6 +39,7 @@ registerDeskPhotoWallHooks();
 registerWardrobeStudioHooks();
 registerHoloChalkHooks();
 registerLookDevLabHooks();
+registerLumenMirrorHooks();
 viewerState.resetLipSyncCoarticulationFn = resetLipSyncCoarticulation;
 installCompanionBridge();
 installVisualLabBridge();
@@ -47,6 +52,7 @@ if (renderer && renderer.domElement && typeof renderer.domElement.addEventListen
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('pagehide', disposeHoloChalkBoard, false);
   window.addEventListener('pagehide', disposeBakedFaceSdfTexture, false);
+  window.addEventListener('pagehide', disposeLumenMirrorLight, false);
 }
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads

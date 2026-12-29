@@ -429,6 +429,9 @@ export function setupLoadedGLTF(gltf, displayName) {
   if (typeof viewerState.onAvatarLoadedLookDevFn === 'function') {
     viewerState.onAvatarLoadedLookDevFn();
   }
+  if (typeof viewerState.onLumenMirrorRefreshFn === 'function') {
+    viewerState.onLumenMirrorRefreshFn();
+  }
   loadSkeletalAnimations(vrm || gltf);
 
   const uniqueBones = new Set(Object.values(boneMap).filter((b) => b && b.isBone));

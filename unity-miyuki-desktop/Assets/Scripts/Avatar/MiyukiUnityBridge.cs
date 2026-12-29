@@ -846,6 +846,7 @@ namespace JoyfulPascal.Desktop.Avatar
             {
                 backdropController.BindContext(_avatarContext);
             }
+            EnsureSh3ProbeGridController()?.BindContext(_avatarContext);
         }
 
         /// <summary>
@@ -1825,6 +1826,45 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private LookDevShaderLabProfile _activeLookDevProfile = LookDevShaderLabPresetCatalog.CreateCalibratedDefault();
         private GameObject _lastLookDevAppliedRoot;
+        private MiyukiSh3ProbeGridController _sh3ProbeGridController;
+
+        public MiyukiSh3ProbeGridController Sh3ProbeGridController => EnsureSh3ProbeGridController();
+
+        private MiyukiSh3ProbeGridController EnsureSh3ProbeGridController()
+        {
+            if (_sh3ProbeGridController == null)
+            {
+                _sh3ProbeGridController = GetComponent<MiyukiSh3ProbeGridController>();
+                if (_sh3ProbeGridController == null)
+                {
+                    _sh3ProbeGridController = gameObject.AddComponent<MiyukiSh3ProbeGridController>();
+                }
+                if (_avatarContext != null)
+                {
+                    _sh3ProbeGridController.BindContext(_avatarContext);
+                }
+                else
+                {
+                    _sh3ProbeGridController.ConfigureDependencies(environmentDirector, backdropController, studioVolume);
+                }
+            }
+            return _sh3ProbeGridController;
+        }
+
+        public void SetLumenMirrorTier(string tierName, bool highAccuracyRtBoost = false)
+        {
+            EnsureSh3ProbeGridController()?.SetConfiguredTierString(tierName, highAccuracyRtBoost);
+        }
+
+        public void SetLumenMirrorBudgetHints(string vramProfileName, string longevityTierName)
+        {
+            EnsureSh3ProbeGridController()?.SetHardwareBudgetHints(vramProfileName, longevityTierName);
+        }
+
+        public void SetLumenMirrorExternalTint(Color tint, float weight)
+        {
+            EnsureSh3ProbeGridController()?.SetExternalBounceTint(tint, weight);
+        }
 
         private void EnsureLookDevAppliedToActiveAvatarRoot()
         {

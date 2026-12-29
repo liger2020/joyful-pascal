@@ -573,6 +573,7 @@ function restoreMaterialFromSnapshot(mat) {
   const prevBump = mat.bumpMap || null;
   if (snap.color && mat.color) mat.color.copy(snap.color);
   // Restore live Work-Period shade factor on MToon so switching Morning/Sunset/Night is never clobbered
+  if (mat.userData) delete mat.userData._wardrobeShadeColorFactor;
   const baseShade = (mat.userData && mat.userData._workPeriodShadeColorFactor) || snap.shadeColorFactor;
   if (baseShade && mat.shadeColorFactor) mat.shadeColorFactor.copy(baseShade);
   if (snap.parametricRimColorFactor && mat.parametricRimColorFactor) {
@@ -633,6 +634,8 @@ function applyFabricProfileToMaterial(mat, profile, isSevereThermal) {
     const baseShade = (mat.userData && mat.userData._workPeriodShadeColorFactor) || snap.shadeColorFactor;
     if (baseShade && mat.shadeColorFactor) {
       mat.shadeColorFactor.copy(baseShade).multiply(roleTint).multiplyScalar(0.84);
+      if (!mat.userData) mat.userData = {};
+      mat.userData._wardrobeShadeColorFactor = mat.shadeColorFactor.clone();
     }
     if (snap.parametricRimColorFactor && mat.parametricRimColorFactor) {
       mat.parametricRimColorFactor.copy(snap.parametricRimColorFactor);

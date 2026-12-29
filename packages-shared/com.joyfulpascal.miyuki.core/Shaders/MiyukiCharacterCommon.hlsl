@@ -4,6 +4,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+#include "./MiyukiLumenMirrorCommon.hlsl"
 
 // Global character & lighting uniforms driven by MiyukiUnityBridge / MiyukiEnvironmentDirector
 float3 _HeadForwardWS;

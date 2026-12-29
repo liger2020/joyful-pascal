@@ -497,7 +497,7 @@ namespace JoyfulPascal.Desktop.Editor
             }
         }
 
-        private static void EnsureMiyukiRendererFeatures()
+        public static void EnsureMiyukiRendererFeatures()
         {
             string[] rendererPaths = { PcRendererPath, MobileRendererPath };
             foreach (string path in rendererPaths)
@@ -509,6 +509,7 @@ namespace JoyfulPascal.Desktop.Editor
                 bool hasOutline = false;
                 bool hasOverlaySsaa = false;
                 bool hasKawaseBlur = false;
+                bool hasLumenMirror = false;
                 if (rendererData.rendererFeatures != null)
                 {
                     foreach (var f in rendererData.rendererFeatures)
@@ -517,6 +518,7 @@ namespace JoyfulPascal.Desktop.Editor
                         if (f is MiyukiOutlineRenderFeature) hasOutline = true;
                         if (f is MiyukiOverlaySsaaRenderFeature) hasOverlaySsaa = true;
                         if (f is MiyukiKawaseBlurRenderFeature) hasKawaseBlur = true;
+                        if (f is MiyukiLumenMirrorRenderFeature) hasLumenMirror = true;
                     }
                 }
 
@@ -527,6 +529,10 @@ namespace JoyfulPascal.Desktop.Editor
                 if (!hasOutline)
                 {
                     AddRendererFeatureSubAsset<MiyukiOutlineRenderFeature>(rendererData, "MiyukiOutlineRenderFeature");
+                }
+                if (!hasLumenMirror)
+                {
+                    AddRendererFeatureSubAsset<MiyukiLumenMirrorRenderFeature>(rendererData, "MiyukiLumenMirrorRenderFeature");
                 }
                 if (!hasKawaseBlur)
                 {

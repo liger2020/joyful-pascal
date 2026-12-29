@@ -1,0 +1,164 @@
+// Round 3 (#35 / F6): Half-Resolution Screen-Space Global Illumination Lite (SSGI-Lite)
+// 2-kernel URP 17 RenderGraph compute shader:
+//   1. CS_SsgiRaymarch         - horizon-based multi-direction screen-space bounce (4 / 8 / 12 taps)
+//   2. CS_SsgiBilateralTemporal - 3x3 depth-aware bilateral spatial filter + temporal EMA stabilization
+
+#pragma kernel CS_SsgiRaymarch
+#pragma kernel CS_SsgiBilateralTemporal
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+
+Texture2D<float4> _SourceColorTex;
+Texture2D<float> _SourceDepthTex;
+Texture2D<float4> _SourceNormalsTex;
+SamplerState sampler_LinearClamp;
+SamplerState sampler_PointClamp;
+
+RWTexture2D<float4> _SsgiRawOut;
+
+Texture2D<float4> _SsgiRawIn;
+Texture2D<float4> _SsgiHistoryIn;
+RWTexture2D<float4> _SsgiFilteredOut;
+
+float4 _HalfTexelSize;   // xy = 1 / halfRes, zw = halfRes
+float4 _ZBufferParamsCopy;
+float4 _SsgiParams;      // x = rayCount (4/8/12), y = radiusUv, z = temporalAlpha, w = framePhase
+
+float LinearEyeDepthSafe(float rawDepth)
+{
+    return LinearEyeDepth(rawDepth, _ZBufferParamsCopy);
+}
+
+bool IsSkyDepth(float rawDepth)
+{
+    #if UNITY_REVERSED_Z
+        return rawDepth <= 0.0001;
+    #else
+        return rawDepth >= 0.9999;
+    #endif
+}
+
+float InterleavedGradientNoise(float2 pixelCoord, float framePhase)
+{
+    float2 p = pixelCoord + framePhase * 5.588238;
+    return frac(52.9829189 * frac(0.06711056 * p.x + 0.00583715 * p.y));
+}
+
+[numthreads(8, 8, 1)]
+void CS_SsgiRaymarch(uint3 id : SV_DispatchThreadID)
+{
+    uint width = (uint)_HalfTexelSize.z;
+    uint height = (uint)_HalfTexelSize.w;
+    if (id.x >= width || id.y >= height) return;
+
+    float2 uv = (float2(id.xy) + 0.5) * _HalfTexelSize.xy;
+    float centerRawDepth = _SourceDepthTex.SampleLevel(sampler_PointClamp, uv, 0);
+    if (IsSkyDepth(centerRawDepth))
+    {
+        _SsgiRawOut[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    float centerEyeDepth = LinearEyeDepthSafe(centerRawDepth);
+    float3 centerNormalRaw = _SourceNormalsTex.SampleLevel(sampler_PointClamp, uv, 0).xyz;
+    float3 centerN = length(centerNormalRaw) > 0.01 ? normalize(centerNormalRaw) : float3(0.0, 1.0, 0.0);
+
+    int rayCount = clamp((int)(_SsgiParams.x + 0.5), 4, 12);
+    float maxRadius = clamp(_SsgiParams.y, 0.02, 0.14);
+    float noise = InterleavedGradientNoise(float2(id.xy), _SsgiParams.w);
+    float angleStep = 6.2831853 / (float)rayCount;
+
+    float3 accumBounce = float3(0.0, 0.0, 0.0);
+    float weightSum = 0.0001;
+
+    [loop]
+    for (int i = 0; i < rayCount; i++)
+    {
+        float ang = angleStep * ((float)i + noise);
+        float2 dir2D = float2(cos(ang), sin(ang));
+
+        // 2-step horizon march along each ray direction
+        [unroll]
+        for (int stepIdx = 1; stepIdx <= 2; stepIdx++)
+        {
+            float fracR = ((float)stepIdx - 0.35 + 0.35 * noise) * 0.5;
+            float2 sampleUV = uv + dir2D * (maxRadius * fracR);
+            if (sampleUV.x <= 0.002 || sampleUV.x >= 0.998 || sampleUV.y <= 0.002 || sampleUV.y >= 0.998)
+            {
+                continue;
+            }
+
+            float sampleRawDepth = _SourceDepthTex.SampleLevel(sampler_PointClamp, sampleUV, 0);
+            if (IsSkyDepth(sampleRawDepth)) continue;
+
+            float sampleEyeDepth = LinearEyeDepthSafe(sampleRawDepth);
+            float depthDiff = centerEyeDepth - sampleEyeDepth;
+
+            // Reject self-occlusion and far background bleeding via thickness window
+            float thicknessAccept = smoothstep(-0.35, -0.02, depthDiff) * (1.0 - smoothstep(0.65, 1.45, abs(depthDiff)));
+            float distFalloff = 1.0 - saturate(fracR * 0.65);
+
+            float3 sampleCol = _SourceColorTex.SampleLevel(sampler_LinearClamp, sampleUV, 0).rgb;
+            sampleCol = clamp(sampleCol, float3(0.0, 0.0, 0.0), float3(1.6, 1.6, 1.6));
+
+            float3 sampleNormalRaw = _SourceNormalsTex.SampleLevel(sampler_PointClamp, sampleUV, 0).xyz;
+            float3 sampleN = length(sampleNormalRaw) > 0.01 ? normalize(sampleNormalRaw) : -centerN;
+            float facingWeight = saturate(0.55 - 0.35 * dot(centerN, sampleN));
+
+            float w = thicknessAccept * distFalloff * facingWeight;
+            accumBounce += sampleCol * w;
+            weightSum += w;
+        }
+    }
+
+    float3 rawBounce = clamp(accumBounce / max(weightSum, 0.25), float3(0.0, 0.0, 0.0), float3(1.25, 1.25, 1.25));
+    _SsgiRawOut[id.xy] = float4(rawBounce, centerEyeDepth);
+}
+
+[numthreads(8, 8, 1)]
+void CS_SsgiBilateralTemporal(uint3 id : SV_DispatchThreadID)
+{
+    uint width = (uint)_HalfTexelSize.z;
+    uint height = (uint)_HalfTexelSize.w;
+    if (id.x >= width || id.y >= height) return;
+
+    int2 coord = int2(id.xy);
+    int2 maxCoord = int2(width - 1, height - 1);
+
+    float4 centerTap = _SsgiRawIn.Load(int3(coord, 0));
+    float centerDepth = centerTap.w;
+    if (centerDepth <= 0.0001)
+    {
+        _SsgiFilteredOut[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    float3 sumColor = centerTap.rgb;
+    float sumWeight = 1.0;
+
+    [unroll]
+    for (int dy = -1; dy <= 1; dy++)
+    {
+        [unroll]
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if (dx == 0 && dy == 0) continue;
+            int2 nb = clamp(coord + int2(dx, dy), int2(0, 0), maxCoord);
+            float4 tap = _SsgiRawIn.Load(int3(nb, 0));
+            if (tap.w <= 0.0001) continue;
+            float depthDelta = abs(tap.w - centerDepth);
+            float w = exp(-depthDelta * 4.5) * ((dx == 0 || dy == 0) ? 0.65 : 0.35);
+            sumColor += tap.rgb * w;
+            sumWeight += w;
+        }
+    }
+
+    float3 filtered = sumColor / max(sumWeight, 1e-4);
+    float alpha = saturate(_SsgiParams.z);
+    float3 history = _SsgiHistoryIn.Load(int3(coord, 0)).rgb;
+    // Range check catches both NaN (comparisons evaluate false) and +/-Inf without DX11 isnan() warning
+    bool historyFinite = all(history >= -65000.0) && all(history <= 65000.0);
+    bool historyInvalid = alpha >= 0.999 || !historyFinite;
+    float3 stabilized = historyInvalid ? filtered : lerp(history, filtered, alpha);
+    _SsgiFilteredOut[id.xy] = float4(max(stabilized, float3(0.0, 0.0, 0.0)), 1.0);
+}
