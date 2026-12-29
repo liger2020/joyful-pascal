@@ -152,7 +152,7 @@ namespace JoyfulPascal.Miyuki.Core
         public GaussianSplatRenderer ActiveGaussianSplatRenderer => gaussianSplatRoomRoot != null
             ? gaussianSplatRoomRoot.GetComponent<GaussianSplatRenderer>()
             : null;
-        public GaussianSplatAsset ActiveGaussianSplatAsset => _gaussianSplatStage?.ActiveAsset ?? ActiveGaussianSplatRenderer?.ActiveAsset;
+        public GaussianSplatAsset ActiveGaussianSplatAsset => ActiveGaussianSplatRenderer?.ActiveAsset ?? _gaussianSplatStage?.ActiveAsset;
         public float SplatExposure => _gaussianSplatStage != null ? _gaussianSplatStage.Exposure : 1.0f;
         public float SplatScale => _gaussianSplatStage != null ? _gaussianSplatStage.Scale : 1.0f;
         public float RoomRealismBlend => roomRealismBlend;

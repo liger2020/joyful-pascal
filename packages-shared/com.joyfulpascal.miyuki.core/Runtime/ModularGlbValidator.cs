@@ -235,12 +235,95 @@ namespace JoyfulPascal.Miyuki.Core
             return ModularGlbValidationResult.Ok(bytes.Length);
         }
 
-        private static bool ValidateJsonChunkAst(string jsonText, out string error)
+        /// <summary>
+        /// Linear O(N) pre-parse lexical scanner rejecting deeply nested JSON (&gt; maxDepth) and oversized
+        /// structural JSON before calling recursive UniJSON JsonParser.Parse (prevents uncatchable StackOverflowException).
+        /// </summary>
+        public static bool ValidateJsonDepthAndStructuralCap(
+            string jsonText,
+            out string error,
+            int maxDepth = MaxJsonTraversalDepth,
+            int maxStructuralBytes = 8 * 1024 * 1024)
         {
             error = string.Empty;
             if (string.IsNullOrWhiteSpace(jsonText))
             {
                 error = "GLB JSON chunk is empty.";
+                return false;
+            }
+            int depth = 0;
+            bool inString = false;
+            bool escape = false;
+            int structuralBytes = 0;
+            for (int i = 0; i < jsonText.Length; i++)
+            {
+                char ch = jsonText[i];
+                if (inString)
+                {
+                    if (escape)
+                    {
+                        escape = false;
+                    }
+                    else if (ch == '\\')
+                    {
+                        escape = true;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inString = true;
+                    continue;
+                }
+
+                if (!char.IsWhiteSpace(ch))
+                {
+                    structuralBytes++;
+                    if (structuralBytes > maxStructuralBytes)
+                    {
+                        error = $"GLB JSON structural payload exceeds {maxStructuralBytes} byte safety cap.";
+                        return false;
+                    }
+                }
+
+                if (ch == '{' || ch == '[')
+                {
+                    depth++;
+                    if (depth > maxDepth)
+                    {
+                        error = $"GLB JSON nesting depth exceeds security limit ({maxDepth}).";
+                        return false;
+                    }
+                }
+                else if (ch == '}' || ch == ']')
+                {
+                    depth--;
+                    if (depth < 0)
+                    {
+                        error = "GLB JSON has unbalanced closing delimiter.";
+                        return false;
+                    }
+                }
+            }
+
+            if (inString || depth != 0)
+            {
+                error = "GLB JSON has unterminated string or unbalanced delimiters.";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool ValidateJsonChunkAst(string jsonText, out string error)
+        {
+            error = string.Empty;
+            if (!ValidateJsonDepthAndStructuralCap(jsonText, out error, MaxJsonTraversalDepth, 8 * 1024 * 1024))
+            {
                 return false;
             }
 

@@ -120,7 +120,7 @@ object LanMeshProtocol {
     return when (assetKind) {
       ASSET_PHOTO_DIARY -> ext in setOf(".png", ".jpg", ".jpeg", ".webp")
       ASSET_VRMA_DANCE -> ext == ".vrma"
-      ASSET_SPLAT_ROOM -> ext in setOf(".spz", ".splat", ".ply")
+      ASSET_SPLAT_ROOM -> ext in setOf(".spz", ".splat", ".ply", ".glb", ".gltf")
       else -> false
     }
   }

@@ -154,7 +154,7 @@ object MiyukiBridgeScriptBuilder {
   private val SAFE_MODEL_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(vrm|glb)$", RegexOption.IGNORE_CASE)
   private val SAFE_MODEL_CACHE_QUERY_REGEX = Regex("^\\?t=\\d{1,20}$")
   private val SAFE_CUSTOM_DANCE_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.vrma$", RegexOption.IGNORE_CASE)
-  private val SAFE_CUSTOM_SPLAT_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(splat|ply|spz)$", RegexOption.IGNORE_CASE)
+  private val SAFE_CUSTOM_SPLAT_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(splat|ply|spz|glb|gltf)$", RegexOption.IGNORE_CASE)
   private val SAFE_CUSTOM_ACCESSORY_FILE_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.glb$", RegexOption.IGNORE_CASE)
   private val VALID_WALL_ART_DATA_URL_REGEX = Regex("^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
 
@@ -192,7 +192,12 @@ object MiyukiBridgeScriptBuilder {
   fun isValidCustomSplatUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     if (!url.startsWith(CUSTOM_SPLAT_URL_PREFIX)) return false
-    if (!url.endsWith(".splat", ignoreCase = true) && !url.endsWith(".ply", ignoreCase = true) && !url.endsWith(".spz", ignoreCase = true)) return false
+    if (!url.endsWith(".splat", ignoreCase = true) &&
+      !url.endsWith(".ply", ignoreCase = true) &&
+      !url.endsWith(".spz", ignoreCase = true) &&
+      !url.endsWith(".glb", ignoreCase = true) &&
+      !url.endsWith(".gltf", ignoreCase = true)
+    ) return false
     if (url.contains("..") || url.contains('?') || url.contains('#') || url.contains('\\') || url.contains('%')) return false
     if (url.any { it.isWhitespace() || it.code < 32 }) return false
     val filePart = url.removePrefix(CUSTOM_SPLAT_URL_PREFIX)

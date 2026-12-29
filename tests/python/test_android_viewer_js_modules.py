@@ -3462,6 +3462,313 @@ def test_f8_longevity_stride_and_eco_tiers_v8():
     assert payload["passed"] == payload["total"] and payload["total"] >= 12
 
 
+def test_u3_spz_sh3_khr_glb_and_depth_occlusion_v8() -> None:
+    """Real Chromium V8 + SwiftShader WebGL2 verification for Roadmap #8 (U3):
+    48B SH3 packing/eval parity, SPZ v3 SH3 + flags decode, KHR_gaussian_splatting GLB
+    (raw + spz_2 + security rejections), NearestFilter SH3 texture, live WebGL2 SH3
+    color shift, foreground opaque mesh depth occlusion, and CompanionBridge == 61 lock.
+    """
+    golden_path = REPO_ROOT / "tests" / "golden" / "u3_gsplat_sh3_spz_glb_vectors.json"
+    assert golden_path.is_file()
+    golden_json = golden_path.read_text(encoding="utf-8")
+
+    runner_html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script type="importmap">
+  {{
+    "imports": {{
+      "three": "./lib/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+      "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+      "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+    }}
+  }}
+  </script>
+</head>
+<body>
+  <div id="canvas-container" style="width:128px;height:128px;"></div>
+  <div id="vignette-overlay"></div>
+  <pre id="u3-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ createCompanionBridge }} from './src/bridge.js';
+    import {{ initScene, sceneContext }} from './src/scene.js';
+    import {{ viewerState }} from './src/state.js';
+    import {{
+      packShL3Bytes48,
+      evaluateShL3Rgb,
+      parseSpzRawBuffer,
+      parseGlbGaussianSplatBuffer,
+      applySplatData,
+      ensureGaussianSplatGroup,
+      updateGaussianSplatSort,
+      getGaussianSplatDiagnostics,
+      setGaussianSplatDepthOcclusion,
+    }} from './src/gaussianSplat.js';
+
+    const GOLDEN = {golden_json};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) {{ results.passed++; }}
+      else {{ results.failures.push(name + (detail ? ': ' + detail : '')); }}
+    }}
+
+    function b64ToBuf(b64) {{
+      const s = atob(b64);
+      const u = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+      return u.buffer;
+    }}
+
+    async function gunzipBuf(gzBuf) {{
+      const ds = new DecompressionStream('gzip');
+      const w = ds.writable.getWriter();
+      const writeDone = w.write(new Uint8Array(gzBuf)).then(() => w.close());
+      const r = ds.readable.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {{
+        const {{ done, value }} = await r.read();
+        if (done) break;
+        chunks.push(value);
+        total += value.byteLength;
+      }}
+      await writeDone;
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {{ out.set(c, off); off += c.byteLength; }}
+      return out.buffer;
+    }}
+
+    (async () => {{
+    try {{
+      const bridge = createCompanionBridge();
+      check('u3_bridge_still_61_methods', Object.keys(bridge).length === 61, String(Object.keys(bridge).length));
+
+      // 1. 48B SH3 packing & eval parity vs golden vector
+      const vec = GOLDEN.sh3PackingVector;
+      const flat45 = new Float32Array(45);
+      for (let k = 0; k < 15; k++) {{
+        flat45[k * 3] = vec.coeffs15x3[k][0];
+        flat45[k * 3 + 1] = vec.coeffs15x3[k][1];
+        flat45[k * 3 + 2] = vec.coeffs15x3[k][2];
+      }}
+      const packed = packShL3Bytes48(flat45);
+      const dv = new DataView(packed.buffer, packed.byteOffset, 48);
+      const words = [];
+      for (let w = 0; w < 12; w++) words.push(dv.getUint32(w * 4, true));
+      check('u3_pack48_exact_12_words',
+        JSON.stringify(words) === JSON.stringify(vec.expectedPackedWords12),
+        JSON.stringify(words));
+
+      let maxEvalErr = 0;
+      for (const item of vec.evalDirections) {{
+        const got = evaluateShL3Rgb(vec.dcRgb, packed, item.viewDir, 3);
+        for (let c = 0; c < 3; c++) {{
+          maxEvalErr = Math.max(maxEvalErr, Math.abs(got[c] - item.rgbDegree3Packed48B[c]));
+        }}
+      }}
+      check('u3_eval_sh3_matches_golden', maxEvalErr < 1e-3, String(maxEvalErr));
+
+      // 2. SPZ v3 SH3 + antialias + descending quat decode
+      const rawSpz = await gunzipBuf(b64ToBuf(GOLDEN.fixtures.spzV3Sh3AntialiasBase64));
+      const spzParsed = parseSpzRawBuffer(rawSpz);
+      check('u3_spz_v3_sh3_parsed',
+        spzParsed.count === 2 && spzParsed.shDegree === 3 && spzParsed.antialiased === true &&
+        spzParsed.shL3Bytes && spzParsed.shL3Bytes.length === 96,
+        JSON.stringify({{ count: spzParsed.count, shDegree: spzParsed.shDegree, aa: spzParsed.antialiased }}));
+      const qExp = GOLDEN.fixtures.spzV3ExpectedPt1QuatXYZW;
+      const qErr = Math.hypot(
+        spzParsed.rotations[4] - qExp[0],
+        spzParsed.rotations[5] - qExp[1],
+        spzParsed.rotations[6] - qExp[2],
+        spzParsed.rotations[7] - qExp[3]
+      );
+      check('u3_spz_v3_quat_matches', qErr < 0.015, String(qErr));
+
+      // 3. KHR_gaussian_splatting raw SH3 GLB & spz_2 GLB + security rejections
+      const glbRaw = await parseGlbGaussianSplatBuffer(b64ToBuf(GOLDEN.fixtures.khrGsplatRawSh3GlbBase64));
+      check('u3_glb_raw_sh3_parsed',
+        glbRaw.count === 2 && glbRaw.shDegree === 3 && glbRaw.shL3Bytes && glbRaw.shL3Bytes.length === 96);
+
+      const glbSpz2 = await parseGlbGaussianSplatBuffer(b64ToBuf(GOLDEN.fixtures.khrGsplatSpz2GlbBase64));
+      check('u3_glb_spz2_sh3_parsed',
+        glbSpz2.count === 2 && glbSpz2.shDegree === 3 && glbSpz2.antialiased === true);
+
+      let evilRejected = false;
+      try {{
+        await parseGlbGaussianSplatBuffer(b64ToBuf(GOLDEN.fixtures.maliciousExternalUriGlbBase64));
+      }} catch (_) {{ evilRejected = true; }}
+      check('u3_glb_rejects_external_uri', evilRejected);
+
+      let nonSplatRejected = false;
+      try {{
+        await parseGlbGaussianSplatBuffer(b64ToBuf(GOLDEN.fixtures.nonSplatMeshGlbBase64));
+      }} catch (_) {{ nonSplatRejected = true; }}
+      check('u3_glb_rejects_non_splat_mesh', nonSplatRejected);
+
+      // 4. Real SwiftShader WebGL2 SH3 texture + foreground opaque mesh depth occlusion render check
+      initScene();
+      const renderer = sceneContext.renderer;
+      const scene = sceneContext.scene;
+      const camera = sceneContext.camera;
+      renderer.setSize(128, 128, false);
+      camera.aspect = 1.0;
+      camera.position.set(0, 0, 2.0);
+      camera.lookAt(0, 0, -1.0);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+
+      const group = ensureGaussianSplatGroup();
+      group.visible = true;
+      setGaussianSplatDepthOcclusion(true, 0.06);
+
+      // Build 2-splat test scene: large rear magenta splat (z=-1.0) + small front yellow splat (z=+0.45)
+      const sh2 = new Uint8Array(96);
+      sh2.set(packed, 0);
+      sh2.set(packed, 48);
+      applySplatData({{
+        count: 2,
+        positions: new Float32Array([0.0, 0.0, -1.0,  0.0, 0.0, 0.45]),
+        scales: new Float32Array([0.65, 0.65, 0.15,  0.045, 0.045, 0.04]),
+        rotations: new Float32Array([0, 0, 0, 1,  0, 0, 0, 1]),
+        colors: new Float32Array([0.95, 0.15, 0.85, 0.98,  0.98, 0.92, 0.10, 0.98]),
+        shDegree: 3,
+        shL3Bytes: sh2,
+        antialiased: true,
+      }});
+      updateGaussianSplatSort(camera, true);
+
+      const diag = getGaussianSplatDiagnostics();
+      check('u3_diag_sh3_nearest_filter',
+        diag.shDegree === 3 && diag.hasShL3 === true &&
+        diag.shTexWidth === 3072 &&
+        diag.shMinFilter === THREE.NearestFilter && diag.shMagFilter === THREE.NearestFilter &&
+        diag.depthOcclusionEnabled === true,
+        JSON.stringify(diag));
+
+      // Place an opaque dark-teal cube at z=0.0 (BETWEEN rear magenta z=-1.0 and front yellow z=+0.45)
+      const cube = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.62, 0.15),
+        new THREE.MeshBasicMaterial({{ color: 0x108090 }})
+      );
+      cube.position.set(0, 0, 0);
+      scene.add(cube);
+
+      const rt = new THREE.WebGLRenderTarget(128, 128);
+      renderer.setRenderTarget(rt);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+
+      const px = new Uint8Array(128 * 128 * 4);
+      renderer.readRenderTargetPixels(rt, 0, 0, 128, 128, px);
+      const sample = (x, y) => {{
+        const i = (y * 128 + x) * 4;
+        return [px[i], px[i + 1], px[i + 2], px[i + 3]];
+      }};
+      // Center (64,64) hits front yellow splat (z=+0.45, in front of cube)
+      const pxFront = sample(64, 64);
+      // Side of opaque cube (36,64) is outside small yellow splat but over cube occluding huge rear magenta splat
+      const pxCube = sample(36, 64);
+      // Outer edge (12,64) is outside cube, hitting unoccluded rear magenta splat
+      const pxBg = sample(12, 64);
+      check('u3_webgl2_front_splat_visible_over_cube',
+        pxFront[0] > 140 && pxFront[1] > 130,
+        JSON.stringify(pxFront));
+      check('u3_webgl2_opaque_cube_occludes_rear_splat',
+        pxCube[0] < 20 && pxCube[2] > 40,
+        JSON.stringify(pxCube));
+      check('u3_webgl2_unoccluded_rear_splat_visible',
+        pxBg[0] > 80 && pxBg[2] > 70,
+        JSON.stringify(pxBg));
+
+      // H1: Verify setGaussianSplatDepthOcclusion(false) toggles depthTest so rear splat draws over cube, then restore true
+      setGaussianSplatDepthOcclusion(false, 0.06);
+      renderer.setRenderTarget(rt);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, 128, 128, px);
+      const pxCubeNoOcc = sample(36, 64);
+      check('u3_webgl2_depth_occlusion_toggle_works',
+        pxCubeNoOcc[0] > pxCube[0] + 60,
+        `occ=${{JSON.stringify(pxCube)}}, noOcc=${{JSON.stringify(pxCubeNoOcc)}}`);
+      setGaussianSplatDepthOcclusion(true, 0.06);
+
+      // M3: Verify live WebGL2 SH3 reflection pixel delta at FIXED camera pose (shDegree=3 vs shDegree=0)
+      scene.remove(cube);
+      const shStrong = new Float32Array(45);
+      shStrong[3] = -0.9; shStrong[4] = 0.1; shStrong[5] = 0.9;
+      shStrong[15] = 0.95; shStrong[16] = -0.4; shStrong[17] = -0.8;
+      const shStrongBytes = packShL3Bytes48(shStrong);
+      applySplatData({{
+        count: 1,
+        positions: new Float32Array([0.0, 0.0, -0.5]),
+        scales: new Float32Array([0.45, 0.45, 0.15]),
+        rotations: new Float32Array([0, 0, 0, 1]),
+        colors: new Float32Array([0.45, 0.45, 0.45, 0.98]),
+        shDegree: 3,
+        shL3Bytes: shStrongBytes,
+      }});
+      group.scale.set(2.0, 0.5, 1.0); // M2: also exercise non-uniform scale orthogonal inverse
+      updateGaussianSplatSort(camera, true);
+      renderer.setRenderTarget(rt);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, 128, 128, px);
+      const pxSh3On = sample(64, 64);
+
+      applySplatData({{
+        count: 1,
+        positions: new Float32Array([0.0, 0.0, -0.5]),
+        scales: new Float32Array([0.45, 0.45, 0.15]),
+        rotations: new Float32Array([0, 0, 0, 1]),
+        colors: new Float32Array([0.45, 0.45, 0.45, 0.98]),
+        shDegree: 0,
+      }});
+      updateGaussianSplatSort(camera, true);
+      renderer.setRenderTarget(rt);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, 128, 128, px);
+      const pxSh3Off = sample(64, 64);
+      const sh3PixelShift = Math.abs(pxSh3On[0] - pxSh3Off[0]) + Math.abs(pxSh3On[1] - pxSh3Off[1]) + Math.abs(pxSh3On[2] - pxSh3Off[2]);
+      check('u3_webgl2_live_sh3_pixel_shift_fixed_camera',
+        sh3PixelShift >= 15,
+        `sh3On=${{JSON.stringify(pxSh3On)}}, sh3Off=${{JSON.stringify(pxSh3Off)}}`);
+      group.scale.set(1, 1, 1);
+
+      cube.geometry.dispose();
+      cube.material.dispose();
+      rt.dispose();
+      renderer.setRenderTarget(null);
+    }} catch (err) {{
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }}
+    document.getElementById('u3-results').textContent = JSON.stringify(results);
+    }})();
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u3_runner.html",
+        {"/__u3_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=6000,
+    )
+    payload = _extract_pre_json(dom, "u3-results")
+    assert payload["failures"] == [], f"U3 Gaussian Splat SH3/GLB/Occlusion V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 11
+
+
+
 
 
 

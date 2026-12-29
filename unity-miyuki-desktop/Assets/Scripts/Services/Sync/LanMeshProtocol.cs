@@ -58,7 +58,7 @@ namespace JoyfulPascal.Desktop.Sync
             {
                 LanMeshCaps.AssetKindPhotoDiary => ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp",
                 LanMeshCaps.AssetKindVrmaDance => ext == ".vrma",
-                LanMeshCaps.AssetKindSplatRoom => ext == ".spz" || ext == ".splat" || ext == ".ply",
+                LanMeshCaps.AssetKindSplatRoom => ext == ".spz" || ext == ".splat" || ext == ".ply" || ext == ".glb" || ext == ".gltf",
                 _ => false
             };
         }

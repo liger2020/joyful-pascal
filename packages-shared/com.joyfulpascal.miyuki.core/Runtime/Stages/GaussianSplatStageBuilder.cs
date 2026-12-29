@@ -100,7 +100,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         public bool LoadFromFile(string path, out string error)
         {
-            if (!GaussianSplatParser.TryLoadFromFile(path, out GaussianSplatAsset parsed, out error))
+            int vramCap = GaussianSplatParser.ResolveDesktopVramSplatCap();
+            if (!GaussianSplatParser.TryLoadFromFile(path, out GaussianSplatAsset parsed, out error, vramCap))
             {
                 _lastLoadError = error;
                 return false;

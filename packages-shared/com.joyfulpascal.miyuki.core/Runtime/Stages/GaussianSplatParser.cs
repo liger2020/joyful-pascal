@@ -80,6 +80,221 @@ namespace JoyfulPascal.Miyuki.Core
     }
 
     /// <summary>
+    /// 48-byte packed Band-1..3 Spherical Harmonics (15 RGB coeffs = 45 biased-uint8 quantized scalars +
+    /// 3 per-band peak scale bytes [L1, L2, L3] packed into 12 little-endian uint32 words).
+    /// Matches HLSL StructuredBuffer&lt;SplatShL3Packed&gt; and WebGL2 12-texel RGBA8 DataTexture byte-for-byte.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SplatShL3Packed
+    {
+        public uint W0;
+        public uint W1;
+        public uint W2;
+        public uint W3;
+        public uint W4;
+        public uint W5;
+        public uint W6;
+        public uint W7;
+        public uint W8;
+        public uint W9;
+        public uint W10;
+        public uint W11;
+
+        public const int StrideBytes = 48;
+        public const float MaxBandCoeff = 2.5f;
+
+        private const float ShC1 = 0.4886025119029199f;
+        private const float ShC2_0 = 1.0925484305920792f;
+        private const float ShC2_1 = -1.0925484305920792f;
+        private const float ShC2_2 = 0.31539156525252005f;
+        private const float ShC2_3 = -1.0925484305920792f;
+        private const float ShC2_4 = 0.5462742152960396f;
+        private const float ShC3_0 = -0.5900435899266435f;
+        private const float ShC3_1 = 2.890611442640554f;
+        private const float ShC3_2 = -0.4570457994644658f;
+        private const float ShC3_3 = 0.3731763325901154f;
+        private const float ShC3_4 = -0.4570457994644658f;
+        private const float ShC3_5 = 1.445305721320277f;
+        private const float ShC3_6 = -0.5900435899266435f;
+
+        /// <summary>
+        /// Packs 45 interleaved floats [basis0_R, basis0_G, basis0_B, ..., basis14_B] into 48 bytes.
+        /// </summary>
+        public static SplatShL3Packed Pack(float[] interleavedRgb45)
+        {
+            if (interleavedRgb45 == null || interleavedRgb45.Length < 45)
+            {
+                return default;
+            }
+
+            float m1 = FindBandMaxAbs(interleavedRgb45, 0, 3);
+            float m2 = FindBandMaxAbs(interleavedRgb45, 3, 8);
+            float m3 = FindBandMaxAbs(interleavedRgb45, 8, 15);
+
+            byte s1U8 = EncodeBandScaleByte(m1);
+            byte s2U8 = EncodeBandScaleByte(m2);
+            byte s3U8 = EncodeBandScaleByte(m3);
+
+            float s1 = (s1U8 / 255f) * MaxBandCoeff;
+            float s2 = (s2U8 / 255f) * MaxBandCoeff;
+            float s3 = (s3U8 / 255f) * MaxBandCoeff;
+
+            byte[] buf = new byte[48];
+            for (int k = 0; k < 15; k++)
+            {
+                float sc = k < 3 ? s1 : (k < 8 ? s2 : s3);
+                for (int c = 0; c < 3; c++)
+                {
+                    float raw = interleavedRgb45[k * 3 + c];
+                    if (float.IsNaN(raw) || float.IsInfinity(raw)) raw = 0f;
+                    int q = sc > 1e-6f
+                        ? (int)Math.Round(Mathf.Clamp(raw / sc, -1f, 1f) * 127.0, MidpointRounding.ToEven)
+                        : 0;
+                    buf[k * 3 + c] = (byte)Mathf.Clamp(q + 128, 1, 255);
+                }
+            }
+            buf[45] = s1U8;
+            buf[46] = s2U8;
+            buf[47] = s3U8;
+
+            return new SplatShL3Packed
+            {
+                W0 = PackWord(buf, 0),
+                W1 = PackWord(buf, 4),
+                W2 = PackWord(buf, 8),
+                W3 = PackWord(buf, 12),
+                W4 = PackWord(buf, 16),
+                W5 = PackWord(buf, 20),
+                W6 = PackWord(buf, 24),
+                W7 = PackWord(buf, 28),
+                W8 = PackWord(buf, 32),
+                W9 = PackWord(buf, 36),
+                W10 = PackWord(buf, 40),
+                W11 = PackWord(buf, 44)
+            };
+        }
+
+        public void Unpack(float[] dstInterleavedRgb45)
+        {
+            if (dstInterleavedRgb45 == null || dstInterleavedRgb45.Length < 45) return;
+
+            float s1 = (GetByte(45) / 255f) * MaxBandCoeff;
+            float s2 = (GetByte(46) / 255f) * MaxBandCoeff;
+            float s3 = (GetByte(47) / 255f) * MaxBandCoeff;
+
+            for (int k = 0; k < 15; k++)
+            {
+                float sc = k < 3 ? s1 : (k < 8 ? s2 : s3);
+                for (int c = 0; c < 3; c++)
+                {
+                    int idx = k * 3 + c;
+                    dstInterleavedRgb45[idx] = ((GetByte(idx) - 128f) / 127f) * sc;
+                }
+            }
+        }
+
+        public static Vector3 EvaluateShRgb(Vector3 dcRgb, in SplatShL3Packed sh, Vector3 viewDirLocal, int shDegree)
+        {
+            if (shDegree <= 0)
+            {
+                return new Vector3(Mathf.Clamp01(dcRgb.x), Mathf.Clamp01(dcRgb.y), Mathf.Clamp01(dcRgb.z));
+            }
+            float len = viewDirLocal.magnitude;
+            Vector3 d = len > 1e-6f ? (viewDirLocal / len) : Vector3.forward;
+            float x = d.x, y = d.y, z = d.z;
+            float xx = x * x, yy = y * y, zz = z * z;
+            float xy = x * y, yz = y * z, xz = x * z;
+
+            float[] coeffs = new float[45];
+            sh.Unpack(coeffs);
+
+            float[] basis =
+            {
+                -ShC1 * y,
+                ShC1 * z,
+                -ShC1 * x,
+                ShC2_0 * xy,
+                ShC2_1 * yz,
+                ShC2_2 * (2f * zz - xx - yy),
+                ShC2_3 * xz,
+                ShC2_4 * (xx - yy),
+                ShC3_0 * y * (3f * xx - yy),
+                ShC3_1 * (xy * z),
+                ShC3_2 * y * (4f * zz - xx - yy),
+                ShC3_3 * z * (2f * zz - 3f * xx - 3f * yy),
+                ShC3_4 * x * (4f * zz - xx - yy),
+                ShC3_5 * z * (xx - yy),
+                ShC3_6 * x * (xx - 3f * yy)
+            };
+
+            int count = shDegree == 1 ? 3 : (shDegree == 2 ? 8 : 15);
+            float r = dcRgb.x, g = dcRgb.y, b = dcRgb.z;
+            for (int k = 0; k < count; k++)
+            {
+                float bk = basis[k];
+                r += bk * coeffs[k * 3];
+                g += bk * coeffs[k * 3 + 1];
+                b += bk * coeffs[k * 3 + 2];
+            }
+            return new Vector3(Mathf.Clamp01(r), Mathf.Clamp01(g), Mathf.Clamp01(b));
+        }
+
+        public byte GetByte(int byteIndex)
+        {
+            uint word = (byteIndex >> 2) switch
+            {
+                0 => W0, 1 => W1, 2 => W2, 3 => W3,
+                4 => W4, 5 => W5, 6 => W6, 7 => W7,
+                8 => W8, 9 => W9, 10 => W10, 11 => W11,
+                _ => 0u
+            };
+            return (byte)((word >> ((byteIndex & 3) * 8)) & 0xFFu);
+        }
+
+        private static float FindBandMaxAbs(float[] arr, int startBasis, int endBasis)
+        {
+            float m = 0f;
+            for (int k = startBasis; k < endBasis; k++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    float v = arr[k * 3 + c];
+                    if (float.IsNaN(v) || float.IsInfinity(v)) continue;
+                    float a = Mathf.Abs(v);
+                    if (a > m) m = a;
+                }
+            }
+            return Mathf.Min(MaxBandCoeff, m);
+        }
+
+        private static byte EncodeBandScaleByte(float bandMax)
+        {
+            if (bandMax <= 1e-6f) return 0;
+            return (byte)Mathf.Clamp(Mathf.CeilToInt((bandMax / MaxBandCoeff) * 255f), 1, 255);
+        }
+
+        private static uint PackWord(byte[] buf, int off)
+        {
+            return (uint)buf[off] |
+                   ((uint)buf[off + 1] << 8) |
+                   ((uint)buf[off + 2] << 16) |
+                   ((uint)buf[off + 3] << 24);
+        }
+    }
+
+    public readonly struct SplatForegroundOccluder
+    {
+        public readonly Vector3 Center;
+        public readonly Vector3 Size;
+
+        public SplatForegroundOccluder(Vector3 center, Vector3 size)
+        {
+            Center = center;
+            Size = size;
+        }
+    }
+
+    /// <summary>
     /// Parsed 3D Gaussian Splat scene data with floor-aligned bounds and derived room lighting tints.
     /// </summary>
     public sealed class GaussianSplatAsset
@@ -89,6 +304,10 @@ namespace JoyfulPascal.Miyuki.Core
         public bool IsProceduralFallback;
         public SplatGpuData[] Splats = Array.Empty<SplatGpuData>();
         public SplatShL1Packed[] ShL1 = Array.Empty<SplatShL1Packed>();
+        public SplatShL3Packed[] ShL3 = Array.Empty<SplatShL3Packed>();
+        public int ShDegree;
+        public bool Antialiased;
+        public SplatForegroundOccluder[] ForegroundOccluders = Array.Empty<SplatForegroundOccluder>();
         public int OriginalSplatCount;
         public int DecimationStride = 1;
         public Bounds Bounds;
@@ -102,16 +321,29 @@ namespace JoyfulPascal.Miyuki.Core
 
         public int Count => Splats != null ? Splats.Length : 0;
         public bool HasShL1 => ShL1 != null && ShL1.Length == Count && Count > 0;
+        public bool HasShL3 => ShL3 != null && ShL3.Length == Count && Count > 0 && ShDegree >= 1;
     }
 
     /// <summary>
     /// Pure managed C# parser (zero unsafe code) for Antimatter15 binary .splat files,
-    /// binary little-endian 3DGS .ply files, and a deterministic procedural Cozy Pastel Lantern Alcove fallback.
+    /// binary little-endian 3DGS .ply files, Niantic .spz v2/v3 (SH0..3), Khronos KHR_gaussian_splatting
+    /// (.glb/.gltf), and a deterministic procedural Cozy Pastel Lantern Alcove fallback.
     /// </summary>
     public static class GaussianSplatParser
     {
         public const int MaxFileBytes = 64 * 1024 * 1024;
+        public const int MaxDesktopUncompressedSpzBytes = 128 * 1024 * 1024;
         public const int MaxSplatCount = 250_000;
+        public const int MaxDesktopSplatCount = 1_500_000;
+        public const int MaxLaptop8GbSplatCount = 600_000;
+
+        public static int ResolveDesktopVramSplatCap(int graphicsMemoryMb = 0)
+        {
+            int vramMb = graphicsMemoryMb > 0 ? graphicsMemoryMb : SystemInfo.graphicsMemorySize;
+            if (vramMb >= 11000) return MaxDesktopSplatCount;
+            if (vramMb >= 7500) return MaxLaptop8GbSplatCount;
+            return MaxSplatCount;
+        }
         public const int SplatBinaryRecordBytes = 32;
         public const float ShC0 = 0.28209479177387814f;
 
@@ -149,6 +381,34 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         public static bool TryLoadFromFile(string path, out GaussianSplatAsset asset, out string error)
+        {
+            return TryLoadFromFile(path, out asset, out error, maxSplatCountOverride: 0);
+        }
+
+        public static bool TryLoadFromFile(
+            string path,
+            out GaussianSplatAsset asset,
+            out string error,
+            int maxSplatCountOverride)
+        {
+            return TryLoadFromFileWithExtension(path, Path.GetExtension(path), out asset, out error, maxSplatCountOverride);
+        }
+
+        public static bool TryValidateAssetFileByExtension(string path, string expectedExtension, out string error)
+        {
+            if (string.Equals(expectedExtension, ".spz", StringComparison.OrdinalIgnoreCase))
+            {
+                return TryValidateSpzFile(path, out error);
+            }
+            return TryLoadFromFileWithExtension(path, expectedExtension, out _, out error, maxSplatCountOverride: MaxSplatCount);
+        }
+
+        private static bool TryLoadFromFileWithExtension(
+            string path,
+            string ext,
+            out GaussianSplatAsset asset,
+            out string error,
+            int maxSplatCountOverride)
         {
             asset = null;
             error = string.Empty;
@@ -192,25 +452,33 @@ namespace JoyfulPascal.Miyuki.Core
                 }
 
                 byte[] bytes = File.ReadAllBytes(path);
-                string ext = Path.GetExtension(path);
                 string stem = Path.GetFileNameWithoutExtension(path);
+                int cap = maxSplatCountOverride > 0 ? Math.Min(maxSplatCountOverride, MaxDesktopSplatCount) : MaxSplatCount;
 
                 bool ok;
                 if (string.Equals(ext, ".splat", StringComparison.OrdinalIgnoreCase))
                 {
-                    ok = TryParseSplatBytes(bytes, out asset, out error, stem);
+                    ok = TryParseSplatBytes(bytes, out asset, out error, stem, cap);
                 }
                 else if (string.Equals(ext, ".ply", StringComparison.OrdinalIgnoreCase))
                 {
-                    ok = TryParsePlyBytes(bytes, out asset, out error, stem);
+                    ok = TryParsePlyBytes(bytes, out asset, out error, stem, cap);
                 }
                 else if (string.Equals(ext, ".spz", StringComparison.OrdinalIgnoreCase))
                 {
-                    ok = TryParseSpzBytes(bytes, out asset, out error, stem);
+                    ok = TryParseSpzBytes(bytes, out asset, out error, stem, cap);
+                }
+                else if (string.Equals(ext, ".glb", StringComparison.OrdinalIgnoreCase))
+                {
+                    ok = GaussianSplatGltfParser.TryParseGlbBytes(bytes, out asset, out error, stem, cap);
+                }
+                else if (string.Equals(ext, ".gltf", StringComparison.OrdinalIgnoreCase))
+                {
+                    ok = GaussianSplatGltfParser.TryParseGltfJsonBytes(bytes, out asset, out error, stem, cap);
                 }
                 else
                 {
-                    error = $"Unsupported Gaussian splat extension '{ext}'. Expected .splat, .ply, or .spz.";
+                    error = $"Unsupported Gaussian splat extension '{ext}'. Expected .splat, .ply, .spz, .glb, or .gltf.";
                     return false;
                 }
 
@@ -235,7 +503,8 @@ namespace JoyfulPascal.Miyuki.Core
             byte[] bytes,
             out GaussianSplatAsset asset,
             out string error,
-            string sourceName = "splat")
+            string sourceName = "splat",
+            int maxSplatCount = MaxSplatCount)
         {
             asset = null;
             error = string.Empty;
@@ -257,7 +526,7 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             int rawCount = bytes.Length / SplatBinaryRecordBytes;
-            int stride = ComputeDecimationStride(rawCount);
+            int stride = ComputeDecimationStride(rawCount, maxSplatCount);
             int estimatedCap = (rawCount + stride - 1) / stride;
             var kept = new List<SplatGpuData>(estimatedCap);
 
@@ -370,26 +639,32 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
-        /// Parses a gzipped Niantic Labs SPZ v2/v3 Gaussian Splat payload strictly inside 64 MiB / 250k splat caps.
+        /// Parses a gzipped Niantic Labs SPZ v2/v3 Gaussian Splat payload (including SH degree 0..3 &amp; flags byte 14)
+        /// strictly inside 64 MiB decompression cap and configured splat count cap.
         /// </summary>
         public static bool TryParseSpzBytes(
             byte[] gzBytes,
             out GaussianSplatAsset asset,
             out string error,
-            string sourceName = "spz")
+            string sourceName = "spz",
+            int maxSplatCount = MaxSplatCount)
         {
             asset = null;
             error = string.Empty;
 
-            if (!TryGunzipBounded(gzBytes, MaxFileBytes, out byte[] raw, out error))
+            int safeCap = maxSplatCount > 0 ? Math.Min(maxSplatCount, MaxDesktopSplatCount) : MaxSplatCount;
+            int maxUncompressedBytes = safeCap > MaxSplatCount ? MaxDesktopUncompressedSpzBytes : MaxFileBytes;
+            int maxHeaderPoints = safeCap > MaxSplatCount ? MaxDesktopSplatCount : MaxDesktopSplatCount;
+            if (!TryGunzipBounded(gzBytes, maxUncompressedBytes, out byte[] raw, out error))
             {
                 return false;
             }
-            if (!TryValidateSpzRawHeader(raw, out int numPoints, out int version, out int shDegree, out int fracBits, out error))
+            if (!TryValidateSpzRawHeader(raw, out int numPoints, out int version, out int shDegree, out int fracBits, out error, maxHeaderPoints))
             {
                 return false;
             }
 
+            bool antialiased = (raw[14] & 0x01) != 0;
             int posBytes = numPoints * 9;
             int alphaBytes = numPoints;
             int colorBytes = numPoints * 3;
@@ -410,11 +685,15 @@ namespace JoyfulPascal.Miyuki.Core
             int colorOff = alphaOff + alphaBytes;
             int scaleOff = colorOff + colorBytes;
             int rotOff = scaleOff + scaleBytes;
+            int shOff = rotOff + rotBytes;
 
             float invPosScale = 1f / (1 << Math.Clamp(fracBits, 0, 24));
-            int stride = ComputeDecimationStride(numPoints);
+            int stride = ComputeDecimationStride(numPoints, safeCap);
             int estimatedCap = (numPoints + stride - 1) / stride;
             var kept = new List<SplatGpuData>(estimatedCap);
+            List<SplatShL1Packed> keptShL1 = shDegree >= 1 ? new List<SplatShL1Packed>(estimatedCap) : null;
+            List<SplatShL3Packed> keptShL3 = shDegree >= 1 ? new List<SplatShL3Packed>(estimatedCap) : null;
+            float[] shScratch = shDegree >= 1 ? new float[45] : null;
 
             for (int i = 0; i < numPoints; i += stride)
             {
@@ -465,6 +744,24 @@ namespace JoyfulPascal.Miyuki.Core
                     Rotation = rot,
                     Color = new Vector4(r, g, b, alpha)
                 });
+
+                if (shDegree >= 1)
+                {
+                    Array.Clear(shScratch, 0, 45);
+                    long ptShBase = shOff + (long)i * shCoeffsPerChannel * 3L;
+                    for (int k = 0; k < shCoeffsPerChannel; k++)
+                    {
+                        int kOff = (int)(ptShBase + k * 3);
+                        shScratch[k * 3] = (raw[kOff] - 128f) / 128f;
+                        shScratch[k * 3 + 1] = (raw[kOff + 1] - 128f) / 128f;
+                        shScratch[k * 3 + 2] = (raw[kOff + 2] - 128f) / 128f;
+                    }
+                    keptShL3.Add(SplatShL3Packed.Pack(shScratch));
+                    keptShL1.Add(SplatShL1Packed.Pack(
+                        shScratch[0], shScratch[3], shScratch[6],
+                        shScratch[1], shScratch[4], shScratch[7],
+                        shScratch[2], shScratch[5], shScratch[8]));
+                }
             }
 
             if (kept.Count == 0)
@@ -478,7 +775,11 @@ namespace JoyfulPascal.Miyuki.Core
                 numPoints,
                 stride,
                 string.IsNullOrWhiteSpace(sourceName) ? "spz" : sourceName.Trim(),
-                isProceduralFallback: false);
+                isProceduralFallback: false,
+                shL1: keptShL1 != null ? keptShL1.ToArray() : null,
+                shL3: keptShL3 != null ? keptShL3.ToArray() : null,
+                shDegree: shDegree,
+                antialiased: antialiased);
             return true;
         }
 
@@ -491,9 +792,9 @@ namespace JoyfulPascal.Miyuki.Core
                 error = ".spz data is empty or too short for gzip header.";
                 return false;
             }
-            if (gzBytes.Length > maxOutBytes)
+            if (gzBytes.Length > MaxFileBytes)
             {
-                error = $".spz compressed payload exceeds {maxOutBytes} byte safety limit.";
+                error = $".spz compressed payload exceeds {MaxFileBytes} byte safety limit.";
                 return false;
             }
             if (gzBytes[0] != 0x1F || gzBytes[1] != 0x8B)
@@ -536,7 +837,8 @@ namespace JoyfulPascal.Miyuki.Core
             out int version,
             out int shDegree,
             out int fracBits,
-            out string error)
+            out string error,
+            int maxPointCap = MaxSplatCount)
         {
             numPoints = 0;
             version = 0;
@@ -561,10 +863,11 @@ namespace JoyfulPascal.Miyuki.Core
                 error = $"Unsupported .spz version {rawVersion} (expected 2 or 3).";
                 return false;
             }
+            uint pointLimit = (uint)Math.Max(1, Math.Min(maxPointCap, MaxDesktopSplatCount));
             uint rawPoints = (uint)(raw[8] | (raw[9] << 8) | (raw[10] << 16) | (raw[11] << 24));
-            if (rawPoints == 0u || rawPoints > (uint)MaxSplatCount)
+            if (rawPoints == 0u || rawPoints > pointLimit)
             {
-                error = $".spz point count {rawPoints} out of allowed bounds [1..{MaxSplatCount}].";
+                error = $".spz point count {rawPoints} out of allowed bounds [1..{pointLimit}].";
                 return false;
             }
             int sh = raw[12];
@@ -638,7 +941,8 @@ namespace JoyfulPascal.Miyuki.Core
             byte[] bytes,
             out GaussianSplatAsset asset,
             out string error,
-            string sourceName = "ply")
+            string sourceName = "ply",
+            int maxSplatCount = MaxSplatCount)
         {
             asset = null;
             error = string.Empty;
@@ -831,15 +1135,17 @@ namespace JoyfulPascal.Miyuki.Core
             bool hasShDc = idxDc0 >= 0 && idxDc1 >= 0 && idxDc2 >= 0;
             bool hasRgb = idxRed >= 0 && idxGreen >= 0 && idxBlue >= 0;
 
-            // Optional Band-1 Spherical Harmonics (f_rest_0..8 for L1-only, or channel-major L2=24 / L3=45).
-            // L2/L3 higher bands are intentionally trimmed to keep VRAM lean while preserving view-dependent sheen.
-            int[] idxShL1 = ResolvePlyShL1Indices(properties);
-            bool hasShL1 = idxShL1 != null;
+            // Full Band-1..3 Spherical Harmonics (f_rest_0..8 L1, 0..23 L2, 0..44 L3 channel-major).
+            int[] idxShAll = ResolvePlyShIndices(properties, out int shDegree);
+            bool hasSh = idxShAll != null && shDegree >= 1;
+            int shBasisCount = shDegree == 1 ? 3 : (shDegree == 2 ? 8 : (shDegree == 3 ? 15 : 0));
 
-            int stride = ComputeDecimationStride(vertexCount);
+            int stride = ComputeDecimationStride(vertexCount, maxSplatCount);
             int estimatedCap = (vertexCount + stride - 1) / stride;
             var kept = new List<SplatGpuData>(estimatedCap);
-            List<SplatShL1Packed> keptShL1 = hasShL1 ? new List<SplatShL1Packed>(estimatedCap) : null;
+            List<SplatShL1Packed> keptShL1 = hasSh ? new List<SplatShL1Packed>(estimatedCap) : null;
+            List<SplatShL3Packed> keptShL3 = hasSh ? new List<SplatShL3Packed>(estimatedCap) : null;
+            float[] shScratch = hasSh ? new float[45] : null;
 
             for (int i = 0; i < vertexCount; i += stride)
             {
@@ -908,18 +1214,20 @@ namespace JoyfulPascal.Miyuki.Core
                     Color = new Vector4(r, g, b, opacity)
                 });
 
-                if (hasShL1)
+                if (hasSh)
                 {
+                    Array.Clear(shScratch, 0, 45);
+                    for (int k = 0; k < shBasisCount; k++)
+                    {
+                        shScratch[k * 3] = ReadPlyScalar(bytes, recOff, properties[idxShAll[k]]);
+                        shScratch[k * 3 + 1] = ReadPlyScalar(bytes, recOff, properties[idxShAll[shBasisCount + k]]);
+                        shScratch[k * 3 + 2] = ReadPlyScalar(bytes, recOff, properties[idxShAll[shBasisCount * 2 + k]]);
+                    }
+                    keptShL3.Add(SplatShL3Packed.Pack(shScratch));
                     keptShL1.Add(SplatShL1Packed.Pack(
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[0]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[1]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[2]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[3]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[4]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[5]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[6]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[7]]),
-                        ReadPlyScalar(bytes, recOff, properties[idxShL1[8]])));
+                        shScratch[0], shScratch[3], shScratch[6],
+                        shScratch[1], shScratch[4], shScratch[7],
+                        shScratch[2], shScratch[5], shScratch[8]));
                 }
             }
 
@@ -935,7 +1243,9 @@ namespace JoyfulPascal.Miyuki.Core
                 stride,
                 string.IsNullOrWhiteSpace(sourceName) ? "ply" : sourceName.Trim(),
                 isProceduralFallback: false,
-                shL1: hasShL1 ? keptShL1.ToArray() : null);
+                shL1: hasSh ? keptShL1.ToArray() : null,
+                shL3: hasSh ? keptShL3.ToArray() : null,
+                shDegree: shDegree);
             return true;
         }
 
@@ -1169,8 +1479,9 @@ namespace JoyfulPascal.Miyuki.Core
             return 1f / (1f + Mathf.Exp(-clamped));
         }
 
-        private static int[] ResolvePlyShL1Indices(List<PlyProperty> properties)
+        private static int[] ResolvePlyShIndices(List<PlyProperty> properties, out int shDegree)
         {
+            shDegree = 0;
             int maxRestIdx = -1;
             int restCount = 0;
             for (int i = 0; i < properties.Count; i++)
@@ -1178,7 +1489,7 @@ namespace JoyfulPascal.Miyuki.Core
                 string name = properties[i].Name;
                 if (name != null && name.StartsWith("f_rest_", StringComparison.Ordinal))
                 {
-                    if (int.TryParse(name.Substring(7), NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) && k >= 0)
+                    if (int.TryParse(name.Substring(7), NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) && k >= 0 && k < 128)
                     {
                         restCount++;
                         if (k > maxRestIdx) maxRestIdx = k;
@@ -1194,19 +1505,83 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             int chStride = totalSlots / 3;
-            if (chStride < 3) return null;
+            int basisCount;
+            if (chStride >= 15)
+            {
+                shDegree = 3;
+                basisCount = 15;
+            }
+            else if (chStride >= 8)
+            {
+                shDegree = 2;
+                basisCount = 8;
+            }
+            else if (chStride >= 3)
+            {
+                shDegree = 1;
+                basisCount = 3;
+            }
+            else
+            {
+                return null;
+            }
 
-            var indices = new int[9];
+            var indices = new int[basisCount * 3];
             for (int c = 0; c < 3; c++)
             {
-                for (int b = 0; b < 3; b++)
+                for (int b = 0; b < basisCount; b++)
                 {
                     int propIdx = FindPropertyIndex(properties, $"f_rest_{c * chStride + b}");
-                    if (propIdx < 0) return null;
-                    indices[c * 3 + b] = propIdx;
+                    if (propIdx < 0)
+                    {
+                        // Graceful downgrade to L1 if higher bands are partially missing
+                        if (shDegree > 1 && b >= 3)
+                        {
+                            shDegree = 1;
+                            var fallback = new int[9];
+                            for (int fc = 0; fc < 3; fc++)
+                            {
+                                for (int fb = 0; fb < 3; fb++)
+                                {
+                                    int fi = FindPropertyIndex(properties, $"f_rest_{fc * chStride + fb}");
+                                    if (fi < 0) { shDegree = 0; return null; }
+                                    fallback[fc * 3 + fb] = fi;
+                                }
+                            }
+                            return fallback;
+                        }
+                        shDegree = 0;
+                        return null;
+                    }
+                    indices[c * basisCount + b] = propIdx;
                 }
             }
             return indices;
+        }
+
+        internal static GaussianSplatAsset FinalizeAssetInternal(
+            SplatGpuData[] splats,
+            int originalCount,
+            int decimationStride,
+            string sourceName,
+            bool isProceduralFallback,
+            SplatShL1Packed[] shL1 = null,
+            SplatShL3Packed[] shL3 = null,
+            int shDegree = 0,
+            bool antialiased = false,
+            SplatForegroundOccluder[] foregroundOccluders = null)
+        {
+            return FinalizeAsset(
+                splats,
+                originalCount,
+                decimationStride,
+                sourceName,
+                isProceduralFallback,
+                shL1,
+                shL3,
+                shDegree,
+                antialiased,
+                foregroundOccluders);
         }
 
         private static GaussianSplatAsset FinalizeAsset(
@@ -1215,7 +1590,11 @@ namespace JoyfulPascal.Miyuki.Core
             int decimationStride,
             string sourceName,
             bool isProceduralFallback,
-            SplatShL1Packed[] shL1 = null)
+            SplatShL1Packed[] shL1 = null,
+            SplatShL3Packed[] shL3 = null,
+            int shDegree = 0,
+            bool antialiased = false,
+            SplatForegroundOccluder[] foregroundOccluders = null)
         {
             float minY = float.MaxValue;
             for (int i = 0; i < splats.Length; i++)
@@ -1310,12 +1689,29 @@ namespace JoyfulPascal.Miyuki.Core
             var bounds = new Bounds();
             bounds.SetMinMax(minB, maxB);
 
+            SplatForegroundOccluder[] shiftedOccluders = Array.Empty<SplatForegroundOccluder>();
+            if (foregroundOccluders != null && foregroundOccluders.Length > 0)
+            {
+                shiftedOccluders = new SplatForegroundOccluder[foregroundOccluders.Length];
+                for (int i = 0; i < foregroundOccluders.Length; i++)
+                {
+                    Vector3 c = foregroundOccluders[i].Center;
+                    shiftedOccluders[i] = new SplatForegroundOccluder(
+                        new Vector3(c.x, c.y + shiftY, c.z),
+                        foregroundOccluders[i].Size);
+                }
+            }
+
             return new GaussianSplatAsset
             {
                 SourceName = sourceName,
                 IsProceduralFallback = isProceduralFallback,
                 Splats = splats,
                 ShL1 = shL1 ?? Array.Empty<SplatShL1Packed>(),
+                ShL3 = shL3 ?? Array.Empty<SplatShL3Packed>(),
+                ShDegree = shL3 != null && shL3.Length == splats.Length ? Mathf.Clamp(shDegree, 0, 3) : (shL1 != null && shL1.Length == splats.Length ? 1 : 0),
+                Antialiased = antialiased,
+                ForegroundOccluders = shiftedOccluders,
                 OriginalSplatCount = originalCount,
                 DecimationStride = decimationStride,
                 Bounds = bounds,
@@ -1329,10 +1725,15 @@ namespace JoyfulPascal.Miyuki.Core
             };
         }
 
-        private static int ComputeDecimationStride(int rawCount)
+        internal static bool IsFiniteCoordPublic(float v) => IsFiniteCoord(v);
+        internal static float SanitizeExpScalePublic(float logScale) => SanitizeExpScale(logScale);
+        internal static Vector4 NormalizeQuaternionXYZWPublic(float x, float y, float z, float w) => NormalizeQuaternionXYZW(x, y, z, w);
+
+        private static int ComputeDecimationStride(int rawCount, int maxSplatCount = MaxSplatCount)
         {
-            if (rawCount <= MaxSplatCount) return 1;
-            return (rawCount + MaxSplatCount - 1) / MaxSplatCount;
+            int cap = maxSplatCount > 0 ? Math.Min(maxSplatCount, MaxDesktopSplatCount) : MaxSplatCount;
+            if (rawCount <= cap) return 1;
+            return (rawCount + cap - 1) / cap;
         }
 
         private static bool IsFiniteCoord(float v)

@@ -114,7 +114,7 @@ namespace JoyfulPascal.Desktop.UI
                 DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             hdr.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             v.SplatLoadFileButton = DesktopUiTheme.CreateButton(
-                "LoadSplatBtn", hdrRow, theme, "Load .splat/.ply",
+                "LoadSplatBtn", hdrRow, theme, "Load .spz/.glb",
                 DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald,
                 9.5f, 114f, 23f, pill: true, out _);
 
@@ -126,7 +126,7 @@ namespace JoyfulPascal.Desktop.UI
                 0.3f, 2.2f, 1.0f, out v.SplatScaleValueText, DesktopUiTheme.AccentCyan);
             v.SplatStatusText = DesktopUiTheme.CreateText(
                 "SplatStatusText", card.transform, theme,
-                "Cozy Alcove (1600 splats) • Load any .splat or 3DGS .ply",
+                "Cozy Alcove (1600 splats) • Load .spz, KHR .glb, .splat, or .ply",
                 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
         }
 

@@ -21,12 +21,19 @@ namespace JoyfulPascal.Miyuki.Core
 
         private static readonly int ShaderIdSplatBuffer = Shader.PropertyToID("_SplatBuffer");
         private static readonly int ShaderIdShL1Buffer = Shader.PropertyToID("_ShL1Buffer");
+        private static readonly int ShaderIdShL3Buffer = Shader.PropertyToID("_ShL3Buffer");
         private static readonly int ShaderIdSortIndices = Shader.PropertyToID("_SortIndices");
         private static readonly int ShaderIdExposure = Shader.PropertyToID("_Exposure");
         private static readonly int ShaderIdSplatScale = Shader.PropertyToID("_SplatScale");
         private static readonly int ShaderIdMoodTint = Shader.PropertyToID("_MoodTint");
         private static readonly int ShaderIdLocalToWorld = Shader.PropertyToID("_SplatLocalToWorld");
+        private static readonly int ShaderIdWorldToLocal = Shader.PropertyToID("_SplatWorldToLocal");
         private static readonly int ShaderIdHasShL1 = Shader.PropertyToID("_HasShL1");
+        private static readonly int ShaderIdHasShL3 = Shader.PropertyToID("_HasShL3");
+        private static readonly int ShaderIdShDegree = Shader.PropertyToID("_ShDegree");
+        private static readonly int ShaderIdDepthOcclusionEnabled = Shader.PropertyToID("_DepthOcclusionEnabled");
+        private static readonly int ShaderIdDepthOcclusionSoftness = Shader.PropertyToID("_DepthOcclusionSoftness");
+        private static readonly int ShaderIdZTestMode = Shader.PropertyToID("_ZTestMode");
 
         private static readonly int CsIdKeysIn = Shader.PropertyToID("_KeysIn");
         private static readonly int CsIdValuesIn = Shader.PropertyToID("_ValuesIn");
@@ -67,9 +74,14 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _pausedForHibernation;
         private Color _moodTint = Color.white;
         private bool _hasShL1;
+        private bool _hasShL3;
+        private int _shDegree;
+        private bool _depthOcclusionEnabled = true;
+        private float _depthOcclusionSoftness = 0.06f;
 
         private GraphicsBuffer _splatBuffer;
         private GraphicsBuffer _shL1Buffer;
+        private GraphicsBuffer _shL3Buffer;
         private GraphicsBuffer _sortIndexBuffer; // ValuesA (final sorted indices after Pass 3)
         private GraphicsBuffer _valuesBBuffer;
         private GraphicsBuffer _keysABuffer;
@@ -120,6 +132,10 @@ namespace JoyfulPascal.Miyuki.Core
         public int SortExecutionCount => _sortExecutionCount;
         public int GpuSortDispatchCount => _gpuSortDispatchCount;
         public bool HasShL1 => _hasShL1;
+        public bool HasShL3 => _hasShL3;
+        public int ShDegree => _shDegree;
+        public bool DepthOcclusionEnabled => _depthOcclusionEnabled;
+        public float DepthOcclusionSoftness => _depthOcclusionSoftness;
         public bool HasGpuBuffers =>
             _splatBuffer != null && _splatBuffer.IsValid() &&
             _sortIndexBuffer != null && _sortIndexBuffer.IsValid();
@@ -159,6 +175,8 @@ namespace JoyfulPascal.Miyuki.Core
             _asset = asset;
             _splatCount = asset.Splats.Length;
             _hasShL1 = asset.HasShL1;
+            _hasShL3 = asset.HasShL3;
+            _shDegree = _hasShL3 ? Mathf.Clamp(asset.ShDegree, 1, 3) : (_hasShL1 ? 1 : 0);
             _maxSortBlocks = Math.Max(1, (_splatCount + RadixBlockSize - 1) / RadixBlockSize);
 
             if (_sortIndices == null || _sortIndices.Length != _splatCount)
@@ -189,7 +207,8 @@ namespace JoyfulPascal.Miyuki.Core
                 _splatBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatGpuData.StrideBytes);
                 _splatBuffer.SetData(asset.Splats);
 
-                if (_hasShL1)
+                // M1: When _hasShL3 is active, shader reads _ShL3Buffer directly (no redundant 30 MB _shL1Buffer)
+                if (_hasShL1 && !_hasShL3)
                 {
                     _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatShL1Packed.StrideBytes);
                     _shL1Buffer.SetData(asset.ShL1);
@@ -198,6 +217,17 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     _shL1Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, SplatShL1Packed.StrideBytes);
                     _shL1Buffer.SetData(new[] { default(SplatShL1Packed) });
+                }
+
+                if (_hasShL3)
+                {
+                    _shL3Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, SplatShL3Packed.StrideBytes);
+                    _shL3Buffer.SetData(asset.ShL3);
+                }
+                else
+                {
+                    _shL3Buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, SplatShL3Packed.StrideBytes);
+                    _shL3Buffer.SetData(new[] { default(SplatShL3Packed) });
                 }
 
                 _sortIndexBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, _splatCount, sizeof(uint));
@@ -279,6 +309,20 @@ namespace JoyfulPascal.Miyuki.Core
         public void SetPausedForHibernation(bool paused)
         {
             _pausedForHibernation = paused;
+        }
+
+        public void SetDepthOcclusion(bool enabled, float softness = 0.06f)
+        {
+            _depthOcclusionEnabled = enabled;
+            _depthOcclusionSoftness = (!float.IsNaN(softness) && !float.IsInfinity(softness))
+                ? Mathf.Clamp(softness, 0.005f, 0.5f)
+                : 0.06f;
+            if (_material != null)
+            {
+                _material.SetFloat(ShaderIdDepthOcclusionEnabled, _depthOcclusionEnabled ? 1f : 0f);
+                _material.SetFloat(ShaderIdDepthOcclusionSoftness, _depthOcclusionSoftness);
+                _material.SetFloat(ShaderIdZTestMode, _depthOcclusionEnabled ? (float)CompareFunction.LessEqual : (float)CompareFunction.Always);
+            }
         }
 
         private float ComputeEffectiveSplatScale()
@@ -518,10 +562,17 @@ namespace JoyfulPascal.Miyuki.Core
             }
 
             _material.SetMatrix(ShaderIdLocalToWorld, transform.localToWorldMatrix);
+            _material.SetMatrix(ShaderIdWorldToLocal, transform.worldToLocalMatrix);
             _material.SetBuffer(ShaderIdSplatBuffer, _splatBuffer);
             _material.SetBuffer(ShaderIdShL1Buffer, _shL1Buffer);
+            _material.SetBuffer(ShaderIdShL3Buffer, _shL3Buffer);
             _material.SetBuffer(ShaderIdSortIndices, _sortIndexBuffer);
-            _material.SetFloat(ShaderIdHasShL1, _hasShL1 ? 1f : 0f);
+            _material.SetFloat(ShaderIdHasShL1, (_hasShL1 && !_hasShL3) ? 1f : 0f);
+            _material.SetFloat(ShaderIdHasShL3, _hasShL3 ? 1f : 0f);
+            _material.SetFloat(ShaderIdShDegree, _shDegree);
+            _material.SetFloat(ShaderIdDepthOcclusionEnabled, _depthOcclusionEnabled ? 1f : 0f);
+            _material.SetFloat(ShaderIdDepthOcclusionSoftness, _depthOcclusionSoftness);
+            _material.SetFloat(ShaderIdZTestMode, _depthOcclusionEnabled ? (float)CompareFunction.LessEqual : (float)CompareFunction.Always);
 
             var rp = new RenderParams(_material)
             {
@@ -621,15 +672,25 @@ namespace JoyfulPascal.Miyuki.Core
             {
                 _material.SetBuffer(ShaderIdShL1Buffer, _shL1Buffer);
             }
+            if (_shL3Buffer != null && _shL3Buffer.IsValid())
+            {
+                _material.SetBuffer(ShaderIdShL3Buffer, _shL3Buffer);
+            }
             if (_sortIndexBuffer != null && _sortIndexBuffer.IsValid())
             {
                 _material.SetBuffer(ShaderIdSortIndices, _sortIndexBuffer);
             }
-            _material.SetFloat(ShaderIdHasShL1, _hasShL1 ? 1f : 0f);
+            _material.SetFloat(ShaderIdHasShL1, (_hasShL1 && !_hasShL3) ? 1f : 0f);
+            _material.SetFloat(ShaderIdHasShL3, _hasShL3 ? 1f : 0f);
+            _material.SetFloat(ShaderIdShDegree, _shDegree);
+            _material.SetFloat(ShaderIdDepthOcclusionEnabled, _depthOcclusionEnabled ? 1f : 0f);
+            _material.SetFloat(ShaderIdDepthOcclusionSoftness, _depthOcclusionSoftness);
+            _material.SetFloat(ShaderIdZTestMode, _depthOcclusionEnabled ? (float)CompareFunction.LessEqual : (float)CompareFunction.Always);
             _material.SetFloat(ShaderIdExposure, _exposure);
             _material.SetFloat(ShaderIdSplatScale, ComputeEffectiveSplatScale());
             _material.SetColor(ShaderIdMoodTint, _moodTint);
             _material.SetMatrix(ShaderIdLocalToWorld, transform.localToWorldMatrix);
+            _material.SetMatrix(ShaderIdWorldToLocal, transform.worldToLocalMatrix);
         }
 
         private void SubscribeCameraCallback()
@@ -660,6 +721,7 @@ namespace JoyfulPascal.Miyuki.Core
         {
             ReleaseBuffer(ref _splatBuffer);
             ReleaseBuffer(ref _shL1Buffer);
+            ReleaseBuffer(ref _shL3Buffer);
             ReleaseBuffer(ref _sortIndexBuffer);
             ReleaseBuffer(ref _valuesBBuffer);
             ReleaseBuffer(ref _keysABuffer);
@@ -673,6 +735,8 @@ namespace JoyfulPascal.Miyuki.Core
             _splatCount = 0;
             _maxSortBlocks = 0;
             _hasShL1 = false;
+            _hasShL3 = false;
+            _shDegree = 0;
             _hasSortedCameraState = false;
         }
 

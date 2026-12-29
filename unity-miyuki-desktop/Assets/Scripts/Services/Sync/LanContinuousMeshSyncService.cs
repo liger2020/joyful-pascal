@@ -1335,11 +1335,7 @@ namespace JoyfulPascal.Desktop.Sync
             string ext = Path.GetExtension(fileName).ToLowerInvariant();
             if (assetKind == LanMeshCaps.AssetKindSplatRoom)
             {
-                if (ext == ".spz")
-                {
-                    return GaussianSplatParser.TryValidateSpzFile(partPath, out error);
-                }
-                return GaussianSplatParser.TryLoadFromFile(partPath, out _, out error);
+                return GaussianSplatParser.TryValidateAssetFileByExtension(partPath, ext, out error);
             }
             if (assetKind == LanMeshCaps.AssetKindPhotoDiary)
             {

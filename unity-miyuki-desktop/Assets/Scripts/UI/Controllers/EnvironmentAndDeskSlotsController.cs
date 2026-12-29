@@ -330,8 +330,8 @@ namespace JoyfulPascal.Desktop.UI
             if (_ctx?.WindowAdapter == null || _ctx.Bridge == null) return;
             string path = _ctx.WindowAdapter.OpenFileDialog(
                 "Load 3D Gaussian Splat Room",
-                "Gaussian Splat Files (*.splat;*.ply)|*.splat;*.ply|All Files (*.*)|*.*",
-                "splat");
+                "Gaussian Splat Files (*.spz;*.glb;*.gltf;*.splat;*.ply)|*.spz;*.glb;*.gltf;*.splat;*.ply|All Files (*.*)|*.*",
+                "spz");
             if (string.IsNullOrWhiteSpace(path)) return;
 
             Release30DUiView r30d = _ctx.View?.Release30DView;
@@ -375,10 +375,11 @@ namespace JoyfulPascal.Desktop.UI
             if (r30d.SplatStatusText != null && bc?.ActiveGaussianSplatRenderer != null)
             {
                 int cnt = bc.ActiveGaussianSplatRenderer.SplatCount;
+                int shDeg = bc.ActiveGaussianSplatRenderer.ShDegree;
                 bool fallback = bc.ActiveGaussianSplatAsset != null && bc.ActiveGaussianSplatAsset.IsProceduralFallback;
                 r30d.SplatStatusText.text = fallback
-                    ? $"Cozy Alcove Fallback ({cnt} splats) • Ready for .splat/.ply"
-                    : $"Custom 3DGS Room ({cnt} splats)";
+                    ? $"Cozy Alcove Fallback ({cnt} splats) • Ready for .spz/.glb/.splat/.ply"
+                    : $"Custom 3DGS Room ({cnt} splats • SH{shDeg})";
             }
         }
     }

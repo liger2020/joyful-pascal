@@ -11,14 +11,25 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Security-hardened sandboxed Creator Mod Pack & custom Gaussian Splat store.
@@ -50,12 +61,17 @@ internal class CreatorPackStoreManager(
     const val MAX_SPLAT_BYTES = 64L * 1024L * 1024L
     const val SPLAT_RECORD_BYTES = 32
     const val SPZ_MAGIC_NGSP = 0x5053474E
+    const val GLB_MAGIC_GLTF = 0x46546C67
+    const val GLB_CHUNK_JSON = 0x4E4F534A
+    const val GLB_CHUNK_BIN = 0x004E4942
     const val MAX_SPZ_POINTS = 250_000
+    const val EXT_KHR_GAUSSIAN_SPLATTING = "KHR_gaussian_splatting"
+    const val EXT_KHR_SPZ2_COMPRESSION = "KHR_gaussian_splatting_compression_spz_2"
 
     val VALID_PACK_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
     val VALID_KINDS = setOf("VoicePack", "SplatRoom", "DancePack", "AvatarPack", "Bundle")
     val ALLOWED_EXTENSIONS = setOf(
-      ".json", ".wav", ".ogg", ".mp3", ".vrm", ".vrma", ".vmd", ".splat", ".ply", ".spz", ".png", ".jpg", ".lrc"
+      ".json", ".wav", ".ogg", ".mp3", ".vrm", ".vrma", ".vmd", ".splat", ".ply", ".spz", ".glb", ".gltf", ".png", ".jpg", ".lrc"
     )
 
     /**
@@ -144,6 +160,312 @@ internal class CreatorPackStoreManager(
       return file.inputStream().use { fis -> validateSpzStream(fis, file.length()) }
     }
 
+    private fun decodeStrictUtf8(bytes: ByteArray, offset: Int, length: Int): String {
+      val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+      return decoder.decode(ByteBuffer.wrap(bytes, offset, length)).toString()
+    }
+
+    /**
+     * C3: Linear O(N) pre-parse lexical scanner blocking deeply nested JSON (> maxDepth) and oversized
+     * structural payloads before calling recursive Json.parseToJsonElement (prevents StackOverflowError).
+     */
+    fun validateJsonDepthAndStructuralCap(
+      jsonText: String,
+      maxDepth: Int = 64,
+      maxStructuralBytes: Int = 8 * 1024 * 1024
+    ) {
+      require(jsonText.isNotBlank()) { "glTF JSON is empty" }
+      var depth = 0
+      var inString = false
+      var escape = false
+      var structuralBytes = 0
+      for (i in 0 until jsonText.length) {
+        val ch = jsonText[i]
+        if (inString) {
+          if (escape) {
+            escape = false
+          } else if (ch == '\\') {
+            escape = true
+          } else if (ch == '"') {
+            inString = false
+          }
+          continue
+        }
+        if (ch == '"') {
+          inString = true
+          continue
+        }
+        if (!ch.isWhitespace()) {
+          structuralBytes++
+          require(structuralBytes <= maxStructuralBytes) { "glTF JSON structural payload exceeds 8 MB limit" }
+        }
+        if (ch == '{' || ch == '[') {
+          depth++
+          require(depth <= maxDepth) { "glTF JSON nesting depth exceeds security cap ($maxDepth)" }
+        } else if (ch == '}' || ch == ']') {
+          depth--
+          require(depth >= 0) { "glTF JSON has unbalanced closing delimiter" }
+        }
+      }
+      require(!inString && depth == 0) { "glTF JSON has unterminated string or unbalanced delimiters" }
+    }
+
+    /**
+     * Validates a Khronos KHR_gaussian_splatting / KHR_gaussian_splatting_compression_spz_2 binary .glb payload.
+     * Rejects malformed headers/chunks, invalid UTF-8, deep JSON DoS, external URIs, non-splat meshes,
+     * buffer confusion, integer overflows, and invalid/bomb embedded SPZ streams.
+     */
+    fun validateKhrGaussianSplatGlbBytes(bytes: ByteArray): Result<Boolean> = runCatching {
+      require(bytes.size >= 20 && bytes.size.toLong() <= MAX_SPLAT_BYTES) {
+        "KHR_gaussian_splatting GLB size out of bounds"
+      }
+      fun readU32(off: Int): Long =
+        (bytes[off].toLong() and 0xFFL) or
+          ((bytes[off + 1].toLong() and 0xFFL) shl 8) or
+          ((bytes[off + 2].toLong() and 0xFFL) shl 16) or
+          ((bytes[off + 3].toLong() and 0xFFL) shl 24)
+
+      require(readU32(0).toInt() == GLB_MAGIC_GLTF) { "Invalid GLB magic header" }
+      require(readU32(4).toInt() == 2) { "Unsupported GLB version (expected 2)" }
+      val declaredLen = readU32(8)
+      require(declaredLen in 20L..bytes.size.toLong()) { "GLB declared length out of bounds" }
+
+      var offset = 12
+      var jsonText: String? = null
+      var binOffset = -1
+      var binLength = 0
+      var chunkIdx = 0
+      while (offset < declaredLen.toInt()) {
+        require(offset + 8 <= declaredLen.toInt()) { "Truncated GLB chunk header" }
+        val chunkLen = readU32(offset)
+        val chunkType = readU32(offset + 4).toInt()
+        offset += 8
+        require((chunkLen and 3L) == 0L && chunkLen <= declaredLen - offset) {
+          "Invalid GLB chunk alignment or bounds"
+        }
+        if (chunkIdx == 0) {
+          require(chunkType == GLB_CHUNK_JSON) { "First GLB chunk must be JSON" }
+          require(chunkLen <= 8L * 1024L * 1024L) { "GLB JSON chunk exceeds 8 MB limit" }
+          jsonText = decodeStrictUtf8(bytes, offset, chunkLen.toInt()).trimEnd('\u0000', ' ', '\t', '\r', '\n')
+        } else if (chunkType == GLB_CHUNK_JSON) {
+          throw IllegalArgumentException("Duplicate JSON chunk in GLB")
+        } else if (chunkType == GLB_CHUNK_BIN && binOffset < 0) {
+          binOffset = offset
+          binLength = chunkLen.toInt()
+        }
+        offset += chunkLen.toInt()
+        chunkIdx++
+      }
+      val text = jsonText ?: throw IllegalArgumentException("GLB missing JSON chunk")
+      validateKhrGltfJsonDocument(text, bytes, binOffset, binLength)
+      true
+    }
+
+    fun validateKhrGaussianSplatGlbFile(file: File): Result<Boolean> {
+      if (!file.isFile || file.length() < 20L || file.length() > MAX_SPLAT_BYTES) {
+        return Result.failure(IllegalArgumentException("KHR_gaussian_splatting .glb file length out of bounds"))
+      }
+      return validateKhrGaussianSplatGlbBytes(file.readBytes())
+    }
+
+    fun validateKhrGaussianSplatGltfBytes(bytes: ByteArray): Result<Boolean> = runCatching {
+      require(bytes.size in 2..MAX_SPLAT_BYTES.toInt()) {
+        "KHR_gaussian_splatting .gltf payload length out of bounds"
+      }
+      val text = decodeStrictUtf8(bytes, 0, bytes.size).trimEnd('\u0000', ' ', '\t', '\r', '\n')
+      validateKhrGltfJsonDocument(text, null, -1, 0)
+      true
+    }
+
+    fun validateKhrGaussianSplatGltfFile(file: File): Result<Boolean> {
+      if (!file.isFile || file.length() < 2L || file.length() > MAX_SPLAT_BYTES) {
+        return Result.failure(IllegalArgumentException("KHR_gaussian_splatting .gltf file length out of bounds"))
+      }
+      return validateKhrGaussianSplatGltfBytes(file.readBytes())
+    }
+
+    private fun requireStrictNonNegInt(obj: JsonObject, key: String, defaultWhenAbsent: Int? = null): Int {
+      val el = obj[key]
+      if (el == null) {
+        return defaultWhenAbsent ?: throw IllegalArgumentException("Missing required integer field '$key'")
+      }
+      val prim = el as? JsonPrimitive ?: throw IllegalArgumentException("Field '$key' must be an integer")
+      require(!prim.isString) { "Field '$key' must not be a string" }
+      val value = prim.intOrNull ?: throw IllegalArgumentException("Field '$key' is out of int32 range or non-integer")
+      require(value >= 0) { "Field '$key' must be non-negative" }
+      return value
+    }
+
+    private fun validateKhrGltfJsonDocument(jsonText: String, glbBytes: ByteArray?, binOffset: Int, binLength: Int) {
+      validateJsonDepthAndStructuralCap(jsonText, maxDepth = 64, maxStructuralBytes = 8 * 1024 * 1024)
+      val root = Json.parseToJsonElement(jsonText) as? JsonObject
+        ?: throw IllegalArgumentException("glTF JSON root must be an object")
+
+      fun checkNoExternalUris(el: JsonElement, depth: Int) {
+        require(depth <= 64) { "glTF JSON nesting depth exceeded" }
+        when (el) {
+          is JsonObject -> {
+            for ((k, v) in el) {
+              if (k.equals("uri", ignoreCase = true)) {
+                val prim = v as? JsonPrimitive ?: throw SecurityException("Non-string glTF uri is forbidden")
+                require(prim.isString) { "Non-string glTF uri is forbidden" }
+                val uri = prim.content
+                if (uri.isNotEmpty()) {
+                  val comma = uri.indexOf(',')
+                  if (uri[0].isWhitespace() || !uri.startsWith("data:") || comma < 5) {
+                    throw SecurityException("External or malformed glTF URI '$uri' is forbidden")
+                  }
+                  val meta = uri.substring(5, comma).lowercase()
+                  if (!meta.endsWith(";base64")) {
+                    throw SecurityException("Embedded glTF URI must use base64 encoding")
+                  }
+                }
+              }
+              checkNoExternalUris(v, depth + 1)
+            }
+          }
+          is JsonArray -> el.forEach { checkNoExternalUris(it, depth + 1) }
+          else -> Unit
+        }
+      }
+      checkNoExternalUris(root, 0)
+
+      // Decode & bound all buffers (C2: prevent .gltf SPZ2 bypass & buffer:1 confusion)
+      class BufSlice(val arr: ByteArray, val off: Int, val len: Int)
+      val buffers = mutableListOf<BufSlice>()
+      val buffersArr = root["buffers"] as? JsonArray
+      if (buffersArr != null && buffersArr.isNotEmpty()) {
+        var totalBufBytes = 0L
+        for (i in buffersArr.indices) {
+          val bObj = buffersArr[i] as? JsonObject ?: throw IllegalArgumentException("buffers[$i] must be an object")
+          val declaredLen = requireStrictNonNegInt(bObj, "byteLength")
+          require(declaredLen in 1..MAX_SPLAT_BYTES.toInt()) { "buffers[$i] byteLength out of bounds" }
+          totalBufBytes += declaredLen.toLong()
+          require(totalBufBytes <= MAX_SPLAT_BYTES) { "Total glTF buffer size exceeds 64 MB cap" }
+          val uriEl = bObj["uri"]
+          if (uriEl != null) {
+            val uri = (uriEl as? JsonPrimitive)?.takeIf { it.isString }?.content
+              ?: throw SecurityException("buffers[$i].uri must be a string")
+            val comma = uri.indexOf(',')
+            val payload = uri.substring(comma + 1)
+            require(payload.length.toLong() <= (MAX_SPLAT_BYTES / 3L) * 4L + 16L) {
+              "Embedded base64 buffer exceeds 64 MB cap"
+            }
+            val decoded = Base64.getDecoder().decode(payload)
+            require(decoded.size >= declaredLen && decoded.size.toLong() <= MAX_SPLAT_BYTES) {
+              "Decoded buffers[$i] shorter than byteLength or exceeds 64 MB cap"
+            }
+            buffers.add(BufSlice(decoded, 0, decoded.size))
+          } else {
+            require(i == 0 && glbBytes != null && binOffset >= 0 && binLength >= declaredLen) {
+              "buffers[$i] missing GLB BIN chunk or shorter than byteLength"
+            }
+            buffers.add(BufSlice(glbBytes, binOffset, binLength))
+          }
+        }
+      } else if (glbBytes != null && binOffset >= 0 && binLength > 0) {
+        buffers.add(BufSlice(glbBytes, binOffset, binLength))
+      }
+      require(buffers.isNotEmpty()) { "glTF contains no valid buffers" }
+
+      val bvs = (root["bufferViews"] as? JsonArray).orEmpty()
+      val accessors = (root["accessors"] as? JsonArray).orEmpty()
+      val meshes = (root["meshes"] as? JsonArray).orEmpty()
+
+      var foundSplatPrim = false
+      var splatPrimObj: JsonObject? = null
+      var hasSpz2Extension = false
+      var spzBvIdx = -1
+      for (meshEl in meshes) {
+        val meshObj = meshEl as? JsonObject ?: continue
+        val prims = (meshObj["primitives"] as? JsonArray).orEmpty()
+        for (primEl in prims) {
+          val prim = primEl as? JsonObject ?: continue
+          val exts = prim["extensions"] as? JsonObject
+          val directSpz = exts?.get(EXT_KHR_SPZ2_COMPRESSION) as? JsonObject
+          val khr = exts?.get(EXT_KHR_GAUSSIAN_SPLATTING) as? JsonObject
+          val nestedSpz = (khr?.get("extensions") as? JsonObject)?.get(EXT_KHR_SPZ2_COMPRESSION) as? JsonObject
+          if (directSpz != null || nestedSpz != null) {
+            foundSplatPrim = true
+            splatPrimObj = prim
+            hasSpz2Extension = true
+            val spzObj = directSpz ?: nestedSpz!!
+            spzBvIdx = requireStrictNonNegInt(spzObj, "bufferView")
+            break
+          }
+          if (khr != null) {
+            foundSplatPrim = true
+            splatPrimObj = prim
+            break
+          }
+          val attrs = prim["attributes"] as? JsonObject
+          if (attrs != null && attrs.containsKey("KHR_gaussian_splatting:SCALE") && attrs.containsKey("KHR_gaussian_splatting:ROTATION")) {
+            foundSplatPrim = true
+            splatPrimObj = prim
+            break
+          }
+        }
+        if (foundSplatPrim) break
+      }
+      require(foundSplatPrim && splatPrimObj != null) { "glTF does not contain a KHR_gaussian_splatting primitive" }
+
+      if (hasSpz2Extension) {
+        require(spzBvIdx in bvs.indices) { "SPZ bufferView index $spzBvIdx out of range" }
+        val bv = bvs[spzBvIdx] as? JsonObject ?: throw IllegalArgumentException("SPZ bufferView must be an object")
+        val bufIdx = requireStrictNonNegInt(bv, "buffer")
+        require(bufIdx in buffers.indices) { "SPZ bufferView references invalid buffer $bufIdx" }
+        val bo = requireStrictNonNegInt(bv, "byteOffset", defaultWhenAbsent = 0)
+        val bl = requireStrictNonNegInt(bv, "byteLength")
+        val backing = buffers[bufIdx]
+        require(bl > 0 && bo.toLong() + bl.toLong() <= backing.len.toLong()) {
+          "SPZ bufferView out of backing buffer bounds"
+        }
+        val spzSlice = backing.arr.copyOfRange(backing.off + bo, backing.off + bo + bl)
+        validateSpzBytes(spzSlice).getOrThrow()
+        return
+      }
+
+      // Raw KHR_gaussian_splatting primitive: require valid POSITION VEC3 accessor inside backing buffer bounds
+      val attrs = splatPrimObj["attributes"] as? JsonObject
+        ?: throw IllegalArgumentException("KHR_gaussian_splatting primitive missing attributes map")
+      val posAccIdx = requireStrictNonNegInt(attrs, "POSITION")
+      require(posAccIdx in accessors.indices) { "POSITION accessor index out of range" }
+      val posAcc = accessors[posAccIdx] as? JsonObject ?: throw IllegalArgumentException("POSITION accessor must be an object")
+      val posType = (posAcc["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+      require(posType == "VEC3") { "POSITION accessor must be VEC3" }
+      val compType = requireStrictNonNegInt(posAcc, "componentType")
+      val compBytes = when (compType) { 5120, 5121 -> 1; 5122, 5123 -> 2; 5125, 5126 -> 4; else -> 0 }
+      require(compBytes > 0) { "Unsupported POSITION componentType $compType" }
+      val count = requireStrictNonNegInt(posAcc, "count")
+      require(count in 1..(MAX_SPZ_POINTS * 8)) { "POSITION count $count out of bounds" }
+      val accOff = requireStrictNonNegInt(posAcc, "byteOffset", defaultWhenAbsent = 0)
+      val bvIdx = requireStrictNonNegInt(posAcc, "bufferView")
+      require(bvIdx in bvs.indices) { "POSITION bufferView out of range" }
+      val bv = bvs[bvIdx] as? JsonObject ?: throw IllegalArgumentException("POSITION bufferView must be an object")
+      val bufIdx = requireStrictNonNegInt(bv, "buffer")
+      require(bufIdx in buffers.indices) { "POSITION bufferView buffer index out of range" }
+      val bvOff = requireStrictNonNegInt(bv, "byteOffset", defaultWhenAbsent = 0)
+      val bvLen = requireStrictNonNegInt(bv, "byteLength")
+      val elemBytes = compBytes * 3
+      val stride = if (bv.containsKey("byteStride")) {
+        val bs = requireStrictNonNegInt(bv, "byteStride")
+        require(bs in elemBytes..4096) { "Invalid byteStride $bs" }
+        bs
+      } else {
+        elemBytes
+      }
+      val backing = buffers[bufIdx]
+      require(bvLen > 0 && bvOff.toLong() + bvLen.toLong() <= backing.len.toLong()) {
+        "POSITION bufferView exceeds buffer bounds"
+      }
+      val span = accOff.toLong() + (count - 1).toLong() * stride.toLong() + elemBytes.toLong()
+      require(span <= bvLen.toLong() && bvOff.toLong() + span <= backing.len.toLong()) {
+        "POSITION accessor overflows bufferView bounds"
+      }
+    }
+
     fun normalizeKind(raw: String): String {
       return when (raw.trim().lowercase().replace("_", "").replace("-", "").replace(" ", "")) {
         "voicepack", "voice" -> "VoicePack"
@@ -224,7 +546,11 @@ internal class CreatorPackStoreManager(
       val safeSplatFile = input.activeSplatFileName.trim().let { fn ->
         val valid = fn.isNotEmpty() &&
           !fn.contains('/') && !fn.contains('\\') && !fn.contains("..") &&
-          (fn.endsWith(".splat", ignoreCase = true) || fn.endsWith(".ply", ignoreCase = true) || fn.endsWith(".spz", ignoreCase = true))
+          (fn.endsWith(".splat", ignoreCase = true) ||
+            fn.endsWith(".ply", ignoreCase = true) ||
+            fn.endsWith(".spz", ignoreCase = true) ||
+            fn.endsWith(".glb", ignoreCase = true) ||
+            fn.endsWith(".gltf", ignoreCase = true))
         if (valid) fn else ""
       }
 
@@ -266,7 +592,9 @@ internal class CreatorPackStoreManager(
     private fun ownedSplatFileNames(safePackId: String): Set<String> = setOf(
       "${safePackId}_room.splat",
       "${safePackId}_room.ply",
-      "${safePackId}_room.spz"
+      "${safePackId}_room.spz",
+      "${safePackId}_room.glb",
+      "${safePackId}_room.gltf"
     )
 
     fun isSafeDirectoryEntryName(entryName: String): Boolean {
@@ -569,11 +897,23 @@ internal class CreatorPackStoreManager(
             manifestBytes = manifestCapture.toByteArray()
           }
           val lowerLeaf = safeFile.name.lowercase()
-          if (lowerLeaf.endsWith(".splat") || lowerLeaf.endsWith(".ply") || lowerLeaf.endsWith(".spz")) {
+          if (lowerLeaf.endsWith(".splat") || lowerLeaf.endsWith(".ply") || lowerLeaf.endsWith(".spz") ||
+            lowerLeaf.endsWith(".glb") || lowerLeaf.endsWith(".gltf")
+          ) {
             if (lowerLeaf.endsWith(".spz")) {
               val spzCheck = validateSpzFile(safeFile)
               if (spzCheck.isFailure) {
                 return Result.failure(spzCheck.exceptionOrNull() ?: IllegalArgumentException("Invalid .spz in pack"))
+              }
+            } else if (lowerLeaf.endsWith(".glb")) {
+              val glbCheck = validateKhrGaussianSplatGlbFile(safeFile)
+              if (glbCheck.isFailure) {
+                return Result.failure(glbCheck.exceptionOrNull() ?: IllegalArgumentException("Invalid KHR_gaussian_splatting .glb in pack"))
+              }
+            } else if (lowerLeaf.endsWith(".gltf")) {
+              val gltfCheck = validateKhrGaussianSplatGltfFile(safeFile)
+              if (gltfCheck.isFailure) {
+                return Result.failure(gltfCheck.exceptionOrNull() ?: IllegalArgumentException("Invalid KHR_gaussian_splatting .gltf in pack"))
               }
             }
             splatRelPaths.add(normName)
@@ -619,8 +959,10 @@ internal class CreatorPackStoreManager(
       if (chosenSplatSource != null && chosenSplatSource.isFile && chosenSplatSource.length() in 1L..MAX_SPLAT_BYTES) {
         val isPly = chosenSplatSource.name.endsWith(".ply", ignoreCase = true)
         val isSpz = chosenSplatSource.name.endsWith(".spz", ignoreCase = true)
+        val isGlb = chosenSplatSource.name.endsWith(".glb", ignoreCase = true)
+        val isGltf = chosenSplatSource.name.endsWith(".gltf", ignoreCase = true)
         val validSplat = when {
-          isSpz -> true // Already validated during streaming extraction above
+          isSpz || isGlb || isGltf -> true // Already validated during streaming extraction above
           isPly -> {
             val head = ByteArray(4096)
             val n = chosenSplatSource.inputStream().use { it.read(head) }.coerceAtLeast(0)
@@ -631,6 +973,8 @@ internal class CreatorPackStoreManager(
         if (validSplat) {
           val ext = when {
             isSpz -> ".spz"
+            isGlb -> ".glb"
+            isGltf -> ".gltf"
             isPly -> ".ply"
             else -> ".splat"
           }
@@ -743,13 +1087,17 @@ internal class CreatorPackStoreManager(
     val isPly = cleanDisplay.endsWith(".ply", ignoreCase = true)
     val isSplat = cleanDisplay.endsWith(".splat", ignoreCase = true)
     val isSpz = cleanDisplay.endsWith(".spz", ignoreCase = true)
-    if (!isPly && !isSplat && !isSpz) {
-      return Result.failure(IllegalArgumentException("Only .splat, .spz, or binary little-endian .ply files are supported"))
+    val isGlb = cleanDisplay.endsWith(".glb", ignoreCase = true)
+    val isGltf = cleanDisplay.endsWith(".gltf", ignoreCase = true)
+    if (!isPly && !isSplat && !isSpz && !isGlb && !isGltf) {
+      return Result.failure(IllegalArgumentException("Only .splat, .spz, .glb, .gltf, or binary little-endian .ply files are supported"))
     }
 
     val splatDir = customSplatsDir()
     val ext = when {
       isSpz -> "spz"
+      isGlb -> "glb"
+      isGltf -> "gltf"
       isPly -> "ply"
       else -> "splat"
     }
@@ -794,6 +1142,18 @@ internal class CreatorPackStoreManager(
         val spzRes = validateSpzFile(tmpFile)
         if (spzRes.isFailure) {
           return Result.failure(spzRes.exceptionOrNull() ?: IllegalArgumentException("Invalid .spz file"))
+        }
+      }
+      if (isGlb) {
+        val glbRes = validateKhrGaussianSplatGlbFile(tmpFile)
+        if (glbRes.isFailure) {
+          return Result.failure(glbRes.exceptionOrNull() ?: IllegalArgumentException("Invalid KHR_gaussian_splatting .glb file"))
+        }
+      }
+      if (isGltf) {
+        val gltfRes = validateKhrGaussianSplatGltfFile(tmpFile)
+        if (gltfRes.isFailure) {
+          return Result.failure(gltfRes.exceptionOrNull() ?: IllegalArgumentException("Invalid KHR_gaussian_splatting .gltf file"))
         }
       }
 
