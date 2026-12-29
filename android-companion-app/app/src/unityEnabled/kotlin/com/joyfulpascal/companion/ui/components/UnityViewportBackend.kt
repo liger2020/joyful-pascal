@@ -373,6 +373,18 @@ class UnityViewportBackend(
   override fun clearArDepthSurface() =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearArDepthSurface())
 
+  override fun evaluateCinemaCameraJson(cameraJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildEvaluateCinemaCamera(cameraJson))
+
+  override fun clearCinemaCamera() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearCinemaCamera())
+
+  override fun setCinemaExposureBias(ev: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetCinemaExposureBias(ev))
+
+  override fun captureCinemaFrame(maxDim: Int, quality: Float) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildCaptureCinemaFrame(maxDim, quality))
+
   internal fun onHostStart() {
     UnityPlayerSingletonHolder.ensureStarted()
   }

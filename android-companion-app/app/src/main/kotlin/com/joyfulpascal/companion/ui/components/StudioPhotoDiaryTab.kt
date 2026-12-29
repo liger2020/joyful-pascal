@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.data.PhotoDiaryEntrySummary
+import com.joyfulpascal.companion.ui.main.CinemaStudioUiState
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.LivingPhotoWallDelegate
 import com.joyfulpascal.companion.ui.main.PhotoWallUiState
@@ -116,17 +117,30 @@ fun StudioPhotoDiaryTab(
   onRedactScrapbookChapter: (chapterId: String) -> Unit = {},
   onDeleteScrapbookChapter: (chapterId: String) -> Unit = {},
   onFrameScrapbookChapter: (chapterId: String) -> Unit = {},
-  onPlayAnniversaryEpisode: (episodeId: String) -> Unit = {}
+  onPlayAnniversaryEpisode: (episodeId: String) -> Unit = {},
+  cinemaState: CinemaStudioUiState = CinemaStudioUiState(),
+  onCinemaScrubBeat: (Float) -> Unit = {},
+  onCinemaStopPreview: () -> Unit = {},
+  onCinemaAddKeyframe: (Boolean) -> Unit = {},
+  onCinemaDeleteKeyframe: () -> Unit = {},
+  onCinemaAddCue: (String) -> Unit = {},
+  onCinemaCycleResolution: () -> Unit = {},
+  onCinemaCycleCodec: () -> Unit = {},
+  onCinemaToggleHdr10: () -> Unit = {},
+  onCinemaSelectAspect: (String) -> Unit = {},
+  onCinemaToggleBrackets: () -> Unit = {},
+  onCaptureHdrBurst: () -> Unit = {}
 ) {
-  var showScrapbookMode by remember { mutableStateOf(false) }
+  // 0 = Photo Diary, 1 = Scrapbook & Anniversaries, 2 = MV Cinema 2.0
+  var activeSubTab by remember { mutableStateOf(0) }
   Row(
     modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(8.dp)
+    horizontalArrangement = Arrangement.spacedBy(6.dp)
   ) {
     FilterChip(
-      selected = !showScrapbookMode,
-      onClick = { showScrapbookMode = false },
-      label = { Text("Photo Diary", fontSize = 11.5.sp) },
+      selected = activeSubTab == 0,
+      onClick = { activeSubTab = 0 },
+      label = { Text("Photo Diary", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
       modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
       colors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = RoyalBlue,
@@ -134,18 +148,28 @@ fun StudioPhotoDiaryTab(
       )
     )
     FilterChip(
-      selected = showScrapbookMode,
-      onClick = { showScrapbookMode = true },
-      label = { Text("Scrapbook & Anniversaries", fontSize = 11.5.sp) },
-      modifier = Modifier.weight(1.25f).defaultMinSize(minHeight = 40.dp),
+      selected = activeSubTab == 1,
+      onClick = { activeSubTab = 1 },
+      label = { Text("Scrapbook", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+      modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
       colors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = Color(0xFF1F3659),
         selectedLabelColor = MintAccent
       )
     )
+    FilterChip(
+      selected = activeSubTab == 2,
+      onClick = { activeSubTab = 2 },
+      label = { Text("MV Cinema", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+      modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
+      colors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = Color(0xFF1D3B36),
+        selectedLabelColor = MintAccent
+      )
+    )
   }
 
-  if (showScrapbookMode) {
+  if (activeSubTab == 1) {
     StudioScrapbookSection(
       scrapbookState = scrapbookState,
       onAutoCurateDraft = onAutoCurateScrapbookDraft,
@@ -155,6 +179,24 @@ fun StudioPhotoDiaryTab(
       onDeleteChapter = onDeleteScrapbookChapter,
       onFrameChapterPhoto = onFrameScrapbookChapter,
       onPlayAnniversaryEpisode = onPlayAnniversaryEpisode
+    )
+    return
+  }
+
+  if (activeSubTab == 2) {
+    StudioCinemaTimelineSection(
+      cinemaState = cinemaState,
+      onScrubBeat = onCinemaScrubBeat,
+      onStopPreview = onCinemaStopPreview,
+      onAddKeyframe = onCinemaAddKeyframe,
+      onDeleteKeyframe = onCinemaDeleteKeyframe,
+      onAddCue = onCinemaAddCue,
+      onCycleResolution = onCinemaCycleResolution,
+      onCycleCodec = onCinemaCycleCodec,
+      onToggleHdr10 = onCinemaToggleHdr10,
+      onSelectAspectPreset = onCinemaSelectAspect,
+      onToggleBrackets = onCinemaToggleBrackets,
+      onCaptureHdrBurst = onCaptureHdrBurst
     )
     return
   }
@@ -502,6 +544,20 @@ fun StudioPhotoDiaryTab(
           Spacer(modifier = Modifier.width(6.dp))
           Text(if (state.isCapturingSnapshot) "Snapping..." else "Snap 3D Photo", fontSize = 12.sp)
         }
+      }
+
+      OutlinedButton(
+        onClick = onCaptureHdrBurst,
+        enabled = !state.isCapturingSnapshot,
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)
+      ) {
+        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MintAccent, modifier = Modifier.size(15.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          "HDR Burst (${cinemaState.prefs.hdrBracketCount}EV • ${cinemaState.prefs.photoAspectPreset.removePrefix("Ratio")})",
+          color = MintAccent,
+          fontSize = 12.sp
+        )
       }
     }
   }

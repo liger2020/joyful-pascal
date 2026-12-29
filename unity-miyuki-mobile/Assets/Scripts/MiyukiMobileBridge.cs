@@ -226,6 +226,18 @@ namespace JoyfulPascal.Mobile
                 case "clearArDepthSurface":
                     _bootstrap.ClearArDepthSurface();
                     break;
+                case "evaluateCinemaCamera":
+                    _bootstrap.EvaluateCinemaCameraJson(env.strArg);
+                    break;
+                case "clearCinemaCamera":
+                    _bootstrap.ClearCinemaCamera();
+                    break;
+                case "setCinemaExposureBias":
+                    _bootstrap.SetCinemaExposureBias(env.f0);
+                    break;
+                case "captureCinemaFrame":
+                    _bootstrap.CaptureSnapshot(env.i0 > 0 ? env.i0 : 1280, env.f0 > 0f ? env.f0 : 0.92f);
+                    break;
                 case "stopGroupDance":
                 case "setBodyProportions":
                 case "setBodyMorph":

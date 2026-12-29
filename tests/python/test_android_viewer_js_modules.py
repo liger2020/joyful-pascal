@@ -4466,6 +4466,140 @@ def test_u7_motion_matching_and_ar_depth_v8():
     assert payload["passed"] == payload["total"] and payload["total"] >= 7
 
 
+def test_u16_cinema_mv_photo2_v8() -> None:
+    """Round 3 (#11 / U16): Verifies cinemaStudio.js spline/hard-cut & cue golden vectors, sibling window.MiyukiCinemaBridge, exposure bias & ASMR guard in headless V8."""
+    golden_path = REPO_ROOT / "tests" / "golden" / "u16_cinema_mv_photo2_vectors.json"
+    assert golden_path.exists()
+    golden_json = golden_path.read_text(encoding="utf-8")
+
+    runner_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <script type="importmap">
+    {{
+      "imports": {{
+        "three": "./lib/three.module.js",
+        "three/addons/controls/OrbitControls.js": "./lib/OrbitControls.js",
+        "three/addons/loaders/GLTFLoader.js": "./lib/GLTFLoader.js",
+        "@pixiv/three-vrm": "./lib/three-vrm.module.min.js"
+      }}
+    }}
+  </script>
+</head>
+<body>
+  <pre id="u16-results"></pre>
+  <script type="module">
+    import * as THREE from 'three';
+    import {{ viewerState }} from './src/state.js';
+    import {{ sceneContext }} from './src/scene.js';
+    import {{ installCompanionBridge }} from './src/bridge.js';
+    import {{
+      evaluateCinemaTimeline,
+      evaluateCinemaActiveCues,
+      installCinemaBridge,
+      disposeCinemaStudio,
+    }} from './src/cinemaStudio.js';
+
+    const GOLDEN = {golden_json};
+    const results = {{ passed: 0, total: 0, failures: [] }};
+    function check(name, cond, detail = '') {{
+      results.total++;
+      if (cond) results.passed++;
+      else results.failures.push(name + (detail ? ': ' + detail : ''));
+    }}
+
+    try {{
+      // 1. CompanionBridge stays strictly locked at 61 methods; U16 uses sibling window.MiyukiCinemaBridge
+      const compBridge = installCompanionBridge();
+      const cinBridge = installCinemaBridge();
+      check('u16_companion_bridge_locked_61', Object.keys(compBridge).length === 61, String(Object.keys(compBridge).length));
+      check('u16_sibling_cinema_bridge_installed',
+        window.MiyukiCinemaBridge === cinBridge &&
+        typeof cinBridge.evaluateCinemaCamera === 'function' &&
+        typeof cinBridge.clearCinemaCamera === 'function' &&
+        typeof cinBridge.setCinemaExposureBias === 'function' &&
+        typeof cinBridge.captureCinemaFrame === 'function');
+
+      // 2. Centripetal Catmull-Rom spline + hardCut boundary split matches golden vectors exactly
+      let splineOk = true;
+      for (const q of GOLDEN.timeline.queries) {{
+        const actual = evaluateCinemaTimeline(GOLDEN.timeline.keyframes, q.beat);
+        const exp = q.expected;
+        if (actual.shotChainIndex !== exp.shotChainIndex || actual.isHardCutEntry !== exp.isHardCutEntry) splineOk = false;
+        for (let i = 0; i < 3; i++) {{
+          if (Math.abs(actual.position[i] - exp.position[i]) > 1e-4) splineOk = false;
+          if (Math.abs(actual.target[i] - exp.target[i]) > 1e-4) splineOk = false;
+        }}
+        if (Math.abs(actual.fov - exp.fov) > 1e-4 || Math.abs(actual.rollDeg - exp.rollDeg) > 1e-4) splineOk = false;
+      }}
+      check('u16_js_timeline_spline_golden', splineOk);
+
+      // 3. Active mid-song cues match golden queries
+      let cuesOk = true;
+      for (const q of GOLDEN.cues.queries) {{
+        const actual = evaluateCinemaActiveCues(GOLDEN.cues.events, q.beat);
+        const actualMap = {{}};
+        for (const [k, v] of Object.entries(actual)) actualMap[k] = v.payload;
+        if (JSON.stringify(actualMap) !== JSON.stringify(q.expectedKinds)) cuesOk = false;
+      }}
+      check('u16_js_active_cues_golden', cuesOk);
+
+      // 4. Live camera override & clean restore + EV exposure bias clamp
+      sceneContext.camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 100);
+      sceneContext.camera.position.set(0, 1.2, 2.5);
+      const diag1 = cinBridge.evaluateCinemaCamera(JSON.stringify({{
+        beat: 8.0,
+        keyframes: GOLDEN.timeline.keyframes,
+        cues: GOLDEN.cues.events,
+      }}));
+      check('u16_camera_override_applied',
+        diag1.overrideActive === true &&
+        Math.abs(sceneContext.camera.position.x - 0.15) < 1e-3 &&
+        Math.abs(sceneContext.camera.fov - 22.0) < 1e-3);
+
+      const evClamped = cinBridge.setCinemaExposureBias(5.0);
+      check('u16_exposure_bias_clamped', evClamped === 3.0 && viewerState.cinemaExposureBiasEv === 3.0);
+
+      cinBridge.clearCinemaCamera();
+      check('u16_camera_and_exposure_restored',
+        viewerState.cinemaCameraOverride === null &&
+        viewerState.cinemaExposureBiasEv === 0.0 &&
+        Math.abs(sceneContext.camera.position.z - 2.5) < 1e-3);
+
+      // 5. Option 1 Visible-Hands ASMR blocks cinema camera overrides AND clears an active override via real compBridge.setActivity
+      const diagBeforeAsmr = cinBridge.evaluateCinemaCamera(JSON.stringify({{ beat: 4.0, fov: 24.0, cues: [{{ cueId: 'c_em', beat: 0, durationBeats: 0, kind: 'Expression', payload: 'happy', floatValue: 1 }}] }}));
+      check('u16_active_before_asmr', diagBeforeAsmr.overrideActive === true && viewerState.cinemaCameraOverride !== null);
+      compBridge.setActivity('AsmrHeadRest');
+      check('u16_asmr_entry_clears_active_cinema_override',
+        viewerState.currentActivity === 'AsmrHeadRest' &&
+        cinBridge.getDiagnostics().overrideActive === false &&
+        viewerState.cinemaCameraOverride === null);
+      const asmrDiag = cinBridge.evaluateCinemaCamera(JSON.stringify({{ beat: 4.0, fov: 24.0 }}));
+      check('u16_asmr_blocks_cinema_override', asmrDiag.overrideActive === false && viewerState.cinemaCameraOverride === null);
+      compBridge.setActivity('SeatedIdle');
+
+      disposeCinemaStudio();
+    }} catch (err) {{
+      results.total++;
+      results.failures.push('uncaught: ' + (err && err.stack ? err.stack : String(err)));
+    }}
+    document.getElementById('u16-results').textContent = JSON.stringify(results);
+  </script>
+</body>
+</html>
+"""
+    dom = _run_headless_dom(
+        "/__u16_runner.html",
+        {"/__u16_runner.html": runner_html.encode("utf-8")},
+        virtual_time_budget_ms=5000,
+    )
+    payload = _extract_pre_json(dom, "u16-results")
+    assert payload["failures"] == [], f"U16 Cinema MV & Photo 2.0 V8 checks failed: {payload['failures']}"
+    assert payload["passed"] == payload["total"] and payload["total"] >= 7
+
+
+
 
 
 

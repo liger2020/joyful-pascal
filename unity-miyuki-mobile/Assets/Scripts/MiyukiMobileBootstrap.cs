@@ -136,6 +136,16 @@ namespace JoyfulPascal.Mobile
         private float _camDistance = 1.65f;
         private float _camYaw = 0f;
         private float _camPitch = 6f;
+        private bool _cinemaCameraActive;
+        private Vector3 _cinemaCamPos = new Vector3(0f, 1.25f, 2.4f);
+        private Vector3 _cinemaCamTarget = new Vector3(0f, 1.0f, 0f);
+        private float _cinemaCamFov = 30f;
+        private float _cinemaCamRollDeg;
+        private float _savedCamFov = 28f;
+        private bool _hasSavedCinemaExposure;
+        private bool _savedCinemaExpActive;
+        private bool _savedCinemaExpOverride;
+        private float _savedCinemaExpValue;
         private Vector2 _lastPointerPos;
         private bool _isDragging;
         private float _dragDistancePx;
@@ -184,6 +194,7 @@ namespace JoyfulPascal.Mobile
 
         private void OnDestroy()
         {
+            ClearCinemaCamera();
             CancelModelLoad();
             CancelVrmaLoad();
             DisposeActiveVrma();
@@ -1177,6 +1188,17 @@ namespace JoyfulPascal.Mobile
         private void UpdateCameraTransform()
         {
             if (mainCamera == null) return;
+            if (_cinemaCameraActive && !string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase))
+            {
+                mainCamera.transform.position = _cinemaCamPos;
+                mainCamera.transform.LookAt(_cinemaCamTarget, Vector3.up);
+                if (Mathf.Abs(_cinemaCamRollDeg) > 1e-3f)
+                {
+                    mainCamera.transform.Rotate(0f, 0f, _cinemaCamRollDeg, Space.Self);
+                }
+                mainCamera.fieldOfView = _cinemaCamFov;
+                return;
+            }
             Quaternion rot = Quaternion.Euler(_camPitch, _camYaw, 0f);
             Vector3 offset = rot * new Vector3(0f, 0f, _camDistance);
             mainCamera.transform.position = _camTarget + offset;
@@ -1374,6 +1396,7 @@ namespace JoyfulPascal.Mobile
             {
                 ClearLivePose();
                 CancelArWalk(resetPosition: true);
+                ClearCinemaCamera();
             }
             _modularLayers.SetAsmrRestActive(isAsmr);
             UpdateMobileStageColliderPlacement();
@@ -2626,6 +2649,101 @@ namespace JoyfulPascal.Mobile
             _mobileArSurfaceHeightY = 0f;
             _mobileArSurfaceNormal = Vector3.up;
             _mobileArSurfaceConfidence01 = 0f;
+        }
+
+        [Serializable]
+        [Preserve]
+        private sealed class MobileCinemaCameraPayload
+        {
+            public float beat;
+            public float[] position;
+            public float[] target;
+            public float fov = 30f;
+            public float rollDeg;
+        }
+
+        public void EvaluateCinemaCameraJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return;
+            if (string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                var p = JsonUtility.FromJson<MobileCinemaCameraPayload>(json);
+                if (p == null) return;
+                if (!_cinemaCameraActive && mainCamera != null)
+                {
+                    _savedCamFov = mainCamera.fieldOfView;
+                }
+                if (p.position != null && p.position.Length >= 3)
+                {
+                    _cinemaCamPos = new Vector3(
+                        (!float.IsNaN(p.position[0]) && !float.IsInfinity(p.position[0])) ? p.position[0] : 0f,
+                        (!float.IsNaN(p.position[1]) && !float.IsInfinity(p.position[1])) ? p.position[1] : 1.25f,
+                        (!float.IsNaN(p.position[2]) && !float.IsInfinity(p.position[2])) ? p.position[2] : 2.4f);
+                }
+                if (p.target != null && p.target.Length >= 3)
+                {
+                    _cinemaCamTarget = new Vector3(
+                        (!float.IsNaN(p.target[0]) && !float.IsInfinity(p.target[0])) ? p.target[0] : 0f,
+                        (!float.IsNaN(p.target[1]) && !float.IsInfinity(p.target[1])) ? p.target[1] : 1.0f,
+                        (!float.IsNaN(p.target[2]) && !float.IsInfinity(p.target[2])) ? p.target[2] : 0f);
+                }
+                _cinemaCamFov = (!float.IsNaN(p.fov) && !float.IsInfinity(p.fov)) ? Mathf.Clamp(p.fov, 12f, 95f) : 30f;
+                _cinemaCamRollDeg = (!float.IsNaN(p.rollDeg) && !float.IsInfinity(p.rollDeg)) ? Mathf.Clamp(p.rollDeg, -45f, 45f) : 0f;
+                _cinemaCameraActive = true;
+                UpdateCameraTransform();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Malformed cinema camera JSON: {ex.Message}");
+            }
+        }
+
+        public void ClearCinemaCamera()
+        {
+            if (_cinemaCameraActive)
+            {
+                _cinemaCameraActive = false;
+                if (mainCamera != null) mainCamera.fieldOfView = _savedCamFov;
+                UpdateCameraTransform();
+            }
+            RestoreCinemaExposureBias();
+        }
+
+        public void SetCinemaExposureBias(float ev)
+        {
+            float safeEv = (!float.IsNaN(ev) && !float.IsInfinity(ev)) ? Mathf.Clamp(ev, -3.0f, 3.0f) : 0f;
+            if (Mathf.Abs(safeEv) < 1e-4f)
+            {
+                RestoreCinemaExposureBias();
+                return;
+            }
+            if (_globalVolume != null && _globalVolume.profile != null &&
+                _globalVolume.profile.TryGet(out ColorAdjustments ca) && ca != null)
+            {
+                if (!_hasSavedCinemaExposure)
+                {
+                    _savedCinemaExpActive = ca.active;
+                    _savedCinemaExpOverride = ca.postExposure.overrideState;
+                    _savedCinemaExpValue = ca.postExposure.value;
+                    _hasSavedCinemaExposure = true;
+                }
+                ca.active = true;
+                ca.postExposure.Override((_savedCinemaExpOverride ? _savedCinemaExpValue : 0f) + safeEv);
+            }
+        }
+
+        private void RestoreCinemaExposureBias()
+        {
+            if (!_hasSavedCinemaExposure) return;
+            _hasSavedCinemaExposure = false;
+            if (_globalVolume != null && _globalVolume.profile != null &&
+                _globalVolume.profile.TryGet(out ColorAdjustments ca) && ca != null)
+            {
+                ca.postExposure.overrideState = _savedCinemaExpOverride;
+                ca.postExposure.value = _savedCinemaExpValue;
+                ca.active = _savedCinemaExpActive;
+            }
         }
 
         private void StepMobileArMotionMatchedWalk(float dt)

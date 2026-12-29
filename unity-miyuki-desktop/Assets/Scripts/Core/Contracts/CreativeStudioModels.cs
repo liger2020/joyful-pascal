@@ -256,6 +256,22 @@ namespace JoyfulPascal.Desktop.Creative
         void CancelActiveProcess();
     }
 
+    /// <summary>
+    /// Sibling 4K60 / 10-bit HDR10 PQ / AV1 / HEVC video encoder contract extending <see cref="IMvVideoEncoder"/>
+    /// without breaking existing <see cref="IMvVideoEncoder"/> mocks or tests.
+    /// </summary>
+    public interface IHdrMvVideoEncoder : IMvVideoEncoder
+    {
+        Task<bool> EncodeStreamWithOptionsAsync(
+            string outputMp4Path,
+            MvExportOptions options,
+            string audioWavPath,
+            Func<int, CancellationToken, byte[]> frameProvider,
+            int totalFrames,
+            Action<int, int> onFrameEncoded,
+            CancellationToken ct);
+    }
+
     public readonly struct PhotoDiaryUpdatedEvent
     {
         public readonly int EntryCount;

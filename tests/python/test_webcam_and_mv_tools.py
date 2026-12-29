@@ -311,3 +311,91 @@ def test_webcam_streamer_embeds_env_session_token_without_cli_arg(monkeypatch: p
     # Confirm CLI parser intentionally does NOT accept a --token flag (env-only secret passing)
     src_text = (MOCAP_DIR / "webcam_pose_streamer.py").read_text(encoding="utf-8")
     assert '"--token"' not in src_text and "'--token'" not in src_text
+
+
+def test_encode_mv_mp4_probe_encoders_cli_returns_valid_json():
+    res = subprocess.run(
+        [sys.executable, str(MOCAP_DIR / "encode_mv_mp4.py"), "--probe-encoders"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"--probe-encoders failed: {res.stderr}"
+    payload = json.loads(res.stdout.strip())
+    assert "sdr" in payload and "hdr10" in payload
+    assert "libx264" in payload["sdr"]
+    assert len(payload["hdr10"]) >= 1
+    assert payload["recommended_sdr"] in payload["sdr"]
+    assert payload["recommended_hdr10"] in payload["hdr10"]
+
+
+def test_encode_mv_mp4_hdr10_rgb48le_stdin_roundtrip_and_fallback_chain(tmp_path: Path):
+    # Verify deterministic fallback order for HDR10 & SDR
+    hdr_auto = encoder.resolve_codec_candidates("auto", hdr10=True)
+    assert hdr_auto[:2] == ["av1_nvenc", "hevc_nvenc"]
+    assert hdr_auto[-2:] == ["libsvtav1", "libx265"]
+    # H.264 requested with HDR10 upgrades cleanly to HEVC 10-bit chain
+    hdr_h264 = encoder.resolve_codec_candidates("h264", hdr10=True)
+    assert "libx265" in hdr_h264 and "libx264" not in hdr_h264
+
+    out_mp4 = tmp_path / "mv_hdr10_rgb48le.mp4"
+    width, height, fps, n_frames = 320, 180, 60.0, 12
+
+    # Build 16-bit LE ST.2084 PQ frames (reference white ~38055, specular highlight ~54000)
+    raw_chunks = []
+    for i in range(n_frames):
+        frame = np.zeros((height, width, 3), dtype="<u2")
+        frame[:, :, 0] = min(65535, 38055 + i * 1000)
+        frame[:, :, 1] = 38055
+        frame[:, :, 2] = 28000
+        raw_chunks.append(frame.tobytes())
+
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(MOCAP_DIR / "encode_mv_mp4.py"),
+            "--output", str(out_mp4),
+            "--width", str(width),
+            "--height", str(height),
+            "--fps", str(fps),
+            "--codec", "auto",
+            "--hdr10",
+            "--stdin-rgb48le",
+        ],
+        input=b"".join(raw_chunks),
+        capture_output=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"HDR10 rgb48le encode failed: {res.stderr.decode('utf-8', errors='replace')}"
+    assert out_mp4.exists() and out_mp4.stat().st_size > 1000
+
+    with av.open(str(out_mp4), mode="r") as container:
+        assert len(container.streams.video) == 1
+        vs = container.streams.video[0]
+        assert vs.width == width and vs.height == height
+        assert any(tag in vs.codec_context.name.lower() for tag in ("av1", "hevc", "h265"))
+        # Verify 10-bit pixel format and HDR10 BT.2020 + PQ transfer metadata
+        assert "10" in (vs.codec_context.pix_fmt or "").lower()
+        assert vs.codec_context.color_primaries == 9
+        assert vs.codec_context.color_trc == 16
+        assert vs.codec_context.colorspace == 9
+        decoded_v = [f for f in container.decode(vs)]
+        assert len(decoded_v) == n_frames
+
+    # Regression for non-16-byte-aligned even width (162 * 6 = 972 bytes, not divisible by 16)
+    out_unaligned = tmp_path / "mv_hdr10_unaligned_162x90.mp4"
+    uw, uh = 162, 90
+    u_frames = [np.full((uh, uw, 3), 38055, dtype="<u2") for _ in range(4)]
+    summary = encoder.encode_mp4(
+        output_path=out_unaligned,
+        width=uw,
+        height=uh,
+        fps=60.0,
+        frames=iter(u_frames),
+        codec="auto",
+        hdr10=True,
+        input_format="rgb48le",
+    )
+    assert out_unaligned.exists() and summary["video_frames"] == 4
+
+

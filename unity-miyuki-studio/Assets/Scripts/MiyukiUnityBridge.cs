@@ -2550,6 +2550,53 @@ namespace JoyfulPascal.Companion
             return CaptureCleanRenderTextureInternal(width, height, bgMode, encodePng);
         }
 
+        public byte[] CaptureCleanHdrExrBytes(int width, int height, PhotoAspectPreset aspectPreset = PhotoAspectPreset.Ratio16x9)
+        {
+            var ctx = BuildCleanCaptureContext();
+            return BridgeCleanCaptureHelper.CaptureCleanHdrExrBytes(in ctx, width, height, aspectPreset, studioVolume);
+        }
+
+        public byte[] CaptureCleanHdr10Rgb48Bytes(int width, int height, float diffuseWhiteNits = 203.0f)
+        {
+            var ctx = BuildCleanCaptureContext();
+            return BridgeCleanCaptureHelper.CaptureCleanHdr10Rgb48Bytes(in ctx, width, height, diffuseWhiteNits, studioVolume);
+        }
+
+        public HdrBurstCaptureResult CaptureExposureBracketHdrBurst(PhotoBurstOptions options)
+        {
+            var ctx = BuildCleanCaptureContext();
+            return BridgeCleanCaptureHelper.CaptureExposureBracketHdrBurst(in ctx, studioVolume, options);
+        }
+
+        public bool TryGetCurrentCameraPose(out Vector3 position, out Vector3 target, out float fov, out float rollDeg)
+        {
+            Camera cam = mainCamera != null ? mainCamera : Camera.main;
+            if (cam == null)
+            {
+                position = new Vector3(0f, 1.25f, 2.4f);
+                target = new Vector3(0f, 1.0f, 0f);
+                fov = 30f;
+                rollDeg = 0f;
+                return false;
+            }
+            position = cam.transform.position;
+            fov = cam.fieldOfView;
+            MiyukiCameraDirector director = GetComponent<MiyukiCameraDirector>()
+                ?? GetComponentInParent<MiyukiCameraDirector>();
+            if (director != null)
+            {
+                target = director.GoalTarget;
+                rollDeg = director.CurrentRollDeg;
+            }
+            else
+            {
+                target = position + cam.transform.forward * 2.2f;
+                float z = cam.transform.eulerAngles.z;
+                rollDeg = z > 180f ? z - 360f : z;
+            }
+            return true;
+        }
+
         private BridgeCleanCaptureHelper.CleanCaptureContext BuildCleanCaptureContext()
         {
             return new BridgeCleanCaptureHelper.CleanCaptureContext

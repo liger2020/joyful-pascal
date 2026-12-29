@@ -473,6 +473,9 @@ export function createCompanionBridge() {
         clearTransientInteractivePlay(false);
         clearHoloChalkPointing();
         clearLivePose();
+        if (typeof viewerState.onCinemaClearFn === 'function') {
+          viewerState.onCinemaClearFn();
+        }
       }
       applyActivityState(activity);
       syncHoloChalkBoardVisibility();

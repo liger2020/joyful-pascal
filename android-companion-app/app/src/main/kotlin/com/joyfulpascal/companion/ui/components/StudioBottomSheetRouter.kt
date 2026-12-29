@@ -81,6 +81,7 @@ fun StudioBottomSheetModal(
   val moodWeatherState by viewModel.moodWeather.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
   val scrapbookState by viewModel.scrapbook.state.collectAsStateWithLifecycle()
+  val cinemaState by viewModel.cinemaStudio.state.collectAsStateWithLifecycle()
   val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
   val lanMeshState by viewModel.lanSyncDelegate.meshState.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
@@ -315,7 +316,19 @@ fun StudioBottomSheetModal(
             if (viewModel.scrapbook.playAnniversaryEpisode(epId)) {
               viewModel.setStudioSheetOpen(false)
             }
-          }
+          },
+          cinemaState = cinemaState,
+          onCinemaScrubBeat = viewModel.cinemaStudio::scrubBeat,
+          onCinemaStopPreview = viewModel.cinemaStudio::stopPreview,
+          onCinemaAddKeyframe = viewModel.cinemaStudio::addKeyframeAtPlayhead,
+          onCinemaDeleteKeyframe = viewModel.cinemaStudio::deleteNearestKeyframe,
+          onCinemaAddCue = viewModel.cinemaStudio::addQuickCueAtPlayhead,
+          onCinemaCycleResolution = viewModel.cinemaStudio::cycleExportResolution,
+          onCinemaCycleCodec = viewModel.cinemaStudio::cycleExportCodec,
+          onCinemaToggleHdr10 = viewModel.cinemaStudio::toggleHdr10,
+          onCinemaSelectAspect = viewModel.cinemaStudio::selectAspectPreset,
+          onCinemaToggleBrackets = viewModel.cinemaStudio::toggleBracketCount,
+          onCaptureHdrBurst = { viewModel.cinemaStudio.startHdrBurstCapture() }
         )
         8 -> StudioCreatorPacksTab(
           state = state,

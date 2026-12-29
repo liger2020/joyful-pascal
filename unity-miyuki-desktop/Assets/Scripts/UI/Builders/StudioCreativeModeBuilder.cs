@@ -111,6 +111,7 @@ namespace JoyfulPascal.Desktop.UI
         public TextMeshProUGUI PhotoStatusText;
         public RectTransform DiaryListContent;
         public ScrapbookUiView ScrapbookView;
+        public CinemaTimelineUiView CinemaView;
     }
 
     /// <summary>
@@ -301,12 +302,14 @@ namespace JoyfulPascal.Desktop.UI
 
         private static void BuildMvTab(Transform parent, DesktopUiThemeResources theme, CreativeStudioModalView v)
         {
-            RectTransform col = DesktopUiTheme.CreateColumn("TabMvBody", parent, 6f);
+            RectTransform col = DesktopUiTheme.CreateColumn("TabMvBody", parent, 5f);
             col.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
 
-            DesktopUiTheme.CreateText("MvPresetHdr", col, theme, "Director Preset", 10.5f,
+            StudioCinemaTimelineBuilder.BuildMvModeSwitcherAndTimelinePanel(col, theme, v, out RectTransform presetsCol);
+
+            DesktopUiTheme.CreateText("MvPresetHdr", presetsCol, theme, "Director Preset", 10f,
                 DesktopUiTheme.AccentCyan, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
-            UiBuilderPrimitives.AddButtonRows(col, theme, new[]
+            UiBuilderPrimitives.AddButtonRows(presetsCol, theme, new[]
             {
                 ("Idol Showcase", "IdolShowcase"),
                 ("Balcony Ballad", "BalconyBallad"),
@@ -315,30 +318,32 @@ namespace JoyfulPascal.Desktop.UI
                 ("One-Take Glide", "StudioChoom")
             }, 3, DesktopUiTheme.TextPrimary, v.MvPresetButtons);
 
-            RectTransform optsRow = DesktopUiTheme.CreateRow("MvOptsRow", col, 4f, 25f);
-            v.MvIntervalToggleButton = DesktopUiTheme.CreateButton("MvIntervalBtn", optsRow, theme, "Cuts: 4 Beats", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 24f, false, out v.MvIntervalToggleLabel);
+            RectTransform optsRow = DesktopUiTheme.CreateRow("MvOptsRow", presetsCol, 4f, 24f);
+            v.MvIntervalToggleButton = DesktopUiTheme.CreateButton("MvIntervalBtn", optsRow, theme, "Cuts: 4 Beats", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 23f, false, out v.MvIntervalToggleLabel);
             v.MvIntervalToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.MvDofToggleButton = DesktopUiTheme.CreateButton("MvDofBtn", optsRow, theme, "Bokeh: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 9.5f, null, 24f, false, out v.MvDofToggleLabel);
+            v.MvDofToggleButton = DesktopUiTheme.CreateButton("MvDofBtn", optsRow, theme, "Bokeh: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentRose, 9.5f, null, 23f, false, out v.MvDofToggleLabel);
             v.MvDofToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.MvSparkleToggleButton = DesktopUiTheme.CreateButton("MvSparkleBtn", optsRow, theme, "Sparkles: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.5f, null, 24f, false, out v.MvSparkleToggleLabel);
+            v.MvSparkleToggleButton = DesktopUiTheme.CreateButton("MvSparkleBtn", optsRow, theme, "Sparkles: On", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.5f, null, 23f, false, out v.MvSparkleToggleLabel);
             v.MvSparkleToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             v.MvDirectorToggleButton = DesktopUiTheme.CreateButton(
                 "MvDirectorToggleBtn", col, theme, "Start AI MV Director",
-                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 11f, null, 28f, pill: true, out v.MvDirectorToggleLabel);
+                DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10.5f, null, 26f, pill: true, out v.MvDirectorToggleLabel);
 
-            RectTransform exportRow = DesktopUiTheme.CreateRow("MvExportRow", col, 6f, 27f);
-            v.MvExportMp4Button = DesktopUiTheme.CreateButton("MvExportMp4Btn", exportRow, theme, "Export 1080p MP4", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 26f, pill: true, out _);
+            StudioCinemaTimelineBuilder.BuildMvExportOptionsRow(col, theme, v);
+
+            RectTransform exportRow = DesktopUiTheme.CreateRow("MvExportRow", col, 6f, 26f);
+            v.MvExportMp4Button = DesktopUiTheme.CreateButton("MvExportMp4Btn", exportRow, theme, "Export MP4", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, pill: true, out _);
             v.MvExportMp4Button.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.MvCancelExportButton = DesktopUiTheme.CreateButton("MvCancelExportBtn", exportRow, theme, "Cancel", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 10f, 68f, 26f, pill: true, out _);
+            v.MvCancelExportButton = DesktopUiTheme.CreateButton("MvCancelExportBtn", exportRow, theme, "Cancel", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentDanger, 10f, 68f, 25f, pill: true, out _);
 
             Image statusCard = DesktopUiTheme.CreatePanel("MvStatusCard", col, theme.RoundedPanelSprite, DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: false);
             statusCard.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
             v.MvStatusText = DesktopUiTheme.CreateText(
                 "MvStatusText", statusCard.transform, theme,
-                "Beat-synced camera cuts for Solo & Group dances (including Night Balcony). PyAV H.264/AAC export.",
-                10f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
-            DesktopUiTheme.StretchFill(v.MvStatusText.rectTransform, 8f, 6f);
+                "Beat-synced camera cuts & Timeline 2.0 splines. 4K60 10-bit HDR10 AV1/HEVC/H.264 PyAV export.",
+                9.5f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.TopLeft, FontStyles.Normal, wrap: true);
+            DesktopUiTheme.StretchFill(v.MvStatusText.rectTransform, 8f, 5f);
 
             v.TabMvBody = col.gameObject;
         }
@@ -411,10 +416,10 @@ namespace JoyfulPascal.Desktop.UI
             v.ScrapbookView = StudioScrapbookBuilder.BuildModeSwitcher(tabCol, theme, out RectTransform col);
 
             RectTransform topRow = DesktopUiTheme.CreateRow("PhotoTopRow", col, 4f, 25f);
-            v.PhotoFreezeToggleButton = DesktopUiTheme.CreateButton("PhotoFreezeBtn", topRow, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, null, 25f, pill: true, out v.PhotoFreezeToggleLabel);
+            v.PhotoFreezeToggleButton = DesktopUiTheme.CreateButton("PhotoFreezeBtn", topRow, theme, "Freeze Pose: Off", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, null, 25f, pill: true, out v.PhotoFreezeToggleLabel);
             v.PhotoFreezeToggleButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            v.PhotoSubLightButton = DesktopUiTheme.CreateButton("PhotoSubLightBtn", topRow, theme, "Light", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.5f, 52f, 25f, pill: true, out _);
-            v.PhotoSubBokehButton = DesktopUiTheme.CreateButton("PhotoSubBokehBtn", topRow, theme, "Bokeh", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.5f, 56f, 25f, pill: true, out _);
+            v.PhotoSubLightButton = DesktopUiTheme.CreateButton("PhotoSubLightBtn", topRow, theme, "Light", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentAmber, 9.2f, 46f, 25f, pill: true, out _);
+            v.PhotoSubBokehButton = DesktopUiTheme.CreateButton("PhotoSubBokehBtn", topRow, theme, "Bokeh", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 9.2f, 50f, 25f, pill: true, out _);
 
             UiBuilderPrimitives.AddButtonRows(col, theme, new[]
             {
@@ -444,6 +449,8 @@ namespace JoyfulPascal.Desktop.UI
             v.PhotoFocalLenSlider = DesktopUiTheme.CreateLabeledSlider("PhotoFocalLenSlider", bokehCol, theme, "Focal Len (mm)", 35f, 85f, 58f, out v.PhotoFocalLenValueText, DesktopUiTheme.AccentRose);
             bokehCol.gameObject.SetActive(false);
             v.PhotoBokehPanelRoot = bokehCol.gameObject;
+
+            StudioCinemaTimelineBuilder.BuildPhotoHdrBurstPanel(col, topRow, theme, v);
 
             v.PhotoCaptionInput = DesktopUiTheme.CreateInputField("PhotoCaptionInput", col, theme, "Photo Diary caption...", 10f, false, 26f);
             RectTransform snapRow = DesktopUiTheme.CreateRow("PhotoSnapRow", col, 4f, 25f);

@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Voice;
@@ -16,16 +17,16 @@ using Debug = UnityEngine.Debug;
 namespace JoyfulPascal.Desktop.Creative
 {
     /// <summary>
-    /// Pipes raw RGB24 frames and optional PCM .wav audio into tools/mocap/encode_mv_mp4.py
-    /// using PyAV with zero external ffmpeg.exe dependency.
+    /// Pipes raw RGB24 (8-bit SDR) or RGB48LE (16-bit ST.2084 PQ HDR10) frames and optional PCM .wav audio
+    /// into tools/mocap/encode_mv_mp4.py using PyAV with zero external ffmpeg.exe dependency.
     /// </summary>
-    public sealed class PyAvMvVideoEncoder : IMvVideoEncoder
+    public sealed class PyAvMvVideoEncoder : IHdrMvVideoEncoder
     {
         private Process _activeProcess;
         private readonly object _procGate = new object();
         private bool _disposed;
 
-        public async Task<bool> EncodeRgb24StreamAsync(
+        public Task<bool> EncodeRgb24StreamAsync(
             string outputMp4Path,
             int width,
             int height,
@@ -36,8 +37,34 @@ namespace JoyfulPascal.Desktop.Creative
             Action<int, int> onFrameEncoded,
             CancellationToken ct)
         {
+            var opts = new MvExportOptions
+            {
+                width = width,
+                height = height,
+                fps = fps,
+                codec = MvCodecChoice.H264,
+                hdr10Pq = false
+            };
+            return EncodeStreamWithOptionsAsync(outputMp4Path, opts, audioWavPath, frameProvider, totalFrames, onFrameEncoded, ct);
+        }
+
+        public async Task<bool> EncodeStreamWithOptionsAsync(
+            string outputMp4Path,
+            MvExportOptions options,
+            string audioWavPath,
+            Func<int, CancellationToken, byte[]> frameProvider,
+            int totalFrames,
+            Action<int, int> onFrameEncoded,
+            CancellationToken ct)
+        {
             if (_disposed || frameProvider == null || totalFrames <= 0) return false;
             if (!IsSafePath(outputMp4Path)) return false;
+
+            MvExportOptions safeOpts = (options ?? new MvExportOptions()).Sanitize();
+            int width = safeOpts.width;
+            int height = safeOpts.height;
+            float fps = safeOpts.fps;
+            bool hdr10 = safeOpts.hdr10Pq;
 
             string pythonExe = FindMocapPythonExecutable();
             string scriptPath = FindEncoderScriptPath();
@@ -68,7 +95,17 @@ namespace JoyfulPascal.Desktop.Creative
             psi.ArgumentList.Add(height.ToString(CultureInfo.InvariantCulture));
             psi.ArgumentList.Add("--fps");
             psi.ArgumentList.Add(fps.ToString("0.###", CultureInfo.InvariantCulture));
-            psi.ArgumentList.Add("--stdin-rgb24");
+            psi.ArgumentList.Add("--codec");
+            psi.ArgumentList.Add(MvExportOptions.CodecToCliArg(safeOpts.codec, hdr10));
+            if (hdr10)
+            {
+                psi.ArgumentList.Add("--hdr10");
+                psi.ArgumentList.Add("--stdin-rgb48le");
+            }
+            else
+            {
+                psi.ArgumentList.Add("--stdin-rgb24");
+            }
             if (!string.IsNullOrWhiteSpace(audioWavPath) && File.Exists(audioWavPath) && IsSafePath(audioWavPath))
             {
                 psi.ArgumentList.Add("--audio-wav");
@@ -85,7 +122,7 @@ namespace JoyfulPascal.Desktop.Creative
                 Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
                 Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
 
-                int expectedBytes = width * height * 3;
+                int expectedBytes = width * height * (hdr10 ? 6 : 3);
                 Stream stdin = proc.StandardInput.BaseStream;
                 for (int frameIdx = 0; frameIdx < totalFrames; frameIdx++)
                 {
@@ -95,14 +132,14 @@ namespace JoyfulPascal.Desktop.Creative
                         return false;
                     }
 
-                    byte[] rgb24 = frameProvider(frameIdx, ct);
-                    if (rgb24 == null || rgb24.Length < expectedBytes)
+                    byte[] rawFrame = frameProvider(frameIdx, ct);
+                    if (rawFrame == null || rawFrame.Length < expectedBytes)
                     {
                         KillProcessSafe(proc);
                         return false;
                     }
 
-                    await stdin.WriteAsync(rgb24, 0, expectedBytes, ct);
+                    await stdin.WriteAsync(rawFrame, 0, expectedBytes, ct);
                     onFrameEncoded?.Invoke(frameIdx + 1, totalFrames);
                 }
 
@@ -323,6 +360,8 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly CompanionEventBus _eventBus;
         private readonly IMvVideoEncoder _encoder;
         private readonly bool _ownsEncoder;
+        private readonly IGpuVramBudgetScheduler _vramScheduler;
+        private readonly CinemaTimelineCueRunner _cueRunner;
 
         private MvDirectorPreset _activePreset;
         private bool _isDirectorActive;
@@ -336,6 +375,14 @@ namespace JoyfulPascal.Desktop.Creative
         private int _currentBeatIndex;
         private float _currentShotPhase01;
 
+        // U16 Non-Linear Cinema Timeline 2.0 state
+        private bool _useCustomTimeline;
+        private bool _hasTimelineScrubPreview;
+        private CinemaTimelineDocument _activeTimeline;
+        private float _scrubBeat;
+        private int _lastTimelineChainIdx = -1;
+        private MvExportOptions _exportOptions = new MvExportOptions();
+
         private CancellationTokenSource _exportCts;
         private bool _isExporting;
         private bool _subscribedDanceController;
@@ -347,7 +394,9 @@ namespace JoyfulPascal.Desktop.Creative
             MiyukiUnityBridge bridge,
             MiyukiSoundscapeMixer soundscapeMixer = null,
             CompanionEventBus eventBus = null,
-            IMvVideoEncoder videoEncoder = null)
+            IMvVideoEncoder videoEncoder = null,
+            IGpuVramBudgetScheduler vramScheduler = null,
+            string storageRoot = null)
         {
             _bridge = bridge;
             _cameraDirector = bridge != null ? bridge.CameraDirector : null;
@@ -359,10 +408,13 @@ namespace JoyfulPascal.Desktop.Creative
             _eventBus = eventBus;
             _encoder = videoEncoder ?? new PyAvMvVideoEncoder();
             _ownsEncoder = videoEncoder == null;
+            _vramScheduler = vramScheduler;
+            _cueRunner = new CinemaTimelineCueRunner(bridge, storageRoot);
             _activePreset = BuiltInPresets[0].Clone();
             _beatCutInterval = _activePreset.BeatCutInterval;
             _dofBokehEnabled = _activePreset.DofBokehEnabled;
             _sparkleBurstsEnabled = _activePreset.SparkleWeatherBurst;
+            _activeTimeline = _cueRunner.LoadOrDefault(ResolveActiveBpm());
             EnsureDanceSubscriptions();
         }
 
@@ -390,6 +442,158 @@ namespace JoyfulPascal.Desktop.Creative
         public int CurrentBeatIndex => _currentBeatIndex;
         public float CurrentShotPhase01 => _currentShotPhase01;
         public MvExportProgress LastExportProgress => _lastExportProgress;
+        public bool UseCustomTimeline => _useCustomTimeline;
+        public CinemaTimelineDocument ActiveTimeline => _activeTimeline;
+        public float ScrubBeat => _scrubBeat;
+        public MvExportOptions ExportOptions => _exportOptions;
+
+        public void SetTimelineMode(bool enabled)
+        {
+            if (_useCustomTimeline == enabled) return;
+            _useCustomTimeline = enabled;
+            _lastTimelineChainIdx = -1;
+            if (!enabled)
+            {
+                _cueRunner.RestoreStageState();
+                if (_hasTimelineScrubPreview && !_isDirectorActive)
+                {
+                    _hasTimelineScrubPreview = false;
+                    _cameraDirector?.ClearExternalCameraOverride();
+                }
+            }
+            if (_isDirectorActive) EvaluateShotAtCurrentClock(immediate: true);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent(enabled ? "MV Timeline 2.0 active." : "MV Presets active."));
+        }
+
+        public void SetActiveTimeline(CinemaTimelineDocument document, bool persist = true)
+        {
+            _activeTimeline = MiyukiCinemaTimelineEvaluator.SanitizeDocument(document);
+            _lastTimelineChainIdx = -1;
+            if (persist) _cueRunner.SaveTimeline(_activeTimeline);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent($"Loaded timeline '{_activeTimeline.title}'."));
+        }
+
+        public CinemaTimelineDocument ConvertActivePresetToTimeline(float durationBeats = 32f)
+        {
+            ResolveFramingAnchors(out Vector3 focusCenter, out float distMeters, out Vector3? soloistPelvis);
+            float eyeOffset = _cameraDirector != null ? _cameraDirector.EyeLevelOffsetMeters : 0f;
+            _activeTimeline = CinemaTimelineCueRunner.ConvertPresetToTimeline(
+                _activePreset, ResolveActiveBpm(), durationBeats, focusCenter, distMeters, soloistPelvis, eyeOffset);
+            _useCustomTimeline = true;
+            _lastTimelineChainIdx = -1;
+            _cueRunner.SaveTimeline(_activeTimeline);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent($"Converted {_activePreset.DisplayName} -> {_activeTimeline.keyframes.Count} keyframes."));
+            return _activeTimeline;
+        }
+
+        public CinemaCameraKeyframe AddCurrentCameraKeyframeAtBeat(float beat, bool hardCut = false)
+        {
+            float snapped = MiyukiCinemaTimelineEvaluator.SnapBeat(beat, _activeTimeline.beatSnapDivision);
+            Vector3 pos = new Vector3(0f, 1.32f, 2.4f);
+            Vector3 tgt = new Vector3(0f, 1.0f, 0f);
+            float fov = 30f;
+            float roll = 0f;
+            _bridge?.TryGetCurrentCameraPose(out pos, out tgt, out fov, out roll);
+
+            var kf = new CinemaCameraKeyframe
+            {
+                keyframeId = "kf_" + Guid.NewGuid().ToString("N").Substring(0, 8),
+                beat = snapped,
+                position = pos,
+                target = tgt,
+                fov = fov,
+                rollDeg = roll,
+                bokehEnabled = _dofBokehEnabled,
+                autoFocusEye = true,
+                focusDistance = Vector3.Distance(pos, tgt),
+                aperture = 2.6f,
+                focalLength = 55f,
+                hardCut = hardCut
+            };
+            _activeTimeline.keyframes.Add(kf);
+            _activeTimeline = MiyukiCinemaTimelineEvaluator.SanitizeDocument(_activeTimeline);
+            _cueRunner.SaveTimeline(_activeTimeline);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent($"Added {(hardCut ? "Cut" : "Spline")} KF @ beat {snapped:0.##}."));
+            return kf;
+        }
+
+        public bool DeleteLastOrNearestKeyframe(float beat)
+        {
+            if (_activeTimeline?.keyframes == null || _activeTimeline.keyframes.Count <= 1) return false;
+            int bestIdx = _activeTimeline.keyframes.Count - 1;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < _activeTimeline.keyframes.Count; i++)
+            {
+                float d = Mathf.Abs(_activeTimeline.keyframes[i].beat - beat);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+            _activeTimeline.keyframes.RemoveAt(bestIdx);
+            _activeTimeline = MiyukiCinemaTimelineEvaluator.SanitizeDocument(_activeTimeline);
+            _cueRunner.SaveTimeline(_activeTimeline);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent("Removed camera keyframe."));
+            return true;
+        }
+
+        public CinemaCueEvent AddCueAtBeat(float beat, CinemaCueKind kind, string payload, float floatValue = 1.0f, float durationBeats = 0f)
+        {
+            float snapped = MiyukiCinemaTimelineEvaluator.SnapBeat(beat, _activeTimeline.beatSnapDivision);
+            var cue = new CinemaCueEvent
+            {
+                cueId = "cue_" + Guid.NewGuid().ToString("N").Substring(0, 8),
+                beat = snapped,
+                durationBeats = Mathf.Max(0f, durationBeats),
+                kind = kind,
+                payload = payload ?? string.Empty,
+                floatValue = floatValue
+            };
+            _activeTimeline.cues.Add(cue);
+            _activeTimeline = MiyukiCinemaTimelineEvaluator.SanitizeDocument(_activeTimeline);
+            _cueRunner.SaveTimeline(_activeTimeline);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent($"Added {kind} cue ({payload}) @ beat {snapped:0.##}."));
+            return cue;
+        }
+
+        public void ScrubTimelineToBeat(float beat)
+        {
+            _scrubBeat = Mathf.Clamp(beat, 0f, _activeTimeline != null ? _activeTimeline.durationBeats : 32f);
+            if (_activeTimeline == null) return;
+            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            {
+                ClearTimelinePreviewForAsmr();
+                return;
+            }
+            _useCustomTimeline = true;
+            _hasTimelineScrubPreview = true;
+            EvaluateTimelineAtBeat(_scrubBeat, immediate: true);
+        }
+
+        private void ClearTimelinePreviewForAsmr()
+        {
+            if (_hasTimelineScrubPreview || _isDirectorActive)
+            {
+                _hasTimelineScrubPreview = false;
+                _cueRunner.RestoreStageState();
+                _cameraDirector?.ClearExternalCameraOverride();
+            }
+        }
+
+        public void ConfigureExportOptions(int width, int height, float fps, MvCodecChoice codec, bool hdr10Pq)
+        {
+            _exportOptions = new MvExportOptions
+            {
+                width = width,
+                height = height,
+                fps = fps,
+                codec = codec,
+                hdr10Pq = hdr10Pq,
+                diffuseWhiteNits = 203.0f,
+                useCustomTimeline = _useCustomTimeline
+            }.Sanitize();
+        }
 
         public void SelectPreset(string presetId)
         {
@@ -429,9 +633,12 @@ namespace JoyfulPascal.Desktop.Creative
 
         public void StopDirector()
         {
-            if (!_isDirectorActive) return;
+            if (!_isDirectorActive && !_hasTimelineScrubPreview) return;
             _isDirectorActive = false;
+            _hasTimelineScrubPreview = false;
             _lastShotStep = -1;
+            _lastTimelineChainIdx = -1;
+            _cueRunner.RestoreStageState();
             _cameraDirector?.ClearExternalCameraOverride();
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("AI MV Director stopped."));
         }
@@ -451,6 +658,17 @@ namespace JoyfulPascal.Desktop.Creative
 
         public void EvaluateShotAtBeat(float beatFloat, bool immediate = false)
         {
+            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            {
+                ClearTimelinePreviewForAsmr();
+                return;
+            }
+            if (_useCustomTimeline && _activeTimeline != null && _activeTimeline.keyframes != null && _activeTimeline.keyframes.Count > 0)
+            {
+                EvaluateTimelineAtBeat(beatFloat, immediate);
+                return;
+            }
+
             float safeBeatFloat = Mathf.Max(0f, beatFloat);
             int beatIdx = Mathf.FloorToInt(safeBeatFloat);
             int interval = Math.Max(1, _beatCutInterval);
@@ -615,6 +833,48 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 _cameraDirector?.ClearBokehDofOverride(onlyIfOwnedByExternal: true);
             }
+        }
+
+        public CinemaCameraSample EvaluateTimelineAtBeat(float beatFloat, bool immediate = false)
+        {
+            float safeBeat = Mathf.Max(0f, beatFloat);
+            _currentBeatIndex = Mathf.FloorToInt(safeBeat);
+            _scrubBeat = safeBeat;
+
+            CinemaCameraSample sample = MiyukiCinemaTimelineEvaluator.EvaluateCamera(_activeTimeline?.keyframes, safeBeat);
+            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            {
+                ClearTimelinePreviewForAsmr();
+                return sample;
+            }
+            bool chainChanged = _lastTimelineChainIdx >= 0 && sample.ShotChainIndex != _lastTimelineChainIdx;
+            _lastTimelineChainIdx = sample.ShotChainIndex;
+            bool snapCut = immediate || sample.IsHardCutEntry || chainChanged;
+
+            _cameraDirector?.SetExternalCameraOverride(
+                sample.Position,
+                sample.Target,
+                sample.Fov,
+                sample.RollDeg,
+                immediate: snapCut);
+
+            if (sample.BokehEnabled && _cameraDirector != null)
+            {
+                _cameraDirector.SetBokehDofOverride(
+                    autoFocusEye: sample.AutoFocusEye,
+                    manualFocusDistanceMeters: sample.FocusDistance,
+                    apertureFStop: sample.Aperture,
+                    focalLengthMm: sample.FocalLength,
+                    immediate: snapCut,
+                    ownedByExternalOverride: true);
+            }
+            else
+            {
+                _cameraDirector?.ClearBokehDofOverride(onlyIfOwnedByExternal: true);
+            }
+
+            _cueRunner.ApplyCuesAtBeat(_activeTimeline, safeBeat, immediate, TriggerConcertSparkleBurst);
+            return sample;
         }
 
         public static void ComputeShotForBeat(
@@ -866,12 +1126,32 @@ namespace JoyfulPascal.Desktop.Creative
             _encoder?.CancelActiveProcess();
         }
 
-        public async Task<MvExportProgress> ExportMusicVideoAsync(
+        public Task<MvExportProgress> ExportMusicVideoAsync(
             string outputMp4Path,
             int width = 1280,
             int height = 720,
             float fps = 30f,
             float durationSeconds = 6f,
+            Action<MvExportProgress> onProgress = null,
+            Func<int, int, byte[]> customFrameCapture = null,
+            CancellationToken ct = default)
+        {
+            var opts = new MvExportOptions
+            {
+                width = width,
+                height = height,
+                fps = fps,
+                codec = MvCodecChoice.H264,
+                hdr10Pq = false,
+                durationOverrideSec = durationSeconds,
+                useCustomTimeline = _useCustomTimeline
+            };
+            return ExportMusicVideoWithOptionsAsync(outputMp4Path, opts, onProgress, customFrameCapture, ct);
+        }
+
+        public async Task<MvExportProgress> ExportMusicVideoWithOptionsAsync(
+            string outputMp4Path,
+            MvExportOptions options,
             Action<MvExportProgress> onProgress = null,
             Func<int, int, byte[]> customFrameCapture = null,
             CancellationToken ct = default)
@@ -892,10 +1172,17 @@ namespace JoyfulPascal.Desktop.Creative
                 return progress;
             }
 
-            int w = Mathf.Clamp(width, 16, 3840) & ~1;
-            int h = Mathf.Clamp(height, 16, 2160) & ~1;
-            float safeFps = Mathf.Clamp(fps, 12f, 60f);
-            float safeDur = Mathf.Clamp(durationSeconds, 0.2f, 180f);
+            MvExportOptions safeOpts = (options ?? _exportOptions ?? new MvExportOptions()).Sanitize();
+            int w = safeOpts.width;
+            int h = safeOpts.height;
+            float safeFps = safeOpts.fps;
+            float bpm = safeOpts.useCustomTimeline && (safeOpts.timelineOverride ?? _activeTimeline) != null
+                ? (safeOpts.timelineOverride ?? _activeTimeline).bpm
+                : ResolveActiveBpm();
+            float defaultTimelineSec = safeOpts.useCustomTimeline && (safeOpts.timelineOverride ?? _activeTimeline) != null
+                ? ((safeOpts.timelineOverride ?? _activeTimeline).durationBeats * 60f / Mathf.Max(40f, bpm))
+                : 8f;
+            float safeDur = Mathf.Clamp(safeOpts.durationOverrideSec > 0.1f ? safeOpts.durationOverrideSec : defaultTimelineSec, 0.2f, 180f);
             int totalFrames = Math.Max(1, Mathf.RoundToInt(safeDur * safeFps));
 
             _exportCts?.Dispose();
@@ -907,16 +1194,33 @@ namespace JoyfulPascal.Desktop.Creative
             _isExporting = true;
             progress.IsExporting = true;
             progress.TotalFrames = totalFrames;
-            progress.StageLabel = "Preparing audio & stage...";
+            progress.StageLabel = safeOpts.hdr10Pq ? "Acquiring Slot-3 VRAM & preparing HDR10..." : "Preparing audio & stage...";
             _lastExportProgress = progress;
             onProgress?.Invoke(progress);
 
             bool wasDirectorActive = _isDirectorActive;
+            bool prevUseCustomTimeline = _useCustomTimeline;
+            CinemaTimelineDocument prevTimeline = _activeTimeline;
             bool enteredTempDance = false;
             string tempWavPath = null;
+            int prevCaptureFramerate = Time.captureFramerate;
+            IVramLease vramLease = null;
             try
             {
+                if (_vramScheduler != null)
+                {
+                    float vramEstimateGb = (w >= 3840 || safeOpts.hdr10Pq) ? 2.4f : 1.4f;
+                    vramLease = await _vramScheduler.AcquireSlot3BurstAsync("MusicVideoExport", vramEstimateGb, VramLeasePriority.High, token);
+                }
+
                 _soundscapeMixer?.SetExternalPause(true);
+                _cueRunner.SnapshotStageState();
+                if (safeOpts.timelineOverride != null)
+                {
+                    _activeTimeline = MiyukiCinemaTimelineEvaluator.SanitizeDocument(safeOpts.timelineOverride);
+                }
+                _useCustomTimeline = safeOpts.useCustomTimeline || safeOpts.timelineOverride != null;
+                Time.captureFramerate = Mathf.Clamp(Mathf.RoundToInt(safeFps), 15, 60);
 
                 GroupDanceDirector groupDir = ResolveGroupDirector();
                 bool groupActive = groupDir != null && groupDir.IsGroupDanceActive;
@@ -928,55 +1232,67 @@ namespace JoyfulPascal.Desktop.Creative
 
                 _isDirectorActive = true;
                 _lastShotStep = -1;
+                _lastTimelineChainIdx = -1;
 
-                float bpm = ResolveActiveBpm();
                 tempWavPath = Path.Combine(Path.GetTempPath(), $"miyuki_mv_audio_{Guid.NewGuid():N}.wav");
                 if (!TryExportActiveTrackWavSlice(tempWavPath, safeDur))
                 {
                     tempWavPath = null;
                 }
 
-                progress.StageLabel = "Rendering & encoding MP4...";
+                string hdrTag = safeOpts.hdr10Pq ? "HDR10 PQ" : "SDR";
+                progress.StageLabel = $"Encoding {w}x{h}@{safeFps:0} ({hdrTag})...";
                 onProgress?.Invoke(progress);
 
-                bool ok = await _encoder.EncodeRgb24StreamAsync(
-                    outputMp4Path,
-                    w,
-                    h,
-                    safeFps,
-                    tempWavPath,
-                    (frameIdx, frameCt) =>
+                Func<int, CancellationToken, byte[]> frameProvider = (frameIdx, frameCt) =>
+                {
+                    float t = frameIdx / safeFps;
+                    GroupDanceDirector activeGroup = ResolveGroupDirector();
+                    if (activeGroup != null && activeGroup.IsGroupDanceActive)
                     {
-                        float t = frameIdx / safeFps;
-                        GroupDanceDirector activeGroup = ResolveGroupDirector();
-                        if (activeGroup != null && activeGroup.IsGroupDanceActive)
-                        {
-                            activeGroup.StepGroupDanceAtTime(t, 1f / safeFps);
-                        }
-                        else if (_danceController != null)
-                        {
-                            _danceController.EvaluateDanceFrameAtTime(t);
-                        }
+                        activeGroup.StepGroupDanceAtTime(t, 1f / safeFps);
+                    }
+                    else if (_danceController != null)
+                    {
+                        _danceController.EvaluateDanceFrameAtTime(t);
+                    }
 
-                        EvaluateShotAtTime(t, bpm, immediate: true);
+                    EvaluateShotAtTime(t, bpm, immediate: true);
 
-                        if (customFrameCapture != null)
-                        {
-                            return customFrameCapture(w, h);
-                        }
+                    if (customFrameCapture != null)
+                    {
+                        return customFrameCapture(w, h);
+                    }
+                    if (safeOpts.hdr10Pq)
+                    {
                         return _bridge != null
-                            ? _bridge.CaptureCleanRenderTextureRgb24(w, h)
-                            : new byte[w * h * 3];
-                    },
-                    totalFrames,
-                    (done, total) =>
-                    {
-                        progress.CurrentFrame = done;
-                        progress.TotalFrames = total;
-                        progress.StageLabel = $"Encoding frame {done}/{total}";
-                        onProgress?.Invoke(progress);
-                    },
-                    token);
+                            ? _bridge.CaptureCleanHdr10Rgb48Bytes(w, h, safeOpts.diffuseWhiteNits)
+                            : new byte[w * h * 6];
+                    }
+                    return _bridge != null
+                        ? _bridge.CaptureCleanRenderTextureRgb24(w, h)
+                        : new byte[w * h * 3];
+                };
+
+                Action<int, int> onFrame = (done, total) =>
+                {
+                    progress.CurrentFrame = done;
+                    progress.TotalFrames = total;
+                    progress.StageLabel = $"Encoding {hdrTag} frame {done}/{total}";
+                    onProgress?.Invoke(progress);
+                };
+
+                bool ok;
+                if (_encoder is IHdrMvVideoEncoder hdrEncoder)
+                {
+                    ok = await hdrEncoder.EncodeStreamWithOptionsAsync(
+                        outputMp4Path, safeOpts, tempWavPath, frameProvider, totalFrames, onFrame, token);
+                }
+                else
+                {
+                    ok = await _encoder.EncodeRgb24StreamAsync(
+                        outputMp4Path, w, h, safeFps, tempWavPath, frameProvider, totalFrames, onFrame, token);
+                }
 
                 progress.Succeeded = ok && !token.IsCancellationRequested;
                 progress.StageLabel = progress.Succeeded ? "Export complete." : (token.IsCancellationRequested ? "Export cancelled." : "Export failed.");
@@ -995,9 +1311,14 @@ namespace JoyfulPascal.Desktop.Creative
             }
             finally
             {
+                Time.captureFramerate = prevCaptureFramerate;
                 _isExporting = false;
                 progress.IsExporting = false;
                 _lastExportProgress = progress;
+
+                _cueRunner.RestoreStageState();
+                _activeTimeline = prevTimeline;
+                _useCustomTimeline = prevUseCustomTimeline;
 
                 if (enteredTempDance && _danceController != null && _danceController.IsDanceActive)
                 {
@@ -1009,6 +1330,10 @@ namespace JoyfulPascal.Desktop.Creative
                 }
                 _soundscapeMixer?.SetExternalPause(false);
 
+                if (vramLease != null)
+                {
+                    SafeExecution.TryBestEffort(() => vramLease.Dispose());
+                }
                 if (!string.IsNullOrEmpty(tempWavPath) && File.Exists(tempWavPath))
                 {
                     SafeExecution.TryBestEffort(() => File.Delete(tempWavPath));
@@ -1025,10 +1350,16 @@ namespace JoyfulPascal.Desktop.Creative
             CancelExport();
             _exportCts?.Dispose();
             _exportCts = null;
-            if (_isDirectorActive)
+            if (_isDirectorActive || _hasTimelineScrubPreview)
             {
                 _isDirectorActive = false;
+                _hasTimelineScrubPreview = false;
+                _cueRunner.RestoreStageState();
                 _cameraDirector?.ClearExternalCameraOverride();
+            }
+            else
+            {
+                _cueRunner.RestoreStageState();
             }
             if (_ownsEncoder) _encoder?.Dispose();
         }
@@ -1094,6 +1425,11 @@ namespace JoyfulPascal.Desktop.Creative
             if (_danceController != null && _danceController.IsDanceActive)
             {
                 EvaluateShotAtBeat(_danceController.CurrentBeatFloat, immediate);
+                return;
+            }
+            if (_useCustomTimeline && _hasTimelineScrubPreview)
+            {
+                EvaluateTimelineAtBeat(_scrubBeat, immediate);
                 return;
             }
             float bpm = ResolveActiveBpm();

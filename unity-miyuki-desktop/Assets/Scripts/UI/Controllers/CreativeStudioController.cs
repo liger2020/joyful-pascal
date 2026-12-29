@@ -19,6 +19,7 @@ namespace JoyfulPascal.Desktop.UI
     internal sealed class CreativeStudioController : IDrawerController
     {
         private DesktopUiControllerContext _ctx;
+        private CreativeMvTimelineSection _mvSection;
         private CreativePhotoDiarySection _photoSection;
         private CreativeBroadcastModPackSection _broadcastSection;
         private CreativeChoreographyCoachSection _coachSection;
@@ -26,10 +27,6 @@ namespace JoyfulPascal.Desktop.UI
         private int _activeTab;
         private bool _isRecording;
         private bool _isTogglingWebcam;
-        private bool _mvStatusShowingLive;
-        private string _lastMvStatusPresetId;
-        private MvShotStyle _lastMvStatusShot;
-        private int _lastMvStatusInterval;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.CreativeStudio;
         public GameObject RootObject => _ctx?.View?.CreativeStudioView?.Root;
@@ -37,6 +34,7 @@ namespace JoyfulPascal.Desktop.UI
         public void Bind(DesktopUiControllerContext context)
         {
             _ctx = context;
+            _mvSection = new CreativeMvTimelineSection(_ctx);
             _photoSection = new CreativePhotoDiarySection(_ctx);
             _broadcastSection = new CreativeBroadcastModPackSection(_ctx);
             _coachSection = new CreativeChoreographyCoachSection(_ctx);
@@ -52,19 +50,8 @@ namespace JoyfulPascal.Desktop.UI
             v.TabPhotoButton?.onClick.AddListener(() => SelectTab(2));
             _ctx.View?.Release30DView?.TabBroadcastButton?.onClick.AddListener(() => SelectTab(3));
 
-            // Tab 0 — AI MV Director
-            DesktopUiControllerContext.BindButtonDictionary(v.MvPresetButtons, presetId =>
-            {
-                _ctx.ResetPointerIdle();
-                _ctx.MusicVideoDirectorService?.SelectPreset(presetId);
-                SyncMvTab(v);
-            });
-            v.MvIntervalToggleButton?.onClick.AddListener(OnToggleMvIntervalClicked);
-            v.MvDofToggleButton?.onClick.AddListener(OnToggleMvDofClicked);
-            v.MvSparkleToggleButton?.onClick.AddListener(OnToggleMvSparkleClicked);
-            v.MvDirectorToggleButton?.onClick.AddListener(OnToggleMvDirectorClicked);
-            v.MvExportMp4Button?.onClick.AddListener(() => OnExportMp4ClickedAsync().SafeFireAndForget(nameof(OnExportMp4ClickedAsync)));
-            v.MvCancelExportButton?.onClick.AddListener(() => _ctx.MusicVideoDirectorService?.CancelExport());
+            // Tab 0 — AI MV Director & U16 Non-Linear Timeline 2.0
+            _mvSection.Bind(v);
 
             // Tab 1 — Webcam, Practice & C7 Showdown Coach
             _coachSection.Bind(v);
@@ -124,7 +111,7 @@ namespace JoyfulPascal.Desktop.UI
             CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
             if (v == null || _ctx == null) return;
 
-            SyncMvTab(v);
+            _mvSection?.SyncMvTab(v);
             SyncWebcamAndPracticeTab(v);
             _coachSection?.SyncControls(v);
             _photoSection?.SyncPhotoControls(rebuildDiary: false);
@@ -150,7 +137,7 @@ namespace JoyfulPascal.Desktop.UI
                 _ctx.MusicVideoDirectorService.IsDirectorActive &&
                 !_ctx.MusicVideoDirectorService.IsExporting)
             {
-                SyncMvLiveStatusIfChanged(v, _ctx.MusicVideoDirectorService);
+                _mvSection?.SyncMvLiveStatusIfChanged(v, _ctx.MusicVideoDirectorService);
             }
 
             if (_activeTab == 3 && _ctx.ActiveDrawer == ActiveDrawer.CreativeStudio)
@@ -218,91 +205,7 @@ namespace JoyfulPascal.Desktop.UI
             _broadcastSection = null;
             _photoSection?.Dispose();
             _photoSection = null;
-        }
-
-        private void SyncMvTab(CreativeStudioModalView v)
-        {
-            MusicVideoDirectorService mv = _ctx.MusicVideoDirectorService;
-            if (mv == null) return;
-
-            string activePresetId = mv.ActivePreset != null ? mv.ActivePreset.PresetId : "IdolShowcase";
-            DesktopUiControllerContext.HighlightButtonDictionary(v.MvPresetButtons, activePresetId);
-
-            bool continuousGlide = mv.ActivePreset != null && mv.ActivePreset.ContinuousGlide;
-            if (v.MvIntervalToggleLabel != null)
-            {
-                v.MvIntervalToggleLabel.text = continuousGlide ? "Glide: Continuous" : $"Cuts: {mv.BeatCutInterval} Beats";
-            }
-            if (v.MvIntervalToggleButton != null)
-            {
-                v.MvIntervalToggleButton.interactable = !continuousGlide;
-            }
-            if (v.MvDofToggleLabel != null) v.MvDofToggleLabel.text = mv.DofBokehEnabled ? "Bokeh: On" : "Bokeh: Off";
-            SetButtonHighlight(v.MvDofToggleButton, mv.DofBokehEnabled, DesktopUiTheme.AccentRose, DesktopUiTheme.TextMuted);
-            if (v.MvSparkleToggleLabel != null) v.MvSparkleToggleLabel.text = mv.SparkleBurstsEnabled ? "Sparkles: On" : "Sparkles: Off";
-            SetButtonHighlight(v.MvSparkleToggleButton, mv.SparkleBurstsEnabled, DesktopUiTheme.AccentAmber, DesktopUiTheme.TextMuted);
-
-            bool active = mv.IsDirectorActive;
-            if (v.MvDirectorToggleLabel != null) v.MvDirectorToggleLabel.text = active ? "Stop AI MV Director" : "Start AI MV Director";
-            SetButtonHighlight(v.MvDirectorToggleButton, active, DesktopUiTheme.AccentDanger, DesktopUiTheme.AccentEmerald);
-            if (v.MvCancelExportButton != null) v.MvCancelExportButton.interactable = mv.IsExporting;
-            if (v.MvStatusText != null && !mv.IsExporting)
-            {
-                if (active)
-                {
-                    SyncMvLiveStatusIfChanged(v, mv, force: true);
-                }
-                else if (_mvStatusShowingLive)
-                {
-                    _mvStatusShowingLive = false;
-                    _lastMvStatusPresetId = null;
-                    v.MvStatusText.text = "Beat-synced camera cuts for Solo & Group dances (including Night Balcony). PyAV H.264/AAC export.";
-                    v.MvStatusText.color = DesktopUiTheme.TextPrimary;
-                }
-            }
-        }
-
-        private void SyncMvLiveStatusIfChanged(CreativeStudioModalView v, MusicVideoDirectorService mv, bool force = false)
-        {
-            if (v?.MvStatusText == null || mv == null) return;
-            string presetId = mv.ActivePreset != null ? mv.ActivePreset.PresetId : "IdolShowcase";
-            MvShotStyle shot = mv.CurrentShot;
-            int interval = mv.BeatCutInterval;
-            if (!force && _mvStatusShowingLive &&
-                string.Equals(_lastMvStatusPresetId, presetId, StringComparison.Ordinal) &&
-                _lastMvStatusShot == shot &&
-                _lastMvStatusInterval == interval)
-            {
-                return;
-            }
-
-            _mvStatusShowingLive = true;
-            _lastMvStatusPresetId = presetId;
-            _lastMvStatusShot = shot;
-            _lastMvStatusInterval = interval;
-
-            string presetName = mv.ActivePreset != null ? mv.ActivePreset.DisplayName : "Idol Showcase";
-            string modeLabel = mv.ActivePreset != null && mv.ActivePreset.ContinuousGlide
-                ? "continuous glide"
-                : $"{interval}-beat hard cuts";
-            v.MvStatusText.text = $"Live • {presetName} — {FormatShotLabel(shot)} ({modeLabel})";
-            v.MvStatusText.color = DesktopUiTheme.AccentCyan;
-        }
-
-        private static string FormatShotLabel(MvShotStyle shot)
-        {
-            return shot switch
-            {
-                MvShotStyle.WideFormation => "Wide Formation",
-                MvShotStyle.CraneOrbit => "Crane Orbit",
-                MvShotStyle.SoloistCloseUp => "Soloist Close-Up",
-                MvShotStyle.LowHeroPushIn => "Low Hero Push-In",
-                MvShotStyle.DollyPan => "Dolly Pan",
-                MvShotStyle.FootworkGlide => "Footwork Glide",
-                MvShotStyle.FormationDiagonal => "Formation Diagonal",
-                MvShotStyle.OneTakeSteadicam => "One-Take Steadicam",
-                _ => shot.ToString()
-            };
+            _mvSection = null;
         }
 
         private void SyncWebcamAndPracticeTab(CreativeStudioModalView v)
@@ -349,77 +252,6 @@ namespace JoyfulPascal.Desktop.UI
             v.WebcamU5TelemetryText.text = ms.IsStreaming
                 ? $"U5 Live • {ms.ActiveBoneCount}B ({ms.ActiveFingerBoneCount}F) • {ms.ActiveArkit52Count} ARKit • {stanceTag} • {slotTag}"
                 : $"U5 Mocap 2.0 • 47 Bones (30 Fingers) • 52 ARKit • {slotTag}";
-        }
-
-        private void OnToggleMvIntervalClicked()
-        {
-            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
-            if (mv == null) return;
-            _ctx.ResetPointerIdle();
-            mv.BeatCutInterval = mv.BeatCutInterval == 4 ? 8 : 4;
-            SyncMvTab(_ctx.View?.CreativeStudioView);
-        }
-
-        private void OnToggleMvDofClicked()
-        {
-            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
-            if (mv == null) return;
-            _ctx.ResetPointerIdle();
-            mv.DofBokehEnabled = !mv.DofBokehEnabled;
-            SyncMvTab(_ctx.View?.CreativeStudioView);
-        }
-
-        private void OnToggleMvSparkleClicked()
-        {
-            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
-            if (mv == null) return;
-            _ctx.ResetPointerIdle();
-            mv.SparkleBurstsEnabled = !mv.SparkleBurstsEnabled;
-            SyncMvTab(_ctx.View?.CreativeStudioView);
-        }
-
-        private void OnToggleMvDirectorClicked()
-        {
-            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
-            if (mv == null) return;
-            _ctx.ResetPointerIdle();
-            if (mv.IsDirectorActive) mv.StopDirector();
-            else mv.StartDirector(startSoloDanceIfInactive: true);
-            SyncFromState();
-        }
-
-        private async Task OnExportMp4ClickedAsync()
-        {
-            MusicVideoDirectorService mv = _ctx?.MusicVideoDirectorService;
-            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
-            if (mv == null || v == null || _ctx.IsShutdown) return;
-
-            _ctx.ResetPointerIdle();
-            string outPath = _ctx.WindowAdapter?.SaveFileDialog(
-                "Export Music Video (.mp4)", "MP4 Video (*.mp4)|*.mp4", "mp4", "miyuki_mv.mp4");
-            if (string.IsNullOrWhiteSpace(outPath)) return;
-
-            if (v.MvCancelExportButton != null) v.MvCancelExportButton.interactable = true;
-            MvExportProgress result = await mv.ExportMusicVideoAsync(
-                outPath, 1920, 1080, 30f, 8f,
-                p =>
-                {
-                    if (!_ctx.IsShutdown && v.MvStatusText != null)
-                    {
-                        v.MvStatusText.text = $"{p.StageLabel} ({Mathf.RoundToInt(p.Progress01 * 100f)}%)";
-                    }
-                },
-                ct: _ctx.ShutdownToken);
-
-            if (_ctx.IsShutdown || _ctx.View == null) return;
-            if (v.MvStatusText != null)
-            {
-                v.MvStatusText.text = result.Succeeded
-                    ? $"Exported {Path.GetFileName(result.OutputPath)}!"
-                    : $"MV Export: {result.ErrorMessage}";
-                v.MvStatusText.color = result.Succeeded ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.AccentDanger;
-            }
-            SyncMvTab(v);
         }
 
         private async Task OnToggleWebcamMirrorClickedAsync()

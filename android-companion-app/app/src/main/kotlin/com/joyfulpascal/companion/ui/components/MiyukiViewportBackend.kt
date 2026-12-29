@@ -114,6 +114,11 @@ interface MiyukiViewportBackend {
   // U7: CPU Motion Matching & ARCore Depth Contact IK
   fun setArDepthSurfaceJson(surfaceJson: String) {}
   fun clearArDepthSurface() {}
+  // U16: Non-Linear Cinema MV Timeline 2.0 & Photo Studio 2.0 HDR Burst
+  fun evaluateCinemaCameraJson(cameraJson: String) {}
+  fun clearCinemaCamera() {}
+  fun setCinemaExposureBias(ev: Float) {}
+  fun captureCinemaFrame(maxDim: Int = 1280, quality: Float = 0.92f) {}
 
   fun onHostPause() {}
   fun onHostResume() {}
@@ -556,4 +561,22 @@ object UnityCommandEnvelopeBuilder {
   }
 
   fun buildClearArDepthSurface(): String = buildEnvelope("clearArDepthSurface")
+
+  fun buildEvaluateCinemaCamera(cameraJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeCinemaCameraJson(cameraJson)
+    return buildEnvelope("evaluateCinemaCamera", strArg = safeJson)
+  }
+
+  fun buildClearCinemaCamera(): String = buildEnvelope("clearCinemaCamera")
+
+  fun buildSetCinemaExposureBias(ev: Float): String {
+    val safeEv = MiyukiBridgeScriptBuilder.sanitizeFloat(ev, -3.0f, 3.0f, 0.0f)
+    return buildEnvelope("setCinemaExposureBias", f0 = safeEv)
+  }
+
+  fun buildCaptureCinemaFrame(maxDim: Int = 1280, quality: Float = 0.92f): String {
+    val safeMax = maxDim.coerceIn(160, 2560)
+    val safeQ = MiyukiBridgeScriptBuilder.sanitizeFloat(quality, 0.5f, 1.0f, 0.92f)
+    return buildEnvelope("captureCinemaFrame", i0 = safeMax, f0 = safeQ)
+  }
 }

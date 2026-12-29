@@ -22,7 +22,7 @@ namespace JoyfulPascal.Desktop.UI
         private readonly CreativeScrapbookSection _scrapbookSection;
         private readonly List<Texture2D> _ownedThumbTextures = new List<Texture2D>(32);
         private int _diaryLoadGeneration;
-        private bool _showingBokehSubPanel;
+        private int _activeSubPanel; // 0 = Light, 1 = Bokeh, 2 = HDR Burst
         private bool _disposed;
 
         public bool IsShowingScrapbookMode => _scrapbookSection != null && _scrapbookSection.IsShowingScrapbookMode;
@@ -38,8 +38,9 @@ namespace JoyfulPascal.Desktop.UI
             if (v == null) return;
 
             v.PhotoFreezeToggleButton?.onClick.AddListener(OnTogglePoseFreezeClicked);
-            v.PhotoSubLightButton?.onClick.AddListener(() => SelectSubPanel(showBokeh: false));
-            v.PhotoSubBokehButton?.onClick.AddListener(() => SelectSubPanel(showBokeh: true));
+            v.PhotoSubLightButton?.onClick.AddListener(() => SelectSubPanel(0));
+            v.PhotoSubBokehButton?.onClick.AddListener(() => SelectSubPanel(1));
+            v.CinemaView?.PhotoSubHdrButton?.onClick.AddListener(() => SelectSubPanel(2));
             v.PhotoToolbarFreezeButton?.onClick.AddListener(OnTogglePoseFreezeClicked);
             v.PhotoToolbarCloseButton?.onClick.AddListener(() =>
             {
@@ -114,7 +115,52 @@ namespace JoyfulPascal.Desktop.UI
                 relay.OnTypingFocusChanged = typing => _ctx?.AutonomyController?.SetUserTyping(typing);
             }
 
+            BindHdrBurstControls(v.CinemaView);
             _scrapbookSection.Bind(v);
+        }
+
+        private void BindHdrBurstControls(CinemaTimelineUiView cv)
+        {
+            if (cv == null) return;
+            DesktopUiControllerContext.BindButtonDictionary(cv.PhotoAspectButtons, key =>
+            {
+                _ctx?.ResetPointerIdle();
+                if (Enum.TryParse(key, true, out PhotoAspectPreset preset))
+                {
+                    _ctx?.PhotoModeDiaryService?.SetAspectPreset(preset);
+                }
+                SyncPhotoControls(rebuildDiary: false);
+            });
+            cv.PhotoBracketToggleButton?.onClick.AddListener(() =>
+            {
+                _ctx?.ResetPointerIdle();
+                PhotoModeDiaryService svc = _ctx?.PhotoModeDiaryService;
+                if (svc == null) return;
+                int nextCount = svc.HdrBracketCount >= 5 ? 3 : 5;
+                float nextStep = nextCount == 5 ? 1.0f : 1.5f;
+                svc.SetHdrBurstSettings(nextCount, nextStep, svc.ExportExrWithBurst);
+                SyncPhotoControls(rebuildDiary: false);
+            });
+            cv.PhotoExrToggleButton?.onClick.AddListener(() =>
+            {
+                _ctx?.ResetPointerIdle();
+                PhotoModeDiaryService svc = _ctx?.PhotoModeDiaryService;
+                if (svc == null) return;
+                svc.SetHdrBurstSettings(svc.HdrBracketCount, svc.HdrEvStep, !svc.ExportExrWithBurst);
+                SyncPhotoControls(rebuildDiary: false);
+            });
+            cv.PhotoDanceScrubSlider?.onValueChanged.AddListener(sec =>
+            {
+                if (cv.PhotoDanceScrubValueText != null)
+                {
+                    cv.PhotoDanceScrubValueText.text = $"{sec.ToString("0.00", CultureInfo.InvariantCulture)}s";
+                }
+                if (_ctx == null || _ctx.SuppressUiEvents) return;
+                _ctx.ResetPointerIdle();
+                _ctx.PhotoModeDiaryService?.ScrubFrozenDanceTime(sec);
+            });
+            cv.PhotoCaptureHdrBurstButton?.onClick.AddListener(() =>
+                CaptureHdrBurstAndSaveAsync().SafeFireAndForget(nameof(CaptureHdrBurstAndSaveAsync)));
         }
 
         public void SyncPhotoControls(bool rebuildDiary = false)
@@ -140,10 +186,26 @@ namespace JoyfulPascal.Desktop.UI
 
             DesktopUiControllerContext.HighlightButtonDictionary(v.PhotoLightingButtons, svc.ActiveLightingPresetId);
 
-            if (v.PhotoLightPanelRoot != null) v.PhotoLightPanelRoot.SetActive(!_showingBokehSubPanel);
-            if (v.PhotoBokehPanelRoot != null) v.PhotoBokehPanelRoot.SetActive(_showingBokehSubPanel);
-            CreativeStudioController.SetButtonHighlight(v.PhotoSubLightButton, !_showingBokehSubPanel, DesktopUiTheme.AccentAmber, DesktopUiTheme.TextMuted);
-            CreativeStudioController.SetButtonHighlight(v.PhotoSubBokehButton, _showingBokehSubPanel, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextMuted);
+            if (v.PhotoLightPanelRoot != null) v.PhotoLightPanelRoot.SetActive(_activeSubPanel == 0);
+            if (v.PhotoBokehPanelRoot != null) v.PhotoBokehPanelRoot.SetActive(_activeSubPanel == 1);
+            if (v.CinemaView?.PhotoHdrPanelRoot != null) v.CinemaView.PhotoHdrPanelRoot.SetActive(_activeSubPanel == 2);
+            CreativeStudioController.SetButtonHighlight(v.PhotoSubLightButton, _activeSubPanel == 0, DesktopUiTheme.AccentAmber, DesktopUiTheme.TextMuted);
+            CreativeStudioController.SetButtonHighlight(v.PhotoSubBokehButton, _activeSubPanel == 1, DesktopUiTheme.AccentCyan, DesktopUiTheme.TextMuted);
+            CreativeStudioController.SetButtonHighlight(v.CinemaView?.PhotoSubHdrButton, _activeSubPanel == 2, DesktopUiTheme.AccentEmerald, DesktopUiTheme.TextMuted);
+
+            if (v.CinemaView != null)
+            {
+                DesktopUiControllerContext.HighlightButtonDictionary(v.CinemaView.PhotoAspectButtons, svc.ActiveAspectPreset.ToString());
+                if (v.CinemaView.PhotoBracketToggleLabel != null)
+                {
+                    v.CinemaView.PhotoBracketToggleLabel.text = $"{svc.HdrBracketCount} EV (±{svc.HdrEvStep:0.0})";
+                }
+                if (v.CinemaView.PhotoExrToggleLabel != null)
+                {
+                    v.CinemaView.PhotoExrToggleLabel.text = svc.ExportExrWithBurst ? "16-bit EXR: On" : "16-bit EXR: Off";
+                }
+                CreativeStudioController.SetButtonHighlight(v.CinemaView.PhotoExrToggleButton, svc.ExportExrWithBurst, DesktopUiTheme.AccentEmerald, DesktopUiTheme.TextMuted);
+            }
 
             bool bokehOn = svc.IsBokehDofEnabled;
             bool eyeAf = svc.AutoFocusEyeLock;
@@ -169,6 +231,14 @@ namespace JoyfulPascal.Desktop.UI
                 if (v.PhotoFocusDistValueText != null) v.PhotoFocusDistValueText.text = eyeAf ? "Eye AF" : $"{svc.BokehFocusDistance.ToString("0.00", CultureInfo.InvariantCulture)}m";
                 if (v.PhotoFocalLenSlider != null) v.PhotoFocalLenSlider.value = svc.BokehFocalLengthMm;
                 if (v.PhotoFocalLenValueText != null) v.PhotoFocalLenValueText.text = $"{Mathf.RoundToInt(svc.BokehFocalLengthMm)}mm";
+                if (v.CinemaView?.PhotoDanceScrubSlider != null)
+                {
+                    v.CinemaView.PhotoDanceScrubSlider.value = Mathf.Clamp(svc.FrozenScrubTimeSec, v.CinemaView.PhotoDanceScrubSlider.minValue, v.CinemaView.PhotoDanceScrubSlider.maxValue);
+                }
+                if (v.CinemaView?.PhotoDanceScrubValueText != null)
+                {
+                    v.CinemaView.PhotoDanceScrubValueText.text = $"{svc.FrozenScrubTimeSec.ToString("0.00", CultureInfo.InvariantCulture)}s";
+                }
             }
             finally
             {
@@ -216,11 +286,65 @@ namespace JoyfulPascal.Desktop.UI
             DesktopUiControllerContext.HighlightButtonDictionary(v.PhotoLightingButtons, svc.ActiveLightingPresetId);
         }
 
-        private void SelectSubPanel(bool showBokeh)
+        private void SelectSubPanel(int subPanelIndex)
         {
             _ctx?.ResetPointerIdle();
-            _showingBokehSubPanel = showBokeh;
+            _activeSubPanel = Math.Clamp(subPanelIndex, 0, 2);
             SyncPhotoControls(rebuildDiary: false);
+        }
+
+        private async Task CaptureHdrBurstAndSaveAsync()
+        {
+            CreativeStudioModalView v = _ctx?.View?.CreativeStudioView;
+            PhotoModeDiaryService svc = _ctx?.PhotoModeDiaryService;
+            if (v == null || svc == null || _ctx.IsShutdown || _disposed) return;
+
+            _ctx.ResetPointerIdle();
+            string caption = v.PhotoCaptionInput != null ? v.PhotoCaptionInput.text : string.Empty;
+            string exrPath = null;
+            if (svc.ExportExrWithBurst)
+            {
+                exrPath = _ctx.WindowAdapter?.SaveFileDialog(
+                    "Export 16-bit Linear EXR", "OpenEXR (*.exr)|*.exr", "exr", "miyuki_hdr_photo.exr");
+            }
+
+            if (v.PhotoStatusText != null)
+            {
+                v.PhotoStatusText.text = $"Capturing {svc.HdrBracketCount}-EV HDR Burst ({svc.ActiveAspectPreset})...";
+                v.PhotoStatusText.color = DesktopUiTheme.AccentCyan;
+            }
+
+            var opts = new PhotoBurstOptions
+            {
+                width = 1920,
+                height = 1080,
+                bracketCount = svc.HdrBracketCount,
+                evStep = svc.HdrEvStep,
+                exportExr16Bit = svc.ExportExrWithBurst && !string.IsNullOrWhiteSpace(exrPath),
+                aspectPreset = svc.ActiveAspectPreset,
+                caption = caption
+            };
+
+            PhotoDiaryEntrySummaryDto saved = await svc.CaptureHdrBurstAndSaveAsync(opts, exrPath, ct: _ctx.ShutdownToken);
+            if (_ctx.IsShutdown || _disposed || _ctx.View == null) return;
+
+            if (saved != null)
+            {
+                if (v.PhotoCaptionInput != null) v.PhotoCaptionInput.text = string.Empty;
+                if (v.PhotoStatusText != null)
+                {
+                    string exrNote = !string.IsNullOrEmpty(svc.LastSavedExrPath) ? " + 16-bit .EXR" : string.Empty;
+                    v.PhotoStatusText.text = $"Saved HDR Burst ({svc.HdrBracketCount} EV{exrNote})!";
+                    v.PhotoStatusText.color = DesktopUiTheme.AccentEmerald;
+                }
+            }
+            else if (v.PhotoStatusText != null)
+            {
+                v.PhotoStatusText.text = "HDR Burst capture failed.";
+                v.PhotoStatusText.color = DesktopUiTheme.AccentDanger;
+            }
+
+            if (_ctx.EventBus == null) await RebuildDiaryListAsync();
         }
 
         private void OnBokehSliderChanged(bool fromFocusDist)

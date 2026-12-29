@@ -538,10 +538,14 @@ export function renderSceneWithPostFx(renderer, scene, camera) {
     renderer.render(postFxState.upScene, postFxState.orthoCam);
 
     // Pass 4: Alpha-safe filmic tone mapping + premultiplied composite to screen
+    const cinemaEv = Number.isFinite(viewerState.cinemaExposureBiasEv)
+      ? Math.max(-3.0, Math.min(3.0, viewerState.cinemaExposureBiasEv))
+      : 0.0;
+    const exposureMult = cinemaEv !== 0.0 ? Math.pow(2.0, cinemaEv) : 1.0;
     postFxState.compositeMat.uniforms.tScene.value = postFxState.sceneRT.texture;
     postFxState.compositeMat.uniforms.tBloom.value = postFxState.up1RT.texture;
     postFxState.compositeMat.uniforms.uBloomIntensity.value = tuning.intensity;
-    postFxState.compositeMat.uniforms.uExposure.value = prevExposure || 1.05;
+    postFxState.compositeMat.uniforms.uExposure.value = (prevExposure || 1.05) * exposureMult;
     postFxState.compositeMat.uniforms.uToneMappingMode.value =
       prevToneMapping === THREE.ACESFilmicToneMapping ? 1.0 : 0.0;
     postFxState.compositeMat.uniforms.uVignetteStrength.value = tuning.vignette;

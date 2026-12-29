@@ -255,7 +255,7 @@ export function updateProceduralAnimation(dt) {
     }
   }
 
-  if (viewerState.cameraTransitionTimer > 0 && viewerState.cameraGoalPos && viewerState.cameraGoalTarget && camera && controls) {
+  if (!viewerState.cinemaCameraOverride && viewerState.cameraTransitionTimer > 0 && viewerState.cameraGoalPos && viewerState.cameraGoalTarget && camera && controls) {
     viewerState.cameraTransitionTimer -= dt;
     const camLerp = Math.min(1.0, dt * 7.5);
     camera.position.lerp(viewerState.cameraGoalPos, camLerp);
@@ -925,7 +925,7 @@ export function animate(nowMs) {
     viewerState.onStepMoodWeatherFn(dt);
   }
   updateContactShadows();
-  if (sceneContext.controls) {
+  if (sceneContext.controls && !viewerState.cinemaCameraOverride) {
     sceneContext.controls.update();
   }
   if (sceneContext.camera) {

@@ -32,6 +32,7 @@ object ViewerTestBundle {
     "lookDevLab.js",
     "lumenMirrorLight.js",
     "moodWeather.js",
+    "cinemaStudio.js",
     "bridge.js",
     "animationLoop.js",
     "main.js"

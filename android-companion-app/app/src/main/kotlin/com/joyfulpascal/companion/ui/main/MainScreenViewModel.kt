@@ -353,6 +353,7 @@ class MainScreenViewModel(
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
   val arDepthContact = ArDepthContactDelegate(application.applicationContext, viewportController)
+  val cinemaStudio = CinemaStudioDelegate(viewModelScope, ioDispatcher, repository, viewportController, isBlockedByAsmr = { _uiState.value.activeActivity == "AsmrHeadRest" }, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, onPhotoDiaryRefreshed = { local, remote, msg -> _uiState.update { it.copy(photoDiaryEntries = local, photoDiaryRemoteSummaries = remote, statusBannerMessage = msg) } })
   val choreographyCoach = ChoreographyCoachDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository,
     haptics = PixelHapticsFeedback(application.applicationContext),
@@ -419,7 +420,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(isGroupDanceActive = false) }
     }
     viewportController.onSnapshotCapturedListener = { payload -> onSnapshotPayloadReceived(payload) }
-    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); debate.yieldForHigherPriority("Debate paused.") }
+    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
     viewportController.onArWalkStateChangedListener = { st, x, z -> interactivePlay.onArWalkStateChanged(st, x, z) }
 
     viewModelScope.launch(ioDispatcher) {
@@ -1044,7 +1045,7 @@ class MainScreenViewModel(
     val norm = normalizeToken(activity)
     val clean = MiyukiBridgeScriptBuilder.VALID_ACTIVITIES.firstOrNull { normalizeToken(it) == norm } ?: "SeatedIdle"
     hasExplicitActivity = true
-    if (clean == "AsmrHeadRest") { interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
+    if (clean == "AsmrHeadRest") { interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); cinemaStudio.stopPreview(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
     moodWeather.setAsmrActive(clean == "AsmrHeadRest")
     _uiState.update { it.copy(activeActivity = clean) }
     viewportController.setActivity(clean)
@@ -1139,7 +1140,7 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
-    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); debate.yieldForHigherPriority("Debate paused in background.")
+    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
     if (_uiState.value.isGroupDanceActive) stopGroupDance()
     if (_uiState.value.isAutoTalkEnabled) toggleSpeakingLoop()
     voiceManager.stopVoiceListening(); voiceManager.stopSpeaking()
@@ -1271,7 +1272,7 @@ class MainScreenViewModel(
     customCaption: String = "",
     timeoutMs: Long = 6000L
   ) = creativeAndPackDelegate.snapPhotoDiaryEntry(customTitle, customCaption, timeoutMs)
-  internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) = creativeAndPackDelegate.onSnapshotPayloadReceived(payload)
+  internal fun onSnapshotPayloadReceived(payload: SnapshotCapturedPayload) { if (!cinemaStudio.consumeHdrBurstFrameIfActive(payload)) creativeAndPackDelegate.onSnapshotPayloadReceived(payload) }
   fun deletePhotoDiaryEntry(entryId: String) { creativeAndPackDelegate.deletePhotoDiaryEntry(entryId); photoWall.reconcileAfterPhotoDeleted(entryId) }
   fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = creativeAndPackDelegate.loadPhotoDiaryBitmapBytes(entryId)
   fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) = creativeAndPackDelegate.onArLightEstimateChanged(luxNormalized, r, g, b)

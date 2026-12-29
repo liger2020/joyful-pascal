@@ -243,6 +243,11 @@ export const viewerState = {
   arDepthOcclusion: { enabled: false, texture: null },
   onArDepthModeChangedFn: null,
 
+  // U16 Cinema MV Timeline & HDR Burst Exposure Bias state
+  cinemaCameraOverride: null,
+  cinemaExposureBiasEv: 0.0,
+  onCinemaClearFn: null,
+
   // Group dance squad state
   groupDance: {
     isActive: false,

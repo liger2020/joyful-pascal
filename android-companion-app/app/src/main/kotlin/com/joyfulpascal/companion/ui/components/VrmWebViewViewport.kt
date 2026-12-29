@@ -1019,6 +1019,36 @@ object MiyukiBridgeScriptBuilder {
 
   fun buildClearArDepthSurface(): String =
     "window.MiyukiMotionDepthBridge && window.MiyukiMotionDepthBridge.clearArDepthSurface();"
+
+  fun sanitizeCinemaCameraJson(cameraJson: String): String {
+    val trimmed = cameraJson.trim()
+    if (trimmed.isEmpty() || trimmed.length > 16384 || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"beat":0}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"beat":0}"""
+    return parsed.toString()
+  }
+
+  fun buildEvaluateCinemaCamera(cameraJson: String): String {
+    val safeJson = sanitizeCinemaCameraJson(cameraJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiCinemaBridge && window.MiyukiCinemaBridge.evaluateCinemaCamera($quoted);"
+  }
+
+  fun buildClearCinemaCamera(): String =
+    "window.MiyukiCinemaBridge && window.MiyukiCinemaBridge.clearCinemaCamera();"
+
+  fun buildSetCinemaExposureBias(ev: Float): String {
+    val safeEv = sanitizeFloat(ev, -3.0f, 3.0f, 0.0f)
+    return "window.MiyukiCinemaBridge && window.MiyukiCinemaBridge.setCinemaExposureBias($safeEv);"
+  }
+
+  fun buildCaptureCinemaFrame(maxDim: Int = 1280, quality: Float = 0.92f): String {
+    val safeMax = maxDim.coerceIn(160, 2560)
+    val safeQ = sanitizeFloat(quality, 0.5f, 1.0f, 0.92f)
+    return "window.MiyukiCinemaBridge && window.MiyukiCinemaBridge.captureCinemaFrame($safeMax, $safeQ);"
+  }
 }
 
 @Serializable
@@ -1618,6 +1648,28 @@ class VrmViewportController {
   fun clearArDepthSurface() {
     currentBackend()?.let { it.clearArDepthSurface(); return }
     evalJs(MiyukiBridgeScriptBuilder.buildClearArDepthSurface())
+  }
+
+  fun evaluateCinemaCameraJson(cameraJson: String) {
+    currentBackend()?.let { it.evaluateCinemaCameraJson(cameraJson); return }
+    val ready = synchronized(lock) { webViewRef?.get() != null && isPageLoaded }
+    if (!ready) return
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildEvaluateCinemaCamera(cameraJson))
+  }
+
+  fun clearCinemaCamera() {
+    currentBackend()?.let { it.clearCinemaCamera(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildClearCinemaCamera())
+  }
+
+  fun setCinemaExposureBias(ev: Float) {
+    currentBackend()?.let { it.setCinemaExposureBias(ev); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetCinemaExposureBias(ev))
+  }
+
+  fun captureCinemaFrame(maxDim: Int = 1280, quality: Float = 0.92f) {
+    currentBackend()?.let { it.captureCinemaFrame(maxDim, quality); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildCaptureCinemaFrame(maxDim, quality))
   }
 }
 

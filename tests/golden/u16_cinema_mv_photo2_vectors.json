@@ -1,0 +1,723 @@
+{
+  "schemaVersion": 1,
+  "feature": "U16_NonLinear_MV_And_Photo_Studio_2_0",
+  "centripetalAlpha": 0.5,
+  "diffuseWhiteNits": 203.0,
+  "timeline": {
+    "bpm": 124.0,
+    "durationBeats": 16.0,
+    "beatSnapDivision": 4,
+    "keyframes": [
+      {
+        "keyframeId": "kf0",
+        "beat": 0.0,
+        "position": [
+          0.0,
+          1.35,
+          3.2
+        ],
+        "target": [
+          0.0,
+          0.95,
+          0.0
+        ],
+        "fov": 34.0,
+        "rollDeg": 0.0,
+        "aperture": 4.0,
+        "focusDistance": 3.2,
+        "focalLength": 50.0,
+        "bokehEnabled": false,
+        "autoFocusEye": true,
+        "hardCut": false
+      },
+      {
+        "keyframeId": "kf1",
+        "beat": 4.0,
+        "position": [
+          1.8,
+          1.55,
+          2.4
+        ],
+        "target": [
+          0.0,
+          1.02,
+          0.0
+        ],
+        "fov": 30.0,
+        "rollDeg": 3.5,
+        "aperture": 2.8,
+        "focusDistance": 2.5,
+        "focalLength": 55.0,
+        "bokehEnabled": true,
+        "autoFocusEye": true,
+        "hardCut": false
+      },
+      {
+        "keyframeId": "kf2",
+        "beat": 8.0,
+        "position": [
+          -1.2,
+          1.45,
+          2.2
+        ],
+        "target": [
+          0.0,
+          1.05,
+          0.0
+        ],
+        "fov": 26.0,
+        "rollDeg": -2.5,
+        "aperture": 2.2,
+        "focusDistance": 2.2,
+        "focalLength": 65.0,
+        "bokehEnabled": true,
+        "autoFocusEye": true,
+        "hardCut": false
+      },
+      {
+        "keyframeId": "kf3",
+        "beat": 8.0,
+        "position": [
+          0.15,
+          1.28,
+          1.05
+        ],
+        "target": [
+          0.0,
+          1.24,
+          0.0
+        ],
+        "fov": 22.0,
+        "rollDeg": 1.5,
+        "aperture": 1.8,
+        "focusDistance": 1.05,
+        "focalLength": 85.0,
+        "bokehEnabled": true,
+        "autoFocusEye": true,
+        "hardCut": true
+      },
+      {
+        "keyframeId": "kf4",
+        "beat": 12.0,
+        "position": [
+          -0.25,
+          1.32,
+          1.35
+        ],
+        "target": [
+          0.0,
+          1.22,
+          0.0
+        ],
+        "fov": 25.0,
+        "rollDeg": -1.0,
+        "aperture": 2.4,
+        "focusDistance": 1.35,
+        "focalLength": 75.0,
+        "bokehEnabled": true,
+        "autoFocusEye": true,
+        "hardCut": false
+      }
+    ],
+    "queries": [
+      {
+        "beat": 0.0,
+        "expected": {
+          "position": [
+            0.0,
+            1.35,
+            3.2
+          ],
+          "target": [
+            0.0,
+            0.95,
+            0.0
+          ],
+          "fov": 34.0,
+          "rollDeg": 0.0,
+          "aperture": 4.0,
+          "focusDistance": 3.2,
+          "focalLength": 50.0,
+          "bokehEnabled": false,
+          "autoFocusEye": true,
+          "shotChainIndex": 0,
+          "isHardCutEntry": false
+        }
+      },
+      {
+        "beat": 2.0,
+        "expected": {
+          "position": [
+            1.137037,
+            1.465739,
+            2.764294
+          ],
+          "target": [
+            0.0,
+            0.986826,
+            0.0
+          ],
+          "fov": 32.0,
+          "rollDeg": 1.75,
+          "aperture": 3.4,
+          "focusDistance": 2.85,
+          "focalLength": 52.5,
+          "bokehEnabled": false,
+          "autoFocusEye": true,
+          "shotChainIndex": 0,
+          "isHardCutEntry": false
+        }
+      },
+      {
+        "beat": 6.0,
+        "expected": {
+          "position": [
+            0.660162,
+            1.523915,
+            2.245748
+          ],
+          "target": [
+            0.0,
+            1.035783,
+            0.0
+          ],
+          "fov": 28.0,
+          "rollDeg": 0.5,
+          "aperture": 2.5,
+          "focusDistance": 2.35,
+          "focalLength": 60.0,
+          "bokehEnabled": true,
+          "autoFocusEye": true,
+          "shotChainIndex": 0,
+          "isHardCutEntry": false
+        }
+      },
+      {
+        "beat": 7.95,
+        "expected": {
+          "position": [
+            -1.162055,
+            1.45128,
+            2.202433
+          ],
+          "target": [
+            0.0,
+            1.049626,
+            0.0
+          ],
+          "fov": 26.001859,
+          "rollDeg": -2.497211,
+          "aperture": 2.200279,
+          "focusDistance": 2.200139,
+          "focalLength": 64.995352,
+          "bokehEnabled": true,
+          "autoFocusEye": true,
+          "shotChainIndex": 0,
+          "isHardCutEntry": false
+        }
+      },
+      {
+        "beat": 8.0,
+        "expected": {
+          "position": [
+            0.15,
+            1.28,
+            1.05
+          ],
+          "target": [
+            0.0,
+            1.24,
+            0.0
+          ],
+          "fov": 22.0,
+          "rollDeg": 1.5,
+          "aperture": 1.8,
+          "focusDistance": 1.05,
+          "focalLength": 85.0,
+          "bokehEnabled": true,
+          "autoFocusEye": true,
+          "shotChainIndex": 1,
+          "isHardCutEntry": true
+        }
+      },
+      {
+        "beat": 10.0,
+        "expected": {
+          "position": [
+            -0.05,
+            1.3,
+            1.2
+          ],
+          "target": [
+            0.0,
+            1.23,
+            0.0
+          ],
+          "fov": 23.5,
+          "rollDeg": 0.25,
+          "aperture": 2.1,
+          "focusDistance": 1.2,
+          "focalLength": 80.0,
+          "bokehEnabled": true,
+          "autoFocusEye": true,
+          "shotChainIndex": 1,
+          "isHardCutEntry": false
+        }
+      },
+      {
+        "beat": 12.0,
+        "expected": {
+          "position": [
+            -0.25,
+            1.32,
+            1.35
+          ],
+          "target": [
+            0.0,
+            1.22,
+            0.0
+          ],
+          "fov": 25.0,
+          "rollDeg": -1.0,
+          "aperture": 2.4,
+          "focusDistance": 1.35,
+          "focalLength": 75.0,
+          "bokehEnabled": true,
+          "autoFocusEye": true,
+          "shotChainIndex": 1,
+          "isHardCutEntry": false
+        }
+      }
+    ]
+  },
+  "cues": {
+    "events": [
+      {
+        "cueId": "c1",
+        "beat": 0.0,
+        "durationBeats": 0.0,
+        "kind": "Stage",
+        "payload": "Neon Idol Stage",
+        "floatValue": 1.0
+      },
+      {
+        "cueId": "c2",
+        "beat": 4.0,
+        "durationBeats": 0.0,
+        "kind": "Wardrobe",
+        "payload": "CyberIdol",
+        "floatValue": 1.0
+      },
+      {
+        "cueId": "c3",
+        "beat": 4.0,
+        "durationBeats": 2.0,
+        "kind": "SparkleBurst",
+        "payload": "burst",
+        "floatValue": 0.9
+      },
+      {
+        "cueId": "c4",
+        "beat": 8.0,
+        "durationBeats": 0.0,
+        "kind": "Weather",
+        "payload": "Sakura",
+        "floatValue": 0.85
+      },
+      {
+        "cueId": "c5",
+        "beat": 8.0,
+        "durationBeats": 4.0,
+        "kind": "Expression",
+        "payload": "wink",
+        "floatValue": 1.0
+      },
+      {
+        "cueId": "c6",
+        "beat": 10.0,
+        "durationBeats": 0.0,
+        "kind": "Lighting",
+        "payload": "GoldenHour",
+        "floatValue": 1.0
+      }
+    ],
+    "queries": [
+      {
+        "beat": 2.0,
+        "expectedKinds": {
+          "Stage": "Neon Idol Stage"
+        }
+      },
+      {
+        "beat": 5.0,
+        "expectedKinds": {
+          "Stage": "Neon Idol Stage",
+          "Wardrobe": "CyberIdol",
+          "SparkleBurst": "burst"
+        }
+      },
+      {
+        "beat": 6.5,
+        "expectedKinds": {
+          "Stage": "Neon Idol Stage",
+          "Wardrobe": "CyberIdol"
+        }
+      },
+      {
+        "beat": 9.0,
+        "expectedKinds": {
+          "Stage": "Neon Idol Stage",
+          "Wardrobe": "CyberIdol",
+          "Weather": "Sakura",
+          "Expression": "wink"
+        }
+      },
+      {
+        "beat": 12.5,
+        "expectedKinds": {
+          "Stage": "Neon Idol Stage",
+          "Wardrobe": "CyberIdol",
+          "Weather": "Sakura",
+          "Lighting": "GoldenHour"
+        }
+      }
+    ]
+  },
+  "hdr10PqVectors": [
+    {
+      "linearRec709": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "diffuseWhiteNits": 203.0,
+      "linearRec2020": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pqNormalized": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rgb48U16": [
+        0,
+        0,
+        0
+      ],
+      "rgb48LeBytes": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "linearRec709": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "diffuseWhiteNits": 203.0,
+      "linearRec2020": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "pqNormalized": [
+        0.580689,
+        0.580689,
+        0.580689
+      ],
+      "rgb48U16": [
+        38055,
+        38055,
+        38055
+      ],
+      "rgb48LeBytes": [
+        167,
+        148,
+        167,
+        148,
+        167,
+        148
+      ]
+    },
+    {
+      "linearRec709": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "diffuseWhiteNits": 203.0,
+      "linearRec2020": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "pqNormalized": [
+        0.410897,
+        0.410897,
+        0.410897
+      ],
+      "rgb48U16": [
+        26928,
+        26928,
+        26928
+      ],
+      "rgb48LeBytes": [
+        48,
+        105,
+        48,
+        105,
+        48,
+        105
+      ]
+    },
+    {
+      "linearRec709": [
+        1.0,
+        0.25,
+        0.05
+      ],
+      "diffuseWhiteNits": 203.0,
+      "linearRec2020": [
+        0.71189,
+        0.299551,
+        0.083175
+      ],
+      "pqNormalized": [
+        0.545472,
+        0.459046,
+        0.342531
+      ],
+      "rgb48U16": [
+        35747,
+        30084,
+        22448
+      ],
+      "rgb48LeBytes": [
+        163,
+        139,
+        132,
+        117,
+        176,
+        87
+      ]
+    },
+    {
+      "linearRec709": [
+        4.926108,
+        4.926108,
+        4.926108
+      ],
+      "diffuseWhiteNits": 203.0,
+      "linearRec2020": [
+        4.926108,
+        4.926108,
+        4.926108
+      ],
+      "pqNormalized": [
+        0.751827,
+        0.751827,
+        0.751827
+      ],
+      "rgb48U16": [
+        49271,
+        49271,
+        49271
+      ],
+      "rgb48LeBytes": [
+        119,
+        192,
+        119,
+        192,
+        119,
+        192
+      ]
+    },
+    {
+      "linearRec709": [
+        49.261084,
+        49.261084,
+        49.261084
+      ],
+      "diffuseWhiteNits": 203.0,
+      "linearRec2020": [
+        49.261084,
+        49.261084,
+        49.261084
+      ],
+      "pqNormalized": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rgb48U16": [
+        65535,
+        65535,
+        65535
+      ],
+      "rgb48LeBytes": [
+        255,
+        255,
+        255,
+        255,
+        255,
+        255
+      ]
+    }
+  ],
+  "mertensFusion": {
+    "width": 2,
+    "height": 2,
+    "evOffsets": [
+      -1.5,
+      0.0,
+      1.5
+    ],
+    "brackets": [
+      [
+        [
+          0.03,
+          0.03,
+          0.04
+        ],
+        [
+          0.18,
+          0.18,
+          0.18
+        ],
+        [
+          0.58,
+          0.56,
+          0.52
+        ],
+        [
+          0.35,
+          0.08,
+          0.3
+        ]
+      ],
+      [
+        [
+          0.12,
+          0.13,
+          0.15
+        ],
+        [
+          0.5,
+          0.5,
+          0.5
+        ],
+        [
+          0.96,
+          0.94,
+          0.9
+        ],
+        [
+          0.75,
+          0.2,
+          0.65
+        ]
+      ],
+      [
+        [
+          0.44,
+          0.46,
+          0.5
+        ],
+        [
+          0.88,
+          0.88,
+          0.88
+        ],
+        [
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.52,
+          0.95
+        ]
+      ]
+    ],
+    "expectedFused": [
+      [
+        0.437898,
+        0.45783,
+        0.497698
+      ],
+      [
+        0.497196,
+        0.497196,
+        0.497196
+      ],
+      [
+        0.580499,
+        0.5605,
+        0.520502
+      ],
+      [
+        0.662057,
+        0.178802,
+        0.574769
+      ]
+    ]
+  },
+  "aspectCropVectors": [
+    {
+      "srcWidth": 1920,
+      "srcHeight": 1080,
+      "preset": "Ratio16x9",
+      "ratio": 1.7777777777777777,
+      "expectedRect": [
+        0,
+        0,
+        1920,
+        1080
+      ]
+    },
+    {
+      "srcWidth": 1920,
+      "srcHeight": 1080,
+      "preset": "Ratio9x16",
+      "ratio": 0.5625,
+      "expectedRect": [
+        656,
+        0,
+        608,
+        1080
+      ]
+    },
+    {
+      "srcWidth": 1920,
+      "srcHeight": 1080,
+      "preset": "Ratio1x1",
+      "ratio": 1.0,
+      "expectedRect": [
+        420,
+        0,
+        1080,
+        1080
+      ]
+    },
+    {
+      "srcWidth": 1920,
+      "srcHeight": 1080,
+      "preset": "Ratio239x1",
+      "ratio": 2.39,
+      "expectedRect": [
+        0,
+        139,
+        1920,
+        802
+      ]
+    }
+  ]
+}

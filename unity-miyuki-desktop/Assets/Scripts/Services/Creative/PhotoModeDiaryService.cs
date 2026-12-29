@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -8,6 +9,7 @@ using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Creative
@@ -84,6 +86,12 @@ namespace JoyfulPascal.Desktop.Creative
         private float _bokehAperture = 2.4f;
         private float _bokehFocusDistance = 1.85f;
         private float _bokehFocalLengthMm = 58f;
+        private PhotoAspectPreset _activeAspectPreset = PhotoAspectPreset.Ratio16x9;
+        private int _hdrBracketCount = 3;
+        private float _hdrEvStep = 1.5f;
+        private bool _exportExrWithBurst;
+        private float _frozenScrubTimeSec;
+        private string _lastSavedExrPath = string.Empty;
         private bool _disposed;
 
         public PhotoModeDiaryService(
@@ -115,6 +123,98 @@ namespace JoyfulPascal.Desktop.Creative
         public float BokehAperture => _bokehAperture;
         public float BokehFocusDistance => _bokehFocusDistance;
         public float BokehFocalLengthMm => _bokehFocalLengthMm;
+        public PhotoAspectPreset ActiveAspectPreset => _activeAspectPreset;
+        public int HdrBracketCount => _hdrBracketCount;
+        public float HdrEvStep => _hdrEvStep;
+        public bool ExportExrWithBurst => _exportExrWithBurst;
+        public float FrozenScrubTimeSec => _frozenScrubTimeSec;
+        public string LastSavedExrPath => _lastSavedExrPath;
+
+        public void SetAspectPreset(PhotoAspectPreset preset)
+        {
+            _activeAspectPreset = preset;
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent($"Photo aspect: {preset}"));
+        }
+
+        public void SetHdrBurstSettings(int bracketCount, float evStep, bool exportExr16Bit)
+        {
+            _hdrBracketCount = bracketCount >= 5 ? 5 : 3;
+            _hdrEvStep = (!float.IsNaN(evStep) && !float.IsInfinity(evStep)) ? Mathf.Clamp(evStep, 0.5f, 2.5f) : 1.5f;
+            _exportExrWithBurst = exportExr16Bit;
+        }
+
+        public void ScrubFrozenDanceTime(float seconds)
+        {
+            if (_disposed || _bridge == null || _bridge.IsAsmrHeadRestActive) return;
+            float safeSec = (!float.IsNaN(seconds) && !float.IsInfinity(seconds)) ? Mathf.Max(0f, seconds) : 0f;
+            _frozenScrubTimeSec = safeSec;
+            bool wasFrozen = _bridge.IsPoseFrozen;
+            if (wasFrozen) _bridge.SetPoseFrozen(false);
+            _bridge.DanceController?.EvaluateDanceFrameAtTime(safeSec);
+            _bridge.SetPoseFrozen(true);
+        }
+
+        public async Task<PhotoDiaryEntrySummaryDto> CaptureHdrBurstAndSaveAsync(
+            PhotoBurstOptions options = null,
+            string exrExportPath = null,
+            byte[] overridePngBytes = null,
+            CancellationToken ct = default)
+        {
+            if (_disposed || _storage == null) return null;
+
+            PhotoBurstOptions opts = options ?? new PhotoBurstOptions
+            {
+                width = 1920,
+                height = 1080,
+                bracketCount = _hdrBracketCount,
+                evStep = _hdrEvStep,
+                exportExr16Bit = _exportExrWithBurst || !string.IsNullOrWhiteSpace(exrExportPath),
+                aspectPreset = _activeAspectPreset
+            };
+
+            byte[] fusedPng = overridePngBytes;
+            byte[] exrBytes = Array.Empty<byte>();
+            if ((fusedPng == null || fusedPng.Length == 0) && _bridge != null)
+            {
+                HdrBurstCaptureResult burst = _bridge.CaptureExposureBracketHdrBurst(opts);
+                fusedPng = burst.PngBytes;
+                exrBytes = burst.ExrBytes;
+            }
+            if (fusedPng == null || fusedPng.Length == 0) return null;
+
+            _lastSavedExrPath = string.Empty;
+            if (opts.exportExr16Bit && exrBytes != null && exrBytes.Length > 0 && !string.IsNullOrWhiteSpace(exrExportPath) &&
+                !exrExportPath.Contains("..", StringComparison.Ordinal) &&
+                string.Equals(Path.GetExtension(exrExportPath), ".exr", StringComparison.OrdinalIgnoreCase))
+            {
+                string tmp = exrExportPath + ".tmp";
+                try
+                {
+                    string dir = Path.GetDirectoryName(exrExportPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    File.WriteAllBytes(tmp, exrBytes);
+                    if (File.Exists(exrExportPath)) File.Replace(tmp, exrExportPath, null);
+                    else File.Move(tmp, exrExportPath);
+                    _lastSavedExrPath = exrExportPath;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    Debug.LogWarning($"[PhotoModeDiaryService] Failed writing 16-bit EXR: {ex.Message}");
+                }
+            }
+
+            string title = !string.IsNullOrWhiteSpace(opts.title)
+                ? opts.title
+                : $"{(_bridge != null ? _bridge.CurrentBackdropPreset : "Studio")} HDR Burst ({opts.bracketCount}EV)";
+            return await CaptureAndSavePhotoAsync(
+                title: title,
+                caption: opts.caption,
+                width: opts.width,
+                height: opts.height,
+                overridePngBytes: fusedPng,
+                ct: ct);
+        }
 
         public bool TogglePoseFreeze()
         {
@@ -425,11 +525,15 @@ namespace JoyfulPascal.Desktop.Creative
                     return pngBytes;
                 }
 
-                rt = RenderTexture.GetTemporary(thumbW, thumbH, 0, RenderTextureFormat.ARGB32);
+                // Preserve source aspect ratio (9:16, 1:1, 2.39:1, 16:9) inside thumbW x thumbH box
+                float scale = Mathf.Min(thumbW / (float)src.width, thumbH / (float)src.height);
+                int outW = Mathf.Max(2, Mathf.RoundToInt(src.width * scale));
+                int outH = Mathf.Max(2, Mathf.RoundToInt(src.height * scale));
+                rt = RenderTexture.GetTemporary(outW, outH, 0, RenderTextureFormat.ARGB32);
                 Graphics.Blit(src, rt);
                 RenderTexture.active = rt;
-                dst = new Texture2D(thumbW, thumbH, TextureFormat.RGB24, mipChain: false);
-                dst.ReadPixels(new Rect(0, 0, thumbW, thumbH), 0, 0);
+                dst = new Texture2D(outW, outH, TextureFormat.RGB24, mipChain: false);
+                dst.ReadPixels(new Rect(0, 0, outW, outH), 0, 0);
                 dst.Apply(updateMipmaps: false, makeNoLongerReadable: false);
                 return dst.EncodeToJPG(84);
             }
