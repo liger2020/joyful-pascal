@@ -246,6 +246,7 @@ namespace JoyfulPascal.Desktop.UI
             view.TestVoiceButton = DesktopUiTheme.CreateButton("TestVoiceBtn", col, theme, "Test Voice", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out _);
 
             StudioRelease30DBuilder.BuildFullDuplexVoiceSection(col, theme, view);
+            StudioGentleSenseBuilder.BuildGentleSenseSection(col, theme, view);
 
             view.NeuralTtsEnabledToggle = DesktopUiTheme.CreateToggle("NeuralTtsToggle", col, theme, "Loopback Neural WAV TTS", 12f, false);
             DesktopUiTheme.CreateText("KokoroUrlHeader", col, theme, "Kokoro Loopback URL", 10f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft);

@@ -85,6 +85,7 @@ fun StudioBottomSheetModal(
   val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
   val lanMeshState by viewModel.lanSyncDelegate.meshState.collectAsStateWithLifecycle()
   val lanternGuardrailsState by viewModel.wellnessSafety.lanternGuardrails.state.collectAsStateWithLifecycle()
+  val gentleSenseState by viewModel.wellnessSafety.gentleSense.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -203,7 +204,16 @@ fun StudioBottomSheetModal(
           onAdjustLanternMarathon = viewModel.wellnessSafety.lanternGuardrails::adjustMarathonMinutes,
           onRecordLanternBreak = viewModel.wellnessSafety.lanternGuardrails::recordBreakTaken,
           onRecordLanternReachedOut = viewModel.wellnessSafety.lanternGuardrails::recordReachedOutToHuman,
-          onClearLanternAuditLog = viewModel.wellnessSafety.lanternGuardrails::clearAuditLog
+          onClearLanternAuditLog = viewModel.wellnessSafety.lanternGuardrails::clearAuditLog,
+          gentleSenseState = gentleSenseState,
+          onToggleGentleMasterOptIn = viewModel.wellnessSafety.gentleSense::setMasterOptIn,
+          onToggleGentleVocalProsody = viewModel.wellnessSafety.gentleSense::setVocalProsodyEnabled,
+          onToggleGentleCadenceTimestamps = viewModel.wellnessSafety.gentleSense::setCadenceTimestampsEnabled,
+          onToggleGentleFeedMoodWeather = viewModel.wellnessSafety.gentleSense::setFeedMoodWeatherEnabled,
+          onToggleGentleBreakNudges = viewModel.wellnessSafety.gentleSense::setGentleBreakNudgesEnabled,
+          onSelectGentleProfile = viewModel.wellnessSafety.gentleSense::setSensitivityProfile,
+          onPurgeGentleRam = viewModel.wellnessSafety.gentleSense::purgeRamBuffers,
+          onCalibrateGentleBaseline = viewModel.wellnessSafety.gentleSense::calibrateBaselineFromCurrentRam
         )
         3 -> StudioSoundStoryDanceTab(
           state = state,

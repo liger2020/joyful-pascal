@@ -24,6 +24,7 @@ namespace JoyfulPascal.Desktop.UI
         private SettingsAiTabSection _aiSection;
         private SettingsLongevitySection _longevitySection;
         private SettingsLanternGuardrailsSection _lanternSection;
+        private SettingsGentleSenseSection _gentleSenseSection;
         private SettingsVoiceDuplexSection _voiceDuplexSection;
         private SettingsVisualLabSection _visualLabSection;
         private int _activeSettingsTab;
@@ -41,6 +42,7 @@ namespace JoyfulPascal.Desktop.UI
             _aiSection = new SettingsAiTabSection(_ctx, SyncSettingsControlsFromDto);
             _longevitySection = new SettingsLongevitySection(_ctx, SyncSettingsControlsFromDto);
             _lanternSection = new SettingsLanternGuardrailsSection(_ctx, SyncSettingsControlsFromDto);
+            _gentleSenseSection = new SettingsGentleSenseSection(_ctx, SyncSettingsControlsFromDto);
             _voiceDuplexSection = new SettingsVoiceDuplexSection(_ctx);
             _visualLabSection = new SettingsVisualLabSection(_ctx, OnCycleAvatarRenderStyleClicked);
             DesktopUiView view = _ctx?.View;
@@ -58,6 +60,7 @@ namespace JoyfulPascal.Desktop.UI
             _lanternSection.Bind(view);
             BindDesktopTab(view);
             _voiceDuplexSection.Bind(view);
+            _gentleSenseSection.Bind(view);
         }
 
         public void OnActivated()
@@ -83,6 +86,7 @@ namespace JoyfulPascal.Desktop.UI
             }
             _longevitySection?.Tick();
             _lanternSection?.Tick();
+            _gentleSenseSection?.Tick();
             _visualLabSection?.Tick(dt);
         }
         public void Dispose()
@@ -91,6 +95,8 @@ namespace JoyfulPascal.Desktop.UI
             _longevitySection = null;
             _lanternSection?.Dispose();
             _lanternSection = null;
+            _gentleSenseSection?.Dispose();
+            _gentleSenseSection = null;
             _voiceDuplexSection?.Dispose();
             _voiceDuplexSection = null;
             _visualLabSection?.Dispose();
@@ -265,6 +271,7 @@ namespace JoyfulPascal.Desktop.UI
                 _aiSection?.SyncVramBudgetUi();
                 _longevitySection?.SyncControls();
                 _lanternSection?.SyncControls();
+                _gentleSenseSection?.SyncControls();
                 _visualLabSection?.SyncControls();
             }
             finally

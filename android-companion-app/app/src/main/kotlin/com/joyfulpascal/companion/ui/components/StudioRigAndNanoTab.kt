@@ -230,7 +230,16 @@ fun StudioNanoTab(
   onAdjustLanternMarathon: (Int) -> Unit = {},
   onRecordLanternBreak: () -> Unit = {},
   onRecordLanternReachedOut: () -> Unit = {},
-  onClearLanternAuditLog: () -> Unit = {}
+  onClearLanternAuditLog: () -> Unit = {},
+  gentleSenseState: com.joyfulpascal.companion.ui.main.GentleSenseUiState? = null,
+  onToggleGentleMasterOptIn: (Boolean) -> Unit = {},
+  onToggleGentleVocalProsody: (Boolean) -> Unit = {},
+  onToggleGentleCadenceTimestamps: (Boolean) -> Unit = {},
+  onToggleGentleFeedMoodWeather: (Boolean) -> Unit = {},
+  onToggleGentleBreakNudges: (Boolean) -> Unit = {},
+  onSelectGentleProfile: (com.joyfulpascal.companion.ai.GentleSenseSensitivityProfile) -> Unit = {},
+  onPurgeGentleRam: () -> Unit = {},
+  onCalibrateGentleBaseline: () -> Unit = {}
 ) {
   val deviceModel = Build.MODEL.ifBlank { "Android Device" }
   var personaNameDraft by remember(state.settings.characterName) {
@@ -340,6 +349,20 @@ fun StudioNanoTab(
       onRecordBreak = onRecordLanternBreak,
       onRecordReachedOut = onRecordLanternReachedOut,
       onClearAuditLog = onClearLanternAuditLog
+    )
+  }
+
+  if (gentleSenseState != null) {
+    StudioGentleSenseCard(
+      uiState = gentleSenseState,
+      onToggleMasterOptIn = onToggleGentleMasterOptIn,
+      onToggleVocalProsody = onToggleGentleVocalProsody,
+      onToggleCadenceTimestamps = onToggleGentleCadenceTimestamps,
+      onToggleFeedMoodWeather = onToggleGentleFeedMoodWeather,
+      onToggleGentleNudges = onToggleGentleBreakNudges,
+      onSelectProfile = onSelectGentleProfile,
+      onPurgeRam = onPurgeGentleRam,
+      onCalibrateBaseline = onCalibrateGentleBaseline
     )
   }
 

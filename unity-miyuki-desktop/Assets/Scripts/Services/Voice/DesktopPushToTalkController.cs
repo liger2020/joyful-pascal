@@ -61,6 +61,7 @@ namespace JoyfulPascal.Desktop.Voice
         public bool IsEnabled => _pushToTalkEnabled;
         public bool IsRecording => _isRecording;
         public bool IsTranscribing => _isTranscribing;
+        public Action<float[], int> OnUtterancePcmCapturedForAnalysis { get; set; }
         public string WhisperUrl => _whisperUrl;
 
         public DesktopPushToTalkController()
@@ -260,6 +261,20 @@ namespace JoyfulPascal.Desktop.Voice
                     return string.Empty;
                 }
 
+                Action<float[], int> pcmTap = OnUtterancePcmCapturedForAnalysis;
+                if (pcmTap != null)
+                {
+                    try
+                    {
+                        float[] mono = buffer.Channels <= 1 ? trimmed : DownmixToMonoForRamAnalysis(trimmed, buffer.Channels);
+                        pcmTap(mono, buffer.SampleRate > 0 ? buffer.SampleRate : RecordingSampleRate);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogWarning($"[DesktopPushToTalkController] RAM vocal analysis tap skipped: {ex.Message}");
+                    }
+                }
+
                 if (_sttProvider == null)
                 {
                     _eventBus?.Publish(new PushToTalkStateChangedEvent(false, 0f, "Whisper STT unavailable."));
@@ -363,6 +378,22 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _bridge?.SetListening(false, 0f);
+        }
+
+        private static float[] DownmixToMonoForRamAnalysis(float[] interleaved, int channels)
+        {
+            if (interleaved == null || channels <= 1) return interleaved;
+            int frames = interleaved.Length / channels;
+            var mono = new float[frames];
+            float inv = 1f / channels;
+            for (int f = 0; f < frames; f++)
+            {
+                float sum = 0f;
+                int baseIdx = f * channels;
+                for (int c = 0; c < channels; c++) sum += interleaved[baseIdx + c];
+                mono[f] = sum * inv;
+            }
+            return mono;
         }
 
         private bool TryStartUnityMicrophone()

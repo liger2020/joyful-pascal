@@ -101,6 +101,7 @@ namespace JoyfulPascal.Desktop
         public LookDevShaderLabService LookDevShaderLabService { get; private set; }
         public MoodWeatherEngineService MoodWeatherService { get; private set; }
         public LanternGuardrailsService LanternGuardrailsService { get; private set; }
+        public GentleSenseFatigueService GentleSenseService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -158,6 +159,7 @@ namespace JoyfulPascal.Desktop
             LongevityService?.Tick(dt);
             MoodWeatherService?.Tick(dt);
             LanternGuardrailsService?.Tick(dt);
+            GentleSenseService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -384,6 +386,17 @@ namespace JoyfulPascal.Desktop
                     (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
                     (bridge != null && bridge.IsGroupDanceActive) ||
                     (StoryController != null && StoryController.IsStoryActive));
+            GentleSenseService = new GentleSenseFatigueService(
+                Storage,
+                _windowAdapter,
+                eventBus,
+                clock,
+                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd,
+                onWarmthTintChanged: (r, g, b, active) => bridge?.SetGentleWarmthTint(r, g, b, active));
+            MoodWeatherService.SetOptionalBiometricSource(GentleSenseService);
+            FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
+            PushToTalkController.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -437,6 +450,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(LookDevShaderLabService);
             Context.RegisterService(MoodWeatherService);
             Context.RegisterService(LanternGuardrailsService);
+            Context.RegisterService(GentleSenseService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -637,9 +651,13 @@ namespace JoyfulPascal.Desktop
                 LanMeshSyncService.WellbeingStateMergeHandler = null;
                 LanMeshSyncService.WellbeingStateChangedMainThreadCallback = null;
             }
+            if (FullDuplexVoiceService != null) FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = null;
+            if (PushToTalkController != null) PushToTalkController.OnUtterancePcmCapturedForAnalysis = null;
+            MoodWeatherService?.SetOptionalBiometricSource(null);
             DisposeSafe(LanMeshSyncService);
             DisposeSafe(LongevityService);
             DisposeSafe(LanternGuardrailsService);
+            DisposeSafe(GentleSenseService);
             DisposeSafe(MoodWeatherService);
             DisposeSafe(SocraticDebateService);
             DisposeSafe(StudyTriviaService);

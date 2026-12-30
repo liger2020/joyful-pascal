@@ -275,6 +275,7 @@ namespace JoyfulPascal.Desktop.Voice
         private float _ambientNoiseFloorRms;
 
         public string BackChannelLoopbackUrl => _backChannelLoopbackUrl;
+        public Action<float[], int> OnUtterancePcmCapturedForAnalysis { get; set; }
         public float AmbientNoiseFloorRms => _ambientNoiseFloorRms;
         public float EffectiveVadThreshold => Math.Min(0.18f, Math.Max(_state.VadThreshold, _ambientNoiseFloorRms * 2.4f));
 
@@ -742,6 +743,13 @@ namespace JoyfulPascal.Desktop.Voice
             _state.UtteranceCount++;
             _state.StatusMessage = "Transcribing...";
             PublishStateChanged();
+
+            Action<float[], int> pcmTap = OnUtterancePcmCapturedForAnalysis;
+            if (pcmTap != null)
+            {
+                try { pcmTap(trimmed, sampleRate); }
+                catch (Exception ex) { Debug.LogWarning($"[FullDuplexVoiceService] RAM vocal analysis tap skipped: {ex.Message}"); }
+            }
 
             TranscribeAndDispatchAsync(trimmed, sampleRate, _cts.Token)
                 .SafeFireAndForget("FullDuplexVoiceService.TranscribeAndDispatch");

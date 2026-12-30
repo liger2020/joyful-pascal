@@ -1879,6 +1879,11 @@ namespace JoyfulPascal.Desktop.Avatar
             EnsureSh3ProbeGridController()?.SetExternalBounceTint(Color.white, 0f);
         }
 
+        public void SetGentleWarmthTint(float r, float g, float b, bool active)
+        {
+            environmentDirector?.SetGentleWarmthTint(r, g, b, active);
+        }
+
         private void EnsureLookDevAppliedToActiveAvatarRoot()
         {
             GameObject curRoot = AvatarRoot;

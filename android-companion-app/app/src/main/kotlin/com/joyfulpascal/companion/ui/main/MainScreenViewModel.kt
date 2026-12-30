@@ -202,6 +202,9 @@ class MainScreenViewModel(
     }
   )
 
+  val moodWeather = MoodWeatherDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
+  val wellnessSafety = WellnessAndSafetyCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, geminiNanoEngine = geminiNanoEngine, moodWeather = moodWeather, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" })
+
   private val voiceManager = VoiceAndLipSyncManager(
     context = application.applicationContext,
     scope = viewModelScope,
@@ -229,8 +232,9 @@ class MainScreenViewModel(
       _uiState.update { it.copy(statusBannerMessage = errMsg) }
     },
     onListeningRmsChanged = { rms ->
-      viewportController.setListening(_uiState.value.isListeningVoice, rms)
+      viewportController.setListening(_uiState.value.isListeningVoice, rms); wellnessSafety.onListeningRmsChanged(rms, _uiState.value.isListeningVoice)
     },
+    onListeningPcmBuffer = { buf -> wellnessSafety.onListeningPcmBuffer(buf) },
     onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
   )
 
@@ -333,8 +337,6 @@ class MainScreenViewModel(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController,
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
-  val moodWeather = MoodWeatherDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
-  val wellnessSafety = WellnessAndSafetyCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, geminiNanoEngine = geminiNanoEngine)
   val debate = SocraticDebateDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, ragStudyEngine = ragStudyEngine,
     geminiNanoEngine = geminiNanoEngine, viewportController = viewportController, voiceManager = voiceManager, uiState = _uiState,
@@ -629,6 +631,7 @@ class MainScreenViewModel(
   }
 
   fun updateDraftInput(text: String) {
+    if (text.isNotEmpty()) wellnessSafety.onDraftInputTimestamp()
     _uiState.update { it.copy(draftInput = text) }
   }
 
@@ -1146,7 +1149,7 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
-    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
+    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); wellnessSafety.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
     if (_uiState.value.isGroupDanceActive) stopGroupDance()
     if (_uiState.value.isAutoTalkEnabled) toggleSpeakingLoop()
     voiceManager.stopVoiceListening(); voiceManager.stopSpeaking()

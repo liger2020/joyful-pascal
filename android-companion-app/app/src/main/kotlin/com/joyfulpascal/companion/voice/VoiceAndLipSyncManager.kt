@@ -45,6 +45,7 @@ class VoiceAndLipSyncManager(
   private val onFinalTranscript: (String) -> Unit,
   private val onVoiceError: (String) -> Unit,
   private val onListeningRmsChanged: (Float) -> Unit = {},
+  private val onListeningPcmBuffer: (ByteArray) -> Unit = {},
   private val onSpeechArticulationFrame: (SpeechArticulationFrame?) -> Unit = {}
 ) {
 
@@ -587,7 +588,11 @@ class VoiceAndLipSyncManager(
                 val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                 onListeningRmsChanged(normalized)
               }
-              override fun onBufferReceived(buffer: ByteArray?) {}
+              override fun onBufferReceived(buffer: ByteArray?) {
+                if (buffer != null && buffer.isNotEmpty()) {
+                  onListeningPcmBuffer(buffer)
+                }
+              }
 
               override fun onEndOfSpeech() {
                 onListeningStateChanged(false)

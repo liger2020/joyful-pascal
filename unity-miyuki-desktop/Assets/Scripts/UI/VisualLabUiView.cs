@@ -59,5 +59,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Round 1 (#42 / C14) Mood Weather Engine card inside Environment modal
         public readonly MoodWeatherUiView MoodWeatherView = new MoodWeatherUiView();
+
+        // Round 2 (#23 / F4) Gentle Sense Fatigue Guardian card inside Settings -> Voice & Desktop tab
+        public GentleSenseUiView GentleSenseView;
     }
 }

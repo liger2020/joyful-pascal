@@ -243,14 +243,41 @@ namespace JoyfulPascal.Miyuki.Core
         private bool _moodAtmosphereActive;
         private WeatherPreset _preMoodWeatherPreset = WeatherPreset.Clear;
         private MoodWeatherAtmosphereSpec _moodAtmosphereSpec;
+        private bool _gentleWarmthActive;
+        private Color _gentleWarmthTint = Color.white;
 
         public bool IsWeatherCaptureHidden => _weatherCaptureHidden;
         public MiyukiGpuWeatherController GpuWeatherController => _gpuWeather;
         public bool IsGpuWeatherActive => _gpuWeather != null && _gpuWeather.IsReady;
         public bool IsMoodAtmosphereActive => _moodAtmosphereActive;
         public MoodWeatherAtmosphereSpec ActiveMoodAtmosphere => _moodAtmosphereSpec;
+        public bool IsGentleWarmthActive => _gentleWarmthActive;
+        public Color GentleWarmthTint => _gentleWarmthTint;
         public float CurtainAmbientScale { get; set; } = 1f;
         public bool IsDeskLampUserOff { get; set; } = false;
+
+        /// <summary>
+        /// Round 2 (#23 / F4): Applies a cel-safe (&lt;= +/-18%) desk warmth tint from Gentle Sense
+        /// while strictly respecting Studio Baseline lock and ExternalLightingOverrideActive.
+        /// </summary>
+        public void SetGentleWarmthTint(float r, float g, float b, bool active)
+        {
+            float sr = active && float.IsFinite(r) ? Mathf.Clamp(r, 0.82f, 1.18f) : 1f;
+            float sg = active && float.IsFinite(g) ? Mathf.Clamp(g, 0.82f, 1.18f) : 1f;
+            float sb = active && float.IsFinite(b) ? Mathf.Clamp(b, 0.82f, 1.18f) : 1f;
+            Color next = new Color(sr, sg, sb, 1f);
+            bool changed = _gentleWarmthActive != active ||
+                Mathf.Abs(_gentleWarmthTint.r - next.r) > 0.002f ||
+                Mathf.Abs(_gentleWarmthTint.g - next.g) > 0.002f ||
+                Mathf.Abs(_gentleWarmthTint.b - next.b) > 0.002f;
+            _gentleWarmthActive = active;
+            _gentleWarmthTint = next;
+            if (changed)
+            {
+                _lookStateDirty = true;
+                ApplyLookState(_currentState);
+            }
+        }
 
         /// <summary>
         /// Round 1 (#42 / C14): Applies damped Mood Weather atmosphere (weather preset, particle density,
@@ -1325,6 +1352,25 @@ namespace JoyfulPascal.Miyuki.Core
                 stageBounce.characterRimTint = Color.Lerp(stageBounce.characterRimTint, new Color(0.76f, 0.64f, 0.52f, 1f), 0.22f);
                 s.splitToningHighlights = Color.Lerp(s.splitToningHighlights, new Color(0.57f, 0.51f, 0.43f, 1f), 0.35f);
                 s.splitToningBalance = Mathf.Lerp(s.splitToningBalance, 4f, 0.35f);
+            }
+
+            if (_gentleWarmthActive && !ExternalLightingOverrideActive && !IsStudioBaselineLocked())
+            {
+                s.deskLampColor = new Color(
+                    Mathf.Clamp01(s.deskLampColor.r * _gentleWarmthTint.r),
+                    Mathf.Clamp01(s.deskLampColor.g * _gentleWarmthTint.g),
+                    Mathf.Clamp01(s.deskLampColor.b * _gentleWarmthTint.b),
+                    s.deskLampColor.a);
+                s.keyColor = new Color(
+                    Mathf.Clamp01(s.keyColor.r * _gentleWarmthTint.r),
+                    Mathf.Clamp01(s.keyColor.g * _gentleWarmthTint.g),
+                    Mathf.Clamp01(s.keyColor.b * _gentleWarmthTint.b),
+                    s.keyColor.a);
+                stageBounce.warmFloorBounce = new Color(
+                    Mathf.Clamp01(stageBounce.warmFloorBounce.r * _gentleWarmthTint.r),
+                    Mathf.Clamp01(stageBounce.warmFloorBounce.g * _gentleWarmthTint.g),
+                    Mathf.Clamp01(stageBounce.warmFloorBounce.b * _gentleWarmthTint.b),
+                    1f);
             }
 
             bool isGaussianSplatStage = backdropController != null &&

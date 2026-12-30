@@ -28,7 +28,9 @@ class WellnessAndSafetyCoordinatorDelegate(
   ioDispatcher: CoroutineDispatcher,
   repository: DataRepository,
   onStatusBanner: (String) -> Unit,
-  private val geminiNanoEngine: GeminiNanoEngine? = null
+  private val geminiNanoEngine: GeminiNanoEngine? = null,
+  private val moodWeather: MoodWeatherDelegate? = null,
+  isAsmrActiveProvider: () -> Boolean = { false }
 ) {
   val lanternGuardrails = LanternGuardrailsDelegate(
     scope = scope,
@@ -36,6 +38,19 @@ class WellnessAndSafetyCoordinatorDelegate(
     repository = repository,
     onStatusBanner = onStatusBanner
   )
+
+  val gentleSense = GentleSenseDelegate(
+    scope = scope,
+    ioDispatcher = ioDispatcher,
+    repository = repository,
+    onStatusBanner = onStatusBanner,
+    isAsmrActiveProvider = isAsmrActiveProvider,
+    onWarmthOrSignalChanged = { r, g, b, active -> moodWeather?.onBiometricSignalUpdated(r, g, b, active) }
+  )
+
+  init {
+    moodWeather?.setOptionalBiometricSource(gentleSense)
+  }
 
   fun composeTurnContextLine(
     bondContextLine: String,
@@ -52,6 +67,7 @@ class WellnessAndSafetyCoordinatorDelegate(
       }
       return WellnessTurnContext(merged, null)
     }
+    if (!isTouchAction) gentleSense.recordInteractionTimestamp()
     val eval = lanternGuardrails.evaluateTurnAndBuildDirective(userPrompt, isAsmrActive = isAsmrActive)
     val directive = eval.llmDirectiveLine.ifBlank {
       LanternGuardrailsSolver.buildLlmDirectiveLine(lanternGuardrails.state.value.state, eval)
@@ -94,11 +110,26 @@ class WellnessAndSafetyCoordinatorDelegate(
     )
   }
 
+  fun onListeningRmsChanged(rms01: Float, isListening: Boolean) {
+    gentleSense.recordVocalRmsSample(rms01, isListening)
+  }
+
+  fun onListeningPcmBuffer(pcm16Bytes: ByteArray) {
+    gentleSense.recordVocalPcm16Buffer(pcm16Bytes)
+  }
+
+  fun onDraftInputTimestamp() {
+    gentleSense.recordInteractionTimestamp()
+  }
+
   fun onHostPaused() {
-    // Future rounds (F4/C2/C6) hook lifecycle pause teardown here.
+    gentleSense.onHostPaused()
   }
 
   fun cancelJobs() {
+    moodWeather?.setOptionalBiometricSource(null)
+    moodWeather?.onBiometricSignalUpdated(1f, 1f, 1f, false)
     lanternGuardrails.cancelJobs()
+    gentleSense.cancelJobs()
   }
 }

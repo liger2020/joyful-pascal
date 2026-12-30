@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "feature": "F4_Gentle_Sense_Fatigue_Guardian",
+  "constants": {
+    "minVoicedHz": 85.0,
+    "maxVoicedHz": 420.0,
+    "minVoicedFramesForSignal": 4,
+    "minCadenceIntervalsForSignal": 6,
+    "maxWarmthTintDeviation": 0.18
+  },
+  "pitchEstimationVectors": [
+    {
+      "id": "sine_180hz_voiced",
+      "sampleRate": 16000,
+      "frequencyHz": 180.0,
+      "amplitude": 0.25,
+      "length": 640,
+      "expectedVoiced": true,
+      "expectedF0HzMin": 172.0,
+      "expectedF0HzMax": 188.0
+    },
+    {
+      "id": "sine_260hz_voiced",
+      "sampleRate": 16000,
+      "frequencyHz": 260.0,
+      "amplitude": 0.22,
+      "length": 640,
+      "expectedVoiced": true,
+      "expectedF0HzMin": 248.0,
+      "expectedF0HzMax": 272.0
+    },
+    {
+      "id": "sine_330hz_voiced",
+      "sampleRate": 16000,
+      "frequencyHz": 330.0,
+      "amplitude": 0.22,
+      "length": 640,
+      "expectedVoiced": true,
+      "expectedF0HzMin": 318.0,
+      "expectedF0HzMax": 342.0
+    },
+    {
+      "id": "sine_400hz_voiced",
+      "sampleRate": 16000,
+      "frequencyHz": 400.0,
+      "amplitude": 0.22,
+      "length": 640,
+      "expectedVoiced": true,
+      "expectedF0HzMin": 388.0,
+      "expectedF0HzMax": 412.0
+    },
+    {
+      "id": "near_silence_unvoiced",
+      "sampleRate": 16000,
+      "frequencyHz": 200.0,
+      "amplitude": 0.002,
+      "length": 640,
+      "expectedVoiced": false,
+      "expectedF0HzMin": 0.0,
+      "expectedF0HzMax": 0.0
+    }
+  ],
+  "evaluationVectors": [
+    {
+      "id": "opt_out_default_returns_minus_one_sentinel",
+      "preferences": {
+        "masterOptIn": false,
+        "vocalProsodyEnabled": true,
+        "cadenceTimestampsEnabled": true,
+        "feedMoodWeatherEnabled": true,
+        "gentleBreakNudgesEnabled": true,
+        "sensitivityProfile": "standard",
+        "nudgeCooldownMinutes": 25
+      },
+      "vocalF0Hz": [180.0, 180.5, 179.8, 180.2, 180.0],
+      "vocalRms01": [0.18, 0.18, 0.17, 0.18, 0.18],
+      "cadenceIntervalsSec": [0.15, 3.2, 0.14, 4.1, 0.12, 3.5, 0.18],
+      "continuousSessionMinutes": 95.0,
+      "localHour": 2,
+      "isAsmrActive": false,
+      "isFullscreenDndActive": false,
+      "expectedTier": "inactive",
+      "expectedRelaxationIndex01": -1.0,
+      "expectedSuggestBreak": false
+    },
+    {
+      "id": "expressive_voice_steady_cadence_fresh",
+      "preferences": {
+        "masterOptIn": true,
+        "vocalProsodyEnabled": true,
+        "cadenceTimestampsEnabled": true,
+        "feedMoodWeatherEnabled": true,
+        "gentleBreakNudgesEnabled": true,
+        "sensitivityProfile": "standard",
+        "nudgeCooldownMinutes": 25
+      },
+      "vocalF0Hz": [165.0, 235.0, 190.0, 260.0, 175.0, 245.0],
+      "vocalRms01": [0.55, 0.62, 0.58, 0.64, 0.54, 0.60],
+      "cadenceIntervalsSec": [0.22, 0.25, 0.21, 0.24, 0.23, 0.26, 0.22],
+      "continuousSessionMinutes": 20.0,
+      "localHour": 14,
+      "isAsmrActive": false,
+      "isFullscreenDndActive": false,
+      "expectedTier": "fresh",
+      "expectedFatigueMax": 0.35,
+      "expectedSuggestBreak": false
+    },
+    {
+      "id": "flat_monotone_erratic_late_night_rest_recommended",
+      "preferences": {
+        "masterOptIn": true,
+        "vocalProsodyEnabled": true,
+        "cadenceTimestampsEnabled": true,
+        "feedMoodWeatherEnabled": true,
+        "gentleBreakNudgesEnabled": true,
+        "sensitivityProfile": "standard",
+        "nudgeCooldownMinutes": 25
+      },
+      "vocalF0Hz": [180.0, 180.5, 179.8, 180.2, 180.1, 179.9],
+      "vocalRms01": [0.16, 0.15, 0.16, 0.14, 0.15, 0.16],
+      "cadenceIntervalsSec": [0.14, 2.8, 0.12, 3.6, 0.15, 2.9, 0.16, 3.2],
+      "continuousSessionMinutes": 100.0,
+      "localHour": 1,
+      "isAsmrActive": false,
+      "isFullscreenDndActive": false,
+      "expectedTier": "rest_recommended",
+      "expectedFatigueMin": 0.72,
+      "expectedSuggestBreak": true
+    },
+    {
+      "id": "wide_cadence_neurodivergent_profile_softens_burst_jitter",
+      "preferences": {
+        "masterOptIn": true,
+        "vocalProsodyEnabled": false,
+        "cadenceTimestampsEnabled": true,
+        "feedMoodWeatherEnabled": true,
+        "gentleBreakNudgesEnabled": true,
+        "sensitivityProfile": "wide_cadence",
+        "nudgeCooldownMinutes": 25
+      },
+      "vocalF0Hz": [],
+      "vocalRms01": [],
+      "cadenceIntervalsSec": [0.16, 1.4, 0.15, 1.9, 0.17, 1.5, 0.16],
+      "continuousSessionMinutes": 35.0,
+      "localHour": 15,
+      "isAsmrActive": false,
+      "isFullscreenDndActive": false,
+      "expectedTier": "fresh",
+      "expectedFatigueMax": 0.50,
+      "expectedSuggestBreak": false
+    },
+    {
+      "id": "asmr_active_suppresses_gentle_break_nudge_while_keeping_score",
+      "preferences": {
+        "masterOptIn": true,
+        "vocalProsodyEnabled": true,
+        "cadenceTimestampsEnabled": true,
+        "feedMoodWeatherEnabled": true,
+        "gentleBreakNudgesEnabled": true,
+        "sensitivityProfile": "standard",
+        "nudgeCooldownMinutes": 25
+      },
+      "vocalF0Hz": [180.0, 180.2, 179.9, 180.1, 180.0],
+      "vocalRms01": [0.15, 0.14, 0.15, 0.15, 0.14],
+      "cadenceIntervalsSec": [0.14, 2.9, 0.13, 3.5, 0.15, 3.1],
+      "continuousSessionMinutes": 95.0,
+      "localHour": 2,
+      "isAsmrActive": true,
+      "isFullscreenDndActive": false,
+      "expectedTier": "rest_recommended",
+      "expectedFatigueMin": 0.70,
+      "expectedSuggestBreak": false
+    },
+    {
+      "id": "mood_feed_kill_switch_off_returns_minus_one_sentinel",
+      "preferences": {
+        "masterOptIn": true,
+        "vocalProsodyEnabled": true,
+        "cadenceTimestampsEnabled": false,
+        "feedMoodWeatherEnabled": false,
+        "gentleBreakNudgesEnabled": false,
+        "sensitivityProfile": "standard",
+        "nudgeCooldownMinutes": 25
+      },
+      "vocalF0Hz": [180.0, 180.1, 180.0, 179.9, 180.2],
+      "vocalRms01": [0.16, 0.16, 0.15, 0.16, 0.15],
+      "cadenceIntervalsSec": [],
+      "continuousSessionMinutes": 80.0,
+      "localHour": 22,
+      "isAsmrActive": false,
+      "isFullscreenDndActive": false,
+      "expectedTier": "rest_recommended",
+      "expectedRelaxationIndex01": -1.0,
+      "expectedSuggestBreak": false
+    }
+  ]
+}

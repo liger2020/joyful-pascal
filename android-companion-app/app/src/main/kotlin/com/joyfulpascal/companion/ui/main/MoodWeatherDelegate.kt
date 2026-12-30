@@ -56,7 +56,10 @@ class MoodWeatherDelegate(
     pendingDwellSec = 0f,
     hasInitialized = true
   )
-  private var biometricSource: MoodBiometricSignalSource? = null
+  @Volatile private var biometricSource: MoodBiometricSignalSource? = null
+  @Volatile private var gentleWarmthTint: Triple<Float, Float, Float>? = null
+  private var observedUiState: StateFlow<CompanionUiState>? = null
+  private var observedHigherPriorityProbe: (() -> Boolean)? = null
   private var thermalTier: String = "nominal"
   private var asmrActive: Boolean = false
   private var persistJob: Job? = null
@@ -69,6 +72,42 @@ class MoodWeatherDelegate(
   }
 
   /**
+   * Round 2 (#23 / F4): Receives live biometric / cel-safe desk warmth tint updates from Gentle Sense,
+   * updates viewport lighting non-destructively (<= +/-18%, guarded by ASMR), and triggers Mood Weather
+   * re-evaluation when Auto Mood Weather is enabled and unlocked.
+   */
+  fun onBiometricSignalUpdated(warmthR: Float, warmthG: Float, warmthB: Float, warmthActive: Boolean) {
+    gentleWarmthTint = if (warmthActive && warmthR.isFinite() && warmthG.isFinite() && warmthB.isFinite()) {
+      Triple(warmthR.coerceIn(0.82f, 1.18f), warmthG.coerceIn(0.82f, 1.18f), warmthB.coerceIn(0.82f, 1.18f))
+    } else {
+      null
+    }
+    reapplyVisualsToViewport()
+
+    val cur = _state.value
+    val uiFlow = observedUiState
+    val higherPri = observedHigherPriorityProbe
+    if (uiFlow != null && cur.prefs.autoMoodWeatherEnabled && !cur.prefs.manualStageLock && !asmrActive) {
+      if (higherPri?.invoke() == true) return
+      val s = uiFlow.value
+      val now = clockEpochSeconds()
+      val dt = (now - lastSignalEpochSec).coerceIn(0.0, 30.0).toFloat()
+      lastSignalEpochSec = now
+      stepEvaluation(
+        moodKind = s.bondState.mood,
+        energy01 = s.bondState.energy01,
+        routineSlot = s.activeRoutineSlot.name,
+        pomodoroPhase = "Idle",
+        justCompletedFocus = false,
+        uninterruptedFocusMin = 0f,
+        recentSentiment01 = 0.52f,
+        dtSeconds = dt,
+        nowEpochSec = now
+      )
+    }
+  }
+
+  /**
    * Pure reactive StateFlow observer over CompanionUiState (zero polling loop, zero battery wakeups,
    * and 100% compatible with coroutine TestDispatcher advanceUntilIdle). Uses at most a single
    * bounded one-shot dwell timer when Auto Mood Weather is explicitly opted-in and unlocked.
@@ -77,6 +116,8 @@ class MoodWeatherDelegate(
     uiState: StateFlow<CompanionUiState>,
     isHigherPriorityStageActive: () -> Boolean
   ) {
+    observedUiState = uiState
+    observedHigherPriorityProbe = isHigherPriorityStageActive
     observerJob?.cancel()
     dwellJob?.cancel()
     observerJob = scope.launch {
@@ -169,12 +210,36 @@ class MoodWeatherDelegate(
   fun reapplyVisualsToViewport() {
     val cur = _state.value
     val active = (cur.prefs.autoMoodWeatherEnabled && !cur.prefs.manualStageLock) || cur.isManualPreviewActive
+    val warmth = if (!asmrActive) gentleWarmthTint else null
     if (!active) {
-      viewportController.setMoodWeatherStateJson(cur.activeSpec.toBridgeJson(active = false))
+      if (warmth != null) {
+        val warmthOnlySpec = MoodWeatherSolver.buildPresetSpec(
+          MoodAtmospherePreset.SereneClear,
+          intensityScale = 0.5f,
+          thermalTier = thermalTier,
+          asmrSanctuaryClamp = false
+        ).copy(
+          tintR = warmth.first,
+          tintG = warmth.second,
+          tintB = warmth.third
+        )
+        viewportController.setMoodWeatherStateJson(warmthOnlySpec.toBridgeJson(active = true))
+      } else {
+        viewportController.setMoodWeatherStateJson(cur.activeSpec.toBridgeJson(active = false))
+      }
       soundscapeEngine.clearMoodWeatherAudioOverlay()
       return
     }
-    val spec = cur.activeSpec
+    val baseSpec = cur.activeSpec
+    val spec = if (warmth != null) {
+      baseSpec.copy(
+        tintR = (baseSpec.tintR * warmth.first).coerceIn(0.82f, 1.18f),
+        tintG = (baseSpec.tintG * warmth.second).coerceIn(0.82f, 1.18f),
+        tintB = (baseSpec.tintB * warmth.third).coerceIn(0.82f, 1.18f)
+      )
+    } else {
+      baseSpec
+    }
     viewportController.setMoodWeatherStateJson(spec.toBridgeJson(active = true))
     soundscapeEngine.setMoodWeatherAudioOverlay(
       MoodWeatherAudioOverlay(
@@ -353,7 +418,8 @@ class MoodWeatherDelegate(
     nowEpochSec: Double = clockEpochSeconds()
   ): Boolean {
     val cur = _state.value
-    val hrv = if (biometricSource?.isAvailable == true) biometricSource!!.tryGetRelaxationIndex01() else -1f
+    val src = biometricSource
+    val hrv = if (src?.isAvailable == true) src.tryGetRelaxationIndex01() else -1f
     val evaluated = MoodWeatherSolver.evaluate(
       MoodWeatherSignalInput(
         moodKind = moodKind,
