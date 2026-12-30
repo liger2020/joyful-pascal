@@ -1129,6 +1129,51 @@ namespace JoyfulPascal.Desktop.AI
             return true;
         }
 
+        /// <summary>
+        /// Feature #14 (C2): Read-only structured metrics helper (changed file count + recent .log
+        /// errors/warnings) reusing all existing path, symlink, git-config, and trusted-git guards.
+        /// Never returns repo paths or file names.
+        /// </summary>
+        public static bool TryInspectWorkspaceMetrics(
+            string rawDir,
+            out int changedFilesCount,
+            out int logErrors,
+            out int logWarnings,
+            out string error,
+            ProcessRunner runnerOverride = null)
+        {
+            changedFilesCount = 0;
+            logErrors = 0;
+            logWarnings = 0;
+            if (!TryValidateRepoDirectory(rawDir, out string canonicalDir, out error))
+            {
+                return false;
+            }
+            if (!TryValidateGitConfigSafety(canonicalDir, out error))
+            {
+                return false;
+            }
+
+            string gitExe = ResolveTrustedGitExecutablePath(canonicalDir);
+            ProcessRunner runner = runnerOverride ?? RunProcessSafe;
+            if (!string.IsNullOrEmpty(gitExe) || runnerOverride != null)
+            {
+                string execPath = !string.IsNullOrEmpty(gitExe) ? gitExe : "git";
+                string[] statusArgs = BuildSafeGitArgs("status", "--short");
+                (bool stOk, string statusOut, _) = runner(canonicalDir, execPath, statusArgs, ProcessTimeoutMs);
+                if (stOk && !string.IsNullOrWhiteSpace(statusOut))
+                {
+                    changedFilesCount = statusOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                }
+            }
+
+            (_, int warnCount, int errCount, _) = ScanRecentLogs(canonicalDir);
+            logWarnings = Math.Max(0, warnCount);
+            logErrors = Math.Max(0, errCount);
+            error = string.Empty;
+            return true;
+        }
+
         private static (int LogCount, int Warnings, int Errors, string LatestName) ScanRecentLogs(string rootDir)
         {
             var candidates = new List<FileInfo>();
@@ -1172,7 +1217,7 @@ namespace JoyfulPascal.Desktop.AI
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    UnityEngine.Debug.LogWarning($"[LocalMcpAdapters] Skipping unreadable log '{fi.FullName}': {ex.Message}");
+                    UnityEngine.Debug.LogWarning($"[LocalMcpAdapters] Skipping unreadable log '{fi.Name}': {ex.Message}");
                 }
             }
 

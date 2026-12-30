@@ -86,6 +86,7 @@ fun StudioBottomSheetModal(
   val lanMeshState by viewModel.lanSyncDelegate.meshState.collectAsStateWithLifecycle()
   val lanternGuardrailsState by viewModel.wellnessSafety.lanternGuardrails.state.collectAsStateWithLifecycle()
   val gentleSenseState by viewModel.wellnessSafety.gentleSense.state.collectAsStateWithLifecycle()
+  val flowGuardianState by viewModel.wellnessSafety.flowGuardian.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -177,7 +178,15 @@ fun StudioBottomSheetModal(
           onSelectEmotion = viewModel::setEmotion,
           onSelectGesture = { viewModel.setGesture(it, 3.5f) },
           onTriggerViseme = viewModel::triggerManualViseme,
-          onToggleAutoTalk = viewModel::toggleSpeakingLoop
+          onToggleAutoTalk = viewModel::toggleSpeakingLoop,
+          flowGuardianState = flowGuardianState,
+          onToggleFlowArmed = viewModel.wellnessSafety.flowGuardian::setArmed,
+          onFlowManualOverride = viewModel.wellnessSafety.flowGuardian::setManualShieldOverride,
+          onReleaseFlowShield = viewModel.wellnessSafety.flowGuardian::releaseShield,
+          onToggleFlowSoftenSoundscape = viewModel.wellnessSafety.flowGuardian::setAutoSoftenSoundscape,
+          onToggleFlowAutoSipTea = viewModel.wellnessSafety.flowGuardian::setAutoSipTeaOnRecovery,
+          onAddFlowAllowlist = viewModel.wellnessSafety.flowGuardian::addAllowlistedProcess,
+          onRemoveFlowAllowlist = viewModel.wellnessSafety.flowGuardian::removeAllowlistedProcess
         )
         2 -> StudioNanoTab(
           state = state,

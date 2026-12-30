@@ -28,6 +28,9 @@ namespace JoyfulPascal.Desktop.Sync
         public const string WireKindWellbeingSyncReq = "WELLBEING_STATE_SYNC_REQ";
         public const string WireKindWellbeingSyncRes = "WELLBEING_STATE_SYNC_RES";
         public const int MaxWellbeingStateJsonBytes = 64 * 1024;
+        public const string WireKindFlowShieldSyncReq = "FLOW_SHIELD_SYNC_REQ";
+        public const string WireKindFlowShieldSyncRes = "FLOW_SHIELD_SYNC_RES";
+        public const int MaxFlowShieldJsonBytes = 8 * 1024;
         public const string WireKindMeshError = "MESH_ERROR";
         public const string MeshRoleClientToServer = "c2s";
         public const string MeshRoleServerToClient = "s2c";

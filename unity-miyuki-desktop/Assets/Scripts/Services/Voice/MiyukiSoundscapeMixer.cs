@@ -232,6 +232,12 @@ namespace JoyfulPascal.Desktop.Voice
         private float _moodCrossfadeRate = 0.5f;
         private float _moodPadWarmthTarget01;
         private float _moodPadWarmthCurrent01;
+        private float _flowDrumStripTarget01;
+        private float _flowDrumStripCurrent01;
+        private float _flowPadWarmthTarget01;
+        private float _flowPadWarmthCurrent01;
+        private float _flowCrossfadeRate = 0.5f;
+        private AudioLowPassFilter _musicLowPassFilter;
 
         private CompanionContext _context;
         private CompanionEventBus _eventBus;
@@ -457,6 +463,7 @@ namespace JoyfulPascal.Desktop.Voice
                 DestroyObjectSafe(_audioHostGo);
                 _audioHostGo = null;
                 _musicSource = null;
+                _musicLowPassFilter = null;
             }
         }
 
@@ -746,6 +753,63 @@ namespace JoyfulPascal.Desktop.Voice
         /// Never mutates user's persisted _ambientVolumes sliders; clearing restores the exact manual mix.
         /// </summary>
         public float CurrentMoodPadWarmth01 => _moodPadWarmthCurrent01;
+        public float CurrentFlowDrumStrip01 => _flowDrumStripCurrent01;
+        public float CurrentFlowPadWarmth01 => _flowPadWarmthCurrent01;
+
+        /// <summary>
+        /// Feature #14 (C2): Non-destructive Live Score stem softening. Attenuates harsh high-frequency
+        /// percussion via a smooth low-pass filter on the music channel and warms the pad bed without
+        /// overwriting user sliders.
+        /// </summary>
+        public void SetFlowGuardianStemProfile(float drumStrip01, float padWarmth01, float crossfadeSeconds = 2.0f)
+        {
+            _flowDrumStripTarget01 = Sanitize01(drumStrip01, 0f);
+            _flowPadWarmthTarget01 = Sanitize01(padWarmth01, 0f);
+            float safeSec = (float.IsNaN(crossfadeSeconds) || float.IsInfinity(crossfadeSeconds)) ? 2.0f : Mathf.Max(0f, crossfadeSeconds);
+            _flowCrossfadeRate = safeSec <= 0.01f ? 100f : (1.0f / safeSec);
+            if (safeSec <= 0.01f)
+            {
+                _flowDrumStripCurrent01 = _flowDrumStripTarget01;
+                _flowPadWarmthCurrent01 = _flowPadWarmthTarget01;
+                if (!_disposed)
+                {
+                    ApplyFlowStemFilter();
+                    ApplyAudioVolumes();
+                }
+            }
+        }
+
+        public void ClearFlowGuardianStemProfile(float crossfadeSeconds = 1.5f)
+        {
+            SetFlowGuardianStemProfile(0f, 0f, crossfadeSeconds);
+        }
+
+        private void ApplyFlowStemFilter()
+        {
+            if (_musicSource == null) return;
+            if (_flowDrumStripCurrent01 > 0.01f)
+            {
+                if (_musicLowPassFilter == null)
+                {
+                    _musicLowPassFilter = _musicSource.GetComponent<AudioLowPassFilter>();
+                    if (_musicLowPassFilter == null)
+                    {
+                        _musicLowPassFilter = _musicSource.gameObject.AddComponent<AudioLowPassFilter>();
+                    }
+                }
+                if (_musicLowPassFilter != null)
+                {
+                    _musicLowPassFilter.enabled = true;
+                    _musicLowPassFilter.cutoffFrequency = Mathf.Lerp(14000f, 1450f, _flowDrumStripCurrent01);
+                    _musicLowPassFilter.lowpassResonanceQ = 1.0f;
+                }
+            }
+            else if (_musicLowPassFilter != null)
+            {
+                _musicLowPassFilter.cutoffFrequency = 22000f;
+                _musicLowPassFilter.enabled = false;
+            }
+        }
 
         public float GetEffectiveAmbientLayerVolume(AmbientLayerKind layer)
         {
@@ -807,9 +871,24 @@ namespace JoyfulPascal.Desktop.Voice
                 _moodPadWarmthCurrent01 = nextWarm;
                 anyChanged = true;
             }
+            float flowStep = dt * _flowCrossfadeRate;
+            float nextStrip = Mathf.MoveTowards(_flowDrumStripCurrent01, _flowDrumStripTarget01, flowStep);
+            if (!Mathf.Approximately(nextStrip, _flowDrumStripCurrent01))
+            {
+                _flowDrumStripCurrent01 = nextStrip;
+                ApplyFlowStemFilter();
+                anyChanged = true;
+            }
+            float nextFlowPad = Mathf.MoveTowards(_flowPadWarmthCurrent01, _flowPadWarmthTarget01, flowStep);
+            if (!Mathf.Approximately(nextFlowPad, _flowPadWarmthCurrent01))
+            {
+                _flowPadWarmthCurrent01 = nextFlowPad;
+                anyChanged = true;
+            }
             if (anyChanged && _musicSource != null)
             {
-                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.90f, _moodPadWarmthCurrent01);
+                float effectiveWarmth = Mathf.Max(_moodPadWarmthCurrent01, _flowPadWarmthCurrent01);
+                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.88f, effectiveWarmth);
             }
         }
 
@@ -1488,7 +1567,9 @@ namespace JoyfulPascal.Desktop.Voice
         {
             if (_musicSource != null)
             {
-                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.90f, _moodPadWarmthCurrent01);
+                float effectiveWarmth = Mathf.Max(_moodPadWarmthCurrent01, _flowPadWarmthCurrent01);
+                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.88f, effectiveWarmth);
+                ApplyFlowStemFilter();
             }
             foreach (var kvp in _ambientSources)
             {

@@ -5,6 +5,8 @@ import android.net.Uri
 import com.joyfulpascal.companion.ai.AssistantVaultStore
 import com.joyfulpascal.companion.ai.ChatHistoryPage
 import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.FlowGuardianPreferences
+import com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot
 import com.joyfulpascal.companion.ai.GentleSensePreferences
 import com.joyfulpascal.companion.ai.LanternGuardrailsState
 import com.joyfulpascal.companion.ai.QuantizedVector
@@ -257,6 +259,7 @@ class DataRepository(
   private val moodWeatherStoreManager = MoodWeatherStoreManager(prefs, json, cryptoManager, repoLock)
   private val lanternGuardrailsStoreManager = LanternGuardrailsStoreManager(prefs, json, cryptoManager, repoLock)
   private val gentleSenseStoreManager = GentleSenseStoreManager(prefs, json, cryptoManager, repoLock)
+  private val flowGuardianStoreManager = FlowGuardianStoreManager(prefs, json, cryptoManager, repoLock)
   private val cinemaStudioStoreManager = CinemaStudioStoreManager(prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
@@ -363,6 +366,14 @@ class DataRepository(
   fun loadGentleSensePreferences(): GentleSensePreferences = gentleSenseStoreManager.loadPreferences()
   fun saveGentleSensePreferences(preferences: GentleSensePreferences): GentleSensePreferences =
     gentleSenseStoreManager.savePreferences(preferences)
+  fun loadFlowGuardianPreferences(): FlowGuardianPreferences = flowGuardianStoreManager.loadPreferences()
+  fun saveFlowGuardianPreferences(preferences: FlowGuardianPreferences): FlowGuardianPreferences =
+    flowGuardianStoreManager.savePreferences(preferences)
+  fun loadFlowShieldSnapshot(): FlowShieldWidgetSnapshot = flowGuardianStoreManager.loadWidgetSnapshot()
+  fun saveFlowShieldSnapshot(snapshot: FlowShieldWidgetSnapshot): FlowShieldWidgetSnapshot =
+    flowGuardianStoreManager.saveWidgetSnapshot(snapshot)
+  fun mergeAndSaveFlowShieldSnapshot(remote: FlowShieldWidgetSnapshot): FlowShieldWidgetSnapshot =
+    flowGuardianStoreManager.mergeAndSaveWidgetSnapshot(remote)
   fun loadCinemaStudioState(): CinemaStudioPrefsState = cinemaStudioStoreManager.loadState()
   fun saveCinemaStudioState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = cinemaStudioStoreManager.saveState(state)
   fun loadChoreographyCoachState(): ChoreographyCoachState = settingsStore.loadChoreographyCoachState()

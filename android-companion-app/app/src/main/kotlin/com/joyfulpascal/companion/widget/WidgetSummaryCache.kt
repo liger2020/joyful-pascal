@@ -26,6 +26,9 @@ data class WidgetCompanionSummary(
   val safeFlashcardFrontPrompt: String = "",
   val lanMeshStatus: String = "Idle",
   val pairedPeerCount: Int = 0,
+  val flowShieldActive: Boolean = false,
+  val flowShieldMinutes: Int = 0,
+  val flowShieldLabel: String = "Disarmed",
   val updatedAtUtcMs: Long = 0L
 )
 
@@ -59,6 +62,9 @@ object WidgetSummaryCache {
   private const val KEY_SAFE_FLASHCARD_PROMPT = "safe_flashcard_prompt"
   private const val KEY_LAN_MESH_STATUS = "lan_mesh_status"
   private const val KEY_PAIRED_PEER_COUNT = "paired_peer_count"
+  private const val KEY_FLOW_SHIELD_ACTIVE = "flow_shield_active"
+  private const val KEY_FLOW_SHIELD_MINUTES = "flow_shield_minutes"
+  private const val KEY_FLOW_SHIELD_LABEL = "flow_shield_label"
   private const val KEY_UPDATED_AT_MS = "updated_at_utc_ms"
 
   private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
@@ -127,6 +133,8 @@ object WidgetSummaryCache {
     val safePrompt = scrubSafeFlashcardPrompt(summary.safeFlashcardFrontPrompt)
     val safeMesh = sanitizeShortText(summary.lanMeshStatus, "Idle", 32)
     val safePeers = summary.pairedPeerCount.coerceIn(0, 16)
+    val safeShieldMins = summary.flowShieldMinutes.coerceIn(0, 1440)
+    val safeShieldLabel = sanitizeFlowShieldLabel(summary.flowShieldLabel)
     prefs.edit {
       putString(KEY_COMPANION_NAME, safeName)
       putString(KEY_MOOD, safeMood)
@@ -139,8 +147,16 @@ object WidgetSummaryCache {
       putString(KEY_SAFE_FLASHCARD_PROMPT, safePrompt)
       putString(KEY_LAN_MESH_STATUS, safeMesh)
       putInt(KEY_PAIRED_PEER_COUNT, safePeers)
+      putBoolean(KEY_FLOW_SHIELD_ACTIVE, summary.flowShieldActive)
+      putInt(KEY_FLOW_SHIELD_MINUTES, safeShieldMins)
+      putString(KEY_FLOW_SHIELD_LABEL, safeShieldLabel)
       putLong(KEY_UPDATED_AT_MS, summary.updatedAtUtcMs.coerceAtLeast(0L))
     }
+  }
+
+  private fun sanitizeFlowShieldLabel(raw: String?): String = when (raw?.trim()) {
+    "Flow Shield Active", "Calm Tea Recovery", "Monitoring Focus", "Disarmed" -> raw.trim()
+    else -> "Disarmed"
   }
 
   fun loadSummary(context: Context): WidgetCompanionSummary {
@@ -159,6 +175,9 @@ object WidgetSummaryCache {
       safeFlashcardFrontPrompt = scrubSafeFlashcardPrompt(prefs.getString(KEY_SAFE_FLASHCARD_PROMPT, null)),
       lanMeshStatus = sanitizeShortText(prefs.getString(KEY_LAN_MESH_STATUS, null), "Idle", 32),
       pairedPeerCount = prefs.getInt(KEY_PAIRED_PEER_COUNT, 0).coerceIn(0, 16),
+      flowShieldActive = prefs.getBoolean(KEY_FLOW_SHIELD_ACTIVE, false),
+      flowShieldMinutes = prefs.getInt(KEY_FLOW_SHIELD_MINUTES, 0).coerceIn(0, 1440),
+      flowShieldLabel = sanitizeFlowShieldLabel(prefs.getString(KEY_FLOW_SHIELD_LABEL, null)),
       updatedAtUtcMs = prefs.getLong(KEY_UPDATED_AT_MS, 0L).coerceAtLeast(0L)
     )
   }

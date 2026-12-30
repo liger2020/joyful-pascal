@@ -174,6 +174,21 @@ internal class LanSyncDelegate(
               val mergedWb = meshClient.syncWellbeingStateWithPeer(peer, ws.lanternGuardrails.exportStateJson()).getOrNull()
               if (!mergedWb.isNullOrBlank()) ws.lanternGuardrails.mergeRemoteStateJson(mergedWb)
             }
+            runCatching {
+              val flowJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+              val localSnap = ws.flowGuardian.state.value.widgetSnapshot
+              val mergedFlowRaw = meshClient.syncFlowShieldWithPeer(
+                peer,
+                flowJson.encodeToString(com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot.serializer(), localSnap)
+              ).getOrNull()
+              if (!mergedFlowRaw.isNullOrBlank()) {
+                val remoteSnap = flowJson.decodeFromString(
+                  com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot.serializer(),
+                  mergedFlowRaw
+                ).sanitized()
+                ws.flowGuardian.mergeRemoteWidgetSnapshot(remoteSnap)
+              }
+            }
           }
           _meshState.update { it.copy(isMeshSyncing = false, meshStatusText = "Mesh sync complete: ${syncRes.report.toSummaryString()}") }
         }.onFailure { err ->

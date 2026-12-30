@@ -88,27 +88,38 @@ namespace JoyfulPascal.Desktop.Desktop
             string rawFlashcardPrompt,
             bool soundscapePlaying,
             string lanMeshStatus,
-            int pairedPeerCount)
+            int pairedPeerCount,
+            bool? flowShieldActive = null,
+            int? flowShieldMinutes = null,
+            string flowShieldLabel = null)
         {
-            var summary = new WindowsWidgetSummaryDto
-            {
-                schemaVersion = 1,
-                companionName = CleanShort(companionName, "Miyuki", 32),
-                mood = CleanShort(mood, "Cozy", 24),
-                stage = CleanShort(stage, "Cozy Study Desk", 48),
-                focusMinutes = Math.Clamp(focusMinutes, 0, 1440),
-                focusRemainingSec = Math.Clamp(focusRemainingSec, 0, 24 * 3600),
-                dueCardCount = Math.Clamp(dueCardCount, 0, 25000),
-                safeFlashcardFrontPrompt = WidgetPromptScrubber.ScrubSafeFlashcardPrompt(rawFlashcardPrompt),
-                soundscapePlaying = soundscapePlaying,
-                lanMeshStatus = CleanShort(lanMeshStatus, "Idle", 48),
-                pairedPeerCount = Math.Clamp(pairedPeerCount, 0, LanMeshCaps.MaxPairedPeers),
-                updatedAtUtcMs = _clock.UtcNowMs
-            };
-
+            WindowsWidgetSummaryDto summary;
             bool vis;
             lock (_gate)
             {
+                bool effShieldActive = flowShieldActive ?? _latestSummary.flowShieldActive;
+                int effShieldMins = Math.Clamp(flowShieldMinutes ?? _latestSummary.flowShieldMinutes, 0, 1440);
+                string effShieldLabel = SanitizeFlowShieldLabel(flowShieldLabel ?? _latestSummary.flowShieldLabel);
+
+                summary = new WindowsWidgetSummaryDto
+                {
+                    schemaVersion = 1,
+                    companionName = CleanShort(companionName, "Miyuki", 32),
+                    mood = CleanShort(mood, "Cozy", 24),
+                    stage = CleanShort(stage, "Cozy Study Desk", 48),
+                    focusMinutes = Math.Clamp(focusMinutes, 0, 1440),
+                    focusRemainingSec = Math.Clamp(focusRemainingSec, 0, 24 * 3600),
+                    dueCardCount = Math.Clamp(dueCardCount, 0, 25000),
+                    safeFlashcardFrontPrompt = WidgetPromptScrubber.ScrubSafeFlashcardPrompt(rawFlashcardPrompt),
+                    soundscapePlaying = soundscapePlaying,
+                    lanMeshStatus = CleanShort(lanMeshStatus, "Idle", 48),
+                    pairedPeerCount = Math.Clamp(pairedPeerCount, 0, LanMeshCaps.MaxPairedPeers),
+                    flowShieldActive = effShieldActive,
+                    flowShieldMinutes = effShieldMins,
+                    flowShieldLabel = effShieldLabel,
+                    updatedAtUtcMs = _clock.UtcNowMs
+                };
+
                 _latestSummary = summary.Clone();
                 vis = _miniWidgetVisible;
                 PersistAtomicallyLocked(summary);
@@ -116,6 +127,17 @@ namespace JoyfulPascal.Desktop.Desktop
 
             _eventBus?.Publish(new WindowsMiniWidgetStateEvent(vis, summary.Clone()));
             return summary;
+        }
+
+        private static string SanitizeFlowShieldLabel(string raw)
+        {
+            return (raw ?? string.Empty).Trim() switch
+            {
+                "Flow Shield Active" => "Flow Shield Active",
+                "Calm Tea Recovery" => "Calm Tea Recovery",
+                "Monitoring Focus" => "Monitoring Focus",
+                _ => "Disarmed"
+            };
         }
 
         public bool NotifyTrayBalloon(string title, string message, bool isWarning = false)

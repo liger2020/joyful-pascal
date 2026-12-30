@@ -123,6 +123,10 @@ namespace JoyfulPascal.Mobile
         private string _renderStyle = AvatarStyleProfileHelper.ModeAuto;
         private ResolvedAvatarRenderProfile _resolvedRenderProfile = ResolvedAvatarRenderProfile.AnimeToon;
         private string _activity = "SeatedIdle";
+        private GameObject _mobileTeacupProp;
+        private Material _mobileTeacupMat;
+        private float _sipTeaBlend01;
+        private bool _sipTeaArmsDirty;
         private string _gesture = "Idle";
         private float _gestureRemaining;
         private Vector2 _lookAtNorm = Vector2.zero;
@@ -299,14 +303,17 @@ namespace JoyfulPascal.Mobile
             {
                 if (_activeVrma != null)
                 {
+                    HideMobileTeacupIfSuppressed();
                     StepVrmaPlayback(Time.deltaTime);
                 }
                 else if (_isLivePoseActive)
                 {
+                    HideMobileTeacupIfSuppressed();
                     StepLivePosePlayback(Time.deltaTime);
                 }
                 else if (_mobileArWalkActive && _arPassthrough && !string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase))
                 {
+                    HideMobileTeacupIfSuppressed();
                     StepMobileArMotionMatchedWalk(Time.deltaTime);
                 }
                 else
@@ -957,6 +964,95 @@ namespace JoyfulPascal.Mobile
                 Quaternion target = _headRestLocalRot * Quaternion.Euler(pitch, yaw, roll);
                 _headBone.localRotation = Quaternion.Slerp(_headBone.localRotation, target, dt * 8f);
             }
+
+            UpdateMobileSippingTeaParity(dt, t);
+        }
+
+        private void HideMobileTeacupIfSuppressed()
+        {
+            _sipTeaBlend01 = 0f;
+            if (_mobileTeacupProp != null && _mobileTeacupProp.activeSelf)
+            {
+                _mobileTeacupProp.SetActive(false);
+            }
+            RestoreSippingTeaArmsIfDirty();
+        }
+
+        private void RestoreSippingTeaArmsIfDirty()
+        {
+            if (!_sipTeaArmsDirty) return;
+            _sipTeaArmsDirty = false;
+            if (_humanoidBones.TryGetValue(HumanBodyBones.RightUpperArm, out Transform rU) &&
+                _restLocalRotations.TryGetValue(HumanBodyBones.RightUpperArm, out Quaternion rURest)) rU.localRotation = rURest;
+            if (_humanoidBones.TryGetValue(HumanBodyBones.RightLowerArm, out Transform rL) &&
+                _restLocalRotations.TryGetValue(HumanBodyBones.RightLowerArm, out Quaternion rLRest)) rL.localRotation = rLRest;
+            if (_humanoidBones.TryGetValue(HumanBodyBones.LeftUpperArm, out Transform lU) &&
+                _restLocalRotations.TryGetValue(HumanBodyBones.LeftUpperArm, out Quaternion lURest)) lU.localRotation = lURest;
+        }
+
+        private void UpdateMobileSippingTeaParity(float dt, float t)
+        {
+            bool isSipActivity = string.Equals(_activity, "SippingTea", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(_activity, "SipTea", StringComparison.OrdinalIgnoreCase);
+            bool wantSip = isSipActivity && _activeVrma == null && !_isLivePoseActive && !_mobileArWalkActive;
+            _sipTeaBlend01 = Mathf.MoveTowards(_sipTeaBlend01, wantSip ? 1f : 0f, dt * 3.5f);
+
+            if (_sipTeaBlend01 <= 0.001f)
+            {
+                if (_mobileTeacupProp != null && _mobileTeacupProp.activeSelf) _mobileTeacupProp.SetActive(false);
+                RestoreSippingTeaArmsIfDirty();
+                return;
+            }
+
+            EnsureMobileTeacupProp();
+            if (_mobileTeacupProp != null && !_mobileTeacupProp.activeSelf) _mobileTeacupProp.SetActive(true);
+            _sipTeaArmsDirty = true;
+
+            // Gentle periodic teacup lift + warm calm shoulder/elbow pose matching Desktop/WebGL2 SippingTea
+            float sipCycle = 0.5f + 0.5f * Mathf.Sin(t * 0.85f);
+            if (_humanoidBones.TryGetValue(HumanBodyBones.RightUpperArm, out Transform rUpper) &&
+                _restLocalRotations.TryGetValue(HumanBodyBones.RightUpperArm, out Quaternion rUpperRest))
+            {
+                Quaternion target = rUpperRest * Quaternion.Euler(-38f - 10f * sipCycle, -18f, 24f);
+                rUpper.localRotation = Quaternion.Slerp(rUpperRest, target, _sipTeaBlend01);
+            }
+            if (_humanoidBones.TryGetValue(HumanBodyBones.RightLowerArm, out Transform rLower) &&
+                _restLocalRotations.TryGetValue(HumanBodyBones.RightLowerArm, out Quaternion rLowerRest))
+            {
+                Quaternion target = rLowerRest * Quaternion.Euler(0f, -52f - 18f * sipCycle, 12f);
+                rLower.localRotation = Quaternion.Slerp(rLowerRest, target, _sipTeaBlend01);
+            }
+            if (_humanoidBones.TryGetValue(HumanBodyBones.LeftUpperArm, out Transform lUpper) &&
+                _restLocalRotations.TryGetValue(HumanBodyBones.LeftUpperArm, out Quaternion lUpperRest))
+            {
+                Quaternion target = lUpperRest * Quaternion.Euler(-16f, 12f, -14f);
+                lUpper.localRotation = Quaternion.Slerp(lUpperRest, target, _sipTeaBlend01);
+            }
+        }
+
+        private void EnsureMobileTeacupProp()
+        {
+            if (_mobileTeacupProp != null) return;
+            if (!_humanoidBones.TryGetValue(HumanBodyBones.RightHand, out Transform rHand) || rHand == null) return;
+            var root = new GameObject("MobileFlowTeacupProp");
+            root.transform.SetParent(rHand, false);
+            root.transform.localPosition = new Vector3(0.02f, -0.02f, 0.055f);
+            root.transform.localRotation = Quaternion.Euler(12f, 0f, 0f);
+
+            var cup = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            cup.name = "CupBody";
+            cup.transform.SetParent(root.transform, false);
+            cup.transform.localScale = new Vector3(0.068f, 0.036f, 0.068f);
+            var col = cup.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            var mr = cup.GetComponent<MeshRenderer>();
+            if (mr != null && mr.sharedMaterial != null)
+            {
+                _mobileTeacupMat = new Material(mr.sharedMaterial);
+                _mobileTeacupMat.color = new Color(0.95f, 0.96f, 0.99f, 1f);
+                mr.sharedMaterial = _mobileTeacupMat;
+            }
+            _mobileTeacupProp = root;
         }
 
         private void UpdateFacialExpressions(float dt)
@@ -1394,6 +1490,7 @@ namespace JoyfulPascal.Mobile
             bool isAsmr = string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
             if (isAsmr)
             {
+                HideMobileTeacupIfSuppressed();
                 ClearLivePose();
                 CancelArWalk(resetPosition: true);
                 ClearCinemaCamera();
@@ -2478,6 +2575,17 @@ namespace JoyfulPascal.Mobile
 
         private void DisposeActiveVrm(bool clearModularLayers = true)
         {
+            HideMobileTeacupIfSuppressed();
+            if (_mobileTeacupProp != null)
+            {
+                Destroy(_mobileTeacupProp);
+                _mobileTeacupProp = null;
+            }
+            if (_mobileTeacupMat != null)
+            {
+                Destroy(_mobileTeacupMat);
+                _mobileTeacupMat = null;
+            }
             ClearLivePose();
             _speechDamper.Reset();
             _hasSpeechArticulation = false;

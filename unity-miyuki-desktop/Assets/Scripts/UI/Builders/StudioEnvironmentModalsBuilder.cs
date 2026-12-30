@@ -160,6 +160,7 @@ namespace JoyfulPascal.Desktop.UI
 
             view.VisualLabView = view.VisualLabView ?? new VisualLabUiView();
             StudioMoodWeatherBuilder.BuildMoodWeatherCard(content, theme, view.VisualLabView.MoodWeatherView);
+            StudioFlowGuardianBuilder.BuildFlowGuardianCard(content, theme, view);
 
             DesktopUiTheme.CreateText("BackdropHdr", content, theme, "Backdrop Preset", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             UiBuilderPrimitives.AddButtonGrid(content, theme, new[]

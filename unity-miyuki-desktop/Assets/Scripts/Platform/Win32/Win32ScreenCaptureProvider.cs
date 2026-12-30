@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.Desktop
     /// blocks sensitive window titles and self-process windows before touching GDI,
     /// and encodes JPEG + 8x8 luma grid + 64-bit dHash strictly in RAM.
     /// </summary>
-    public sealed class Win32ScreenCaptureProvider : IScreenCaptureProvider
+    public sealed class Win32ScreenCaptureProvider : IScreenCaptureProvider, IForegroundWindowMetadataProvider
     {
         public delegate ScreenCaptureFrame ScreenCaptureOverrideDelegate(
             ScreenCaptureMode mode,
@@ -165,6 +165,46 @@ namespace JoyfulPascal.Desktop.Desktop
             }
 
             return ReadWindowTitle(fgHwnd);
+        }
+
+        /// <summary>
+        /// Feature #14 (C2): Metadata-only foreground window probe reusing existing Win32 handles.
+        /// Performs ZERO GDI/BitBlt pixel reads and returns elevated/protected status for fail-closed filtering.
+        /// </summary>
+        public bool TryGetForegroundWindowMetadata(out string title, out string processName, out bool isProtectedProcess)
+        {
+            title = string.Empty;
+            processName = string.Empty;
+            isProtectedProcess = false;
+            if (_disposed) return false;
+
+            IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+            if (fgHwnd == IntPtr.Zero || !NativeMethods.IsWindow(fgHwnd) || !NativeMethods.IsWindowVisible(fgHwnd) || NativeMethods.IsIconic(fgHwnd))
+            {
+                return false;
+            }
+
+            uint fgPid = 0;
+            NativeMethods.GetWindowThreadProcessId(fgHwnd, out fgPid);
+            uint selfPid = NativeMethods.GetCurrentProcessId();
+            if (fgPid == selfPid)
+            {
+                if (!TryFindTopmostNonSelfWindowBehind(fgHwnd, selfPid, out IntPtr behindHwnd, out uint behindPid, out string behindTitle))
+                {
+                    return false;
+                }
+                fgHwnd = behindHwnd;
+                fgPid = behindPid;
+                title = behindTitle ?? string.Empty;
+            }
+            else
+            {
+                title = ReadWindowTitle(fgHwnd) ?? string.Empty;
+            }
+
+            processName = ReadProcessName(fgPid, out bool accessDenied) ?? string.Empty;
+            isProtectedProcess = fgPid != 0 && fgPid != selfPid && accessDenied;
+            return true;
         }
 
         public ScreenCaptureFrame CaptureFrame(
@@ -916,6 +956,32 @@ namespace JoyfulPascal.Desktop.Desktop
             }
 
             return frame;
+        }
+
+        public bool TryGetForegroundWindowMetadata(out string title, out string processName, out bool isProtectedProcess)
+        {
+            title = string.Empty;
+            processName = string.Empty;
+            isProtectedProcess = false;
+            if (_disposed) return false;
+            if (_visibleWindowsOverride != null)
+            {
+                var wins = _visibleWindowsOverride(ScreenCaptureMode.ForegroundWindow);
+                if (wins != null)
+                {
+                    foreach (var w in wins)
+                    {
+                        title = w.Title ?? string.Empty;
+                        processName = w.ProcessName ?? string.Empty;
+                        isProtectedProcess = w.IsProtectedProcess;
+                        return true;
+                    }
+                }
+            }
+            string fgTitle = GetForegroundWindowTitle();
+            if (string.IsNullOrEmpty(fgTitle)) return false;
+            title = fgTitle;
+            return true;
         }
 
         public void Dispose()

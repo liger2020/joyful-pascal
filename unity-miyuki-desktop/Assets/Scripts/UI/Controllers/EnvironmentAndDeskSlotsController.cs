@@ -18,6 +18,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private EnvironmentMoodWeatherSection _moodWeatherSection;
+        private EnvironmentFlowGuardianSection _flowGuardianSection;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Environment;
         public GameObject RootObject => _ctx?.View?.EnvironmentModalRoot;
@@ -87,6 +88,9 @@ namespace JoyfulPascal.Desktop.UI
 
             _moodWeatherSection = new EnvironmentMoodWeatherSection(_ctx, UpdateStudioEnvButtons);
             _moodWeatherSection.Bind(view);
+
+            _flowGuardianSection = new EnvironmentFlowGuardianSection(_ctx, UpdateStudioEnvButtons);
+            _flowGuardianSection.Bind(view);
         }
 
         public void OnActivated()
@@ -131,12 +135,17 @@ namespace JoyfulPascal.Desktop.UI
             UpdateDeskSlotControls();
             SyncBackdropCustomizations();
             _moodWeatherSection?.SyncControls();
+            _flowGuardianSection?.SyncControls();
         }
 
-        public void Tick(float dt) { }
+        public void Tick(float dt)
+        {
+            _flowGuardianSection?.Tick();
+        }
         public void Dispose()
         {
             _moodWeatherSection?.Dispose();
+            _flowGuardianSection?.Dispose();
         }
 
         public void SyncBackdropCustomizations()

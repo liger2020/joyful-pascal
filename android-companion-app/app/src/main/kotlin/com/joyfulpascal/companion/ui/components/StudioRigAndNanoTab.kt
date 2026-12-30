@@ -50,9 +50,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.joyfulpascal.companion.ai.FlowManualOverride
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.NanoStatus
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.FlowGuardianUiState
 import com.joyfulpascal.companion.ui.main.MobileThermalBudgetFormatter
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -67,7 +69,15 @@ fun StudioRigTab(
   onSelectEmotion: (String) -> Unit,
   onSelectGesture: (String) -> Unit,
   onTriggerViseme: (String?) -> Unit,
-  onToggleAutoTalk: () -> Unit
+  onToggleAutoTalk: () -> Unit,
+  flowGuardianState: FlowGuardianUiState = FlowGuardianUiState(),
+  onToggleFlowArmed: (Boolean) -> Unit = {},
+  onFlowManualOverride: (FlowManualOverride) -> Unit = {},
+  onReleaseFlowShield: () -> Unit = {},
+  onToggleFlowSoftenSoundscape: (Boolean) -> Unit = {},
+  onToggleFlowAutoSipTea: (Boolean) -> Unit = {},
+  onAddFlowAllowlist: (String) -> Unit = {},
+  onRemoveFlowAllowlist: (String) -> Unit = {}
 ) {
   Surface(
     color = GlassCardBg,
@@ -202,6 +212,17 @@ fun StudioRigTab(
       }
     }
   }
+
+  StudioFlowGuardianCard(
+    uiState = flowGuardianState,
+    onToggleArmed = onToggleFlowArmed,
+    onManualOverride = onFlowManualOverride,
+    onReleaseShield = onReleaseFlowShield,
+    onToggleSoftenSoundscape = onToggleFlowSoftenSoundscape,
+    onToggleAutoSipTea = onToggleFlowAutoSipTea,
+    onAddAllowlistProcess = onAddFlowAllowlist,
+    onRemoveAllowlistProcess = onRemoveFlowAllowlist
+  )
 }
 
 @Composable

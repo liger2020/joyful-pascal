@@ -37,6 +37,19 @@ data class MoodWeatherAudioOverlay(
   )
 }
 
+/**
+ * Feature #14 (C2): Non-destructive Live Score percussion softening & warm pad bed overlay.
+ */
+data class FlowGuardianAudioProfile(
+  val drumStrip01: Float = 0f,
+  val padWarmth01: Float = 0f
+) {
+  fun sanitized(): FlowGuardianAudioProfile = FlowGuardianAudioProfile(
+    drumStrip01 = if (!drumStrip01.isFinite()) 0f else drumStrip01.coerceIn(0f, 1f),
+    padWarmth01 = if (!padWarmth01.isFinite()) 0f else padWarmth01.coerceIn(0f, 1f)
+  )
+}
+
 data class SoundscapeTrackMeta(
   val id: String,
   val title: String,
@@ -101,11 +114,14 @@ object SoundscapePcmSynthesizer {
     var chimeFreq: Float = 1318.51f
     var currentDuckGain: Float = 1.0f
     var musicWarmLp: Float = 0f
+    var musicWarmLp2: Float = 0f
     var curRainOffset: Float = 0f
     var curSnowOffset: Float = 0f
     var curChimesOffset: Float = 0f
     var curNightOffset: Float = 0f
     var curPadWarmth: Float = 0f
+    var curFlowDrumStrip: Float = 0f
+    var curFlowPadWarmth: Float = 0f
 
     fun nextFloatSigned(): Float {
       rngState = rngState * 6364136223846793005L + 1442695040888963407L
@@ -120,7 +136,8 @@ object SoundscapePcmSynthesizer {
     targetDucking: Boolean,
     state: SynthState = SynthState(),
     immediateDuck: Boolean = false,
-    moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
+    moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay(),
+    flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile()
   ): Float {
     val master = settings.masterVolume.coerceIn(0f, 1f)
     val baseRain = settings.rainVolume.coerceIn(0f, 1f)
@@ -128,6 +145,7 @@ object SoundscapePcmSynthesizer {
     val baseChimes = settings.windChimesVolume.coerceIn(0f, 1f)
     val baseNight = settings.nightAmbienceVolume.coerceIn(0f, 1f)
     val safeOverlay = moodOverlay.sanitized()
+    val safeFlow = flowProfile.sanitized()
     // ~2.0 s smooth fade across 22,050 Hz PCM frames without abrupt audio clicks
     val overlayStep = if (immediateDuck) 1.0f else 0.00002f
     val targetDuck = if (targetDucking) DUCK_GAIN_DURING_SPEECH else 1.0f
@@ -141,6 +159,8 @@ object SoundscapePcmSynthesizer {
         state.curChimesOffset = safeOverlay.chimesOffset
         state.curNightOffset = safeOverlay.nightOffset
         state.curPadWarmth = safeOverlay.padWarmth01
+        state.curFlowDrumStrip = safeFlow.drumStrip01
+        state.curFlowPadWarmth = safeFlow.padWarmth01
       } else {
         val diff = targetDuck - state.currentDuckGain
         state.currentDuckGain += diff.coerceIn(-duckStep, duckStep)
@@ -149,6 +169,8 @@ object SoundscapePcmSynthesizer {
         state.curChimesOffset += (safeOverlay.chimesOffset - state.curChimesOffset).coerceIn(-overlayStep, overlayStep)
         state.curNightOffset += (safeOverlay.nightOffset - state.curNightOffset).coerceIn(-overlayStep, overlayStep)
         state.curPadWarmth += (safeOverlay.padWarmth01 - state.curPadWarmth).coerceIn(-overlayStep, overlayStep)
+        state.curFlowDrumStrip += (safeFlow.drumStrip01 - state.curFlowDrumStrip).coerceIn(-overlayStep, overlayStep)
+        state.curFlowPadWarmth += (safeFlow.padWarmth01 - state.curFlowPadWarmth).coerceIn(-overlayStep, overlayStep)
       }
 
       val rainVol = (baseRain + state.curRainOffset).coerceIn(0f, 1f)
@@ -162,9 +184,13 @@ object SoundscapePcmSynthesizer {
       } else {
         0f
       }
-      val musicSample = if (state.curPadWarmth > 0.05f) {
-        state.musicWarmLp = state.musicWarmLp * 0.72f + rawMusic * 0.28f
-        rawMusic * (1f - state.curPadWarmth * 0.35f) + state.musicWarmLp * (state.curPadWarmth * 0.35f)
+      val effectiveWarmth = maxOf(state.curPadWarmth, state.curFlowPadWarmth)
+      val musicSample = if (effectiveWarmth > 0.05f || state.curFlowDrumStrip > 0.05f) {
+        val alpha = (0.28f - state.curFlowDrumStrip * 0.16f).coerceIn(0.08f, 0.28f)
+        state.musicWarmLp = state.musicWarmLp * (1f - alpha) + rawMusic * alpha
+        state.musicWarmLp2 = state.musicWarmLp2 * (1f - alpha) + state.musicWarmLp * alpha
+        val lpMix = maxOf(effectiveWarmth * 0.35f, state.curFlowDrumStrip * 0.72f).coerceIn(0f, 0.85f)
+        rawMusic * (1f - lpMix) + state.musicWarmLp2 * lpMix
       } else {
         rawMusic
       }
@@ -263,6 +289,7 @@ class MiyukiSoundscapeEngine(
   @Volatile private var isDuckingFlag: Boolean = false
   @Volatile private var isShutdown: Boolean = false
   @Volatile private var moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
+  @Volatile private var flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile()
   private var playbackJob: Job? = null
 
   init {
@@ -351,6 +378,16 @@ class MiyukiSoundscapeEngine(
     setMoodWeatherAudioOverlay(MoodWeatherAudioOverlay())
   }
 
+  fun currentFlowProfile(): FlowGuardianAudioProfile = flowProfile
+
+  fun setFlowGuardianStemProfile(drumStrip01: Float, padWarmth01: Float) {
+    flowProfile = FlowGuardianAudioProfile(drumStrip01, padWarmth01).sanitized()
+  }
+
+  fun clearFlowGuardianStemProfile() {
+    flowProfile = FlowGuardianAudioProfile()
+  }
+
   fun shutdown() {
     isShutdown = true
     stopPlaybackLoop()
@@ -383,7 +420,8 @@ class MiyukiSoundscapeEngine(
             settings = settings,
             targetDucking = isDuckingFlag,
             state = synthState,
-            moodOverlay = moodOverlay
+            moodOverlay = moodOverlay,
+            flowProfile = flowProfile
           )
           _uiState.update { it.copy(currentDuckGain = gain, isDucking = isDuckingFlag) }
           if (audioTrack != null) {
@@ -414,6 +452,8 @@ class MiyukiSoundscapeEngine(
     synthState.curChimesOffset = 0f
     synthState.curNightOffset = 0f
     synthState.curPadWarmth = 0f
+    synthState.curFlowDrumStrip = 0f
+    synthState.curFlowPadWarmth = 0f
   }
 
   private fun createAudioTrackOrNull(bufferBytes: Int): AudioTrack? {

@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.joyfulpascal.companion.ai.LanternGuardrailsSolver
+import com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot
 import com.joyfulpascal.companion.ai.LanternGuardrailsState
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.widget.WidgetSummaryCache
@@ -91,6 +92,14 @@ class LanMeshSyncWorker(
             val remoteWb = wbJson.decodeFromString<LanternGuardrailsState>(mergedWbRaw)
             repo.mergeAndSaveLanternGuardrailsState(remoteWb)
           }
+          val localFlow = repo.loadFlowShieldSnapshot()
+          val mergedFlowRaw = client.syncFlowShieldWithPeer(peer, wbJson.encodeToString(localFlow)).getOrNull()
+          if (!mergedFlowRaw.isNullOrBlank() &&
+            mergedFlowRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_FLOW_SHIELD_JSON_BYTES
+          ) {
+            val remoteFlow = wbJson.decodeFromString<FlowShieldWidgetSnapshot>(mergedFlowRaw).sanitized()
+            repo.mergeAndSaveFlowShieldSnapshot(remoteFlow)
+          }
         }
         syncedPeerWatermarks[peer.peerId] = synced.mergedBundle.crdtSyncMeta?.hlcUtcMs ?: System.currentTimeMillis()
         anySuccess = true
@@ -110,12 +119,16 @@ class LanMeshSyncWorker(
       }
     }
 
+    val flowSnap = runCatching { repo.loadFlowShieldSnapshot().sanitized() }.getOrNull()
     val summary = WidgetSummaryCache.loadSummary(appCtx)
     WidgetSummaryCache.saveSummary(
       appCtx,
       summary.copy(
         lanMeshStatus = if (anySuccess) "Mesh Synced" else "LAN Idle",
         pairedPeerCount = activePeers.size,
+        flowShieldActive = flowSnap?.isShieldActive ?: summary.flowShieldActive,
+        flowShieldMinutes = flowSnap?.protectedStreakMinutes ?: summary.flowShieldMinutes,
+        flowShieldLabel = flowSnap?.shieldReasonLabel ?: summary.flowShieldLabel,
         updatedAtUtcMs = System.currentTimeMillis()
       )
     )

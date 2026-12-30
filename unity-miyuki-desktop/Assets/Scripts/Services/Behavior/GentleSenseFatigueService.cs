@@ -137,6 +137,22 @@ namespace JoyfulPascal.Desktop.Behavior
             }
         }
 
+        /// <summary>
+        /// Returns F4 fatigue score [0, 1] whenever Gentle Sense is opted in and has sufficient signal,
+        /// independent of whether C14 Mood Weather feed is enabled (matching Android 1:1).
+        /// </summary>
+        public float TryGetFatigueScore01()
+        {
+            lock (_gate)
+            {
+                if (_disposed || !_prefs.masterOptIn || _lastEvaluation == null || !_lastEvaluation.HasSufficientSignal)
+                {
+                    return -1f;
+                }
+                return _lastEvaluation.FatigueScore01;
+            }
+        }
+
         public GentleSensePreferences GetPreferencesSnapshot()
         {
             lock (_gate) return _prefs.Clone();

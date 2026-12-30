@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 1,
+  "feature": "C2_Deep_Work_Flow_Guardian",
+  "constants": {
+    "shieldEnterThreshold": 0.56,
+    "calmRecoveryEnterThreshold": 0.78,
+    "releaseExitThreshold": 0.36,
+    "enterShieldDwellSeconds": 15.0,
+    "enterRecoveryDwellSeconds": 20.0,
+    "releaseDwellSeconds": 45.0,
+    "maxWarmthTintDeviation": 0.18,
+    "minAmbientHearthIntervalSeconds": 0.10
+  },
+  "allowlistVectors": [
+    {
+      "id": "allowlisted_vscode_non_sensitive_allowed",
+      "windowTitle": "DeepWorkFlowGuardianContracts.cs - Visual Studio Code",
+      "processName": "C:\\Users\\super\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+      "isProtectedProcess": false,
+      "allowedProcesses": ["code.exe", "unity.exe", "obsidian.exe"],
+      "expectedAllowed": true,
+      "expectedBlockedSensitive": false,
+      "expectedCategory": "Ide"
+    },
+    {
+      "id": "unallowlisted_browser_denied_fail_closed",
+      "windowTitle": "Wikipedia - Mozilla Firefox",
+      "processName": "firefox.exe",
+      "isProtectedProcess": false,
+      "allowedProcesses": ["code.exe", "unity.exe"],
+      "expectedAllowed": false,
+      "expectedBlockedSensitive": false,
+      "expectedCategory": "Unallowlisted"
+    },
+    {
+      "id": "sensitive_title_overrides_allowlisted_process",
+      "windowTitle": "Sign in to Bank Account - Visual Studio Code",
+      "processName": "code.exe",
+      "isProtectedProcess": false,
+      "allowedProcesses": ["code.exe", "chrome.exe"],
+      "expectedAllowed": false,
+      "expectedBlockedSensitive": true,
+      "expectedCategory": "BlockedSensitive"
+    },
+    {
+      "id": "sensitive_password_manager_even_if_allowlisted_blocked",
+      "windowTitle": "Vault",
+      "processName": "1Password.exe",
+      "isProtectedProcess": false,
+      "allowedProcesses": ["1password.exe", "code.exe"],
+      "expectedAllowed": false,
+      "expectedBlockedSensitive": true,
+      "expectedCategory": "BlockedSensitive"
+    },
+    {
+      "id": "elevated_protected_process_always_blocked",
+      "windowTitle": "Unity Editor",
+      "processName": "Unity.exe",
+      "isProtectedProcess": true,
+      "allowedProcesses": ["unity.exe"],
+      "expectedAllowed": false,
+      "expectedBlockedSensitive": true,
+      "expectedCategory": "BlockedSensitive"
+    }
+  ],
+  "evaluationVectors": [
+    {
+      "id": "disarmed_on_boot_returns_zero_load_and_neutral_tint",
+      "preferences": {
+        "useGitBuildLogsConsent": true,
+        "useCalendarConsent": true,
+        "useGentleSenseFatigue": true,
+        "autoSipTeaOnRecovery": true,
+        "autoSoftenSoundscape": true
+      },
+      "input": {
+        "isArmed": false,
+        "manualOverride": "None",
+        "windowSwitchesPerMinute": 14.0,
+        "buildErrorCount": 8,
+        "buildWarningCount": 12,
+        "upcomingCalendarBlocksNext2h": 4,
+        "gentleSenseFatigue01": 0.90,
+        "pomodoroFocusMinutes": 90.0,
+        "isAsmrActive": false,
+        "isFullscreenDndActive": false,
+        "isDanceOrSpeechActive": false,
+        "isColdHibernated": false
+      },
+      "initialState": "Disarmed",
+      "dtSeconds": 30.0,
+      "expectedState": "disarmed",
+      "expectedDrumStrip01": 0.0,
+      "expectedRecommendSipTea": false
+    },
+    {
+      "id": "steady_monitoring_remains_below_shield_threshold",
+      "preferences": {
+        "useGitBuildLogsConsent": true,
+        "useCalendarConsent": true,
+        "useGentleSenseFatigue": true,
+        "autoSipTeaOnRecovery": true,
+        "autoSoftenSoundscape": true
+      },
+      "input": {
+        "isArmed": true,
+        "manualOverride": "None",
+        "windowSwitchesPerMinute": 2.0,
+        "buildErrorCount": 0,
+        "buildWarningCount": 2,
+        "upcomingCalendarBlocksNext2h": 1,
+        "gentleSenseFatigue01": 0.15,
+        "pomodoroFocusMinutes": 25.0,
+        "isAsmrActive": false,
+        "isFullscreenDndActive": false,
+        "isDanceOrSpeechActive": false,
+        "isColdHibernated": false
+      },
+      "initialState": "Monitoring",
+      "dtSeconds": 20.0,
+      "expectedState": "monitoring",
+      "expectedOverloadMax": 0.30,
+      "expectedDrumStrip01": 0.0,
+      "expectedRecommendSipTea": false
+    },
+    {
+      "id": "moderate_overload_enters_flow_shielded_after_dwell",
+      "preferences": {
+        "useGitBuildLogsConsent": true,
+        "useCalendarConsent": true,
+        "useGentleSenseFatigue": true,
+        "autoSipTeaOnRecovery": true,
+        "autoSoftenSoundscape": true
+      },
+      "input": {
+        "isArmed": true,
+        "manualOverride": "None",
+        "windowSwitchesPerMinute": 10.0,
+        "buildErrorCount": 3,
+        "buildWarningCount": 5,
+        "upcomingCalendarBlocksNext2h": 3,
+        "gentleSenseFatigue01": 0.55,
+        "pomodoroFocusMinutes": 60.0,
+        "isAsmrActive": false,
+        "isFullscreenDndActive": false,
+        "isDanceOrSpeechActive": false,
+        "isColdHibernated": false
+      },
+      "initialState": "Monitoring",
+      "dtSeconds": 16.0,
+      "expectedState": "flow_shielded",
+      "expectedOverloadMin": 0.56,
+      "expectedDrumStripMin": 0.45,
+      "expectedRecommendSipTea": false
+    },
+    {
+      "id": "high_overload_enters_calm_recovery_and_recommends_sipping_tea",
+      "preferences": {
+        "useGitBuildLogsConsent": true,
+        "useCalendarConsent": true,
+        "useGentleSenseFatigue": true,
+        "autoSipTeaOnRecovery": true,
+        "autoSoftenSoundscape": true
+      },
+      "input": {
+        "isArmed": true,
+        "manualOverride": "None",
+        "windowSwitchesPerMinute": 13.0,
+        "buildErrorCount": 6,
+        "buildWarningCount": 10,
+        "upcomingCalendarBlocksNext2h": 4,
+        "gentleSenseFatigue01": 0.88,
+        "pomodoroFocusMinutes": 95.0,
+        "isAsmrActive": false,
+        "isFullscreenDndActive": false,
+        "isDanceOrSpeechActive": false,
+        "isColdHibernated": false
+      },
+      "initialState": "FlowShielded",
+      "dtSeconds": 22.0,
+      "expectedState": "calm_recovery",
+      "expectedOverloadMin": 0.78,
+      "expectedDrumStripMin": 0.85,
+      "expectedRecommendSipTea": true
+    },
+    {
+      "id": "asmr_active_blocks_sipping_tea_and_soundscape_override",
+      "preferences": {
+        "useGitBuildLogsConsent": true,
+        "useCalendarConsent": true,
+        "useGentleSenseFatigue": true,
+        "autoSipTeaOnRecovery": true,
+        "autoSoftenSoundscape": true
+      },
+      "input": {
+        "isArmed": true,
+        "manualOverride": "ForceCalmRecovery",
+        "windowSwitchesPerMinute": 12.0,
+        "buildErrorCount": 5,
+        "buildWarningCount": 4,
+        "upcomingCalendarBlocksNext2h": 3,
+        "gentleSenseFatigue01": 0.85,
+        "pomodoroFocusMinutes": 80.0,
+        "isAsmrActive": true,
+        "isFullscreenDndActive": false,
+        "isDanceOrSpeechActive": false,
+        "isColdHibernated": false
+      },
+      "initialState": "Monitoring",
+      "dtSeconds": 5.0,
+      "expectedState": "calm_recovery",
+      "expectedDrumStrip01": 0.0,
+      "expectedRecommendSipTea": false
+    },
+    {
+      "id": "hysteresis_holds_shield_during_brief_dip_under_45s",
+      "preferences": {
+        "useGitBuildLogsConsent": false,
+        "useCalendarConsent": false,
+        "useGentleSenseFatigue": false,
+        "autoSipTeaOnRecovery": true,
+        "autoSoftenSoundscape": true
+      },
+      "input": {
+        "isArmed": true,
+        "manualOverride": "None",
+        "windowSwitchesPerMinute": 1.0,
+        "buildErrorCount": 10,
+        "buildWarningCount": 10,
+        "upcomingCalendarBlocksNext2h": 5,
+        "gentleSenseFatigue01": 0.90,
+        "pomodoroFocusMinutes": 10.0,
+        "isAsmrActive": false,
+        "isFullscreenDndActive": false,
+        "isDanceOrSpeechActive": false,
+        "isColdHibernated": false
+      },
+      "initialState": "FlowShielded",
+      "dtSeconds": 20.0,
+      "expectedState": "flow_shielded",
+      "expectedOverloadMax": 0.30,
+      "expectedDrumStripMin": 0.45,
+      "expectedRecommendSipTea": false
+    }
+  ]
+}

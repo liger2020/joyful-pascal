@@ -149,9 +149,14 @@ private fun MiyukiGlanceWidgetContent(
         .cornerRadius(10.dp)
         .padding(8.dp)
     ) {
+      val shieldBadge = if (summary.flowShieldActive) {
+        " • Shield ${summary.flowShieldMinutes}m"
+      } else {
+        ""
+      }
       Text(
-        text = "Focus: $timerLabel • Due: ${summary.dueCardCount} cards",
-        style = TextStyle(color = ColorProvider(cyan), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        text = "Focus: $timerLabel • Due: ${summary.dueCardCount} cards$shieldBadge",
+        style = TextStyle(color = ColorProvider(if (summary.flowShieldActive) mint else cyan), fontSize = 11.sp, fontWeight = FontWeight.Bold)
       )
       Spacer(modifier = GlanceModifier.height(3.dp))
       val promptLine = when {

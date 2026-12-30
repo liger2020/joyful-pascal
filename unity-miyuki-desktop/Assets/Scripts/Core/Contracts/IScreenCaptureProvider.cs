@@ -45,6 +45,16 @@ namespace JoyfulPascal.Desktop.Desktop
     }
 
     /// <summary>
+    /// Feature #14 (C2) secondary interface implemented directly inside Win32ScreenCaptureProvider
+    /// to read ONLY foreground window metadata (title, basename process, protected flag) with
+    /// zero GDI pixel capture and zero new Win32 P/Invoke files.
+    /// </summary>
+    public interface IForegroundWindowMetadataProvider
+    {
+        bool TryGetForegroundWindowMetadata(out string title, out string processName, out bool isProtectedProcess);
+    }
+
+    /// <summary>
     /// Pure managed helper computing 8x8 normalized luma grid and 64-bit perceptual difference hash (dHash)
     /// directly from an in-memory RGB24 pixel buffer.
     /// </summary>

@@ -86,6 +86,9 @@ namespace JoyfulPascal.Desktop.Sync
         public Func<string, string> WellbeingStateMergeHandler { get; set; }
         public Func<string> WellbeingStateExportHandler { get; set; }
         public Action WellbeingStateChangedMainThreadCallback { get; set; }
+        public Func<string, string> FlowShieldMergeHandler { get; set; }
+        public Func<string> FlowShieldExportHandler { get; set; }
+        public Action FlowShieldChangedMainThreadCallback { get; set; }
 
         public int ActivePeerCount
         {
@@ -1087,6 +1090,33 @@ namespace JoyfulPascal.Desktop.Sync
                             mergedWellbeingJson ?? "{}", LanMeshProtocol.MeshRoleServerToClient);
                         await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(wbResFrame, false), sessionCts.Token).ConfigureAwait(false);
                         Action notify = WellbeingStateChangedMainThreadCallback;
+                        if (notify != null) _mainThreadQueue.Enqueue(notify);
+                    }
+                    else if (kind == LanMeshProtocol.WireKindFlowShieldSyncReq)
+                    {
+                        if (!LanMeshProtocol.TryDecryptV3Frame(
+                            fDict, encKey, macKey, kind, peerId, _clock.UtcNowMs, sessionSeenNonces,
+                            out string remoteFlowJson, out _, expectedRole: LanMeshProtocol.MeshRoleClientToServer))
+                        {
+                            break;
+                        }
+                        if (Encoding.UTF8.GetByteCount(remoteFlowJson ?? string.Empty) > LanMeshProtocol.MaxFlowShieldJsonBytes)
+                        {
+                            break;
+                        }
+                        if (!IsPeerSessionStillAuthorized(peerId, sessionLtkB64, out _)) break;
+
+                        Func<string, string> fMerge = FlowShieldMergeHandler;
+                        Func<string> fExport = FlowShieldExportHandler;
+                        string mergedFlowJson = fMerge != null
+                            ? fMerge(remoteFlowJson)
+                            : (fExport != null ? fExport() : "{}");
+
+                        Dictionary<string, object> flowResFrame = LanMeshProtocol.EncryptV3Frame(
+                            encKey, macKey, LanMeshProtocol.WireKindFlowShieldSyncRes, peerId, _clock.UtcNowMs,
+                            mergedFlowJson ?? "{}", LanMeshProtocol.MeshRoleServerToClient);
+                        await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(flowResFrame, false), sessionCts.Token).ConfigureAwait(false);
+                        Action notify = FlowShieldChangedMainThreadCallback;
                         if (notify != null) _mainThreadQueue.Enqueue(notify);
                     }
                     else

@@ -306,6 +306,9 @@ internal class AudioVoiceAndWidgetDelegate(
       safeFlashcardFrontPrompt = WidgetSummaryCache.scrubSafeFlashcardPrompt(safePrompt),
       lanMeshStatus = if (state.isLanSyncing) "Syncing" else prev.lanMeshStatus,
       pairedPeerCount = prev.pairedPeerCount,
+      flowShieldActive = prev.flowShieldActive,
+      flowShieldMinutes = prev.flowShieldMinutes,
+      flowShieldLabel = prev.flowShieldLabel,
       updatedAtUtcMs = System.currentTimeMillis()
     )
     WidgetSummaryCache.saveSummary(appCtx, immediateSummary)

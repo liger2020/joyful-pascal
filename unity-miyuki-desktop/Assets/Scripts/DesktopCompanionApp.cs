@@ -102,6 +102,7 @@ namespace JoyfulPascal.Desktop
         public MoodWeatherEngineService MoodWeatherService { get; private set; }
         public LanternGuardrailsService LanternGuardrailsService { get; private set; }
         public GentleSenseFatigueService GentleSenseService { get; private set; }
+        public DeepWorkFlowGuardianService FlowGuardianService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -160,6 +161,7 @@ namespace JoyfulPascal.Desktop
             MoodWeatherService?.Tick(dt);
             LanternGuardrailsService?.Tick(dt);
             GentleSenseService?.Tick(dt);
+            FlowGuardianService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -386,6 +388,23 @@ namespace JoyfulPascal.Desktop
                     (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
                     (bridge != null && bridge.IsGroupDanceActive) ||
                     (StoryController != null && StoryController.IsStoryActive));
+            // Dual-slot desk warmth coordinator so F4 (Gentle Sense) and C2 (Flow Guardian) compose cleanly without clobbering.
+            bool f4WarmActive = false;
+            Color f4WarmTint = Color.white;
+            bool c2WarmActive = false;
+            Color c2WarmTint = Color.white;
+            Action applyCoordinatedWarmth = () =>
+            {
+                if (!f4WarmActive && !c2WarmActive)
+                {
+                    bridge?.SetGentleWarmthTint(1f, 1f, 1f, false);
+                    return;
+                }
+                float r = Mathf.Clamp((f4WarmActive ? f4WarmTint.r : 1f) * (c2WarmActive ? c2WarmTint.r : 1f), 0.82f, 1.18f);
+                float g = Mathf.Clamp((f4WarmActive ? f4WarmTint.g : 1f) * (c2WarmActive ? c2WarmTint.g : 1f), 0.82f, 1.18f);
+                float b = Mathf.Clamp((f4WarmActive ? f4WarmTint.b : 1f) * (c2WarmActive ? c2WarmTint.b : 1f), 0.82f, 1.18f);
+                bridge?.SetGentleWarmthTint(r, g, b, true);
+            };
             GentleSenseService = new GentleSenseFatigueService(
                 Storage,
                 _windowAdapter,
@@ -393,10 +412,45 @@ namespace JoyfulPascal.Desktop
                 clock,
                 isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
                 isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd,
-                onWarmthTintChanged: (r, g, b, active) => bridge?.SetGentleWarmthTint(r, g, b, active));
+                onWarmthTintChanged: (r, g, b, active) =>
+                {
+                    f4WarmActive = active;
+                    f4WarmTint = active ? new Color(r, g, b, 1f) : Color.white;
+                    applyCoordinatedWarmth();
+                });
             MoodWeatherService.SetOptionalBiometricSource(GentleSenseService);
             FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
             PushToTalkController.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
+            Func<bool> isPerformanceStageActive = () =>
+                (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
+                (bridge != null && bridge.IsGroupDanceActive) ||
+                (StoryController != null && StoryController.IsStoryActive) ||
+                (SingingService != null && SingingService.IsSinging);
+            FlowGuardianService = new DeepWorkFlowGuardianService(
+                Storage,
+                ScreenCaptureProvider as IForegroundWindowMetadataProvider,
+                McpBridgeService,
+                SoundscapeMixer,
+                bridge,
+                GentleSenseService,
+                PomodoroController,
+                WindowsWidgetSummaryService,
+                ambientHearth: null,
+                eventBus: eventBus,
+                clock: clock,
+                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd,
+                isDanceOrSpeechProbe: () => isPerformanceStageActive() || (VoiceManager != null && VoiceManager.IsSpeaking),
+                isPerformanceStageProbe: isPerformanceStageActive,
+                onWarmthTintChanged: (r, g, b, active) =>
+                {
+                    c2WarmActive = active;
+                    c2WarmTint = active ? new Color(r, g, b, 1f) : Color.white;
+                    applyCoordinatedWarmth();
+                });
+            LanMeshSyncService.FlowShieldExportHandler = () => FlowGuardianService.ExportFlowShieldJson();
+            LanMeshSyncService.FlowShieldMergeHandler = remoteJson => FlowGuardianService.MergeRemoteFlowShieldJson(remoteJson, publishEvents: false);
+            LanMeshSyncService.FlowShieldChangedMainThreadCallback = () => FlowGuardianService.PublishLatestStateSnapshot();
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -451,6 +505,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(MoodWeatherService);
             Context.RegisterService(LanternGuardrailsService);
             Context.RegisterService(GentleSenseService);
+            Context.RegisterService(FlowGuardianService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -650,6 +705,9 @@ namespace JoyfulPascal.Desktop
                 LanMeshSyncService.WellbeingStateExportHandler = null;
                 LanMeshSyncService.WellbeingStateMergeHandler = null;
                 LanMeshSyncService.WellbeingStateChangedMainThreadCallback = null;
+                LanMeshSyncService.FlowShieldExportHandler = null;
+                LanMeshSyncService.FlowShieldMergeHandler = null;
+                LanMeshSyncService.FlowShieldChangedMainThreadCallback = null;
             }
             if (FullDuplexVoiceService != null) FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = null;
             if (PushToTalkController != null) PushToTalkController.OnUtterancePcmCapturedForAnalysis = null;
@@ -657,6 +715,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(LanMeshSyncService);
             DisposeSafe(LongevityService);
             DisposeSafe(LanternGuardrailsService);
+            DisposeSafe(FlowGuardianService);
             DisposeSafe(GentleSenseService);
             DisposeSafe(MoodWeatherService);
             DisposeSafe(SocraticDebateService);

@@ -203,7 +203,7 @@ class MainScreenViewModel(
   )
 
   val moodWeather = MoodWeatherDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
-  val wellnessSafety = WellnessAndSafetyCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, geminiNanoEngine = geminiNanoEngine, moodWeather = moodWeather, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" })
+  val wellnessSafety = WellnessAndSafetyCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, geminiNanoEngine = geminiNanoEngine, moodWeather = moodWeather, soundscapeEngine = soundscapeEngine, appContext = application.applicationContext, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isDanceOrSpeechActiveProvider = { val s = _uiState.value; s.isGroupDanceActive || s.isVrmaDancePlaying || s.isDancePracticeActive || s.isSpeaking || s.singingState.isSinging || s.storyState.isActive }, isPerformanceStageActiveProvider = { val s = _uiState.value; s.isGroupDanceActive || s.isVrmaDancePlaying || s.isDancePracticeActive || s.singingState.isSinging || s.storyState.isActive }, currentActivityProvider = { _uiState.value.activeActivity }, onRequestActivity = { setActivity(it) })
 
   private val voiceManager = VoiceAndLipSyncManager(
     context = application.applicationContext,
@@ -1055,7 +1055,7 @@ class MainScreenViewModel(
     val clean = MiyukiBridgeScriptBuilder.VALID_ACTIVITIES.firstOrNull { normalizeToken(it) == norm } ?: "SeatedIdle"
     hasExplicitActivity = true
     if (clean == "AsmrHeadRest") { interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); cinemaStudio.stopPreview(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
-    moodWeather.setAsmrActive(clean == "AsmrHeadRest")
+    moodWeather.setAsmrActive(clean == "AsmrHeadRest"); wellnessSafety.onAsmrModeChanged(clean == "AsmrHeadRest")
     _uiState.update { it.copy(activeActivity = clean) }
     viewportController.setActivity(clean)
   }

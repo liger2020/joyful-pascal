@@ -62,5 +62,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Round 2 (#23 / F4) Gentle Sense Fatigue Guardian card inside Settings -> Voice & Desktop tab
         public GentleSenseUiView GentleSenseView;
+
+        // Round 3 (#14 / C2) Deep-Work Flow Guardian card inside Environment & Soundscape modal
+        public FlowGuardianUiView FlowGuardianView;
     }
 }

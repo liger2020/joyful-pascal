@@ -137,6 +137,9 @@ namespace JoyfulPascal.Desktop.Core
         public bool soundscapePlaying;
         public string lanMeshStatus = "Idle";
         public int pairedPeerCount;
+        public bool flowShieldActive;
+        public int flowShieldMinutes;
+        public string flowShieldLabel = "Disarmed";
         public long updatedAtUtcMs;
 
         public WindowsWidgetSummaryDto Clone()
@@ -154,6 +157,9 @@ namespace JoyfulPascal.Desktop.Core
                 soundscapePlaying = soundscapePlaying,
                 lanMeshStatus = lanMeshStatus,
                 pairedPeerCount = pairedPeerCount,
+                flowShieldActive = flowShieldActive,
+                flowShieldMinutes = flowShieldMinutes,
+                flowShieldLabel = flowShieldLabel,
                 updatedAtUtcMs = updatedAtUtcMs
             };
         }
