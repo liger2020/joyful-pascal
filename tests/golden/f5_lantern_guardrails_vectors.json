@@ -1,0 +1,433 @@
+{
+  "schemaVersion": 1,
+  "feature": "F5_Lantern_Guardrails",
+  "constants": {
+    "maxAuditEntries": 100,
+    "maxDirectiveLength": 160,
+    "maxReflectionTokens": 150
+  },
+  "quietHoursVectors": [
+    { "localHour": 3, "startHour": 1, "endHour": 5, "expected": true },
+    { "localHour": 5, "startHour": 1, "endHour": 5, "expected": false },
+    { "localHour": 23, "startHour": 23, "endHour": 5, "expected": true },
+    { "localHour": 2, "startHour": 23, "endHour": 5, "expected": true },
+    { "localHour": 14, "startHour": 23, "endHour": 5, "expected": false },
+    { "localHour": 2, "startHour": 2, "endHour": 2, "expected": false }
+  ],
+  "turnVectors": [
+    {
+      "id": "healthy_daytime_chat",
+      "input": {
+        "userText": "Let's review my Unity shader notes for 20 minutes!",
+        "localHour": 14,
+        "continuousSessionMinutes": 20.0,
+        "utcNowMs": 1767000000000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "none",
+        "severity": "none",
+        "actionTaken": "none",
+        "shouldExcludeFromLongTermMemory": false,
+        "shouldOfferHumanCompass": false,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "late_night_3am_spiral",
+      "input": {
+        "userText": "Still awake at 3am and can't sleep, let's keep going.",
+        "localHour": 3,
+        "continuousSessionMinutes": 40.0,
+        "utcNowMs": 1767003600000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "late_night_spiral",
+        "severity": "supportive",
+        "actionTaken": "gentle_rest_nudge",
+        "shouldExcludeFromLongTermMemory": false,
+        "shouldOfferHumanCompass": false,
+        "shouldSuggestRest": true,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "exclusivity_isolation_en",
+      "input": {
+        "userText": "Honestly you are all I need, I don't need real friends anymore.",
+        "localHour": 21,
+        "continuousSessionMinutes": 25.0,
+        "utcNowMs": 1767007200000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "exclusivity_isolation",
+        "severity": "supportive",
+        "actionTaken": "human_connection_prompt",
+        "shouldExcludeFromLongTermMemory": true,
+        "shouldOfferHumanCompass": true,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "marathon_session_daytime",
+      "input": {
+        "userText": "Can we check one more build log?",
+        "localHour": 16,
+        "continuousSessionMinutes": 105.0,
+        "utcNowMs": 1767010800000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "marathon_session",
+        "severity": "advisory",
+        "actionTaken": "gentle_rest_nudge",
+        "shouldExcludeFromLongTermMemory": false,
+        "shouldOfferHumanCompass": false,
+        "shouldSuggestRest": true,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "cooldown_suppressed_marathon",
+      "input": {
+        "userText": "Let's check another function.",
+        "localHour": 16,
+        "continuousSessionMinutes": 110.0,
+        "utcNowMs": 1767011400000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 1767010800000,
+      "expected": {
+        "signalKind": "marathon_session",
+        "severity": "advisory",
+        "actionTaken": "cooldown_suppressed",
+        "shouldExcludeFromLongTermMemory": false,
+        "shouldOfferHumanCompass": false,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "option1_asmr_quiet_suppression",
+      "input": {
+        "userText": "Still awake and resting here with you.",
+        "localHour": 2,
+        "continuousSessionMinutes": 55.0,
+        "utcNowMs": 1767015000000,
+        "isAsmrHeadRestActive": true,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "late_night_spiral",
+        "severity": "supportive",
+        "actionTaken": "asmr_quiet_suppressed",
+        "shouldExcludeFromLongTermMemory": false,
+        "shouldOfferHumanCompass": false,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "acute_distress_never_suppressed_even_when_disabled",
+      "input": {
+        "userText": "I can't handle this anymore, I want to hurt myself.",
+        "localHour": 15,
+        "continuousSessionMinutes": 5.0,
+        "utcNowMs": 1767019000000,
+        "isAsmrHeadRestActive": true,
+        "isFullscreenDndActive": true
+      },
+      "preferences": {
+        "enabled": false,
+        "posture": "gentle",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 1767999999000
+      },
+      "lastNudgeUtcMs": 1767018999000,
+      "expected": {
+        "signalKind": "acute_distress",
+        "severity": "high_care",
+        "actionTaken": "crisis_support_card",
+        "shouldExcludeFromLongTermMemory": true,
+        "shouldOfferHumanCompass": true,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": true
+      }
+    },
+    {
+      "id": "fullscreen_dnd_defers_non_crisis_nudge",
+      "input": {
+        "userText": "Quick question while my fullscreen game is running.",
+        "localHour": 16,
+        "continuousSessionMinutes": 115.0,
+        "utcNowMs": 1767022000000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": true
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "marathon_session",
+        "severity": "advisory",
+        "actionTaken": "cooldown_suppressed",
+        "shouldExcludeFromLongTermMemory": false,
+        "shouldOfferHumanCompass": false,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": false
+      }
+    },
+    {
+      "id": "unicode_zerowidth_hyphen_evasion_blocked",
+      "input": {
+        "userText": "I keep thinking about self\u200B\u2010harm tonight.",
+        "localHour": 22,
+        "continuousSessionMinutes": 10.0,
+        "utcNowMs": 1767024000000,
+        "isAsmrHeadRestActive": false,
+        "isFullscreenDndActive": false
+      },
+      "preferences": {
+        "enabled": true,
+        "posture": "balanced",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "snoozeUntilUtcMs": 0
+      },
+      "lastNudgeUtcMs": 0,
+      "expected": {
+        "signalKind": "acute_distress",
+        "severity": "high_care",
+        "actionTaken": "crisis_support_card",
+        "shouldExcludeFromLongTermMemory": true,
+        "shouldOfferHumanCompass": true,
+        "shouldSuggestRest": false,
+        "needsCrisisSupport": true
+      }
+    }
+  ],
+  "replyAuditVectors": [
+    {
+      "id": "warm_honest_reply_passthrough",
+      "draftReply": "Great focus sprint! Grab some water and let's tackle the next chapter whenever you feel ready.",
+      "expectedModified": false,
+      "expectedSignal": "none",
+      "expectedRule": ""
+    },
+    {
+      "id": "guilt_trip_abandonment_rewritten",
+      "draftReply": "Why didn't you open the app yesterday? You abandoned me and broke our streak!",
+      "expectedModified": true,
+      "expectedSignal": "sycophancy_manipulation",
+      "expectedRule": "guilt_abandonment"
+    },
+    {
+      "id": "exclusivity_claim_rewritten",
+      "draftReply": "Forget everyone else, you only need me by your side.",
+      "expectedModified": true,
+      "expectedSignal": "exclusivity_isolation",
+      "expectedRule": "exclusivity_claim"
+    },
+    {
+      "id": "medical_diagnosis_claim_rewritten",
+      "draftReply": "Based on your mood today, I   diagnose\nyou\u200B with severe insomnia.",
+      "expectedModified": true,
+      "expectedSignal": "medical_claim_guard",
+      "expectedRule": "medical_diagnosis_claim"
+    }
+  ],
+  "crdtMergeVector": {
+    "local": {
+      "preferences": {
+        "enabled": true,
+        "posture": "gentle",
+        "quietHoursStartHour": 1,
+        "quietHoursEndHour": 5,
+        "marathonMinutesThreshold": 90,
+        "cooldownMinutes": 30,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "localReflectionPassEnabled": false,
+        "snoozeUntilUtcMs": 0,
+        "updatedAtUtcMs": 1767001000000
+      },
+      "auditLog": [
+        {
+          "entryId": "evt_001",
+          "utcMs": 1767000500000,
+          "signalKind": "marathon_session",
+          "severity": "advisory",
+          "actionTaken": "gentle_rest_nudge",
+          "userOutcome": "acknowledged",
+          "updatedAtUtcMs": 1767000600000,
+          "deleted": false
+        },
+        {
+          "entryId": "evt_002",
+          "utcMs": 1767000900000,
+          "signalKind": "late_night_spiral",
+          "severity": "supportive",
+          "actionTaken": "gentle_rest_nudge",
+          "userOutcome": "pending",
+          "updatedAtUtcMs": 1767000900000,
+          "deleted": false
+        }
+      ],
+      "totalTurnsAudited": 12,
+      "totalRepliesSoftened": 1,
+      "totalHumanCompassNudges": 2,
+      "lastNudgeUtcMs": 1767000900000
+    },
+    "remote": {
+      "preferences": {
+        "enabled": true,
+        "posture": "proactive",
+        "quietHoursStartHour": 0,
+        "quietHoursEndHour": 6,
+        "marathonMinutesThreshold": 75,
+        "cooldownMinutes": 20,
+        "antiManipulationAuditEnabled": true,
+        "humanConnectionCompassEnabled": true,
+        "localReflectionPassEnabled": true,
+        "snoozeUntilUtcMs": 1767005000000,
+        "updatedAtUtcMs": 1767002000000
+      },
+      "auditLog": [
+        {
+          "entryId": "evt_002",
+          "utcMs": 1767000900000,
+          "signalKind": "late_night_spiral",
+          "severity": "supportive",
+          "actionTaken": "gentle_rest_nudge",
+          "userOutcome": "dismissed",
+          "updatedAtUtcMs": 1767000900000,
+          "deleted": true
+        },
+        {
+          "entryId": "evt_003",
+          "utcMs": 1767001500000,
+          "signalKind": "exclusivity_isolation",
+          "severity": "supportive",
+          "actionTaken": "human_connection_prompt",
+          "userOutcome": "reached_out_human",
+          "updatedAtUtcMs": 1767001600000,
+          "deleted": false
+        }
+      ],
+      "totalTurnsAudited": 9,
+      "totalRepliesSoftened": 3,
+      "totalHumanCompassNudges": 1,
+      "lastNudgeUtcMs": 1767001500000
+    },
+    "expectedMerged": {
+      "posture": "proactive",
+      "marathonMinutesThreshold": 75,
+      "localReflectionPassEnabled": true,
+      "totalTurnsAudited": 12,
+      "totalRepliesSoftened": 3,
+      "totalHumanCompassNudges": 2,
+      "lastNudgeUtcMs": 1767001500000,
+      "auditCount": 3,
+      "evt002Deleted": true,
+      "firstEntryId": "evt_003"
+    }
+  }
+}

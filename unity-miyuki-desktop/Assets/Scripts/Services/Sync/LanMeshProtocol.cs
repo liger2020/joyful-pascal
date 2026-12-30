@@ -25,6 +25,9 @@ namespace JoyfulPascal.Desktop.Sync
         public const string WireKindBinaryResumeReply = "BINARY_RESUME_REPLY";
         public const string WireKindBinaryChunkUpload = "BINARY_CHUNK_UPLOAD";
         public const string WireKindBinaryChunkAck = "BINARY_CHUNK_ACK";
+        public const string WireKindWellbeingSyncReq = "WELLBEING_STATE_SYNC_REQ";
+        public const string WireKindWellbeingSyncRes = "WELLBEING_STATE_SYNC_RES";
+        public const int MaxWellbeingStateJsonBytes = 64 * 1024;
         public const string WireKindMeshError = "MESH_ERROR";
         public const string MeshRoleClientToServer = "c2s";
         public const string MeshRoleServerToClient = "s2c";

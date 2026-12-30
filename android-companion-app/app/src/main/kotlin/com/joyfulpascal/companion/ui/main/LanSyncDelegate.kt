@@ -49,6 +49,7 @@ internal class LanSyncDelegate(
   private val debate: SocraticDebateDelegate,
   private val scrapbook: LivingScrapbookDelegate,
   private val choreographyCoach: ChoreographyCoachDelegate? = null,
+  private val wellnessSafety: WellnessAndSafetyCoordinatorDelegate? = null,
   private val viewportController: VrmViewportController,
   private val uiState: MutableStateFlow<CompanionUiState>,
   private val onSyncWidgetSummaryCache: () -> Unit,
@@ -168,6 +169,12 @@ internal class LanSyncDelegate(
         }
         result.onSuccess { syncRes ->
           hydrateAfterSyncSuccess(syncRes)
+          wellnessSafety?.let { ws ->
+            runCatching {
+              val mergedWb = meshClient.syncWellbeingStateWithPeer(peer, ws.lanternGuardrails.exportStateJson()).getOrNull()
+              if (!mergedWb.isNullOrBlank()) ws.lanternGuardrails.mergeRemoteStateJson(mergedWb)
+            }
+          }
           _meshState.update { it.copy(isMeshSyncing = false, meshStatusText = "Mesh sync complete: ${syncRes.report.toSummaryString()}") }
         }.onFailure { err ->
           if (err is CancellationException) throw err

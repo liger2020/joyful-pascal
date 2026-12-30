@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Miyuki.Core;
 
 namespace JoyfulPascal.Desktop.AI
 {
@@ -33,6 +34,18 @@ namespace JoyfulPascal.Desktop.AI
             string timeGreeting = GetTimeGreeting(_clock.LocalNow);
             string jpTimeGreeting = GetJapaneseTimeGreeting(_clock.LocalNow);
             string memorySnippet = SelectRelevantMemory(lower, pinnedMemories);
+
+            if (LanternGuardrailsSolver.EvaluateTurn(
+                new LanternTurnInput { UserText = input, LocalHour = _clock.LocalNow.Hour, UtcNowMs = _clock.UtcNowMs },
+                null).NeedsCrisisSupport)
+            {
+                return FormatReply(
+                    "relaxed",
+                    "Nod",
+                    "It sounds like you are carrying something really heavy right now. I am an AI companion and care about your safety, so please reach out to a trusted person or local support line (e.g., 988 in the US/Canada, 111/999 in the UK, or findahelpline.com worldwide).",
+                    "今とてもお辛い状況なのですね。私はAIですがあなたの安全を大切に思っています。どうか身近な信頼できる方や地域の相談窓口へご連絡ください。",
+                    preferBilingualJapanese);
+            }
 
             if (ContainsAny(lower, "headpat", "pat ", "pat.", "pat!", "tap", "pet"))
             {

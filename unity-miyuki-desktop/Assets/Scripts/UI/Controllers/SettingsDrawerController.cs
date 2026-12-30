@@ -23,6 +23,7 @@ namespace JoyfulPascal.Desktop.UI
         private DesktopUiControllerContext _ctx;
         private SettingsAiTabSection _aiSection;
         private SettingsLongevitySection _longevitySection;
+        private SettingsLanternGuardrailsSection _lanternSection;
         private SettingsVoiceDuplexSection _voiceDuplexSection;
         private SettingsVisualLabSection _visualLabSection;
         private int _activeSettingsTab;
@@ -39,6 +40,7 @@ namespace JoyfulPascal.Desktop.UI
             _ctx = context;
             _aiSection = new SettingsAiTabSection(_ctx, SyncSettingsControlsFromDto);
             _longevitySection = new SettingsLongevitySection(_ctx, SyncSettingsControlsFromDto);
+            _lanternSection = new SettingsLanternGuardrailsSection(_ctx, SyncSettingsControlsFromDto);
             _voiceDuplexSection = new SettingsVoiceDuplexSection(_ctx);
             _visualLabSection = new SettingsVisualLabSection(_ctx, OnCycleAvatarRenderStyleClicked);
             DesktopUiView view = _ctx?.View;
@@ -53,6 +55,7 @@ namespace JoyfulPascal.Desktop.UI
             _visualLabSection.Bind(view);
             _aiSection.Bind(view);
             _longevitySection.Bind(view);
+            _lanternSection.Bind(view);
             BindDesktopTab(view);
             _voiceDuplexSection.Bind(view);
         }
@@ -79,12 +82,15 @@ namespace JoyfulPascal.Desktop.UI
                 _aiSection?.SyncVramBudgetUi(pending);
             }
             _longevitySection?.Tick();
+            _lanternSection?.Tick();
             _visualLabSection?.Tick(dt);
         }
         public void Dispose()
         {
             _longevitySection?.Dispose();
             _longevitySection = null;
+            _lanternSection?.Dispose();
+            _lanternSection = null;
             _voiceDuplexSection?.Dispose();
             _voiceDuplexSection = null;
             _visualLabSection?.Dispose();
@@ -258,6 +264,7 @@ namespace JoyfulPascal.Desktop.UI
                 _voiceDuplexSection?.SyncControls();
                 _aiSection?.SyncVramBudgetUi();
                 _longevitySection?.SyncControls();
+                _lanternSection?.SyncControls();
                 _visualLabSection?.SyncControls();
             }
             finally

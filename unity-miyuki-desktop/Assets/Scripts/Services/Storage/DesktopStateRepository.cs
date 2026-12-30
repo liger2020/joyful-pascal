@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Sync;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.Storage
@@ -17,7 +18,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -43,6 +44,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string ScrapbookStateFileName = "scrapbook_state.dat";
         public const string ChoreographyCoachStateFileName = "choreography_coach.dat";
         public const string LanMeshPeersFileName = "lan_mesh_peers.dat";
+        public const string LanternGuardrailsFileName = "lantern_guardrails.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -79,7 +81,8 @@ namespace JoyfulPascal.Desktop.Storage
             WardrobeStudioStateFileName,
             SocraticDebateStateFileName,
             ScrapbookStateFileName,
-            ChoreographyCoachStateFileName
+            ChoreographyCoachStateFileName,
+            LanternGuardrailsFileName
         };
 
         private readonly object _gate = new object();
@@ -1003,6 +1006,32 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(WatchAlongSettingsFileName, safe);
+            }
+        }
+
+        public LanternGuardrailsState LoadLanternGuardrailsState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(LanternGuardrailsFileName, out LanternGuardrailsState loaded) && loaded != null)
+                {
+                    loaded.Sanitize();
+                    return loaded;
+                }
+
+                var fresh = new LanternGuardrailsState();
+                fresh.Sanitize();
+                return fresh;
+            }
+        }
+
+        public void SaveLanternGuardrailsState(LanternGuardrailsState state)
+        {
+            LanternGuardrailsState safe = state != null ? state.Clone() : new LanternGuardrailsState();
+            safe.Sanitize();
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(LanternGuardrailsFileName, safe);
             }
         }
 

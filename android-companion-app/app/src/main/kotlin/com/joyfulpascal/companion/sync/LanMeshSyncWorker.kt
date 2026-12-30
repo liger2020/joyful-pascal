@@ -10,9 +10,13 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.joyfulpascal.companion.ai.LanternGuardrailsSolver
+import com.joyfulpascal.companion.ai.LanternGuardrailsState
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * Roadmap #12 (U18): Wi-Fi-only, battery-respecting background Encrypted LAN CRDT Mesh sync worker.
@@ -77,6 +81,17 @@ class LanMeshSyncWorker(
       if (res.isSuccess) {
         val synced = res.getOrThrow()
         repo.applyMergedSyncBundleWithLocalCatchup(synced.mergedBundle, localBundle)
+        runCatching {
+          val wbJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+          val localWb = repo.loadLanternGuardrailsState()
+          val mergedWbRaw = client.syncWellbeingStateWithPeer(peer, wbJson.encodeToString(localWb)).getOrNull()
+          if (!mergedWbRaw.isNullOrBlank() &&
+            mergedWbRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_WELLBEING_STATE_JSON_BYTES
+          ) {
+            val remoteWb = wbJson.decodeFromString<LanternGuardrailsState>(mergedWbRaw)
+            repo.mergeAndSaveLanternGuardrailsState(remoteWb)
+          }
+        }
         syncedPeerWatermarks[peer.peerId] = synced.mergedBundle.crdtSyncMeta?.hlcUtcMs ?: System.currentTimeMillis()
         anySuccess = true
       }

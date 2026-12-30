@@ -100,6 +100,7 @@ namespace JoyfulPascal.Desktop
         public CreatorModPackService CreatorModPackService { get; private set; }
         public LookDevShaderLabService LookDevShaderLabService { get; private set; }
         public MoodWeatherEngineService MoodWeatherService { get; private set; }
+        public LanternGuardrailsService LanternGuardrailsService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -156,6 +157,7 @@ namespace JoyfulPascal.Desktop
             LanMeshSyncService?.Tick(dt);
             LongevityService?.Tick(dt);
             MoodWeatherService?.Tick(dt);
+            LanternGuardrailsService?.Tick(dt);
         }
 
         private void OnApplicationQuit()
@@ -308,6 +310,16 @@ namespace JoyfulPascal.Desktop
             McpBridgeService = new LocalMcpBridgeService();
             LanQrSyncService = new LanQrSyncService();
             LanMeshSyncService = new LanContinuousMeshSyncService(Storage, eventBus, clock);
+            LanternGuardrailsService = new LanternGuardrailsService(
+                Storage,
+                LlmProvider,
+                eventBus,
+                clock,
+                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
+            LanMeshSyncService.WellbeingStateExportHandler = () => LanternGuardrailsService.ExportStateJson();
+            LanMeshSyncService.WellbeingStateMergeHandler = remoteJson => LanternGuardrailsService.MergeRemoteStateJson(remoteJson, publishEvents: false);
+            LanMeshSyncService.WellbeingStateChangedMainThreadCallback = () => LanternGuardrailsService.PublishLatestStateSnapshot();
             LanQrSyncService.QrUriEnricher = (baseUri, sid) => LanMeshSyncService.EnrichQrUriWithMeshHints(baseUri, sid);
             LanQrSyncService.OnPairingSyncSucceeded = (sid, masterKey, remoteIp) =>
                 LanMeshSyncService.EnrollFromCompletedQrPairing(sid, masterKey, remoteIp, autoStartListener: true);
@@ -317,6 +329,7 @@ namespace JoyfulPascal.Desktop
             MixamoFbxImportService = new MixamoFbxImportService(bridge?.DanceController);
             CharacterRosterService = new CharacterRosterService(Storage, eventBus, clock, storageRoot, AvatarLoader, SoundscapeMixer);
             GroupChatDirectorService = new GroupChatDirectorService(CharacterRosterService, Storage, LlmProvider, VoiceManager, eventBus, clock);
+            GroupChatDirectorService.AttachLanternGuardrails(LanternGuardrailsService);
             ScreenCaptureProvider = ScreenCaptureOverrideForTests ?? new Win32ScreenCaptureProvider();
             RagStudyService = new LocalRagStudyService(Storage, LlmProvider, eventBus, clock, VramBudgetScheduler);
             WatchAlongService = new WatchAlongVlmService(
@@ -423,6 +436,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(LivingPhotoWallService);
             Context.RegisterService(LookDevShaderLabService);
             Context.RegisterService(MoodWeatherService);
+            Context.RegisterService(LanternGuardrailsService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -617,7 +631,15 @@ namespace JoyfulPascal.Desktop
                 Context.Bridge.BindExternalRhythmClockProvider(null);
             }
 
+            if (LanMeshSyncService != null)
+            {
+                LanMeshSyncService.WellbeingStateExportHandler = null;
+                LanMeshSyncService.WellbeingStateMergeHandler = null;
+                LanMeshSyncService.WellbeingStateChangedMainThreadCallback = null;
+            }
+            DisposeSafe(LanMeshSyncService);
             DisposeSafe(LongevityService);
+            DisposeSafe(LanternGuardrailsService);
             DisposeSafe(MoodWeatherService);
             DisposeSafe(SocraticDebateService);
             DisposeSafe(StudyTriviaService);
@@ -644,7 +666,6 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(GroupChatDirectorService);
             DisposeSafe(CharacterRosterService);
             DisposeSafe(WindowsWidgetSummaryService);
-            DisposeSafe(LanMeshSyncService);
             DisposeSafe(LanQrSyncService);
             DisposeSafe(SoundscapeMixer);
             DisposeSafe(PushToTalkController);

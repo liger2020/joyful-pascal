@@ -84,6 +84,7 @@ fun StudioBottomSheetModal(
   val cinemaState by viewModel.cinemaStudio.state.collectAsStateWithLifecycle()
   val studyVaultState by viewModel.studyCoachDelegate.vaultState.collectAsStateWithLifecycle()
   val lanMeshState by viewModel.lanSyncDelegate.meshState.collectAsStateWithLifecycle()
+  val lanternGuardrailsState by viewModel.wellnessSafety.lanternGuardrails.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -190,7 +191,19 @@ fun StudioBottomSheetModal(
           onDeleteQuickNote = viewModel::deleteAssistantQuickNote,
           onUndoAssistantAction = viewModel::undoAssistantAction,
           onUndoLastAssistantAction = viewModel::undoLastAssistantAction,
-          onToggleEcoLongevity = viewModel::setEcoLongevityMode
+          onToggleEcoLongevity = viewModel::setEcoLongevityMode,
+          lanternGuardrailsState = lanternGuardrailsState,
+          onToggleLanternEnabled = viewModel.wellnessSafety.lanternGuardrails::setEnabled,
+          onSelectLanternPosture = viewModel.wellnessSafety.lanternGuardrails::setPosture,
+          onToggleLanternAntiManipulation = viewModel.wellnessSafety.lanternGuardrails::setAntiManipulationAudit,
+          onToggleLanternHumanCompass = viewModel.wellnessSafety.lanternGuardrails::setHumanConnectionCompass,
+          onToggleLanternLocalReflection = viewModel.wellnessSafety.lanternGuardrails::setLocalReflectionPass,
+          onToggleLanternSnooze = viewModel.wellnessSafety.lanternGuardrails::toggleSnooze60m,
+          onCycleLanternQuietHours = viewModel.wellnessSafety.lanternGuardrails::cycleQuietHours,
+          onAdjustLanternMarathon = viewModel.wellnessSafety.lanternGuardrails::adjustMarathonMinutes,
+          onRecordLanternBreak = viewModel.wellnessSafety.lanternGuardrails::recordBreakTaken,
+          onRecordLanternReachedOut = viewModel.wellnessSafety.lanternGuardrails::recordReachedOutToHuman,
+          onClearLanternAuditLog = viewModel.wellnessSafety.lanternGuardrails::clearAuditLog
         )
         3 -> StudioSoundStoryDanceTab(
           state = state,

@@ -334,6 +334,7 @@ class MainScreenViewModel(
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }
   )
   val moodWeather = MoodWeatherDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
+  val wellnessSafety = WellnessAndSafetyCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, geminiNanoEngine = geminiNanoEngine)
   val debate = SocraticDebateDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, ragStudyEngine = ragStudyEngine,
     geminiNanoEngine = geminiNanoEngine, viewportController = viewportController, voiceManager = voiceManager, uiState = _uiState,
@@ -370,7 +371,7 @@ class MainScreenViewModel(
   internal val lanSyncDelegate = LanSyncDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, lanSyncClient = lanSyncClient,
     storyEngine = storyEngine, ragStudyEngine = ragStudyEngine, bondDelegate = bondDelegate, photoWall = photoWall,
-    wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, choreographyCoach = choreographyCoach,
+    wardrobe = wardrobe, debate = debate, scrapbook = scrapbook, choreographyCoach = choreographyCoach, wellnessSafety = wellnessSafety,
     viewportController = viewportController, uiState = _uiState,
     onSyncWidgetSummaryCache = ::syncWidgetSummaryCache, appContext = application.applicationContext
   )
@@ -420,7 +421,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(isGroupDanceActive = false) }
     }
     viewportController.onSnapshotCapturedListener = { payload -> onSnapshotPayloadReceived(payload) }
-    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
+    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); wellnessSafety.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
     viewportController.onArWalkStateChangedListener = { st, x, z -> interactivePlay.onArWalkStateChanged(st, x, z) }
 
     viewModelScope.launch(ioDispatcher) {
@@ -685,7 +686,8 @@ class MainScreenViewModel(
     val snapshotHistory = _uiState.value.messages
     val snapshotMemories = scrapbook.filterUnredactedPinned(_uiState.value.pinnedMemories, _uiState.value.memoryBlocks)
     val snapshotSettings = _uiState.value.settings
-    val companionStateContextLine = bondDelegate.formatLlmContextLine()
+    val turnCtx = wellnessSafety.composeTurnContextLine(bondDelegate.formatLlmContextLine(), trimmed, _uiState.value.activeActivity == "AsmrHeadRest", isTouchAction)
+    val companionStateContextLine = turnCtx.contextLine
     val snapshotImageBitmap = if (!isTouchAction) _uiState.value.attachedStudyImageBitmap else null
     val useRagContext = _uiState.value.ragChatContextEnabled && !isTouchAction
     if (!isTouchAction) bondDelegate.recordInteraction("chat")
@@ -747,6 +749,7 @@ class MainScreenViewModel(
           if (snapshotSettings.ttsEnabled && _uiState.value.settings.ttsEnabled && parsed.cleanText.isNotEmpty()) {
             val completedSentences = sentenceExtractor.consumeCompleted(parsed.cleanText)
             for (sentence in completedSentences) {
+              if (!wellnessSafety.isStreamingSentenceAllowedForTts(sentence, turnCtx.evaluation)) continue
               voiceManager.enqueueSentence(
                 text = sentence,
                 rate = snapshotSettings.speechRate,
@@ -802,6 +805,8 @@ class MainScreenViewModel(
         }
 
         streamCompletedNormally = true
+        val audited = wellnessSafety.auditAssistantReplyAsync(currentCleanText, turnCtx.evaluation)
+        if (audited.wasModified || audited.needsCrisisSupport) { currentCleanText = audited.text; if (audited.needsCrisisSupport) { currentEmotion = "relaxed"; currentGesture = "Nod"; viewportController.setExpression("relaxed") }; voiceManager.stopSpeaking(); sentenceExtractor.reset(); startedStreamingTts = false }
 
         val completedMsg = ChatMessage(
           id = assistantMsgId,
@@ -830,7 +835,7 @@ class MainScreenViewModel(
           )
         }
 
-        if (!isTouchAction) {
+        if (!isTouchAction && !audited.wasModified && !audited.needsCrisisSupport) {
           var turnTaint = if (ragContextChunks.isNotEmpty()) AssistantTaintContext.fromRag("${ragContextChunks.size} RAG study chunk(s)") else AssistantTaintContext.Clean
           if (snapshotImageBitmap != null) turnTaint = AssistantTaintContext.combine(turnTaint, AssistantTaintContext.fromWatchAlong("Attached study image"))
           if (trimmed.contains("<untrusted_memory_context>", ignoreCase = true)) turnTaint = AssistantTaintContext.combine(turnTaint, AssistantTaintContext.fromExternalMcp("Story continuation memory context"))
@@ -875,10 +880,11 @@ class MainScreenViewModel(
                 )
               }
             } else {
+              val safePartialText = wellnessSafety.auditAssistantReplySync(currentCleanText, turnCtx.evaluation).text
               val partialMsg = ChatMessage(
                 id = assistantMsgId,
                 role = MessageRole.ASSISTANT,
-                text = currentCleanText,
+                text = safePartialText,
                 emotion = currentEmotion,
                 gesture = currentGesture,
                 timestampMs = placeholderAssistant.timestampMs,
@@ -1301,7 +1307,7 @@ class MainScreenViewModel(
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel(); lanSyncDelegate.cancelJobs()
-    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs(); arDepthContact.dispose()
+    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs(); wellnessSafety.cancelJobs(); arDepthContact.dispose()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null; viewportController.onVrmaDanceErrorListener = null

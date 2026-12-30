@@ -83,6 +83,9 @@ namespace JoyfulPascal.Desktop.Sync
         public int BinaryChunksTransferred { get { lock (_stateLock) return _binaryChunksTransferred; } }
         public string ActiveTransferSummary { get { lock (_stateLock) return _activeTransferSummary; } }
         public bool IsBinaryTransferInProgress => Volatile.Read(ref _activeBinaryUploads) > 0;
+        public Func<string, string> WellbeingStateMergeHandler { get; set; }
+        public Func<string> WellbeingStateExportHandler { get; set; }
+        public Action WellbeingStateChangedMainThreadCallback { get; set; }
 
         public int ActivePeerCount
         {
@@ -507,6 +510,69 @@ namespace JoyfulPascal.Desktop.Sync
             catch (Exception ex)
             {
                 return (false, null, ex.Message);
+            }
+        }
+
+        public async Task<(bool Ok, string MergedJson, string Error)> SyncWellbeingStateAsClientAsync(
+            string peerId,
+            byte[] longTermKey32,
+            string host,
+            int port,
+            string localStateJson,
+            CancellationToken ct = default)
+        {
+            if (!LanMeshProtocol.IsSafePeerId(peerId)) return (false, string.Empty, "Invalid peerId.");
+            if (!LanIpValidator.TryParseAllowedAddress(host, out IPAddress addr)) return (false, string.Empty, "Blocked non-private LAN host.");
+            if (port < 1 || port > 65535) return (false, string.Empty, "Invalid port.");
+
+            try
+            {
+                using var tcp = new TcpClient();
+                await ConnectWithTimeoutAsync(tcp, addr, port, 5000, ct).ConfigureAwait(false);
+                using NetworkStream stream = tcp.GetStream();
+
+                (bool hsOk, byte[] encKey, byte[] macKey, string hsErr) =
+                    await PerformClientHandshakeAsync(stream, peerId, longTermKey32, ct).ConfigureAwait(false);
+                if (!hsOk) return (false, string.Empty, hsErr);
+
+                var seenNonces = new HashSet<string>(StringComparer.Ordinal);
+                string payloadJson = string.IsNullOrWhiteSpace(localStateJson)
+                    ? (WellbeingStateExportHandler != null ? WellbeingStateExportHandler() : "{}")
+                    : localStateJson;
+                if (Encoding.UTF8.GetByteCount(payloadJson) > LanMeshProtocol.MaxWellbeingStateJsonBytes)
+                {
+                    return (false, string.Empty, "Local wellbeing payload exceeded 64 KB cap.");
+                }
+                Dictionary<string, object> reqFrame = LanMeshProtocol.EncryptV3Frame(
+                    encKey, macKey, LanMeshProtocol.WireKindWellbeingSyncReq, peerId, _clock.UtcNowMs,
+                    payloadJson, LanMeshProtocol.MeshRoleClientToServer);
+                await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(reqFrame, false), ct).ConfigureAwait(false);
+
+                string resJson = await LanSyncCrypto.ReadFramedUtf8Async(stream, ct).ConfigureAwait(false);
+                if (!MiniJson.TryDeserialize(resJson, out object resObj, out _) || resObj is not Dictionary<string, object> resDict)
+                {
+                    return (false, string.Empty, "Malformed WELLBEING_STATE_SYNC_RES JSON.");
+                }
+                if (!LanMeshProtocol.TryDecryptV3Frame(
+                    resDict, encKey, macKey, LanMeshProtocol.WireKindWellbeingSyncRes, peerId, _clock.UtcNowMs, seenNonces,
+                    out string mergedPlain, out string decErr, expectedRole: LanMeshProtocol.MeshRoleServerToClient))
+                {
+                    return (false, string.Empty, decErr);
+                }
+                if (Encoding.UTF8.GetByteCount(mergedPlain ?? string.Empty) > LanMeshProtocol.MaxWellbeingStateJsonBytes)
+                {
+                    return (false, string.Empty, "Remote wellbeing payload exceeded 64 KB cap.");
+                }
+                string finalMerged = WellbeingStateMergeHandler != null
+                    ? WellbeingStateMergeHandler(mergedPlain)
+                    : mergedPlain;
+                Action notify = WellbeingStateChangedMainThreadCallback;
+                if (notify != null) _mainThreadQueue.Enqueue(notify);
+                return (true, finalMerged, string.Empty);
+            }
+            catch (Exception ex)
+            {
+                return (false, string.Empty, ex.Message);
             }
         }
 
@@ -995,6 +1061,33 @@ namespace JoyfulPascal.Desktop.Sync
                             MiniJson.Serialize(ackBody, false), LanMeshProtocol.MeshRoleServerToClient);
                         await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(ackFrame, false), sessionCts.Token).ConfigureAwait(false);
                         if (!chunkOk) break;
+                    }
+                    else if (kind == LanMeshProtocol.WireKindWellbeingSyncReq)
+                    {
+                        if (!LanMeshProtocol.TryDecryptV3Frame(
+                            fDict, encKey, macKey, kind, peerId, _clock.UtcNowMs, sessionSeenNonces,
+                            out string remoteWellbeingJson, out _, expectedRole: LanMeshProtocol.MeshRoleClientToServer))
+                        {
+                            break;
+                        }
+                        if (Encoding.UTF8.GetByteCount(remoteWellbeingJson ?? string.Empty) > LanMeshProtocol.MaxWellbeingStateJsonBytes)
+                        {
+                            break;
+                        }
+                        if (!IsPeerSessionStillAuthorized(peerId, sessionLtkB64, out _)) break;
+
+                        Func<string, string> mergeHandler = WellbeingStateMergeHandler;
+                        Func<string> exportHandler = WellbeingStateExportHandler;
+                        string mergedWellbeingJson = mergeHandler != null
+                            ? mergeHandler(remoteWellbeingJson)
+                            : (exportHandler != null ? exportHandler() : "{}");
+
+                        Dictionary<string, object> wbResFrame = LanMeshProtocol.EncryptV3Frame(
+                            encKey, macKey, LanMeshProtocol.WireKindWellbeingSyncRes, peerId, _clock.UtcNowMs,
+                            mergedWellbeingJson ?? "{}", LanMeshProtocol.MeshRoleServerToClient);
+                        await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(wbResFrame, false), sessionCts.Token).ConfigureAwait(false);
+                        Action notify = WellbeingStateChangedMainThreadCallback;
+                        if (notify != null) _mainThreadQueue.Enqueue(notify);
                     }
                     else
                     {

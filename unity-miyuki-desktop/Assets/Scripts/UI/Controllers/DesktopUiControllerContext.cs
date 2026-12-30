@@ -71,6 +71,7 @@ namespace JoyfulPascal.Desktop.UI
         public LookDevShaderLabService LookDevShaderLabService;
         public PersonalAssistantActionService PersonalAssistantService;
         public CompanionBondAndRoutineService BondAndRoutine;
+        public LanternGuardrailsService LanternGuardrailsService;
         public RpsMiniActivityService RpsActivityService;
         public DoodleGuessActivityService DoodleActivityService;
         public StudyTriviaActivityService StudyTriviaService;
@@ -146,6 +147,7 @@ namespace JoyfulPascal.Desktop.UI
             context.TryGetService(out ctx.LlmProvider);
             context.TryGetService(out ctx.VramBudgetScheduler);
             context.TryGetService(out ctx.LongevityService);
+            context.TryGetService(out ctx.LanternGuardrailsService);
             context.TryGetService(out ctx.McpUndoJournal);
             context.TryGetService(out ctx.LmStudioManager);
             context.TryGetService(out ctx.WindowController);
@@ -493,6 +495,92 @@ namespace JoyfulPascal.Desktop.UI
                 statusText.text = err;
                 statusText.color = DesktopUiTheme.AccentDanger;
             }
+        }
+
+        public string BuildCompanionTurnContextLine(string userPrompt, out LanternTurnEvaluation turnEval)
+        {
+            turnEval = null;
+            string bondLine = BondAndRoutine?.BuildLlmContextLine() ?? string.Empty;
+            if (LanternGuardrailsService == null) return bondLine;
+            turnEval = LanternGuardrailsService.EvaluateUserTurn(userPrompt);
+            string directive = turnEval?.LlmDirectiveLine ?? LanternGuardrailsService.BuildLlmDirectiveLine();
+            if (string.IsNullOrWhiteSpace(directive)) return bondLine;
+            return string.IsNullOrWhiteSpace(bondLine) ? directive : $"{bondLine} {directive}";
+        }
+
+        public bool IsStreamingSentenceAllowedForTts(string sentence, LanternTurnEvaluation turnEval)
+        {
+            if (turnEval != null && turnEval.NeedsCrisisSupport) return false;
+            if (string.IsNullOrWhiteSpace(sentence)) return false;
+            LanternGuardrailsPreferences prefs = LanternGuardrailsService?.GetStateSnapshot()?.preferences;
+            return !LanternGuardrailsSolver.AuditCompanionReply(sentence, prefs).WasModified;
+        }
+
+        public async Task<(LlmChatResponse Response, bool ModifiedOrCrisis)> AuditAssistantResponseAsync(
+            string userPrompt,
+            LlmChatResponse response,
+            LanternTurnEvaluation turnEval,
+            CancellationToken ct)
+        {
+            if (response == null || LanternGuardrailsService == null) return (response, false);
+            LanternReplyAuditResult enAudit = await LanternGuardrailsService.RunOptionalLocalReflectionPassAsync(userPrompt, response.CleanText, ct);
+            LanternReplyAuditResult jpAudit = !string.IsNullOrWhiteSpace(response.SpokenJapaneseText)
+                ? LanternGuardrailsService.AuditAndSanitizeAssistantReply(response.SpokenJapaneseText)
+                : null;
+            return ApplyReplyAuditToResponse(response, enAudit, jpAudit, turnEval);
+        }
+
+        public (LlmChatResponse Response, bool ModifiedOrCrisis) AuditAssistantResponse(
+            LlmChatResponse response,
+            LanternTurnEvaluation turnEval = null)
+        {
+            if (response == null || LanternGuardrailsService == null) return (response, false);
+            LanternReplyAuditResult enAudit = LanternGuardrailsService.AuditAndSanitizeAssistantReply(response.CleanText);
+            LanternReplyAuditResult jpAudit = !string.IsNullOrWhiteSpace(response.SpokenJapaneseText)
+                ? LanternGuardrailsService.AuditAndSanitizeAssistantReply(response.SpokenJapaneseText)
+                : null;
+            return ApplyReplyAuditToResponse(response, enAudit, jpAudit, turnEval);
+        }
+
+        private (LlmChatResponse Response, bool ModifiedOrCrisis) ApplyReplyAuditToResponse(
+            LlmChatResponse response,
+            LanternReplyAuditResult enAudit,
+            LanternReplyAuditResult jpAudit,
+            LanternTurnEvaluation turnEval)
+        {
+            bool enModified = enAudit != null && enAudit.WasModified;
+            bool jpModified = jpAudit != null && jpAudit.WasModified;
+            string finalClean = enModified ? enAudit.SanitizedReply : response.CleanText;
+            string finalJp = jpModified ? jpAudit.SanitizedReply : (enModified ? string.Empty : response.SpokenJapaneseText);
+            if (!enModified && jpModified && !string.IsNullOrWhiteSpace(finalJp))
+            {
+                finalClean = "I want to stay grounded and supportive—please rely on qualified professionals and real-world care whenever needed.";
+            }
+
+            LanternTurnEvaluation activeEval = turnEval ?? LanternGuardrailsService.GetLastEvaluation();
+            bool appendCare = activeEval != null && activeEval.NeedsCrisisSupport &&
+                              !string.IsNullOrWhiteSpace(activeEval.CompassPromptSuggestion) &&
+                              !LanternGuardrailsSolver.ContainsHelplineGuidance(finalClean);
+            if (appendCare)
+            {
+                finalClean = string.IsNullOrWhiteSpace(finalClean)
+                    ? activeEval.CompassPromptSuggestion
+                    : $"{finalClean}\n\n{activeEval.CompassPromptSuggestion}";
+                finalJp = string.Empty;
+            }
+            bool changed = enModified || jpModified || appendCare;
+            if (!changed) return (response, activeEval != null && activeEval.NeedsCrisisSupport);
+            VoiceManager?.Stop();
+            return (new LlmChatResponse(
+                response.RawText,
+                finalClean,
+                appendCare ? "relaxed" : response.Emotion,
+                appendCare ? "Nod" : response.Gesture,
+                response.UsedFallback,
+                enModified || jpModified ? $"{response.StatusNote} (Lantern grounded)" : response.StatusNote,
+                response.TokensPerSec,
+                response.ModelUsed,
+                finalJp), true);
         }
 
         public bool TryGetUnityClientPointer(out Vector2 unityClientPos) =>

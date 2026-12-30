@@ -1070,6 +1070,14 @@ namespace JoyfulPascal.Desktop.AI
             {
                 contextParts.Add($"ArcFlags=[{string.Join(", ", arcProg.unlockedFlags)}]");
             }
+            if (_context != null && _context.TryGetService(out JoyfulPascal.Desktop.Behavior.LanternGuardrailsService lantern))
+            {
+                string directive = lantern.BuildLlmDirectiveLine();
+                if (!string.IsNullOrWhiteSpace(directive))
+                {
+                    contextParts.Add(directive);
+                }
+            }
 
             if (contextParts.Count == 0 && untrustedMemoryParts.Count == 0)
             {

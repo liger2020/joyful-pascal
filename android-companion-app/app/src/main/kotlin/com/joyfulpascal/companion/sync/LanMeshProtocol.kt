@@ -86,6 +86,9 @@ object LanMeshProtocol {
   const val KIND_BINARY_RESUME_REPLY = "BINARY_RESUME_REPLY"
   const val KIND_BINARY_CHUNK_UPLOAD = "BINARY_CHUNK_UPLOAD"
   const val KIND_BINARY_CHUNK_ACK = "BINARY_CHUNK_ACK"
+  const val KIND_WELLBEING_SYNC_REQ = "WELLBEING_STATE_SYNC_REQ"
+  const val KIND_WELLBEING_SYNC_RES = "WELLBEING_STATE_SYNC_RES"
+  const val MAX_WELLBEING_STATE_JSON_BYTES = 64 * 1024
   const val KIND_MESH_ERROR = "MESH_ERROR"
 
   const val ASSET_PHOTO_DIARY = "photo_diary"
@@ -528,6 +531,51 @@ class LanMeshSyncClient(
         val desktopMerged = LanMeshProtocol.json.decodeFromString<CompanionSyncBundle>(mergedPlain)
         val (finalMerged, report) = LanSyncMergeEngine.mergeBundles(localBundle, desktopMerged)
         LanSyncResult(mergedBundle = finalMerged, report = report)
+      }
+    }
+  }
+
+  suspend fun syncWellbeingStateWithPeer(
+    peer: PairedLanPeerRecord,
+    localWellbeingJson: String,
+    nowUtcMs: Long = System.currentTimeMillis()
+  ): Result<String> = withContext(ioDispatcher) {
+    runCatching {
+      require(!peer.revoked) { "Paired peer '${peer.peerId}' is revoked." }
+      require(LanMeshProtocol.isSafePeerId(peer.peerId)) { "Invalid peerId." }
+      val addr = LanIpValidator.resolveLiteralInetAddressOrNull(peer.lastKnownHost)
+        ?: throw SecurityException("Blocked non-private LAN host '${peer.lastKnownHost}'.")
+      require(peer.lastKnownPort in 1..65535) { "Invalid mesh port ${peer.lastKnownPort}." }
+      val ltk = Base64.getDecoder().decode(peer.longTermKeyB64)
+      require(ltk.size == 32) { "Invalid long-term peer key length." }
+
+      Socket().use { socket ->
+        socket.connect(InetSocketAddress(addr, peer.lastKnownPort), connectTimeoutMs)
+        socket.soTimeout = readTimeoutMs
+        val out = socket.getOutputStream()
+        val inp = socket.getInputStream()
+
+        val keys = performClientHandshake(inp, out, peer.peerId, ltk, nowUtcMs)
+        val seenNonces = HashSet<String>()
+        val outbound = localWellbeingJson.ifBlank { "{}" }
+        require(outbound.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_WELLBEING_STATE_JSON_BYTES) {
+          "Local wellbeing payload exceeded 64 KB cap."
+        }
+        val reqFrame = LanMeshProtocol.encryptV3Frame(
+          keys.encKey, keys.macKey, LanMeshProtocol.KIND_WELLBEING_SYNC_REQ, peer.peerId, nowUtcMs,
+          outbound, LanMeshProtocol.ROLE_CLIENT_TO_SERVER
+        )
+        LanSyncCrypto.writeFramedUtf8(out, reqFrame)
+
+        val resRaw = LanSyncCrypto.readFramedUtf8(inp)
+        val mergedPlain = LanMeshProtocol.decryptV3Frame(
+          resRaw, keys.encKey, keys.macKey, LanMeshProtocol.KIND_WELLBEING_SYNC_RES, peer.peerId, nowUtcMs,
+          seenNonces, expectedRole = LanMeshProtocol.ROLE_SERVER_TO_CLIENT
+        ).getOrThrow()
+        require(mergedPlain.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_WELLBEING_STATE_JSON_BYTES) {
+          "Remote wellbeing payload exceeded 64 KB cap."
+        }
+        mergedPlain
       }
     }
   }

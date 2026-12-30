@@ -218,7 +218,19 @@ fun StudioNanoTab(
   onDeleteQuickNote: (String) -> Unit = {},
   onUndoAssistantAction: (String) -> Unit = {},
   onUndoLastAssistantAction: () -> Unit = {},
-  onToggleEcoLongevity: (Boolean) -> Unit = {}
+  onToggleEcoLongevity: (Boolean) -> Unit = {},
+  lanternGuardrailsState: com.joyfulpascal.companion.ui.main.LanternGuardrailsUiState? = null,
+  onToggleLanternEnabled: (Boolean) -> Unit = {},
+  onSelectLanternPosture: (com.joyfulpascal.companion.ai.LanternPosture) -> Unit = {},
+  onToggleLanternAntiManipulation: (Boolean) -> Unit = {},
+  onToggleLanternHumanCompass: (Boolean) -> Unit = {},
+  onToggleLanternLocalReflection: (Boolean) -> Unit = {},
+  onToggleLanternSnooze: () -> Unit = {},
+  onCycleLanternQuietHours: () -> Unit = {},
+  onAdjustLanternMarathon: (Int) -> Unit = {},
+  onRecordLanternBreak: () -> Unit = {},
+  onRecordLanternReachedOut: () -> Unit = {},
+  onClearLanternAuditLog: () -> Unit = {}
 ) {
   val deviceModel = Build.MODEL.ifBlank { "Android Device" }
   var personaNameDraft by remember(state.settings.characterName) {
@@ -312,6 +324,23 @@ fun StudioNanoTab(
         )
       }
     }
+  }
+
+  if (lanternGuardrailsState != null) {
+    StudioLanternGuardrailsCard(
+      uiState = lanternGuardrailsState,
+      onToggleEnabled = onToggleLanternEnabled,
+      onSelectPosture = onSelectLanternPosture,
+      onToggleAntiManipulation = onToggleLanternAntiManipulation,
+      onToggleHumanCompass = onToggleLanternHumanCompass,
+      onToggleLocalReflection = onToggleLanternLocalReflection,
+      onToggleSnooze = onToggleLanternSnooze,
+      onCycleQuietHours = onCycleLanternQuietHours,
+      onAdjustMarathon = onAdjustLanternMarathon,
+      onRecordBreak = onRecordLanternBreak,
+      onRecordReachedOut = onRecordLanternReachedOut,
+      onClearAuditLog = onClearLanternAuditLog
+    )
   }
 
   Surface(

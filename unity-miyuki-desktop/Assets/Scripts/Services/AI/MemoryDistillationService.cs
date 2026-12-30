@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
 namespace JoyfulPascal.Desktop.AI
@@ -131,6 +132,11 @@ namespace JoyfulPascal.Desktop.AI
             string clean = content.Trim();
             if (clean.Length > 500) clean = clean.Substring(0, 500).Trim();
             if (clean.Length == 0) return null;
+            if (!string.Equals(sourceSessionId, "manual", StringComparison.OrdinalIgnoreCase) &&
+                LanternGuardrailsSolver.ShouldExcludeFromLongTermMemory(clean))
+            {
+                return null;
+            }
 
             long nowMs = _clock != null ? _clock.UtcNowMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var list = new List<MemoryBlockDto>(_storage.LoadMemoryBlocks());
@@ -280,6 +286,7 @@ namespace JoyfulPascal.Desktop.AI
                 for (int i = 0; i < extracted.Count && i < MaxDistilledFactsPerPass; i++)
                 {
                     (MemoryCategory cat, string fact, float conf) = extracted[i];
+                    if (LanternGuardrailsSolver.ShouldExcludeFromLongTermMemory(fact)) continue;
                     var candidate = new MemoryBlockDto
                     {
                         id = Guid.NewGuid().ToString("N"),
@@ -329,6 +336,10 @@ namespace JoyfulPascal.Desktop.AI
                 if (m == null || string.IsNullOrWhiteSpace(m.text)) continue;
                 // Only distill USER-authored turns to prevent indirect prompt injection via assistant replies
                 if (!string.Equals(m.role, "USER", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (LanternGuardrailsSolver.ShouldExcludeFromLongTermMemory(m.text))
                 {
                     continue;
                 }
@@ -414,6 +425,7 @@ namespace JoyfulPascal.Desktop.AI
                 ChatMessageDto m = messages[i];
                 if (m == null || string.IsNullOrWhiteSpace(m.text)) continue;
                 if (!string.Equals(m.role, "USER", StringComparison.OrdinalIgnoreCase)) continue;
+                if (LanternGuardrailsSolver.ShouldExcludeFromLongTermMemory(m.text)) continue;
 
                 // Split clauses while preserving question marks so questions ("Do you prefer...?") are skipped
                 MatchCollection clauseMatches = Regex.Matches(m.text, @"[^.!;?\r\n]+[?!.;]?");

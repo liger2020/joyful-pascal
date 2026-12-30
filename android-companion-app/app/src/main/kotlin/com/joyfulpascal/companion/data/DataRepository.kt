@@ -5,6 +5,7 @@ import android.net.Uri
 import com.joyfulpascal.companion.ai.AssistantVaultStore
 import com.joyfulpascal.companion.ai.ChatHistoryPage
 import com.joyfulpascal.companion.ai.CompanionReminder
+import com.joyfulpascal.companion.ai.LanternGuardrailsState
 import com.joyfulpascal.companion.ai.QuantizedVector
 import com.joyfulpascal.companion.ai.QuickNoteItem
 import com.joyfulpascal.companion.ai.StudyConceptGraph
@@ -253,6 +254,7 @@ class DataRepository(
   private val scrapbookStoreManager = ScrapbookStoreManager(prefs, json, cryptoManager, repoLock)
   private val lookDevLabStoreManager = LookDevLabStoreManager(prefs, json, cryptoManager, repoLock)
   private val moodWeatherStoreManager = MoodWeatherStoreManager(prefs, json, cryptoManager, repoLock)
+  private val lanternGuardrailsStoreManager = LanternGuardrailsStoreManager(prefs, json, cryptoManager, repoLock)
   private val cinemaStudioStoreManager = CinemaStudioStoreManager(prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
@@ -352,6 +354,10 @@ class DataRepository(
   fun saveLookDevShaderLabProfile(profile: LookDevShaderLabProfile): LookDevShaderLabProfile = lookDevLabStoreManager.saveProfile(profile)
   fun loadMoodWeatherState(): MoodWeatherPrefsState = moodWeatherStoreManager.loadState()
   fun saveMoodWeatherState(state: MoodWeatherPrefsState): MoodWeatherPrefsState = moodWeatherStoreManager.saveState(state)
+  fun loadLanternGuardrailsState(): LanternGuardrailsState = lanternGuardrailsStoreManager.loadState()
+  fun saveLanternGuardrailsState(state: LanternGuardrailsState): LanternGuardrailsState = lanternGuardrailsStoreManager.saveState(state)
+  fun mergeAndSaveLanternGuardrailsState(remote: LanternGuardrailsState): LanternGuardrailsState =
+    lanternGuardrailsStoreManager.mergeAndSaveState(remote)
   fun loadCinemaStudioState(): CinemaStudioPrefsState = cinemaStudioStoreManager.loadState()
   fun saveCinemaStudioState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = cinemaStudioStoreManager.saveState(state)
   fun loadChoreographyCoachState(): ChoreographyCoachState = settingsStore.loadChoreographyCoachState()

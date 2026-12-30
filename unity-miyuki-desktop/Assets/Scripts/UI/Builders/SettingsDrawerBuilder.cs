@@ -184,6 +184,7 @@ namespace JoyfulPascal.Desktop.UI
             view.OpenLanSyncAiButton.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             StudioU14InfraBuilder.BuildVramBudgetSection(col, theme, view);
             StudioU14InfraBuilder.BuildLongevityEngineSection(col, theme, view);
+            StudioLanternGuardrailsBuilder.BuildLanternGuardrailsSection(col, theme, view);
             view.ConnectLmStudioButton = DesktopUiTheme.CreateButton("ConnectLmStudioBtn", col, theme, "Connect / Load LM Studio", DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentCyan, 11f, null, 26f, false, out view.ConnectLmStudioLabel);
             view.AutoStartLmStudioToggle = DesktopUiTheme.CreateToggle("AutoStartLmStudioToggle", col, theme, "Auto-Start LM Studio on Launch", 11f, false);
 

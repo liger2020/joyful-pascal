@@ -6,6 +6,7 @@ using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Storage;
+using JoyfulPascal.Miyuki.Core;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -209,16 +210,15 @@ namespace JoyfulPascal.Desktop.UI
             ShowSpeechBubble("...", "relaxed", "Think", autoHide: false);
 
             var sentenceExtractor = new StreamingSentenceExtractor();
-            bool startedStreamTts = false;
-            bool clearedThinking = false;
-            string streamedEmotion = "neutral";
-            string streamedGesture = "Idle";
+            bool startedStreamTts = false, clearedThinking = false, lanternChanged = false;
+            string streamedEmotion = "neutral", streamedGesture = "Idle";
             LlmChatResponse response = null;
+            LanternTurnEvaluation turnEval = null;
             McpTaintContext turnTaint = McpTaintContext.Clean;
 
             try
             {
-                var request = BuildLlmRequest(trimmedPrompt, isClipboardAssist);
+                var request = BuildLlmRequest(trimmedPrompt, isClipboardAssist, out turnEval);
                 turnTaint = request.ContextTaint ?? McpTaintContext.Clean;
                 if (_ctx.LlmProvider != null)
                 {
@@ -259,6 +259,7 @@ namespace JoyfulPascal.Desktop.UI
                             IReadOnlyList<string> readySentences = sentenceExtractor.FeedCumulativeText(partialParsed.CleanText);
                             for (int i = 0; i < readySentences.Count; i++)
                             {
+                                if (!_ctx.IsStreamingSentenceAllowedForTts(readySentences[i], turnEval)) continue;
                                 _ctx.VoiceManager.EnqueueSpeechChunk(
                                     readySentences[i],
                                     streamedEmotion,
@@ -303,6 +304,9 @@ namespace JoyfulPascal.Desktop.UI
                         "offline",
                         parsed.SpokenJapaneseText);
                 }
+
+                (response, lanternChanged) = await _ctx.AuditAssistantResponseAsync(trimmedPrompt, response, turnEval, ct);
+                if (lanternChanged) { sentenceExtractor.Reset(); startedStreamTts = false; }
             }
             catch (OperationCanceledException)
             {
@@ -367,7 +371,7 @@ namespace JoyfulPascal.Desktop.UI
             long replyTimeMs = _ctx.CompanionContext?.Clock != null
                 ? _ctx.CompanionContext.Clock.UtcNowMs
                 : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (!isClipboardAssist) _ctx.PersonalAssistantService?.EvaluateTurn(trimmedPrompt, response.RawText, turnTaint);
+            if (!isClipboardAssist && !lanternChanged) _ctx.PersonalAssistantService?.EvaluateTurn(trimmedPrompt, response.RawText, turnTaint);
             _ctx.Storage?.AppendChatMessage(new ChatMessageDto
             {
                 id = Guid.NewGuid().ToString("N"),
@@ -506,7 +510,7 @@ namespace JoyfulPascal.Desktop.UI
             }
         }
 
-        private LlmChatRequest BuildLlmRequest(string userPrompt, bool isClipboardAssist = false)
+        private LlmChatRequest BuildLlmRequest(string userPrompt, bool isClipboardAssist, out LanternTurnEvaluation turnEval)
         {
             IReadOnlyList<ChatMessageDto> stored = _ctx.Storage != null ? _ctx.Storage.LoadChatHistory() : Array.Empty<ChatMessageDto>();
             var turns = new List<LlmChatTurn>(Math.Min(12, stored.Count));
@@ -534,7 +538,7 @@ namespace JoyfulPascal.Desktop.UI
                 SystemPrompt = cs?.systemPrompt ?? CompanionSettingsDto.DefaultSystemPrompt,
                 UserMessage = userPrompt, PinnedMemories = safePinned,
                 MemoryBlocks = safeBlocks, RagContextChunks = ragChunks, History = turns,
-                CompanionStateContextLine = _ctx.BondAndRoutine?.BuildLlmContextLine(),
+                CompanionStateContextLine = _ctx.BuildCompanionTurnContextLine(userPrompt, out turnEval),
                 Temperature = cs != null ? cs.temperature : 0.65f, MaxTokens = cs != null ? cs.maxOutputTokens : 256,
                 LlmEnabled = true, PreferBilingualJapanese = _ctx.IsJapaneseLanguageActive(), IncludeAssistantActions = true,
                 PersonaCacheSlotId = "chat", RequestPriority = VramLeasePriority.Interactive, ContextTaint = taint,

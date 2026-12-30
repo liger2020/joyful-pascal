@@ -51,6 +51,9 @@ namespace JoyfulPascal.Desktop.UI
 
         // LAN Sync Modal & Overlay: U18 Continuous Encrypted LAN CRDT Mesh & Windows Live Mini-Widget
         public LanMeshSyncUiView LanMeshView;
+
+        // Settings AI Tab: F5 Lantern Guardrails (Wellbeing & Agency Dashboard)
+        public LanternGuardrailsUiView LanternView;
     }
 
     /// <summary>
