@@ -19,6 +19,7 @@ namespace JoyfulPascal.Desktop.UI
         private DesktopUiControllerContext _ctx;
         private LanContinuousMeshSyncService _meshSvc;
         private WindowsWidgetSummaryService _widgetSvc;
+        private LanQuietPulseSection _quietPulseSection;
         private int _lastAppliedLanSyncCount;
         private int _activeSubTab; // 0 = QR Pair, 1 = Mesh Peers & Widget
         private float _miniWidgetRefreshAccum;
@@ -137,6 +138,9 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.EventBus?.Subscribe<WindowsMiniWidgetStateEvent>(HandleMiniWidgetStateChanged);
             _ctx.EventBus?.Subscribe<TrayQuickActionRequestedEvent>(HandleTrayQuickAction);
 
+            _quietPulseSection = new LanQuietPulseSection(_ctx);
+            _quietPulseSection.Bind(view);
+
             SelectSubTab(0);
             RefreshWindowsWidgetSummary();
         }
@@ -156,13 +160,18 @@ namespace JoyfulPascal.Desktop.UI
             if (mesh.TabMeshBg != null) mesh.TabMeshBg.color = isMesh ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
             if (mesh.TabMeshLabel != null) mesh.TabMeshLabel.color = isMesh ? DesktopUiTheme.AccentEmerald : DesktopUiTheme.TextMuted;
 
-            if (isMesh) SyncMeshControls();
+            if (isMesh)
+            {
+                SyncMeshControls();
+                _quietPulseSection?.SyncControls();
+            }
         }
 
         public void OnActivated()
         {
             SyncLanSyncModalControls();
             SyncMeshControls();
+            _quietPulseSection?.SyncControls();
             _ctx?.View?.LanSyncModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         }
 
@@ -170,12 +179,14 @@ namespace JoyfulPascal.Desktop.UI
         {
             SyncLanSyncModalControls();
             SyncMeshControls();
+            _quietPulseSection?.SyncControls();
             RefreshWindowsWidgetSummary();
         }
 
         public void Tick(float dt)
         {
             UpdateLanSyncExpiryCountdown();
+            _quietPulseSection?.Tick();
             _miniWidgetRefreshAccum += Math.Max(0f, dt);
             if (_miniWidgetRefreshAccum >= 1.0f)
             {
@@ -189,6 +200,8 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
+            _quietPulseSection?.Dispose();
+            _quietPulseSection = null;
             _ctx?.EventBus?.Unsubscribe<LanMeshStateChangedEvent>(HandleLanMeshStateChanged);
             _ctx?.EventBus?.Unsubscribe<WindowsMiniWidgetStateEvent>(HandleMiniWidgetStateChanged);
             _ctx?.EventBus?.Unsubscribe<TrayQuickActionRequestedEvent>(HandleTrayQuickAction);

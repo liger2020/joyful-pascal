@@ -93,6 +93,7 @@ fun StudioBottomSheetModal(
   val bilingualTheaterState by viewModel.performanceTheater.bilingualTheater.state.collectAsStateWithLifecycle()
   val realityLockState by viewModel.spatialImmersion.realityLock.state.collectAsStateWithLifecycle()
   val deskWindow3DState by viewModel.spatialImmersion.deskWindow3D.state.collectAsStateWithLifecycle()
+  val quietPulseState by viewModel.spatialImmersion.quietPulse.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -316,7 +317,17 @@ fun StudioBottomSheetModal(
           onToggleAutoMesh = viewModel.lanSyncDelegate::setAutoMeshEnabled,
           onTogglePeerBinarySync = viewModel.lanSyncDelegate::setPeerBinarySyncEnabled,
           onSyncPairedPeerNow = viewModel.lanSyncDelegate::syncPairedPeerNow,
-          onRevokePeer = viewModel.lanSyncDelegate::revokePeer
+          onRevokePeer = viewModel.lanSyncDelegate::revokePeer,
+          quietPulseState = quietPulseState,
+          onToggleQuietPulseEnabled = viewModel.spatialImmersion.quietPulse::setEnabled,
+          onToggleQuietPulseVolumeShortcut = viewModel.spatialImmersion.quietPulse::setVolumeShortcutEnabled,
+          onToggleQuietPulsePomodoroHaptics = viewModel.spatialImmersion.quietPulse::setPomodoroHapticSyncEnabled,
+          onToggleQuietPulseAsmrBreathHaptics = viewModel.spatialImmersion.quietPulse::setAsmrBreathHapticEnabled,
+          onQuietPulseIntensityChanged = viewModel.spatialImmersion.quietPulse::setHapticIntensity,
+          onSelectQuietPulseVolumeAction = viewModel.spatialImmersion.quietPulse::setVolumeDoubleTapAction,
+          onTestQuietPulseHeartbeat = { viewModel.spatialImmersion.quietPulse.playTestPulse(com.joyfulpascal.companion.ai.QuietPulsePatternKind.SOFT_HEARTBEAT) },
+          onSendQuietPulseBookmark = { viewModel.spatialImmersion.quietPulse.sendPhoneAction(com.joyfulpascal.companion.ai.QuietPulseActionKind.SAVE_QUIET_BOOKMARK) },
+          onSendQuietPulseCheckIn = { viewModel.spatialImmersion.quietPulse.sendPhoneAction(com.joyfulpascal.companion.ai.QuietPulseActionKind.SILENT_CHECK_IN) }
         )
         5 -> StudioSquadTab(
           state = state,

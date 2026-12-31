@@ -10,6 +10,7 @@ import com.joyfulpascal.companion.ai.SleepSanctuaryPreferences
 import com.joyfulpascal.companion.ai.BilingualTheaterStateDto
 import com.joyfulpascal.companion.ai.RealityLockPreferences
 import com.joyfulpascal.companion.ai.DeskWindow3DPreferences
+import com.joyfulpascal.companion.ai.QuietPulsePreferences
 import com.joyfulpascal.companion.ai.SingingV2Preferences
 import com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot
 import com.joyfulpascal.companion.ai.GentleSensePreferences
@@ -270,6 +271,7 @@ class DataRepository(
   private val bilingualTheaterStoreManager = BilingualTheaterStoreManager(prefs, json, cryptoManager, repoLock)
   private val realityLockStoreManager = RealityLockStoreManager(prefs, json, cryptoManager, repoLock)
   private val deskWindow3DStoreManager = DeskWindow3DStoreManager(prefs, json, cryptoManager, repoLock)
+  private val quietPulseStoreManager = QuietPulseStoreManager(prefs, json, cryptoManager, repoLock)
   private val cinemaStudioStoreManager = CinemaStudioStoreManager(prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
@@ -414,6 +416,12 @@ class DataRepository(
 
   fun saveDeskWindow3DPreferences(preferences: DeskWindow3DPreferences): DeskWindow3DPreferences =
     deskWindow3DStoreManager.savePreferences(preferences)
+
+  fun loadQuietPulsePreferences(): QuietPulsePreferences =
+    quietPulseStoreManager.loadPreferences()
+
+  fun saveQuietPulsePreferences(preferences: QuietPulsePreferences): QuietPulsePreferences =
+    quietPulseStoreManager.savePreferences(preferences)
   fun loadCinemaStudioState(): CinemaStudioPrefsState = cinemaStudioStoreManager.loadState()
   fun saveCinemaStudioState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = cinemaStudioStoreManager.saveState(state)
   fun loadChoreographyCoachState(): ChoreographyCoachState = settingsStore.loadChoreographyCoachState()

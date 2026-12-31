@@ -109,6 +109,7 @@ namespace JoyfulPascal.Desktop
         public BilingualTheaterService BilingualTheaterService { get; private set; }
         public RealityLockService RealityLockService { get; private set; }
         public DeskWindow3DService DeskWindow3DService { get; private set; }
+        public QuietPulseService QuietPulseService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -173,6 +174,7 @@ namespace JoyfulPascal.Desktop
             BilingualTheaterService?.Tick(dt);
             RealityLockService?.Tick(dt);
             DeskWindow3DService?.Tick(dt);
+            QuietPulseService?.Tick(dt);
         }
 
         private void OnApplicationPause(bool paused)
@@ -182,10 +184,12 @@ namespace JoyfulPascal.Desktop
                 SleepSanctuaryService?.OnHostPaused();
                 RealityLockService?.OnHostPaused();
                 DeskWindow3DService?.OnHostPaused();
+                QuietPulseService?.OnHostPaused();
             }
             else
             {
                 DeskWindow3DService?.OnHostResumed();
+                QuietPulseService?.OnHostResumed();
             }
         }
 
@@ -562,6 +566,18 @@ namespace JoyfulPascal.Desktop
                 VramBudgetScheduler,
                 clock,
                 isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
+            QuietPulseService = new QuietPulseService(
+                Storage as IQuietPulseStorage,
+                Storage,
+                bridge,
+                WebcamPoseMirrorService,
+                PomodoroController,
+                VoiceManager,
+                eventBus,
+                clock: clock,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
+            LanMeshSyncService.QuietPulseSignalReceiveHandler = (peerId, qpJson) => QuietPulseService.HandleIncomingLanSignalJson(peerId, qpJson);
+            LanMeshSyncService.QuietPulseChangedMainThreadCallback = () => QuietPulseService.DrainPendingLanActionsOnMainThread();
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -647,6 +663,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(BilingualTheaterService);
             Context.RegisterService(RealityLockService);
             Context.RegisterService(DeskWindow3DService);
+            Context.RegisterService(QuietPulseService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -861,6 +878,8 @@ namespace JoyfulPascal.Desktop
                 LanMeshSyncService.ConcertRemoteCommandMainThreadCallback = null;
                 LanMeshSyncService.RealityLockReceiveHandler = null;
                 LanMeshSyncService.RealityLockChangedMainThreadCallback = null;
+                LanMeshSyncService.QuietPulseSignalReceiveHandler = null;
+                LanMeshSyncService.QuietPulseChangedMainThreadCallback = null;
             }
             if (FullDuplexVoiceService != null)
             {
@@ -893,6 +912,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(BilingualTheaterService);
             DisposeSafe(RealityLockService);
             DisposeSafe(DeskWindow3DService);
+            DisposeSafe(QuietPulseService);
             DisposeSafe(LiveConcertService);
             DisposeSafe(_sharedAmbientHearth);
             _sharedAmbientHearth = null;

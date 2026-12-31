@@ -1,0 +1,721 @@
+{
+  "schemaVersion": 1,
+  "feature": "F2_Quiet_Pulse",
+  "constants": {
+    "maxSignalJsonBytes": 2048,
+    "maxResponseJsonBytes": 4096,
+    "maxPendingOutboundPulses": 16,
+    "maxRingBufferIndicators": 64,
+    "enterThreshold": 0.72,
+    "exitThreshold": 0.45,
+    "doublePinchWindowMs": 450,
+    "openPalmHoldDurationMs": 700,
+    "gestureCooldownMs": 800,
+    "volumeDoubleTapWindowMs": 420
+  },
+  "fingerInverseVectors": [
+    {
+      "name": "right_air_pinch",
+      "isLeft": false,
+      "inputCurls": [
+        0.7,
+        0.78,
+        0.18,
+        0.15,
+        0.12
+      ],
+      "inputSplays": [
+        0.05,
+        0.02,
+        -0.02,
+        -0.05
+      ],
+      "inputThumbOpposition": 0.58,
+      "boneQuatsXYZW": {
+        "RightThumbProximal": [
+          0.1433629,
+          -0.1269314,
+          -0.1820842,
+          0.9644588
+        ],
+        "RightThumbIntermediate": [
+          -0.0,
+          -0.0,
+          -0.215301,
+          0.9765477
+        ],
+        "RightThumbDistal": [
+          -0.0,
+          -0.0,
+          -0.2016086,
+          0.9794662
+        ],
+        "RightIndexProximal": [
+          -0.0081357,
+          0.0236364,
+          -0.32536,
+          0.9452597
+        ],
+        "RightIndexIntermediate": [
+          -0.0,
+          -0.0,
+          -0.3981507,
+          0.91732
+        ],
+        "RightIndexDistal": [
+          -0.0,
+          -0.0,
+          -0.2771244,
+          0.960834
+        ],
+        "RightMiddleProximal": [
+          -0.0007642,
+          0.0099706,
+          -0.0764216,
+          0.9970254
+        ],
+        "RightMiddleIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0943594,
+          0.9955382
+        ],
+        "RightMiddleDistal": [
+          -0.0,
+          -0.0,
+          -0.0647547,
+          0.9979012
+        ],
+        "RightRingProximal": [
+          0.0006371,
+          -0.0099795,
+          -0.0637036,
+          0.9979188
+        ],
+        "RightRingIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0786686,
+          0.9969008
+        ],
+        "RightRingDistal": [
+          -0.0,
+          -0.0,
+          -0.0539738,
+          0.9985424
+        ],
+        "RightLittleProximal": [
+          0.0012743,
+          -0.0249649,
+          -0.050962,
+          0.9983877
+        ],
+        "RightLittleIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0629583,
+          0.9980162
+        ],
+        "RightLittleDistal": [
+          -0.0,
+          -0.0,
+          -0.0431866,
+          0.999067
+        ]
+      },
+      "expectedAirPinchScore": 1.0,
+      "expectedPeaceSignScore": 0.0,
+      "expectedOpenPalmScore": 0.0
+    },
+    {
+      "name": "left_peace_sign",
+      "isLeft": true,
+      "inputCurls": [
+        0.8,
+        0.08,
+        0.1,
+        0.92,
+        0.95
+      ],
+      "inputSplays": [
+        0.16,
+        -0.14,
+        0.0,
+        0.0
+      ],
+      "inputThumbOpposition": 0.45,
+      "boneQuatsXYZW": {
+        "LeftThumbProximal": [
+          0.1141682,
+          0.0961942,
+          0.1994848,
+          0.9684617
+        ],
+        "LeftThumbIntermediate": [
+          0.0,
+          0.0,
+          0.2454656,
+          0.9694053
+        ],
+        "LeftThumbDistal": [
+          0.0,
+          0.0,
+          0.2299244,
+          0.9732085
+        ],
+        "LeftIndexProximal": [
+          -0.0027166,
+          -0.0798685,
+          0.0338847,
+          0.9962256
+        ],
+        "LeftIndexIntermediate": [
+          0.0,
+          0.0,
+          0.0419877,
+          0.9991181
+        ],
+        "LeftIndexDistal": [
+          0.0,
+          0.0,
+          0.028796,
+          0.9995853
+        ],
+        "LeftMiddleProximal": [
+          0.0029717,
+          0.0698797,
+          0.0423832,
+          0.9966502
+        ],
+        "LeftMiddleIntermediate": [
+          0.0,
+          0.0,
+          0.0524759,
+          0.9986222
+        ],
+        "LeftMiddleDistal": [
+          0.0,
+          0.0,
+          0.0359922,
+          0.9993521
+        ],
+        "LeftRingProximal": [
+          0.0,
+          0.0,
+          0.3811131,
+          0.9245284
+        ],
+        "LeftRingIntermediate": [
+          0.0,
+          0.0,
+          0.4644381,
+          0.8856056
+        ],
+        "LeftRingDistal": [
+          0.0,
+          0.0,
+          0.325178,
+          0.9456528
+        ],
+        "LeftLittleProximal": [
+          0.0,
+          0.0,
+          0.3928696,
+          0.9195942
+        ],
+        "LeftLittleIntermediate": [
+          0.0,
+          0.0,
+          0.4783282,
+          0.8781812
+        ],
+        "LeftLittleDistal": [
+          0.0,
+          0.0,
+          0.3353719,
+          0.9420858
+        ]
+      },
+      "expectedAirPinchScore": 0.0,
+      "expectedPeaceSignScore": 1.0,
+      "expectedOpenPalmScore": 0.0
+    },
+    {
+      "name": "right_open_palm",
+      "isLeft": false,
+      "inputCurls": [
+        0.06,
+        0.05,
+        0.04,
+        0.06,
+        0.07
+      ],
+      "inputSplays": [
+        0.12,
+        0.04,
+        -0.04,
+        -0.12
+      ],
+      "inputThumbOpposition": 0.08,
+      "boneQuatsXYZW": {
+        "RightThumbProximal": [
+          0.0170933,
+          -0.0205516,
+          -0.0147437,
+          0.9995339
+        ],
+        "RightThumbIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0185989,
+          0.999827
+        ],
+        "RightThumbDistal": [
+          -0.0,
+          -0.0,
+          -0.0173991,
+          0.9998486
+        ],
+        "RightIndexProximal": [
+          -0.0012741,
+          0.0599505,
+          -0.0212102,
+          0.9979752
+        ],
+        "RightIndexIntermediate": [
+          -0.0,
+          -0.0,
+          -0.026247,
+          0.9996555
+        ],
+        "RightIndexDistal": [
+          -0.0,
+          -0.0,
+          -0.017999,
+          0.999838
+        ],
+        "RightMiddleProximal": [
+          -0.00034,
+          0.0199958,
+          -0.0169958,
+          0.9996555
+        ],
+        "RightMiddleIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0209985,
+          0.9997795
+        ],
+        "RightMiddleDistal": [
+          -0.0,
+          -0.0,
+          -0.0143995,
+          0.9998963
+        ],
+        "RightRingProximal": [
+          0.0005099,
+          -0.0199922,
+          -0.0254921,
+          0.999475
+        ],
+        "RightRingIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0314948,
+          0.9995039
+        ],
+        "RightRingDistal": [
+          -0.0,
+          -0.0,
+          -0.0215983,
+          0.9997667
+        ],
+        "RightLittleProximal": [
+          0.0017837,
+          -0.0599375,
+          -0.0296921,
+          0.9977588
+        ],
+        "RightLittleIntermediate": [
+          -0.0,
+          -0.0,
+          -0.0367417,
+          0.9993248
+        ],
+        "RightLittleDistal": [
+          -0.0,
+          -0.0,
+          -0.0251973,
+          0.9996825
+        ]
+      },
+      "expectedAirPinchScore": 0.0,
+      "expectedPeaceSignScore": 0.0,
+      "expectedOpenPalmScore": 1.0
+    },
+    {
+      "name": "left_relaxed_neutral",
+      "isLeft": true,
+      "inputCurls": [
+        0.22,
+        0.3,
+        0.35,
+        0.4,
+        0.44
+      ],
+      "inputSplays": [
+        0.02,
+        0.0,
+        -0.02,
+        -0.04
+      ],
+      "inputThumbOpposition": 0.15,
+      "boneQuatsXYZW": {
+        "LeftThumbProximal": [
+          0.0334837,
+          0.0372556,
+          0.0539355,
+          0.9972872
+        ],
+        "LeftThumbIntermediate": [
+          0.0,
+          0.0,
+          0.0681471,
+          0.9976753
+        ],
+        "LeftThumbDistal": [
+          0.0,
+          0.0,
+          0.0637567,
+          0.9979655
+        ],
+        "LeftIndexProximal": [
+          -0.0012715,
+          -0.0099187,
+          0.1271485,
+          0.9918333
+        ],
+        "LeftIndexIntermediate": [
+          0.0,
+          0.0,
+          0.1568496,
+          0.9876225
+        ],
+        "LeftIndexDistal": [
+          0.0,
+          0.0,
+          0.1077902,
+          0.9941737
+        ],
+        "LeftMiddleProximal": [
+          0.0,
+          0.0,
+          0.1482021,
+          0.9889571
+        ],
+        "LeftMiddleIntermediate": [
+          0.0,
+          0.0,
+          0.1827177,
+          0.9831654
+        ],
+        "LeftMiddleDistal": [
+          0.0,
+          0.0,
+          0.1256669,
+          0.9920725
+        ],
+        "LeftRingProximal": [
+          0.0016918,
+          0.0098557,
+          0.1691739,
+          0.9855355
+        ],
+        "LeftRingIntermediate": [
+          0.0,
+          0.0,
+          0.2084599,
+          0.9780309
+        ],
+        "LeftRingDistal": [
+          0.0,
+          0.0,
+          0.1435029,
+          0.9896499
+        ],
+        "LeftLittleProximal": [
+          0.003718,
+          0.01965,
+          0.1858749,
+          0.9823699
+        ],
+        "LeftLittleIntermediate": [
+          0.0,
+          0.0,
+          0.2289511,
+          0.9734379
+        ],
+        "LeftLittleDistal": [
+          0.0,
+          0.0,
+          0.1577384,
+          0.9874809
+        ]
+      },
+      "expectedAirPinchScore": 0.0,
+      "expectedPeaceSignScore": 0.0,
+      "expectedOpenPalmScore": 0.0
+    }
+  ],
+  "stateMachineSequences": [
+    {
+      "name": "single_pinch_after_double_window_plus_cooldown",
+      "steps": [
+        {
+          "nowMs": 1000,
+          "pinch": 0.85,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 1200,
+          "pinch": 0.2,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 1500,
+          "pinch": 0.1,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 1
+        },
+        {
+          "nowMs": 1800,
+          "pinch": 0.0,
+          "peace": 0.9,
+          "palm": 0.0,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 2000,
+          "pinch": 0.0,
+          "peace": 0.1,
+          "palm": 0.0,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 2350,
+          "pinch": 0.0,
+          "peace": 0.9,
+          "palm": 0.0,
+          "expectedGesture": 3
+        }
+      ]
+    },
+    {
+      "name": "double_pinch_within_450ms",
+      "steps": [
+        {
+          "nowMs": 2000,
+          "pinch": 0.8,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 2150,
+          "pinch": 0.3,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 2320,
+          "pinch": 0.88,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 2
+        },
+        {
+          "nowMs": 2500,
+          "pinch": 0.1,
+          "peace": 0.0,
+          "palm": 0.0,
+          "expectedGesture": 0
+        }
+      ]
+    },
+    {
+      "name": "open_palm_hold_700ms_and_hysteresis_band",
+      "steps": [
+        {
+          "nowMs": 5000,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.82,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 5400,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.6,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 5700,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.55,
+          "expectedGesture": 4
+        },
+        {
+          "nowMs": 6600,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.85,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 6700,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.2,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 6800,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.8,
+          "expectedGesture": 0
+        },
+        {
+          "nowMs": 7500,
+          "pinch": 0.0,
+          "peace": 0.0,
+          "palm": 0.8,
+          "expectedGesture": 4
+        }
+      ]
+    }
+  ],
+  "wireVectors": {
+    "valid": [
+      {
+        "name": "phone_quiet_bookmark",
+        "json": "{\"schemaVersion\":1,\"direction\":\"phone_to_desktop\",\"pattern\":5,\"gesture\":5,\"action\":3,\"intensity\":0.800,\"breathHz\":0.000,\"tsMs\":1735689600000}",
+        "expectedDirection": "phone_to_desktop",
+        "expectedPattern": 5,
+        "expectedGesture": 5,
+        "expectedAction": 3,
+        "expectedIntensity": 0.8,
+        "expectedBreathHz": 0.0,
+        "expectedTsMs": 1735689600000
+      },
+      {
+        "name": "desktop_asmr_breath_pulse",
+        "json": "{\"schemaVersion\":1,\"direction\":\"desktop_to_phone\",\"pattern\":6,\"gesture\":0,\"action\":0,\"intensity\":0.480,\"breathHz\":0.140,\"tsMs\":1735689605000}",
+        "expectedDirection": "desktop_to_phone",
+        "expectedPattern": 6,
+        "expectedGesture": 0,
+        "expectedAction": 0,
+        "expectedIntensity": 0.48,
+        "expectedBreathHz": 0.14,
+        "expectedTsMs": 1735689605000
+      },
+      {
+        "name": "armed_poll_heartbeat",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"pattern\":0,\"gesture\":0,\"action\":0,\"intensity\":0.750,\"breathHz\":0.000,\"tsMs\":1735689610000}",
+        "expectedDirection": "poll",
+        "expectedPattern": 0,
+        "expectedGesture": 0,
+        "expectedAction": 0,
+        "expectedIntensity": 0.75,
+        "expectedBreathHz": 0.0,
+        "expectedTsMs": 1735689610000
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown_pii_key",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"note\":\"secret message\",\"tsMs\":1}"
+      },
+      {
+        "name": "unicode_escaped_unknown_key",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"\\u006e\\u006f\\u0074\\u0065\":1}"
+      },
+      {
+        "name": "nested_object",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"pattern\":{\"nested\":1}}"
+      },
+      {
+        "name": "array_value",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"pattern\":[1,2]}"
+      },
+      {
+        "name": "angle_bracket_injection",
+        "json": "{\"schemaVersion\":1,\"direction\":\"<script>\",\"pattern\":1}"
+      },
+      {
+        "name": "bad_schema_version",
+        "json": "{\"schemaVersion\":2,\"direction\":\"poll\",\"pattern\":0}"
+      },
+      {
+        "name": "out_of_range_pattern",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"pattern\":99}"
+      },
+      {
+        "name": "out_of_range_action",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"action\":-1}"
+      },
+      {
+        "name": "missing_direction",
+        "json": "{\"schemaVersion\":1,\"pattern\":1,\"gesture\":1,\"action\":1}"
+      },
+      {
+        "name": "invalid_direction_enum",
+        "json": "{\"schemaVersion\":1,\"direction\":\"cloud_upload\",\"pattern\":1}"
+      },
+      {
+        "name": "empty_object",
+        "json": "{}"
+      },
+      {
+        "name": "duplicate_direction_key",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"direction\":\"phone_to_desktop\",\"action\":3}"
+      },
+      {
+        "name": "fractional_pattern_1_4",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"pattern\":1.4}"
+      },
+      {
+        "name": "fractional_schema_version",
+        "json": "{\"schemaVersion\":1.4,\"direction\":\"poll\",\"pattern\":1}"
+      },
+      {
+        "name": "missing_schema_version",
+        "json": "{\"direction\":\"poll\",\"pattern\":1}"
+      },
+      {
+        "name": "tsMs_scientific_overflow_1e30",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"tsMs\":1e30}"
+      },
+      {
+        "name": "tsMs_fractional_123_7",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"tsMs\":123.7}"
+      },
+      {
+        "name": "intensity_float_overflow_1e40",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"intensity\":1e40}"
+      },
+      {
+        "name": "leading_zero_pattern",
+        "json": "{\"schemaVersion\":1,\"direction\":\"poll\",\"pattern\":01}"
+      }
+    ]
+  }
+}

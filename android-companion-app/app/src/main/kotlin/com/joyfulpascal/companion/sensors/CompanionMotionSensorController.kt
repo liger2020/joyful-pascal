@@ -44,18 +44,48 @@ enum class HapticPulseKind {
   DOUBLE_CLICK
 }
 
+enum class QuietPulseHapticCode(val code: Int) {
+  NONE(0),
+  SOFT_HEARTBEAT(1),
+  POMODORO_FOCUS_START(2),
+  POMODORO_BREAK_WAVE(3),
+  GENTLE_CHECK_IN(4),
+  QUIET_BOOKMARK_ACK(5),
+  ASMR_BREATH_PULSE(6);
+
+  companion object {
+    fun fromCode(code: Int): QuietPulseHapticCode = entries.firstOrNull { it.code == code } ?: NONE
+  }
+}
+
 fun interface HapticsDispatcher {
   fun trigger(kind: HapticPulseKind)
 }
 
+fun interface QuietPulseHapticsDispatcher {
+  fun triggerQuietPulse(code: QuietPulseHapticCode, intensity01: Float, breathHz: Float)
+}
+
 /**
- * Pixel tactile haptics wrapper using Android 12+ VibratorManager and predefined crisp
- * EFFECT_TICK / EFFECT_DOUBLE_CLICK waveforms, strictly gated by user hapticsEnabled preference.
+ * Pixel tactile haptics wrapper using Android 12+ VibratorManager:
+ * - Preserves existing crisp EFFECT_TICK / EFFECT_DOUBLE_CLICK waveforms.
+ * - Adds Roadmap #22 (F2) Quiet Pulse rich primitive compositions (PRIMITIVE_LOW_TICK,
+ *   PRIMITIVE_SLOW_RISE, PRIMITIVE_QUICK_FALL, PRIMITIVE_THUD) with automatic
+ *   areAllPrimitivesSupported fallback to VibrationEffect.createWaveform.
  */
 class PixelHapticsFeedback(
   context: Context?,
   private val dispatcher: HapticsDispatcher? = null
 ) {
+  private var quietPulseDispatcher: QuietPulseHapticsDispatcher? = null
+
+  constructor(
+    context: Context?,
+    dispatcher: HapticsDispatcher? = null,
+    quietPulseDispatcher: QuietPulseHapticsDispatcher?
+  ) : this(context, dispatcher) {
+    this.quietPulseDispatcher = quietPulseDispatcher
+  }
   private val vibrator = runCatching {
     val vm = context?.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
     vm?.defaultVibrator
@@ -77,6 +107,110 @@ class PixelHapticsFeedback(
       vib.vibrate(VibrationEffect.createPredefined(effectId))
       true
     }.getOrDefault(false)
+  }
+
+  fun playQuietPulse(
+    code: QuietPulseHapticCode,
+    intensity01: Float,
+    hapticsEnabled: Boolean,
+    breathHz: Float = 0f
+  ): Boolean {
+    if (!hapticsEnabled || code == QuietPulseHapticCode.NONE) return false
+    val safeScale = if (intensity01.isFinite()) intensity01.coerceIn(0.15f, 1.0f) else 0.75f
+    val safeHz = if (breathHz.isFinite()) breathHz.coerceIn(0f, 0.50f) else 0f
+    val qpDispatcher = quietPulseDispatcher
+    if (qpDispatcher != null) {
+      qpDispatcher.triggerQuietPulse(code, safeScale, safeHz)
+      return true
+    }
+    val vib = vibrator ?: return false
+    return runCatching {
+      if (!vib.hasVibrator()) return@runCatching false
+      val effect = buildQuietPulseVibrationEffect(vib, code, safeScale, safeHz) ?: return@runCatching false
+      vib.vibrate(effect)
+      true
+    }.getOrDefault(false)
+  }
+
+  private fun buildQuietPulseVibrationEffect(
+    vib: android.os.Vibrator,
+    code: QuietPulseHapticCode,
+    scale: Float,
+    breathHz: Float
+  ): VibrationEffect? {
+    val primsSupported = runCatching {
+      when (code) {
+        QuietPulseHapticCode.SOFT_HEARTBEAT -> vib.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+          VibrationEffect.Composition.PRIMITIVE_THUD
+        )
+        QuietPulseHapticCode.POMODORO_FOCUS_START -> vib.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
+          VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+        )
+        QuietPulseHapticCode.POMODORO_BREAK_WAVE -> vib.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
+          VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
+        )
+        QuietPulseHapticCode.GENTLE_CHECK_IN -> vib.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+        )
+        QuietPulseHapticCode.QUIET_BOOKMARK_ACK -> vib.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+          VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
+        )
+        QuietPulseHapticCode.ASMR_BREATH_PULSE -> vib.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
+          VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+        )
+        QuietPulseHapticCode.NONE -> return null
+      }
+    }.getOrDefault(false)
+    if (primsSupported) {
+      val comp = VibrationEffect.startComposition()
+      when (code) {
+        QuietPulseHapticCode.SOFT_HEARTBEAT -> {
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale * 0.72f, 0)
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, scale * 0.58f, 150)
+        }
+        QuietPulseHapticCode.POMODORO_FOCUS_START -> {
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_SLOW_RISE, scale * 0.75f, 0)
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale * 0.85f, 80)
+        }
+        QuietPulseHapticCode.POMODORO_BREAK_WAVE -> {
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_SLOW_RISE, scale * 0.70f, 0)
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, scale * 0.65f, 120)
+        }
+        QuietPulseHapticCode.GENTLE_CHECK_IN -> {
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale * 0.60f, 0)
+        }
+        QuietPulseHapticCode.QUIET_BOOKMARK_ACK -> {
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale * 0.65f, 0)
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, scale * 0.55f, 90)
+        }
+        QuietPulseHapticCode.ASMR_BREATH_PULSE -> {
+          val gentle = (scale * 0.48f).coerceIn(0.15f, 0.55f)
+          val delayMs = if (breathHz > 0.05f) ((0.45f / breathHz) * 1000f).toInt().coerceIn(200, 900) else 450
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_SLOW_RISE, gentle, 0)
+          comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, gentle * 0.8f, delayMs)
+        }
+        QuietPulseHapticCode.NONE -> return null
+      }
+      return comp.compose()
+    }
+
+    // Automatic waveform fallback when any primitive is unsupported
+    val amp = (scale * 190f).toInt().coerceIn(32, 220)
+    val (timings, amps) = when (code) {
+      QuietPulseHapticCode.SOFT_HEARTBEAT -> longArrayOf(0, 28, 120, 38) to intArrayOf(0, amp, 0, (amp * 0.75f).toInt())
+      QuietPulseHapticCode.POMODORO_FOCUS_START -> longArrayOf(0, 45, 70, 30) to intArrayOf(0, (amp * 0.7f).toInt(), 0, amp)
+      QuietPulseHapticCode.POMODORO_BREAK_WAVE -> longArrayOf(0, 55, 90, 45) to intArrayOf(0, (amp * 0.65f).toInt(), 0, (amp * 0.55f).toInt())
+      QuietPulseHapticCode.GENTLE_CHECK_IN -> longArrayOf(0, 24) to intArrayOf(0, (amp * 0.65f).toInt())
+      QuietPulseHapticCode.QUIET_BOOKMARK_ACK -> longArrayOf(0, 22, 75, 22) to intArrayOf(0, (amp * 0.70f).toInt(), 0, (amp * 0.60f).toInt())
+      QuietPulseHapticCode.ASMR_BREATH_PULSE -> longArrayOf(0, 65, 220, 40) to intArrayOf(0, (amp * 0.45f).toInt(), 0, (amp * 0.35f).toInt())
+      QuietPulseHapticCode.NONE -> return null
+    }
+    return VibrationEffect.createWaveform(timings, amps, -1)
   }
 }
 

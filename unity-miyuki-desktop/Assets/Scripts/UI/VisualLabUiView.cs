@@ -77,5 +77,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Feature #21 (F1) Head-Tracked 3D Desk Window & Optional Light-Field Parallax inside Settings -> Avatar
         public DeskWindow3DUiView DeskWindow3DView;
+
+        // Feature #22 (F2) Silent Micro-Gesture & Haptic Pocket Link ("Quiet Pulse") inside LAN Mesh modal
+        public QuietPulseUiView QuietPulseView;
     }
 }

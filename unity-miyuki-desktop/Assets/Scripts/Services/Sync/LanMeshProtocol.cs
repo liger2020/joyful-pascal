@@ -40,6 +40,10 @@ namespace JoyfulPascal.Desktop.Sync
         public const string WireKindRealityLockSyncReq = "REALITY_LOCK_SYNC_REQ";
         public const string WireKindRealityLockSyncRes = "REALITY_LOCK_SYNC_RES";
         public const int MaxRealityLockJsonBytes = 2 * 1024;
+        public const string WireKindQuietPulseSignalReq = "QUIET_PULSE_SIGNAL_REQ";
+        public const string WireKindQuietPulseSignalRes = "QUIET_PULSE_SIGNAL_RES";
+        public const int MaxQuietPulseRequestBytes = 4 * 1024;
+        public const int MaxQuietPulseResponseBytes = 8 * 1024;
         public const string WireKindMeshError = "MESH_ERROR";
         public const string MeshRoleClientToServer = "c2s";
         public const string MeshRoleServerToClient = "s2c";

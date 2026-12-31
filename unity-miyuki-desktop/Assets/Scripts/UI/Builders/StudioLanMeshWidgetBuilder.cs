@@ -99,23 +99,49 @@ namespace JoyfulPascal.Desktop.UI
             mesh.QrSubBody = qrBodyGo;
             qrSubBodyParent = qrBodyGo.transform;
 
-            // Mesh Sub-Body container (inactive by default)
-            GameObject meshBodyGo = new GameObject("MeshSubBody", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            // Mesh Sub-Body container (inactive by default; vertically scrollable so expanded F2 Quiet Pulse card never clips)
+            GameObject meshBodyGo = new GameObject("MeshSubBody", typeof(RectTransform), typeof(LayoutElement), typeof(ScrollRect), typeof(Image));
             meshBodyGo.transform.SetParent(modalContentRoot, false);
             var meshLe = meshBodyGo.GetComponent<LayoutElement>();
             meshLe.flexibleWidth = 1f;
             meshLe.flexibleHeight = 1f;
-            var meshVlg = meshBodyGo.GetComponent<VerticalLayoutGroup>();
+            meshBodyGo.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.005f);
+            var meshScroll = meshBodyGo.GetComponent<ScrollRect>();
+            meshScroll.horizontal = false;
+            meshScroll.vertical = true;
+            meshScroll.movementType = ScrollRect.MovementType.Clamped;
+            meshScroll.scrollSensitivity = 24f;
+            mesh.MeshSubBody = meshBodyGo;
+
+            var meshVpGo = new GameObject("MeshViewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
+            meshVpGo.transform.SetParent(meshBodyGo.transform, false);
+            RectTransform meshVpRt = meshVpGo.GetComponent<RectTransform>();
+            meshVpRt.anchorMin = Vector2.zero;
+            meshVpRt.anchorMax = Vector2.one;
+            meshVpRt.offsetMin = Vector2.zero;
+            meshVpRt.offsetMax = Vector2.zero;
+            meshVpGo.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.005f);
+            meshScroll.viewport = meshVpRt;
+
+            var meshContentGo = new GameObject("MeshScrollContent", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            meshContentGo.transform.SetParent(meshVpGo.transform, false);
+            RectTransform meshContentRt = meshContentGo.GetComponent<RectTransform>();
+            meshContentRt.anchorMin = new Vector2(0f, 1f);
+            meshContentRt.anchorMax = new Vector2(1f, 1f);
+            meshContentRt.pivot = new Vector2(0.5f, 1f);
+            meshContentRt.sizeDelta = Vector2.zero;
+            var meshVlg = meshContentGo.GetComponent<VerticalLayoutGroup>();
             meshVlg.spacing = 6f;
             meshVlg.childControlWidth = true;
             meshVlg.childControlHeight = true;
             meshVlg.childForceExpandWidth = true;
             meshVlg.childForceExpandHeight = false;
-            mesh.MeshSubBody = meshBodyGo;
+            meshContentGo.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            meshScroll.content = meshContentRt;
 
             // Frosted Mesh Status & CRDT Stats card
             Image statsCard = DesktopUiTheme.CreatePanel(
-                "MeshStatusCard", meshBodyGo.transform, theme.RoundedPanelSprite,
+                "MeshStatusCard", meshContentGo.transform, theme.RoundedPanelSprite,
                 DesktopUiTheme.PanelCardBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderCyan, raycastTarget: false);
             var statsVlg = statsCard.gameObject.AddComponent<VerticalLayoutGroup>();
             statsVlg.padding = new RectOffset(8, 8, 6, 6);
@@ -137,7 +163,7 @@ namespace JoyfulPascal.Desktop.UI
                 9.5f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal);
 
             // Auto-Mesh Toggle + Live Mini-Widget Toggle row
-            RectTransform toggleRow = DesktopUiTheme.CreateRow("MeshToggleRow", meshBodyGo.transform, 6f, 26f);
+            RectTransform toggleRow = DesktopUiTheme.CreateRow("MeshToggleRow", meshContentGo.transform, 6f, 26f);
             mesh.AutoMeshToggle = DesktopUiTheme.CreateToggle("AutoMeshToggle", toggleRow, theme, "Auto-Mesh LAN", 10f, false);
             var toggleLe = mesh.AutoMeshToggle.gameObject.AddComponent<LayoutElement>();
             toggleLe.flexibleWidth = 1f;
@@ -148,7 +174,7 @@ namespace JoyfulPascal.Desktop.UI
                 DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentAmber, 9.5f, 132f, 26f, true, out mesh.ToggleMiniWidgetLabel);
 
             // Action row: Sync Now + Pair Quick Peer
-            RectTransform actionRow = DesktopUiTheme.CreateRow("MeshActionsRow", meshBodyGo.transform, 6f, 26f);
+            RectTransform actionRow = DesktopUiTheme.CreateRow("MeshActionsRow", meshContentGo.transform, 6f, 26f);
             mesh.SyncNowButton = DesktopUiTheme.CreateButton(
                 "MeshSyncNowBtn", actionRow, theme, "Sync CRDT Now",
                 DesktopUiTheme.ButtonActiveBg, DesktopUiTheme.AccentEmerald, 10f, null, 26f, true, out _);
@@ -158,19 +184,21 @@ namespace JoyfulPascal.Desktop.UI
                 "EnrollPeerBtn", actionRow, theme, "+ Pair Device",
                 DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10f, 114f, 26f, true, out _);
 
+            StudioQuietPulseBuilder.BuildQuietPulseCard(meshContentGo.transform, theme, view);
+
             DesktopUiTheme.CreateText(
-                "PeersHeader", meshBodyGo.transform, theme,
+                "PeersHeader", meshContentGo.transform, theme,
                 "Paired LAN Peers (AES-256 + HMAC-SHA256 Ephemeral Keys)",
                 9.5f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
 
             // Scrollable Paired Peers container
             Image listBg = DesktopUiTheme.CreatePanel(
-                "PeersScrollBg", meshBodyGo.transform, theme.RoundedPanelSprite,
+                "PeersScrollBg", meshContentGo.transform, theme.RoundedPanelSprite,
                 DesktopUiTheme.InputBg, theme.RoundedBorderSprite, DesktopUiTheme.BorderSubtle, raycastTarget: true);
             var listBgLe = listBg.gameObject.AddComponent<LayoutElement>();
             listBgLe.flexibleWidth = 1f;
-            listBgLe.flexibleHeight = 1f;
-            listBgLe.minHeight = 148f;
+            listBgLe.minHeight = 96f;
+            listBgLe.preferredHeight = 128f;
 
             var scroll = listBg.gameObject.AddComponent<ScrollRect>();
             scroll.horizontal = false;

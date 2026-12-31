@@ -61,6 +61,9 @@ namespace JoyfulPascal.Desktop.Sync
         private readonly object _realityLockRateGate = new object();
         private readonly Dictionary<string, Queue<long>> _realityLockRateWindows =
             new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
+        private readonly object _quietPulseRateGate = new object();
+        private readonly Dictionary<string, Queue<long>> _quietPulseRateWindows =
+            new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _assetTransferLocks =
             new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
 
@@ -113,6 +116,13 @@ namespace JoyfulPascal.Desktop.Sync
         /// </summary>
         public Func<string, string, string> RealityLockReceiveHandler { get; set; }
         public Action RealityLockChangedMainThreadCallback { get; set; }
+        /// <summary>
+        /// Feature #22 (F2): Encrypted v3 Quiet Pulse micro-gesture &amp; haptic pocket link handler.
+        /// Accepts strictly allowlisted zero-PII signals from Android and returns Desktop's bounded
+        /// RAM-only outbound pulse queue inside QUIET_PULSE_SIGNAL_RES (zero unsolicited Android sockets).
+        /// </summary>
+        public Func<string, string, string> QuietPulseSignalReceiveHandler { get; set; }
+        public Action QuietPulseChangedMainThreadCallback { get; set; }
 
         public int ActivePeerCount
         {
@@ -325,6 +335,7 @@ namespace JoyfulPascal.Desktop.Sync
             {
                 lock (_concertRateGate) _concertCmdRateWindows.Remove(peerId);
                 lock (_realityLockRateGate) _realityLockRateWindows.Remove(peerId);
+                lock (_quietPulseRateGate) _quietPulseRateWindows.Remove(peerId);
             }
             CancelSessionsSafe(toCancel);
             if (shouldStop) StopMeshListener("All paired peers revoked.");
@@ -1257,6 +1268,52 @@ namespace JoyfulPascal.Desktop.Sync
                             if (notify != null) _mainThreadQueue.Enqueue(notify);
                         }
                     }
+                    else if (kind == LanMeshProtocol.WireKindQuietPulseSignalReq)
+                    {
+                        if (Encoding.UTF8.GetByteCount(frameRaw ?? string.Empty) > LanMeshProtocol.MaxQuietPulseRequestBytes)
+                        {
+                            break;
+                        }
+                        if (!LanMeshProtocol.TryDecryptV3Frame(
+                            fDict, encKey, macKey, kind, peerId, _clock.UtcNowMs, sessionSeenNonces,
+                            out string remoteQpJson, out _, expectedRole: LanMeshProtocol.MeshRoleClientToServer))
+                        {
+                            break;
+                        }
+                        if (Encoding.UTF8.GetByteCount(remoteQpJson ?? string.Empty) > JoyfulPascal.Miyuki.Core.QuietPulseProtocol.MaxSignalJsonBytes)
+                        {
+                            break;
+                        }
+                        if (!IsPeerSessionStillAuthorized(peerId, sessionLtkB64, out _)) break;
+
+                        bool allowed = TryConsumeQuietPulseRateSlot(peerId, _clock.UtcNowMs);
+                        string qpResJson;
+                        if (!allowed)
+                        {
+                            qpResJson = "{\"accepted\":false,\"status\":\"rate_limited\",\"pulses\":[]}";
+                        }
+                        else
+                        {
+                            Func<string, string, string> qpHandler = QuietPulseSignalReceiveHandler;
+                            qpResJson = qpHandler != null
+                                ? qpHandler(peerId, remoteQpJson)
+                                : "{\"accepted\":false,\"status\":\"unavailable\",\"pulses\":[]}";
+                        }
+                        if (Encoding.UTF8.GetByteCount(qpResJson ?? string.Empty) > JoyfulPascal.Miyuki.Core.QuietPulseProtocol.MaxResponseJsonBytes)
+                        {
+                            qpResJson = "{\"accepted\":false,\"status\":\"response_too_large\",\"pulses\":[]}";
+                        }
+
+                        Dictionary<string, object> qpResFrame = LanMeshProtocol.EncryptV3Frame(
+                            encKey, macKey, LanMeshProtocol.WireKindQuietPulseSignalRes, peerId, _clock.UtcNowMs,
+                            qpResJson ?? "{\"accepted\":false,\"status\":\"error\",\"pulses\":[]}", LanMeshProtocol.MeshRoleServerToClient);
+                        await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(qpResFrame, false), sessionCts.Token).ConfigureAwait(false);
+                        if (allowed && qpResJson != null && qpResJson.Contains("\"accepted\":true", StringComparison.Ordinal))
+                        {
+                            Action notify = QuietPulseChangedMainThreadCallback;
+                            if (notify != null) _mainThreadQueue.Enqueue(notify);
+                        }
+                    }
                     else
                     {
                         break;
@@ -1326,6 +1383,30 @@ namespace JoyfulPascal.Desktop.Sync
                     q.Dequeue();
                 }
                 if (q.Count >= RealityLockSolver.MaxLanSyncCommandsPerSec)
+                {
+                    return false;
+                }
+                q.Enqueue(nowUtcMs);
+                return true;
+            }
+        }
+
+        private bool TryConsumeQuietPulseRateSlot(string peerId, long nowUtcMs)
+        {
+            if (string.IsNullOrEmpty(peerId)) return false;
+            lock (_quietPulseRateGate)
+            {
+                if (!_quietPulseRateWindows.TryGetValue(peerId, out Queue<long> q))
+                {
+                    q = new Queue<long>(QuietPulseProtocol.MaxLanCommandsPerSec + 2);
+                    _quietPulseRateWindows[peerId] = q;
+                }
+                long cutoff = nowUtcMs - 1000L;
+                while (q.Count > 0 && q.Peek() < cutoff)
+                {
+                    q.Dequeue();
+                }
+                if (q.Count >= QuietPulseProtocol.MaxLanCommandsPerSec)
                 {
                     return false;
                 }

@@ -3,6 +3,7 @@ package com.joyfulpascal.companion
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -12,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import com.joyfulpascal.companion.ui.components.MiyukiViewportLifecycleBus
 import com.joyfulpascal.companion.ui.main.MainScreen
@@ -59,6 +61,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private val pendingWidgetAction = mutableStateOf<String?>(null)
+  private var consumeNextVolumeDownUp: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -101,12 +104,48 @@ class MainActivity : ComponentActivity() {
     viewModel.onAppForegrounded()
   }
 
+  override fun onPause() {
+    consumeNextVolumeDownUp = false
+    super.onPause()
+  }
+
   override fun onStop() {
+    consumeNextVolumeDownUp = false
     super.onStop()
     viewModel.onAppBackgrounded()
   }
 
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+      if (event.isCanceled) {
+        consumeNextVolumeDownUp = false
+        return super.onKeyDown(keyCode, event)
+      }
+      if (consumeNextVolumeDownUp && event.repeatCount > 0) {
+        return true
+      }
+      if (event.repeatCount == 0 &&
+        hasWindowFocus() &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        viewModel.onForegroundVolumeDownKey()
+      ) {
+        consumeNextVolumeDownUp = true
+        return true
+      }
+    }
+    return super.onKeyDown(keyCode, event)
+  }
+
+  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && consumeNextVolumeDownUp) {
+      consumeNextVolumeDownUp = false
+      return true
+    }
+    return super.onKeyUp(keyCode, event)
+  }
+
   override fun onWindowFocusChanged(hasFocus: Boolean) {
+    if (!hasFocus) consumeNextVolumeDownUp = false
     super.onWindowFocusChanged(hasFocus)
     MiyukiViewportLifecycleBus.dispatchWindowFocusChanged(hasFocus)
   }

@@ -18,7 +18,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage, ISingingV2Storage, IBilingualTheaterStorage, IRealityLockStorage, IDeskWindow3DStorage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage, ISingingV2Storage, IBilingualTheaterStorage, IRealityLockStorage, IDeskWindow3DStorage, IQuietPulseStorage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -52,6 +52,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string BilingualTheaterStateFileName = "bilingual_theater_state.dat";
         public const string RealityLockPrefsFileName = "reality_lock_prefs.dat";
         public const string DeskWindow3DPrefsFileName = "desk_window_3d_prefs.dat";
+        public const string QuietPulsePrefsFileName = "quiet_pulse_prefs.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -96,7 +97,8 @@ namespace JoyfulPascal.Desktop.Storage
             SingingV2PrefsFileName,
             BilingualTheaterStateFileName,
             RealityLockPrefsFileName,
-            DeskWindow3DPrefsFileName
+            DeskWindow3DPrefsFileName,
+            QuietPulsePrefsFileName
         };
 
         private readonly object _gate = new object();
@@ -2464,6 +2466,27 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(DeskWindow3DPrefsFileName, safe);
+            }
+        }
+
+        public QuietPulsePreferences LoadQuietPulsePreferences()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(QuietPulsePrefsFileName, out QuietPulsePreferences loaded) && loaded != null)
+                {
+                    return QuietPulsePreferences.Sanitize(loaded);
+                }
+                return new QuietPulsePreferences();
+            }
+        }
+
+        public void SaveQuietPulsePreferences(QuietPulsePreferences prefs)
+        {
+            QuietPulsePreferences safe = QuietPulsePreferences.Sanitize(prefs);
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(QuietPulsePrefsFileName, safe);
             }
         }
 

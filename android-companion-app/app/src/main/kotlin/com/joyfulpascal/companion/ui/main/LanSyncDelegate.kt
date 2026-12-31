@@ -13,6 +13,7 @@ import com.joyfulpascal.companion.sync.LanSyncResult
 import com.joyfulpascal.companion.sync.PairedLanPeerRecord
 import com.joyfulpascal.companion.ui.components.VrmViewportController
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class LanMeshUiState(
@@ -405,8 +408,90 @@ internal class LanSyncDelegate(
     }
   }
 
+  private val quietPulseMutex = Mutex()
+  private val quietPulseJobsLock = Any()
+  private val quietPulseActiveJobs = HashSet<Job>()
+  private val quietPulsePendingImmediate = AtomicInteger(0)
+  @Volatile private var quietPulseBackoffUntilMs: Long = 0L
+
+  /**
+   * Feature #22 (F2): Mutex-serialized encrypted v3 LAN Mesh exchange for Quiet Pulse signals and
+   * armed Wi-Fi polling (zero listening sockets on Android, 15s offline backoff for polls).
+   * Polls skip when busy; immediate user actions await the mutex instead of cancelling in-flight
+   * sockets that may have already drained Desktop's outbound pulse queue.
+   */
+  fun exchangeQuietPulseSignal(
+    signalWireJson: String,
+    forceImmediate: Boolean = false,
+    onResponseJson: (String) -> Unit = {}
+  ) {
+    if (signalWireJson.isBlank() ||
+      signalWireJson.toByteArray(Charsets.UTF_8).size > com.joyfulpascal.companion.ai.QuietPulseEngine.MAX_SIGNAL_JSON_BYTES) return
+    val nowMs = System.currentTimeMillis()
+    if (!forceImmediate) {
+      if (nowMs < quietPulseBackoffUntilMs || quietPulseMutex.isLocked) return
+    } else {
+      if (quietPulsePendingImmediate.get() >= 4) return
+      quietPulsePendingImmediate.incrementAndGet()
+    }
+
+    var launchedJob: Job? = null
+    launchedJob = scope.launch(ioDispatcher) {
+      try {
+        if (!forceImmediate) {
+          if (!quietPulseMutex.tryLock()) return@launch
+          try {
+            executeQuietPulseExchangeLocked(signalWireJson, onResponseJson)
+          } finally {
+            quietPulseMutex.unlock()
+          }
+        } else {
+          quietPulseMutex.withLock {
+            executeQuietPulseExchangeLocked(signalWireJson, onResponseJson)
+          }
+        }
+      } finally {
+        if (forceImmediate) quietPulsePendingImmediate.decrementAndGet()
+        synchronized(quietPulseJobsLock) { launchedJob?.let { quietPulseActiveJobs.remove(it) } }
+      }
+    }
+    synchronized(quietPulseJobsLock) {
+      if (launchedJob.isActive) quietPulseActiveJobs.add(launchedJob)
+    }
+  }
+
+  private suspend fun executeQuietPulseExchangeLocked(
+    signalWireJson: String,
+    onResponseJson: (String) -> Unit
+  ) {
+    val store = runCatching { repository.loadPairedLanPeers() }.getOrNull() ?: return
+    val peer = store.peers.firstOrNull { !it.revoked && it.lastKnownHost.isNotBlank() && it.lastKnownPort in 1..65535 }
+      ?: return
+    val res = try {
+      meshClient.exchangeQuietPulseSignalWithPeer(peer, signalWireJson)
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (t: Throwable) {
+      Result.failure(t)
+    }
+    if (res.isFailure) {
+      quietPulseBackoffUntilMs = System.currentTimeMillis() + 15_000L
+    } else {
+      quietPulseBackoffUntilMs = 0L
+      res.getOrNull()?.let { responseJson ->
+        runCatching { onResponseJson(responseJson) }
+      }
+    }
+  }
+
   fun cancelJobs() {
     lanSyncJob?.cancel()
     realityLockPushJob?.cancel()
+    val toCancel = synchronized(quietPulseJobsLock) {
+      val copy = quietPulseActiveJobs.toList()
+      quietPulseActiveJobs.clear()
+      copy
+    }
+    toCancel.forEach { it.cancel() }
   }
 }

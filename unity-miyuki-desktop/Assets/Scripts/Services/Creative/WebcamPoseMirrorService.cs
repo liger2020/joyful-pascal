@@ -1315,6 +1315,33 @@ namespace JoyfulPascal.Desktop.Creative
             return true;
         }
 
+        /// <summary>
+        /// Read-only peek of the latest raw pose frame (30-finger + body) without touching
+        /// Choreography Coach's temporal smoothing scratch buffer.
+        /// </summary>
+        public bool TryPeekLatestRawFrame(out LivePoseFrame frame)
+        {
+            if (_disposed)
+            {
+                frame = null;
+                return false;
+            }
+            lock (_mirrorGate)
+            {
+                if (!_mirrorState.IsStreaming || _provider == null)
+                {
+                    frame = null;
+                    return false;
+                }
+                if (_provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+                {
+                    _latestRawFrame = dequeued;
+                }
+                frame = _latestRawFrame;
+                return frame != null;
+            }
+        }
+
         public bool TrySampleLivePose(out LivePoseFrame frame)
         {
             if (_disposed)

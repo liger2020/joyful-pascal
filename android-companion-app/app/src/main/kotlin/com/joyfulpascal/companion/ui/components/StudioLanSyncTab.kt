@@ -30,8 +30,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.joyfulpascal.companion.ai.QuietPulseActionKind
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.LanMeshUiState
+import com.joyfulpascal.companion.ui.main.QuietPulseUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -47,7 +49,17 @@ fun StudioLanSyncTab(
   onToggleAutoMesh: (Boolean) -> Unit = {},
   onTogglePeerBinarySync: (String, Boolean) -> Unit = { _, _ -> },
   onSyncPairedPeerNow: (String) -> Unit = {},
-  onRevokePeer: (String) -> Unit = {}
+  onRevokePeer: (String) -> Unit = {},
+  quietPulseState: QuietPulseUiState = QuietPulseUiState(),
+  onToggleQuietPulseEnabled: (Boolean) -> Unit = {},
+  onToggleQuietPulseVolumeShortcut: (Boolean) -> Unit = {},
+  onToggleQuietPulsePomodoroHaptics: (Boolean) -> Unit = {},
+  onToggleQuietPulseAsmrBreathHaptics: (Boolean) -> Unit = {},
+  onQuietPulseIntensityChanged: (Float) -> Unit = {},
+  onSelectQuietPulseVolumeAction: (QuietPulseActionKind) -> Unit = {},
+  onTestQuietPulseHeartbeat: () -> Unit = {},
+  onSendQuietPulseBookmark: () -> Unit = {},
+  onSendQuietPulseCheckIn: () -> Unit = {}
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Surface(
@@ -247,5 +259,18 @@ fun StudioLanSyncTab(
         }
       }
     }
+
+    StudioQuietPulseCard(
+      state = quietPulseState,
+      onToggleEnabled = onToggleQuietPulseEnabled,
+      onToggleVolumeShortcut = onToggleQuietPulseVolumeShortcut,
+      onTogglePomodoroHaptics = onToggleQuietPulsePomodoroHaptics,
+      onToggleAsmrBreathHaptics = onToggleQuietPulseAsmrBreathHaptics,
+      onIntensityChanged = onQuietPulseIntensityChanged,
+      onSelectVolumeAction = onSelectQuietPulseVolumeAction,
+      onTestHeartbeat = onTestQuietPulseHeartbeat,
+      onSendQuietBookmark = onSendQuietPulseBookmark,
+      onSendSilentCheckIn = onSendQuietPulseCheckIn
+    )
   }
 }

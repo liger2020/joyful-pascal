@@ -101,6 +101,10 @@ object LanMeshProtocol {
   const val KIND_REALITY_LOCK_SYNC_REQ = "REALITY_LOCK_SYNC_REQ"
   const val KIND_REALITY_LOCK_SYNC_RES = "REALITY_LOCK_SYNC_RES"
   const val MAX_REALITY_LOCK_JSON_BYTES = 2 * 1024
+  const val KIND_QUIET_PULSE_SIGNAL_REQ = "QUIET_PULSE_SIGNAL_REQ"
+  const val KIND_QUIET_PULSE_SIGNAL_RES = "QUIET_PULSE_SIGNAL_RES"
+  const val MAX_QUIET_PULSE_REQUEST_BYTES = 4 * 1024
+  const val MAX_QUIET_PULSE_RESPONSE_BYTES = 8 * 1024
   const val KIND_MESH_ERROR = "MESH_ERROR"
 
   const val ASSET_PHOTO_DIARY = "photo_diary"
@@ -740,6 +744,63 @@ class LanMeshSyncClient(
           "Remote Reality Lock ack exceeded 2 KB cap."
         }
         ackPlain
+      }
+    }
+  }
+
+  /**
+   * Feature #22 (F2): Exchanges a strictly 8-key zero-PII Quiet Pulse signal (or armed poll)
+   * over encrypted v3 LAN Mesh and returns Desktop's validated outbound haptic pulse queue JSON.
+   */
+  suspend fun exchangeQuietPulseSignalWithPeer(
+    peer: PairedLanPeerRecord,
+    signalWireJson: String,
+    nowUtcMs: Long = System.currentTimeMillis()
+  ): Result<String> = withContext(ioDispatcher) {
+    runCatching {
+      require(!peer.revoked) { "Paired peer '${peer.peerId}' has been revoked." }
+      require(LanMeshProtocol.isSafePeerId(peer.peerId)) { "Invalid peerId." }
+      require(signalWireJson.toByteArray(Charsets.UTF_8).size <= com.joyfulpascal.companion.ai.QuietPulseEngine.MAX_SIGNAL_JSON_BYTES) {
+        "Quiet Pulse signal payload exceeded 2 KB cap."
+      }
+      require(com.joyfulpascal.companion.ai.QuietPulseEngine.parseSignalWireJson(signalWireJson) != null) {
+        "Quiet Pulse outbound signal failed strict 8-key allowlist validation."
+      }
+      val addr = LanIpValidator.resolveLiteralInetAddressOrNull(peer.lastKnownHost)
+        ?: throw SecurityException("Blocked non-private LAN host '${peer.lastKnownHost}'.")
+      require(peer.lastKnownPort in 1..65535) { "Invalid mesh port ${peer.lastKnownPort}." }
+      val ltk = Base64.getDecoder().decode(peer.longTermKeyB64)
+      require(ltk.size == 32) { "Invalid long-term peer key length." }
+
+      Socket().use { socket ->
+        socket.connect(InetSocketAddress(addr, peer.lastKnownPort), connectTimeoutMs)
+        socket.soTimeout = readTimeoutMs
+        val out = socket.getOutputStream()
+        val inp = socket.getInputStream()
+
+        val keys = performClientHandshake(inp, out, peer.peerId, ltk, nowUtcMs)
+        val seenNonces = HashSet<String>()
+        val reqFrame = LanMeshProtocol.encryptV3Frame(
+          keys.encKey, keys.macKey, LanMeshProtocol.KIND_QUIET_PULSE_SIGNAL_REQ, peer.peerId, nowUtcMs,
+          signalWireJson, LanMeshProtocol.ROLE_CLIENT_TO_SERVER
+        )
+        require(reqFrame.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_QUIET_PULSE_REQUEST_BYTES) {
+          "Quiet Pulse request frame exceeded 4 KB cap."
+        }
+        LanSyncCrypto.writeFramedUtf8(out, reqFrame)
+
+        val resRaw = LanSyncCrypto.readFramedUtf8(inp)
+        require(resRaw.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_QUIET_PULSE_RESPONSE_BYTES) {
+          "Quiet Pulse response frame exceeded 8 KB cap."
+        }
+        val resPlain = LanMeshProtocol.decryptV3Frame(
+          resRaw, keys.encKey, keys.macKey, LanMeshProtocol.KIND_QUIET_PULSE_SIGNAL_RES, peer.peerId, nowUtcMs,
+          seenNonces, expectedRole = LanMeshProtocol.ROLE_SERVER_TO_CLIENT
+        ).getOrThrow()
+        require(resPlain.toByteArray(Charsets.UTF_8).size <= com.joyfulpascal.companion.ai.QuietPulseEngine.MAX_RESPONSE_JSON_BYTES) {
+          "Remote Quiet Pulse response exceeded 4 KB cap."
+        }
+        resPlain
       }
     }
   }
