@@ -529,10 +529,10 @@ class MainScreenComposeTest {
     composeRule.onNodeWithText("3 Dancers").performScrollTo().performClick()
     assertEquals(3, squadCount)
 
-    composeRule.onNodeWithText("V-Shape").performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription("Select V-Shape group formation").performScrollTo().performClick()
     assertEquals("VShape", formation)
 
-    composeRule.onNodeWithText("Canon Wave").performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription("Select Canon Wave sync pattern").performScrollTo().performClick()
     assertEquals("CanonWave", syncPattern)
 
     composeRule.onNodeWithText("Start Group Dance").performScrollTo().performClick()

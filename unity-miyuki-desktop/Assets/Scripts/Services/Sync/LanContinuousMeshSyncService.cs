@@ -55,6 +55,9 @@ namespace JoyfulPascal.Desktop.Sync
         private readonly Dictionary<string, long> _seenHelloNonces = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<CancellationTokenSource>> _activePeerSessionCts =
             new Dictionary<string, List<CancellationTokenSource>>(StringComparer.Ordinal);
+        private readonly object _concertRateGate = new object();
+        private readonly Dictionary<string, Queue<long>> _concertCmdRateWindows =
+            new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _assetTransferLocks =
             new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
 
@@ -95,6 +98,12 @@ namespace JoyfulPascal.Desktop.Sync
         /// </summary>
         public Func<string, string> SleepBioReceiveHandler { get; set; }
         public Action SleepBioChangedMainThreadCallback { get; set; }
+        /// <summary>
+        /// Feature #15 (C3): Authenticated encrypted v3 backstage concert remote command handler.
+        /// Validates allowlist and enqueues Unity scene mutations cleanly onto the main thread.
+        /// </summary>
+        public Func<string, string, string> ConcertRemoteCommandHandler { get; set; }
+        public Action ConcertRemoteCommandMainThreadCallback { get; set; }
 
         public int ActivePeerCount
         {
@@ -302,6 +311,10 @@ namespace JoyfulPascal.Desktop.Sync
                     shouldStop = ActivePeerCount == 0 && _listener != null;
                     toCancel = DetachActivePeerSessionsLocked(peerId);
                 }
+            }
+            if (changed)
+            {
+                lock (_concertRateGate) _concertCmdRateWindows.Remove(peerId);
             }
             CancelSessionsSafe(toCancel);
             if (shouldStop) StopMeshListener("All paired peers revoked.");
@@ -1149,6 +1162,49 @@ namespace JoyfulPascal.Desktop.Sync
                         Action notify = SleepBioChangedMainThreadCallback;
                         if (notify != null) _mainThreadQueue.Enqueue(notify);
                     }
+                    else if (kind == LanMeshProtocol.WireKindConcertRemoteCmdReq)
+                    {
+                        // Fail-closed pre-decryption raw wire frame cap (<= 8 KB covers encrypted 4 KB JSON + envelope)
+                        if (Encoding.UTF8.GetByteCount(frameRaw ?? string.Empty) > LanMeshProtocol.MaxConcertRemoteJsonBytes * 2)
+                        {
+                            break;
+                        }
+                        if (!LanMeshProtocol.TryDecryptV3Frame(
+                            fDict, encKey, macKey, kind, peerId, _clock.UtcNowMs, sessionSeenNonces,
+                            out string remoteCmdJson, out _, expectedRole: LanMeshProtocol.MeshRoleClientToServer))
+                        {
+                            break;
+                        }
+                        if (Encoding.UTF8.GetByteCount(remoteCmdJson ?? string.Empty) > LanMeshProtocol.MaxConcertRemoteJsonBytes)
+                        {
+                            break;
+                        }
+                        if (!IsPeerSessionStillAuthorized(peerId, sessionLtkB64, out _)) break;
+
+                        bool allowed = TryConsumeConcertRemoteRateSlot(peerId, _clock.UtcNowMs);
+                        string ackJson;
+                        if (!allowed)
+                        {
+                            ackJson = "{\"accepted\":false,\"error\":\"Rate limit exceeded (<= 5 cmds/sec).\"}";
+                        }
+                        else
+                        {
+                            Func<string, string, string> cHandler = ConcertRemoteCommandHandler;
+                            ackJson = cHandler != null
+                                ? cHandler(peerId, remoteCmdJson)
+                                : "{\"accepted\":false,\"error\":\"Live Concert service unavailable.\"}";
+                        }
+
+                        Dictionary<string, object> concertResFrame = LanMeshProtocol.EncryptV3Frame(
+                            encKey, macKey, LanMeshProtocol.WireKindConcertRemoteCmdRes, peerId, _clock.UtcNowMs,
+                            ackJson ?? "{\"accepted\":false,\"error\":\"No response\"}", LanMeshProtocol.MeshRoleServerToClient);
+                        await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(concertResFrame, false), sessionCts.Token).ConfigureAwait(false);
+                        if (allowed)
+                        {
+                            Action notify = ConcertRemoteCommandMainThreadCallback;
+                            if (notify != null) _mainThreadQueue.Enqueue(notify);
+                        }
+                    }
                     else
                     {
                         break;
@@ -1175,6 +1231,30 @@ namespace JoyfulPascal.Desktop.Sync
                 {
                     lock (_stateLock) UnregisterActivePeerSessionLocked(registeredPeerId, sessionCts);
                 }
+            }
+        }
+
+        private bool TryConsumeConcertRemoteRateSlot(string peerId, long nowUtcMs)
+        {
+            if (string.IsNullOrEmpty(peerId)) return false;
+            lock (_concertRateGate)
+            {
+                if (!_concertCmdRateWindows.TryGetValue(peerId, out Queue<long> q))
+                {
+                    q = new Queue<long>(LiveConcertSolver.MaxRemoteCommandsPerSecond + 2);
+                    _concertCmdRateWindows[peerId] = q;
+                }
+                long cutoff = nowUtcMs - 1000L;
+                while (q.Count > 0 && q.Peek() < cutoff)
+                {
+                    q.Dequeue();
+                }
+                if (q.Count >= LiveConcertSolver.MaxRemoteCommandsPerSecond)
+                {
+                    return false;
+                }
+                q.Enqueue(nowUtcMs);
+                return true;
             }
         }
 

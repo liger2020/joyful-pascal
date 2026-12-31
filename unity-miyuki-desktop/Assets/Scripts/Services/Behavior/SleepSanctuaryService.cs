@@ -38,6 +38,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private readonly DesktopVoiceManager _voiceManager;
         private readonly MiyukiSoundscapeMixer _soundscapeMixer;
         private readonly LocalAmbientHearthClient _ambientHearth;
+        private readonly bool _ownsAmbientHearth;
         private readonly Func<(bool enabled, string host, int port, string pin)> _ambientHearthConfigProbe;
         private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
@@ -116,6 +117,7 @@ namespace JoyfulPascal.Desktop.Behavior
             _voiceManager = voiceManager;
             _soundscapeMixer = soundscapeMixer;
             _ambientHearth = ambientHearth ?? new LocalAmbientHearthClient();
+            _ownsAmbientHearth = ambientHearth == null;
             _ambientHearthConfigProbe = ambientHearthConfigProbe;
             _eventBus = eventBus;
             _clock = clock ?? new SystemClock();
@@ -642,7 +644,7 @@ namespace JoyfulPascal.Desktop.Behavior
             }
 
             ClearActiveSideEffects(restorePreviousActivity: false, restoreActivity: "SeatedIdle", restoreSpatial: false);
-            _ambientHearth?.Dispose();
+            if (_ownsAmbientHearth) _ambientHearth?.Dispose();
             if (wasActive && _warmthApplied)
             {
                 _warmthApplied = false;

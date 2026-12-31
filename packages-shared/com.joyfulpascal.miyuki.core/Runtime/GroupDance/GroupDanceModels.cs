@@ -462,5 +462,83 @@ namespace JoyfulPascal.Miyuki.Core
             fallbackElapsedSec = Mathf.Max(0f, fallbackElapsedSec + Mathf.Max(0f, dt));
             return fallbackElapsedSec;
         }
+
+        internal static void ApplyLiveFormationTransition(
+            IReadOnlyList<GroupDancerSlot> slots,
+            GroupDanceLaunchOptions activeOptions,
+            MiyukiAvatarContext primaryContext,
+            Vector3 savedPrimaryPos,
+            Quaternion savedPrimaryRot,
+            List<Vector3> slotPositionsScratch,
+            Vector3? soloistHipsPos)
+        {
+            int count = slots.Count;
+            float maxHeightScale = 1.0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (slots[i] != null && slots[i].HeightScale > 0.01f)
+                    maxHeightScale = Mathf.Max(maxHeightScale, Mathf.Clamp(slots[i].HeightScale, 0.65f, 1.45f));
+            }
+            GroupFormationPlacement[] placements = GroupFormationLibrary.SolveFormation(
+                activeOptions.Formation, count, activeOptions.StageMode, maxHeightScale);
+            slotPositionsScratch.Clear();
+            for (int i = 0; i < count && i < placements.Length; i++)
+            {
+                GroupDancerSlot slot = slots[i];
+                if (slot == null) continue;
+                GroupFormationPlacement p = placements[i];
+                slot.Role = p.Role;
+                slot.RankFromCenter = p.RankFromCenter;
+                slot.MirrorPose = activeOptions.SyncPattern == GroupSyncPattern.Mirror &&
+                                  (p.Role == GroupDancerRole.BackupRight || p.Role == GroupDancerRole.WingRight);
+                Vector3 worldPos = savedPrimaryPos + p.Offset;
+                Quaternion worldRot = savedPrimaryRot * Quaternion.Euler(0f, p.FacingYawDeg, 0f);
+                slotPositionsScratch.Add(worldPos);
+                if (i == 0 && primaryContext.AvatarRoot != null)
+                {
+                    Transform primaryTf = primaryContext.AvatarRoot.transform;
+                    primaryTf.position = worldPos;
+                    primaryTf.rotation = worldRot;
+                }
+                else if (slot.Actor != null)
+                {
+                    slot.Actor.transform.position = worldPos;
+                    slot.Actor.transform.rotation = worldRot;
+                }
+            }
+            MiyukiCameraDirector camDir = primaryContext.CameraDirector;
+            if (camDir != null && slotPositionsScratch.Count > 0)
+            {
+                var framing = GroupFormationLibrary.ComputeRecommendedCameraFraming(slotPositionsScratch, 32f, maxHeightScale);
+                camDir.SetGroupDanceFraming(framing.lookCenter, framing.distanceMeters, framing.fovDeg, immediate: !Application.isPlaying);
+                camDir.SetGroupSoloistTarget(activeOptions.CameraMode == GroupCameraMode.AutoSoloistCuts ? soloistHipsPos : (Vector3?)null);
+            }
+        }
+
+        internal static Vector3 ResolveSlotHipsWorldPosition(IReadOnlyList<GroupDancerSlot> slots, MiyukiAvatarContext primaryContext, int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= slots.Count) return Vector3.up * 0.94f;
+            if (slotIndex == 0)
+            {
+                if (primaryContext?.PoseHost != null) return primaryContext.PoseHost.GetHipsWorldPosition();
+                if (primaryContext?.PoseCompositor != null && primaryContext.AvatarRoot != null)
+                    return primaryContext.PoseCompositor.GetHipsWorldPosition(primaryContext.AvatarRoot.transform);
+            }
+            GroupDancerActor actor = slots[slotIndex].Actor;
+            if (actor != null) return actor.GetHipsWorldPosition();
+            Transform rt = slots[slotIndex].RootTransform;
+            return rt != null ? rt.position + Vector3.up * 0.94f : Vector3.up * 0.94f;
+        }
+
+        internal static void CleanupBackupSlots(IReadOnlyList<GroupDancerSlot> slots, MiyukiAvatarContext primaryContext, Transform backupContainer, Action<GameObject> destroySafe)
+        {
+            for (int i = 1; i < slots.Count; i++)
+            {
+                GroupDancerSlot s = slots[i];
+                if (s?.Actor != null) { s.Actor.DisposeOwnedResources(); destroySafe(s.Actor.gameObject); s.Actor = null; }
+                else if (s?.RootTransform != null && s.RootTransform.gameObject != primaryContext?.AvatarRoot) { destroySafe(s.RootTransform.gameObject); s.RootTransform = null; }
+            }
+            if (backupContainer != null) for (int c = backupContainer.childCount - 1; c >= 0; c--) destroySafe(backupContainer.GetChild(c).gameObject);
+        }
     }
 }

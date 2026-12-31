@@ -378,6 +378,7 @@ namespace JoyfulPascal.Miyuki.Core
         public float CurrentRainGlassIntensity => _rainGlassWeight;
         public float CrossFadeSeconds => crossFadeSeconds;
         public bool ExternalLightingOverrideActive { get; set; }
+        public bool IsStudioBaselineLockedPublic => IsStudioBaselineLocked();
 
         public bool QuietLateNightWarmthEnabled
         {

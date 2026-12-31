@@ -18,6 +18,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private readonly List<Action> _busUnsubs = new List<Action>(4);
+        private RosterLiveConcertSection _liveConcertSection;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.RosterAndGroup;
         public GameObject RootObject => _ctx?.View?.RosterGroupModalRoot;
@@ -54,14 +55,21 @@ namespace JoyfulPascal.Desktop.UI
                 _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onRoster));
                 _busUnsubs.Add(() => _ctx.EventBus?.Unsubscribe(onRoom));
             }
+
+            _liveConcertSection = new RosterLiveConcertSection(_ctx);
+            _liveConcertSection.Bind(v);
         }
 
         public void OnActivated()
         {
             SyncFromState();
+            _liveConcertSection?.SyncControls();
             _ctx?.View?.RosterGroupModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         }
-        public void Tick(float dt) { }
+        public void Tick(float dt)
+        {
+            _liveConcertSection?.Tick();
+        }
 
         public void SyncFromState()
         {
@@ -322,6 +330,8 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
+            _liveConcertSection?.Dispose();
+            _liveConcertSection = null;
             for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
             _busUnsubs.Clear();
         }

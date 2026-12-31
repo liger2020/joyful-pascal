@@ -185,6 +185,109 @@ namespace JoyfulPascal.Desktop.Behavior
             }
         }
 
+        /// <summary>
+        /// Feature #15 (C3): Sends a beat-locked concert DMX pulse over the exact same
+        /// RFC-1918 HTTPS, redirectLimit=0, SHA-256 certificate-pinned, &lt;= 10 Hz rate-limited
+        /// channel shared with C2 Flow Guardian and C6 Sleep Sanctuary.
+        /// </summary>
+        public bool TrySendConcertDmxPulse(
+            bool enabled,
+            string rawHost,
+            int port,
+            string pinnedCertSha256,
+            in LiveConcertDmxFrame frame,
+            double nowEpochSec,
+            out string status)
+        {
+            if (_disposed || !enabled)
+            {
+                status = "Concert DMX Off";
+                LastStatus = status;
+                return false;
+            }
+
+            if (!LiveConcertSolver.CanSendDmxPulse(nowEpochSec, _lastSentEpochSec))
+            {
+                status = "Rate-limited (<= 10 Hz)";
+                return false;
+            }
+
+            if (!TryBuildValidatedHttpsUrl(rawHost, port, out string url, out string err))
+            {
+                status = err;
+                LastStatus = status;
+                return false;
+            }
+
+            if (!FlowGuardianPreferences.TryNormalizeSha256Pin(pinnedCertSha256, out string normPin))
+            {
+                status = "Blocked: malformed SHA-256 certificate pin (expected 64 hex chars).";
+                LastStatus = status;
+                return false;
+            }
+
+            int r = Math.Clamp(frame.Red255, 0, 255);
+            int g = Math.Clamp(frame.Green255, 0, 255);
+            int b = Math.Clamp(frame.Blue255, 0, 255);
+            int kelvin = Math.Clamp(frame.Kelvin, LiveConcertSolver.MinKelvin, LiveConcertSolver.MaxKelvin);
+            float bri = float.IsFinite(frame.Brightness01)
+                ? Math.Clamp(frame.Brightness01, LiveConcertSolver.MinDmxBrightness, LiveConcertSolver.MaxDmxBrightness)
+                : 0.70f;
+            string json = string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"mode\":\"concert_dmx\",\"r\":{0},\"g\":{1},\"b\":{2},\"kelvin\":{3},\"brightness\":{4:0.###},\"bassDrop\":{5}}}",
+                r, g, b, kelvin, bri, frame.IsBassDrop ? "true" : "false");
+
+            if (_transportOverride != null)
+            {
+                bool ok = _transportOverride(url, json, normPin);
+                if (ok) _lastSentEpochSec = nowEpochSec;
+                status = ok ? $"DMX RGB({r},{g},{b}) {kelvin}K" : "Local DMX bridge unreachable";
+                LastStatus = status;
+                return ok;
+            }
+
+            PollCompletedRequest();
+            if (_inFlightRequest != null)
+            {
+                status = "DMX request in flight";
+                return false;
+            }
+
+            UnityWebRequest req = null;
+            try
+            {
+                byte[] body = Encoding.UTF8.GetBytes(json);
+                req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
+                {
+                    uploadHandler = new UploadHandlerRaw(body),
+                    downloadHandler = new DownloadHandlerBuffer(),
+                    timeout = 2,
+                    redirectLimit = 0
+                };
+                req.SetRequestHeader("Content-Type", "application/json");
+                if (!string.IsNullOrEmpty(normPin))
+                {
+                    req.certificateHandler = new PinnedSha256CertHandler(normPin);
+                    req.disposeCertificateHandlerOnDispose = true;
+                }
+                req.SendWebRequest();
+                _inFlightRequest = req;
+                req = null;
+                _lastSentEpochSec = nowEpochSec;
+                status = $"DMX RGB({r},{g},{b}) {kelvin}K";
+                LastStatus = status;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                req?.Dispose();
+                status = $"Concert DMX error: {ex.Message}";
+                LastStatus = status;
+                return false;
+            }
+        }
+
         public void PollCompletedRequest()
         {
             if (_inFlightRequest != null && _inFlightRequest.isDone)

@@ -34,6 +34,9 @@ namespace JoyfulPascal.Desktop.Sync
         public const string WireKindSleepBioSyncReq = "SLEEP_BIO_SYNC_REQ";
         public const string WireKindSleepBioSyncRes = "SLEEP_BIO_SYNC_RES";
         public const int MaxSleepBioJsonBytes = 4 * 1024;
+        public const string WireKindConcertRemoteCmdReq = "CONCERT_REMOTE_CMD_REQ";
+        public const string WireKindConcertRemoteCmdRes = "CONCERT_REMOTE_CMD_RES";
+        public const int MaxConcertRemoteJsonBytes = 4 * 1024;
         public const string WireKindMeshError = "MESH_ERROR";
         public const string MeshRoleClientToServer = "c2s";
         public const string MeshRoleServerToClient = "s2c";

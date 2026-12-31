@@ -47,6 +47,7 @@ namespace JoyfulPascal.Desktop
 
         private IWindowNativeAdapter _windowAdapter;
         private IVoiceProvider _voiceProvider;
+        private LocalAmbientHearthClient _sharedAmbientHearth;
         private CancellationTokenSource _appCts;
         private int _initializedModuleCount;
         private bool _isShutDown;
@@ -104,6 +105,7 @@ namespace JoyfulPascal.Desktop
         public GentleSenseFatigueService GentleSenseService { get; private set; }
         public DeepWorkFlowGuardianService FlowGuardianService { get; private set; }
         public SleepSanctuaryService SleepSanctuaryService { get; private set; }
+        public LiveConcertDirectorService LiveConcertService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -164,6 +166,7 @@ namespace JoyfulPascal.Desktop
             GentleSenseService?.Tick(dt);
             FlowGuardianService?.Tick(dt);
             SleepSanctuaryService?.Tick(dt);
+            LiveConcertService?.Tick(dt);
         }
 
         private void OnApplicationPause(bool paused)
@@ -405,7 +408,8 @@ namespace JoyfulPascal.Desktop
                 isHigherPriorityStageActive: () =>
                     (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
                     (bridge != null && bridge.IsGroupDanceActive) ||
-                    (StoryController != null && StoryController.IsStoryActive));
+                    (StoryController != null && StoryController.IsStoryActive) ||
+                    (LiveConcertService != null && LiveConcertService.IsConcertActive));
             // Triple-slot desk warmth coordinator so F4 (Gentle Sense), C2 (Flow Guardian), and
             // C6 (Sleep Sanctuary) compose cleanly within cel-safe +/-18% bounds without clobbering.
             bool f4WarmActive = false;
@@ -448,7 +452,9 @@ namespace JoyfulPascal.Desktop
                 (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
                 (bridge != null && bridge.IsGroupDanceActive) ||
                 (StoryController != null && StoryController.IsStoryActive) ||
-                (SingingService != null && SingingService.IsSinging);
+                (SingingService != null && SingingService.IsSinging) ||
+                (LiveConcertService != null && LiveConcertService.IsConcertActive);
+            _sharedAmbientHearth = new LocalAmbientHearthClient();
             FlowGuardianService = new DeepWorkFlowGuardianService(
                 Storage,
                 ScreenCaptureProvider as IForegroundWindowMetadataProvider,
@@ -458,7 +464,7 @@ namespace JoyfulPascal.Desktop
                 GentleSenseService,
                 PomodoroController,
                 WindowsWidgetSummaryService,
-                ambientHearth: null,
+                ambientHearth: _sharedAmbientHearth,
                 eventBus: eventBus,
                 clock: clock,
                 isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
@@ -479,7 +485,7 @@ namespace JoyfulPascal.Desktop
                 bridge,
                 VoiceManager,
                 SoundscapeMixer,
-                ambientHearth: null,
+                ambientHearth: _sharedAmbientHearth,
                 ambientHearthConfigProbe: () =>
                 {
                     FlowGuardianPreferences fp = FlowGuardianService != null ? FlowGuardianService.GetPreferencesSnapshot() : null;
@@ -500,6 +506,24 @@ namespace JoyfulPascal.Desktop
             FullDuplexVoiceService.OnMicRmsSampleForSleepSanctuary = rms => SleepSanctuaryService?.IngestMicRmsSample(rms);
             LanMeshSyncService.SleepBioReceiveHandler = remoteJson => SleepSanctuaryService.ReceiveEphemeralLanBioJson(remoteJson);
             LanMeshSyncService.SleepBioChangedMainThreadCallback = () => SleepSanctuaryService.PublishLatestStateSnapshot();
+            LiveConcertService = new LiveConcertDirectorService(
+                bridge,
+                CharacterRosterService,
+                SoundscapeMixer,
+                SingingService,
+                MusicVideoDirectorService,
+                VirtualCameraService,
+                AudioStemRoutingService,
+                VramBudgetScheduler,
+                LongevityService,
+                ambientHearth: _sharedAmbientHearth,
+                hearthConfigProvider: () => FlowGuardianService != null ? FlowGuardianService.GetPreferencesSnapshot() : null,
+                eventBus: eventBus,
+                clock: clock,
+                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
+            LanMeshSyncService.ConcertRemoteCommandHandler = (peerId, cmdJson) => LiveConcertService.HandleRemoteCommandJson(peerId, cmdJson);
+            LanMeshSyncService.ConcertRemoteCommandMainThreadCallback = () => LiveConcertService.Tick(0f);
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -556,6 +580,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(GentleSenseService);
             Context.RegisterService(FlowGuardianService);
             Context.RegisterService(SleepSanctuaryService);
+            Context.RegisterService(LiveConcertService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -642,6 +667,7 @@ namespace JoyfulPascal.Desktop
                         (PushToTalkController != null && PushToTalkController.IsRecording) ||
                         (FullDuplexVoiceService != null && (FullDuplexVoiceService.IsEnabled || FullDuplexVoiceService.IsUserSpeaking)) ||
                         (SingingService != null && SingingService.IsSinging) ||
+                        (LiveConcertService != null && LiveConcertService.IsConcertActive) ||
                         (MusicVideoDirectorService != null && (MusicVideoDirectorService.IsDirectorActive || MusicVideoDirectorService.IsExporting)) ||
                         (WebcamPoseMirrorService != null && (WebcamPoseMirrorService.IsMirrorEnabled || WebcamPoseMirrorService.IsLivePoseOverrideActive)) ||
                         (ChoreographyCoachService != null && ChoreographyCoachService.IsActive) ||
@@ -764,6 +790,8 @@ namespace JoyfulPascal.Desktop
                 LanMeshSyncService.FlowShieldChangedMainThreadCallback = null;
                 LanMeshSyncService.SleepBioReceiveHandler = null;
                 LanMeshSyncService.SleepBioChangedMainThreadCallback = null;
+                LanMeshSyncService.ConcertRemoteCommandHandler = null;
+                LanMeshSyncService.ConcertRemoteCommandMainThreadCallback = null;
             }
             if (FullDuplexVoiceService != null)
             {
@@ -791,6 +819,9 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(InteractiveRoomService);
             DisposeSafe(TactileReactionService);
             DisposeSafe(AudioStemRoutingService);
+            DisposeSafe(LiveConcertService);
+            DisposeSafe(_sharedAmbientHearth);
+            _sharedAmbientHearth = null;
             DisposeSafe(VirtualCameraService);
             DisposeSafe(SingingService);
             DisposeSafe(FullDuplexVoiceService);

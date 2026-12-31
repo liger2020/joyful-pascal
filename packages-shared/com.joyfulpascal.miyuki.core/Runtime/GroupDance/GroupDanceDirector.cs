@@ -259,6 +259,23 @@ namespace JoyfulPascal.Miyuki.Core
         public void ApplyMixedStyleUrpArbitration() =>
             GroupDanceLaunchOptions.ApplyMixedStyleArbitration(_slots, _primaryContext, _urpRig);
 
+        /// <summary>Feature #15 (C3): Live mid-performance formation/sync transition without restarting music.</summary>
+        public bool UpdateLiveFormationAndSync(
+            GroupFormationPreset? formationOverride = null, GroupSyncPattern? syncPatternOverride = null,
+            float? canonBeatLagOverride = null, string routineIdOverride = null)
+        {
+            if (_isDestroyed || !_isGroupDanceActive || _slots.Count < 2 || _primaryContext == null) return false;
+            if (formationOverride.HasValue) _activeOptions.Formation = formationOverride.Value;
+            if (syncPatternOverride.HasValue) _activeOptions.SyncPattern = syncPatternOverride.Value;
+            if (canonBeatLagOverride.HasValue && float.IsFinite(canonBeatLagOverride.Value))
+                _activeOptions.CanonBeatLag = Mathf.Clamp(canonBeatLagOverride.Value, 0f, 2f);
+            if (!string.IsNullOrWhiteSpace(routineIdOverride)) ResolveRoutineSync(routineIdOverride);
+            GroupDanceLaunchOptions.ApplyLiveFormationTransition(
+                _slots, _activeOptions, _primaryContext, _savedPrimaryPos, _savedPrimaryRot,
+                _slotPositionsScratch, GetSlotHipsWorldPosition(_currentSoloistSlotIndex));
+            return true;
+        }
+
         public static float ComputeDancerTimeSeconds(
             float masterElapsedSec, GroupSyncPattern syncPattern, int rankFromCenter, float canonBeatLag, float bpm)
         {
@@ -571,19 +588,8 @@ namespace JoyfulPascal.Miyuki.Core
             return Mathf.Exp(-Mathf.Repeat(beats, 1.0f) * 5.2f);
         }
 
-        private Vector3 GetSlotHipsWorldPosition(int slotIndex)
-        {
-            if (slotIndex < 0 || slotIndex >= _slots.Count) return Vector3.up * 0.94f;
-            if (slotIndex == 0)
-            {
-                if (_primaryContext?.PoseHost != null) return _primaryContext.PoseHost.GetHipsWorldPosition();
-                if (_primaryContext?.PoseCompositor != null && _primaryContext.AvatarRoot != null) return _primaryContext.PoseCompositor.GetHipsWorldPosition(_primaryContext.AvatarRoot.transform);
-            }
-            GroupDancerActor actor = _slots[slotIndex].Actor;
-            if (actor != null) return actor.GetHipsWorldPosition();
-            Transform rt = _slots[slotIndex].RootTransform;
-            return rt != null ? rt.position + Vector3.up * 0.94f : Vector3.up * 0.94f;
-        }
+        private Vector3 GetSlotHipsWorldPosition(int slotIndex) =>
+            GroupDanceLaunchOptions.ResolveSlotHipsWorldPosition(_slots, _primaryContext, slotIndex);
 
         private void EnsureBackupContainer()
         {
@@ -592,16 +598,8 @@ namespace JoyfulPascal.Miyuki.Core
             go.transform.SetParent(transform, false); _backupSquadContainer = go.transform;
         }
 
-        private void CleanupBackupsOnly()
-        {
-            for (int i = 1; i < _slots.Count; i++)
-            {
-                GroupDancerSlot s = _slots[i];
-                if (s?.Actor != null) { s.Actor.DisposeOwnedResources(); DestroySafe(s.Actor.gameObject); s.Actor = null; }
-                else if (s?.RootTransform != null && s.RootTransform.gameObject != _primaryContext?.AvatarRoot) { DestroySafe(s.RootTransform.gameObject); s.RootTransform = null; }
-            }
-            if (_backupSquadContainer != null) for (int c = _backupSquadContainer.childCount - 1; c >= 0; c--) DestroySafe(_backupSquadContainer.GetChild(c).gameObject);
-        }
+        private void CleanupBackupsOnly() =>
+            GroupDanceLaunchOptions.CleanupBackupSlots(_slots, _primaryContext, _backupSquadContainer, DestroySafe);
 
         private void SavePrimaryState()
         {

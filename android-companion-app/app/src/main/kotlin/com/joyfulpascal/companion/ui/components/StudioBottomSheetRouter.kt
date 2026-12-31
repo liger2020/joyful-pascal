@@ -89,6 +89,7 @@ fun StudioBottomSheetModal(
   val flowGuardianState by viewModel.wellnessSafety.flowGuardian.state.collectAsStateWithLifecycle()
   val sleepSanctuaryState by viewModel.wellnessSafety.sleepSanctuary.state.collectAsStateWithLifecycle()
   val singingV2State by viewModel.performanceTheater.singingV2.state.collectAsStateWithLifecycle()
+  val liveConcertState by viewModel.performanceTheater.liveConcert.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -314,7 +315,10 @@ fun StudioBottomSheetModal(
             viewModel.setStudioSheetOpen(false)
             viewModel.startGroupDance()
           },
-          onStopGroupDance = viewModel::stopGroupDance
+          onStopGroupDance = viewModel::stopGroupDance,
+          liveConcertState = liveConcertState,
+          onSendConcertCommand = viewModel.performanceTheater.liveConcert::sendCommand,
+          onPollConcertStatus = viewModel.performanceTheater.liveConcert::pollDesktopStatus
         )
         6 -> StudioStudyCoachTab(
           state = state,

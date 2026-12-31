@@ -34,11 +34,19 @@ class PerformanceAndTheaterCoordinatorDelegate(
     onRestartActiveSong = onRestartActiveSong
   )
 
+  val liveConcert = LiveConcertRemoteDelegate(
+    scope = scope,
+    ioDispatcher = ioDispatcher,
+    repository = repository,
+    onStatusBanner = onStatusBanner
+  )
+
   fun onListeningPcmBuffer(pcm16LittleEndian: ByteArray) {
     singingV2.onListeningPcmBuffer(pcm16LittleEndian)
   }
 
   fun cancelJobs() {
     singingV2.cancelJobs()
+    liveConcert.cancelJobs()
   }
 }

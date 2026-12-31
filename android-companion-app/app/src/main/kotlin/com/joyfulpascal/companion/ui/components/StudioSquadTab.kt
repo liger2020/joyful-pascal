@@ -44,8 +44,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
+import com.joyfulpascal.companion.ai.ConcertRemoteCommandVerb
 import com.joyfulpascal.companion.data.RosterStore
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.LiveConcertRemoteUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -66,7 +68,10 @@ fun StudioSquadTab(
   onSelectSyncPattern: (String) -> Unit,
   onCanonBeatLagChanged: (Float) -> Unit,
   onStartGroupDance: () -> Unit,
-  onStopGroupDance: () -> Unit
+  onStopGroupDance: () -> Unit,
+  liveConcertState: LiveConcertRemoteUiState = LiveConcertRemoteUiState(),
+  onSendConcertCommand: (ConcertRemoteCommandVerb, String) -> Unit = { _, _ -> },
+  onPollConcertStatus: () -> Unit = {}
 ) {
   val roster = state.characterRoster
   val cfg = roster.groupConfig
@@ -345,4 +350,10 @@ fun StudioSquadTab(
       }
     }
   }
+
+  StudioLiveConcertRemoteCard(
+    concertState = liveConcertState,
+    onSendCommand = onSendConcertCommand,
+    onPollStatus = onPollConcertStatus
+  )
 }

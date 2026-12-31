@@ -531,7 +531,8 @@ namespace JoyfulPascal.Companion
                     _clickableRoomObjectController?.NotifyBlockedByActivity(ikController);
                     _handPoseController?.NotifyBlockedByActivity();
                     _rhythmCheerController?.NotifyBlockedByActivity();
-                    _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
+                    // Preserve GroupDanceDirector Slot 0 formation offset (never snap rootTf back to home while group dancing)
+                    _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: false);
                     ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
                     ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
                 }
@@ -3011,7 +3012,7 @@ namespace JoyfulPascal.Companion
                     _rhythmCheerController?.NotifyBlockedByActivity();
                     ExpressionController.ClearRhythmCheerWinkIfActive(vrmInstance, characterMesh, characterMeshes);
                 }
-                _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: true);
+                _roomNavigationController?.NotifyBlockedByActivity(rootTf, cameraDirector, snapToHome: !isGroupDancing);
                 ExpressionController.ClearTactileOverlayIfActive(vrmInstance, characterMesh, characterMeshes);
                 return;
             }

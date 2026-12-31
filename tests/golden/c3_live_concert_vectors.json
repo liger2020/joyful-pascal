@@ -1,0 +1,119 @@
+{
+  "featureId": "C3",
+  "schemaVersion": 2,
+  "invariants": {
+    "maxDmxRateHz": 10,
+    "minDmxIntervalSec": 0.10,
+    "maxRemoteCommandJsonBytes": 4096,
+    "maxRemoteCommandsPerSecond": 5,
+    "minPairwiseSeparationMeters": 0.78,
+    "mainSetlistCount": 3
+  },
+  "setlistTrackIds": [
+    "idol_crystal_groove",
+    "dance_cozy_pop_groove",
+    "dance_mellow_sway"
+  ],
+  "vramDancerCapCases": [
+    { "vramProfile": "Desktop12Gb", "longevityTier": "Performance", "expectedMaxDancers": 5, "expectedBadge": "12GB: 5D" },
+    { "vramProfile": "12GB_Desktop", "longevityTier": "Eco", "expectedMaxDancers": 5, "expectedBadge": "12GB: 5D" },
+    { "vramProfile": "Laptop8Gb", "longevityTier": "Performance", "expectedMaxDancers": 3, "expectedBadge": "8GB: 3D" },
+    { "vramProfile": "Longevity6Gb", "longevityTier": "Performance", "expectedMaxDancers": 2, "expectedBadge": "6GB: 2D" },
+    { "vramProfile": "Desktop12Gb", "longevityTier": "Survival", "expectedMaxDancers": 2, "expectedBadge": "6GB: 2D" }
+  ],
+  "formationClampCases": [
+    { "requestedFormation": "Line5", "requestedCount": 5, "maxDancers": 5, "expectedFormation": "Line5", "expectedCount": 5 },
+    { "requestedFormation": "Line5", "requestedCount": 5, "maxDancers": 3, "expectedFormation": "Triangle", "expectedCount": 3 },
+    { "requestedFormation": "Diamond", "requestedCount": 5, "maxDancers": 3, "expectedFormation": "Triangle", "expectedCount": 3 },
+    { "requestedFormation": "VShape", "requestedCount": 4, "maxDancers": 3, "expectedFormation": "VShape", "expectedCount": 3 },
+    { "requestedFormation": "Line5", "requestedCount": 5, "maxDancers": 2, "expectedFormation": "Duo", "expectedCount": 2 },
+    { "requestedFormation": "Duo", "requestedCount": 5, "maxDancers": 5, "expectedFormation": "Duo", "expectedCount": 2 },
+    { "requestedFormation": "Duo", "requestedCount": 3, "maxDancers": 3, "expectedFormation": "Duo", "expectedCount": 2 }
+  ],
+  "dmxRateLimitCases": [
+    { "lastSentSec": -1.0, "nowSec": 100.0, "expectedAllowed": true },
+    { "lastSentSec": 100.0, "nowSec": 100.05, "expectedAllowed": false },
+    { "lastSentSec": 100.0, "nowSec": 100.099, "expectedAllowed": false },
+    { "lastSentSec": 100.0, "nowSec": 100.10, "expectedAllowed": true },
+    { "lastSentSec": 100.0, "nowSec": 100.25, "expectedAllowed": true }
+  ],
+  "dmxGlobalGuardCases": [
+    { "id": "primary_unlocked", "canWriteGlobals": true, "baselineLocked": false, "extOverride": false, "expectedAllowGlobalWrite": true },
+    { "id": "backup_avatar_blocked", "canWriteGlobals": false, "baselineLocked": false, "extOverride": false, "expectedAllowGlobalWrite": false },
+    { "id": "studio_baseline_locked", "canWriteGlobals": true, "baselineLocked": true, "extOverride": false, "expectedAllowGlobalWrite": false },
+    { "id": "external_lighting_override", "canWriteGlobals": true, "baselineLocked": false, "extOverride": true, "expectedAllowGlobalWrite": false }
+  ],
+  "dmxFrameParityCases": [
+    {
+      "id": "opener_downbeat",
+      "setlistIndex": 0,
+      "isEncore": false,
+      "beatFloat": 4.05,
+      "beatPulse01": 0.90,
+      "hypeBoost01": 0.60,
+      "canWriteGlobals": true,
+      "baselineLocked": false,
+      "extOverride": false,
+      "expectedAllowGlobalWrite": true,
+      "expectedIsBassDrop": true,
+      "expectedRed255": 126,
+      "expectedGreen255": 197,
+      "expectedBlue255": 255,
+      "expectedKelvin": 4476,
+      "expectedBrightness01": 0.9792,
+      "expectedRimPulseBoost01": 0.3428
+    },
+    {
+      "id": "ballad_calm",
+      "setlistIndex": 2,
+      "isEncore": false,
+      "beatFloat": 5.50,
+      "beatPulse01": 0.20,
+      "hypeBoost01": 0.00,
+      "canWriteGlobals": true,
+      "baselineLocked": false,
+      "extOverride": false,
+      "expectedAllowGlobalWrite": true,
+      "expectedIsBassDrop": false,
+      "expectedRed255": 128,
+      "expectedGreen255": 151,
+      "expectedBlue255": 221,
+      "expectedKelvin": 2918,
+      "expectedBrightness01": 0.5956,
+      "expectedRimPulseBoost01": 0.2154
+    },
+    {
+      "id": "encore_locked",
+      "setlistIndex": 0,
+      "isEncore": true,
+      "beatFloat": 0.00,
+      "beatPulse01": 1.00,
+      "hypeBoost01": 1.00,
+      "canWriteGlobals": true,
+      "baselineLocked": true,
+      "extOverride": false,
+      "expectedAllowGlobalWrite": false,
+      "expectedIsBassDrop": true,
+      "expectedRed255": 255,
+      "expectedGreen255": 219,
+      "expectedBlue255": 112,
+      "expectedKelvin": 5000,
+      "expectedBrightness01": 1.0,
+      "expectedRimPulseBoost01": 0.0
+    }
+  ],
+  "remoteCommandCases": [
+    { "id": "allow_play", "verb": "Play", "arg": "0", "bytes": 48, "expectedValid": true, "expectedArg": "0" },
+    { "id": "allow_encore", "verb": "Encore", "arg": "", "bytes": 32, "expectedValid": true, "expectedArg": "" },
+    { "id": "allow_formation_vshape", "verb": "SetFormation", "arg": "VShape", "bytes": 64, "expectedValid": true, "expectedArg": "VShape" },
+    { "id": "allow_sync_canon", "verb": "SetSyncPattern", "arg": "CanonWave", "bytes": 64, "expectedValid": true, "expectedArg": "CanonWave" },
+    { "id": "allow_camera_cut", "verb": "CameraCut", "arg": "", "bytes": 32, "expectedValid": true, "expectedArg": "" },
+    { "id": "allow_hype_pulse", "verb": "HypePulse", "arg": "", "bytes": 32, "expectedValid": true, "expectedArg": "" },
+    { "id": "block_unknown_verb", "verb": "ExecShell", "arg": "cmd", "bytes": 48, "expectedValid": false },
+    { "id": "block_bad_formation", "verb": "SetFormation", "arg": "Circle99", "bytes": 64, "expectedValid": false },
+    { "id": "block_bad_sync", "verb": "SetSyncPattern", "arg": "RandomChaotic", "bytes": 64, "expectedValid": false },
+    { "id": "block_negative_zero_idx", "verb": "Play", "arg": "-0", "bytes": 48, "expectedValid": false },
+    { "id": "block_traversal_arg", "verb": "Play", "arg": "../evil", "bytes": 64, "expectedValid": false },
+    { "id": "block_oversized_payload", "verb": "StatusPoll", "arg": "", "bytes": 4097, "expectedValid": false }
+  ]
+}

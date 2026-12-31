@@ -369,6 +369,7 @@ namespace JoyfulPascal.Desktop.Creative
         private bool _sparkleBurstsEnabled = true;
         private int _beatCutInterval = 4;
         private int _lastShotStep = -1;
+        private int _manualCutOffset;
         private MvShotStyle _latchedShotForStep = MvShotStyle.WideFormation;
         private MvShotStyle _currentShot = MvShotStyle.WideFormation;
         private int _currentShotIndex;
@@ -627,8 +628,57 @@ namespace JoyfulPascal.Desktop.Creative
 
             _isDirectorActive = true;
             _lastShotStep = -1;
+            _manualCutOffset = 0;
             EvaluateShotAtCurrentClock(immediate: true);
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("AI MV Director active."));
+        }
+
+        /// <summary>
+        /// Feature #15 (C3): Forces an immediate live camera cut to the next shot in the active preset
+        /// while strictly respecting Option 1 ASMR Head-Rest suppression.
+        /// </summary>
+        public bool ForceNextCameraCut()
+        {
+            if (_disposed || !_isDirectorActive || _useCustomTimeline) return false;
+            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            {
+                ClearTimelinePreviewForAsmr();
+                return false;
+            }
+            if (_activePreset != null && _activePreset.ContinuousGlide)
+            {
+                return false;
+            }
+            _manualCutOffset++;
+            _lastShotStep = -1;
+            EvaluateShotAtCurrentClock(immediate: true);
+            _eventBus?.Publish(new CreativeStudioStateChangedEvent($"Live camera cut -> {_currentShot}"));
+            return true;
+        }
+
+        /// <summary>
+        /// Cycles to the next built-in MV director camera preset cleanly (ASMR-guarded).
+        /// </summary>
+        public string CyclePreset()
+        {
+            if (_disposed || BuiltInPresets.Count == 0) return string.Empty;
+            if (_bridge != null && _bridge.IsAsmrHeadRestActive)
+            {
+                ClearTimelinePreviewForAsmr();
+                return _activePreset?.PresetId ?? string.Empty;
+            }
+            int idx = 0;
+            for (int i = 0; i < BuiltInPresets.Count; i++)
+            {
+                if (string.Equals(BuiltInPresets[i].PresetId, _activePreset?.PresetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = (i + 1) % BuiltInPresets.Count;
+                    break;
+                }
+            }
+            _manualCutOffset = 0;
+            SelectPreset(BuiltInPresets[idx].PresetId);
+            return BuiltInPresets[idx].PresetId;
         }
 
         public void StopDirector()
@@ -682,7 +732,7 @@ namespace JoyfulPascal.Desktop.Creative
 
             bool isContinuousGlide = _activePreset != null && _activePreset.ContinuousGlide;
             _currentBeatIndex = beatIdx;
-            _currentShotIndex = isContinuousGlide ? 0 : (shotStep % shots.Count);
+            _currentShotIndex = isContinuousGlide ? 0 : ((shotStep + _manualCutOffset) % shots.Count);
             _currentShotPhase01 = isContinuousGlide
                 ? Mathf.Repeat(safeBeatFloat / 16f, 1f)
                 : Mathf.Clamp01((safeBeatFloat - shotStep * interval) / interval);

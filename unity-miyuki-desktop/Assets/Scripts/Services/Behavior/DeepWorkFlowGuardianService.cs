@@ -44,6 +44,7 @@ namespace JoyfulPascal.Desktop.Behavior
         private readonly PomodoroFocusController _pomodoro;
         private readonly WindowsWidgetSummaryService _widgetService;
         private readonly LocalAmbientHearthClient _ambientHearth;
+        private readonly bool _ownsAmbientHearth;
         private readonly CompanionEventBus _eventBus;
         private readonly ISystemClock _clock;
         private readonly Func<bool> _isAsmrProbe;
@@ -107,6 +108,7 @@ namespace JoyfulPascal.Desktop.Behavior
             _pomodoro = pomodoro;
             _widgetService = widgetService;
             _ambientHearth = ambientHearth ?? new LocalAmbientHearthClient();
+            _ownsAmbientHearth = ambientHearth == null;
             _eventBus = eventBus;
             _clock = clock ?? new SystemClock();
             _isAsmrProbe = isAsmrProbe;
@@ -638,7 +640,7 @@ namespace JoyfulPascal.Desktop.Behavior
             }
             CancelAndDisposeCts(oldCts);
             ReleaseActiveRuntimeEffectsIfNeeded();
-            _ambientHearth?.Dispose();
+            if (_ownsAmbientHearth) _ambientHearth?.Dispose();
             if (_eventBus != null)
             {
                 _eventBus.Unsubscribe<AsmrSpatialModeChangedEvent>(HandleAsmrModeChanged);
