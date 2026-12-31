@@ -14,6 +14,10 @@ import {
 import { sceneContext, applyEffectivePixelRatio } from './scene.js';
 import { renderSceneWithPostFx } from './postfx.js';
 import { updateContactShadows } from './contactShadow.js';
+import {
+  suspendDeskWindow3DForCleanSnapshot,
+  resumeDeskWindow3DAfterCleanSnapshot,
+} from './deskWindowParallax.js';
 import { applyRenderStyleProfile, ensurePbrEnvironment, normalizeRenderStyleMode, updateModelRootOutlines } from './pbrStyle.js';
 import {
   EMOTIONS,
@@ -619,10 +623,15 @@ export function createCompanionBridge() {
         return;
       }
 
-      syncHoloChalkBoardVisibility();
-      updateContactShadows();
-      updateGaussianSplatSort(camera, true);
-      renderSceneWithPostFx(renderer, scene, camera);
+      suspendDeskWindow3DForCleanSnapshot();
+      try {
+        syncHoloChalkBoardVisibility();
+        updateContactShadows();
+        updateGaussianSplatSort(camera, true);
+        renderSceneWithPostFx(renderer, scene, camera);
+      } finally {
+        resumeDeskWindow3DAfterCleanSnapshot();
+      }
       const srcCanvas = renderer.domElement;
       const srcW = srcCanvas.width || 720;
       const srcH = srcCanvas.height || 720;

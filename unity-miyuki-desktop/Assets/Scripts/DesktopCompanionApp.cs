@@ -108,6 +108,7 @@ namespace JoyfulPascal.Desktop
         public LiveConcertDirectorService LiveConcertService { get; private set; }
         public BilingualTheaterService BilingualTheaterService { get; private set; }
         public RealityLockService RealityLockService { get; private set; }
+        public DeskWindow3DService DeskWindow3DService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -171,6 +172,7 @@ namespace JoyfulPascal.Desktop
             LiveConcertService?.Tick(dt);
             BilingualTheaterService?.Tick(dt);
             RealityLockService?.Tick(dt);
+            DeskWindow3DService?.Tick(dt);
         }
 
         private void OnApplicationPause(bool paused)
@@ -179,6 +181,11 @@ namespace JoyfulPascal.Desktop
             {
                 SleepSanctuaryService?.OnHostPaused();
                 RealityLockService?.OnHostPaused();
+                DeskWindow3DService?.OnHostPaused();
+            }
+            else
+            {
+                DeskWindow3DService?.OnHostResumed();
             }
         }
 
@@ -546,6 +553,15 @@ namespace JoyfulPascal.Desktop
                 isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
             LanMeshSyncService.RealityLockReceiveHandler = (peerId, rlJson) => RealityLockService.ReceiveEphemeralLanScalarJson(peerId, rlJson);
             LanMeshSyncService.RealityLockChangedMainThreadCallback = () => RealityLockService.Tick(0f);
+            DeskWindow3DService = new DeskWindow3DService(
+                Storage as IDeskWindow3DStorage,
+                bridge,
+                _windowAdapter,
+                _windowAdapter as IWin32StereoDisplayProbe,
+                WebcamPoseMirrorService,
+                VramBudgetScheduler,
+                clock,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -630,6 +646,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(LiveConcertService);
             Context.RegisterService(BilingualTheaterService);
             Context.RegisterService(RealityLockService);
+            Context.RegisterService(DeskWindow3DService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -875,6 +892,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(AudioStemRoutingService);
             DisposeSafe(BilingualTheaterService);
             DisposeSafe(RealityLockService);
+            DisposeSafe(DeskWindow3DService);
             DisposeSafe(LiveConcertService);
             DisposeSafe(_sharedAmbientHearth);
             _sharedAmbientHearth = null;

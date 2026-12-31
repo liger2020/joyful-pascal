@@ -547,8 +547,8 @@ class OnDeviceGestureMirrorController(
             onGestureDetected(detection)
           }
           if (liveSample != null) {
-            if (coachSampleOptedIn) {
-              onLivePoseSample?.invoke(liveSample)
+            if (coachSampleOptedIn && onLivePoseSample != null) {
+              onLivePoseSample.invoke(liveSample)
             }
             if (emitLiveJson) {
               onLivePoseFrame?.invoke(liveSample.toLivePoseJson())

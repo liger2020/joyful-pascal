@@ -220,6 +220,12 @@ namespace JoyfulPascal.Mobile
                 case "setRealityLockState":
                     _bootstrap.SetRealityLockStateJson(env.strArg);
                     break;
+                case "setDeskWindow3DState":
+                    _bootstrap.SetDeskWindow3DStateJson(env.strArg);
+                    break;
+                case "clearDeskWindow3D":
+                    _bootstrap.ClearDeskWindow3D();
+                    break;
                 case "walkToArPoint":
                     _bootstrap.WalkToArPoint(env.f0, env.f1);
                     break;

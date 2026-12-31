@@ -43,10 +43,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.ChameleonLightSource
+import com.joyfulpascal.companion.ai.DeskWindow3DMode
+import com.joyfulpascal.companion.ai.DeskWindowInputSource
 import com.joyfulpascal.companion.ai.RoomAcousticPreset
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.LookDevShaderLabProfile
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.DeskWindow3DUiState
 import com.joyfulpascal.companion.ui.main.LookDevLabUiState
 import com.joyfulpascal.companion.ui.main.MoodWeatherUiState
 import com.joyfulpascal.companion.ui.main.RealityLockUiState
@@ -105,7 +108,14 @@ fun StudioAvatarTab(
   onRealityLockKelvinChanged: (Float) -> Unit = {},
   onSelectRealityLockAcousticPreset: (RoomAcousticPreset) -> Unit = {},
   onRealityLockWetScaleChanged: (Float) -> Unit = {},
-  onToggleRealityLockLanSync: (Boolean) -> Unit = {}
+  onToggleRealityLockLanSync: (Boolean) -> Unit = {},
+  deskWindow3DState: DeskWindow3DUiState = DeskWindow3DUiState(),
+  onToggleDeskWindow3DEnabled: (Boolean) -> Unit = {},
+  onSelectDeskWindow3DMode: (DeskWindow3DMode) -> Unit = {},
+  onSelectDeskWindow3DInputSource: (DeskWindowInputSource) -> Unit = {},
+  onDeskWindow3DDepthChanged: (Float) -> Unit = {},
+  onDeskWindow3DIpdChanged: (Float) -> Unit = {},
+  onRecenterDeskWindow3D: () -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -227,6 +237,16 @@ fun StudioAvatarTab(
     onToggleLock = onToggleMoodWeatherLock,
     onPreviewPreset = onPreviewMoodAtmosphere,
     onIntensityChanged = onMoodWeatherIntensityChanged
+  )
+
+  StudioDeskWindow3DCard(
+    uiState = deskWindow3DState,
+    onToggleEnabled = onToggleDeskWindow3DEnabled,
+    onSelectMode = onSelectDeskWindow3DMode,
+    onSelectInputSource = onSelectDeskWindow3DInputSource,
+    onDepthStrengthChanged = onDeskWindow3DDepthChanged,
+    onComfortIpdChanged = onDeskWindow3DIpdChanged,
+    onRecenterNeutral = onRecenterDeskWindow3D
   )
 
   Surface(

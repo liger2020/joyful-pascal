@@ -126,6 +126,10 @@ namespace JoyfulPascal.Miyuki.Core
         public int SchemaVersion = 1;
         public bool LeftFootStance;
         public bool RightFootStance;
+        public bool HasViewerHeadPose;
+        public Vector3 ViewerHeadPosMeters;
+        public Vector3 ViewerHeadEulerDeg;
+        public float ViewerHeadConfidence;
         public Dictionary<string, float> ExpressionWeights;
         public Dictionary<string, float> Arkit52Weights;
 

@@ -40,7 +40,9 @@ data class LiveMirrorPoseSample(
   val eyeBlinkLeft01: Float,
   val eyeBlinkRight01: Float,
   val mouthSmile01: Float,
-  val timestampMs: Long
+  val timestampMs: Long,
+  val headCxNorm: Float = 0.50f,
+  val headCyNorm: Float = 0.35f
 ) {
   /**
    * Serializes into a compact U5 schemaVersion-2 LivePoseFrame JSON (`<= 4 KB`) consumable
@@ -744,7 +746,9 @@ class GestureMirrorAnalyzer(
       eyeBlinkLeft01 = liveBlinkL,
       eyeBlinkRight01 = liveBlinkR,
       mouthSmile01 = liveSmile,
-      timestampMs = timestampMs
+      timestampMs = timestampMs,
+      headCxNorm = headCx,
+      headCyNorm = headCy
     )
   }
 }

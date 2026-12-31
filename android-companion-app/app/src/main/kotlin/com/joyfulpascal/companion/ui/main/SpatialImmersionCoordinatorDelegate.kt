@@ -26,6 +26,7 @@ class SpatialImmersionCoordinatorDelegate(
   onPushEphemeralLanRealityScalars: (String) -> Unit,
   isAsmrActiveProvider: () -> Boolean = { false },
   isSplatStageActiveProvider: () -> Boolean = { false },
+  isArDeskModeProvider: () -> Boolean = { false },
   onStatusBanner: (String) -> Unit = {}
 ) {
   val realityLock = RealityLockDelegate(
@@ -42,12 +43,31 @@ class SpatialImmersionCoordinatorDelegate(
     onStatusBanner = onStatusBanner
   )
 
+  val deskWindow3D = DeskWindow3DDelegate(
+    scope = scope,
+    ioDispatcher = ioDispatcher,
+    repository = repository,
+    viewportController = viewportController,
+    isAsmrActiveProvider = isAsmrActiveProvider,
+    isArDeskModeProvider = isArDeskModeProvider,
+    onStatusBanner = onStatusBanner
+  )
+
   fun onArLightEstimateScalars(luxNormalized: Float, r: Float, g: Float, b: Float) {
     realityLock.onArLightEstimateScalars(luxNormalized, r, g, b)
   }
 
   fun onAsmrModeChanged(isAsmr: Boolean) {
     realityLock.onAsmrModeChanged(isAsmr)
+    deskWindow3D.onAsmrModeChanged(isAsmr)
+  }
+
+  fun onArDeskModeChanged(isArDesk: Boolean) {
+    deskWindow3D.onArDeskModeChanged(isArDesk)
+  }
+
+  fun onThermalTierChanged(tierWireToken: String) {
+    deskWindow3D.onThermalTierChanged(tierWireToken)
   }
 
   fun onRoomStageChanged() {
@@ -56,13 +76,16 @@ class SpatialImmersionCoordinatorDelegate(
 
   fun onHostPaused() {
     realityLock.onHostPaused()
+    deskWindow3D.onHostPaused()
   }
 
   fun onHostResumed() {
     realityLock.onHostResumed()
+    deskWindow3D.onHostResumed()
   }
 
   fun cancelJobs() {
     realityLock.cancelJobs()
+    deskWindow3D.cancelJobs()
   }
 }

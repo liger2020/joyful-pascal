@@ -472,6 +472,7 @@ class LivePoseRetargeter:
             for k in ("blinkLeft", "blinkRight", "aa", "oh")
         }
         self._arkit_filter = CausalOneEuroFilter(min_cutoff=2.4, beta=0.05)
+        self._viewer_head_filter = CausalOneEuroFilter(min_cutoff=1.8, beta=0.05)
         self._prev_q_norm: Dict[str, np.ndarray] = {}
 
         # Causal stance-foot contact state (hysteresis anti-skate / anti-float)
@@ -484,6 +485,116 @@ class LivePoseRetargeter:
         self._r_locked_xz: Optional[np.ndarray] = None
         self.last_arkit52: Dict[str, float] = {k: 0.0 for k in CANONICAL_ARKIT52_NAMES}
         self.last_stance: Dict[str, bool] = {"left": True, "right": True}
+        self.last_viewer_head: Dict[str, float] = {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.60,
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0,
+            "confidence": 0.0,
+        }
+
+    def estimate_viewer_head_pose(
+        self,
+        kpts2d: np.ndarray,
+        scores: np.ndarray,
+        t_sec: float,
+        frame_w: int = 640,
+        frame_h: int = 480,
+    ) -> Dict[str, float]:
+        """
+        Estimates seated viewer 3D head pose relative to monitor center in meters
+        using inter-ocular / ear-width pinhole projection + causal One-Euro filtering.
+        Strictly RAM-only (zero image frames persisted).
+        """
+        w = max(64.0, float(frame_w))
+        h = max(64.0, float(frame_h))
+        # Assume ~60 deg horizontal webcam FOV
+        fx = 0.5 * w / math.tan(math.radians(30.0))
+
+        l_eye = kpts2d[COCO_L_EYE]
+        r_eye = kpts2d[COCO_R_EYE]
+        l_ear = kpts2d[COCO_L_EAR]
+        r_ear = kpts2d[COCO_R_EAR]
+        nose = kpts2d[COCO_NOSE]
+
+        sc_le = float(scores[COCO_L_EYE]) if np.isfinite(scores[COCO_L_EYE]) else 0.0
+        sc_re = float(scores[COCO_R_EYE]) if np.isfinite(scores[COCO_R_EYE]) else 0.0
+        sc_la = float(scores[COCO_L_EAR]) if np.isfinite(scores[COCO_L_EAR]) else 0.0
+        sc_ra = float(scores[COCO_R_EAR]) if np.isfinite(scores[COCO_R_EAR]) else 0.0
+        sc_no = float(scores[COCO_NOSE]) if np.isfinite(scores[COCO_NOSE]) else 0.0
+
+        eye_ok = sc_le > 0.25 and sc_re > 0.25 and bool(np.all(np.isfinite(l_eye))) and bool(np.all(np.isfinite(r_eye)))
+        ear_ok = sc_la > 0.25 and sc_ra > 0.25 and bool(np.all(np.isfinite(l_ear))) and bool(np.all(np.isfinite(r_ear)))
+        nose_ok = sc_no > 0.25 and bool(np.all(np.isfinite(nose)))
+        eye_px = float(np.linalg.norm(r_eye - l_eye)) if eye_ok else 0.0
+        ear_px = float(np.linalg.norm(r_ear - l_ear)) if ear_ok else 0.0
+
+        z_est = 0.60
+        conf = 0.0
+        if eye_px > 4.0 and math.isfinite(eye_px):
+            z_est = 0.063 * fx / eye_px
+            conf = min(1.0, 0.5 * (sc_le + sc_re))
+        elif ear_px > 8.0 and math.isfinite(ear_px):
+            z_est = 0.150 * fx / ear_px
+            conf = min(1.0, 0.5 * (sc_la + sc_ra)) * 0.85
+        elif nose_ok:
+            conf = min(1.0, sc_no) * 0.55
+
+        z_clamped = float(np.clip(z_est if math.isfinite(z_est) else 0.60, 0.25, 1.50))
+
+        if eye_ok:
+            head_cx = 0.5 * float(l_eye[0] + r_eye[0])
+            head_cy = 0.5 * float(l_eye[1] + r_eye[1])
+        elif ear_ok:
+            head_cx = 0.5 * float(l_ear[0] + r_ear[0])
+            head_cy = 0.5 * float(l_ear[1] + r_ear[1])
+        elif nose_ok:
+            head_cx = float(nose[0])
+            head_cy = float(nose[1])
+        else:
+            head_cx = 0.5 * w
+            head_cy = 0.5 * h
+
+        # Moving viewer's head right relative to the monitor shifts the face left in unmirrored webcam coordinates.
+        x_m = float(np.clip(-(head_cx - 0.5 * w) * z_clamped / fx, -0.35, 0.35))
+        y_m = float(np.clip((0.5 * h - head_cy) * z_clamped / fx, -0.25, 0.25))
+
+        yaw_deg = 0.0
+        pitch_deg = 0.0
+        roll_deg = 0.0
+        if eye_ok and eye_px > 4.0:
+            dx_e = float(r_eye[0] - l_eye[0])
+            dy_e = float(r_eye[1] - l_eye[1])
+            roll_deg = float(np.clip(math.degrees(math.atan2(dy_e, dx_e if abs(dx_e) > 1e-4 else 1e-4)), -30.0, 30.0))
+            if nose_ok:
+                mid_x = 0.5 * float(l_eye[0] + r_eye[0])
+                mid_y = 0.5 * float(l_eye[1] + r_eye[1])
+                yaw_deg = float(np.clip(((float(nose[0]) - mid_x) / eye_px) * 42.0, -45.0, 45.0))
+                pitch_deg = float(np.clip((((float(nose[1]) - mid_y) / eye_px) - 0.52) * 35.0, -35.0, 35.0))
+
+        raw_vec = np.array([x_m, y_m, z_clamped, yaw_deg, pitch_deg, roll_deg], dtype=np.float64)
+        if not np.all(np.isfinite(raw_vec)):
+            raw_vec = np.array([0.0, 0.0, 0.60, 0.0, 0.0, 0.0], dtype=np.float64)
+            conf = 0.0
+        safe_conf = float(np.clip(conf if math.isfinite(conf) else 0.0, 0.0, 1.0))
+        safe_t = float(t_sec) if math.isfinite(float(t_sec)) else 0.0
+        filt = self._viewer_head_filter.filter_array(raw_vec, safe_t)
+        if not np.all(np.isfinite(filt)):
+            filt = np.array([0.0, 0.0, 0.60, 0.0, 0.0, 0.0], dtype=np.float64)
+            self._viewer_head_filter._x_prev = filt.copy()
+            self._viewer_head_filter._dx_prev = np.zeros_like(filt)
+        self.last_viewer_head = {
+            "x": round(float(np.clip(filt[0], -0.35, 0.35)), 4),
+            "y": round(float(np.clip(filt[1], -0.25, 0.25)), 4),
+            "z": round(float(np.clip(filt[2], 0.25, 1.50)), 4),
+            "yawDeg": round(float(np.clip(filt[3], -45.0, 45.0)), 2),
+            "pitchDeg": round(float(np.clip(filt[4], -35.0, 35.0)), 2),
+            "rollDeg": round(float(np.clip(filt[5], -30.0, 30.0)), 2),
+            "confidence": round(safe_conf, 3),
+        }
+        return dict(self.last_viewer_head)
 
     def _update_causal_stance_lock(
         self,
@@ -795,9 +906,12 @@ class LivePoseRetargeter:
         kpts2d: np.ndarray,
         scores: np.ndarray,
         t_sec: float,
+        frame_w: int = 640,
+        frame_h: int = 480,
     ) -> Tuple[Dict[str, np.ndarray], np.ndarray, Dict[str, float], Dict[str, float], Dict[str, bool]]:
         """Extended U5 retarget helper returning (bones47, hipsOffset, legacyExpr4, arkit52, stanceFeet)."""
         q_norm, hips_off, expr_vals = self.process_frame(kpts3d, kpts2d, scores, t_sec)
+        self.estimate_viewer_head_pose(kpts2d, scores, t_sec, frame_w=frame_w, frame_h=frame_h)
         return q_norm, hips_off, expr_vals, dict(self.last_arkit52), dict(self.last_stance)
 
 
@@ -1031,6 +1145,7 @@ def _build_udp_pose_packet(
     arkit52: Dict[str, float],
     stance: Dict[str, bool],
     active_token: str,
+    viewer_head: Optional[Dict[str, float]] = None,
 ) -> dict:
     packet = {
         "type": "live_pose",
@@ -1044,6 +1159,8 @@ def _build_udp_pose_packet(
         "expressions": {k: round(float(v), 4) for k, v in expr.items()},
         "arkit52": {k: round(float(v), 3) for k, v in arkit52.items()},
     }
+    if viewer_head is not None:
+        packet["viewerHead"] = dict(viewer_head)
     if active_token:
         packet["sessionToken"] = active_token
     return packet
@@ -1099,8 +1216,13 @@ def run_streamer(
                 frame_t0 = time.perf_counter()
                 t_rel = idx / max(1.0, float(fps))
                 k3, k2, sc, bb = generate_synthetic_rtmw3d_frame(idx, fps=fps, width=frame_w, height=frame_h)
-                q_norm, hips_off, expr, arkit52, stance = retargeter.process_frame_u5(k3, k2, sc, t_rel)
-                packet = _build_udp_pose_packet(idx, mirror, hips_off, q_norm, expr, arkit52, stance, active_token)
+                q_norm, hips_off, expr, arkit52, stance = retargeter.process_frame_u5(
+                    k3, k2, sc, t_rel, frame_w=frame_w, frame_h=frame_h
+                )
+                packet = _build_udp_pose_packet(
+                    idx, mirror, hips_off, q_norm, expr, arkit52, stance, active_token,
+                    viewer_head=retargeter.last_viewer_head,
+                )
                 sock.sendto(json.dumps(packet, separators=(",", ":")).encode("utf-8"), (udp_host, int(udp_port)))
                 if len(packets_preview) < 4:
                     packets_preview.append(packet)
@@ -1199,8 +1321,13 @@ def run_streamer(
                     sc = np.zeros_like(last_sc)
 
                 if has_valid_pose:
-                    q_norm, hips_off, expr, arkit52, stance = retargeter.process_frame_u5(k3, k2, sc, t_rel)
-                    packet = _build_udp_pose_packet(idx, mirror, hips_off, q_norm, expr, arkit52, stance, active_token)
+                    q_norm, hips_off, expr, arkit52, stance = retargeter.process_frame_u5(
+                        k3, k2, sc, t_rel, frame_w=frame_w, frame_h=frame_h
+                    )
+                    packet = _build_udp_pose_packet(
+                        idx, mirror, hips_off, q_norm, expr, arkit52, stance, active_token,
+                        viewer_head=retargeter.last_viewer_head,
+                    )
                     sock.sendto(json.dumps(packet, separators=(",", ":")).encode("utf-8"), (udp_host, int(udp_port)))
                     if len(packets_preview) < 4:
                         packets_preview.append(packet)

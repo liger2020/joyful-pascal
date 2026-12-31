@@ -50,6 +50,10 @@ import {
   installRealityLockBridge,
   disposeRealityLock,
 } from './realityLock.js';
+import {
+  installDeskWindow3DBridge,
+  disposeDeskWindow3D,
+} from './deskWindowParallax.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -72,6 +76,7 @@ installMotionDepthBridge();
 installCinemaBridge();
 installSleepSanctuaryBridge();
 installRealityLockBridge();
+installDeskWindow3DBridge();
 attachPointerListeners(renderer);
 attachResizeListener();
 if (renderer && renderer.domElement && typeof renderer.domElement.addEventListener === 'function') {
@@ -87,6 +92,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('pagehide', disposeCinemaStudio, false);
   window.addEventListener('pagehide', disposeSleepSanctuary, false);
   window.addEventListener('pagehide', disposeRealityLock, false);
+  window.addEventListener('pagehide', disposeDeskWindow3D, false);
 }
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads

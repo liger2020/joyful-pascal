@@ -261,7 +261,7 @@ class MainScreenViewModel(
     isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }
   )
   val performanceTheater: PerformanceAndTheaterCoordinatorDelegate = PerformanceAndTheaterCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, singingController = singingController, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isSingingProvider = { _uiState.value.singingState.isSinging }, onRestartActiveSong = { songId -> startSinging(songId) }, voiceManager = voiceManager, viewportController = viewportController, ragStudyEngine = ragStudyEngine, isBlockedStageProvider = { val u = _uiState.value; u.storyState.isActive || u.isVrmaDancePlaying || u.isGroupDanceActive || u.isDancePracticeActive || u.settings.environmentPreset == "AR Desk Mode" }, onYieldSiblingActivities = { generationJob?.cancel(); debate.yieldForHigherPriority("Debate yielded to Bilingual Theater."); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities() }, onRagStoreUpdated = { store -> studyCoachDelegate.applyRagStore(store) })
-  val spatialImmersion: SpatialImmersionCoordinatorDelegate = SpatialImmersionCoordinatorDelegate(appContext = application.applicationContext, scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, voiceManager = voiceManager, onPushEphemeralLanRealityScalars = { lanSyncDelegate.pushEphemeralRealityLockScalars(it) }, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isSplatStageActiveProvider = { _uiState.value.settings.backdropPreset == "Gaussian Splat Room" }, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
+  val spatialImmersion: SpatialImmersionCoordinatorDelegate = SpatialImmersionCoordinatorDelegate(appContext = application.applicationContext, scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, viewportController = viewportController, soundscapeEngine = soundscapeEngine, voiceManager = voiceManager, onPushEphemeralLanRealityScalars = { lanSyncDelegate.pushEphemeralRealityLockScalars(it) }, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isSplatStageActiveProvider = { _uiState.value.settings.backdropPreset == "Gaussian Splat Room" }, isArDeskModeProvider = { _uiState.value.settings.environmentPreset == "AR Desk Mode" }, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } })
 
   internal val studyCoachDelegate = StudyCoachDelegate(
     application = application,
@@ -305,7 +305,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(performanceTier = tier.wireToken) }
       viewportController.setPerformanceTier(tier.wireToken)
       interactivePlay.onThermalTierChanged(tier.wireToken)
-      choreographyCoach.onThermalTierChanged(tier.wireToken); moodWeather.setThermalTier(tier.wireToken); arDepthContact.onThermalTierChanged(tier.wireToken)
+      choreographyCoach.onThermalTierChanged(tier.wireToken); moodWeather.setThermalTier(tier.wireToken); arDepthContact.onThermalTierChanged(tier.wireToken); spatialImmersion.onThermalTierChanged(tier.wireToken)
     }
   )
 
@@ -949,7 +949,7 @@ class MainScreenViewModel(
     val cameraActive = if (clean == "AR Desk Mode") _uiState.value.isCameraActive else false
     _uiState.update { it.copy(settings = updated, isCameraActive = cameraActive) }
     viewportController.setEnvironmentPreset(clean)
-    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(clean == "AR Desk Mode"); if (clean == "AR Desk Mode") performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for AR Desk Mode.")
+    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(clean == "AR Desk Mode"); spatialImmersion.onArDeskModeChanged(clean == "AR Desk Mode"); if (clean == "AR Desk Mode") performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for AR Desk Mode.")
     scheduleSaveSettings(updated)
   }
 
@@ -1125,7 +1125,7 @@ class MainScreenViewModel(
     }
     if (newSettings.environmentPreset != prev.environmentPreset) {
       viewportController.setEnvironmentPreset(newSettings.environmentPreset)
-      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); if (newSettings.environmentPreset == "AR Desk Mode") performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for AR Desk Mode.")
+      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); spatialImmersion.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); if (newSettings.environmentPreset == "AR Desk Mode") performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for AR Desk Mode.")
     }
     if (newSettings.workPeriod != prev.workPeriod) {
       viewportController.setWorkPeriod(newSettings.workPeriod); moodWeather.notifyManualEnvironmentOverride("Work Period")

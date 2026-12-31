@@ -115,6 +115,9 @@ interface MiyukiViewportBackend {
   fun setSleepSanctuaryStateJson(stateJson: String) {}
   // Feature #16 (C5): Digital Twin Reality Lock (+ Wave 3.1 Chameleon Light)
   fun setRealityLockStateJson(stateJson: String) {}
+  // Feature #21 (F1): Head-Tracked 3D Desk Window & Optional Light-Field Parallax
+  fun setDeskWindow3DStateJson(stateJson: String) {}
+  fun clearDeskWindow3D() {}
   // U7: CPU Motion Matching & ARCore Depth Contact IK
   fun setArDepthSurfaceJson(surfaceJson: String) {}
   fun clearArDepthSurface() {}
@@ -568,6 +571,13 @@ object UnityCommandEnvelopeBuilder {
     val safeJson = MiyukiBridgeScriptBuilder.sanitizeRealityLockStateJson(stateJson)
     return buildEnvelope("setRealityLockState", strArg = safeJson)
   }
+
+  fun buildSetDeskWindow3DState(stateJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeDeskWindow3DStateJson(stateJson)
+    return buildEnvelope("setDeskWindow3DState", strArg = safeJson)
+  }
+
+  fun buildClearDeskWindow3D(): String = buildEnvelope("clearDeskWindow3D")
 
   fun buildSetArDepthSurface(surfaceJson: String): String {
     val safeJson = MiyukiBridgeScriptBuilder.sanitizeArDepthSurfaceJson(surfaceJson)

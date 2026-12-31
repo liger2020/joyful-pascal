@@ -92,6 +92,7 @@ fun StudioBottomSheetModal(
   val liveConcertState by viewModel.performanceTheater.liveConcert.state.collectAsStateWithLifecycle()
   val bilingualTheaterState by viewModel.performanceTheater.bilingualTheater.state.collectAsStateWithLifecycle()
   val realityLockState by viewModel.spatialImmersion.realityLock.state.collectAsStateWithLifecycle()
+  val deskWindow3DState by viewModel.spatialImmersion.deskWindow3D.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -184,7 +185,14 @@ fun StudioBottomSheetModal(
           onRealityLockKelvinChanged = viewModel.spatialImmersion.realityLock::setManualKelvin,
           onSelectRealityLockAcousticPreset = viewModel.spatialImmersion.realityLock::setAcousticPreset,
           onRealityLockWetScaleChanged = viewModel.spatialImmersion.realityLock::setAcousticsWetScale,
-          onToggleRealityLockLanSync = viewModel.spatialImmersion.realityLock::setLanScalarSyncEnabled
+          onToggleRealityLockLanSync = viewModel.spatialImmersion.realityLock::setLanScalarSyncEnabled,
+          deskWindow3DState = deskWindow3DState,
+          onToggleDeskWindow3DEnabled = viewModel.spatialImmersion.deskWindow3D::setEnabled,
+          onSelectDeskWindow3DMode = viewModel.spatialImmersion.deskWindow3D::selectMode,
+          onSelectDeskWindow3DInputSource = viewModel.spatialImmersion.deskWindow3D::selectInputSource,
+          onDeskWindow3DDepthChanged = viewModel.spatialImmersion.deskWindow3D::setDepthStrength,
+          onDeskWindow3DIpdChanged = viewModel.spatialImmersion.deskWindow3D::setComfortIpdMm,
+          onRecenterDeskWindow3D = viewModel.spatialImmersion.deskWindow3D::recenterNeutral
         )
         1 -> StudioRigTab(
           state = state,

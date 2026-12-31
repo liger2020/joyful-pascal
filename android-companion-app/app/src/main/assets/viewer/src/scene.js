@@ -158,6 +158,9 @@ export function applyEffectivePixelRatio() {
 export function updateRendererSize() {
   const { camera, renderer } = sceneContext;
   if (!camera || !renderer) return;
+  if (typeof viewerState.onBeforeResizeCameraFn === 'function') {
+    viewerState.onBeforeResizeCameraFn();
+  }
   const width = window.innerWidth || 1280;
   const height = window.innerHeight || 720;
   camera.aspect = width / height;

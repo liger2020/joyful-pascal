@@ -1,0 +1,254 @@
+{
+  "schemaVersion": 1,
+  "feature": "F1_DeskWindow3D",
+  "frustumCases": [
+    {
+      "name": "neutral_symmetric_identity",
+      "input": {
+        "dx": 0.0,
+        "dy": 0.0,
+        "dz": 0.6,
+        "fovDeg": 28.0,
+        "aspect": 1.7777778,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.88
+      },
+      "expected": {
+        "left": -0.0221625,
+        "right": 0.0221625,
+        "bottom": -0.0124664,
+        "top": 0.0124664,
+        "near": 0.05,
+        "far": 100.0,
+        "eyeOffsetX": 0.0,
+        "eyeOffsetY": 0.0,
+        "eyeOffsetZ": 0.0
+      }
+    },
+    {
+      "name": "right_up_parallax",
+      "input": {
+        "dx": 0.15,
+        "dy": 0.05,
+        "dz": 0.6,
+        "fovDeg": 28.0,
+        "aspect": 1.7777778,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.88
+      },
+      "expected": {
+        "left": -0.0346625,
+        "right": 0.0096625,
+        "bottom": -0.0166331,
+        "top": 0.0082997,
+        "near": 0.05,
+        "far": 100.0,
+        "eyeOffsetX": 0.47,
+        "eyeOffsetY": 0.1566667,
+        "eyeOffsetZ": 0.0
+      }
+    },
+    {
+      "name": "lean_closer_window",
+      "input": {
+        "dx": -0.08,
+        "dy": -0.04,
+        "dz": 0.45,
+        "fovDeg": 28.0,
+        "aspect": 1.7777778,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.65
+      },
+      "expected": {
+        "left": -0.0206611,
+        "right": 0.0384389,
+        "bottom": -0.0121774,
+        "top": 0.0210663,
+        "near": 0.05,
+        "far": 100.0,
+        "eyeOffsetX": -0.22,
+        "eyeOffsetY": -0.11,
+        "eyeOffsetZ": 0.4125
+      }
+    },
+    {
+      "name": "portrait_phone_tilt",
+      "input": {
+        "dx": 0.09,
+        "dy": -0.05,
+        "dz": 0.6,
+        "fovDeg": 28.0,
+        "aspect": 0.4615385,
+        "near": 0.05,
+        "far": 50.0,
+        "convDist": 1.58
+      },
+      "expected": {
+        "left": -0.0098964,
+        "right": 0.001611,
+        "bottom": -0.0082997,
+        "top": 0.0166331,
+        "near": 0.05,
+        "far": 50.0,
+        "eyeOffsetX": 0.1309087,
+        "eyeOffsetY": -0.1316667,
+        "eyeOffsetZ": 0.0
+      }
+    },
+    {
+      "name": "extreme_clamped_inputs",
+      "input": {
+        "dx": 2.5,
+        "dy": -1.8,
+        "dz": 0.02,
+        "fovDeg": 120.0,
+        "aspect": 10.0,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.88
+      },
+      "expected": {
+        "left": -0.55,
+        "right": 0.41,
+        "bottom": -0.07,
+        "top": 0.17,
+        "near": 0.05,
+        "far": 100.0,
+        "eyeOffsetX": 1.0966667,
+        "eyeOffsetY": -0.7833333,
+        "eyeOffsetZ": 1.0966667
+      }
+    }
+  ],
+  "stereoCases": [
+    {
+      "name": "standard_comfort_50mm_16x9",
+      "input": {
+        "dx": 0.0,
+        "dy": 0.0,
+        "dz": 0.6,
+        "requestedIpdMeters": 0.05,
+        "fovDeg": 28.0,
+        "aspect": 1.7777778,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.88
+      },
+      "expected": {
+        "clampedPhysicalIpdMeters": 0.05,
+        "effectiveVirtualIpdMeters": 0.1566667,
+        "disparityScreenFraction": 0.0243711,
+        "isDisparityClamped": false,
+        "leftEye": {
+          "left": -0.0200792,
+          "right": 0.0242458,
+          "bottom": -0.0124664,
+          "top": 0.0124664,
+          "near": 0.05,
+          "far": 100.0,
+          "eyeOffsetX": -0.0783333,
+          "eyeOffsetY": 0.0,
+          "eyeOffsetZ": 0.0
+        },
+        "rightEye": {
+          "left": -0.0242458,
+          "right": 0.0200792,
+          "bottom": -0.0124664,
+          "top": 0.0124664,
+          "near": 0.05,
+          "far": 100.0,
+          "eyeOffsetX": 0.0783333,
+          "eyeOffsetY": 0.0,
+          "eyeOffsetZ": 0.0
+        }
+      }
+    },
+    {
+      "name": "clamped_large_ipd_narrow_sbs",
+      "input": {
+        "dx": 0.06,
+        "dy": 0.02,
+        "dz": 0.55,
+        "requestedIpdMeters": 0.12,
+        "fovDeg": 28.0,
+        "aspect": 0.8888889,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.88
+      },
+      "expected": {
+        "clampedPhysicalIpdMeters": 0.065,
+        "effectiveVirtualIpdMeters": 0.0803549,
+        "disparityScreenFraction": 0.025,
+        "isDisparityClamped": true,
+        "leftEye": {
+          "left": -0.0163775,
+          "right": 0.0077998,
+          "bottom": -0.0154179,
+          "top": 0.0117815,
+          "near": 0.05,
+          "far": 100.0,
+          "eyeOffsetX": 0.1478226,
+          "eyeOffsetY": 0.0626667,
+          "eyeOffsetZ": 0.1566667
+        },
+        "rightEye": {
+          "left": -0.0187089,
+          "right": 0.0054684,
+          "bottom": -0.0154179,
+          "top": 0.0117815,
+          "near": 0.05,
+          "far": 100.0,
+          "eyeOffsetX": 0.2281774,
+          "eyeOffsetY": 0.0626667,
+          "eyeOffsetZ": 0.1566667
+        }
+      }
+    },
+    {
+      "name": "min_ipd_25mm",
+      "input": {
+        "dx": -0.05,
+        "dy": 0.0,
+        "dz": 0.65,
+        "requestedIpdMeters": 0.01,
+        "fovDeg": 28.0,
+        "aspect": 1.7777778,
+        "near": 0.05,
+        "far": 100.0,
+        "convDist": 1.5
+      },
+      "expected": {
+        "clampedPhysicalIpdMeters": 0.025,
+        "effectiveVirtualIpdMeters": 0.0625,
+        "disparityScreenFraction": 0.0121855,
+        "isDisparityClamped": false,
+        "leftEye": {
+          "left": -0.01565,
+          "right": 0.0252654,
+          "bottom": -0.0115074,
+          "top": 0.0115074,
+          "near": 0.05,
+          "far": 100.0,
+          "eyeOffsetX": -0.15625,
+          "eyeOffsetY": 0.0,
+          "eyeOffsetZ": -0.125
+        },
+        "rightEye": {
+          "left": -0.0175731,
+          "right": 0.0233423,
+          "bottom": -0.0115074,
+          "top": 0.0115074,
+          "near": 0.05,
+          "far": 100.0,
+          "eyeOffsetX": -0.09375,
+          "eyeOffsetY": 0.0,
+          "eyeOffsetZ": -0.125
+        }
+      }
+    }
+  ]
+}

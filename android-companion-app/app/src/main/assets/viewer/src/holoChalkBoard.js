@@ -484,6 +484,7 @@ export function syncHoloChalkBoardVisibility() {
   }
   const blocked = isBlockedByHigherPriority();
   isEffectivelyVisible = isRequestedVisible && !blocked;
+  viewerState.holoChalkVisible = isEffectivelyVisible;
   if (boardRoot) {
     boardRoot.visible = isEffectivelyVisible;
   }
@@ -549,6 +550,7 @@ export function setHoloChalkBoard(stateJsonOrObj) {
 export function clearHoloChalkBoard() {
   isRequestedVisible = false;
   isEffectivelyVisible = false;
+  viewerState.holoChalkVisible = false;
   clearHoloChalkPointing();
   if (boardRoot) {
     boardRoot.visible = false;

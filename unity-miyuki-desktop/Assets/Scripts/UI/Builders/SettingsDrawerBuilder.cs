@@ -91,6 +91,7 @@ namespace JoyfulPascal.Desktop.UI
             view.SettingsWatchRagButton = DesktopUiTheme.CreateButton("SettingsWatchRagBtn", col, theme, "Watch / Study", DesktopUiTheme.ButtonBg, DesktopUiTheme.AccentCyan, 10.5f, null, 25f, false, out _);
 
             StudioVisualLabBuilder.BuildVisualLabSection(col, theme, view);
+            StudioDeskWindow3DBuilder.BuildDeskWindow3DCard(col, theme, view);
 
             DesktopUiTheme.CreateText("PropsHeader", col, theme, "Body Proportions", 11f, DesktopUiTheme.AccentRose, TextAlignmentOptions.MidlineLeft, FontStyles.Bold);
             view.BustSlider = DesktopUiTheme.CreateLabeledSlider("BustSlider", col, theme, "Bust", 0f, 1.5f, 0f, out view.BustValueText);

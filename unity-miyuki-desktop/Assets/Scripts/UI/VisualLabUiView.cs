@@ -74,5 +74,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Feature #16 (C5) Digital Twin Reality Lock (+ Chameleon Light & Room Acoustics) inside Environment modal
         public RealityLockUiView RealityLockView;
+
+        // Feature #21 (F1) Head-Tracked 3D Desk Window & Optional Light-Field Parallax inside Settings -> Avatar
+        public DeskWindow3DUiView DeskWindow3DView;
     }
 }

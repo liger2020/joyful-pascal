@@ -260,10 +260,19 @@ fun MainScreen(
   }
 
   val isArDeskMode = state.settings.environmentPreset == "AR Desk Mode"
+  val deskWindow3DState by viewModel.spatialImmersion.deskWindow3D.state.collectAsStateWithLifecycle()
+  val deskWindowWantsTilt = deskWindow3DState.isEffectivelyActive &&
+    deskWindow3DState.preferences.inputSource == com.joyfulpascal.companion.ai.DeskWindowInputSource.PHONE_TILT_GYRO
+  val deskWindowWantsHeadTrack = interactivePlayState.frontCameraGestureMirrorEnabled &&
+    deskWindow3DState.isEffectivelyActive &&
+    deskWindow3DState.preferences.inputSource == com.joyfulpascal.companion.ai.DeskWindowInputSource.WEBCAM_HEAD_TRACK
 
   CompanionMotionSensorEffect(
-    enabled = interactivePlayState.motionSensorsEnabled,
-    onTiltChanged = viewModel.interactivePlay::onDeviceTilt,
+    enabled = interactivePlayState.motionSensorsEnabled || deskWindowWantsTilt,
+    onTiltChanged = { tx, ty ->
+      viewModel.interactivePlay.onDeviceTilt(tx, ty)
+      viewModel.spatialImmersion.deskWindow3D.onDeviceTilt(tx, ty)
+    },
     onGentleShake = viewModel.interactivePlay::onPhoneShake
   )
 
@@ -326,8 +335,15 @@ fun MainScreen(
       },
       livePracticeMirrorEnabled = interactivePlayState.livePracticeMirrorEnabled && (state.isDancePracticeActive || state.danceCountInLabel != null),
       onLivePoseFrame = viewModel.interactivePlay::onLivePracticeMirrorPoseFrame,
-      coachSampleEnabled = coachState.isActive && state.isDancePracticeActive,
-      onLivePoseSample = viewModel.choreographyCoach::onLivePoseSample
+      coachSampleEnabled = (coachState.isActive && state.isDancePracticeActive) || deskWindowWantsHeadTrack,
+      onLivePoseSample = { sample ->
+        if (coachState.isActive && state.isDancePracticeActive) {
+          viewModel.choreographyCoach.onLivePoseSample(sample)
+        }
+        if (deskWindowWantsHeadTrack) {
+          viewModel.spatialImmersion.deskWindow3D.onFrontCameraHeadCentroid(sample.headCxNorm, sample.headCyNorm)
+        }
+      }
     )
 
     Column(

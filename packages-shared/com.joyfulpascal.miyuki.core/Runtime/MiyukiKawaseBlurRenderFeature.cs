@@ -79,6 +79,8 @@ namespace JoyfulPascal.Miyuki.Core
                 if (cam.cameraType == CameraType.Reflection || cam.cameraType == CameraType.Preview) return;
                 if (string.Equals(cam.name, "MiyukiUiOverlayCamera", StringComparison.Ordinal)) return;
                 if (string.Equals(cam.name, "MiyukiOverlaySsaaCamera", StringComparison.Ordinal)) return;
+                if (string.Equals(cam.name, "MiyukiStereoLeftEyeCamera", StringComparison.Ordinal)) return;
+                if (string.Equals(cam.name, "MiyukiStereoRightEyeCamera", StringComparison.Ordinal)) return;
 
                 EnsureMaterial();
                 if (_material == null) return;

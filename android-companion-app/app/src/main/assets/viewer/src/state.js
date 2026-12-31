@@ -112,6 +112,7 @@ export const viewerState = {
   isVrmaDanceActive: false,
   isDanceMirrored: false,
   isSoloPracticeDanceActive: false,
+  holoChalkVisible: false,
   isLivePoseMirrorActive: false,
   livePoseExpiryTimer: 0.0,
   soloPracticeElapsedSec: 0,

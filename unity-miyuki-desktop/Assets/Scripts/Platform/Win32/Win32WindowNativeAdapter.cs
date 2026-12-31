@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.Desktop
     /// Windows Win32 implementation of <see cref="IWindowNativeAdapter"/> using pure P/Invoke
     /// (user32, dwmapi, shell32, comdlg32) in standalone builds and a safe in-memory stub in Editor/tests.
     /// </summary>
-    public sealed class Win32WindowNativeAdapter : IWindowNativeAdapter, IWin32LongevityProbe, IWin32TrayNotificationHost
+    public sealed class Win32WindowNativeAdapter : IWindowNativeAdapter, IWin32LongevityProbe, IWin32TrayNotificationHost, IWin32StereoDisplayProbe
     {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
         public event Action<TrayMenuCommand> OnTrayCommand;
@@ -492,6 +492,40 @@ namespace JoyfulPascal.Desktop.Desktop
             }
 
             return GetPrimaryWorkArea();
+        }
+
+        public Win32DisplayStereoInfo ProbeActiveDisplayStereoInfo()
+        {
+            MonitorWorkArea current = GetCurrentMonitorWorkArea();
+            if (!string.IsNullOrWhiteSpace(current.DeviceName))
+            {
+                try
+                {
+                    var dev = new DISPLAY_DEVICEW { cb = (uint)Marshal.SizeOf<DISPLAY_DEVICEW>() };
+                    if (NativeMethods.EnumDisplayDevicesW(current.DeviceName, 0u, ref dev, 0u) &&
+                        !string.IsNullOrWhiteSpace(dev.DeviceString))
+                    {
+                        string friendly = dev.DeviceString.Trim();
+                        string upper = friendly.ToUpperInvariant();
+                        bool isLightField =
+                            upper.Contains("LOOKING GLASS", StringComparison.Ordinal) ||
+                            upper.Contains("SPATIALLABS", StringComparison.Ordinal) ||
+                            upper.Contains("SRDISPLAY", StringComparison.Ordinal) ||
+                            upper.Contains("ELF-SR", StringComparison.Ordinal) ||
+                            upper.Contains("LIGHT FIELD", StringComparison.Ordinal);
+                        bool isSbs3D = !isLightField && (
+                            upper.Contains("3D VISION", StringComparison.Ordinal) ||
+                            upper.Contains("STEREO 3D", StringComparison.Ordinal) ||
+                            upper.Contains("SBS 3D", StringComparison.Ordinal));
+                        return new Win32DisplayStereoInfo(friendly, isLightField, isSbs3D);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Fall back cleanly to Standard 2D capability
+                }
+            }
+            return Win32DisplayStereoInfo.Standard2D();
         }
 
         private static MonitorWorkArea GetFallbackPrimaryWorkArea()
@@ -1261,6 +1295,11 @@ namespace JoyfulPascal.Desktop.Desktop
             public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEXW lpmi);
 
             [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool EnumDisplayDevicesW(string lpDevice, uint iDevNum, ref DISPLAY_DEVICEW lpDisplayDevice, uint dwFlags);
+
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [DllImport("user32.dll")]
             public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
@@ -1341,6 +1380,21 @@ namespace JoyfulPascal.Desktop.Desktop
             public byte SystemStatusFlag;
             public uint BatteryLifeTime;
             public uint BatteryFullLifeTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAY_DEVICEW
+        {
+            public uint cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string DeviceString;
+            public uint StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string DeviceKey;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1445,6 +1499,7 @@ namespace JoyfulPascal.Desktop.Desktop
 
         public MonitorWorkArea GetPrimaryWorkArea() => new MonitorWorkArea(0, 0, 1920, 1040, true, "DISPLAY1");
         public MonitorWorkArea GetCurrentMonitorWorkArea() => GetPrimaryWorkArea();
+        public Win32DisplayStereoInfo ProbeActiveDisplayStereoInfo() => Win32DisplayStereoInfo.Standard2D();
         public void ShowTrayIcon(string tooltip) { }
         public void UpdateTrayMenuState(bool isVisible, DesktopWindowMode mode, bool clickThroughLocked, bool focusTimerRunning = false) { }
         public void HideTrayIcon() { }

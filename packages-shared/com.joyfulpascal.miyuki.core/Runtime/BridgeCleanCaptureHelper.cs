@@ -43,6 +43,18 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        private static bool AreMatricesApproxEqual(in Matrix4x4 a, in Matrix4x4 b)
+        {
+            for (int r = 0; r < 4; r++)
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    if (Mathf.Abs(a[r, c] - b[r, c]) > 1e-4f) return false;
+                }
+            }
+            return true;
+        }
+
         public static bool RenderCleanFrameToTarget(
             in CleanCaptureContext ctx,
             RenderTexture targetRt,
@@ -53,10 +65,21 @@ namespace JoyfulPascal.Miyuki.Core
             if (baseWorldCam == null || targetRt == null) return false;
             if (!targetRt.IsCreated() && !targetRt.Create()) return false;
 
+            MiyukiDeskWindowProjectionController.CleanCaptureSuspensionToken deskWindowToken =
+                MiyukiDeskWindowProjectionController.SuspendForCleanCapture(baseWorldCam);
+            try
+            {
             Transform camTf = baseWorldCam.transform;
             Vector3 prevCamPos = camTf.position;
             Quaternion prevCamRot = camTf.rotation;
             float prevCamFov = baseWorldCam.fieldOfView;
+            Matrix4x4 prevProjection = baseWorldCam.projectionMatrix;
+            Matrix4x4 expectedSymmetricProj = Matrix4x4.Perspective(
+                prevCamFov,
+                baseWorldCam.aspect > 1e-4f ? baseWorldCam.aspect : (16f / 9f),
+                Mathf.Max(0.001f, baseWorldCam.nearClipPlane),
+                Mathf.Max(0.1f, baseWorldCam.farClipPlane));
+            bool hadExternalCustomProj = !AreMatricesApproxEqual(prevProjection, expectedSymmetricProj);
 
             UniversalAdditionalCameraData urpCam = baseWorldCam.GetComponent<UniversalAdditionalCameraData>();
             Camera uiOverlayCam = null;
@@ -182,6 +205,11 @@ namespace JoyfulPascal.Miyuki.Core
                     Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, 0f);
                 }
 
+                if (hadExternalCustomProj || cameraOverride.HasValue)
+                {
+                    baseWorldCam.ResetProjectionMatrix();
+                }
+
                 if (cameraOverride.HasValue)
                 {
                     CleanCaptureCameraOverride ov = cameraOverride.Value;
@@ -202,6 +230,14 @@ namespace JoyfulPascal.Miyuki.Core
                     camTf.position = prevCamPos;
                     camTf.rotation = prevCamRot;
                     baseWorldCam.fieldOfView = prevCamFov;
+                }
+                if (hadExternalCustomProj)
+                {
+                    baseWorldCam.projectionMatrix = prevProjection;
+                }
+                else
+                {
+                    baseWorldCam.ResetProjectionMatrix();
                 }
                 baseWorldCam.targetTexture = prevTargetTex;
                 RenderTexture.active = prevActiveRt;
@@ -257,6 +293,11 @@ namespace JoyfulPascal.Miyuki.Core
                 {
                     Shader.SetGlobalFloat(MiyukiCharacterShaderGlobals.ShaderIdOverlaySsaaActive, prevOverlaySsaaActive);
                 }
+            }
+            }
+            finally
+            {
+                MiyukiDeskWindowProjectionController.ResumeAfterCleanCapture(in deskWindowToken);
             }
         }
 

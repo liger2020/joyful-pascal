@@ -240,6 +240,15 @@ namespace JoyfulPascal.Desktop.Creative
         bool TryDequeueLatestFrame(out LivePoseFrame frame);
     }
 
+    /// <summary>
+    /// Optional device-selectable sibling contract implemented by <c>UdpWebcamPoseProvider</c>
+    /// so F1 head-only tracking can run on CPU (--device cpu) on tight 6/8 GB VRAM profiles.
+    /// </summary>
+    public interface IWebcamHeadTrackDeviceProvider
+    {
+        bool StartWithDevice(string source = "0", int fps = 30, string device = "cuda", string recordNpzPath = null);
+    }
+
     public interface IMvVideoEncoder : IDisposable
     {
         Task<bool> EncodeRgb24StreamAsync(

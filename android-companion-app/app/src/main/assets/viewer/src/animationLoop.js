@@ -64,6 +64,10 @@ import {
   isLivePoseMirrorActive,
 } from './livePoseMirror.js';
 import { sampleSleepSanctuaryBreathPrimary } from './sleepSanctuary.js';
+import {
+  restoreBaseCameraBeforeControls,
+  applyDeskWindow3DPostControls,
+} from './deskWindowParallax.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -920,15 +924,19 @@ export function animate(nowMs) {
   }
   lastRenderTimestampMs = ts;
   const dt = Math.min(clock.getDelta(), 0.1);
+  // Restore unshifted base camera pose BEFORE camera preset lerps so presets never drift
+  restoreBaseCameraBeforeControls();
   updateProceduralAnimation(dt);
   updateDeskPhotoWallPulse(dt);
   if (typeof viewerState.onStepMoodWeatherFn === 'function') {
     viewerState.onStepMoodWeatherFn(dt);
   }
   updateContactShadows();
+  restoreBaseCameraBeforeControls();
   if (sceneContext.controls && !viewerState.cinemaCameraOverride) {
     sceneContext.controls.update();
   }
+  applyDeskWindow3DPostControls();
   if (sceneContext.camera) {
     if (shouldRunStridedTask(splatSortFrameCounter++, viewerState.splatSortStride)) {
       updateGaussianSplatSort(sceneContext.camera);

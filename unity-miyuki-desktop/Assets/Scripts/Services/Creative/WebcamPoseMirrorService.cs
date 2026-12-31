@@ -23,7 +23,7 @@ namespace JoyfulPascal.Desktop.Creative
     /// Production IWebcamPoseProvider launching tools/mocap/webcam_pose_streamer.py
     /// over a loopback UDP socket with zero raw camera frames written to disk.
     /// </summary>
-    public sealed class UdpWebcamPoseProvider : IWebcamPoseProvider
+    public sealed class UdpWebcamPoseProvider : IWebcamPoseProvider, IWebcamHeadTrackDeviceProvider
     {
         public const int MaxUdpPacketBytes = 16 * 1024;
         public const int UdpReceiveBufferBytes = 256 * 1024;
@@ -81,8 +81,14 @@ namespace JoyfulPascal.Desktop.Creative
 
         public bool Start(string source = "0", int fps = 30, string recordNpzPath = null)
         {
+            return StartWithDevice(source, fps, device: "cuda", recordNpzPath: recordNpzPath);
+        }
+
+        public bool StartWithDevice(string source = "0", int fps = 30, string device = "cuda", string recordNpzPath = null)
+        {
             Stop();
             if (_disposed) return false;
+            string safeDevice = string.Equals(device, "cpu", StringComparison.OrdinalIgnoreCase) ? "cpu" : "cuda";
 
             string pythonExe = PyAvMvVideoEncoder.FindMocapPythonExecutable();
             string scriptPath = FindMocapScriptPath("webcam_pose_streamer.py");
@@ -135,6 +141,8 @@ namespace JoyfulPascal.Desktop.Creative
                 psi.ArgumentList.Add(port.ToString(CultureInfo.InvariantCulture));
                 psi.ArgumentList.Add("--fps");
                 psi.ArgumentList.Add(Math.Clamp(fps, 10, 60).ToString(CultureInfo.InvariantCulture));
+                psi.ArgumentList.Add("--device");
+                psi.ArgumentList.Add(safeDevice);
                 if (!string.IsNullOrWhiteSpace(recordNpzPath))
                 {
                     string dir = Path.GetDirectoryName(recordNpzPath);
@@ -150,13 +158,26 @@ namespace JoyfulPascal.Desktop.Creative
                     Stop();
                     return false;
                 }
-                _process.OutputDataReceived += (_, __) => { };
-                _process.ErrorDataReceived += (_, evt) =>
+                Process startedProc = _process;
+                startedProc.EnableRaisingEvents = true;
+                startedProc.Exited += (_, __) =>
+                {
+                    if (ReferenceEquals(_process, startedProc))
+                    {
+                        _isRunning = false;
+                        if (string.IsNullOrEmpty(LastError))
+                        {
+                            LastError = "Webcam pose streamer exited unexpectedly.";
+                        }
+                    }
+                };
+                startedProc.OutputDataReceived += (_, __) => { };
+                startedProc.ErrorDataReceived += (_, evt) =>
                 {
                     if (!string.IsNullOrWhiteSpace(evt.Data)) LastError = evt.Data.Trim();
                 };
-                _process.BeginOutputReadLine();
-                _process.BeginErrorReadLine();
+                startedProc.BeginOutputReadLine();
+                startedProc.BeginErrorReadLine();
 
                 _cts = new CancellationTokenSource();
                 _isRunning = true;
@@ -327,6 +348,26 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 if (stMap.TryGetValue("left", out object lObj) && lObj is bool lb) f.LeftFootStance = lb;
                 if (stMap.TryGetValue("right", out object rObj) && rObj is bool rb) f.RightFootStance = rb;
+            }
+            if (root.TryGetValue("viewerHead", out object vhObj) && vhObj is Dictionary<string, object> vhMap)
+            {
+                float vx = vhMap.TryGetValue("x", out object xObj) ? ToFloat(xObj) : 0f;
+                float vy = vhMap.TryGetValue("y", out object yObj) ? ToFloat(yObj) : 0f;
+                float vz = vhMap.TryGetValue("z", out object zObj) ? ToFloat(zObj) : DeskWindow3DSolver.DefaultNominalDistanceMeters;
+                float vyaw = vhMap.TryGetValue("yawDeg", out object yawObj) ? ToFloat(yawObj) : 0f;
+                float vpitch = vhMap.TryGetValue("pitchDeg", out object pitchObj) ? ToFloat(pitchObj) : 0f;
+                float vroll = vhMap.TryGetValue("rollDeg", out object rollObj) ? ToFloat(rollObj) : 0f;
+                float vconf = vhMap.TryGetValue("confidence", out object confObj) ? ToFloat(confObj) : 1f;
+                f.HasViewerHeadPose = true;
+                f.ViewerHeadPosMeters = new Vector3(
+                    DeskWindow3DSolver.SanitizeFinite(vx, -DeskWindow3DSolver.MaxHeadOffsetXMeters, DeskWindow3DSolver.MaxHeadOffsetXMeters, 0f),
+                    DeskWindow3DSolver.SanitizeFinite(vy, -DeskWindow3DSolver.MaxHeadOffsetYMeters, DeskWindow3DSolver.MaxHeadOffsetYMeters, 0f),
+                    DeskWindow3DSolver.SanitizeFinite(vz, DeskWindow3DSolver.MinEyeDistanceMeters, DeskWindow3DSolver.MaxEyeDistanceMeters, DeskWindow3DSolver.DefaultNominalDistanceMeters));
+                f.ViewerHeadEulerDeg = new Vector3(
+                    DeskWindow3DSolver.SanitizeFinite(vpitch, -35f, 35f, 0f),
+                    DeskWindow3DSolver.SanitizeFinite(vyaw, -45f, 45f, 0f),
+                    DeskWindow3DSolver.SanitizeFinite(vroll, -30f, 30f, 0f));
+                f.ViewerHeadConfidence = DeskWindow3DSolver.SanitizeFinite(vconf, 0f, 1f, 0f);
             }
             if (root.TryGetValue("bones", out object bonesObj) && bonesObj is Dictionary<string, object> bonesMap)
             {
@@ -509,6 +550,12 @@ namespace JoyfulPascal.Desktop.Creative
         private readonly List<HumanBodyBones> _staleBonesScratch = new List<HumanBodyBones>(32);
         private readonly List<string> _staleKeysScratch = new List<string>(52);
         private readonly object _mirrorGate = new object();
+        private readonly HashSet<string> _passiveConsumers = new HashSet<string>(StringComparer.Ordinal);
+        private bool _isFullMirrorRequested;
+        private string _activeProviderDevice = "cuda";
+        private bool _passivePreferCpu = true;
+        private string _passiveSource = "0";
+        private int _passiveFps = 30;
         private int _mirrorSessionSeq;
 
         private LivePoseFrame _latestRawFrame;
@@ -542,7 +589,27 @@ namespace JoyfulPascal.Desktop.Creative
 
         public WebcamMirrorState MirrorState => _mirrorState;
         public DancePracticeState PracticeState => _practiceState;
-        public bool IsMirrorEnabled => _mirrorState.IsStreaming;
+        public bool IsMirrorEnabled => _isFullMirrorRequested && _mirrorState.IsStreaming;
+        public bool IsHeadOnlyStreamActive
+        {
+            get
+            {
+                lock (_mirrorGate)
+                {
+                    return !_disposed && _passiveConsumers.Count > 0 && (_provider.IsRunning || _mirrorState.IsStreaming);
+                }
+            }
+        }
+        public int PassiveConsumerCount
+        {
+            get
+            {
+                lock (_mirrorGate)
+                {
+                    return _passiveConsumers.Count;
+                }
+            }
+        }
         public int ActiveMirrorSessionSeq
         {
             get
@@ -569,9 +636,149 @@ namespace JoyfulPascal.Desktop.Creative
             {
                 lock (_mirrorGate)
                 {
-                    return !_disposed && _mirrorState.IsStreaming && _latestRawFrame != null;
+                    return !_disposed && _isFullMirrorRequested && _mirrorState.IsStreaming && _latestRawFrame != null;
                 }
             }
+        }
+
+        /// <summary>
+        /// Acquires a ref-counted passive/head-only webcam consumer lease (used by F1 Glass-Free 3D
+        /// and F2 Quiet Pulse micro-gestures) that streams webcam frames WITHOUT activating
+        /// <see cref="IsLivePoseOverrideActive"/> (zero full-body avatar hijack!).
+        /// When <paramref name="preferCpuDevice"/> is true, spawns the streamer on CPU (0 MB VRAM).
+        /// </summary>
+        public bool AcquireHeadOnlyConsumer(
+            string consumerId,
+            bool preferCpuDevice = true,
+            string source = "0",
+            int fps = 30)
+        {
+            if (_disposed || string.IsNullOrWhiteSpace(consumerId)) return false;
+            string key = consumerId.Trim();
+            bool needStart;
+            int clampedFps = Math.Clamp(fps, 10, 60);
+            bool mirrorFlip;
+            lock (_mirrorGate)
+            {
+                if (_disposed) return false;
+                _passiveConsumers.Add(key);
+                _passivePreferCpu = _passivePreferCpu && preferCpuDevice;
+                _passiveSource = string.IsNullOrWhiteSpace(source) ? "0" : source;
+                _passiveFps = clampedFps;
+                needStart = !_provider.IsRunning;
+                mirrorFlip = _mirrorState.MirrorFlip;
+            }
+            if (!needStart) return true;
+
+            string targetDevice = preferCpuDevice ? "cpu" : "cuda";
+            bool started = false;
+            try
+            {
+                _provider.MirrorFlip = mirrorFlip;
+                if (preferCpuDevice && _provider is IWebcamHeadTrackDeviceProvider devProvider)
+                {
+                    started = devProvider.StartWithDevice(source, clampedFps, device: "cpu", recordNpzPath: null);
+                }
+                else
+                {
+                    started = _provider.Start(source, clampedFps, recordNpzPath: null);
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (_mirrorGate) { _mirrorState.LastError = ex.Message; }
+                started = false;
+            }
+
+            bool abortLateStart = false;
+            bool cancelled = false;
+            lock (_mirrorGate)
+            {
+                if (_disposed || !_passiveConsumers.Contains(key))
+                {
+                    cancelled = true;
+                    abortLateStart = started && !_isFullMirrorRequested && _passiveConsumers.Count == 0;
+                }
+                else if (!started)
+                {
+                    _passiveConsumers.Remove(key);
+                    if (string.IsNullOrEmpty(_mirrorState.LastError)) _mirrorState.LastError = _provider.LastError;
+                    cancelled = true;
+                }
+                else
+                {
+                    _activeProviderDevice = targetDevice;
+                    _mirrorState.IsStreaming = true;
+                    _mirrorState.Fps = clampedFps;
+                }
+            }
+            if (abortLateStart)
+            {
+                _provider.Stop();
+            }
+            return !cancelled;
+        }
+
+        public void ReleaseHeadOnlyConsumer(string consumerId)
+        {
+            if (string.IsNullOrWhiteSpace(consumerId)) return;
+            string key = consumerId.Trim();
+            bool shouldStopProvider = false;
+            lock (_mirrorGate)
+            {
+                _passiveConsumers.Remove(key);
+                if (_passiveConsumers.Count == 0 && !_isFullMirrorRequested)
+                {
+                    _mirrorState.IsStreaming = false;
+                    _latestRawFrame = null;
+                    _hasSmoothedFrame = false;
+                    _lastSmoothedSourceTimestamp = -1L;
+                    _hasCoachSmoothedFrame = false;
+                    _lastCoachSmoothedTimestamp = -1L;
+                    shouldStopProvider = true;
+                }
+            }
+            if (shouldStopProvider)
+            {
+                _provider.Stop();
+            }
+        }
+
+        /// <summary>
+        /// Non-destructive RAM-only peek of the latest seated viewer 3D head pose for F1 Desk Window.
+        /// Works during both Head-Only Consumer leases and full Webcam Mirror sessions.
+        /// </summary>
+        public bool TryPeekLatestViewerHead(out ViewerHeadPose pose)
+        {
+            pose = default;
+            if (_disposed) return false;
+            LivePoseFrame rawSnapshot;
+            lock (_mirrorGate)
+            {
+                if (!_mirrorState.IsStreaming && !_provider.IsRunning)
+                {
+                    return false;
+                }
+                if (_provider.TryDequeueLatestFrame(out LivePoseFrame dequeued) && dequeued != null)
+                {
+                    _latestRawFrame = dequeued;
+                }
+                rawSnapshot = _latestRawFrame;
+            }
+            if (rawSnapshot == null || !rawSnapshot.HasViewerHeadPose) return false;
+            pose = new ViewerHeadPose
+            {
+                X = rawSnapshot.ViewerHeadPosMeters.x,
+                Y = rawSnapshot.ViewerHeadPosMeters.y,
+                Z = rawSnapshot.ViewerHeadPosMeters.z,
+                PitchDeg = rawSnapshot.ViewerHeadEulerDeg.x,
+                YawDeg = rawSnapshot.ViewerHeadEulerDeg.y,
+                RollDeg = rawSnapshot.ViewerHeadEulerDeg.z,
+                Confidence01 = rawSnapshot.ViewerHeadConfidence,
+                TimestampMs = rawSnapshot.TimestampMs,
+                IsValid = true
+            };
+            return true;
         }
 
         public bool StartMirror(string source = "0", int fps = 30, string recordNpzPath = null)
@@ -638,20 +845,33 @@ namespace JoyfulPascal.Desktop.Creative
                 started = false;
             }
             bool abortedMidStart = false;
+            bool hasPassiveConsumers;
+            bool restartCpuForPassive = false;
+            string passiveSourceSnap = "0";
+            int passiveFpsSnap = 30;
+            bool mirrorFlipSnap = false;
             string statusMsg;
             lock (_mirrorGate)
             {
+                hasPassiveConsumers = !_disposed && _passiveConsumers.Count > 0;
                 if (_disposed || _mirrorSessionSeq != mySeq)
                 {
                     abortedMidStart = started;
-                    _mirrorState.IsStreaming = false;
+                    _isFullMirrorRequested = false;
+                    _mirrorState.IsStreaming = hasPassiveConsumers && !abortedMidStart && _provider.IsRunning;
                     _mirrorState.IsRecording = false;
                     _mirrorState.VramBurstLeaseActive = false;
+                    restartCpuForPassive = abortedMidStart && hasPassiveConsumers && _passivePreferCpu;
+                    passiveSourceSnap = _passiveSource;
+                    passiveFpsSnap = _passiveFps;
+                    mirrorFlipSnap = _mirrorState.MirrorFlip;
                     statusMsg = "Webcam mirror cancelled.";
                 }
                 else
                 {
-                    _mirrorState.IsStreaming = started;
+                    _isFullMirrorRequested = started;
+                    if (started) _activeProviderDevice = "cuda";
+                    _mirrorState.IsStreaming = started || (hasPassiveConsumers && _provider.IsRunning);
                     _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
                     _mirrorState.VramBurstLeaseActive = started && _activeVramLease != null;
                     if (!started)
@@ -665,9 +885,19 @@ namespace JoyfulPascal.Desktop.Creative
             }
             if (!started || abortedMidStart)
             {
-                if (abortedMidStart) _provider.Stop();
                 ReleaseVramLeaseSafe();
-                if (abortedMidStart) return false;
+                if (abortedMidStart)
+                {
+                    if (!hasPassiveConsumers || restartCpuForPassive)
+                    {
+                        _provider.Stop();
+                    }
+                    if (restartCpuForPassive)
+                    {
+                        RestartPassiveCpuProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap);
+                    }
+                    return false;
+                }
             }
             else if (leaseTask != null && immediateLease == null)
             {
@@ -781,20 +1011,33 @@ namespace JoyfulPascal.Desktop.Creative
             }
 
             bool abortedMidStart = false;
+            bool hasPassiveConsumers;
+            bool restartCpuForPassive = false;
+            string passiveSourceSnap = "0";
+            int passiveFpsSnap = 30;
+            bool mirrorFlipSnap = false;
             string statusMsg;
             lock (_mirrorGate)
             {
+                hasPassiveConsumers = !_disposed && _passiveConsumers.Count > 0;
                 if (_disposed || _mirrorSessionSeq != mySeq)
                 {
                     abortedMidStart = started;
-                    _mirrorState.IsStreaming = false;
+                    _isFullMirrorRequested = false;
+                    _mirrorState.IsStreaming = hasPassiveConsumers && !abortedMidStart && _provider.IsRunning;
                     _mirrorState.IsRecording = false;
                     _mirrorState.VramBurstLeaseActive = false;
+                    restartCpuForPassive = abortedMidStart && hasPassiveConsumers && _passivePreferCpu;
+                    passiveSourceSnap = _passiveSource;
+                    passiveFpsSnap = _passiveFps;
+                    mirrorFlipSnap = _mirrorState.MirrorFlip;
                     statusMsg = "Webcam mirror cancelled.";
                 }
                 else
                 {
-                    _mirrorState.IsStreaming = started;
+                    _isFullMirrorRequested = started;
+                    if (started) _activeProviderDevice = "cuda";
+                    _mirrorState.IsStreaming = started || (hasPassiveConsumers && _provider.IsRunning);
                     _mirrorState.IsRecording = started && !string.IsNullOrWhiteSpace(recordNpzPath);
                     _mirrorState.VramBurstLeaseActive = started && _activeVramLease != null;
                     if (!started)
@@ -808,9 +1051,19 @@ namespace JoyfulPascal.Desktop.Creative
             }
             if (!started || abortedMidStart)
             {
-                if (abortedMidStart) _provider.Stop();
                 ReleaseVramLeaseIfOwned(leaseCts);
-                if (abortedMidStart) return false;
+                if (abortedMidStart)
+                {
+                    if (!hasPassiveConsumers || restartCpuForPassive)
+                    {
+                        _provider.Stop();
+                    }
+                    if (restartCpuForPassive)
+                    {
+                        RestartPassiveCpuProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap);
+                    }
+                    return false;
+                }
             }
             _eventBus?.Publish(new CreativeStudioStateChangedEvent(statusMsg));
             return started;
@@ -851,10 +1104,23 @@ namespace JoyfulPascal.Desktop.Creative
 
         public void StopMirror()
         {
+            bool shouldStopProvider;
+            bool restartCpuForPassive;
+            string passiveSourceSnap;
+            int passiveFpsSnap;
+            bool mirrorFlipSnap;
             lock (_mirrorGate)
             {
                 _mirrorSessionSeq++;
-                _mirrorState.IsStreaming = false;
+                _isFullMirrorRequested = false;
+                bool keepPassive = !_disposed && _passiveConsumers.Count > 0;
+                restartCpuForPassive = keepPassive &&
+                    _passivePreferCpu &&
+                    string.Equals(_activeProviderDevice, "cuda", StringComparison.OrdinalIgnoreCase);
+                passiveSourceSnap = _passiveSource;
+                passiveFpsSnap = _passiveFps;
+                mirrorFlipSnap = _mirrorState.MirrorFlip;
+                _mirrorState.IsStreaming = keepPassive;
                 _mirrorState.IsRecording = false;
                 _mirrorState.ActiveBoneCount = 0;
                 _mirrorState.ActiveFingerBoneCount = 0;
@@ -862,15 +1128,66 @@ namespace JoyfulPascal.Desktop.Creative
                 _mirrorState.LeftFootStance = false;
                 _mirrorState.RightFootStance = false;
                 _mirrorState.VramBurstLeaseActive = false;
-                _latestRawFrame = null;
+                if (!keepPassive)
+                {
+                    _latestRawFrame = null;
+                }
                 _hasSmoothedFrame = false;
                 _lastSmoothedSourceTimestamp = -1L;
                 _hasCoachSmoothedFrame = false;
                 _lastCoachSmoothedTimestamp = -1L;
+                shouldStopProvider = !keepPassive || restartCpuForPassive;
             }
             ReleaseVramLeaseSafe();
-            _provider.Stop();
+            if (shouldStopProvider)
+            {
+                _provider.Stop();
+            }
+            if (restartCpuForPassive)
+            {
+                RestartPassiveCpuProviderSafe(passiveSourceSnap, passiveFpsSnap, mirrorFlipSnap);
+            }
             _eventBus?.Publish(new CreativeStudioStateChangedEvent("Webcam mirror stopped."));
+        }
+
+        private void RestartPassiveCpuProviderSafe(string source, int fps, bool mirrorFlip)
+        {
+            bool restarted = false;
+            try
+            {
+                _provider.MirrorFlip = mirrorFlip;
+                if (_provider is IWebcamHeadTrackDeviceProvider devProvider)
+                {
+                    restarted = devProvider.StartWithDevice(source, fps, device: "cpu", recordNpzPath: null);
+                }
+                else
+                {
+                    restarted = _provider.Start(source, fps, recordNpzPath: null);
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (_mirrorGate) { _mirrorState.LastError = ex.Message; }
+                restarted = false;
+            }
+            bool stopLate = false;
+            lock (_mirrorGate)
+            {
+                if (_disposed || (_passiveConsumers.Count == 0 && !_isFullMirrorRequested))
+                {
+                    stopLate = restarted;
+                    _mirrorState.IsStreaming = false;
+                }
+                else
+                {
+                    _activeProviderDevice = restarted ? "cpu" : _activeProviderDevice;
+                    _mirrorState.IsStreaming = restarted;
+                }
+            }
+            if (stopLate)
+            {
+                _provider.Stop();
+            }
         }
 
         private void ReleaseVramLeaseIfOwned(CancellationTokenSource expectedCts)
@@ -1010,7 +1327,7 @@ namespace JoyfulPascal.Desktop.Creative
             bool mirrorFlip;
             lock (_mirrorGate)
             {
-                if (!_mirrorState.IsStreaming)
+                if (!_isFullMirrorRequested || !_mirrorState.IsStreaming)
                 {
                     frame = null;
                     return false;
@@ -1076,6 +1393,10 @@ namespace JoyfulPascal.Desktop.Creative
             dst.SchemaVersion = src.SchemaVersion;
             dst.LeftFootStance = src.LeftFootStance;
             dst.RightFootStance = src.RightFootStance;
+            dst.HasViewerHeadPose = src.HasViewerHeadPose;
+            dst.ViewerHeadPosMeters = src.ViewerHeadPosMeters;
+            dst.ViewerHeadEulerDeg = src.ViewerHeadEulerDeg;
+            dst.ViewerHeadConfidence = src.ViewerHeadConfidence;
             dst.BoneLocalRotations.Clear();
             foreach (var kvp in src.BoneLocalRotations)
             {
@@ -1124,6 +1445,10 @@ namespace JoyfulPascal.Desktop.Creative
             cur.SchemaVersion = target.SchemaVersion;
             cur.LeftFootStance = target.LeftFootStance;
             cur.RightFootStance = target.RightFootStance;
+            cur.HasViewerHeadPose = target.HasViewerHeadPose;
+            cur.ViewerHeadPosMeters = Vector3.Lerp(cur.ViewerHeadPosMeters, target.ViewerHeadPosMeters, posAlpha);
+            cur.ViewerHeadEulerDeg = Vector3.Lerp(cur.ViewerHeadEulerDeg, target.ViewerHeadEulerDeg, posAlpha);
+            cur.ViewerHeadConfidence = target.ViewerHeadConfidence;
 
             // Always evict stale bones omitted in the latest frame (e.g. left fingers omitted then right fingers omitted)
             _staleBonesScratch.Clear();
@@ -1216,6 +1541,10 @@ namespace JoyfulPascal.Desktop.Creative
             dst.SchemaVersion = src.SchemaVersion;
             dst.LeftFootStance = src.RightFootStance;
             dst.RightFootStance = src.LeftFootStance;
+            dst.HasViewerHeadPose = src.HasViewerHeadPose;
+            dst.ViewerHeadPosMeters = src.ViewerHeadPosMeters;
+            dst.ViewerHeadEulerDeg = src.ViewerHeadEulerDeg;
+            dst.ViewerHeadConfidence = src.ViewerHeadConfidence;
 
             dst.BoneLocalRotations.Clear();
             for (int i = 0; i < SagittalSwapPairs.Length; i++)
@@ -1528,6 +1857,11 @@ namespace JoyfulPascal.Desktop.Creative
         {
             if (_disposed) return;
             _disposed = true;
+            lock (_mirrorGate)
+            {
+                _passiveConsumers.Clear();
+                _isFullMirrorRequested = false;
+            }
             _provider.OnPoseFrameReceived -= HandleIncomingFrame;
             StopPractice();
             StopMirror();

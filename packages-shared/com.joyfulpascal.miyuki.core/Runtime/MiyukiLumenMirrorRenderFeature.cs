@@ -115,7 +115,9 @@ namespace JoyfulPascal.Miyuki.Core
                 camData.isPreviewCamera ||
                 camData.renderType == CameraRenderType.Overlay ||
                 cam.name == "MiyukiUiOverlayCamera" ||
-                cam.name == "MiyukiOverlaySsaaCamera")
+                cam.name == "MiyukiOverlaySsaaCamera" ||
+                cam.name == "MiyukiStereoLeftEyeCamera" ||
+                cam.name == "MiyukiStereoRightEyeCamera")
             {
                 return;
             }
@@ -228,7 +230,9 @@ namespace JoyfulPascal.Miyuki.Core
                     cameraData.isPreviewCamera ||
                     cameraData.renderType == CameraRenderType.Overlay ||
                     cam.name == "MiyukiUiOverlayCamera" ||
-                    cam.name == "MiyukiOverlaySsaaCamera")
+                    cam.name == "MiyukiOverlaySsaaCamera" ||
+                    cam.name == "MiyukiStereoLeftEyeCamera" ||
+                    cam.name == "MiyukiStereoRightEyeCamera")
                 {
                     return;
                 }

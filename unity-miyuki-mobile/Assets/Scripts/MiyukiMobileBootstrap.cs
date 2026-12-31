@@ -163,6 +163,13 @@ namespace JoyfulPascal.Mobile
         private float _cinemaCamFov = 30f;
         private float _cinemaCamRollDeg;
         private float _savedCamFov = 28f;
+        private bool _deskWindowActive;
+        private int _deskWindowMode;
+        private float _deskWindowDx;
+        private float _deskWindowDy;
+        private float _deskWindowDz = DeskWindow3DSolver.DefaultNominalDistanceMeters;
+        private bool _deskWindowProjectionApplied;
+        private bool _deskWindowSuspendedForSnapshot;
         private bool _hasSavedCinemaExposure;
         private bool _savedCinemaExpActive;
         private bool _savedCinemaExpOverride;
@@ -215,6 +222,7 @@ namespace JoyfulPascal.Mobile
 
         private void OnDestroy()
         {
+            ClearDeskWindow3D();
             ClearCinemaCamera();
             CancelModelLoad();
             CancelVrmaLoad();
@@ -1370,6 +1378,11 @@ namespace JoyfulPascal.Mobile
             if (mainCamera == null) return;
             if (_cinemaCameraActive && !string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase))
             {
+                if (_deskWindowProjectionApplied)
+                {
+                    mainCamera.ResetProjectionMatrix();
+                    _deskWindowProjectionApplied = false;
+                }
                 mainCamera.transform.position = _cinemaCamPos;
                 mainCamera.transform.LookAt(_cinemaCamTarget, Vector3.up);
                 if (Mathf.Abs(_cinemaCamRollDeg) > 1e-3f)
@@ -1381,8 +1394,61 @@ namespace JoyfulPascal.Mobile
             }
             Quaternion rot = Quaternion.Euler(_camPitch, _camYaw, 0f);
             Vector3 offset = rot * new Vector3(0f, 0f, _camDistance);
-            mainCamera.transform.position = _camTarget + offset;
+            Vector3 basePos = _camTarget + offset;
+            mainCamera.transform.position = basePos;
             mainCamera.transform.LookAt(_camTarget);
+
+            bool shouldYieldDeskWindow =
+                !_deskWindowActive ||
+                _deskWindowMode == 0 ||
+                _deskWindowSuspendedForSnapshot ||
+                _arPassthrough ||
+                _activeVrma != null ||
+                string.Equals(_activity, "AsmrHeadRest", StringComparison.OrdinalIgnoreCase);
+
+            if (shouldYieldDeskWindow)
+            {
+                if (_deskWindowProjectionApplied)
+                {
+                    mainCamera.ResetProjectionMatrix();
+                    _deskWindowProjectionApplied = false;
+                }
+                return;
+            }
+
+            float holoScale = _holoChalkBoard != null && _holoChalkBoard.IsEffectivelyVisible
+                ? DeskWindow3DSolver.HoloChalkParallaxScale
+                : 1f;
+            float convDist = Mathf.Max(0.45f, _camDistance);
+            float aspect = mainCamera.aspect > 0.01f
+                ? mainCamera.aspect
+                : (Screen.height > 0 ? (float)Screen.width / Screen.height : (9f / 16f));
+
+            KooimaFrustumResult frustum = DeskWindow3DSolver.SolveOffAxisFrustum(
+                _deskWindowDx * holoScale,
+                _deskWindowDy * holoScale,
+                _deskWindowDz,
+                mainCamera.fieldOfView,
+                aspect,
+                mainCamera.nearClipPlane,
+                mainCamera.farClipPlane,
+                convDist);
+
+            if (frustum.IsActive && DeskWindow3DSolver.IsProjectionMatrixFinite(frustum.ProjectionMatrix))
+            {
+                Transform tf = mainCamera.transform;
+                tf.position = basePos
+                    + tf.right * frustum.EyeOffsetLocal.x
+                    + tf.up * frustum.EyeOffsetLocal.y
+                    + tf.forward * frustum.EyeOffsetLocal.z;
+                mainCamera.projectionMatrix = frustum.ProjectionMatrix;
+                _deskWindowProjectionApplied = true;
+            }
+            else if (_deskWindowProjectionApplied)
+            {
+                mainCamera.ResetProjectionMatrix();
+                _deskWindowProjectionApplied = false;
+            }
         }
 
         // ---- Public Bridge Command Handlers ----
@@ -2550,6 +2616,61 @@ namespace JoyfulPascal.Mobile
             }
         }
 
+        [Serializable]
+        [Preserve]
+        private sealed class MobileDeskWindow3DPayload
+        {
+            public bool active;
+            public int mode;
+            public float dx;
+            public float dy;
+            public float dz = DeskWindow3DSolver.DefaultNominalDistanceMeters;
+            public float ipdMm = 50f;
+        }
+
+        public void SetDeskWindow3DStateJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                ClearDeskWindow3D();
+                return;
+            }
+            try
+            {
+                var p = JsonUtility.FromJson<MobileDeskWindow3DPayload>(json);
+                if (p == null || !p.active || p.mode <= 0)
+                {
+                    ClearDeskWindow3D();
+                    return;
+                }
+                _deskWindowActive = true;
+                _deskWindowMode = Mathf.Clamp(p.mode, 1, 4);
+                _deskWindowDx = DeskWindow3DSolver.SanitizeFinite(p.dx, -DeskWindow3DSolver.MaxHeadOffsetXMeters, DeskWindow3DSolver.MaxHeadOffsetXMeters, 0f);
+                _deskWindowDy = DeskWindow3DSolver.SanitizeFinite(p.dy, -DeskWindow3DSolver.MaxHeadOffsetYMeters, DeskWindow3DSolver.MaxHeadOffsetYMeters, 0f);
+                _deskWindowDz = DeskWindow3DSolver.SanitizeFinite(p.dz, DeskWindow3DSolver.MinEyeDistanceMeters, DeskWindow3DSolver.MaxEyeDistanceMeters, DeskWindow3DSolver.DefaultNominalDistanceMeters);
+                UpdateCameraTransform();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Malformed DeskWindow3D JSON: {ex.Message}");
+            }
+        }
+
+        public void ClearDeskWindow3D()
+        {
+            _deskWindowActive = false;
+            _deskWindowMode = 0;
+            _deskWindowDx = 0f;
+            _deskWindowDy = 0f;
+            _deskWindowDz = DeskWindow3DSolver.DefaultNominalDistanceMeters;
+            if (mainCamera != null && _deskWindowProjectionApplied)
+            {
+                mainCamera.ResetProjectionMatrix();
+            }
+            _deskWindowProjectionApplied = false;
+            UpdateCameraTransform();
+        }
+
         public async Task LoadVrmaDanceAsync(string filePath, string displayName, bool loop)
         {
             string validated = ValidateLocalFilePath(filePath, ".vrma");
@@ -2608,11 +2729,22 @@ namespace JoyfulPascal.Mobile
 
         private IEnumerator CaptureSnapshotCoroutine(int maxDim, float quality)
         {
+            bool wasDeskWindowApplied = _deskWindowProjectionApplied;
+            if (wasDeskWindowApplied)
+            {
+                _deskWindowSuspendedForSnapshot = true;
+                UpdateCameraTransform();
+            }
             yield return new WaitForEndOfFrame();
             int srcW = Screen.width;
             int srcH = Screen.height;
             if (srcW <= 0 || srcH <= 0)
             {
+                if (wasDeskWindowApplied)
+                {
+                    _deskWindowSuspendedForSnapshot = false;
+                    UpdateCameraTransform();
+                }
                 _bridge?.NotifySnapshotCaptured(string.Empty, 0, 0, _roomStage, _emotion, _gesture, _poseFrozen);
                 yield break;
             }
@@ -2662,6 +2794,11 @@ namespace JoyfulPascal.Mobile
                 }
                 if (exportTex != null && exportTex != rawTex) Destroy(exportTex);
                 if (rawTex != null) Destroy(rawTex);
+                if (wasDeskWindowApplied)
+                {
+                    _deskWindowSuspendedForSnapshot = false;
+                    UpdateCameraTransform();
+                }
             }
         }
 

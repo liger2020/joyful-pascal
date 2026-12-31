@@ -27,6 +27,7 @@ namespace JoyfulPascal.Desktop.UI
         private SettingsGentleSenseSection _gentleSenseSection;
         private SettingsVoiceDuplexSection _voiceDuplexSection;
         private SettingsVisualLabSection _visualLabSection;
+        private SettingsDeskWindow3DSection _deskWindow3DSection;
         private int _activeSettingsTab;
         private volatile VramBudgetSnapshot _pendingVramSnapshot;
 
@@ -45,6 +46,7 @@ namespace JoyfulPascal.Desktop.UI
             _gentleSenseSection = new SettingsGentleSenseSection(_ctx, SyncSettingsControlsFromDto);
             _voiceDuplexSection = new SettingsVoiceDuplexSection(_ctx);
             _visualLabSection = new SettingsVisualLabSection(_ctx, OnCycleAvatarRenderStyleClicked);
+            _deskWindow3DSection = new SettingsDeskWindow3DSection(_ctx);
             DesktopUiView view = _ctx?.View;
             if (view == null) return;
 
@@ -55,6 +57,7 @@ namespace JoyfulPascal.Desktop.UI
 
             BindAvatarTab(view);
             _visualLabSection.Bind(view);
+            _deskWindow3DSection.Bind(view);
             _aiSection.Bind(view);
             _longevitySection.Bind(view);
             _lanternSection.Bind(view);
@@ -88,6 +91,7 @@ namespace JoyfulPascal.Desktop.UI
             _lanternSection?.Tick();
             _gentleSenseSection?.Tick();
             _visualLabSection?.Tick(dt);
+            _deskWindow3DSection?.Tick();
         }
         public void Dispose()
         {
@@ -101,6 +105,8 @@ namespace JoyfulPascal.Desktop.UI
             _voiceDuplexSection = null;
             _visualLabSection?.Dispose();
             _visualLabSection = null;
+            _deskWindow3DSection?.Dispose();
+            _deskWindow3DSection = null;
         }
 
         public void SelectSettingsTab(int tabIndex)
@@ -273,6 +279,7 @@ namespace JoyfulPascal.Desktop.UI
                 _lanternSection?.SyncControls();
                 _gentleSenseSection?.SyncControls();
                 _visualLabSection?.SyncControls();
+                _deskWindow3DSection?.SyncControls();
             }
             finally
             {

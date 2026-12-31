@@ -1034,6 +1034,26 @@ object MiyukiBridgeScriptBuilder {
     return "window.MiyukiRealityLockBridge && window.MiyukiRealityLockBridge.setRealityLockState($quoted);"
   }
 
+  fun sanitizeDeskWindow3DStateJson(stateJson: String): String {
+    val trimmed = stateJson.trim()
+    if (trimmed.isEmpty() || trimmed.length > 2048 || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"active":false,"mode":0}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"active":false,"mode":0}"""
+    return parsed.toString()
+  }
+
+  fun buildSetDeskWindow3DState(stateJson: String): String {
+    val safeJson = sanitizeDeskWindow3DStateJson(stateJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiDeskWindow3DBridge && window.MiyukiDeskWindow3DBridge.setDeskWindow3DState($quoted);"
+  }
+
+  fun buildClearDeskWindow3D(): String {
+    return "window.MiyukiDeskWindow3DBridge && window.MiyukiDeskWindow3DBridge.clearDeskWindow3D();"
+  }
+
   fun sanitizeArDepthSurfaceJson(surfaceJson: String): String {
     val trimmed = surfaceJson.trim()
     if (trimmed.isEmpty() || trimmed.length > 16384 || trimmed.contains('<') || trimmed.contains('>')) {
@@ -1679,6 +1699,18 @@ class VrmViewportController {
   fun setRealityLockStateJson(stateJson: String) {
     currentBackend()?.let { it.setRealityLockStateJson(stateJson); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetRealityLockState(stateJson))
+  }
+
+  fun setDeskWindow3DStateJson(stateJson: String) {
+    currentBackend()?.let { it.setDeskWindow3DStateJson(stateJson); return }
+    val ready = synchronized(lock) { webViewRef?.get() != null && isPageLoaded }
+    if (!ready) return
+    evalTransientJsIfReady(MiyukiBridgeScriptBuilder.buildSetDeskWindow3DState(stateJson))
+  }
+
+  fun clearDeskWindow3D() {
+    currentBackend()?.let { it.clearDeskWindow3D(); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildClearDeskWindow3D())
   }
 
   fun setArDepthSurfaceJson(surfaceJson: String) {

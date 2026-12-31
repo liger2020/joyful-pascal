@@ -353,6 +353,8 @@ namespace JoyfulPascal.Miyuki.Core
             }
         }
 
+        public bool IsStudioBaselineModeLocked => IsStudioBaselineLocked();
+
         private bool IsStudioBaselineLocked()
         {
             VolumeProfile activeProfile = ResolveGlobalVolumeProfile();

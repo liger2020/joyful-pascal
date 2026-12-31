@@ -371,6 +371,14 @@ class UnityViewportBackend(
   override fun setRealityLockStateJson(stateJson: String) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetRealityLockState(stateJson))
 
+  override fun setDeskWindow3DStateJson(stateJson: String) {
+    if (!synchronized(lock) { bridgeReady }) return
+    sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetDeskWindow3DState(stateJson))
+  }
+
+  override fun clearDeskWindow3D() =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildClearDeskWindow3D())
+
   override fun setArDepthSurfaceJson(surfaceJson: String) {
     if (!synchronized(lock) { bridgeReady }) return
     sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetArDepthSurface(surfaceJson))

@@ -106,6 +106,7 @@ namespace JoyfulPascal.Desktop.Avatar
         private MiyukiRhythmCheerController _rhythmCheerController;
         private MiyukiHandPosePresentationController _handPoseController;
         private MiyukiHoloChalkBoardController _holoChalkBoardController;
+        private MiyukiDeskWindowProjectionController _deskWindowProjectionController;
         private float _holoChalkGlanceRemainingSec;
         private Vector3 _holoChalkGlanceTargetWorld;
         private bool _isHoloChalkStorySuppressed;
@@ -141,6 +142,8 @@ namespace JoyfulPascal.Desktop.Avatar
         public MiyukiHandSignKind ActivePresentedHandSign => _handPoseController != null ? _handPoseController.ActiveSign : MiyukiHandSignKind.Neutral;
         public bool IsPresentingHandSign => _handPoseController != null && _handPoseController.IsActive;
         public bool IsHoloChalkBoardVisible => _holoChalkBoardController != null && _holoChalkBoardController.IsEffectivelyVisible;
+        public MiyukiDeskWindowProjectionController DeskWindowProjectionController => _deskWindowProjectionController;
+        public bool IsDeskWindow3DActive => _deskWindowProjectionController != null && _deskWindowProjectionController.IsProjectionApplied;
         public bool IsAsmrHeadRestActive =>
             PoseCompositor.IsAsmrHeadRestPoseActive ||
             (activityController != null && activityController.CurrentActivity == MiyukiActivityState.AsmrHeadRest) ||
@@ -380,6 +383,10 @@ namespace JoyfulPascal.Desktop.Avatar
                 _holoChalkBoardController.Dispose();
                 _holoChalkBoardController = null;
             }
+            if (_deskWindowProjectionController != null)
+            {
+                _deskWindowProjectionController.ClearAndReset("Destroyed");
+            }
             if (CanWriteGlobalState)
             {
                 MiyukiOutlineRenderFeature.SuppressOutlines = false;
@@ -415,6 +422,12 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void LateUpdate()
         {
+            // Restore unshifted base camera pose before dance/nav/camera SmoothDamp steps run.
+            if (_deskWindowProjectionController != null)
+            {
+                _deskWindowProjectionController.RestoreBaseCameraPoseBeforeStep();
+            }
+
             // Animator stays enabled because UniVRM10/Unity uses its Humanoid Avatar bone map
             // and T-pose metadata; MiyukiUnityBridge explicitly restores rest poses and writes all
             // active gesture, dance, IK, and gaze transforms here after Animator evaluation.
@@ -1521,36 +1534,109 @@ namespace JoyfulPascal.Desktop.Avatar
 
         private void StepCameraTransition(float dt)
         {
-            if (danceController != null && danceController.IsDanceActive) return;
+            if (_deskWindowProjectionController != null)
+            {
+                _deskWindowProjectionController.RestoreBaseCameraPoseBeforeStep();
+            }
+
+            if (danceController != null && danceController.IsDanceActive)
+            {
+                StepDeskWindowProjection();
+                return;
+            }
             if (cameraDirector != null)
             {
                 cameraDirector.Step(dt);
+                StepDeskWindowProjection();
                 return;
             }
-            if (!CanMutateCamera || !_hasCameraInitialized || dt <= 1e-6f) return;
-
-            if ((mainCamera.transform.position - _camGoalPos).sqrMagnitude < 1e-7f &&
-                (_camCurrentTarget - _camGoalTarget).sqrMagnitude < 1e-7f)
+            if (CanMutateCamera && _hasCameraInitialized && dt > 1e-6f &&
+                ((mainCamera.transform.position - _camGoalPos).sqrMagnitude >= 1e-7f ||
+                 (_camCurrentTarget - _camGoalTarget).sqrMagnitude >= 1e-7f))
             {
+                const float smoothTime = 0.22f;
+                mainCamera.transform.position = Vector3.SmoothDamp(
+                    mainCamera.transform.position,
+                    _camGoalPos,
+                    ref _camPosVelocity,
+                    smoothTime,
+                    Mathf.Infinity,
+                    dt);
+                _camCurrentTarget = Vector3.SmoothDamp(
+                    _camCurrentTarget,
+                    _camGoalTarget,
+                    ref _camTargetVelocity,
+                    smoothTime,
+                    Mathf.Infinity,
+                    dt);
+                mainCamera.transform.LookAt(_camCurrentTarget);
+            }
+            StepDeskWindowProjection();
+        }
+
+        private MiyukiDeskWindowProjectionController EnsureDeskWindowProjectionController()
+        {
+            if (_deskWindowProjectionController == null)
+            {
+                _deskWindowProjectionController = GetComponent<MiyukiDeskWindowProjectionController>()
+                    ?? gameObject.AddComponent<MiyukiDeskWindowProjectionController>();
+            }
+            if (mainCamera != null)
+            {
+                _deskWindowProjectionController.ConfigureCamera(mainCamera);
+            }
+            return _deskWindowProjectionController;
+        }
+
+        public void ApplyDeskWindow3D(in DeskWindow3DEffectiveState state)
+        {
+            if (!state.IsActive || state.EffectiveMode == DeskWindow3DMode.Off)
+            {
+                ClearDeskWindow3D();
                 return;
             }
+            MiyukiDeskWindowProjectionController ctrl = EnsureDeskWindowProjectionController();
+            if (ctrl == null) return;
+            ctrl.SetDesiredState(in state);
+            if (!Application.isPlaying)
+            {
+                StepDeskWindowProjection();
+            }
+        }
 
-            const float smoothTime = 0.22f;
-            mainCamera.transform.position = Vector3.SmoothDamp(
-                mainCamera.transform.position,
-                _camGoalPos,
-                ref _camPosVelocity,
-                smoothTime,
-                Mathf.Infinity,
-                dt);
-            _camCurrentTarget = Vector3.SmoothDamp(
-                _camCurrentTarget,
-                _camGoalTarget,
-                ref _camTargetVelocity,
-                smoothTime,
-                Mathf.Infinity,
-                dt);
-            mainCamera.transform.LookAt(_camCurrentTarget);
+        public void ClearDeskWindow3D()
+        {
+            if (_deskWindowProjectionController != null)
+            {
+                _deskWindowProjectionController.ClearAndReset("Disabled");
+            }
+        }
+
+        private void StepDeskWindowProjection()
+        {
+            if (_deskWindowProjectionController == null || mainCamera == null) return;
+            bool isStudioBaselineLocked = environmentDirector != null && environmentDirector.IsStudioBaselineModeLocked;
+            bool isAsmrHeadRest = IsAsmrHeadRestActive ||
+                (cameraDirector != null && cameraDirector.CurrentView == CameraViewAngle.DeskHeadRestAsmr);
+            bool isOverlayFraming = _isOverlayMode || isArPassthrough ||
+                (cameraDirector != null && cameraDirector.IsOverlayFraming);
+            bool hasExternalOverride = cameraDirector != null && cameraDirector.HasExternalCameraOverride;
+            bool isDanceOrGroup = (danceController != null && danceController.IsDanceActive) ||
+                IsGroupDanceActiveInternal() ||
+                (cameraDirector != null && (cameraDirector.IsDanceMode || cameraDirector.HasGroupDanceOverride));
+            Vector3 convergenceTarget = cameraDirector != null
+                ? cameraDirector.GoalTarget
+                : (_hasCameraInitialized ? _camCurrentTarget : new Vector3(0f, 1.0f, 0f));
+
+            _deskWindowProjectionController.ApplyPostCameraStep(
+                mainCamera,
+                convergenceTarget,
+                isStudioBaselineLocked,
+                isAsmrHeadRest,
+                isOverlayFraming,
+                hasExternalOverride,
+                isDanceOrGroup,
+                IsHoloChalkBoardVisible);
         }
 
         // ---------------------------------------------------------------------
