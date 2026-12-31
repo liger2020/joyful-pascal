@@ -92,6 +92,9 @@ object LanMeshProtocol {
   const val KIND_FLOW_SHIELD_SYNC_REQ = "FLOW_SHIELD_SYNC_REQ"
   const val KIND_FLOW_SHIELD_SYNC_RES = "FLOW_SHIELD_SYNC_RES"
   const val MAX_FLOW_SHIELD_JSON_BYTES = 8 * 1024
+  const val KIND_SLEEP_BIO_SYNC_REQ = "SLEEP_BIO_SYNC_REQ"
+  const val KIND_SLEEP_BIO_SYNC_RES = "SLEEP_BIO_SYNC_RES"
+  const val MAX_SLEEP_BIO_JSON_BYTES = 4 * 1024
   const val KIND_MESH_ERROR = "MESH_ERROR"
 
   const val ASSET_PHOTO_DIARY = "photo_diary"
@@ -627,6 +630,62 @@ class LanMeshSyncClient(
           "Remote Flow Shield payload exceeded 8 KB cap."
         }
         mergedPlain
+      }
+    }
+  }
+
+  /**
+   * Feature #17 (C6): Pushes an ephemeral RAM-only relaxation scalar [0, 1] to paired Desktop
+   * over encrypted v3 LAN Mesh. Never persisted to disk; zero raw HR/HRV/PII transmitted.
+   */
+  suspend fun pushEphemeralSleepBioScalarToPeer(
+    peer: PairedLanPeerRecord,
+    relaxationIndex01: Float,
+    nowUtcMs: Long = System.currentTimeMillis()
+  ): Result<String> = withContext(ioDispatcher) {
+    runCatching {
+      require(!peer.revoked) { "Paired peer '${peer.peerId}' has been revoked." }
+      require(LanMeshProtocol.isSafePeerId(peer.peerId)) { "Invalid peerId." }
+      require(relaxationIndex01.isFinite() && relaxationIndex01 in 0f..1f) { "Relaxation scalar out of range." }
+      val addr = LanIpValidator.resolveLiteralInetAddressOrNull(peer.lastKnownHost)
+        ?: throw SecurityException("Blocked non-private LAN host '${peer.lastKnownHost}'.")
+      require(peer.lastKnownPort in 1..65535) { "Invalid mesh port ${peer.lastKnownPort}." }
+      val ltk = Base64.getDecoder().decode(peer.longTermKeyB64)
+      require(ltk.size == 32) { "Invalid long-term peer key length." }
+
+      val outbound = String.format(
+        java.util.Locale.US,
+        """{"schemaVersion":1,"relaxationIndex01":%.4f,"sourceKind":3,"sentAtUtcMs":%d,"ttlMs":45000}""",
+        relaxationIndex01,
+        nowUtcMs
+      )
+      require(outbound.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_SLEEP_BIO_JSON_BYTES) {
+        "Ephemeral sleep scalar payload exceeded 4 KB cap."
+      }
+
+      Socket().use { socket ->
+        socket.connect(InetSocketAddress(addr, peer.lastKnownPort), connectTimeoutMs)
+        socket.soTimeout = readTimeoutMs
+        val out = socket.getOutputStream()
+        val inp = socket.getInputStream()
+
+        val keys = performClientHandshake(inp, out, peer.peerId, ltk, nowUtcMs)
+        val seenNonces = HashSet<String>()
+        val reqFrame = LanMeshProtocol.encryptV3Frame(
+          keys.encKey, keys.macKey, LanMeshProtocol.KIND_SLEEP_BIO_SYNC_REQ, peer.peerId, nowUtcMs,
+          outbound, LanMeshProtocol.ROLE_CLIENT_TO_SERVER
+        )
+        LanSyncCrypto.writeFramedUtf8(out, reqFrame)
+
+        val resRaw = LanSyncCrypto.readFramedUtf8(inp)
+        val ackPlain = LanMeshProtocol.decryptV3Frame(
+          resRaw, keys.encKey, keys.macKey, LanMeshProtocol.KIND_SLEEP_BIO_SYNC_RES, peer.peerId, nowUtcMs,
+          seenNonces, expectedRole = LanMeshProtocol.ROLE_SERVER_TO_CLIENT
+        ).getOrThrow()
+        require(ackPlain.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_SLEEP_BIO_JSON_BYTES) {
+          "Remote sleep scalar ack exceeded 4 KB cap."
+        }
+        ackPlain
       }
     }
   }

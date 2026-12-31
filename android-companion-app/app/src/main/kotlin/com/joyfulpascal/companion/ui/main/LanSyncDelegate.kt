@@ -360,6 +360,22 @@ internal class LanSyncDelegate(
     choreographyCoach?.applySyncedState(merged.choreographyCoachState)
   }
 
+  /**
+   * Feature #17 (C6): Best-effort push of an ephemeral RAM-only relaxation scalar [0, 1]
+   * to the primary active paired Desktop peer over encrypted v3 LAN Mesh. Never persisted.
+   */
+  fun pushEphemeralSleepBioScalar(relaxationIndex01: Float) {
+    if (!relaxationIndex01.isFinite() || relaxationIndex01 !in 0f..1f) return
+    scope.launch(ioDispatcher) {
+      val store = runCatching { repository.loadPairedLanPeers() }.getOrNull() ?: return@launch
+      val peer = store.peers.firstOrNull { !it.revoked && it.lastKnownHost.isNotBlank() && it.lastKnownPort in 1..65535 }
+        ?: return@launch
+      runCatching {
+        meshClient.pushEphemeralSleepBioScalarToPeer(peer, relaxationIndex01)
+      }
+    }
+  }
+
   fun cancelJobs() {
     lanSyncJob?.cancel()
   }

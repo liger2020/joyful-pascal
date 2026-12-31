@@ -1818,6 +1818,13 @@ namespace JoyfulPascal.Companion
             environmentDirector?.SetGentleWarmthTint(r, g, b, active);
         }
 
+        public float ActiveSleepBreathRateHz => PoseCompositor.SleepBreathRateHzOverride;
+
+        public void SetSleepBreathRateHz(float hz)
+        {
+            PoseCompositor.SetSleepBreathRateHz(hz);
+        }
+
         private void EnsureLookDevAppliedToActiveAvatarRoot()
         {
             GameObject curRoot = AvatarRoot;

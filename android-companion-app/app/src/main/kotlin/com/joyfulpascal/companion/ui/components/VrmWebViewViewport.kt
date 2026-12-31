@@ -1001,6 +1001,23 @@ object MiyukiBridgeScriptBuilder {
     return "window.MiyukiMoodWeatherBridge && window.MiyukiMoodWeatherBridge.setMoodWeatherState($quoted);"
   }
 
+  fun sanitizeSleepSanctuaryStateJson(stateJson: String?): String {
+    if (stateJson.isNullOrBlank()) return """{"active":false,"breathRateHz":0.0,"tintR":1.0,"tintG":1.0,"tintB":1.0,"warmthActive":false,"stage":"Inactive"}"""
+    val trimmed = stateJson.trim()
+    if (trimmed.length > 2048 || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"active":false,"breathRateHz":0.0,"tintR":1.0,"tintG":1.0,"tintB":1.0,"warmthActive":false,"stage":"Inactive"}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"active":false,"breathRateHz":0.0,"tintR":1.0,"tintG":1.0,"tintB":1.0,"warmthActive":false,"stage":"Inactive"}"""
+    return parsed.toString()
+  }
+
+  fun buildSetSleepSanctuaryState(stateJson: String): String {
+    val safeJson = sanitizeSleepSanctuaryStateJson(stateJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiSleepSanctuaryBridge && window.MiyukiSleepSanctuaryBridge.setSleepSanctuaryState($quoted);"
+  }
+
   fun sanitizeArDepthSurfaceJson(surfaceJson: String): String {
     val trimmed = surfaceJson.trim()
     if (trimmed.isEmpty() || trimmed.length > 16384 || trimmed.contains('<') || trimmed.contains('>')) {
@@ -1636,6 +1653,11 @@ class VrmViewportController {
   fun setMoodWeatherStateJson(stateJson: String) {
     currentBackend()?.let { it.setMoodWeatherStateJson(stateJson); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetMoodWeatherState(stateJson))
+  }
+
+  fun setSleepSanctuaryStateJson(stateJson: String) {
+    currentBackend()?.let { it.setSleepSanctuaryStateJson(stateJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetSleepSanctuaryState(stateJson))
   }
 
   fun setArDepthSurfaceJson(surfaceJson: String) {

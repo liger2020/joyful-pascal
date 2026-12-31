@@ -63,6 +63,7 @@ import {
   applyPostVrmLiveArkit52,
   isLivePoseMirrorActive,
 } from './livePoseMirror.js';
+import { sampleSleepSanctuaryBreathPrimary } from './sleepSanctuary.js';
 
 const _vX = new THREE.Vector3(1, 0, 0);
 const _vY = new THREE.Vector3(0, 1, 0);
@@ -340,7 +341,7 @@ export function updateProceduralAnimation(dt) {
   // so constant tracks (e.g. Idle lower arms) and untracked bones never accumulate or stick.
   restorePostMixerBoneOverrides();
 
-  const breathPrimary = Math.sin(t * 1.47) * 0.013 + Math.sin(t * 0.63 + 0.7) * 0.004;
+  const breathPrimary = sampleSleepSanctuaryBreathPrimary(dt, t);
   const swaySlow = Math.sin(t * 0.71) * 0.008 + Math.sin(t * 0.37 + 1.2) * 0.004;
 
   const currentVRM = viewerState.currentVRM;

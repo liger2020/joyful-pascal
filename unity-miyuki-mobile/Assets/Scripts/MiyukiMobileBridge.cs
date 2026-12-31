@@ -214,6 +214,9 @@ namespace JoyfulPascal.Mobile
                 case "setMoodWeatherState":
                     _bootstrap.SetMoodWeatherStateJson(env.strArg);
                     break;
+                case "setSleepSanctuaryState":
+                    _bootstrap.SetSleepSanctuaryStateJson(env.strArg);
+                    break;
                 case "walkToArPoint":
                     _bootstrap.WalkToArPoint(env.f0, env.f1);
                     break;

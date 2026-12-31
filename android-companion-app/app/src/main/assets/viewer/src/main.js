@@ -42,6 +42,10 @@ import {
   installCinemaBridge,
   disposeCinemaStudio,
 } from './cinemaStudio.js';
+import {
+  installSleepSanctuaryBridge,
+  disposeSleepSanctuary,
+} from './sleepSanctuary.js';
 import { installCompanionBridge } from './bridge.js';
 import { animate, attachResizeListener } from './animationLoop.js';
 
@@ -62,6 +66,7 @@ installVisualLabBridge();
 installMoodWeatherBridge();
 installMotionDepthBridge();
 installCinemaBridge();
+installSleepSanctuaryBridge();
 attachPointerListeners(renderer);
 attachResizeListener();
 if (renderer && renderer.domElement && typeof renderer.domElement.addEventListener === 'function') {
@@ -75,6 +80,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('pagehide', disposeMoodWeather, false);
   window.addEventListener('pagehide', disposeArDepthOcclusion, false);
   window.addEventListener('pagehide', disposeCinemaStudio, false);
+  window.addEventListener('pagehide', disposeSleepSanctuary, false);
 }
 
 // Signal native Android WebView bridge readiness BEFORE starting loop & async asset loads

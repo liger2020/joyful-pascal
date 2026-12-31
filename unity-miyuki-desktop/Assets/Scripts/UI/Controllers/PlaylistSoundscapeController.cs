@@ -16,6 +16,7 @@ namespace JoyfulPascal.Desktop.UI
     {
         private DesktopUiControllerContext _ctx;
         private Action<SingingStateChangedEvent> _singingHandler;
+        private PlaylistSleepSanctuarySection _sleepSanctuarySection;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Playlist;
         public GameObject RootObject => _ctx?.View?.PlaylistModalRoot;
@@ -94,12 +95,16 @@ namespace JoyfulPascal.Desktop.UI
                 };
                 _ctx.EventBus.Subscribe(_singingHandler);
             }
+
+            _sleepSanctuarySection = new PlaylistSleepSanctuarySection(_ctx);
+            _sleepSanctuarySection.Bind(view);
         }
 
         public void OnActivated()
         {
             UpdateMusicControls();
             UpdateSingingControls();
+            _sleepSanctuarySection?.SyncControls();
             RebuildPlaylistTracks();
             _ctx?.View?.PlaylistModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
         }
@@ -128,11 +133,13 @@ namespace JoyfulPascal.Desktop.UI
         {
             SyncVolumeAndMusicControls();
             UpdateSingingControls();
+            _sleepSanctuarySection?.SyncControls();
             RebuildPlaylistTracks();
         }
 
         public void Tick(float dt)
         {
+            _sleepSanctuarySection?.Tick();
             if (_ctx?.SingingService != null && _ctx.SingingService.IsSinging &&
                 _ctx.ActiveDrawer == ActiveDrawer.Playlist)
             {
@@ -142,6 +149,8 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
+            _sleepSanctuarySection?.Dispose();
+            _sleepSanctuarySection = null;
             if (_singingHandler != null && _ctx?.EventBus != null)
             {
                 _ctx.EventBus.Unsubscribe(_singingHandler);

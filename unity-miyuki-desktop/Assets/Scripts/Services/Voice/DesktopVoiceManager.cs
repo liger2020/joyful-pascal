@@ -373,13 +373,39 @@ namespace JoyfulPascal.Desktop.Voice
             }
         }
 
+        /// <summary>
+        /// Feature #17 (C6): Entrains the binaural ASMR filter's breathing-coupled panning rate (Hz).
+        /// Values &lt;= 0 restore the default 0.22 Hz breathing rate without spawning an AudioSource during teardown.
+        /// </summary>
+        public void SetAsmrBreathRateHz(float hz)
+        {
+            bool resetToDefault = float.IsNaN(hz) || float.IsInfinity(hz) || hz <= 0f;
+            if (resetToDefault)
+            {
+                if (_binauralFilter != null)
+                {
+                    _binauralFilter.BreathRateHz = MiyukiBinauralAsmrFilter.DefaultBreathRateHz;
+                }
+                return;
+            }
+
+            if (!_initialized && _injectedAudioSource == null) return;
+            EnsureAudioSource();
+            EnsureBinauralFilterComponent();
+            if (_binauralFilter == null) return;
+            _binauralFilter.BreathRateHz = Mathf.Clamp(hz, 0.05f, 1.5f);
+        }
+
         private void EnsureBinauralFilterComponent()
         {
             if (_audioSource == null) return;
             if (_binauralFilter == null || _binauralFilter.gameObject != _audioSource.gameObject)
             {
-                _binauralFilter = _audioSource.gameObject.GetComponent<MiyukiBinauralAsmrFilter>()
-                    ?? _audioSource.gameObject.AddComponent<MiyukiBinauralAsmrFilter>();
+                _binauralFilter = _audioSource.gameObject.GetComponent<MiyukiBinauralAsmrFilter>();
+                if (_binauralFilter == null)
+                {
+                    _binauralFilter = _audioSource.gameObject.AddComponent<MiyukiBinauralAsmrFilter>();
+                }
             }
         }
 

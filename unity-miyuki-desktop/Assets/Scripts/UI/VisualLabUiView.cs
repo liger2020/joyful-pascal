@@ -65,5 +65,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Round 3 (#14 / C2) Deep-Work Flow Guardian card inside Environment & Soundscape modal
         public FlowGuardianUiView FlowGuardianView;
+
+        // Round 4 (#17 / C6) Bio-Synchronized ASMR Sleep Sanctuary card inside Playlist modal
+        public SleepSanctuaryUiView SleepSanctuaryView;
     }
 }

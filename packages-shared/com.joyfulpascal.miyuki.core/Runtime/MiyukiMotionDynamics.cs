@@ -176,6 +176,26 @@ namespace JoyfulPascal.Miyuki.Core
         private float _listeningEnvelope;
         private float _thinkingEnvelope;
         private float _headpatEnvelope;
+        private float _breathRateHzOverride;
+        private float _entrainBreathPhaseRad;
+
+        /// <summary>
+        /// Feature #17 (C6): Optional chest breathing entrainment override in Hz.
+        /// Values &lt;= 0 keep the exact legacy 1.76 rad/s breathing curve unchanged.
+        /// </summary>
+        public float BreathRateHzOverride
+        {
+            get => _breathRateHzOverride;
+            set
+            {
+                if (float.IsNaN(value) || float.IsInfinity(value) || value <= 0f)
+                {
+                    _breathRateHzOverride = 0f;
+                    return;
+                }
+                _breathRateHzOverride = Mathf.Clamp(value, 0.05f, 0.40f);
+            }
+        }
 
         public void Reset()
         {
@@ -185,6 +205,8 @@ namespace JoyfulPascal.Miyuki.Core
             _listeningEnvelope = 0f;
             _thinkingEnvelope = 0f;
             _headpatEnvelope = 0f;
+            _breathRateHzOverride = 0f;
+            _entrainBreathPhaseRad = 0f;
         }
 
         public void StepInputs(
@@ -198,6 +220,15 @@ namespace JoyfulPascal.Miyuki.Core
             Vector2 windowDragVelocityPxPerSec)
         {
             float safeDt = Mathf.Clamp(dt, 0f, 0.1f);
+            if (_breathRateHzOverride > 0f)
+            {
+                _entrainBreathPhaseRad += (2f * Mathf.PI * _breathRateHzOverride) * safeDt;
+                const float twoPi = Mathf.PI * 2f;
+                if (_entrainBreathPhaseRad >= twoPi)
+                {
+                    _entrainBreathPhaseRad %= twoPi;
+                }
+            }
             float envLerp = 1f - Mathf.Exp(-8f * safeDt);
             _speechEnvelope = Mathf.Lerp(_speechEnvelope, isSpeaking ? 1f : 0f, envLerp);
             _listeningEnvelope = Mathf.Lerp(_listeningEnvelope, isListening ? Mathf.Clamp01(listeningIntensity) : 0f, envLerp);
@@ -227,7 +258,8 @@ namespace JoyfulPascal.Miyuki.Core
             float h1 = Mathf.Sin(t * 0.85f);
             float h2 = Mathf.Sin(t * 1.375f + 0.7f);
             float h3 = Mathf.Sin(t * 2.05f - 0.4f);
-            float breath = (Mathf.Sin(t * 1.76f) * 0.015f + Mathf.Sin(t * 3.52f + 0.5f) * 0.003f) * idleScale;
+            float breathPhase = _breathRateHzOverride > 0f ? _entrainBreathPhaseRad : (t * 1.76f);
+            float breath = (Mathf.Sin(breathPhase) * 0.015f + Mathf.Sin(breathPhase * 2f + 0.5f) * 0.003f) * idleScale;
 
             float dragRoll = Mathf.Clamp(-_smoothedDragVelocity.x / 1800f, -0.09f, 0.09f);
             float dragPitch = Mathf.Clamp(_smoothedDragVelocity.y / 2000f, -0.06f, 0.06f);

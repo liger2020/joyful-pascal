@@ -87,6 +87,7 @@ fun StudioBottomSheetModal(
   val lanternGuardrailsState by viewModel.wellnessSafety.lanternGuardrails.state.collectAsStateWithLifecycle()
   val gentleSenseState by viewModel.wellnessSafety.gentleSense.state.collectAsStateWithLifecycle()
   val flowGuardianState by viewModel.wellnessSafety.flowGuardian.state.collectAsStateWithLifecycle()
+  val sleepSanctuaryState by viewModel.wellnessSafety.sleepSanctuary.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -261,7 +262,25 @@ fun StudioBottomSheetModal(
             if (viewModel.scrapbook.playAnniversaryEpisode(epId)) {
               viewModel.setStudioSheetOpen(false)
             }
-          }
+          },
+          sleepSanctuaryState = sleepSanctuaryState,
+          onSleepStartStop = {
+            if (sleepSanctuaryState.isActive) {
+              viewModel.wellnessSafety.sleepSanctuary.stopSanctuary(restorePreviousActivity = true)
+            } else {
+              viewModel.wellnessSafety.sleepSanctuary.startSanctuary()
+              viewModel.setStudioSheetOpen(false)
+            }
+          },
+          onSleepFadeNow = viewModel.wellnessSafety.sleepSanctuary::triggerFadeNow,
+          onSleepTapPace = { viewModel.wellnessSafety.sleepSanctuary.recordManualBreathTap() },
+          onSleepSelectPreset = viewModel.wellnessSafety.sleepSanctuary::setPreset,
+          onSleepSelectTimerMinutes = viewModel.wellnessSafety.sleepSanctuary::setTimerMinutes,
+          onSleepToggleMicPace = viewModel.wellnessSafety.sleepSanctuary::setAllowMicPacedBreathing,
+          onSleepToggleHealthConnect = viewModel.wellnessSafety.sleepSanctuary::setAllowHealthConnectHrv,
+          onSleepToggleLanRelay = viewModel.wellnessSafety.sleepSanctuary::setAllowLanHrvRelay,
+          onSleepToggleNightDim = viewModel.wellnessSafety.sleepSanctuary::setSoftenNightLamp,
+          onSleepPurgeRam = viewModel.wellnessSafety.sleepSanctuary::purgeRamBuffers
         )
         4 -> StudioLanSyncTab(
           state = state,

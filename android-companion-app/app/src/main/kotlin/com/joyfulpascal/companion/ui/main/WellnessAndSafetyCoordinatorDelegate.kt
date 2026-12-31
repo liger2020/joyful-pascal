@@ -7,6 +7,8 @@ import com.joyfulpascal.companion.ai.LanternGuardrailsSolver
 import com.joyfulpascal.companion.ai.LanternTurnEvaluation
 import com.joyfulpascal.companion.data.DataRepository
 import com.joyfulpascal.companion.voice.MiyukiSoundscapeEngine
+import com.joyfulpascal.companion.voice.PlatformHealthConnectSleepBiometricProvider
+import com.joyfulpascal.companion.voice.SleepBiometricProvider
 import com.joyfulpascal.companion.widget.WidgetSummaryCache
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,38 +42,42 @@ class WellnessAndSafetyCoordinatorDelegate(
   isDanceOrSpeechActiveProvider: () -> Boolean = { false },
   isPerformanceStageActiveProvider: () -> Boolean = { false },
   currentActivityProvider: () -> String = { "SeatedIdle" },
-  onRequestActivity: ((String) -> Unit)? = null
+  onRequestActivity: ((String) -> Unit)? = null,
+  onSleepSanctuaryViewportJson: ((String) -> Unit)? = null,
+  onPushEphemeralLanSleepScalar: ((Float) -> Unit)? = null,
+  sleepBiometricProvider: SleepBiometricProvider? = PlatformHealthConnectSleepBiometricProvider(appContext)
 ) {
+  private enum class WarmthSlot { F4, C2, C6 }
   private val warmthGate = Any()
   private var f4WarmthActive = false
   private var f4WarmthRgb = Triple(1f, 1f, 1f)
   private var c2WarmthActive = false
   private var c2WarmthRgb = Triple(1f, 1f, 1f)
+  private var c6WarmthActive = false
+  private var c6WarmthRgb = Triple(1f, 1f, 1f)
 
-  private fun updateCoordinatedWarmth(isFlowGuardian: Boolean, r: Float, g: Float, b: Float, active: Boolean) {
-    val (effR, effG, effB, effActive) = synchronized(warmthGate) {
+  private fun updateCoordinatedWarmth(slot: WarmthSlot, r: Float, g: Float, b: Float, active: Boolean) {
+    val (effR, effG, effB, effActive, allowAsmr) = synchronized(warmthGate) {
       val rgb = if (active) Triple(r, g, b) else Triple(1f, 1f, 1f)
-      if (isFlowGuardian) {
-        c2WarmthActive = active
-        c2WarmthRgb = rgb
-      } else {
-        f4WarmthActive = active
-        f4WarmthRgb = rgb
+      when (slot) {
+        WarmthSlot.F4 -> { f4WarmthActive = active; f4WarmthRgb = rgb }
+        WarmthSlot.C2 -> { c2WarmthActive = active; c2WarmthRgb = rgb }
+        WarmthSlot.C6 -> { c6WarmthActive = active; c6WarmthRgb = rgb }
       }
-      val any = f4WarmthActive || c2WarmthActive
+      val any = f4WarmthActive || c2WarmthActive || c6WarmthActive
       if (!any) {
-        Quad(1f, 1f, 1f, false)
+        WarmthState(1f, 1f, 1f, false, false)
       } else {
-        val mr = ((if (f4WarmthActive) f4WarmthRgb.first else 1f) * (if (c2WarmthActive) c2WarmthRgb.first else 1f)).coerceIn(0.82f, 1.18f)
-        val mg = ((if (f4WarmthActive) f4WarmthRgb.second else 1f) * (if (c2WarmthActive) c2WarmthRgb.second else 1f)).coerceIn(0.82f, 1.18f)
-        val mb = ((if (f4WarmthActive) f4WarmthRgb.third else 1f) * (if (c2WarmthActive) c2WarmthRgb.third else 1f)).coerceIn(0.82f, 1.18f)
-        Quad(mr, mg, mb, true)
+        val mr = ((if (f4WarmthActive) f4WarmthRgb.first else 1f) * (if (c2WarmthActive) c2WarmthRgb.first else 1f) * (if (c6WarmthActive) c6WarmthRgb.first else 1f)).coerceIn(0.82f, 1.18f)
+        val mg = ((if (f4WarmthActive) f4WarmthRgb.second else 1f) * (if (c2WarmthActive) c2WarmthRgb.second else 1f) * (if (c6WarmthActive) c6WarmthRgb.second else 1f)).coerceIn(0.82f, 1.18f)
+        val mb = ((if (f4WarmthActive) f4WarmthRgb.third else 1f) * (if (c2WarmthActive) c2WarmthRgb.third else 1f) * (if (c6WarmthActive) c6WarmthRgb.third else 1f)).coerceIn(0.82f, 1.18f)
+        WarmthState(mr, mg, mb, true, c6WarmthActive)
       }
     }
-    moodWeather?.onBiometricSignalUpdated(effR, effG, effB, effActive)
+    moodWeather?.onBiometricSignalUpdated(effR, effG, effB, effActive, allowDuringAsmr = allowAsmr)
   }
 
-  private data class Quad(val r: Float, val g: Float, val b: Float, val active: Boolean)
+  private data class WarmthState(val r: Float, val g: Float, val b: Float, val active: Boolean, val allowAsmr: Boolean)
 
   val lanternGuardrails = LanternGuardrailsDelegate(
     scope = scope,
@@ -86,7 +92,7 @@ class WellnessAndSafetyCoordinatorDelegate(
     repository = repository,
     onStatusBanner = onStatusBanner,
     isAsmrActiveProvider = isAsmrActiveProvider,
-    onWarmthOrSignalChanged = { r, g, b, active -> updateCoordinatedWarmth(false, r, g, b, active) }
+    onWarmthOrSignalChanged = { r, g, b, active -> updateCoordinatedWarmth(WarmthSlot.F4, r, g, b, active) }
   )
 
   val flowGuardian = FlowGuardianDelegate(
@@ -103,9 +109,24 @@ class WellnessAndSafetyCoordinatorDelegate(
       val s = gentleSense.state.value
       if (s.preferences.masterOptIn && s.evaluation.hasSufficientSignal) s.evaluation.fatigueScore01 else -1f
     },
-    onWarmthTintChanged = { r, g, b, active -> updateCoordinatedWarmth(true, r, g, b, active) },
+    onWarmthTintChanged = { r, g, b, active -> updateCoordinatedWarmth(WarmthSlot.C2, r, g, b, active) },
     onRequestActivity = onRequestActivity,
     onWidgetSnapshotChanged = ::publishFlowShieldToWidgetCache
+  )
+
+  val sleepSanctuary = SleepSanctuaryDelegate(
+    scope = scope,
+    ioDispatcher = ioDispatcher,
+    repository = repository,
+    soundscapeEngine = soundscapeEngine,
+    biometricProvider = sleepBiometricProvider,
+    onStatusBanner = onStatusBanner,
+    isPerformanceStageActiveProvider = isPerformanceStageActiveProvider,
+    currentActivityProvider = currentActivityProvider,
+    onWarmthTintChanged = { r, g, b, active -> updateCoordinatedWarmth(WarmthSlot.C6, r, g, b, active) },
+    onRequestActivity = onRequestActivity,
+    onSleepSanctuaryViewportJson = onSleepSanctuaryViewportJson,
+    onPushEphemeralLanSleepScalar = onPushEphemeralLanSleepScalar
   )
 
   init {
@@ -187,6 +208,7 @@ class WellnessAndSafetyCoordinatorDelegate(
 
   fun onListeningRmsChanged(rms01: Float, isListening: Boolean) {
     gentleSense.recordVocalRmsSample(rms01, isListening)
+    sleepSanctuary.recordMicRmsSample(rms01, isListening)
   }
 
   fun onListeningPcmBuffer(pcm16Bytes: ByteArray) {
@@ -199,11 +221,13 @@ class WellnessAndSafetyCoordinatorDelegate(
 
   fun onAsmrModeChanged(active: Boolean) {
     flowGuardian.onAsmrModeChanged(active)
+    sleepSanctuary.onAsmrModeChanged(active)
   }
 
   fun onHostPaused() {
     gentleSense.onHostPaused()
     flowGuardian.onHostPaused()
+    sleepSanctuary.onHostPaused()
   }
 
   fun cancelJobs() {
@@ -212,5 +236,6 @@ class WellnessAndSafetyCoordinatorDelegate(
     lanternGuardrails.cancelJobs()
     gentleSense.cancelJobs()
     flowGuardian.cancelJobs()
+    sleepSanctuary.cancelJobs()
   }
 }

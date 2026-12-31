@@ -113,6 +113,23 @@ namespace JoyfulPascal.Mobile
         private bool _isThinking;
         private bool _poseFrozen;
         private bool _outlineEnabled = true;
+        private bool _sleepSanctuaryActive;
+        private float _sleepBreathRateHz;
+        private float _sleepBreathPhaseRad;
+        private bool _sleepWarmthActive;
+        private Color _sleepWarmthTint = Color.white;
+
+        [Serializable]
+        private sealed class MobileSleepSanctuaryPayload
+        {
+            public bool active;
+            public float breathRateHz;
+            public float tintR = 1f;
+            public float tintG = 1f;
+            public float tintB = 1f;
+            public bool warmthActive;
+            public string stage = "Inactive";
+        }
         private bool _arPassthrough;
         private string _environmentPreset = "Studio Dark";
         private string _workPeriod = "Auto";
@@ -331,6 +348,7 @@ namespace JoyfulPascal.Mobile
             {
                 CancelArWalk(resetPosition: false);
                 ClearLivePose();
+                ClearSleepSanctuaryState();
                 ReleaseHoloChalkLookAt();
                 _holoChalkBoard.SyncVisibility(true, _arPassthrough, _activeVrma != null, null, 0f);
             }
@@ -737,7 +755,7 @@ namespace JoyfulPascal.Mobile
                 _moodWeatherTint = Color.white;
                 _activeWeatherPreset = _manualWeatherPreset;
                 _mobileWeatherDensity01 = 1.0f;
-                EnsureSh3ProbeGrid()?.SetExternalBounceTint(Color.white, 0f);
+                ApplyMobileCombinedBounceTint();
                 SyncMobileWeatherParticles();
                 return;
             }
@@ -745,12 +763,68 @@ namespace JoyfulPascal.Mobile
             _moodWeatherActive = true;
             _activeWeatherPreset = MiyukiEnvironmentDirector.ParseWeatherPreset(payload.weather);
             _mobileWeatherDensity01 = Mathf.Clamp01(payload.density);
-            _moodWeatherTint = LumenMirrorLightMath.ClampExternalBounceTint(new Color(payload.tintR, payload.tintG, payload.tintB, 1f));
-            if (!_arPassthrough)
-            {
-                EnsureSh3ProbeGrid()?.SetExternalBounceTint(_moodWeatherTint, 0.72f);
-            }
+            _moodWeatherTint = LumenMirrorLightMath.ClampExternalBounceTint(new Color(
+                float.IsFinite(payload.tintR) ? payload.tintR : 1f,
+                float.IsFinite(payload.tintG) ? payload.tintG : 1f,
+                float.IsFinite(payload.tintB) ? payload.tintB : 1f,
+                1f));
+            ApplyMobileCombinedBounceTint();
             SyncMobileWeatherParticles();
+        }
+
+        public void SetSleepSanctuaryStateJson(string stateJson)
+        {
+            var payload = new MobileSleepSanctuaryPayload();
+            if (!string.IsNullOrWhiteSpace(stateJson))
+            {
+                try { payload = JsonUtility.FromJson<MobileSleepSanctuaryPayload>(stateJson) ?? payload; }
+                catch (Exception) { payload = new MobileSleepSanctuaryPayload(); }
+            }
+            if (!payload.active)
+            {
+                ClearSleepSanctuaryState();
+                return;
+            }
+            _sleepSanctuaryActive = true;
+            _sleepBreathRateHz = (!float.IsFinite(payload.breathRateHz) || payload.breathRateHz <= 0f)
+                ? 0.0917f
+                : Mathf.Clamp(payload.breathRateHz, 0.05f, 0.40f);
+            _sleepWarmthActive = payload.warmthActive;
+            if (_sleepWarmthActive)
+            {
+                float r = float.IsFinite(payload.tintR) ? Mathf.Clamp(payload.tintR, 0.82f, 1.18f) : 1f;
+                float g = float.IsFinite(payload.tintG) ? Mathf.Clamp(payload.tintG, 0.82f, 1.18f) : 1f;
+                float b = float.IsFinite(payload.tintB) ? Mathf.Clamp(payload.tintB, 0.82f, 1.18f) : 1f;
+                _sleepWarmthTint = LumenMirrorLightMath.ClampExternalBounceTint(new Color(r, g, b, 1f));
+            }
+            else
+            {
+                _sleepWarmthTint = Color.white;
+            }
+            ApplyMobileCombinedBounceTint();
+        }
+
+        public void ClearSleepSanctuaryState()
+        {
+            _sleepSanctuaryActive = false;
+            _sleepBreathRateHz = 0f;
+            _sleepBreathPhaseRad = 0f;
+            _sleepWarmthActive = false;
+            _sleepWarmthTint = Color.white;
+            ApplyMobileCombinedBounceTint();
+        }
+
+        private void ApplyMobileCombinedBounceTint()
+        {
+            if (_arPassthrough || (!_moodWeatherActive && !_sleepWarmthActive))
+            {
+                EnsureSh3ProbeGrid()?.SetExternalBounceTint(Color.white, 0f);
+                return;
+            }
+            // If MoodWeather already carries the coordinated warmth tint, avoid double-multiplying;
+            // apply standalone Sleep Sanctuary warmth cleanly when MoodWeather is inactive.
+            Color effective = _moodWeatherActive ? _moodWeatherTint : _sleepWarmthTint;
+            EnsureSh3ProbeGrid()?.SetExternalBounceTint(LumenMirrorLightMath.ClampExternalBounceTint(effective), 0.72f);
         }
 
         private void SyncMobileWeatherParticles()
@@ -938,7 +1012,17 @@ namespace JoyfulPascal.Mobile
             if (_humanoidBones.TryGetValue(HumanBodyBones.Chest, out Transform chest) &&
                 _restLocalRotations.TryGetValue(HumanBodyBones.Chest, out Quaternion chestRest))
             {
-                float breath = Mathf.Sin(t * 1.45f) * 1.35f * _livelinessScale;
+                float breath;
+                if (_sleepSanctuaryActive && _sleepBreathRateHz > 0f)
+                {
+                    _sleepBreathPhaseRad += (2f * Mathf.PI * _sleepBreathRateHz) * Mathf.Clamp(dt, 0f, 0.1f);
+                    if (_sleepBreathPhaseRad >= Mathf.PI * 2f) _sleepBreathPhaseRad %= (Mathf.PI * 2f);
+                    breath = Mathf.Sin(_sleepBreathPhaseRad) * 1.45f * _livelinessScale;
+                }
+                else
+                {
+                    breath = Mathf.Sin(t * 1.45f) * 1.35f * _livelinessScale;
+                }
                 chest.localRotation = Quaternion.Slerp(chest.localRotation, chestRest * Quaternion.Euler(breath, 0f, 0f), dt * 6f);
             }
 
@@ -2587,6 +2671,7 @@ namespace JoyfulPascal.Mobile
                 _mobileTeacupMat = null;
             }
             ClearLivePose();
+            ClearSleepSanctuaryState();
             _speechDamper.Reset();
             _hasSpeechArticulation = false;
             _speechArticulationExpiry = 0f;

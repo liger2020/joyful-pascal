@@ -43,9 +43,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.CompanionBondAndRoutineEngine
+import com.joyfulpascal.companion.ai.SleepBreathPreset
 import com.joyfulpascal.companion.data.ImportedVrmaDance
 import com.joyfulpascal.companion.ui.main.AnniversaryEpisodeStatus
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.SleepSanctuaryUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
 import com.joyfulpascal.companion.ui.theme.RoyalBlue
@@ -77,7 +79,18 @@ fun StudioSoundStoryDanceTab(
   onStartSinging: (String) -> Unit = {},
   onStopSinging: () -> Unit = {},
   anniversaryStatuses: List<AnniversaryEpisodeStatus> = emptyList(),
-  onPlayAnniversaryEpisode: (String) -> Unit = {}
+  onPlayAnniversaryEpisode: (String) -> Unit = {},
+  sleepSanctuaryState: SleepSanctuaryUiState = SleepSanctuaryUiState(),
+  onSleepStartStop: () -> Unit = {},
+  onSleepFadeNow: () -> Unit = {},
+  onSleepTapPace: () -> Unit = {},
+  onSleepSelectPreset: (SleepBreathPreset) -> Unit = {},
+  onSleepSelectTimerMinutes: (Int) -> Unit = {},
+  onSleepToggleMicPace: (Boolean) -> Unit = {},
+  onSleepToggleHealthConnect: (Boolean) -> Unit = {},
+  onSleepToggleLanRelay: (Boolean) -> Unit = {},
+  onSleepToggleNightDim: (Boolean) -> Unit = {},
+  onSleepPurgeRam: () -> Unit = {}
 ) {
   val soundSettings = state.soundscapeState.settings
   Surface(
@@ -605,4 +618,18 @@ fun StudioSoundStoryDanceTab(
       }
     }
   }
+
+  StudioSleepSanctuaryCard(
+    sleepState = sleepSanctuaryState,
+    onStartStop = onSleepStartStop,
+    onFadeNow = onSleepFadeNow,
+    onTapPace = onSleepTapPace,
+    onSelectPreset = onSleepSelectPreset,
+    onSelectTimerMinutes = onSleepSelectTimerMinutes,
+    onToggleMicPace = onSleepToggleMicPace,
+    onToggleHealthConnect = onSleepToggleHealthConnect,
+    onToggleLanRelay = onSleepToggleLanRelay,
+    onToggleNightDim = onSleepToggleNightDim,
+    onPurgeRam = onSleepPurgeRam
+  )
 }

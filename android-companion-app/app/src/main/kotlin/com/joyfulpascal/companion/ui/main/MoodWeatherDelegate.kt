@@ -71,12 +71,21 @@ class MoodWeatherDelegate(
     biometricSource = source
   }
 
+  @Volatile private var allowWarmthDuringAsmr: Boolean = false
+
   /**
-   * Round 2 (#23 / F4): Receives live biometric / cel-safe desk warmth tint updates from Gentle Sense,
-   * updates viewport lighting non-destructively (<= +/-18%, guarded by ASMR), and triggers Mood Weather
-   * re-evaluation when Auto Mood Weather is enabled and unlocked.
+   * Round 2 (#23 / F4) & Round 4 (#17 / C6): Receives live cel-safe desk warmth tint updates,
+   * updates viewport lighting non-destructively (<= +/-18%, allowed during ASMR when C6 owns warmth),
+   * and triggers Mood Weather re-evaluation when Auto Mood Weather is enabled and unlocked.
    */
-  fun onBiometricSignalUpdated(warmthR: Float, warmthG: Float, warmthB: Float, warmthActive: Boolean) {
+  fun onBiometricSignalUpdated(
+    warmthR: Float,
+    warmthG: Float,
+    warmthB: Float,
+    warmthActive: Boolean,
+    allowDuringAsmr: Boolean = false
+  ) {
+    allowWarmthDuringAsmr = warmthActive && allowDuringAsmr
     gentleWarmthTint = if (warmthActive && warmthR.isFinite() && warmthG.isFinite() && warmthB.isFinite()) {
       Triple(warmthR.coerceIn(0.82f, 1.18f), warmthG.coerceIn(0.82f, 1.18f), warmthB.coerceIn(0.82f, 1.18f))
     } else {
@@ -210,7 +219,7 @@ class MoodWeatherDelegate(
   fun reapplyVisualsToViewport() {
     val cur = _state.value
     val active = (cur.prefs.autoMoodWeatherEnabled && !cur.prefs.manualStageLock) || cur.isManualPreviewActive
-    val warmth = if (!asmrActive) gentleWarmthTint else null
+    val warmth = if (!asmrActive || allowWarmthDuringAsmr) gentleWarmthTint else null
     if (!active) {
       if (warmth != null) {
         val warmthOnlySpec = MoodWeatherSolver.buildPresetSpec(

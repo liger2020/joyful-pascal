@@ -237,6 +237,16 @@ namespace JoyfulPascal.Desktop.Voice
         private float _flowPadWarmthTarget01;
         private float _flowPadWarmthCurrent01;
         private float _flowCrossfadeRate = 0.5f;
+        private bool _sleepSanctuaryAudioActive;
+        private float _sleepLullabyWarmthTarget01;
+        private float _sleepLullabyWarmthCurrent01;
+        private float _sleepPinkBedTarget01;
+        private float _sleepPinkBedCurrent01;
+        private float _sleepFadeGainTarget01 = 1.0f;
+        private float _sleepFadeGainCurrent01 = 1.0f;
+        private float _sleepCrossfadeRate = 1.0f;
+        private AudioSource _sleepPinkBedSource;
+        private AudioClip _sleepPinkBedClip;
         private AudioLowPassFilter _musicLowPassFilter;
 
         private CompanionContext _context;
@@ -456,6 +466,17 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 DestroyObjectSafe(_roomSwitchClickClip);
                 _roomSwitchClickClip = null;
+            }
+            if (_sleepPinkBedSource != null)
+            {
+                _sleepPinkBedSource.Stop();
+                _sleepPinkBedSource.clip = null;
+                _sleepPinkBedSource = null;
+            }
+            if (_sleepPinkBedClip != null)
+            {
+                DestroyObjectSafe(_sleepPinkBedClip);
+                _sleepPinkBedClip = null;
             }
 
             if (_audioHostGo != null)
@@ -755,6 +776,61 @@ namespace JoyfulPascal.Desktop.Voice
         public float CurrentMoodPadWarmth01 => _moodPadWarmthCurrent01;
         public float CurrentFlowDrumStrip01 => _flowDrumStripCurrent01;
         public float CurrentFlowPadWarmth01 => _flowPadWarmthCurrent01;
+        public bool IsSleepSanctuaryAudioActive => _sleepSanctuaryAudioActive;
+        public float CurrentSleepLullabyWarmth01 => _sleepLullabyWarmthCurrent01;
+        public float CurrentSleepPinkBed01 => _sleepPinkBedCurrent01;
+        public float CurrentSleepFadeGain01 => _sleepFadeGainCurrent01;
+
+        /// <summary>
+        /// Feature #17 (C6): Non-destructive Sleep Sanctuary audio profile. Softens music warmth,
+        /// layers a gentle procedural 1/f pink-noise sleep bed, and applies smooth exponential fadeout
+        /// down to true 0.0 silence without ever overwriting user volume sliders.
+        /// </summary>
+        public void SetSleepSanctuaryAudioProfile(
+            float lullabyWarmth01,
+            float pinkSleepBed01,
+            float sleepFadeGain01,
+            float crossfadeSeconds = 1.5f)
+        {
+            _sleepSanctuaryAudioActive = true;
+            _sleepLullabyWarmthTarget01 = Sanitize01(lullabyWarmth01, 0f);
+            _sleepPinkBedTarget01 = Sanitize01(pinkSleepBed01, 0f);
+            _sleepFadeGainTarget01 = Sanitize01(sleepFadeGain01, 0f);
+            float safeSec = (float.IsNaN(crossfadeSeconds) || float.IsInfinity(crossfadeSeconds)) ? 1.5f : Mathf.Max(0f, crossfadeSeconds);
+            _sleepCrossfadeRate = safeSec <= 0.01f ? 100f : (1.0f / safeSec);
+            if (safeSec <= 0.01f)
+            {
+                _sleepLullabyWarmthCurrent01 = _sleepLullabyWarmthTarget01;
+                _sleepPinkBedCurrent01 = _sleepPinkBedTarget01;
+                _sleepFadeGainCurrent01 = _sleepFadeGainTarget01;
+                if (!_disposed)
+                {
+                    ApplySleepPinkBedSource();
+                    ApplyAudioVolumes();
+                }
+            }
+        }
+
+        public void ClearSleepSanctuaryAudioProfile(float crossfadeSeconds = 1.2f)
+        {
+            _sleepSanctuaryAudioActive = false;
+            _sleepLullabyWarmthTarget01 = 0f;
+            _sleepPinkBedTarget01 = 0f;
+            _sleepFadeGainTarget01 = 1f;
+            float safeSec = (float.IsNaN(crossfadeSeconds) || float.IsInfinity(crossfadeSeconds)) ? 1.2f : Mathf.Max(0f, crossfadeSeconds);
+            _sleepCrossfadeRate = safeSec <= 0.01f ? 100f : (1.0f / safeSec);
+            if (safeSec <= 0.01f)
+            {
+                _sleepLullabyWarmthCurrent01 = 0f;
+                _sleepPinkBedCurrent01 = 0f;
+                _sleepFadeGainCurrent01 = 1f;
+                if (!_disposed)
+                {
+                    ApplySleepPinkBedSource();
+                    ApplyAudioVolumes();
+                }
+            }
+        }
 
         /// <summary>
         /// Feature #14 (C2): Non-destructive Live Score stem softening. Attenuates harsh high-frequency
@@ -787,7 +863,8 @@ namespace JoyfulPascal.Desktop.Voice
         private void ApplyFlowStemFilter()
         {
             if (_musicSource == null) return;
-            if (_flowDrumStripCurrent01 > 0.01f)
+            float effectiveSoftening = Mathf.Max(_flowDrumStripCurrent01, _sleepLullabyWarmthCurrent01 * 0.72f);
+            if (effectiveSoftening > 0.01f)
             {
                 if (_musicLowPassFilter == null)
                 {
@@ -800,7 +877,7 @@ namespace JoyfulPascal.Desktop.Voice
                 if (_musicLowPassFilter != null)
                 {
                     _musicLowPassFilter.enabled = true;
-                    _musicLowPassFilter.cutoffFrequency = Mathf.Lerp(14000f, 1450f, _flowDrumStripCurrent01);
+                    _musicLowPassFilter.cutoffFrequency = Mathf.Lerp(14000f, 1450f, effectiveSoftening);
                     _musicLowPassFilter.lowpassResonanceQ = 1.0f;
                 }
             }
@@ -885,11 +962,111 @@ namespace JoyfulPascal.Desktop.Voice
                 _flowPadWarmthCurrent01 = nextFlowPad;
                 anyChanged = true;
             }
-            if (anyChanged && _musicSource != null)
+            float sleepStep = dt * _sleepCrossfadeRate;
+            float nextSleepWarm = Mathf.MoveTowards(_sleepLullabyWarmthCurrent01, _sleepLullabyWarmthTarget01, sleepStep);
+            if (!Mathf.Approximately(nextSleepWarm, _sleepLullabyWarmthCurrent01))
             {
-                float effectiveWarmth = Mathf.Max(_moodPadWarmthCurrent01, _flowPadWarmthCurrent01);
-                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.88f, effectiveWarmth);
+                _sleepLullabyWarmthCurrent01 = nextSleepWarm;
+                ApplyFlowStemFilter();
+                anyChanged = true;
             }
+            float nextSleepPink = Mathf.MoveTowards(_sleepPinkBedCurrent01, _sleepPinkBedTarget01, sleepStep);
+            if (!Mathf.Approximately(nextSleepPink, _sleepPinkBedCurrent01))
+            {
+                _sleepPinkBedCurrent01 = nextSleepPink;
+                ApplySleepPinkBedSource();
+                anyChanged = true;
+            }
+            float nextSleepFade = Mathf.MoveTowards(_sleepFadeGainCurrent01, _sleepFadeGainTarget01, sleepStep);
+            if (!Mathf.Approximately(nextSleepFade, _sleepFadeGainCurrent01))
+            {
+                _sleepFadeGainCurrent01 = nextSleepFade;
+                ApplySleepPinkBedSource();
+                anyChanged = true;
+            }
+            if (anyChanged)
+            {
+                ApplyAudioVolumes();
+            }
+        }
+
+        private void ApplySleepPinkBedSource()
+        {
+            if (_disposed) return;
+            // Pink bed follows the exact smooth fade curve once (never audioFadeGain^2) and ramps smoothly to 0 on Stop
+            float effPink = _sleepPinkBedCurrent01 * _sleepFadeGainCurrent01;
+            if (effPink > 0.004f)
+            {
+                EnsureAudioHost();
+                if (_sleepPinkBedSource == null && _audioHostGo != null)
+                {
+                    var bedGo = new GameObject("SleepSanctuary_PinkBed");
+                    bedGo.transform.SetParent(_audioHostGo.transform, false);
+                    _sleepPinkBedSource = bedGo.AddComponent<AudioSource>();
+                    _sleepPinkBedSource.playOnAwake = false;
+                    _sleepPinkBedSource.loop = true;
+                    _sleepPinkBedSource.spatialBlend = 0f;
+                }
+                if (_sleepPinkBedSource != null)
+                {
+                    if (_sleepPinkBedClip == null)
+                    {
+                        _sleepPinkBedClip = GenerateProceduralPinkSleepBedClip();
+                    }
+                    if (_sleepPinkBedSource.clip != _sleepPinkBedClip)
+                    {
+                        _sleepPinkBedSource.clip = _sleepPinkBedClip;
+                    }
+                    _sleepPinkBedSource.volume = effPink * 0.36f * _currentDuckGain;
+                    if (!_sleepPinkBedSource.isPlaying && _sleepPinkBedSource.clip != null)
+                    {
+                        _sleepPinkBedSource.Play();
+                    }
+                }
+            }
+            else if (_sleepPinkBedSource != null)
+            {
+                _sleepPinkBedSource.volume = 0f;
+                if (_sleepPinkBedSource.isPlaying)
+                {
+                    _sleepPinkBedSource.Stop();
+                }
+            }
+        }
+
+        private static AudioClip GenerateProceduralPinkSleepBedClip()
+        {
+            const int sr = ProceduralSampleRate;
+            const int seconds = 4;
+            int frames = sr * seconds;
+            var stereo = new float[frames * 2];
+            var rng = new System.Random(20261230);
+            float b0L = 0f, b1L = 0f, b2L = 0f, lpL = 0f;
+            float b0R = 0f, b1R = 0f, b2R = 0f, lpR = 0f;
+            for (int i = 0; i < frames; i++)
+            {
+                float t = i / (float)sr;
+                float wL = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float wR = (float)(rng.NextDouble() * 2.0 - 1.0);
+                b0L = 0.99765f * b0L + wL * 0.0990460f;
+                b1L = 0.96300f * b1L + wL * 0.2965164f;
+                b2L = 0.57000f * b2L + wL * 1.0526913f;
+                b0R = 0.99765f * b0R + wR * 0.0990460f;
+                b1R = 0.96300f * b1R + wR * 0.2965164f;
+                b2R = 0.57000f * b2R + wR * 1.0526913f;
+                float pinkL = (b0L + b1L + b2L + wL * 0.1848f) * 0.14f;
+                float pinkR = (b0R + b1R + b2R + wR * 0.1848f) * 0.14f;
+                // Gentle low-pass pillow warmth (~650 Hz) + slow breath-swell amplitude contour
+                lpL = lpL * 0.92f + pinkL * 0.08f;
+                lpR = lpR * 0.92f + pinkR * 0.08f;
+                float swell = 0.88f + 0.12f * Mathf.Sin(2f * Mathf.PI * 0.25f * t);
+                stereo[i * 2] = Mathf.Clamp(lpL * swell, -0.65f, 0.65f);
+                stereo[i * 2 + 1] = Mathf.Clamp(lpR * swell, -0.65f, 0.65f);
+            }
+            ApplyLoopBoundaryCrossfade(stereo, frames, Mathf.RoundToInt(sr * 0.12f));
+            var clip = AudioClip.Create("SleepSanctuary_PinkBed", frames, 2, sr, stream: false);
+            clip.SetData(stereo, 0);
+            return clip;
         }
 
         private void ApplyEffectiveAmbientLayer(AmbientLayerKind layer)
@@ -906,7 +1083,7 @@ namespace JoyfulPascal.Desktop.Voice
                     {
                         src.clip = GetOrGenerateAmbientClip(layer);
                     }
-                    src.volume = eff * _currentDuckGain;
+                    src.volume = eff * _currentDuckGain * _sleepFadeGainCurrent01;
                     if (!src.isPlaying && src.clip != null)
                     {
                         src.Play();
@@ -1565,16 +1742,23 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void ApplyAudioVolumes()
         {
+            // Always multiply smoothly by _sleepFadeGainCurrent01 (1.0 normally, smooth 1->0->1 across Sleep Sanctuary)
+            float sleepFade = _sleepFadeGainCurrent01;
             if (_musicSource != null)
             {
-                float effectiveWarmth = Mathf.Max(_moodPadWarmthCurrent01, _flowPadWarmthCurrent01);
-                _musicSource.volume = _musicVolume * _currentDuckGain * Mathf.Lerp(1.0f, 0.88f, effectiveWarmth);
+                float effectiveWarmth = Mathf.Max(_moodPadWarmthCurrent01, Mathf.Max(_flowPadWarmthCurrent01, _sleepLullabyWarmthCurrent01));
+                _musicSource.volume = _musicVolume * _currentDuckGain * sleepFade * Mathf.Lerp(1.0f, 0.86f, effectiveWarmth);
                 ApplyFlowStemFilter();
             }
             foreach (var kvp in _ambientSources)
             {
                 if (kvp.Value == null) continue;
-                kvp.Value.volume = GetEffectiveAmbientLayerVolume(kvp.Key) * _currentDuckGain;
+                kvp.Value.volume = GetEffectiveAmbientLayerVolume(kvp.Key) * _currentDuckGain * sleepFade;
+            }
+            if (_sleepPinkBedSource != null)
+            {
+                float effPink = _sleepPinkBedCurrent01 * sleepFade;
+                _sleepPinkBedSource.volume = effPink * 0.36f * _currentDuckGain;
             }
         }
 
@@ -1833,7 +2017,7 @@ namespace JoyfulPascal.Desktop.Voice
             src.playOnAwake = false;
             src.loop = true;
             src.spatialBlend = 0f;
-            src.volume = _ambientVolumes[(int)layer] * _currentDuckGain;
+            src.volume = _ambientVolumes[(int)layer] * _currentDuckGain * _sleepFadeGainCurrent01;
 
             if (layer == AmbientLayerKind.Rain || layer == AmbientLayerKind.SnowWind)
             {

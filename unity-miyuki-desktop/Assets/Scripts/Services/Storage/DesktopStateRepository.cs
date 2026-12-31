@@ -18,7 +18,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -47,6 +47,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string LanternGuardrailsFileName = "lantern_guardrails.dat";
         public const string GentleSenseFileName = "gentle_sense_guardian.dat";
         public const string FlowGuardianFileName = "flow_guardian_state.dat";
+        public const string SleepSanctuaryFileName = "sleep_sanctuary_state.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -1088,6 +1089,32 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(FlowGuardianFileName, safe);
+            }
+        }
+
+        public SleepSanctuaryPreferences LoadSleepSanctuaryPreferences()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(SleepSanctuaryFileName, out SleepSanctuaryPreferences loaded) && loaded != null)
+                {
+                    loaded.Sanitize();
+                    return loaded;
+                }
+
+                var fresh = new SleepSanctuaryPreferences();
+                fresh.Sanitize();
+                return fresh;
+            }
+        }
+
+        public void SaveSleepSanctuaryPreferences(SleepSanctuaryPreferences preferences)
+        {
+            SleepSanctuaryPreferences safe = preferences != null ? preferences.Clone() : new SleepSanctuaryPreferences();
+            safe.Sanitize();
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(SleepSanctuaryFileName, safe);
             }
         }
 

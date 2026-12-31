@@ -217,7 +217,7 @@ namespace JoyfulPascal.Desktop.UI
         internal static void BuildPlaylistModal(Transform parent, DesktopUiThemeResources theme, DesktopUiView view)
         {
             RectTransform rt = UiBuilderPrimitives.CreateStudioRightModal(
-                parent, theme, "PlaylistModal", 396f, 520f, 8f, 5f, out GameObject rootGo);
+                parent, theme, "PlaylistModal", 396f, 616f, 8f, 5f, out GameObject rootGo);
 
             RectTransform header = DesktopUiTheme.CreateRow("Header", rt, 6f, 24f);
             TextMeshProUGUI title = DesktopUiTheme.CreateText("Title", header, theme, "Lo-Fi & Local Playlist", 13f, DesktopUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, FontStyles.Bold, materialPreset: theme.SdfShadowPresetMaterial);
@@ -242,9 +242,12 @@ namespace JoyfulPascal.Desktop.UI
             LayoutElement volLe = view.PlaylistVolumeSlider.transform.parent?.GetComponent<LayoutElement>();
             if (volLe != null) volLe.flexibleHeight = 0f;
             StudioRelease30DBuilder.BuildSingingKaraokeCard(rt, theme, view);
+            StudioSleepSanctuaryBuilder.BuildSleepSanctuaryCard(rt, theme, view);
 
             ScrollRect scroll = DesktopUiTheme.CreateScrollView("PlaylistScroll", rt, theme, DesktopUiTheme.InputBg, out view.PlaylistTracksContent);
-            scroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            LayoutElement scrollLe = scroll.gameObject.AddComponent<LayoutElement>();
+            scrollLe.flexibleHeight = 1f;
+            scrollLe.minHeight = 84f;
 
             view.PlaylistModalRoot = rootGo;
             view.PlaylistModalRect = rt;

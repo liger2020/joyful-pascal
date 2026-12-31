@@ -50,6 +50,27 @@ data class FlowGuardianAudioProfile(
   )
 }
 
+/**
+ * Feature #17 (C6): Non-destructive Sleep Sanctuary audio profile adding gentle 1/f pink-noise
+ * sleep bed, lullaby warmth low-pass softening, and smooth exponential fadeout down to 0.0 silence.
+ */
+data class SleepSanctuaryAudioProfile(
+  val isActive: Boolean = false,
+  val lullabyWarmth01: Float = 0f,
+  val pinkSleepBed01: Float = 0f,
+  val sleepFadeGain01: Float = 1f
+) {
+  val hasSleepBed: Boolean
+    get() = isActive && pinkSleepBed01 > 0.005f && sleepFadeGain01 > 0.002f
+
+  fun sanitized(): SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile(
+    isActive = isActive,
+    lullabyWarmth01 = if (!lullabyWarmth01.isFinite()) 0f else lullabyWarmth01.coerceIn(0f, 1f),
+    pinkSleepBed01 = if (!pinkSleepBed01.isFinite()) 0f else pinkSleepBed01.coerceIn(0f, 1f),
+    sleepFadeGain01 = if (!sleepFadeGain01.isFinite()) 1f else sleepFadeGain01.coerceIn(0f, 1f)
+  )
+}
+
 data class SoundscapeTrackMeta(
   val id: String,
   val title: String,
@@ -122,6 +143,13 @@ object SoundscapePcmSynthesizer {
     var curPadWarmth: Float = 0f
     var curFlowDrumStrip: Float = 0f
     var curFlowPadWarmth: Float = 0f
+    var curSleepWarmth: Float = 0f
+    var curSleepPinkBed: Float = 0f
+    var curSleepFadeGain: Float = 1f
+    var pinkB0: Float = 0f
+    var pinkB1: Float = 0f
+    var pinkB2: Float = 0f
+    var pinkLp: Float = 0f
 
     fun nextFloatSigned(): Float {
       rngState = rngState * 6364136223846793005L + 1442695040888963407L
@@ -137,7 +165,8 @@ object SoundscapePcmSynthesizer {
     state: SynthState = SynthState(),
     immediateDuck: Boolean = false,
     moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay(),
-    flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile()
+    flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile(),
+    sleepProfile: SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile()
   ): Float {
     val master = settings.masterVolume.coerceIn(0f, 1f)
     val baseRain = settings.rainVolume.coerceIn(0f, 1f)
@@ -146,6 +175,10 @@ object SoundscapePcmSynthesizer {
     val baseNight = settings.nightAmbienceVolume.coerceIn(0f, 1f)
     val safeOverlay = moodOverlay.sanitized()
     val safeFlow = flowProfile.sanitized()
+    val safeSleep = sleepProfile.sanitized()
+    val targetSleepWarmth = if (safeSleep.isActive) safeSleep.lullabyWarmth01 else 0f
+    val targetSleepPink = if (safeSleep.isActive) safeSleep.pinkSleepBed01 else 0f
+    val targetSleepFade = if (safeSleep.isActive) safeSleep.sleepFadeGain01 else 1f
     // ~2.0 s smooth fade across 22,050 Hz PCM frames without abrupt audio clicks
     val overlayStep = if (immediateDuck) 1.0f else 0.00002f
     val targetDuck = if (targetDucking) DUCK_GAIN_DURING_SPEECH else 1.0f
@@ -161,6 +194,9 @@ object SoundscapePcmSynthesizer {
         state.curPadWarmth = safeOverlay.padWarmth01
         state.curFlowDrumStrip = safeFlow.drumStrip01
         state.curFlowPadWarmth = safeFlow.padWarmth01
+        state.curSleepWarmth = targetSleepWarmth
+        state.curSleepPinkBed = targetSleepPink
+        state.curSleepFadeGain = targetSleepFade
       } else {
         val diff = targetDuck - state.currentDuckGain
         state.currentDuckGain += diff.coerceIn(-duckStep, duckStep)
@@ -171,6 +207,9 @@ object SoundscapePcmSynthesizer {
         state.curPadWarmth += (safeOverlay.padWarmth01 - state.curPadWarmth).coerceIn(-overlayStep, overlayStep)
         state.curFlowDrumStrip += (safeFlow.drumStrip01 - state.curFlowDrumStrip).coerceIn(-overlayStep, overlayStep)
         state.curFlowPadWarmth += (safeFlow.padWarmth01 - state.curFlowPadWarmth).coerceIn(-overlayStep, overlayStep)
+        state.curSleepWarmth += (targetSleepWarmth - state.curSleepWarmth).coerceIn(-overlayStep, overlayStep)
+        state.curSleepPinkBed += (targetSleepPink - state.curSleepPinkBed).coerceIn(-overlayStep, overlayStep)
+        state.curSleepFadeGain += (targetSleepFade - state.curSleepFadeGain).coerceIn(-overlayStep, overlayStep)
       }
 
       val rainVol = (baseRain + state.curRainOffset).coerceIn(0f, 1f)
@@ -184,12 +223,13 @@ object SoundscapePcmSynthesizer {
       } else {
         0f
       }
-      val effectiveWarmth = maxOf(state.curPadWarmth, state.curFlowPadWarmth)
-      val musicSample = if (effectiveWarmth > 0.05f || state.curFlowDrumStrip > 0.05f) {
-        val alpha = (0.28f - state.curFlowDrumStrip * 0.16f).coerceIn(0.08f, 0.28f)
+      val effectiveWarmth = maxOf(state.curPadWarmth, maxOf(state.curFlowPadWarmth, state.curSleepWarmth))
+      val effectiveSoftStrip = maxOf(state.curFlowDrumStrip, state.curSleepWarmth * 0.72f)
+      val musicSample = if (effectiveWarmth > 0.05f || effectiveSoftStrip > 0.05f) {
+        val alpha = (0.28f - effectiveSoftStrip * 0.16f).coerceIn(0.08f, 0.28f)
         state.musicWarmLp = state.musicWarmLp * (1f - alpha) + rawMusic * alpha
         state.musicWarmLp2 = state.musicWarmLp2 * (1f - alpha) + state.musicWarmLp * alpha
-        val lpMix = maxOf(effectiveWarmth * 0.35f, state.curFlowDrumStrip * 0.72f).coerceIn(0f, 0.85f)
+        val lpMix = maxOf(effectiveWarmth * 0.35f, effectiveSoftStrip * 0.72f).coerceIn(0f, 0.85f)
         rawMusic * (1f - lpMix) + state.musicWarmLp2 * lpMix
       } else {
         rawMusic
@@ -227,7 +267,17 @@ object SoundscapePcmSynthesizer {
         ambientSample += (carrier * chirpGate * pulse * 0.09f + air) * nightVol
       }
 
-      val mixed = ((musicSample + ambientSample) * state.currentDuckGain).coerceIn(-0.98f, 0.98f)
+      if (state.curSleepPinkBed > 0.001f) {
+        val white = state.nextFloatSigned()
+        state.pinkB0 = 0.99765f * state.pinkB0 + white * 0.0990460f
+        state.pinkB1 = 0.96300f * state.pinkB1 + white * 0.2965164f
+        state.pinkB2 = 0.57000f * state.pinkB2 + white * 1.0526913f
+        val pink = (state.pinkB0 + state.pinkB1 + state.pinkB2 + white * 0.1848f) * 0.13f
+        state.pinkLp = state.pinkLp * 0.91f + pink * 0.09f
+        ambientSample += state.pinkLp * 0.45f * state.curSleepPinkBed
+      }
+
+      val mixed = ((musicSample + ambientSample) * state.currentDuckGain * state.curSleepFadeGain).coerceIn(-0.98f, 0.98f)
       outSamples[i] = (mixed * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
       state.sampleIndex++
     }
@@ -290,6 +340,7 @@ class MiyukiSoundscapeEngine(
   @Volatile private var isShutdown: Boolean = false
   @Volatile private var moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
   @Volatile private var flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile()
+  @Volatile private var sleepProfile: SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile()
   private var playbackJob: Job? = null
 
   init {
@@ -388,17 +439,48 @@ class MiyukiSoundscapeEngine(
     flowProfile = FlowGuardianAudioProfile()
   }
 
+  fun currentSleepProfile(): SleepSanctuaryAudioProfile = sleepProfile
+
+  fun setSleepSanctuaryAudioProfile(lullabyWarmth01: Float, pinkSleepBed01: Float, sleepFadeGain01: Float) {
+    val next = SleepSanctuaryAudioProfile(
+      isActive = true,
+      lullabyWarmth01 = lullabyWarmth01,
+      pinkSleepBed01 = pinkSleepBed01,
+      sleepFadeGain01 = sleepFadeGain01
+    ).sanitized()
+    sleepProfile = next
+    if (shouldRunAudioLoop(_uiState.value.settings)) {
+      startPlaybackLoopIfNeeded()
+    } else {
+      stopPlaybackLoop()
+    }
+  }
+
+  fun clearSleepSanctuaryAudioProfile() {
+    sleepProfile = SleepSanctuaryAudioProfile()
+    if (shouldRunAudioLoop(_uiState.value.settings)) {
+      startPlaybackLoopIfNeeded()
+    } else {
+      stopPlaybackLoop()
+    }
+  }
+
   fun shutdown() {
     isShutdown = true
     stopPlaybackLoop()
   }
 
   private fun shouldRunAudioLoop(s: SoundscapeSettings): Boolean {
+    if (sleepProfile.isActive && sleepProfile.sleepFadeGain01 <= 0.0005f && synthState.curSleepFadeGain <= 0.0005f) {
+      return false
+    }
     val hasAmbient = s.rainVolume > 0.005f ||
       s.snowWindVolume > 0.005f ||
       s.windChimesVolume > 0.005f ||
       s.nightAmbienceVolume > 0.005f ||
-      moodOverlay.hasAnyAudio
+      moodOverlay.hasAnyAudio ||
+      sleepProfile.hasSleepBed ||
+      (sleepProfile.isActive && synthState.curSleepFadeGain > 0.0005f)
     return (s.isPlaying && s.masterVolume > 0.005f) || hasAmbient
   }
 
@@ -421,7 +503,8 @@ class MiyukiSoundscapeEngine(
             targetDucking = isDuckingFlag,
             state = synthState,
             moodOverlay = moodOverlay,
-            flowProfile = flowProfile
+            flowProfile = flowProfile,
+            sleepProfile = sleepProfile
           )
           _uiState.update { it.copy(currentDuckGain = gain, isDucking = isDuckingFlag) }
           if (audioTrack != null) {
@@ -440,6 +523,17 @@ class MiyukiSoundscapeEngine(
             audioTrack.release()
           }
         }
+        // Reset synth overlay ramps strictly on the playback coroutine thread after AudioTrack stops
+        synthState.curRainOffset = 0f
+        synthState.curSnowOffset = 0f
+        synthState.curChimesOffset = 0f
+        synthState.curNightOffset = 0f
+        synthState.curPadWarmth = 0f
+        synthState.curFlowDrumStrip = 0f
+        synthState.curFlowPadWarmth = 0f
+        synthState.curSleepWarmth = 0f
+        synthState.curSleepPinkBed = 0f
+        synthState.curSleepFadeGain = 1f
       }
     }
   }
@@ -447,13 +541,6 @@ class MiyukiSoundscapeEngine(
   private fun stopPlaybackLoop() {
     playbackJob?.cancel()
     playbackJob = null
-    synthState.curRainOffset = 0f
-    synthState.curSnowOffset = 0f
-    synthState.curChimesOffset = 0f
-    synthState.curNightOffset = 0f
-    synthState.curPadWarmth = 0f
-    synthState.curFlowDrumStrip = 0f
-    synthState.curFlowPadWarmth = 0f
   }
 
   private fun createAudioTrackOrNull(bufferBytes: Int): AudioTrack? {

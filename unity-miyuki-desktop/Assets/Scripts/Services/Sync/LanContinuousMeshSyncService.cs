@@ -89,6 +89,12 @@ namespace JoyfulPascal.Desktop.Sync
         public Func<string, string> FlowShieldMergeHandler { get; set; }
         public Func<string> FlowShieldExportHandler { get; set; }
         public Action FlowShieldChangedMainThreadCallback { get; set; }
+        /// <summary>
+        /// Feature #17 (C6): Ephemeral RAM-only handler accepting an anonymized relaxation scalar JSON
+        /// from an authenticated LAN peer. Never persisted to disk.
+        /// </summary>
+        public Func<string, string> SleepBioReceiveHandler { get; set; }
+        public Action SleepBioChangedMainThreadCallback { get; set; }
 
         public int ActivePeerCount
         {
@@ -1117,6 +1123,30 @@ namespace JoyfulPascal.Desktop.Sync
                             mergedFlowJson ?? "{}", LanMeshProtocol.MeshRoleServerToClient);
                         await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(flowResFrame, false), sessionCts.Token).ConfigureAwait(false);
                         Action notify = FlowShieldChangedMainThreadCallback;
+                        if (notify != null) _mainThreadQueue.Enqueue(notify);
+                    }
+                    else if (kind == LanMeshProtocol.WireKindSleepBioSyncReq)
+                    {
+                        if (!LanMeshProtocol.TryDecryptV3Frame(
+                            fDict, encKey, macKey, kind, peerId, _clock.UtcNowMs, sessionSeenNonces,
+                            out string remoteSleepJson, out _, expectedRole: LanMeshProtocol.MeshRoleClientToServer))
+                        {
+                            break;
+                        }
+                        if (Encoding.UTF8.GetByteCount(remoteSleepJson ?? string.Empty) > LanMeshProtocol.MaxSleepBioJsonBytes)
+                        {
+                            break;
+                        }
+                        if (!IsPeerSessionStillAuthorized(peerId, sessionLtkB64, out _)) break;
+
+                        Func<string, string> sRecv = SleepBioReceiveHandler;
+                        string ackJson = sRecv != null ? sRecv(remoteSleepJson) : "{\"accepted\":false}";
+
+                        Dictionary<string, object> sleepResFrame = LanMeshProtocol.EncryptV3Frame(
+                            encKey, macKey, LanMeshProtocol.WireKindSleepBioSyncRes, peerId, _clock.UtcNowMs,
+                            ackJson ?? "{\"accepted\":false}", LanMeshProtocol.MeshRoleServerToClient);
+                        await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(sleepResFrame, false), sessionCts.Token).ConfigureAwait(false);
+                        Action notify = SleepBioChangedMainThreadCallback;
                         if (notify != null) _mainThreadQueue.Enqueue(notify);
                     }
                     else

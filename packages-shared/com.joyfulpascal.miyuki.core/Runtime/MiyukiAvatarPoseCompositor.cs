@@ -336,6 +336,21 @@ namespace JoyfulPascal.Miyuki.Core
             string.Equals(_lastImmediateEvaluatedClipName, "Desk_HeadRest_ASMR_Loop", StringComparison.OrdinalIgnoreCase);
         public bool ActiveClipIncludesLowerBodyPose => _activeGestureClip != null && _activeGestureClip.includesLowerBodyPose;
 
+        /// <summary>
+        /// Feature #17 (C6): Optional chest breathing entrainment rate override (Hz).
+        /// Values &lt;= 0 restore legacy 1.76 rad/s breathing; resting ASMR limbs stay 100% locked.
+        /// </summary>
+        public float SleepBreathRateHzOverride
+        {
+            get => _organicEvaluator.BreathRateHzOverride;
+            set => _organicEvaluator.BreathRateHzOverride = value;
+        }
+
+        public void SetSleepBreathRateHz(float hz)
+        {
+            _organicEvaluator.BreathRateHzOverride = hz;
+        }
+
         public bool TryGetRestPose(Transform tf, out MiyukiBoneRestPose pose)
         {
             if (tf != null && _restPoseByTransform.TryGetValue(tf, out pose))

@@ -276,6 +276,7 @@ namespace JoyfulPascal.Desktop.Voice
 
         public string BackChannelLoopbackUrl => _backChannelLoopbackUrl;
         public Action<float[], int> OnUtterancePcmCapturedForAnalysis { get; set; }
+        public Action<float> OnMicRmsSampleForSleepSanctuary { get; set; }
         public float AmbientNoiseFloorRms => _ambientNoiseFloorRms;
         public float EffectiveVadThreshold => Math.Min(0.18f, Math.Max(_state.VadThreshold, _ambientNoiseFloorRms * 2.4f));
 
@@ -454,10 +455,19 @@ namespace JoyfulPascal.Desktop.Voice
                 _state.StatusMessage = "Paused during ASMR Rest";
                 _wasSuppressedByAsmr = true;
 
-                // Drain any pending mic samples silently so stale audio never leaks when leaving ASMR
+                // Drain any pending mic samples silently so stale audio never leaks when leaving ASMR.
+                // Feature #17 (C6): When opt-in sleep breath pacing is subscribed, emit scalar RMS only
+                // (VAD/STT/barge-in remain 100% suppressed and zero raw PCM is retained).
+                Action<float> sleepRmsTap = OnMicRmsSampleForSleepSanctuary;
                 for (int pass = 0; pass < 8; pass++)
                 {
                     int dropped = _capture.ReadNewSamples(_captureReadBuffer, _captureReadBuffer.Length);
+                    if (dropped > 0 && sleepRmsTap != null)
+                    {
+                        if (_acWindowSlice.Length < dropped) _acWindowSlice = new float[dropped];
+                        RemoveDcOffset(_captureReadBuffer, _acWindowSlice, dropped);
+                        sleepRmsTap(WavPcmParser.ComputeRms(_acWindowSlice, 0, dropped));
+                    }
                     if (dropped < _captureReadBuffer.Length) break;
                 }
                 if (needsNotify) PublishStateChanged();
@@ -546,6 +556,7 @@ namespace JoyfulPascal.Desktop.Voice
             float zcr = ComputeZeroCrossingRate(_acWindowSlice, len);
             _state.InputRms = rms;
             _state.ZeroCrossingRate = zcr;
+            OnMicRmsSampleForSleepSanctuary?.Invoke(rms);
 
             bool zcrInSpeechBand = zcr >= MinSpeechZcr && zcr <= MaxSpeechZcr;
             bool ttsSpeaking = _isTtsSpeakingProbe();

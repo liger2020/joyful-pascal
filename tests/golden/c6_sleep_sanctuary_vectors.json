@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "featureId": "C6",
+  "title": "Bio-Synchronized ASMR Sleep Sanctuary Golden Vectors",
+  "presetHzCases": [
+    { "preset": "Coherent55", "expectedHz": 0.0917, "tolerance": 0.0005 },
+    { "preset": "Relaxed478", "expectedHz": 0.0526, "tolerance": 0.0005 },
+    { "preset": "Box4444", "expectedHz": 0.0625, "tolerance": 0.0005 },
+    { "preset": "GentleDefault", "expectedHz": 0.1200, "tolerance": 0.0005 },
+    { "preset": "AdaptiveBioSync", "expectedHz": 0.0917, "tolerance": 0.0005 }
+  ],
+  "adaptiveBioSyncCases": [
+    {
+      "id": "unavailable_zero_hardware_baseline",
+      "relaxationIndex01": -1.0,
+      "measuredBreathHz": 0.0,
+      "expectedHz": 0.0917,
+      "tolerance": 0.0005
+    },
+    {
+      "id": "tense_scalar_gentle_entry",
+      "relaxationIndex01": 0.0,
+      "measuredBreathHz": 0.0,
+      "expectedHz": 0.1500,
+      "tolerance": 0.001
+    },
+    {
+      "id": "deep_calm_scalar_slow_downshift",
+      "relaxationIndex01": 1.0,
+      "measuredBreathHz": 0.0,
+      "expectedHz": 0.0750,
+      "tolerance": 0.001
+    },
+    {
+      "id": "measured_mic_pacing_downshift_12pct",
+      "relaxationIndex01": -1.0,
+      "measuredBreathHz": 0.20,
+      "expectedHz": 0.1760,
+      "tolerance": 0.001
+    },
+    {
+      "id": "combined_relaxation_and_measured_clamped",
+      "relaxationIndex01": 0.8,
+      "measuredBreathHz": 0.12,
+      "expectedHz": 0.09702,
+      "tolerance": 0.001
+    },
+    {
+      "id": "extreme_low_measured_clamped_floor",
+      "relaxationIndex01": -1.0,
+      "measuredBreathHz": 0.04,
+      "expectedHz": 0.0600,
+      "tolerance": 0.0005
+    },
+    {
+      "id": "extreme_high_measured_clamped_ceiling",
+      "relaxationIndex01": -1.0,
+      "measuredBreathHz": 0.45,
+      "expectedHz": 0.2400,
+      "tolerance": 0.0005
+    }
+  ],
+  "exponentialFadeCases": [
+    { "progress01": 0.0, "expectedGain": 1.0, "tolerance": 0.0001 },
+    { "progress01": 0.25, "expectedGain": 0.35613, "tolerance": 0.002 },
+    { "progress01": 0.50, "expectedGain": 0.11920, "tolerance": 0.002 },
+    { "progress01": 0.75, "expectedGain": 0.03206, "tolerance": 0.002 },
+    { "progress01": 1.0, "expectedGain": 0.0, "tolerance": 0.0001 }
+  ],
+  "stageTimelineCases": [
+    {
+      "id": "inactive_idle",
+      "isActive": false,
+      "timerMinutes": 25,
+      "fadeOutMinutes": 6,
+      "elapsedSeconds": 0.0,
+      "forceFadeNow": false,
+      "expectedStage": "Inactive",
+      "expectedAudioGainMin": 0.0,
+      "expectedAudioGainMax": 0.0,
+      "expectedAsmrLock": false
+    },
+    {
+      "id": "settling_opening",
+      "isActive": true,
+      "timerMinutes": 25,
+      "fadeOutMinutes": 6,
+      "elapsedSeconds": 30.0,
+      "forceFadeNow": false,
+      "expectedStage": "Settling",
+      "expectedAudioGainMin": 0.99,
+      "expectedAudioGainMax": 1.0,
+      "expectedAsmrLock": true
+    },
+    {
+      "id": "mid_breath_entrainment",
+      "isActive": true,
+      "timerMinutes": 25,
+      "fadeOutMinutes": 6,
+      "elapsedSeconds": 600.0,
+      "forceFadeNow": false,
+      "expectedStage": "BreathEntrainment",
+      "expectedAudioGainMin": 0.99,
+      "expectedAudioGainMax": 1.0,
+      "expectedAsmrLock": true
+    },
+    {
+      "id": "sleep_fade_midpoint",
+      "isActive": true,
+      "timerMinutes": 25,
+      "fadeOutMinutes": 6,
+      "elapsedSeconds": 1320.0,
+      "forceFadeNow": false,
+      "expectedStage": "SleepFade",
+      "expectedAudioGainMin": 0.05,
+      "expectedAudioGainMax": 0.30,
+      "expectedAsmrLock": true
+    },
+    {
+      "id": "silent_sleep_zero_chime",
+      "isActive": true,
+      "timerMinutes": 25,
+      "fadeOutMinutes": 6,
+      "elapsedSeconds": 1505.0,
+      "forceFadeNow": false,
+      "expectedStage": "SilentSleep",
+      "expectedAudioGainMin": 0.0,
+      "expectedAudioGainMax": 0.0,
+      "expectedAsmrLock": true
+    }
+  ],
+  "ambientHearthRateLimitCases": [
+    { "lastUpdateMs": 0, "nowMs": 1000, "expectedAllowed": true },
+    { "lastUpdateMs": 1000, "nowMs": 1050, "expectedAllowed": false },
+    { "lastUpdateMs": 1000, "nowMs": 1099, "expectedAllowed": false },
+    { "lastUpdateMs": 1000, "nowMs": 1100, "expectedAllowed": true }
+  ],
+  "hrvNormalizationCases": [
+    { "rmssdMs": -1.0, "heartRateBpm": -1.0, "expectedMin": -1.0, "expectedMax": -1.0 },
+    { "rmssdMs": 20.0, "heartRateBpm": 92.0, "expectedMin": 0.0, "expectedMax": 0.15 },
+    { "rmssdMs": 85.0, "heartRateBpm": 55.0, "expectedMin": 0.80, "expectedMax": 1.0 }
+  ],
+  "invariants": {
+    "minWarmthChannel": 0.82,
+    "maxWarmthChannel": 1.18,
+    "minBreathRateHz": 0.0526,
+    "maxBreathRateHz": 0.30,
+    "maxAmbientHearthHz": 10.0,
+    "persistedBiometricFieldsAllowed": 0
+  }
+}
