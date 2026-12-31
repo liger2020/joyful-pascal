@@ -1,0 +1,50 @@
+{
+  "featureId": "C5",
+  "schemaVersion": 1,
+  "invariants": {
+    "maxCelSafeTintDeviation": 0.18,
+    "minTintChannel": 0.82,
+    "maxTintChannel": 1.18,
+    "minKelvin": 2400.0,
+    "maxKelvin": 9000.0,
+    "asmrMaxWetMix01": 0.08,
+    "asmrMaxRt60Sec": 0.25,
+    "asmrMaxPreDelayMs": 8.0,
+    "asmrMaxEarlyReflGain01": 0.14,
+    "maxWirePayloadBytes": 2048,
+    "maxLanSyncCommandsPerSec": 5
+  },
+  "kelvinTintCases": [
+    { "id": "warm_2700k_full", "kelvin": 2700.0, "strength": 1.0, "expectedR": 1.18, "expectedG": 0.9824, "expectedB": 0.82 },
+    { "id": "neutral_6500k_full", "kelvin": 6500.0, "strength": 1.0, "expectedR": 1.0077, "expectedG": 1.0042, "expectedB": 0.9881 },
+    { "id": "cool_8500k_full", "kelvin": 8500.0, "strength": 1.0, "expectedR": 0.9261, "expectedG": 0.9744, "expectedB": 1.0995 },
+    { "id": "zero_strength_neutral", "kelvin": 2700.0, "strength": 0.0, "expectedR": 1.0, "expectedG": 1.0, "expectedB": 1.0 }
+  ],
+  "chameleonClampCases": [
+    { "id": "extreme_red_clamped", "rawR": 3.5, "rawG": 0.2, "rawB": 0.1, "strength": 1.0, "expectedR": 1.18, "expectedG": 0.82, "expectedB": 0.82 },
+    { "id": "android_wide_ar_narrowed", "rawR": 1.25, "rawG": 1.0, "rawB": 0.75, "strength": 1.0, "expectedR": 1.18, "expectedG": 1.0, "expectedB": 0.82 },
+    { "id": "half_strength_cool", "rawR": 0.70, "rawG": 1.0, "rawB": 1.30, "strength": 0.5, "expectedR": 0.85, "expectedG": 1.0, "expectedB": 1.15 }
+  ],
+  "splatAcousticsCases": [
+    {
+      "id": "cozy_bedroom_normal",
+      "sizeX": 3.2, "sizeY": 2.6, "sizeZ": 3.6,
+      "absorption": 0.55, "wetScale": 1.0, "isAsmr": false,
+      "expectedVolumeM3": 29.952, "expectedRt60Sec": 0.3910, "expectedPreDelayMs": 13.318, "expectedWetMix01": 0.1816, "expectedAsmrClamped": false
+    },
+    {
+      "id": "large_hall_asmr_clamped",
+      "sizeX": 12.0, "sizeY": 6.0, "sizeZ": 10.0,
+      "absorption": 0.30, "wetScale": 1.0, "isAsmr": true,
+      "expectedVolumeM3": 600.0, "expectedRt60Sec": 0.25, "expectedPreDelayMs": 8.0, "expectedWetMix01": 0.08, "expectedAsmrClamped": true
+    }
+  ],
+  "wireRejectCases": [
+    { "id": "reject_pixels_key", "json": "{\"schemaVersion\":1,\"luxNorm\":0.5,\"tintR\":1,\"tintG\":1,\"tintB\":1,\"pixels\":\"AAAA\"}" },
+    { "id": "reject_unicode_escaped_pixels", "json": "{\"schemaVersion\":1,\"luxNorm\":0.5,\"tintR\":1,\"tintG\":1,\"tintB\":1,\"\\u0070ixels\":\"AAAA\"}" },
+    { "id": "reject_unknown_blob_key", "json": "{\"schemaVersion\":1,\"luxNorm\":0.5,\"tintR\":1,\"tintG\":1,\"tintB\":1,\"rawBlob\":\"deadbeef\"}" },
+    { "id": "reject_pcm_key", "json": "{\"schemaVersion\":1,\"luxNorm\":0.5,\"tintR\":1,\"tintG\":1,\"tintB\":1,\"pcm\":[0.1,0.2]}" },
+    { "id": "reject_missing_required_scalars", "json": "{\"schemaVersion\":1}" },
+    { "id": "reject_bad_schema", "json": "{\"schemaVersion\":99,\"luxNorm\":0.5,\"tintR\":1,\"tintG\":1,\"tintB\":1}" }
+  ]
+}

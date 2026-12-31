@@ -71,5 +71,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Feature #9 (U9) Neural SVS 2.0 & Sequential Squad Harmony sub-panel inside Singing card
         public SingingV2UiView SingingV2View;
+
+        // Feature #16 (C5) Digital Twin Reality Lock (+ Chameleon Light & Room Acoustics) inside Environment modal
+        public RealityLockUiView RealityLockView;
     }
 }

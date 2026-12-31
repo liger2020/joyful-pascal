@@ -6,6 +6,14 @@ using UnityEngine.Rendering.Universal;
 
 namespace JoyfulPascal.Miyuki.Core
 {
+    public enum Sh3ExternalTintSlot
+    {
+        Default = 0,
+        MoodWeather = 1,
+        RealityLock = 2,
+        ArEstimate = 3
+    }
+
     /// <summary>
     /// Round 3 (#35 / F6): Dynamic runtime L2 SH3 Irradiance Probe Grid controller ("Lumen Mirror Light").
     /// Samples MiyukiEnvironmentDirector stage bounce SH, cached scene directional/accent lights,
@@ -55,6 +63,8 @@ namespace JoyfulPascal.Miyuki.Core
 
         private Color _externalBounceTint = Color.white;
         private float _externalBounceWeight;
+        private readonly Color[] _slotBounceTints = { Color.white, Color.white, Color.white, Color.white };
+        private readonly float[] _slotBounceWeights = new float[4];
 
         // Reusable zero-alloc scratch arrays for Update()
         private readonly float[] _basisScratch = new float[9];
@@ -176,13 +186,26 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         /// <summary>
-        /// Applies an external ambient color tint (e.g. Chameleon Light or Android ARCore light estimate),
-        /// strictly clamped to +/-18% around neutral white so MToon Anime cel gamut stays clean.
+        /// Applies an external ambient color tint to the default slot, strictly clamped to +/-18%
+        /// around neutral white so MToon Anime cel gamut stays clean.
         /// </summary>
         public void SetExternalBounceTint(Color tint, float weight)
         {
-            _externalBounceTint = LumenMirrorLightMath.ClampExternalBounceTint(tint);
-            _externalBounceWeight = (float.IsNaN(weight) || float.IsInfinity(weight)) ? 0f : Mathf.Clamp01(weight);
+            SetExternalBounceTintSlot(Sh3ExternalTintSlot.Default, tint, weight);
+        }
+
+        /// <summary>
+        /// Feature #16 (C5): Layered external bounce-tint slots so Mood Weather (C14), Reality Lock (C5),
+        /// and AR Light Estimates compose multiplicatively and final-clamp strictly to [0.82, 1.18]
+        /// without clobbering each other.
+        /// </summary>
+        public void SetExternalBounceTintSlot(Sh3ExternalTintSlot slot, Color tint, float weight)
+        {
+            int idx = (int)slot;
+            if (idx < 0 || idx >= _slotBounceTints.Length) idx = 0;
+            _slotBounceTints[idx] = LumenMirrorLightMath.ClampExternalBounceTint(tint);
+            _slotBounceWeights[idx] = (float.IsNaN(weight) || float.IsInfinity(weight)) ? 0f : Mathf.Clamp01(weight);
+            RecomputeComposedExternalBounceTint();
             _dirtyFullRebuild = true;
         }
 
@@ -190,11 +213,48 @@ namespace JoyfulPascal.Miyuki.Core
         {
             if (!arActive)
             {
-                SetExternalBounceTint(Color.white, 0f);
+                SetExternalBounceTintSlot(Sh3ExternalTintSlot.ArEstimate, Color.white, 0f);
                 return;
             }
             float w = Mathf.Clamp01(0.25f + 0.55f * Mathf.Clamp01(luxNormalized));
-            SetExternalBounceTint(arTint, w);
+            SetExternalBounceTintSlot(Sh3ExternalTintSlot.ArEstimate, arTint, w);
+        }
+
+        private void RecomputeComposedExternalBounceTint()
+        {
+            float r = 1f;
+            float g = 1f;
+            float b = 1f;
+            int activeSlots = 0;
+            int singleIdx = -1;
+
+            for (int i = 0; i < _slotBounceTints.Length; i++)
+            {
+                float w = _slotBounceWeights[i];
+                if (w <= 0.0001f) continue;
+                activeSlots++;
+                singleIdx = i;
+                Color weighted = Color.Lerp(Color.white, _slotBounceTints[i], w);
+                r *= weighted.r;
+                g *= weighted.g;
+                b *= weighted.b;
+            }
+
+            if (activeSlots == 0)
+            {
+                _externalBounceTint = Color.white;
+                _externalBounceWeight = 0f;
+            }
+            else if (activeSlots == 1 && singleIdx >= 0)
+            {
+                _externalBounceTint = _slotBounceTints[singleIdx];
+                _externalBounceWeight = _slotBounceWeights[singleIdx];
+            }
+            else
+            {
+                _externalBounceTint = LumenMirrorLightMath.ClampExternalBounceTint(new Color(r, g, b, 1f));
+                _externalBounceWeight = 1f;
+            }
         }
 
         public void MarkAllProbesDirty()

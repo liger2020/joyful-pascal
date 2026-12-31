@@ -368,6 +368,9 @@ class UnityViewportBackend(
   override fun setSleepSanctuaryStateJson(stateJson: String) =
     enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetSleepSanctuaryState(stateJson))
 
+  override fun setRealityLockStateJson(stateJson: String) =
+    enqueueOrSend(UnityCommandEnvelopeBuilder.buildSetRealityLockState(stateJson))
+
   override fun setArDepthSurfaceJson(surfaceJson: String) {
     if (!synchronized(lock) { bridgeReady }) return
     sendTransientIfReady(UnityCommandEnvelopeBuilder.buildSetArDepthSurface(surfaceJson))

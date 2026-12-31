@@ -113,6 +113,8 @@ interface MiyukiViewportBackend {
   fun setMoodWeatherStateJson(stateJson: String) {}
   // Feature #17 (C6): Bio-Synchronized ASMR Sleep Sanctuary breathing & warm dim entrainment
   fun setSleepSanctuaryStateJson(stateJson: String) {}
+  // Feature #16 (C5): Digital Twin Reality Lock (+ Wave 3.1 Chameleon Light)
+  fun setRealityLockStateJson(stateJson: String) {}
   // U7: CPU Motion Matching & ARCore Depth Contact IK
   fun setArDepthSurfaceJson(surfaceJson: String) {}
   fun clearArDepthSurface() {}
@@ -560,6 +562,11 @@ object UnityCommandEnvelopeBuilder {
   fun buildSetSleepSanctuaryState(stateJson: String): String {
     val safeJson = MiyukiBridgeScriptBuilder.sanitizeSleepSanctuaryStateJson(stateJson)
     return buildEnvelope("setSleepSanctuaryState", strArg = safeJson)
+  }
+
+  fun buildSetRealityLockState(stateJson: String): String {
+    val safeJson = MiyukiBridgeScriptBuilder.sanitizeRealityLockStateJson(stateJson)
+    return buildEnvelope("setRealityLockState", strArg = safeJson)
   }
 
   fun buildSetArDepthSurface(surfaceJson: String): String {

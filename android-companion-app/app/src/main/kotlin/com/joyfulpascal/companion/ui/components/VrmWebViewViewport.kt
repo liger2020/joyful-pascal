@@ -1018,6 +1018,22 @@ object MiyukiBridgeScriptBuilder {
     return "window.MiyukiSleepSanctuaryBridge && window.MiyukiSleepSanctuaryBridge.setSleepSanctuaryState($quoted);"
   }
 
+  fun sanitizeRealityLockStateJson(stateJson: String): String {
+    val trimmed = stateJson.trim()
+    if (trimmed.isEmpty() || trimmed.length > 4096 || trimmed.contains('<') || trimmed.contains('>')) {
+      return """{"active":false}"""
+    }
+    val parsed = runCatching { payloadJson.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject
+      ?: return """{"active":false}"""
+    return parsed.toString()
+  }
+
+  fun buildSetRealityLockState(stateJson: String): String {
+    val safeJson = sanitizeRealityLockStateJson(stateJson)
+    val quoted = quote(safeJson).replace("<", "\\u003c").replace(">", "\\u003e")
+    return "window.MiyukiRealityLockBridge && window.MiyukiRealityLockBridge.setRealityLockState($quoted);"
+  }
+
   fun sanitizeArDepthSurfaceJson(surfaceJson: String): String {
     val trimmed = surfaceJson.trim()
     if (trimmed.isEmpty() || trimmed.length > 16384 || trimmed.contains('<') || trimmed.contains('>')) {
@@ -1658,6 +1674,11 @@ class VrmViewportController {
   fun setSleepSanctuaryStateJson(stateJson: String) {
     currentBackend()?.let { it.setSleepSanctuaryStateJson(stateJson); return }
     evalJs(MiyukiBridgeScriptBuilder.buildSetSleepSanctuaryState(stateJson))
+  }
+
+  fun setRealityLockStateJson(stateJson: String) {
+    currentBackend()?.let { it.setRealityLockStateJson(stateJson); return }
+    evalJs(MiyukiBridgeScriptBuilder.buildSetRealityLockState(stateJson))
   }
 
   fun setArDepthSurfaceJson(surfaceJson: String) {

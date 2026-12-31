@@ -481,7 +481,8 @@ class VoiceAndLipSyncManager(
     val utteranceId = "utt_${UUID.randomUUID()}"
     activeUtterances[utteranceId] = UtteranceEntry(clean, utteranceGen, safeBoost, isAsmrActive)
     val queueMode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-    val result = tts?.speak(clean, queueMode, null, utteranceId) ?: TextToSpeech.ERROR
+    val ttsParams = buildTtsAcousticsBundle(isAsmrActive)
+    val result = tts?.speak(clean, queueMode, ttsParams, utteranceId) ?: TextToSpeech.ERROR
     if (result == TextToSpeech.ERROR) {
       activeUtterances.remove(utteranceId)
       if (activeUtterances.isEmpty()) {
@@ -717,6 +718,109 @@ class VoiceAndLipSyncManager(
     }
   }
 
+  private val reverbLock = Any()
+  @Volatile private var activeRoomAcoustics: com.joyfulpascal.companion.ai.RoomAcousticProfile =
+    com.joyfulpascal.companion.ai.RoomAcousticProfile.DRY_OFF
+  @Volatile private var ttsAudioSessionId: Int = 0
+  @Volatile private var reverbUnavailable: Boolean = false
+  private var ttsEnvironmentalReverb: android.media.audiofx.EnvironmentalReverb? = null
+
+  /**
+   * Feature #16 (C5) / Wave 3.1 Whisper-to-Room Acoustics: configures optional Android
+   * EnvironmentalReverb on the TTS voice session, strictly attenuated in Option 1 ASMR mode,
+   * synchronized across threads, releasing native handles on disable, and latching unavailability
+   * cleanly on emulators/Robolectric.
+   */
+  fun setRoomAcousticProfile(profile: com.joyfulpascal.companion.ai.RoomAcousticProfile, isAsmr: Boolean) {
+    val safe = com.joyfulpascal.companion.ai.RealityLockSolver.applyAsmrSafetyClamp(profile, isAsmr)
+    activeRoomAcoustics = safe
+    applyTtsReverbSafe(safe, isAsmr)
+  }
+
+  fun clearRoomAcousticProfile() {
+    activeRoomAcoustics = com.joyfulpascal.companion.ai.RoomAcousticProfile.DRY_OFF
+    releaseTtsReverbLocked()
+  }
+
+  private fun releaseTtsReverbLocked() {
+    synchronized(reverbLock) {
+      val rev = ttsEnvironmentalReverb
+      ttsEnvironmentalReverb = null
+      if (rev != null) {
+        runCatching { rev.enabled = false }
+        runCatching { rev.release() }
+      }
+    }
+  }
+
+  private fun buildTtsAcousticsBundle(isAsmrActive: Boolean): android.os.Bundle? {
+    if (isShutdown || reverbUnavailable) return null
+    val prof = activeRoomAcoustics
+    if (!prof.isActive) return null
+    val attached = applyTtsReverbSafe(prof, isAsmrActive)
+    if (!attached) return null
+    val sid = ttsAudioSessionId
+    if (sid <= 0) return null
+    return runCatching {
+      android.os.Bundle().apply {
+        putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sid)
+      }
+    }.getOrNull()
+  }
+
+  private fun ensureTtsReverbSessionIdLocked(): Int {
+    if (ttsAudioSessionId > 0) return ttsAudioSessionId
+    val generated = runCatching {
+      val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      am?.generateAudioSessionId() ?: AudioManager.ERROR
+    }.getOrDefault(AudioManager.ERROR)
+    if (generated > 0) {
+      ttsAudioSessionId = generated
+    }
+    return ttsAudioSessionId
+  }
+
+  private fun applyTtsReverbSafe(profile: com.joyfulpascal.companion.ai.RoomAcousticProfile, isAsmr: Boolean): Boolean {
+    val safe = com.joyfulpascal.companion.ai.RealityLockSolver.applyAsmrSafetyClamp(profile, isAsmr)
+    synchronized(reverbLock) {
+      if (isShutdown || !safe.isActive) {
+        val rev = ttsEnvironmentalReverb
+        ttsEnvironmentalReverb = null
+        if (rev != null) {
+          runCatching { rev.enabled = false }
+          runCatching { rev.release() }
+        }
+        return false
+      }
+      if (reverbUnavailable) return false
+      val sid = ensureTtsReverbSessionIdLocked()
+      if (sid <= 0) return false
+      return runCatching {
+        val rev = ttsEnvironmentalReverb ?: android.media.audiofx.EnvironmentalReverb(0, sid).also {
+          ttsEnvironmentalReverb = it
+        }
+        val decayMs = (safe.rt60Sec * 1000f).toInt().coerceIn(150, 1650)
+        val reflDelayMs = safe.preDelayMs.toInt().coerceIn(4, 30)
+        val roomMb = (-2400 + (safe.wetMix01 * 2000f).toInt()).coerceIn(-2400, -400).toShort()
+        val reverbMb = (-2000 + (safe.wetMix01 * 1800f).toInt()).coerceIn(-2000, -200).toShort()
+        rev.decayTime = decayMs
+        rev.reflectionsDelay = reflDelayMs
+        rev.roomLevel = roomMb
+        rev.reverbLevel = reverbMb
+        rev.enabled = true
+        true
+      }.getOrElse {
+        reverbUnavailable = true
+        val rev = ttsEnvironmentalReverb
+        ttsEnvironmentalReverb = null
+        if (rev != null) {
+          runCatching { rev.release() }
+        }
+        false
+      }
+    }
+  }
+
   fun stopVoiceListening() {
     isStoppingRecognitionManually = true
     scope.launch(Dispatchers.Main.immediate) {
@@ -755,6 +859,7 @@ class VoiceAndLipSyncManager(
         runCatching { sr.destroy() }
       }
     }
+    releaseTtsReverbLocked()
     runCatching {
       tts?.stop()
       tts?.shutdown()

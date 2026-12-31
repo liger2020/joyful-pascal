@@ -58,6 +58,9 @@ namespace JoyfulPascal.Desktop.Sync
         private readonly object _concertRateGate = new object();
         private readonly Dictionary<string, Queue<long>> _concertCmdRateWindows =
             new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
+        private readonly object _realityLockRateGate = new object();
+        private readonly Dictionary<string, Queue<long>> _realityLockRateWindows =
+            new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _assetTransferLocks =
             new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
 
@@ -104,6 +107,12 @@ namespace JoyfulPascal.Desktop.Sync
         /// </summary>
         public Func<string, string, string> ConcertRemoteCommandHandler { get; set; }
         public Action ConcertRemoteCommandMainThreadCallback { get; set; }
+        /// <summary>
+        /// Feature #16 (C5): Ephemeral RAM-only handler accepting strictly scalar Reality Lock
+        /// ambient light &amp; room volume floats from an authenticated LAN peer (zero pixels/audio).
+        /// </summary>
+        public Func<string, string, string> RealityLockReceiveHandler { get; set; }
+        public Action RealityLockChangedMainThreadCallback { get; set; }
 
         public int ActivePeerCount
         {
@@ -315,6 +324,7 @@ namespace JoyfulPascal.Desktop.Sync
             if (changed)
             {
                 lock (_concertRateGate) _concertCmdRateWindows.Remove(peerId);
+                lock (_realityLockRateGate) _realityLockRateWindows.Remove(peerId);
             }
             CancelSessionsSafe(toCancel);
             if (shouldStop) StopMeshListener("All paired peers revoked.");
@@ -1205,6 +1215,48 @@ namespace JoyfulPascal.Desktop.Sync
                             if (notify != null) _mainThreadQueue.Enqueue(notify);
                         }
                     }
+                    else if (kind == LanMeshProtocol.WireKindRealityLockSyncReq)
+                    {
+                        if (Encoding.UTF8.GetByteCount(frameRaw ?? string.Empty) > LanMeshProtocol.MaxRealityLockJsonBytes * 2)
+                        {
+                            break;
+                        }
+                        if (!LanMeshProtocol.TryDecryptV3Frame(
+                            fDict, encKey, macKey, kind, peerId, _clock.UtcNowMs, sessionSeenNonces,
+                            out string remoteRlJson, out _, expectedRole: LanMeshProtocol.MeshRoleClientToServer))
+                        {
+                            break;
+                        }
+                        if (Encoding.UTF8.GetByteCount(remoteRlJson ?? string.Empty) > LanMeshProtocol.MaxRealityLockJsonBytes)
+                        {
+                            break;
+                        }
+                        if (!IsPeerSessionStillAuthorized(peerId, sessionLtkB64, out _)) break;
+
+                        bool allowed = TryConsumeRealityLockRateSlot(peerId, _clock.UtcNowMs);
+                        string ackJson;
+                        if (!allowed)
+                        {
+                            ackJson = "{\"accepted\":false,\"error\":\"Rate limit exceeded (<= 5/sec).\"}";
+                        }
+                        else
+                        {
+                            Func<string, string, string> rlHandler = RealityLockReceiveHandler;
+                            ackJson = rlHandler != null
+                                ? rlHandler(peerId, remoteRlJson)
+                                : "{\"accepted\":false,\"error\":\"Reality Lock service unavailable.\"}";
+                        }
+
+                        Dictionary<string, object> rlResFrame = LanMeshProtocol.EncryptV3Frame(
+                            encKey, macKey, LanMeshProtocol.WireKindRealityLockSyncRes, peerId, _clock.UtcNowMs,
+                            ackJson ?? "{\"accepted\":false}", LanMeshProtocol.MeshRoleServerToClient);
+                        await LanSyncCrypto.WriteFramedUtf8Async(stream, MiniJson.Serialize(rlResFrame, false), sessionCts.Token).ConfigureAwait(false);
+                        if (allowed)
+                        {
+                            Action notify = RealityLockChangedMainThreadCallback;
+                            if (notify != null) _mainThreadQueue.Enqueue(notify);
+                        }
+                    }
                     else
                     {
                         break;
@@ -1250,6 +1302,30 @@ namespace JoyfulPascal.Desktop.Sync
                     q.Dequeue();
                 }
                 if (q.Count >= LiveConcertSolver.MaxRemoteCommandsPerSecond)
+                {
+                    return false;
+                }
+                q.Enqueue(nowUtcMs);
+                return true;
+            }
+        }
+
+        private bool TryConsumeRealityLockRateSlot(string peerId, long nowUtcMs)
+        {
+            if (string.IsNullOrEmpty(peerId)) return false;
+            lock (_realityLockRateGate)
+            {
+                if (!_realityLockRateWindows.TryGetValue(peerId, out Queue<long> q))
+                {
+                    q = new Queue<long>(RealityLockSolver.MaxLanSyncCommandsPerSec + 2);
+                    _realityLockRateWindows[peerId] = q;
+                }
+                long cutoff = nowUtcMs - 1000L;
+                while (q.Count > 0 && q.Peek() < cutoff)
+                {
+                    q.Dequeue();
+                }
+                if (q.Count >= RealityLockSolver.MaxLanSyncCommandsPerSec)
                 {
                     return false;
                 }

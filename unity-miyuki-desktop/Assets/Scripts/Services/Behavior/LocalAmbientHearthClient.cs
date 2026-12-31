@@ -288,6 +288,117 @@ namespace JoyfulPascal.Desktop.Behavior
             }
         }
 
+        /// <summary>
+        /// Feature #16 (C5): Sends opt-in Digital Twin Reality Lock ambient color &amp; Kelvin sync
+        /// over the exact same RFC-1918 HTTPS, redirectLimit=0, SHA-256 certificate-pinned,
+        /// &lt;= 10 Hz rate-limited local bridge channel shared with C2, C6, and C3.
+        /// </summary>
+        public bool TrySendRealityLockAmbient(
+            bool enabled,
+            string rawHost,
+            int port,
+            string pinnedCertSha256,
+            Color clampedTint,
+            float kelvin,
+            float brightness01,
+            double nowEpochSec,
+            out string status)
+        {
+            if (_disposed || !enabled)
+            {
+                status = "Reality Lock Hearth Off";
+                LastStatus = status;
+                return false;
+            }
+
+            if (!double.IsFinite(nowEpochSec))
+            {
+                status = "Invalid clock timestamp";
+                return false;
+            }
+
+            if (double.IsFinite(_lastSentEpochSec) && nowEpochSec >= _lastSentEpochSec && nowEpochSec - _lastSentEpochSec < 0.15)
+            {
+                status = "Rate-limited (<= 6 Hz)";
+                return false;
+            }
+
+            if (!TryBuildValidatedHttpsUrl(rawHost, port, out string url, out string err))
+            {
+                status = err;
+                LastStatus = status;
+                return false;
+            }
+
+            if (!FlowGuardianPreferences.TryNormalizeSha256Pin(pinnedCertSha256, out string normPin))
+            {
+                status = "Blocked: malformed SHA-256 certificate pin (expected 64 hex chars).";
+                LastStatus = status;
+                return false;
+            }
+
+            Color safe = LumenMirrorLightMath.ClampExternalBounceTint(clampedTint);
+            int r = Math.Clamp((int)MathF.Round(safe.r / 1.18f * 255f), 0, 255);
+            int g = Math.Clamp((int)MathF.Round(safe.g / 1.18f * 255f), 0, 255);
+            int b = Math.Clamp((int)MathF.Round(safe.b / 1.18f * 255f), 0, 255);
+            int k = Math.Clamp((int)MathF.Round(RealityLockSolver.SafeClamp(kelvin, RealityLockSolver.MinKelvin, RealityLockSolver.MaxKelvin, RealityLockSolver.NeutralKelvin)), 2400, 9000);
+            float bri = RealityLockSolver.SafeClamp(brightness01, 0.12f, 0.95f, 0.55f);
+
+            string json = string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"mode\":\"reality_lock\",\"r\":{0},\"g\":{1},\"b\":{2},\"kelvin\":{3},\"brightness\":{4:0.###}}}",
+                r, g, b, k, bri);
+
+            if (_transportOverride != null)
+            {
+                bool ok = _transportOverride(url, json, normPin);
+                if (ok) _lastSentEpochSec = nowEpochSec;
+                status = ok ? $"Hearth Reality Lock {k}K RGB({r},{g},{b})" : "Local Hearth bridge unreachable";
+                LastStatus = status;
+                return ok;
+            }
+
+            PollCompletedRequest();
+            if (_inFlightRequest != null)
+            {
+                status = "Hearth request in flight";
+                return false;
+            }
+
+            UnityWebRequest req = null;
+            try
+            {
+                byte[] body = Encoding.UTF8.GetBytes(json);
+                req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
+                {
+                    uploadHandler = new UploadHandlerRaw(body),
+                    downloadHandler = new DownloadHandlerBuffer(),
+                    timeout = 2,
+                    redirectLimit = 0
+                };
+                req.SetRequestHeader("Content-Type", "application/json");
+                if (!string.IsNullOrEmpty(normPin))
+                {
+                    req.certificateHandler = new PinnedSha256CertHandler(normPin);
+                    req.disposeCertificateHandlerOnDispose = true;
+                }
+                req.SendWebRequest();
+                _inFlightRequest = req;
+                req = null;
+                _lastSentEpochSec = nowEpochSec;
+                status = $"Hearth Reality Lock {k}K RGB({r},{g},{b})";
+                LastStatus = status;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                req?.Dispose();
+                status = $"Reality Lock Hearth error: {ex.Message}";
+                LastStatus = status;
+                return false;
+            }
+        }
+
         public void PollCompletedRequest()
         {
             if (_inFlightRequest != null && _inFlightRequest.isDone)

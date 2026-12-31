@@ -239,6 +239,12 @@ export const viewerState = {
   onWeatherPresetChangedFn: null,
   onMoodWeatherArOrThermalChangedFn: null,
 
+  // C5 Digital Twin Reality Lock (+ Chameleon Light) state
+  realityLockActive: false,
+  realityLockWeight: 0.0,
+  realityLockBounceTint: [1.0, 1.0, 1.0],
+  gaussianSplatBoundsSize: [3.8, 2.8, 4.0],
+
   // U7 ARCore Depth Occlusion & Surface Contact IK state
   arDepthOcclusion: { enabled: false, texture: null },
   onArDepthModeChangedFn: null,

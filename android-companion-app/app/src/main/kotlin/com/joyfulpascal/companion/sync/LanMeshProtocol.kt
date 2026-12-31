@@ -98,6 +98,9 @@ object LanMeshProtocol {
   const val KIND_CONCERT_REMOTE_REQ = "CONCERT_REMOTE_CMD_REQ"
   const val KIND_CONCERT_REMOTE_RES = "CONCERT_REMOTE_CMD_RES"
   const val MAX_CONCERT_REMOTE_JSON_BYTES = 4 * 1024
+  const val KIND_REALITY_LOCK_SYNC_REQ = "REALITY_LOCK_SYNC_REQ"
+  const val KIND_REALITY_LOCK_SYNC_RES = "REALITY_LOCK_SYNC_RES"
+  const val MAX_REALITY_LOCK_JSON_BYTES = 2 * 1024
   const val KIND_MESH_ERROR = "MESH_ERROR"
 
   const val ASSET_PHOTO_DIARY = "photo_diary"
@@ -687,6 +690,54 @@ class LanMeshSyncClient(
         ).getOrThrow()
         require(ackPlain.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_SLEEP_BIO_JSON_BYTES) {
           "Remote sleep scalar ack exceeded 4 KB cap."
+        }
+        ackPlain
+      }
+    }
+  }
+
+  /**
+   * Feature #16 (C5): Pushes strictly scalar Reality Lock ambient light &amp; room-volume floats
+   * (&lt;= 2 KB, zero camera pixels, zero audio PCM) to paired Desktop over encrypted v3 LAN Mesh.
+   */
+  suspend fun pushEphemeralRealityLockScalarsToPeer(
+    peer: PairedLanPeerRecord,
+    scalarWireJson: String,
+    nowUtcMs: Long = System.currentTimeMillis()
+  ): Result<String> = withContext(ioDispatcher) {
+    runCatching {
+      require(!peer.revoked) { "Paired peer '${peer.peerId}' has been revoked." }
+      require(LanMeshProtocol.isSafePeerId(peer.peerId)) { "Invalid peerId." }
+      require(scalarWireJson.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_REALITY_LOCK_JSON_BYTES) {
+        "Reality Lock scalar payload exceeded 2 KB cap."
+      }
+      val addr = LanIpValidator.resolveLiteralInetAddressOrNull(peer.lastKnownHost)
+        ?: throw SecurityException("Blocked non-private LAN host '${peer.lastKnownHost}'.")
+      require(peer.lastKnownPort in 1..65535) { "Invalid mesh port ${peer.lastKnownPort}." }
+      val ltk = Base64.getDecoder().decode(peer.longTermKeyB64)
+      require(ltk.size == 32) { "Invalid long-term peer key length." }
+
+      Socket().use { socket ->
+        socket.connect(InetSocketAddress(addr, peer.lastKnownPort), connectTimeoutMs)
+        socket.soTimeout = readTimeoutMs
+        val out = socket.getOutputStream()
+        val inp = socket.getInputStream()
+
+        val keys = performClientHandshake(inp, out, peer.peerId, ltk, nowUtcMs)
+        val seenNonces = HashSet<String>()
+        val reqFrame = LanMeshProtocol.encryptV3Frame(
+          keys.encKey, keys.macKey, LanMeshProtocol.KIND_REALITY_LOCK_SYNC_REQ, peer.peerId, nowUtcMs,
+          scalarWireJson, LanMeshProtocol.ROLE_CLIENT_TO_SERVER
+        )
+        LanSyncCrypto.writeFramedUtf8(out, reqFrame)
+
+        val resRaw = LanSyncCrypto.readFramedUtf8(inp)
+        val ackPlain = LanMeshProtocol.decryptV3Frame(
+          resRaw, keys.encKey, keys.macKey, LanMeshProtocol.KIND_REALITY_LOCK_SYNC_RES, peer.peerId, nowUtcMs,
+          seenNonces, expectedRole = LanMeshProtocol.ROLE_SERVER_TO_CLIENT
+        ).getOrThrow()
+        require(ackPlain.toByteArray(Charsets.UTF_8).size <= LanMeshProtocol.MAX_REALITY_LOCK_JSON_BYTES) {
+          "Remote Reality Lock ack exceeded 2 KB cap."
         }
         ackPlain
       }

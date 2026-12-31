@@ -1273,6 +1273,30 @@ export function applySplatData(data) {
   viewerState.gaussianSplatRoomColor = data.roomColor
     ? data.roomColor.clone()
     : computeOpacityWeightedRoomColor(data.colors, count);
+  if (data.positions && data.positions.length >= 3) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    const stride = Math.max(1, Math.floor(count / 512));
+    for (let i = 0; i < count; i += stride) {
+      const px = data.positions[i * 3];
+      const py = data.positions[i * 3 + 1];
+      const pz = data.positions[i * 3 + 2];
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) continue;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (pz < minZ) minZ = pz;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+      if (pz > maxZ) maxZ = pz;
+    }
+    if (Number.isFinite(minX) && maxX > minX) {
+      viewerState.gaussianSplatBoundsSize = [
+        Math.max(1.5, Math.min(30.0, maxX - minX)),
+        Math.max(1.8, Math.min(12.0, maxY - minY)),
+        Math.max(1.5, Math.min(30.0, maxZ - minZ)),
+      ];
+    }
+  }
 
   if (viewerState.gaussianSplatGroup && sortState.mesh && sortState.mesh.parent !== viewerState.gaussianSplatGroup) {
     viewerState.gaussianSplatGroup.add(sortState.mesh);

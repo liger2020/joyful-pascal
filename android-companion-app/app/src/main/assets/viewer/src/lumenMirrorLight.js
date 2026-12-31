@@ -289,6 +289,10 @@ export function refreshLumenMirrorLighting() {
     const mt = viewerState.moodWeatherBounceTint;
     extTint = clampExternalBounceTint([extTint[0] * mt[0], extTint[1] * mt[1], extTint[2] * mt[2]], 0.18);
   }
+  if (viewerState.realityLockActive && Array.isArray(viewerState.realityLockBounceTint) && viewerState.realityLockBounceTint.length >= 3) {
+    const rl = viewerState.realityLockBounceTint;
+    extTint = clampExternalBounceTint([extTint[0] * rl[0], extTint[1] * rl[1], extTint[2] * rl[2]], 0.18);
+  }
 
   const lights = [
     { dir: [0, 1, 0], color: [pal.sky[0] * extTint[0] * 0.45, pal.sky[1] * extTint[1] * 0.45, pal.sky[2] * extTint[2] * 0.45] },

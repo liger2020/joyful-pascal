@@ -17,7 +17,7 @@ namespace JoyfulPascal.Desktop.Desktop
     /// blocks sensitive window titles and self-process windows before touching GDI,
     /// and encodes JPEG + 8x8 luma grid + 64-bit dHash strictly in RAM.
     /// </summary>
-    public sealed class Win32ScreenCaptureProvider : IScreenCaptureProvider, IForegroundWindowMetadataProvider
+    public sealed class Win32ScreenCaptureProvider : IScreenCaptureProvider, IForegroundWindowMetadataProvider, IAmbientScreenColorProbe
     {
         public delegate ScreenCaptureFrame ScreenCaptureOverrideDelegate(
             ScreenCaptureMode mode,
@@ -453,6 +453,131 @@ namespace JoyfulPascal.Desktop.Desktop
             }
         }
 
+        /// <summary>
+        /// Feature #16 (C5): RAM-only 16x9 border average RGB probe for Wave 3.1 Chameleon Light.
+        /// Strictly privacy-filtered before touching GDI; encodes zero JPEGs and writes zero pixels to disk.
+        /// </summary>
+        public bool TrySampleMonitorAmbientRgb(out float r01, out float g01, out float b01, out float lux01, out string reason)
+        {
+            r01 = 1f;
+            g01 = 1f;
+            b01 = 1f;
+            lux01 = 0.5f;
+            reason = string.Empty;
+
+            if (_disposed)
+            {
+                reason = "Screen capture provider is disposed.";
+                return false;
+            }
+
+            uint selfPid = NativeMethods.GetCurrentProcessId();
+            if (!TryResolveSourceRect(ScreenCaptureMode.PrimaryMonitor, IntPtr.Zero, out RECT srcRect, out string rectErr))
+            {
+                reason = rectErr;
+                return false;
+            }
+
+            if (TryFindSensitiveVisibleWindowInRect(srcRect, selfPid, out string privacyReason))
+            {
+                reason = privacyReason;
+                return false;
+            }
+
+            int srcW = srcRect.Right - srcRect.Left;
+            int srcH = srcRect.Bottom - srcRect.Top;
+            if (srcW < 16 || srcH < 16)
+            {
+                reason = "Monitor rect too small.";
+                return false;
+            }
+
+            const int sampleW = 16;
+            const int sampleH = 9;
+            IntPtr screenDc = IntPtr.Zero;
+            IntPtr memDc = IntPtr.Zero;
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr prevObj = IntPtr.Zero;
+            bool hasSelectedObj = false;
+
+            try
+            {
+                screenDc = NativeMethods.GetDC(IntPtr.Zero);
+                if (screenDc == IntPtr.Zero) { reason = "GetDC returned null."; return false; }
+                memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                if (memDc == IntPtr.Zero) { reason = "CreateCompatibleDC returned null."; return false; }
+                hBitmap = NativeMethods.CreateCompatibleBitmap(screenDc, sampleW, sampleH);
+                if (hBitmap == IntPtr.Zero) { reason = "CreateCompatibleBitmap returned null."; return false; }
+                prevObj = NativeMethods.SelectObject(memDc, hBitmap);
+                if (prevObj == IntPtr.Zero) { reason = "SelectObject failed."; return false; }
+                hasSelectedObj = true;
+
+                NativeMethods.SetStretchBltMode(memDc, HalftoneStretchMode);
+                if (!NativeMethods.StretchBlt(memDc, 0, 0, sampleW, sampleH, screenDc, srcRect.Left, srcRect.Top, srcW, srcH, SrcCopy))
+                {
+                    reason = "StretchBlt failed.";
+                    return false;
+                }
+
+                NativeMethods.SelectObject(memDc, prevObj);
+                hasSelectedObj = false;
+
+                var bmi = new BITMAPINFO
+                {
+                    bmiHeader = new BITMAPINFOHEADER
+                    {
+                        biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                        biWidth = sampleW,
+                        biHeight = sampleH,
+                        biPlanes = 1,
+                        biBitCount = 32,
+                        biCompression = BiRgb,
+                        biSizeImage = (uint)(sampleW * sampleH * 4)
+                    },
+                    bmiColors = 0u
+                };
+
+                byte[] bgra = new byte[sampleW * sampleH * 4];
+                if (NativeMethods.GetDIBits(screenDc, hBitmap, 0u, (uint)sampleH, bgra, ref bmi, DibRgbColors) <= 0)
+                {
+                    reason = "GetDIBits failed.";
+                    return false;
+                }
+
+                double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                int count = 0;
+                for (int y = 0; y < sampleH; y++)
+                {
+                    for (int x = 0; x < sampleW; x++)
+                    {
+                        if (x == 0 || x == sampleW - 1 || y == 0 || y == sampleH - 1)
+                        {
+                            int idx = (y * sampleW + x) * 4;
+                            sumB += bgra[idx] / 255.0;
+                            sumG += bgra[idx + 1] / 255.0;
+                            sumR += bgra[idx + 2] / 255.0;
+                            count++;
+                        }
+                    }
+                }
+                Array.Clear(bgra, 0, bgra.Length);
+
+                if (count <= 0) { reason = "Empty border sample."; return false; }
+                r01 = Mathf.Clamp01((float)(sumR / count));
+                g01 = Mathf.Clamp01((float)(sumG / count));
+                b01 = Mathf.Clamp01((float)(sumB / count));
+                lux01 = Mathf.Clamp01(0.2126f * r01 + 0.7152f * g01 + 0.0722f * b01);
+                return true;
+            }
+            finally
+            {
+                if (hasSelectedObj && memDc != IntPtr.Zero && prevObj != IntPtr.Zero) NativeMethods.SelectObject(memDc, prevObj);
+                if (hBitmap != IntPtr.Zero) NativeMethods.DeleteObject(hBitmap);
+                if (memDc != IntPtr.Zero) NativeMethods.DeleteDC(memDc);
+                if (screenDc != IntPtr.Zero) NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
         private static bool TryResolveSourceRect(ScreenCaptureMode mode, IntPtr fgHwnd, out RECT clamped, out string error)
         {
             clamped = default;
@@ -865,6 +990,7 @@ namespace JoyfulPascal.Desktop.Desktop
         private readonly ScreenCaptureOverrideDelegate _captureOverride;
         private readonly Func<string> _foregroundTitleOverride;
         private readonly Func<ScreenCaptureMode, IReadOnlyList<(string Title, string ProcessName, bool IsProtectedProcess)>> _visibleWindowsOverride;
+        private readonly Func<(bool Ok, float R, float G, float B, float Lux, string Reason)> _ambientRgbOverride;
 
         public Win32ScreenCaptureProvider()
         {
@@ -873,11 +999,13 @@ namespace JoyfulPascal.Desktop.Desktop
         public Win32ScreenCaptureProvider(
             ScreenCaptureOverrideDelegate captureOverride,
             Func<string> foregroundTitleOverride = null,
-            Func<ScreenCaptureMode, IReadOnlyList<(string Title, string ProcessName, bool IsProtectedProcess)>> visibleWindowsOverride = null)
+            Func<ScreenCaptureMode, IReadOnlyList<(string Title, string ProcessName, bool IsProtectedProcess)>> visibleWindowsOverride = null,
+            Func<(bool Ok, float R, float G, float B, float Lux, string Reason)> ambientRgbOverride = null)
         {
             _captureOverride = captureOverride;
             _foregroundTitleOverride = foregroundTitleOverride;
             _visibleWindowsOverride = visibleWindowsOverride;
+            _ambientRgbOverride = ambientRgbOverride;
         }
 
         public bool IsSupported => !_disposed && _captureOverride != null;
@@ -982,6 +1110,47 @@ namespace JoyfulPascal.Desktop.Desktop
             if (string.IsNullOrEmpty(fgTitle)) return false;
             title = fgTitle;
             return true;
+        }
+
+        public bool TrySampleMonitorAmbientRgb(out float r01, out float g01, out float b01, out float lux01, out string reason)
+        {
+            r01 = 1f;
+            g01 = 1f;
+            b01 = 1f;
+            lux01 = 0.5f;
+            reason = string.Empty;
+            if (_disposed)
+            {
+                reason = "Screen capture provider is disposed.";
+                return false;
+            }
+            string fgTitle = GetForegroundWindowTitle();
+            if (WatchAlongPrivacyFilter.TryMatchSensitiveToken(fgTitle, out string token))
+            {
+                reason = $"Blocked sensitive window title ({token}).";
+                return false;
+            }
+            if (_visibleWindowsOverride != null)
+            {
+                var visible = _visibleWindowsOverride(ScreenCaptureMode.PrimaryMonitor);
+                if (WatchAlongPrivacyFilter.TryEvaluateMonitorPrivacy(visible, out string monitorReason))
+                {
+                    reason = monitorReason;
+                    return false;
+                }
+            }
+            if (_ambientRgbOverride != null)
+            {
+                var res = _ambientRgbOverride();
+                r01 = res.R;
+                g01 = res.G;
+                b01 = res.B;
+                lux01 = res.Lux;
+                reason = res.Reason ?? string.Empty;
+                return res.Ok;
+            }
+            reason = "Win32 ambient border RGB probe is only active in Windows standalone builds.";
+            return false;
         }
 
         public void Dispose()

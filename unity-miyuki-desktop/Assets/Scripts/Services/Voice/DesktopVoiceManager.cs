@@ -78,6 +78,8 @@ namespace JoyfulPascal.Desktop.Voice
         private bool _isSpatialAsmrMode;
         private GameObject _voiceEmitterGo;
         private MiyukiBinauralAsmrFilter _binauralFilter;
+        private MiyukiRoomAcousticsFilter _roomAcousticsFilter;
+        private RoomAcousticProfile _activeRoomAcousticsProfile = RoomAcousticProfile.DryOff;
         private float _cadenceTimer;
         private float _sapiElapsed;
         private float _preUtteranceBreathRemaining;
@@ -246,6 +248,17 @@ namespace JoyfulPascal.Desktop.Voice
             _eventBus.Subscribe<FullscreenDndChangedEvent>(HandleFullscreenDndChanged);
             _eventBus.Subscribe<SettingsUpdatedEvent>(HandleSettingsUpdated);
             _initialized = true;
+
+            if (_activeRoomAcousticsProfile.IsActive)
+            {
+                EnsureBinauralFilterComponent();
+                EnsureRoomAcousticsFilterComponent();
+                if (_roomAcousticsFilter != null)
+                {
+                    _roomAcousticsFilter.ApplyProfile(in _activeRoomAcousticsProfile, _isSpatialAsmrMode);
+                    _roomAcousticsFilter.enabled = _roomAcousticsFilter.FilterEnabled;
+                }
+            }
         }
 
         public void Tick(float deltaTime)
@@ -296,6 +309,7 @@ namespace JoyfulPascal.Desktop.Voice
                 else UnityEngine.Object.DestroyImmediate(_voiceEmitterGo);
                 _voiceEmitterGo = null;
                 _binauralFilter = null;
+                _roomAcousticsFilter = null;
                 if (_injectedAudioSource == null) _audioSource = null;
             }
             if (_ownsVoiceProvider)
@@ -375,6 +389,65 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 _binauralFilter.FilterEnabled = _isSpatialAsmrMode;
                 _binauralFilter.enabled = _isSpatialAsmrMode;
+            }
+            if (_roomAcousticsFilter != null)
+            {
+                _roomAcousticsFilter.ApplyProfile(in _activeRoomAcousticsProfile, _isSpatialAsmrMode);
+                _roomAcousticsFilter.enabled = _roomAcousticsFilter.FilterEnabled;
+            }
+        }
+
+        /// <summary>
+        /// Feature #16 (C5) / Wave 3.1 Whisper-to-Room Acoustics: configures the managed room-acoustics
+        /// DSP filter downstream of MiyukiBinauralAsmrFilter, strictly enforcing the Option 1 ASMR
+        /// intimate ceiling so binaural ITD/head-shadow cues remain sharp.
+        /// </summary>
+        public void ApplyRoomAcousticsProfile(in RoomAcousticProfile profile, bool isAsmrActive)
+        {
+            _activeRoomAcousticsProfile = profile;
+            if (!profile.IsActive)
+            {
+                if (_roomAcousticsFilter != null)
+                {
+                    _roomAcousticsFilter.DisableAndClear();
+                    _roomAcousticsFilter.enabled = false;
+                }
+                return;
+            }
+            if (!_initialized && _injectedAudioSource == null) return;
+            EnsureAudioSource();
+            EnsureBinauralFilterComponent();
+            EnsureRoomAcousticsFilterComponent();
+            if (_roomAcousticsFilter != null)
+            {
+                bool asmr = isAsmrActive || _isSpatialAsmrMode;
+                _roomAcousticsFilter.ApplyProfile(in profile, asmr);
+                _roomAcousticsFilter.enabled = _roomAcousticsFilter.FilterEnabled;
+            }
+        }
+
+        public void ClearRoomAcousticsProfile()
+        {
+            _activeRoomAcousticsProfile = RoomAcousticProfile.DryOff;
+            if (_roomAcousticsFilter != null)
+            {
+                _roomAcousticsFilter.DisableAndClear();
+                _roomAcousticsFilter.enabled = false;
+            }
+        }
+
+        public MiyukiRoomAcousticsFilter RoomAcousticsFilter => _roomAcousticsFilter;
+
+        private void EnsureRoomAcousticsFilterComponent()
+        {
+            if (_audioSource == null) return;
+            if (_roomAcousticsFilter == null || _roomAcousticsFilter.gameObject != _audioSource.gameObject)
+            {
+                _roomAcousticsFilter = _audioSource.gameObject.GetComponent<MiyukiRoomAcousticsFilter>();
+                if (_roomAcousticsFilter == null)
+                {
+                    _roomAcousticsFilter = _audioSource.gameObject.AddComponent<MiyukiRoomAcousticsFilter>();
+                }
             }
         }
 

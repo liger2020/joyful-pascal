@@ -107,6 +107,7 @@ namespace JoyfulPascal.Desktop
         public SleepSanctuaryService SleepSanctuaryService { get; private set; }
         public LiveConcertDirectorService LiveConcertService { get; private set; }
         public BilingualTheaterService BilingualTheaterService { get; private set; }
+        public RealityLockService RealityLockService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -169,6 +170,7 @@ namespace JoyfulPascal.Desktop
             SleepSanctuaryService?.Tick(dt);
             LiveConcertService?.Tick(dt);
             BilingualTheaterService?.Tick(dt);
+            RealityLockService?.Tick(dt);
         }
 
         private void OnApplicationPause(bool paused)
@@ -176,6 +178,7 @@ namespace JoyfulPascal.Desktop
             if (paused)
             {
                 SleepSanctuaryService?.OnHostPaused();
+                RealityLockService?.OnHostPaused();
             }
         }
 
@@ -530,6 +533,19 @@ namespace JoyfulPascal.Desktop
                 isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
             LanMeshSyncService.ConcertRemoteCommandHandler = (peerId, cmdJson) => LiveConcertService.HandleRemoteCommandJson(peerId, cmdJson);
             LanMeshSyncService.ConcertRemoteCommandMainThreadCallback = () => LiveConcertService.Tick(0f);
+            RealityLockService = new RealityLockService(
+                Storage as IRealityLockStorage,
+                bridge,
+                VoiceManager,
+                ScreenCaptureProvider as IAmbientScreenColorProbe,
+                ambientHearth: _sharedAmbientHearth,
+                hearthConfigProvider: () => FlowGuardianService != null ? FlowGuardianService.GetPreferencesSnapshot() : null,
+                eventBus: eventBus,
+                clock: clock,
+                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
+                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
+            LanMeshSyncService.RealityLockReceiveHandler = (peerId, rlJson) => RealityLockService.ReceiveEphemeralLanScalarJson(peerId, rlJson);
+            LanMeshSyncService.RealityLockChangedMainThreadCallback = () => RealityLockService.Tick(0f);
             McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
             PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
             RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
@@ -613,6 +629,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(SleepSanctuaryService);
             Context.RegisterService(LiveConcertService);
             Context.RegisterService(BilingualTheaterService);
+            Context.RegisterService(RealityLockService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -825,6 +842,8 @@ namespace JoyfulPascal.Desktop
                 LanMeshSyncService.SleepBioChangedMainThreadCallback = null;
                 LanMeshSyncService.ConcertRemoteCommandHandler = null;
                 LanMeshSyncService.ConcertRemoteCommandMainThreadCallback = null;
+                LanMeshSyncService.RealityLockReceiveHandler = null;
+                LanMeshSyncService.RealityLockChangedMainThreadCallback = null;
             }
             if (FullDuplexVoiceService != null)
             {
@@ -855,6 +874,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(TactileReactionService);
             DisposeSafe(AudioStemRoutingService);
             DisposeSafe(BilingualTheaterService);
+            DisposeSafe(RealityLockService);
             DisposeSafe(LiveConcertService);
             DisposeSafe(_sharedAmbientHearth);
             _sharedAmbientHearth = null;

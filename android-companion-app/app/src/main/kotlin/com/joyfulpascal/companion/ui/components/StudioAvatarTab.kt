@@ -42,11 +42,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.joyfulpascal.companion.ai.ChameleonLightSource
+import com.joyfulpascal.companion.ai.RoomAcousticPreset
 import com.joyfulpascal.companion.data.CompanionSettings
 import com.joyfulpascal.companion.data.LookDevShaderLabProfile
 import com.joyfulpascal.companion.ui.main.CompanionUiState
 import com.joyfulpascal.companion.ui.main.LookDevLabUiState
 import com.joyfulpascal.companion.ui.main.MoodWeatherUiState
+import com.joyfulpascal.companion.ui.main.RealityLockUiState
 import com.joyfulpascal.companion.ui.main.WardrobeStudioUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
 import com.joyfulpascal.companion.ui.theme.MintAccent
@@ -94,7 +97,15 @@ fun StudioAvatarTab(
   onToggleMoodWeatherAuto: (Boolean) -> Unit = {},
   onToggleMoodWeatherLock: (Boolean) -> Unit = {},
   onPreviewMoodAtmosphere: (String) -> Unit = {},
-  onMoodWeatherIntensityChanged: (Float) -> Unit = {}
+  onMoodWeatherIntensityChanged: (Float) -> Unit = {},
+  realityLockState: RealityLockUiState = RealityLockUiState(),
+  onToggleRealityLockMaster: (Boolean) -> Unit = {},
+  onSelectRealityLockLightSource: (ChameleonLightSource) -> Unit = {},
+  onRealityLockStrengthChanged: (Float) -> Unit = {},
+  onRealityLockKelvinChanged: (Float) -> Unit = {},
+  onSelectRealityLockAcousticPreset: (RoomAcousticPreset) -> Unit = {},
+  onRealityLockWetScaleChanged: (Float) -> Unit = {},
+  onToggleRealityLockLanSync: (Boolean) -> Unit = {}
 ) {
   val props = state.settings.bodyProportions
 
@@ -357,6 +368,17 @@ fun StudioAvatarTab(
           valueRange = 0f..1f
         )
       }
+
+      StudioRealityLockCard(
+        uiState = realityLockState,
+        onToggleMaster = onToggleRealityLockMaster,
+        onSelectLightSource = onSelectRealityLockLightSource,
+        onStrengthChanged = onRealityLockStrengthChanged,
+        onManualKelvinChanged = onRealityLockKelvinChanged,
+        onSelectAcousticPreset = onSelectRealityLockAcousticPreset,
+        onWetScaleChanged = onRealityLockWetScaleChanged,
+        onToggleLanScalarSync = onToggleRealityLockLanSync
+      )
 
       Row(
         modifier = Modifier.fillMaxWidth(),

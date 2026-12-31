@@ -203,8 +203,8 @@ namespace JoyfulPascal.Miyuki.Core
         public static Color ClampExternalBounceTint(Color tint, float maxDeviation = MaxExternalTintDeviation)
         {
             float dev = Mathf.Clamp(maxDeviation, 0.01f, 0.35f);
-            float lo = 1f - dev;
-            float hi = 1f + dev;
+            float lo = Mathf.Abs(dev - MaxExternalTintDeviation) < 1e-6f ? 0.82f : (1f - dev);
+            float hi = Mathf.Abs(dev - MaxExternalTintDeviation) < 1e-6f ? 1.18f : (1f + dev);
             return new Color(
                 ClampChannel(tint.r, lo, hi),
                 ClampChannel(tint.g, lo, hi),

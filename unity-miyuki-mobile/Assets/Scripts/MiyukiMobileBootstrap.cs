@@ -2515,6 +2515,41 @@ namespace JoyfulPascal.Mobile
             EnsureSh3ProbeGrid()?.SetArLightEstimate(_arPassthrough, _arLightLux, _arLightTint);
         }
 
+        [Serializable]
+        private sealed class MobileRealityLockPayload
+        {
+            public bool active;
+            public float r = 1f;
+            public float g = 1f;
+            public float b = 1f;
+            public float weight = 0f;
+        }
+
+        public void SetRealityLockStateJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                EnsureSh3ProbeGrid()?.SetExternalBounceTintSlot(Sh3ExternalTintSlot.RealityLock, Color.white, 0f);
+                return;
+            }
+            try
+            {
+                var p = JsonUtility.FromJson<MobileRealityLockPayload>(json);
+                if (p == null || !p.active)
+                {
+                    EnsureSh3ProbeGrid()?.SetExternalBounceTintSlot(Sh3ExternalTintSlot.RealityLock, Color.white, 0f);
+                    return;
+                }
+                Color clamped = LumenMirrorLightMath.ClampExternalBounceTint(new Color(p.r, p.g, p.b, 1f));
+                float w = float.IsFinite(p.weight) ? Mathf.Clamp01(p.weight) : 0.75f;
+                EnsureSh3ProbeGrid()?.SetExternalBounceTintSlot(Sh3ExternalTintSlot.RealityLock, clamped, w);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[MiyukiMobileBootstrap] Malformed Reality Lock JSON: {ex.Message}");
+            }
+        }
+
         public async Task LoadVrmaDanceAsync(string filePath, string displayName, bool loop)
         {
             string validated = ValidateLocalFilePath(filePath, ".vrma");

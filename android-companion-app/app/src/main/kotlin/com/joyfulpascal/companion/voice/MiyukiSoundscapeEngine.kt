@@ -150,6 +150,10 @@ object SoundscapePcmSynthesizer {
     var pinkB1: Float = 0f
     var pinkB2: Float = 0f
     var pinkLp: Float = 0f
+    val acousticDelayBuf: FloatArray = FloatArray(2048)
+    var acousticDelayWrite: Int = 0
+    var acousticCombLp: Float = 0f
+    var acousticWasActive: Boolean = false
 
     fun nextFloatSigned(): Float {
       rngState = rngState * 6364136223846793005L + 1442695040888963407L
@@ -166,7 +170,8 @@ object SoundscapePcmSynthesizer {
     immediateDuck: Boolean = false,
     moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay(),
     flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile(),
-    sleepProfile: SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile()
+    sleepProfile: SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile(),
+    roomAcoustics: com.joyfulpascal.companion.ai.RoomAcousticProfile = com.joyfulpascal.companion.ai.RoomAcousticProfile.DRY_OFF
   ): Float {
     val master = settings.masterVolume.coerceIn(0f, 1f)
     val baseRain = settings.rainVolume.coerceIn(0f, 1f)
@@ -183,6 +188,28 @@ object SoundscapePcmSynthesizer {
     val overlayStep = if (immediateDuck) 1.0f else 0.00002f
     val targetDuck = if (targetDucking) DUCK_GAIN_DURING_SPEECH else 1.0f
     val duckStep = if (immediateDuck) 1.0f else 0.0018f
+
+    // Hoist finite-guarded room acoustics params outside the sample loop; flush stale buffer on disable
+    val safeWet = if (roomAcoustics.isActive && roomAcoustics.wetMix01.isFinite()) roomAcoustics.wetMix01.coerceIn(0f, 0.36f) else 0f
+    val acousticsActive = safeWet > 0.001f
+    if (!acousticsActive && state.acousticWasActive) {
+      state.acousticDelayBuf.fill(0f)
+      state.acousticCombLp = 0f
+      state.acousticDelayWrite = 0
+      state.acousticWasActive = false
+    } else if (acousticsActive) {
+      state.acousticWasActive = true
+    }
+    val safePreMs = if (roomAcoustics.preDelayMs.isFinite()) roomAcoustics.preDelayMs.coerceIn(4f, 32f) else 6f
+    val safeEarlyGain = if (roomAcoustics.earlyReflectionGain01.isFinite()) roomAcoustics.earlyReflectionGain01.coerceIn(0f, 0.45f) else 0.16f
+    val safeRt60 = if (roomAcoustics.rt60Sec.isFinite()) roomAcoustics.rt60Sec.coerceIn(0.14f, 1.65f) else 0.26f
+    val safeDamp = if (roomAcoustics.highFreqDamping01.isFinite()) roomAcoustics.highFreqDamping01.coerceIn(0.20f, 0.88f) else 0.65f
+    val acBuf = state.acousticDelayBuf
+    val acMask = acBuf.size - 1
+    val acTap1 = (SAMPLE_RATE * (safePreMs * 0.001f)).toInt().coerceIn(16, acBuf.size - 32)
+    val acTap2 = (acTap1 + (SAMPLE_RATE * 0.011f).toInt()).coerceIn(32, acBuf.size - 16)
+    val acFb = (0.15f + (safeRt60 / 1.65f) * 0.42f).coerceIn(0.10f, 0.58f)
+    val acDryScale = 1f - safeWet * 0.22f
 
     for (i in outSamples.indices) {
       if (immediateDuck) {
@@ -277,7 +304,21 @@ object SoundscapePcmSynthesizer {
         ambientSample += state.pinkLp * 0.45f * state.curSleepPinkBed
       }
 
-      val mixed = ((musicSample + ambientSample) * state.currentDuckGain * state.curSleepFadeGain).coerceIn(-0.98f, 0.98f)
+      var mixed = ((musicSample + ambientSample) * state.currentDuckGain * state.curSleepFadeGain).coerceIn(-0.98f, 0.98f)
+      if (acousticsActive) {
+        val w = state.acousticDelayWrite
+        val er = (acBuf[(w - acTap1) and acMask] * 0.60f + acBuf[(w - acTap2) and acMask] * 0.40f) * safeEarlyGain
+        val delayed = acBuf[(w - acTap2) and acMask]
+        var lp = delayed * (1f - safeDamp) + state.acousticCombLp * safeDamp
+        if (!lp.isFinite() || kotlin.math.abs(lp) < 1e-18f) lp = 0f
+        state.acousticCombLp = lp
+        var nextBuf = mixed + lp * acFb
+        if (!nextBuf.isFinite() || kotlin.math.abs(nextBuf) < 1e-18f) nextBuf = 0f
+        acBuf[w] = nextBuf.coerceIn(-0.98f, 0.98f)
+        state.acousticDelayWrite = (w + 1) and acMask
+        val cand = mixed * acDryScale + (er + lp * 0.35f) * safeWet
+        mixed = if (cand.isFinite()) cand.coerceIn(-0.98f, 0.98f) else 0f
+      }
       outSamples[i] = (mixed * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
       state.sampleIndex++
     }
@@ -341,6 +382,8 @@ class MiyukiSoundscapeEngine(
   @Volatile private var moodOverlay: MoodWeatherAudioOverlay = MoodWeatherAudioOverlay()
   @Volatile private var flowProfile: FlowGuardianAudioProfile = FlowGuardianAudioProfile()
   @Volatile private var sleepProfile: SleepSanctuaryAudioProfile = SleepSanctuaryAudioProfile()
+  @Volatile private var roomAcousticProfile: com.joyfulpascal.companion.ai.RoomAcousticProfile =
+    com.joyfulpascal.companion.ai.RoomAcousticProfile.DRY_OFF
   private var playbackJob: Job? = null
 
   init {
@@ -465,6 +508,16 @@ class MiyukiSoundscapeEngine(
     }
   }
 
+  fun currentRoomAcousticProfile(): com.joyfulpascal.companion.ai.RoomAcousticProfile = roomAcousticProfile
+
+  fun setRoomAcousticProfile(profile: com.joyfulpascal.companion.ai.RoomAcousticProfile) {
+    roomAcousticProfile = profile
+  }
+
+  fun clearRoomAcousticProfile() {
+    roomAcousticProfile = com.joyfulpascal.companion.ai.RoomAcousticProfile.DRY_OFF
+  }
+
   fun shutdown() {
     isShutdown = true
     stopPlaybackLoop()
@@ -504,7 +557,8 @@ class MiyukiSoundscapeEngine(
             state = synthState,
             moodOverlay = moodOverlay,
             flowProfile = flowProfile,
-            sleepProfile = sleepProfile
+            sleepProfile = sleepProfile,
+            roomAcoustics = roomAcousticProfile
           )
           _uiState.update { it.copy(currentDuckGain = gain, isDucking = isDuckingFlag) }
           if (audioTrack != null) {

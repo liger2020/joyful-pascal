@@ -91,6 +91,7 @@ fun StudioBottomSheetModal(
   val singingV2State by viewModel.performanceTheater.singingV2.state.collectAsStateWithLifecycle()
   val liveConcertState by viewModel.performanceTheater.liveConcert.state.collectAsStateWithLifecycle()
   val bilingualTheaterState by viewModel.performanceTheater.bilingualTheater.state.collectAsStateWithLifecycle()
+  val realityLockState by viewModel.spatialImmersion.realityLock.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -175,7 +176,15 @@ fun StudioBottomSheetModal(
           onToggleMoodWeatherAuto = viewModel.moodWeather::setAutoEnabled,
           onToggleMoodWeatherLock = { viewModel.moodWeather.setManualStageLock(it) },
           onPreviewMoodAtmosphere = { viewModel.moodWeather.previewPreset(it) },
-          onMoodWeatherIntensityChanged = viewModel.moodWeather::setIntensityScale
+          onMoodWeatherIntensityChanged = viewModel.moodWeather::setIntensityScale,
+          realityLockState = realityLockState,
+          onToggleRealityLockMaster = viewModel.spatialImmersion.realityLock::setMasterEnabled,
+          onSelectRealityLockLightSource = viewModel.spatialImmersion.realityLock::setLightSource,
+          onRealityLockStrengthChanged = viewModel.spatialImmersion.realityLock::setChameleonStrength,
+          onRealityLockKelvinChanged = viewModel.spatialImmersion.realityLock::setManualKelvin,
+          onSelectRealityLockAcousticPreset = viewModel.spatialImmersion.realityLock::setAcousticPreset,
+          onRealityLockWetScaleChanged = viewModel.spatialImmersion.realityLock::setAcousticsWetScale,
+          onToggleRealityLockLanSync = viewModel.spatialImmersion.realityLock::setLanScalarSyncEnabled
         )
         1 -> StudioRigTab(
           state = state,

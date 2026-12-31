@@ -376,7 +376,37 @@ internal class LanSyncDelegate(
     }
   }
 
+  private var realityLockPushJob: Job? = null
+  @Volatile private var realityLockBackoffUntilMs: Long = 0L
+
+  /**
+   * Feature #16 (C5): Single-flight best-effort push of strictly scalar Reality Lock light &amp; room-volume JSON
+   * (zero camera pixels, zero audio PCM) to the primary active paired Desktop peer over encrypted v3 LAN Mesh.
+   * Uses 15s connect-failure backoff so offline Desktop peers never pile up sockets or KeyStore decrypts.
+   */
+  fun pushEphemeralRealityLockScalars(scalarWireJson: String) {
+    if (scalarWireJson.isBlank() ||
+      scalarWireJson.toByteArray(Charsets.UTF_8).size > LanMeshProtocol.MAX_REALITY_LOCK_JSON_BYTES) return
+    val nowMs = System.currentTimeMillis()
+    if (nowMs < realityLockBackoffUntilMs) return
+    if (realityLockPushJob?.isActive == true) return
+    realityLockPushJob = scope.launch(ioDispatcher) {
+      val store = runCatching { repository.loadPairedLanPeers() }.getOrNull() ?: return@launch
+      val peer = store.peers.firstOrNull { !it.revoked && it.lastKnownHost.isNotBlank() && it.lastKnownPort in 1..65535 }
+        ?: return@launch
+      val res = runCatching {
+        meshClient.pushEphemeralRealityLockScalarsToPeer(peer, scalarWireJson)
+      }.getOrElse { Result.failure(it) }
+      if (res.isFailure) {
+        realityLockBackoffUntilMs = System.currentTimeMillis() + 15_000L
+      } else {
+        realityLockBackoffUntilMs = 0L
+      }
+    }
+  }
+
   fun cancelJobs() {
     lanSyncJob?.cancel()
+    realityLockPushJob?.cancel()
   }
 }

@@ -55,6 +55,16 @@ namespace JoyfulPascal.Desktop.Desktop
     }
 
     /// <summary>
+    /// Feature #16 (C5) secondary interface implemented directly inside Win32ScreenCaptureProvider
+    /// to sample ONLY RAM-only scalar monitor border RGB + normalized luminance (zero JPEG/disk frames,
+    /// zero new Win32 P/Invoke files, strictly privacy-filtered via WatchAlongPrivacyFilter).
+    /// </summary>
+    public interface IAmbientScreenColorProbe
+    {
+        bool TrySampleMonitorAmbientRgb(out float r01, out float g01, out float b01, out float lux01, out string reason);
+    }
+
+    /// <summary>
     /// Pure managed helper computing 8x8 normalized luma grid and 64-bit perceptual difference hash (dHash)
     /// directly from an in-memory RGB24 pixel buffer.
     /// </summary>

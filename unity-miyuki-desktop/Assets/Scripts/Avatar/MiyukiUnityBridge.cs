@@ -1871,13 +1871,37 @@ namespace JoyfulPascal.Desktop.Avatar
         public void ApplyMoodWeatherAtmosphere(in MoodWeatherAtmosphereSpec spec, bool immediate = false)
         {
             environmentDirector?.ApplyMoodWeatherAtmosphere(in spec, immediate);
-            EnsureSh3ProbeGridController()?.SetExternalBounceTint(spec.BounceTint, 0.72f);
+            EnsureSh3ProbeGridController()?.SetExternalBounceTintSlot(Sh3ExternalTintSlot.MoodWeather, spec.BounceTint, 0.72f);
         }
 
         public void ClearMoodWeatherAtmosphere(bool immediate = false, bool restoreWeather = true)
         {
             environmentDirector?.ClearMoodWeatherAtmosphere(immediate, restoreWeather);
-            EnsureSh3ProbeGridController()?.SetExternalBounceTint(Color.white, 0f);
+            EnsureSh3ProbeGridController()?.SetExternalBounceTintSlot(Sh3ExternalTintSlot.MoodWeather, Color.white, 0f);
+        }
+
+        public void ApplyRealityLockState(in RealityLockEffectiveState state)
+        {
+            if (!state.IsActive)
+            {
+                ClearRealityLockState();
+                return;
+            }
+            Color clamped = LumenMirrorLightMath.ClampExternalBounceTint(state.ClampedTint);
+            environmentDirector?.SetRealityLockChameleonTint(clamped, state.LightWeight01, active: true);
+            EnsureSh3ProbeGridController()?.SetExternalBounceTintSlot(Sh3ExternalTintSlot.RealityLock, clamped, state.LightWeight01);
+        }
+
+        public void ClearRealityLockState()
+        {
+            if (environmentDirector != null)
+            {
+                environmentDirector.SetRealityLockChameleonTint(Color.white, 0f, active: false);
+            }
+            if (_sh3ProbeGridController != null)
+            {
+                _sh3ProbeGridController.SetExternalBounceTintSlot(Sh3ExternalTintSlot.RealityLock, Color.white, 0f);
+            }
         }
 
         public void SetGentleWarmthTint(float r, float g, float b, bool active)

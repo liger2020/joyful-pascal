@@ -253,8 +253,41 @@ namespace JoyfulPascal.Miyuki.Core
         public MoodWeatherAtmosphereSpec ActiveMoodAtmosphere => _moodAtmosphereSpec;
         public bool IsGentleWarmthActive => _gentleWarmthActive;
         public Color GentleWarmthTint => _gentleWarmthTint;
+        public bool IsRealityLockTintActive => _realityLockTintActive;
+        public Color RealityLockTint => _realityLockTint;
+        public float RealityLockTintWeight => _realityLockTintWeight;
+        private bool _realityLockTintActive;
+        private Color _realityLockTint = Color.white;
+        private float _realityLockTintWeight;
         public float CurtainAmbientScale { get; set; } = 1f;
         public bool IsDeskLampUserOff { get; set; } = false;
+
+        /// <summary>
+        /// Feature #16 (C5): Applies Wave 3.1 Chameleon Light ambient tint strictly clamped to [0.82, 1.18]
+        /// while bypassing Studio Baseline lock and ExternalLightingOverrideActive.
+        /// </summary>
+        public void SetRealityLockChameleonTint(Color tint, float weight01, bool active)
+        {
+            float w = active && float.IsFinite(weight01) ? Mathf.Clamp01(weight01) : 0f;
+            bool nextActive = active && w > 0.001f;
+            Color clamped = nextActive ? LumenMirrorLightMath.ClampExternalBounceTint(tint) : Color.white;
+            bool changed = _realityLockTintActive != nextActive ||
+                Mathf.Abs(_realityLockTintWeight - w) > 0.002f ||
+                Mathf.Abs(_realityLockTint.r - clamped.r) > 0.002f ||
+                Mathf.Abs(_realityLockTint.g - clamped.g) > 0.002f ||
+                Mathf.Abs(_realityLockTint.b - clamped.b) > 0.002f;
+            _realityLockTintActive = nextActive;
+            _realityLockTint = clamped;
+            _realityLockTintWeight = nextActive ? w : 0f;
+            if (changed)
+            {
+                _lookStateDirty = true;
+                if (_hasInitializedState)
+                {
+                    ApplyLookState(_currentState);
+                }
+            }
+        }
 
         /// <summary>
         /// Round 2 (#23 / F4): Applies a cel-safe (&lt;= +/-18%) desk warmth tint from Gentle Sense
@@ -1355,23 +1388,54 @@ namespace JoyfulPascal.Miyuki.Core
                 s.splitToningBalance = Mathf.Lerp(s.splitToningBalance, 4f, 0.35f);
             }
 
-            if (_gentleWarmthActive && !ExternalLightingOverrideActive && !IsStudioBaselineLocked())
+            if ((_gentleWarmthActive || (_realityLockTintActive && _realityLockTintWeight > 0.001f)) &&
+                !ExternalLightingOverrideActive && !IsStudioBaselineLocked())
             {
-                s.deskLampColor = new Color(
-                    Mathf.Clamp01(s.deskLampColor.r * _gentleWarmthTint.r),
-                    Mathf.Clamp01(s.deskLampColor.g * _gentleWarmthTint.g),
-                    Mathf.Clamp01(s.deskLampColor.b * _gentleWarmthTint.b),
-                    s.deskLampColor.a);
+                // Compose Gentle Warmth (F4/C2/C6) + Chameleon Light (C5) and clamp ONCE strictly to [0.82, 1.18]
+                Color gw = _gentleWarmthActive ? LumenMirrorLightMath.ClampExternalBounceTint(_gentleWarmthTint) : Color.white;
+                Color rl = (_realityLockTintActive && _realityLockTintWeight > 0.001f)
+                    ? LumenMirrorLightMath.ClampExternalBounceTint(Color.Lerp(Color.white, _realityLockTint, _realityLockTintWeight))
+                    : Color.white;
+                Color composedKey = LumenMirrorLightMath.ClampExternalBounceTint(new Color(gw.r * rl.r, gw.g * rl.g, gw.b * rl.b, 1f));
+
                 s.keyColor = new Color(
-                    Mathf.Clamp01(s.keyColor.r * _gentleWarmthTint.r),
-                    Mathf.Clamp01(s.keyColor.g * _gentleWarmthTint.g),
-                    Mathf.Clamp01(s.keyColor.b * _gentleWarmthTint.b),
+                    Mathf.Clamp01(s.keyColor.r * composedKey.r),
+                    Mathf.Clamp01(s.keyColor.g * composedKey.g),
+                    Mathf.Clamp01(s.keyColor.b * composedKey.b),
                     s.keyColor.a);
-                stageBounce.warmFloorBounce = new Color(
-                    Mathf.Clamp01(stageBounce.warmFloorBounce.r * _gentleWarmthTint.r),
-                    Mathf.Clamp01(stageBounce.warmFloorBounce.g * _gentleWarmthTint.g),
-                    Mathf.Clamp01(stageBounce.warmFloorBounce.b * _gentleWarmthTint.b),
-                    1f);
+
+                if (_gentleWarmthActive)
+                {
+                    s.deskLampColor = new Color(
+                        Mathf.Clamp01(s.deskLampColor.r * gw.r),
+                        Mathf.Clamp01(s.deskLampColor.g * gw.g),
+                        Mathf.Clamp01(s.deskLampColor.b * gw.b),
+                        s.deskLampColor.a);
+                    stageBounce.warmFloorBounce = new Color(
+                        Mathf.Clamp01(stageBounce.warmFloorBounce.r * gw.r),
+                        Mathf.Clamp01(stageBounce.warmFloorBounce.g * gw.g),
+                        Mathf.Clamp01(stageBounce.warmFloorBounce.b * gw.b),
+                        1f);
+                }
+
+                if (_realityLockTintActive && _realityLockTintWeight > 0.001f)
+                {
+                    s.rimColor = new Color(
+                        Mathf.Clamp01(s.rimColor.r * rl.r),
+                        Mathf.Clamp01(s.rimColor.g * rl.g),
+                        Mathf.Clamp01(s.rimColor.b * rl.b),
+                        s.rimColor.a);
+                    stageBounce.characterRimTint = new Color(
+                        Mathf.Clamp01(stageBounce.characterRimTint.r * rl.r),
+                        Mathf.Clamp01(stageBounce.characterRimTint.g * rl.g),
+                        Mathf.Clamp01(stageBounce.characterRimTint.b * rl.b),
+                        1f);
+                    stageBounce.windowHorizonBounce = new Color(
+                        Mathf.Clamp01(stageBounce.windowHorizonBounce.r * rl.r),
+                        Mathf.Clamp01(stageBounce.windowHorizonBounce.g * rl.g),
+                        Mathf.Clamp01(stageBounce.windowHorizonBounce.b * rl.b),
+                        1f);
+                }
             }
 
             bool isGaussianSplatStage = backdropController != null &&

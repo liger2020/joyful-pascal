@@ -217,6 +217,9 @@ namespace JoyfulPascal.Mobile
                 case "setSleepSanctuaryState":
                     _bootstrap.SetSleepSanctuaryStateJson(env.strArg);
                     break;
+                case "setRealityLockState":
+                    _bootstrap.SetRealityLockStateJson(env.strArg);
+                    break;
                 case "walkToArPoint":
                     _bootstrap.WalkToArPoint(env.f0, env.f1);
                     break;
