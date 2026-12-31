@@ -3,6 +3,14 @@ package com.joyfulpascal.companion.voice
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.joyfulpascal.companion.ai.SingingArticulationCoupler
+import com.joyfulpascal.companion.ai.SingingCompiledSlice
+import com.joyfulpascal.companion.ai.SingingScoreCompiler
+import com.joyfulpascal.companion.ai.SingingScoreNoteInput
+import com.joyfulpascal.companion.ai.SingingV2Preferences
+import com.joyfulpascal.companion.ai.SingingV2Solver
+import com.joyfulpascal.companion.ai.SingingV2SynthesisOutput
+import com.joyfulpascal.companion.ai.SingingV2Synthesizer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -16,6 +24,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -227,6 +236,38 @@ object SingingPcmSynthesizer {
     return pcm16
   }
 
+  /**
+   * Renders Feature #9 (U9) SVS 2.0 4-formant + consonant + breath + sequential 1..3-voice Squad Harmony PCM16.
+   */
+  fun synthesizeSongV2Pcm16(
+    song: SingingSongPreset,
+    preferences: SingingV2Preferences = SingingV2Preferences(),
+    sampleRate: Int = SAMPLE_RATE,
+    tempoScale: Float = 1.0f
+  ): Pair<ShortArray, SingingV2SynthesisOutput> {
+    val inputs = song.notes.map { n ->
+      SingingScoreNoteInput(
+        startSeconds = n.startSeconds,
+        durationSeconds = n.durationSeconds,
+        midiNote = n.midiNote,
+        vowel = n.vowel,
+        syllable = n.syllable,
+        velocity01 = 0.86f
+      )
+    }
+    val out = SingingV2Synthesizer.synthesizeSequentialHarmony(
+      notes = inputs,
+      preferences = preferences,
+      sampleRate = sampleRate,
+      tempoScale = tempoScale
+    )
+    return if (out.success && out.samples.isNotEmpty()) {
+      Pair(SingingV2Synthesizer.toPcm16(out.samples), out)
+    } else {
+      Pair(synthesizeSongPcm16(song, sampleRate), out)
+    }
+  }
+
   private fun gaussianFormant(freq: Float, center: Float, bandwidth: Float): Float {
     val d = (freq - center) / maxOf(1f, bandwidth)
     return exp((-0.5f * d * d).toDouble()).toFloat()
@@ -240,25 +281,50 @@ class MiyukiSingingController(
   private val onDuckSoundscape: (Boolean) -> Unit = {},
   private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
   private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
-  private val onSpeechArticulationFrame: (SpeechArticulationFrame?) -> Unit = {}
+  private val onSpeechArticulationFrame: (SpeechArticulationFrame?) -> Unit = {},
+  private val isAsmrActiveProvider: () -> Boolean = { false }
 ) {
   private val _uiState = MutableStateFlow(SingingUiState())
   val uiState: StateFlow<SingingUiState> = _uiState.asStateFlow()
 
   private var singingJob: Job? = null
   @Volatile private var isShutdown: Boolean = false
+  @Volatile private var v2Prefs: SingingV2Preferences = SingingV2Preferences().sanitized()
+  @Volatile private var currentElapsedSec: Float = 0f
+  @Volatile private var currentSongPreset: SingingSongPreset = SingingPcmSynthesizer.SONGS.first()
+  @Volatile private var currentTempoScale: Float = 1.0f
   private val activeGeneration = AtomicLong(0L)
   private val latestSpeechFrame = AtomicReference<SpeechArticulationFrame?>(null)
   private val speechDispatchPending = AtomicBoolean(false)
 
-  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) {
-    if (isShutdown) return
+  fun updateV2Preferences(preferences: SingingV2Preferences) {
+    v2Prefs = preferences.sanitized()
+  }
+
+  fun activeTargetMidiNote(): Int {
+    val song = currentSongPreset
+    val t = currentElapsedSec * currentTempoScale
+    val active = song.notes.firstOrNull { t >= it.startSeconds && t < (it.startSeconds + it.durationSeconds) }
+    return active?.midiNote ?: song.notes.firstOrNull()?.midiNote ?: 72
+  }
+
+  fun startSinging(
+    songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL,
+    tempoScale: Float = 1.0f
+  ) {
+    if (isShutdown || isAsmrActiveProvider()) return
     stopSinging()
 
     val gen = activeGeneration.incrementAndGet()
     latestSpeechFrame.set(null)
     speechDispatchPending.set(false)
     val song = SingingPcmSynthesizer.findSong(songId)
+    val safeTempo = if (tempoScale.isFinite()) tempoScale.coerceIn(0.50f, 1.50f) else 1.0f
+    currentSongPreset = song
+    currentTempoScale = safeTempo
+    currentElapsedSec = 0f
+    val prefsSnapshot = v2Prefs.sanitized()
+
     val initialState = SingingUiState(
       isSinging = true,
       activeSongId = song.songId,
@@ -271,32 +337,65 @@ class MiyukiSingingController(
     onDuckSoundscape(true)
 
     singingJob = scope.launch(workerDispatcher) {
-      val pcm = SingingPcmSynthesizer.synthesizeSongPcm16(song, SingingPcmSynthesizer.SAMPLE_RATE)
-      val chunkSize = 1024
-      val audioTrack = createAudioTrackOrNull(chunkSize * 4)
-      if (audioTrack != null) {
-        runCatching { audioTrack.play() }
-      }
+      val (pcm, v2Out) = SingingPcmSynthesizer.synthesizeSongV2Pcm16(
+        song = song,
+        preferences = prefsSnapshot,
+        sampleRate = SingingPcmSynthesizer.SAMPLE_RATE,
+        tempoScale = safeTempo
+      )
+      val channels = v2Out.channels.coerceIn(1, 2)
+      val compiledSlices = v2Out.compiledSlices
+      val chunkFrames = 1024
+      val chunkSamples = chunkFrames * channels
+      val monoScratch = ShortArray(chunkFrames)
+      var audioTrack: AudioTrack? = null
       var lastViseme: String? = null
       var lastLyric = ""
       var lastVisemeEmitSec = -1f
       var prevChunkRms = 0f
-      var completedNaturally = false
       try {
+        if (!isActive || isShutdown || isAsmrActiveProvider() || activeGeneration.get() != gen) {
+          return@launch
+        }
+        audioTrack = createAudioTrackOrNull(chunkSamples * 4, channels)
+        if (audioTrack != null) {
+          runCatching { audioTrack.play() }
+        }
         var offset = 0
-        while (isActive && !isShutdown && activeGeneration.get() == gen && offset < pcm.size) {
-          val len = minOf(chunkSize, pcm.size - offset)
-          val elapsedSec = offset.toFloat() / SingingPcmSynthesizer.SAMPLE_RATE.toFloat()
-          val (viseme, lyric) = SingingPcmSynthesizer.resolveActiveVisemeAndLyric(song, elapsedSec)
+        while (isActive && !isShutdown && !isAsmrActiveProvider() && activeGeneration.get() == gen && offset < pcm.size) {
+          val len = minOf(chunkSamples, pcm.size - offset)
+          val framesInChunk = maxOf(1, len / channels)
+          val elapsedSec = (offset / channels).toFloat() / SingingPcmSynthesizer.SAMPLE_RATE.toFloat()
+          currentElapsedSec = elapsedSec
+          val scoreTimeSec = elapsedSec * safeTempo
+          val (viseme, lyric) = SingingPcmSynthesizer.resolveActiveVisemeAndLyric(song, scoreTimeSec)
           val stateChanged = viseme != lastViseme || lyric != lastLyric
           // Refresh active singing viseme every ~0.20s so bridge.js explicitVisemeTimer (0.35s) never expires mid-note
           val needsVisemeKeepAlive = viseme != null && (elapsedSec - lastVisemeEmitSec) >= 0.20f
 
-          // Live 22.05 kHz vocal PCM acoustic analysis + note syllable consonant/vowel co-articulation (~21.5 Hz)
-          val acousticFeat = AcousticFeatureExtractor.extractFromPcm16(pcm, offset, len, SingingPcmSynthesizer.SAMPLE_RATE)
+          // Downmix stereo harmony to mono scratch for acoustic RMS/formant extraction (zero allocation per chunk)
+          val acousticFeat = if (channels == 1) {
+            AcousticFeatureExtractor.extractFromPcm16(pcm, offset, len, SingingPcmSynthesizer.SAMPLE_RATE)
+          } else {
+            for (f in 0 until framesInChunk) {
+              val i2 = offset + f * 2
+              val l = pcm[i2].toInt()
+              val r = if (i2 + 1 < pcm.size) pcm[i2 + 1].toInt() else l
+              monoScratch[f] = ((l + r) / 2).toShort()
+            }
+            AcousticFeatureExtractor.extractFromPcm16(monoScratch, 0, framesInChunk, SingingPcmSynthesizer.SAMPLE_RATE)
+          }
           val acousticFrame = AcousticFeatureExtractor.evaluateFrameFromAcoustics(acousticFeat, prevChunkRms, "happy")
           prevChunkRms = acousticFeat.rms
-          val singingArtFrame = buildSingingArticulationFrame(song, elapsedSec, acousticFrame)
+          val singingArtFrame = buildSingingArticulationFrameV2(
+            song = song,
+            elapsedSec = elapsedSec,
+            scoreTimeSec = scoreTimeSec,
+            compiledSlices = compiledSlices,
+            vibratoDepthCents = prefsSnapshot.vibratoDepthCents,
+            timbrePreset = prefsSnapshot.timbrePreset,
+            acousticFrame = acousticFrame
+          )
 
           // Coalesced non-blocking speech articulation dispatch so audioTrack.write never stalls on Main thread
           latestSpeechFrame.set(singingArtFrame)
@@ -338,12 +437,11 @@ class MiyukiSingingController(
               audioTrack.write(pcm, offset, len, AudioTrack.WRITE_BLOCKING)
             }
           } else {
-            val sleepMs = ((len * 1000L) / SingingPcmSynthesizer.SAMPLE_RATE).coerceAtLeast(16L)
+            val sleepMs = ((framesInChunk * 1000L) / SingingPcmSynthesizer.SAMPLE_RATE).coerceAtLeast(16L)
             delay(sleepMs)
           }
           offset += len
         }
-        completedNaturally = isActive && !isShutdown && activeGeneration.get() == gen
       } finally {
         if (audioTrack != null) {
           runCatching {
@@ -352,10 +450,11 @@ class MiyukiSingingController(
             audioTrack.release()
           }
         }
-        if (completedNaturally) {
+        // Always clean up whenever this generation still owns singing (natural end, ASMR interrupt, or error)
+        if (!isShutdown && activeGeneration.get() == gen && _uiState.value.isSinging) {
           val stopped = _uiState.value.copy(isSinging = false, activeViseme = null)
           _uiState.value = stopped
-          withContext(mainDispatcher) {
+          withContext(NonCancellable + mainDispatcher) {
             if (!isShutdown && activeGeneration.get() == gen) {
               latestSpeechFrame.set(null)
               onDuckSoundscape(false)
@@ -367,6 +466,55 @@ class MiyukiSingingController(
         }
       }
     }
+  }
+
+  internal fun buildSingingArticulationFrameV2(
+    song: SingingSongPreset,
+    elapsedSec: Float,
+    scoreTimeSec: Float,
+    compiledSlices: List<SingingCompiledSlice>,
+    vibratoDepthCents: Float,
+    timbrePreset: String,
+    acousticFrame: SpeechArticulationFrame
+  ): SpeechArticulationFrame {
+    val asmr = isAsmrActiveProvider()
+    if (asmr) return SpeechArticulationFrame.ZERO
+
+    val slice = compiledSlices.firstOrNull { elapsedSec >= it.startSeconds && elapsedSec < it.endSeconds }
+    if (slice != null && slice.isBreathInhale) {
+      val baseBreath = SpeechArticulationFrame.createBreathInhale(slice.weight01)
+      return SingingArticulationCoupler.applySingingExpression(
+        baseFrame = baseBreath,
+        midiNote = slice.midiNote,
+        vibratoSignalSigned = 0f,
+        vibratoEnvelope01 = 0f,
+        isBreathInhale = true,
+        breathIntensity01 = slice.weight01,
+        isAsmrActive = false
+      )
+    }
+
+    val base = buildSingingArticulationFrame(song, scoreTimeSec, acousticFrame)
+    if (slice == null) return base
+    val vibRateHz = SingingV2Solver.resolveLeadVibratoRateHz(SingingV2Solver.parseTimbre(timbrePreset))
+    val pitch = SingingV2Solver.evaluateInstantaneousPitchHz(
+      targetMidi = slice.midiNote,
+      prevMidi = slice.prevMidiNote,
+      isLegatoFromPrev = slice.isLegatoFromPrev,
+      localTimeSec = (elapsedSec - slice.startSeconds).coerceAtLeast(0f),
+      vibratoDepthCents = vibratoDepthCents,
+      vibratoRateHz = vibRateHz,
+      vibratoPhaseRad = 0f
+    )
+    return SingingArticulationCoupler.applySingingExpression(
+      baseFrame = base,
+      midiNote = slice.midiNote,
+      vibratoSignalSigned = pitch.vibratoSignalSigned,
+      vibratoEnvelope01 = pitch.vibratoEnvelope01,
+      isBreathInhale = false,
+      breathIntensity01 = 0f,
+      isAsmrActive = false
+    )
   }
 
   internal fun buildSingingArticulationFrame(
@@ -434,11 +582,12 @@ class MiyukiSingingController(
     stopSinging()
   }
 
-  private fun createAudioTrackOrNull(bufferBytes: Int): AudioTrack? {
+  private fun createAudioTrackOrNull(bufferBytes: Int, channels: Int = 1): AudioTrack? {
+    val channelMask = if (channels >= 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
     return runCatching {
       val minBuf = AudioTrack.getMinBufferSize(
         SingingPcmSynthesizer.SAMPLE_RATE,
-        AudioFormat.CHANNEL_OUT_MONO,
+        channelMask,
         AudioFormat.ENCODING_PCM_16BIT
       )
       if (minBuf <= 0) return@runCatching null
@@ -454,7 +603,7 @@ class MiyukiSingingController(
           AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(SingingPcmSynthesizer.SAMPLE_RATE)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setChannelMask(channelMask)
             .build()
         )
         .setBufferSizeInBytes(size)

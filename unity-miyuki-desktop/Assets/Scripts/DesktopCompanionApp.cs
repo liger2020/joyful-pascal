@@ -371,7 +371,15 @@ namespace JoyfulPascal.Desktop
                 SttProvider,
                 () => CompanionUi,
                 eventBus);
-            SingingService = new MiyukiSingingService(bridge, SoundscapeMixer, VoiceManager, eventBus);
+            SingingService = new MiyukiSingingService(
+                bridge,
+                SoundscapeMixer,
+                VoiceManager,
+                eventBus,
+                vramScheduler: VramBudgetScheduler,
+                rosterService: CharacterRosterService,
+                storage: Storage as ISingingV2Storage,
+                clock: clock);
             VirtualCameraService = new VirtualCameraOutputService(
                 bridge,
                 eventBus,
@@ -433,6 +441,8 @@ namespace JoyfulPascal.Desktop
                 });
             MoodWeatherService.SetOptionalBiometricSource(GentleSenseService);
             FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
+            FullDuplexVoiceService.OnMicWindowPcmForDuetCoach = (pcm, len, sr) => SingingService?.IngestLiveDuetMicPcm(pcm, len, sr);
+            FullDuplexVoiceService.IsDuetCoachCaptureActiveProbe = () => SingingService != null && SingingService.IsSinging && SingingService.V2Preferences.duetCoachOptIn;
             PushToTalkController.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
             Func<bool> isPerformanceStageActive = () =>
                 (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
@@ -759,6 +769,8 @@ namespace JoyfulPascal.Desktop
             {
                 FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = null;
                 FullDuplexVoiceService.OnMicRmsSampleForSleepSanctuary = null;
+                FullDuplexVoiceService.OnMicWindowPcmForDuetCoach = null;
+                FullDuplexVoiceService.IsDuetCoachCaptureActiveProbe = null;
             }
             if (PushToTalkController != null) PushToTalkController.OnUtterancePcmCapturedForAnalysis = null;
             MoodWeatherService?.SetOptionalBiometricSource(null);

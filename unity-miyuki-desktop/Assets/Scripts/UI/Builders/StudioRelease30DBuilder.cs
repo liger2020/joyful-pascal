@@ -422,6 +422,8 @@ namespace JoyfulPascal.Desktop.UI
                 "SingingStatusText", card.transform, theme,
                 "Karaoke Ready • Formant vocal synth (no music ducking)",
                 9.2f, DesktopUiTheme.TextMuted, TextAlignmentOptions.MidlineLeft, FontStyles.Normal, wrap: true);
+
+            StudioSingingV2Builder.BuildSingingV2SubPanel(card.transform, theme, view);
         }
     }
 }

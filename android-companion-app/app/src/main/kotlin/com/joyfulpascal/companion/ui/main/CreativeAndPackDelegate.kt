@@ -220,6 +220,10 @@ internal class CreativeAndPackDelegate(
   }
 
   fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) {
+    if (uiState.value.activeActivity == "AsmrHeadRest") {
+      uiState.update { it.copy(statusBannerMessage = "Singing paused during ASMR Rest") }
+      return
+    }
     voiceManager.stopSpeaking()
     val song = SingingPcmSynthesizer.findSong(songId)
     onSetEmotion("happy")

@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using JoyfulPascal.Desktop.AI;
 using JoyfulPascal.Desktop.Avatar;
 using JoyfulPascal.Desktop.Core;
+using JoyfulPascal.Desktop.Desktop;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
 
@@ -62,22 +63,133 @@ namespace JoyfulPascal.Desktop.Voice
             string loopbackEndpointUrl,
             CancellationToken ct)
         {
+            return await SynthesizeV2Async(song, loopbackEndpointUrl, null, 1.0f, ct).ConfigureAwait(false);
+        }
+
+        public async Task<SingingSynthesisResult> TryLoopbackOnlyAsync(
+            SingingSongPreset song,
+            string loopbackEndpointUrl,
+            SingingV2Preferences prefs,
+            float tempoScale,
+            CancellationToken ct)
+        {
+            if (song == null || string.IsNullOrWhiteSpace(loopbackEndpointUrl)) return null;
+            SingingV2Preferences safePrefs = prefs != null ? prefs.Clone() : new SingingV2Preferences();
+            safePrefs.Sanitize();
+            if (!SingingVoiceProfileGuard.ValidateSynthesisRequest(safePrefs.voiceProfileId, null, null, out _)) return null;
+            if (!LoopbackUrlValidator.IsValidLoopbackUrl(loopbackEndpointUrl) ||
+                !SingingVoiceProfileGuard.ValidateLoopbackEndpointUrl(loopbackEndpointUrl, out _))
+            {
+                return null;
+            }
+            return await TryLoopbackSynthesizeAsync(song, loopbackEndpointUrl.Trim(), safePrefs, tempoScale, ct).ConfigureAwait(false);
+        }
+
+        public async Task<SingingSynthesisResult> SynthesizeV2Async(
+            SingingSongPreset song,
+            string loopbackEndpointUrl,
+            SingingV2Preferences prefs,
+            float tempoScale,
+            CancellationToken ct)
+        {
             if (song == null)
             {
                 return new SingingSynthesisResult { Success = false, Detail = "No song preset supplied." };
             }
 
-            if (!string.IsNullOrWhiteSpace(loopbackEndpointUrl) &&
-                LoopbackUrlValidator.IsValidLoopbackUrl(loopbackEndpointUrl))
+            SingingV2Preferences safePrefs = prefs != null ? prefs.Clone() : new SingingV2Preferences();
+            safePrefs.Sanitize();
+
+            if (!SingingVoiceProfileGuard.ValidateSynthesisRequest(safePrefs.voiceProfileId, null, null, out string reject))
             {
-                SingingSynthesisResult ext = await TryLoopbackSynthesizeAsync(song, loopbackEndpointUrl.Trim(), ct).ConfigureAwait(false);
+                return new SingingSynthesisResult { Success = false, Detail = reject };
+            }
+
+            if (!string.IsNullOrWhiteSpace(loopbackEndpointUrl) &&
+                LoopbackUrlValidator.IsValidLoopbackUrl(loopbackEndpointUrl) &&
+                SingingVoiceProfileGuard.ValidateLoopbackEndpointUrl(loopbackEndpointUrl, out _))
+            {
+                SingingSynthesisResult ext = await TryLoopbackSynthesizeAsync(
+                    song, loopbackEndpointUrl.Trim(), safePrefs, tempoScale, ct).ConfigureAwait(false);
                 if (ext != null && ext.Success)
                 {
                     return ext;
                 }
             }
 
-            return SynthesizeOfflineFormantVocal(song, DefaultSampleRate);
+            return SynthesizeOfflineV2(song, safePrefs, DefaultSampleRate, tempoScale, out _);
+        }
+
+        /// <summary>
+        /// Renders Feature #9 (U9) SVS 2.0 4-formant + consonant + breath + sequential 1..3-voice Squad Harmony PCM.
+        /// </summary>
+        public static SingingSynthesisResult SynthesizeOfflineV2(
+            SingingSongPreset song,
+            SingingV2Preferences prefs,
+            int sampleRate,
+            float tempoScale,
+            out List<SingingCompiledSlice> compiledSlices)
+        {
+            compiledSlices = new List<SingingCompiledSlice>();
+            if (song == null || song.Notes == null || song.Notes.Count == 0)
+            {
+                return new SingingSynthesisResult { Success = false, Detail = "Song preset contains no notes." };
+            }
+
+            List<SingingScoreNoteInput> inputs = BuildScoreInputs(song);
+            SingingV2SynthesisOutput output = SingingV2Synthesizer.SynthesizeSequentialHarmony(
+                inputs,
+                prefs,
+                sampleRate,
+                tempoScale);
+            if (!output.Success)
+            {
+                return new SingingSynthesisResult { Success = false, Detail = output.Detail };
+            }
+
+            compiledSlices = output.CompiledSlices;
+            PhonemeVisemeTimeline timeline = BuildTimelineFromCompiledSlices(compiledSlices, output.TotalDurationSeconds);
+            return new SingingSynthesisResult
+            {
+                Success = true,
+                Samples = output.Samples,
+                SampleRate = output.SampleRate,
+                Channels = output.Channels,
+                Timeline = timeline,
+                UsedExternalBackend = false,
+                Detail = output.Detail
+            };
+        }
+
+        internal static List<SingingScoreNoteInput> BuildScoreInputs(SingingSongPreset song)
+        {
+            var inputs = new List<SingingScoreNoteInput>(song?.Notes?.Count ?? 0);
+            if (song?.Notes == null) return inputs;
+            for (int i = 0; i < song.Notes.Count; i++)
+            {
+                SingingNoteEvent n = song.Notes[i];
+                inputs.Add(new SingingScoreNoteInput(n.StartSeconds, n.DurationSeconds, n.MidiNote, n.Vowel, n.Syllable, 0.86f));
+            }
+            return inputs;
+        }
+
+        internal static PhonemeVisemeTimeline BuildTimelineFromCompiledSlices(
+            List<SingingCompiledSlice> compiled,
+            float totalDurationSeconds)
+        {
+            if (compiled == null || compiled.Count == 0) return PhonemeVisemeTimeline.Empty;
+            var slices = new List<PhonemeVisemeSlice>(compiled.Count);
+            for (int i = 0; i < compiled.Count; i++)
+            {
+                SingingCompiledSlice sl = compiled[i];
+                slices.Add(new PhonemeVisemeSlice(
+                    sl.StartSeconds,
+                    sl.EndSeconds,
+                    sl.VowelToken,
+                    sl.Weight01,
+                    sl.ConsonantToken));
+            }
+            return new PhonemeVisemeTimeline(slices, Math.Max(totalDurationSeconds, 0.5f));
         }
 
         /// <summary>
@@ -224,9 +336,19 @@ namespace JoyfulPascal.Desktop.Voice
         private async Task<SingingSynthesisResult> TryLoopbackSynthesizeAsync(
             SingingSongPreset song,
             string endpointUrl,
+            SingingV2Preferences prefs,
+            float tempoScale,
             CancellationToken ct)
         {
             if (_disposed) return null;
+            SingingV2Preferences safePrefs = prefs != null ? prefs.Clone() : new SingingV2Preferences();
+            safePrefs.Sanitize();
+            if (!SingingVoiceProfileGuard.ValidateSynthesisRequest(safePrefs.voiceProfileId, null, null, out _) ||
+                !LoopbackUrlValidator.IsValidLoopbackUrl(endpointUrl) ||
+                !SingingVoiceProfileGuard.ValidateLoopbackEndpointUrl(endpointUrl, out _))
+            {
+                return null;
+            }
             try
             {
                 var lyricLines = new List<object>(song.Lyrics.Count);
@@ -237,7 +359,12 @@ namespace JoyfulPascal.Desktop.Voice
                     { "songId", song.SongId },
                     { "title", song.Title },
                     { "bpm", song.Bpm },
-                    { "lyrics", lyricLines }
+                    { "lyrics", lyricLines },
+                    { "voiceProfileId", safePrefs.voiceProfileId },
+                    { "harmonyVoices", safePrefs.harmonyVoices },
+                    { "harmonyInterval", safePrefs.harmonyInterval },
+                    { "timbrePreset", safePrefs.timbrePreset },
+                    { "tempoScale", Math.Clamp(tempoScale, 0.50f, 1.50f) }
                 }, prettyPrint: false);
 
                 using var request = new HttpRequestMessage(HttpMethod.Post, endpointUrl)
@@ -262,15 +389,17 @@ namespace JoyfulPascal.Desktop.Voice
                     return null;
                 }
 
+                List<SingingCompiledSlice> compiled = SingingScoreCompiler.CompileScore(BuildScoreInputs(song), tempoScale);
+                float dur = samples.Length / (float)Math.Max(1, Math.Max(1, channels) * Math.Max(8000, rate));
                 return new SingingSynthesisResult
                 {
                     Success = true,
                     Samples = samples,
                     SampleRate = rate,
                     Channels = channels,
-                    Timeline = BuildVisemeTimeline(song),
+                    Timeline = BuildTimelineFromCompiledSlices(compiled, dur),
                     UsedExternalBackend = true,
-                    Detail = "Loopback DiffSinger/F5-TTS synthesis"
+                    Detail = $"Loopback Neural SVS 2.0 ({safePrefs.harmonyVoices}v)"
                 };
             }
             catch (OperationCanceledException)
@@ -356,6 +485,34 @@ namespace JoyfulPascal.Desktop.Voice
     {
         public const string CrystalIdolChorusId = "crystal_idol_chorus";
         public const string MoonlitLullabyId = "moonlit_lullaby";
+        public const float LoopbackNeuralVramEstimateGb = 0.55f;
+        private const int DuetRingCapacity = 640; // 40 ms @ 16 kHz, strictly RAM-only
+
+        private sealed class PendingVocalActivation
+        {
+            public readonly long Generation;
+            public readonly SingingSongPreset Song;
+            public readonly SingingSynthesisResult Result;
+            public readonly List<SingingCompiledSlice> CompiledSlices;
+            public readonly bool SyncBackingTrack;
+            public readonly int SequentialVoicesRendered;
+
+            public PendingVocalActivation(
+                long generation,
+                SingingSongPreset song,
+                SingingSynthesisResult result,
+                List<SingingCompiledSlice> compiledSlices,
+                bool syncBackingTrack,
+                int sequentialVoicesRendered)
+            {
+                Generation = generation;
+                Song = song;
+                Result = result;
+                CompiledSlices = compiledSlices;
+                SyncBackingTrack = syncBackingTrack;
+                SequentialVoicesRendered = sequentialVoicesRendered;
+            }
+        }
 
         private static readonly Regex LrcTimestampRegex =
             new Regex(@"^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]", RegexOptions.Compiled);
@@ -368,8 +525,25 @@ namespace JoyfulPascal.Desktop.Voice
         private readonly ISingingSynthesisBackend _backend;
         private readonly bool _ownsBackend;
         private readonly Func<bool> _isTtsSpeakingProbe;
+        private readonly IGpuVramBudgetScheduler _vramScheduler;
+        private readonly CharacterRosterService _rosterService;
+        private readonly ISingingV2Storage _storage;
+        private readonly ISystemClock _clock;
         private readonly List<SingingSongPreset> _songs = new List<SingingSongPreset>(4);
         private readonly SingingState _state = new SingingState();
+        private readonly object _duetRamGate = new object();
+        private readonly float[] _duetPcmRing = new float[DuetRingCapacity];
+        private readonly float[] _duetLinearScratch = new float[DuetRingCapacity];
+
+        private SingingV2Preferences _v2Prefs = new SingingV2Preferences();
+        private VocalDuetCoachFeedback _lastDuetFeedback = new VocalDuetCoachFeedback();
+        private int _duetRingWritePos;
+        private int _duetRingFilled;
+        private int _duetSamplesSinceEval;
+        private double _lastDuetPublishSec = -1.0;
+        private int _sequentialVoicesRendered = 1;
+        private int _drivenBackupDancerSlots;
+        private float _activeTempoScale = 1.0f;
 
         private GameObject _vocalHostGo;
         private AudioSource _vocalAudioSource;
@@ -380,9 +554,14 @@ namespace JoyfulPascal.Desktop.Voice
         private float _prevVocalRms;
         private SingingSongPreset _activeSong;
         private PhonemeVisemeTimeline _activeTimeline = PhonemeVisemeTimeline.Empty;
+        private List<SingingCompiledSlice> _activeCompiledSlices = new List<SingingCompiledSlice>();
+        private SpeechArticulationFrame _lastCoupledArticulationFrame;
         private string _loopbackEndpointUrl = string.Empty;
         private float _vocalVolume = 0.80f;
         private CancellationTokenSource _synthCts;
+        private long _synthesisGeneration;
+        private PendingVocalActivation _pendingActivation;
+        private volatile bool _isSynthesizing;
         private bool _disposed;
 
         public MiyukiSingingService(
@@ -391,7 +570,11 @@ namespace JoyfulPascal.Desktop.Voice
             DesktopVoiceManager voiceManager = null,
             CompanionEventBus eventBus = null,
             ISingingSynthesisBackend synthesisBackend = null,
-            Func<bool> isTtsSpeakingProbe = null)
+            Func<bool> isTtsSpeakingProbe = null,
+            IGpuVramBudgetScheduler vramScheduler = null,
+            CharacterRosterService rosterService = null,
+            ISingingV2Storage storage = null,
+            ISystemClock clock = null)
         {
             _bridge = bridge;
             _soundscapeMixer = soundscapeMixer;
@@ -400,6 +583,34 @@ namespace JoyfulPascal.Desktop.Voice
             _backend = synthesisBackend ?? new FormantSingingSynthesisBackend();
             _ownsBackend = synthesisBackend == null;
             _isTtsSpeakingProbe = isTtsSpeakingProbe ?? (() => _voiceManager != null && _voiceManager.IsSpeaking);
+            _vramScheduler = vramScheduler;
+            _rosterService = rosterService;
+            _storage = storage;
+            _clock = clock ?? new SystemClock();
+
+            if (_storage != null)
+            {
+                SingingV2Preferences loaded = _storage.LoadSingingV2Preferences();
+                if (loaded != null)
+                {
+                    _v2Prefs = loaded.Clone();
+                    _v2Prefs.Sanitize();
+                    if (!string.IsNullOrEmpty(_v2Prefs.loopbackSvsUrl) &&
+                        LoopbackUrlValidator.IsValidLoopbackUrl(_v2Prefs.loopbackSvsUrl) &&
+                        SingingVoiceProfileGuard.ValidateLoopbackEndpointUrl(_v2Prefs.loopbackSvsUrl, out _))
+                    {
+                        _loopbackEndpointUrl = _v2Prefs.loopbackSvsUrl;
+                    }
+                    else
+                    {
+                        _v2Prefs.loopbackSvsUrl = string.Empty;
+                    }
+                }
+            }
+            else
+            {
+                _v2Prefs.Sanitize();
+            }
 
             SeedBundledSongs();
             _activeSong = _songs[0];
@@ -411,9 +622,18 @@ namespace JoyfulPascal.Desktop.Voice
         }
 
         public SingingState State => _state;
+        public SingingV2Preferences V2Preferences => _v2Prefs.Clone();
+        public VocalDuetCoachFeedback LastDuetFeedback => _lastDuetFeedback;
+        public SpeechArticulationFrame LastCoupledArticulationFrame => _lastCoupledArticulationFrame;
+        public IReadOnlyList<SingingCompiledSlice> ActiveCompiledSlices => _activeCompiledSlices;
+        public int SequentialVoicesRendered => _sequentialVoicesRendered;
+        public bool IsSynthesizing => _isSynthesizing;
+        public string EngineBadge => !string.IsNullOrEmpty(_loopbackEndpointUrl)
+            ? (_state.UsedExternalBackend ? "Loopback Slot-3 (0.55 GB)" : "Loopback -> Offline SVS 2.0")
+            : $"Offline SVS 2.0 ({_v2Prefs.harmonyVoices}v · 0 MB VRAM)";
         public IReadOnlyList<SingingSongPreset> Songs => _songs;
         public bool IsSinging => _state.IsSinging;
-        public float ActiveSongBpm => _activeSong != null && _activeSong.Bpm > 10f ? _activeSong.Bpm : 120f;
+        public float ActiveSongBpm => _activeSong != null && _activeSong.Bpm > 10f ? _activeSong.Bpm * _activeTempoScale : 120f;
         public float CurrentBeatFloat => _state.IsSinging ? Mathf.Max(0f, _state.ElapsedSeconds * (ActiveSongBpm / 60f)) : 0f;
         public AudioSource VocalAudioSource => _vocalAudioSource;
         public AudioClip ActiveVocalClip => _activeVocalClip;
@@ -425,14 +645,209 @@ namespace JoyfulPascal.Desktop.Voice
             if (string.IsNullOrWhiteSpace(url))
             {
                 _loopbackEndpointUrl = string.Empty;
+                _v2Prefs.loopbackSvsUrl = string.Empty;
+                PersistV2Preferences();
+                PublishV2StateChanged();
                 return true;
             }
-            if (!LoopbackUrlValidator.IsValidLoopbackUrl(url))
+            if (!LoopbackUrlValidator.IsValidLoopbackUrl(url) ||
+                !SingingVoiceProfileGuard.ValidateLoopbackEndpointUrl(url, out _))
             {
                 return false;
             }
-            _loopbackEndpointUrl = url.Trim();
+            string clean = url.Trim();
+            _loopbackEndpointUrl = clean;
+            _v2Prefs.loopbackSvsUrl = clean;
+            PersistV2Preferences();
+            PublishV2StateChanged();
             return true;
+        }
+
+        public void SetHarmonyVoices(int voices)
+        {
+            int clamped = Math.Clamp(voices, 1, 3);
+            if (_v2Prefs.harmonyVoices == clamped) return;
+            _v2Prefs.harmonyVoices = clamped;
+            if (clamped < 2) ClearBackupDancerSlotLipSync();
+            PersistV2Preferences();
+            PublishV2StateChanged();
+            if (_state.IsSinging && _activeSong != null)
+            {
+                StartSinging(_activeSong.SongId, syncBackingTrack: false, tempoScale: _activeTempoScale);
+            }
+        }
+
+        public void SetHarmonyInterval(SingingHarmonyInterval interval)
+        {
+            string str = SingingV2Solver.ToIntervalString(interval);
+            if (string.Equals(_v2Prefs.harmonyInterval, str, StringComparison.Ordinal)) return;
+            _v2Prefs.harmonyInterval = str;
+            PersistV2Preferences();
+            PublishV2StateChanged();
+            if (_state.IsSinging && _v2Prefs.harmonyVoices >= 2 && _activeSong != null)
+            {
+                StartSinging(_activeSong.SongId, syncBackingTrack: false, tempoScale: _activeTempoScale);
+            }
+        }
+
+        public void SetTimbrePreset(SingingTimbrePreset timbre)
+        {
+            string str = SingingV2Solver.ToTimbreString(timbre);
+            if (string.Equals(_v2Prefs.timbrePreset, str, StringComparison.Ordinal)) return;
+            _v2Prefs.timbrePreset = str;
+            PersistV2Preferences();
+            PublishV2StateChanged();
+            if (_state.IsSinging && _activeSong != null)
+            {
+                StartSinging(_activeSong.SongId, syncBackingTrack: false, tempoScale: _activeTempoScale);
+            }
+        }
+
+        public void SetVibratoDepthCents(float depthCents)
+        {
+            float clamped = float.IsFinite(depthCents) ? Math.Clamp(depthCents, 0f, 45f) : 24f;
+            _v2Prefs.vibratoDepthCents = clamped;
+            PersistV2Preferences();
+            PublishV2StateChanged();
+        }
+
+        public void SetBreathiness(float breathiness01)
+        {
+            float clamped = float.IsFinite(breathiness01) ? Math.Clamp(breathiness01, 0f, 0.75f) : 0.25f;
+            _v2Prefs.breathiness01 = clamped;
+            PersistV2Preferences();
+            PublishV2StateChanged();
+        }
+
+        public void SetDuetCoachOptIn(bool enabled)
+        {
+            _v2Prefs.duetCoachOptIn = enabled;
+            if (!enabled)
+            {
+                PurgeDuetCoachRam();
+            }
+            PersistV2Preferences();
+            PublishV2StateChanged();
+        }
+
+        public void SetDuetHarmonyTarget(SingingHarmonyInterval interval)
+        {
+            SingingHarmonyInterval safe = interval == SingingHarmonyInterval.Fifth
+                ? SingingHarmonyInterval.Fifth
+                : SingingHarmonyInterval.Third;
+            _v2Prefs.duetHarmonyTarget = SingingV2Solver.ToIntervalString(safe);
+            PersistV2Preferences();
+            PublishV2StateChanged();
+        }
+
+        public bool SetVoiceProfileId(string profileId)
+        {
+            if (!SingingVoiceProfileGuard.IsAuthorizedProfile(profileId))
+            {
+                return false;
+            }
+            _v2Prefs.voiceProfileId = SingingVoiceProfileGuard.NormalizeAuthorizedProfile(profileId);
+            PersistV2Preferences();
+            PublishV2StateChanged();
+            return true;
+        }
+
+        /// <summary>
+        /// Immediately zeroes transient Live Vocal Duet Coach PCM RAM buffers and clears feedback.
+        /// </summary>
+        public void PurgeDuetCoachRam()
+        {
+            lock (_duetRamGate)
+            {
+                Array.Clear(_duetPcmRing, 0, _duetPcmRing.Length);
+                Array.Clear(_duetLinearScratch, 0, _duetLinearScratch.Length);
+                _duetRingWritePos = 0;
+                _duetRingFilled = 0;
+                _duetSamplesSinceEval = 0;
+                _lastDuetPublishSec = -1.0;
+            }
+            _lastDuetFeedback = new VocalDuetCoachFeedback();
+        }
+
+        /// <summary>
+        /// Ingests a live RAM-only 16 kHz microphone window from FullDuplexVoiceService when Duet Coach is opted in.
+        /// Zero audio is persisted; suppressed immediately during ASMR Head-Rest or when not singing.
+        /// </summary>
+        public void IngestLiveDuetMicPcm(float[] monoSamples, int length, int sampleRate)
+        {
+            if (_disposed || !_v2Prefs.duetCoachOptIn || !_state.IsSinging) return;
+            if (IsAsmrHeadRestActive())
+            {
+                PurgeDuetCoachRam();
+                _lastDuetFeedback = new VocalDuetCoachFeedback
+                {
+                    IsActive = false,
+                    SuppressedByAsmr = true,
+                    CoachingCue = "Duet Coach paused during ASMR Rest"
+                };
+                PublishV2StateChanged();
+                return;
+            }
+            if (monoSamples == null || length <= 0 || sampleRate < 8000) return;
+
+            int count = Math.Min(length, monoSamples.Length);
+            int evalLength = 0;
+            float[] evalSnapshot = null;
+            bool shouldPublish = false;
+            double now = _clock.RealtimeSinceStartup;
+
+            lock (_duetRamGate)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    float s = monoSamples[i];
+                    _duetPcmRing[_duetRingWritePos] = float.IsFinite(s) ? s : 0f;
+                    _duetRingWritePos = (_duetRingWritePos + 1) % DuetRingCapacity;
+                    if (_duetRingFilled < DuetRingCapacity) _duetRingFilled++;
+                }
+                _duetSamplesSinceEval += count;
+                if (_duetRingFilled >= 512 && _duetSamplesSinceEval >= 320)
+                {
+                    _duetSamplesSinceEval = 0;
+                    evalLength = _duetRingFilled;
+                    int oldest = (_duetRingWritePos - evalLength + DuetRingCapacity) % DuetRingCapacity;
+                    for (int i = 0; i < evalLength; i++)
+                    {
+                        _duetLinearScratch[i] = _duetPcmRing[(oldest + i) % DuetRingCapacity];
+                    }
+                    evalSnapshot = new float[evalLength];
+                    Array.Copy(_duetLinearScratch, 0, evalSnapshot, 0, evalLength);
+                    if (_lastDuetPublishSec < 0.0 || (now - _lastDuetPublishSec) >= 0.08)
+                    {
+                        _lastDuetPublishSec = now;
+                        shouldPublish = true;
+                    }
+                }
+            }
+
+            if (evalSnapshot == null || evalLength < 512) return;
+
+            int activeMidi = ResolveActiveMelodyMidiAtTime(_state.ElapsedSeconds);
+            SingingHarmonyInterval duetInt = SingingV2Solver.ParseInterval(_v2Prefs.duetHarmonyTarget);
+            VocalDuetCoachFeedback fb = VocalDuetCoachEvaluator.EvaluateDuetFrame(
+                evalSnapshot,
+                0,
+                evalLength,
+                sampleRate,
+                activeMidi,
+                duetInt,
+                isAsmrActive: false);
+            Array.Clear(evalSnapshot, 0, evalSnapshot.Length);
+
+            if (_disposed || !_v2Prefs.duetCoachOptIn || !_state.IsSinging || IsAsmrHeadRestActive())
+            {
+                return;
+            }
+            _lastDuetFeedback = fb;
+            if (shouldPublish)
+            {
+                PublishV2StateChanged();
+            }
         }
 
         public void SetVocalVolume(float volume01)
@@ -465,6 +880,11 @@ namespace JoyfulPascal.Desktop.Voice
 
         public bool StartSinging(string songId = null, bool syncBackingTrack = true)
         {
+            return StartSinging(songId, syncBackingTrack, tempoScale: 1.0f);
+        }
+
+        public bool StartSinging(string songId, bool syncBackingTrack, float tempoScale)
+        {
             if (_disposed) return false;
             if (IsAsmrHeadRestActive())
             {
@@ -480,50 +900,229 @@ namespace JoyfulPascal.Desktop.Voice
                 return false;
             }
 
+            if (!SingingVoiceProfileGuard.ValidateSynthesisRequest(_v2Prefs.voiceProfileId, null, null, out string rejectReason))
+            {
+                _state.StatusMessage = rejectReason;
+                PublishStateChanged();
+                return false;
+            }
+
             if (!string.IsNullOrWhiteSpace(songId))
             {
-                SelectSong(songId);
+                SingingSongPreset found = FindSong(songId);
+                if (found != null)
+                {
+                    _activeSong = found;
+                    _state.ActiveSongId = found.SongId;
+                    _state.ActiveSongTitle = found.Title;
+                    _state.CurrentLyricLine = found.Lyrics.Count > 0 ? found.Lyrics[0].Text : string.Empty;
+                    _state.NextLyricLine = found.Lyrics.Count > 1 ? found.Lyrics[1].Text : string.Empty;
+                }
             }
             _activeSong ??= _songs[0];
 
             StopSingingInternal(clearBridgeSpeech: false, notify: false);
 
-            // Synthesize synchronously on offline formant path when no loopback server is set (instantaneous),
-            // or run backend synthesis cleanly.
-            SingingSynthesisResult synthResult = null;
-            if (string.IsNullOrEmpty(_loopbackEndpointUrl) && _backend is FormantSingingSynthesisBackend)
+            _activeTempoScale = float.IsFinite(tempoScale) ? Math.Clamp(tempoScale, 0.50f, 1.50f) : 1.0f;
+            long gen = Interlocked.Increment(ref _synthesisGeneration);
+            SingingV2Preferences prefsSnapshot = _v2Prefs.Clone();
+            prefsSnapshot.Sanitize();
+            string loopbackUrlSnapshot = _loopbackEndpointUrl;
+
+            // Offline Solo1 at 1.0x runs synchronously (<5 ms, 0 MB VRAM) preserving immediate ActiveVocalClip availability.
+            // Multi-voice Squad Harmony (2-3v) or loopback neural SVS runs off-main-thread and marshals AudioClip.Create in Tick().
+            bool isOfflineSoloFastPath = string.IsNullOrEmpty(loopbackUrlSnapshot) &&
+                                         _backend is FormantSingingSynthesisBackend &&
+                                         prefsSnapshot.harmonyVoices <= 1 &&
+                                         Math.Abs(_activeTempoScale - 1.0f) < 0.001f;
+            if (isOfflineSoloFastPath)
             {
-                synthResult = FormantSingingSynthesisBackend.SynthesizeOfflineFormantVocal(_activeSong);
-            }
-            else
-            {
-                _synthCts?.Cancel();
-                _synthCts?.Dispose();
-                _synthCts = new CancellationTokenSource();
-                StartSingingAsync(_activeSong, syncBackingTrack, _synthCts.Token)
-                    .SafeFireAndForget("MiyukiSingingService.StartSingingAsync");
-                _state.StatusMessage = $"Synthesizing {_activeSong.Title}...";
-                PublishStateChanged();
-                return true;
+                SingingSynthesisResult synthResult = FormantSingingSynthesisBackend.SynthesizeOfflineV2(
+                    _activeSong,
+                    prefsSnapshot,
+                    FormantSingingSynthesisBackend.DefaultSampleRate,
+                    _activeTempoScale,
+                    out List<SingingCompiledSlice> compiledSlices);
+                return ActivateSynthesizedVocal(_activeSong, synthResult, compiledSlices, syncBackingTrack, prefsSnapshot.harmonyVoices);
             }
 
-            return ActivateSynthesizedVocal(_activeSong, synthResult, syncBackingTrack);
+            _synthCts?.Cancel();
+            _synthCts?.Dispose();
+            _synthCts = new CancellationTokenSource();
+            _isSynthesizing = true;
+            _state.StatusMessage = !string.IsNullOrEmpty(loopbackUrlSnapshot)
+                ? $"Synthesizing {_activeSong.Title} (Loopback Slot-3)..."
+                : $"Synthesizing {_activeSong.Title} ({prefsSnapshot.harmonyVoices}v Harmony)...";
+            PublishStateChanged();
+            PublishV2StateChanged();
+
+            StartSingingAsync(_activeSong, prefsSnapshot, loopbackUrlSnapshot, _activeTempoScale, syncBackingTrack, gen, _synthCts.Token)
+                .SafeFireAndForget("MiyukiSingingService.StartSingingAsync");
+            return true;
         }
 
-        private async Task StartSingingAsync(SingingSongPreset song, bool syncBackingTrack, CancellationToken ct)
+        private async Task StartSingingAsync(
+            SingingSongPreset song,
+            SingingV2Preferences prefsSnapshot,
+            string loopbackUrlSnapshot,
+            float tempoScale,
+            bool syncBackingTrack,
+            long gen,
+            CancellationToken ct)
         {
-            SingingSynthesisResult result = await _backend.SynthesizeAsync(song, _loopbackEndpointUrl, ct);
-            if (_disposed || ct.IsCancellationRequested) return;
-            if (IsAsmrHeadRestActive() || _isTtsSpeakingProbe()) return;
-            ActivateSynthesizedVocal(song, result, syncBackingTrack);
+            SingingSynthesisResult result = null;
+            List<SingingCompiledSlice> compiledSlices = null;
+            try
+            {
+                bool useLoopback = !string.IsNullOrEmpty(loopbackUrlSnapshot) &&
+                                   LoopbackUrlValidator.IsValidLoopbackUrl(loopbackUrlSnapshot) &&
+                                   SingingVoiceProfileGuard.ValidateLoopbackEndpointUrl(loopbackUrlSnapshot, out _);
+
+                if (useLoopback)
+                {
+                    // Acquire Slot-3 VRAM lease strictly around loopback HTTP call; release immediately BEFORE any CPU fallback!
+                    if (_vramScheduler != null)
+                    {
+                        using IVramLease slot3Lease = await _vramScheduler.AcquireSlot3BurstAsync(
+                            "SingingSvs2",
+                            LoopbackNeuralVramEstimateGb,
+                            VramLeasePriority.High,
+                            ct).ConfigureAwait(false);
+
+                        if (_backend is FormantSingingSynthesisBackend fmtBackend)
+                        {
+                            result = await fmtBackend.TryLoopbackOnlyAsync(song, loopbackUrlSnapshot, prefsSnapshot, tempoScale, ct)
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            result = await _backend.SynthesizeAsync(song, loopbackUrlSnapshot, ct).ConfigureAwait(false);
+                        }
+                    }
+                    else if (_backend is FormantSingingSynthesisBackend fmtBackendNoSched)
+                    {
+                        result = await fmtBackendNoSched.TryLoopbackOnlyAsync(song, loopbackUrlSnapshot, prefsSnapshot, tempoScale, ct)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result = await _backend.SynthesizeAsync(song, loopbackUrlSnapshot, ct).ConfigureAwait(false);
+                    }
+
+                    // If loopback server was offline/failed and using default backend, run pure-CPU fallback OUTSIDE Slot-3 lease
+                    if ((result == null || !result.Success) && _backend is FormantSingingSynthesisBackend)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        result = FormantSingingSynthesisBackend.SynthesizeOfflineV2(
+                            song,
+                            prefsSnapshot,
+                            FormantSingingSynthesisBackend.DefaultSampleRate,
+                            tempoScale,
+                            out compiledSlices);
+                    }
+                    else
+                    {
+                        compiledSlices = SingingScoreCompiler.CompileScore(
+                            FormantSingingSynthesisBackend.BuildScoreInputs(song),
+                            tempoScale);
+                    }
+                }
+                else if (_backend is FormantSingingSynthesisBackend)
+                {
+                    // Pure-CPU offline SVS 2.0 multi-voice harmony: 0 MB GPU VRAM (never parks Slot 2!)
+                    (SingingSynthesisResult res, List<SingingCompiledSlice> sl) = await Task.Run(() =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        SingingSynthesisResult r = FormantSingingSynthesisBackend.SynthesizeOfflineV2(
+                            song,
+                            prefsSnapshot,
+                            FormantSingingSynthesisBackend.DefaultSampleRate,
+                            tempoScale,
+                            out List<SingingCompiledSlice> slices);
+                        return (r, slices);
+                    }, ct).ConfigureAwait(false);
+                    result = res;
+                    compiledSlices = sl;
+                }
+                else
+                {
+                    // Injected test/custom backend (no loopback URL) enters synchronously up to its first await
+                    result = await _backend.SynthesizeAsync(song, loopbackUrlSnapshot, ct).ConfigureAwait(false);
+                    compiledSlices = SingingScoreCompiler.CompileScore(
+                        FormantSingingSynthesisBackend.BuildScoreInputs(song),
+                        tempoScale);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                result = new SingingSynthesisResult { Success = false, Detail = $"Synthesis failed: {ex.Message}" };
+            }
+            finally
+            {
+                if (Interlocked.Read(ref _synthesisGeneration) == gen)
+                {
+                    _isSynthesizing = false;
+                }
+            }
+
+            if (_disposed || ct.IsCancellationRequested || Interlocked.Read(ref _synthesisGeneration) != gen)
+            {
+                return;
+            }
+
+            // Marshal AudioClip.Create / SetData / Play (or failure state notification) strictly back to Unity's main thread inside Tick(dt).
+            Interlocked.Exchange(
+                ref _pendingActivation,
+                new PendingVocalActivation(gen, song, result, compiledSlices, syncBackingTrack, prefsSnapshot.harmonyVoices));
         }
 
-        private bool ActivateSynthesizedVocal(SingingSongPreset song, SingingSynthesisResult synth, bool syncBackingTrack)
+        /// <summary>
+        /// Drains any completed background synthesis result onto Unity's main thread (called automatically by Tick).
+        /// </summary>
+        public bool TryDrainPendingActivation()
+        {
+            PendingVocalActivation pending = Interlocked.Exchange(ref _pendingActivation, null);
+            if (pending == null) return false;
+            if (_disposed || pending.Generation != Interlocked.Read(ref _synthesisGeneration)) return false;
+            if (IsAsmrHeadRestActive())
+            {
+                _state.StatusMessage = "Singing paused during ASMR Head-Rest";
+                PublishStateChanged();
+                PublishV2StateChanged();
+                return false;
+            }
+            if (_isTtsSpeakingProbe())
+            {
+                _state.IsPausedForSpeech = true;
+                _state.StatusMessage = "Yielded to active voice reply";
+                PublishStateChanged();
+                PublishV2StateChanged();
+                return false;
+            }
+            return ActivateSynthesizedVocal(
+                pending.Song,
+                pending.Result,
+                pending.CompiledSlices,
+                pending.SyncBackingTrack,
+                pending.SequentialVoicesRendered);
+        }
+
+        private bool ActivateSynthesizedVocal(
+            SingingSongPreset song,
+            SingingSynthesisResult synth,
+            List<SingingCompiledSlice> compiledSlices,
+            bool syncBackingTrack,
+            int sequentialVoices)
         {
             if (synth == null || !synth.Success || synth.Samples == null || synth.Samples.Length == 0)
             {
                 _state.StatusMessage = synth?.Detail ?? "Vocal synthesis failed";
                 PublishStateChanged();
+                PublishV2StateChanged();
                 return false;
             }
 
@@ -539,7 +1138,11 @@ namespace JoyfulPascal.Desktop.Voice
             _activeVocalSampleRate = Math.Max(8000, synth.SampleRate);
             _prevVocalRms = 0f;
 
+            _activeCompiledSlices = compiledSlices ?? SingingScoreCompiler.CompileScore(
+                FormantSingingSynthesisBackend.BuildScoreInputs(song),
+                _activeTempoScale);
             _activeTimeline = synth.Timeline ?? PhonemeVisemeTimeline.Empty;
+            _sequentialVoicesRendered = Math.Clamp(sequentialVoices, 1, 3);
             _state.IsSinging = true;
             _state.IsPausedForSpeech = false;
             _state.ActiveSongId = song.SongId;
@@ -547,7 +1150,9 @@ namespace JoyfulPascal.Desktop.Voice
             _state.ElapsedSeconds = 0f;
             _state.DurationSeconds = Math.Max(_activeTimeline.TotalDurationSeconds, _activeVocalClip.length);
             _state.UsedExternalBackend = synth.UsedExternalBackend;
-            _state.StatusMessage = $"Singing: {song.Title}";
+            _state.StatusMessage = _sequentialVoicesRendered > 1
+                ? $"Singing: {song.Title} ({_sequentialVoicesRendered}v Harmony)"
+                : $"Singing: {song.Title}";
 
             if (_vocalAudioSource != null)
             {
@@ -564,6 +1169,7 @@ namespace JoyfulPascal.Desktop.Voice
 
             EvaluatePerformanceAtTime(0.05f);
             PublishStateChanged();
+            PublishV2StateChanged();
             return true;
         }
 
@@ -574,7 +1180,10 @@ namespace JoyfulPascal.Desktop.Voice
 
         public void Tick(float deltaTime)
         {
-            if (_disposed || !_state.IsSinging) return;
+            if (_disposed) return;
+
+            TryDrainPendingActivation();
+            if (!_state.IsSinging) return;
 
             if (IsAsmrHeadRestActive())
             {
@@ -777,6 +1386,7 @@ namespace JoyfulPascal.Desktop.Voice
         private void EvaluatePerformanceAtTime(float timeSec)
         {
             string prevLyric = _state.CurrentLyricLine;
+            float scoreTimeSec = timeSec * _activeTempoScale;
             if (_activeSong?.Lyrics != null && _activeSong.Lyrics.Count > 0)
             {
                 string cur = _activeSong.Lyrics[0].Text;
@@ -784,7 +1394,7 @@ namespace JoyfulPascal.Desktop.Voice
                 for (int i = 0; i < _activeSong.Lyrics.Count; i++)
                 {
                     SingingLyricLine ln = _activeSong.Lyrics[i];
-                    if (timeSec >= ln.StartSeconds && timeSec <= ln.EndSeconds)
+                    if (scoreTimeSec >= ln.StartSeconds && scoreTimeSec <= ln.EndSeconds)
                     {
                         cur = ln.Text;
                         next = (i + 1 < _activeSong.Lyrics.Count) ? _activeSong.Lyrics[i + 1].Text : string.Empty;
@@ -805,36 +1415,91 @@ namespace JoyfulPascal.Desktop.Voice
             SpeechArticulationFrame acousticFrame = AcousticFeatureExtractor.EvaluateFrameFromAcoustics(in vocalFeat, _prevVocalRms, "happy");
             _prevVocalRms = vocalFeat.Rms;
 
+            bool asmrActive = IsAsmrHeadRestActive();
+            bool hasCompiledSlice = TryFindCompiledSliceAtTime(timeSec, out SingingCompiledSlice activeSlice);
+            float vibSig = 0f;
+            float vibEnv = 0f;
+            float leadVibRateHz = SingingV2Solver.ResolveLeadVibratoRateHz(SingingV2Solver.ParseTimbre(_v2Prefs.timbrePreset));
+            if (hasCompiledSlice && !activeSlice.IsBreathInhale && !activeSlice.IsConsonantOnset)
+            {
+                SingingV2Solver.EvaluateInstantaneousPitchHz(
+                    activeSlice.MidiNote,
+                    activeSlice.PrevMidiNote,
+                    activeSlice.IsLegatoFromPrev,
+                    Math.Max(0f, timeSec - activeSlice.StartSeconds),
+                    _v2Prefs.vibratoDepthCents,
+                    leadVibRateHz,
+                    0f,
+                    out vibSig,
+                    out vibEnv);
+            }
+
+            string slotViseme = string.Empty;
+            float slotWeight = 0f;
+
             if (_activeTimeline != null && _activeTimeline.SampleAtWithConsonant(timeSec, out string vowel, out string consonant, out float weight, out string nextVowel))
             {
+                bool isBreathSlice = hasCompiledSlice && activeSlice.IsBreathInhale ||
+                                     string.Equals(consonant, "breath", StringComparison.OrdinalIgnoreCase);
                 float pulse = 0.85f + 0.15f * Mathf.Sin(timeSec * 11f);
                 float finalWeight = Mathf.Clamp01(weight * pulse);
-                _state.ActiveViseme = vowel ?? string.Empty;
-                _state.ActiveVisemeWeight = finalWeight;
+                string displayViseme = !string.IsNullOrEmpty(vowel) ? vowel : (nextVowel ?? string.Empty);
+                _state.ActiveViseme = isBreathSlice ? string.Empty : displayViseme;
+                _state.ActiveVisemeWeight = isBreathSlice ? 0f : finalWeight;
                 _bridge?.SetSpeaking(true);
 
-                ArticulationPhonemeClass cls = !string.IsNullOrEmpty(vowel) && weight > 0f
-                    ? SpeechPhonemeCoarticulator.MapVisemeToken(vowel)
-                    : SpeechPhonemeCoarticulator.MapVoiceVoxConsonant(consonant);
-                ArticulationPhonemeClass nextCls = SpeechPhonemeCoarticulator.MapVisemeToken(nextVowel);
-                SpeechArticulationFrame noteFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
-                    cls,
-                    Math.Max(finalWeight, 0.72f),
-                    SpeechPhonemeCoarticulator.GetClassRoundness(nextCls),
-                    SpeechPhonemeCoarticulator.GetClassOpenness(nextCls),
-                    prosodyBoost01: 0.22f);
-                SpeechArticulationFrame fused = _activeVocalSamples != null
-                    ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in noteFrame, in acousticFrame, acousticWeight01: 0.35f)
-                    : noteFrame;
-                _bridge?.SetSpeechArticulationTarget(in fused);
+                SpeechArticulationFrame coupled;
+                if (isBreathSlice)
+                {
+                    SpeechArticulationFrame breathBase = SpeechArticulationFrame.CreateBreathInhale(Math.Clamp(weight, 0.30f, 0.55f));
+                    coupled = SingingArticulationCoupler.ApplySingingExpression(
+                        in breathBase,
+                        hasCompiledSlice ? activeSlice.MidiNote : 69,
+                        0f,
+                        0f,
+                        isBreathInhale: true,
+                        breathIntensity01: weight,
+                        isAsmrActive: asmrActive);
+                }
+                else
+                {
+                    ArticulationPhonemeClass cls = !string.IsNullOrEmpty(vowel) && weight > 0f
+                        ? SpeechPhonemeCoarticulator.MapVisemeToken(vowel)
+                        : SpeechPhonemeCoarticulator.MapVoiceVoxConsonant(consonant);
+                    ArticulationPhonemeClass nextCls = SpeechPhonemeCoarticulator.MapVisemeToken(nextVowel);
+                    SpeechArticulationFrame noteFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
+                        cls,
+                        Math.Max(finalWeight, 0.72f),
+                        SpeechPhonemeCoarticulator.GetClassRoundness(nextCls),
+                        SpeechPhonemeCoarticulator.GetClassOpenness(nextCls),
+                        prosodyBoost01: 0.22f);
+                    SpeechArticulationFrame fused = _activeVocalSamples != null
+                        ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in noteFrame, in acousticFrame, acousticWeight01: 0.35f)
+                        : noteFrame;
+                    coupled = SingingArticulationCoupler.ApplySingingExpression(
+                        in fused,
+                        hasCompiledSlice ? activeSlice.MidiNote : 69,
+                        vibSig,
+                        vibEnv,
+                        isBreathInhale: false,
+                        breathIntensity01: 0f,
+                        isAsmrActive: asmrActive);
+                    slotViseme = vowel ?? string.Empty;
+                    slotWeight = string.IsNullOrEmpty(vowel) ? 0f : finalWeight;
+                }
+
+                _lastCoupledArticulationFrame = coupled;
+                _bridge?.SetSpeechArticulationTarget(in coupled);
             }
             else
             {
                 _state.ActiveViseme = string.Empty;
                 _state.ActiveVisemeWeight = 0f;
-                SpeechArticulationFrame restBreath = SpeechArticulationFrame.CreateBreathInhale(0.24f);
-                _bridge?.SetSpeechArticulationTarget(in restBreath);
+                _lastCoupledArticulationFrame = SpeechArticulationFrame.Zero;
+                _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
             }
+
+            UpdateBackupDancerSlotLipSync(slotViseme, slotWeight, asmrActive);
 
             // Singing micro-expressions: upbeat softCatSmile or lullaby sleepyHalfLid
             if (_bridge != null && !IsAsmrHeadRestActive())
@@ -866,6 +1531,10 @@ namespace JoyfulPascal.Desktop.Voice
 
         private void StopSingingInternal(bool clearBridgeSpeech, bool notify, string reason = null)
         {
+            Interlocked.Increment(ref _synthesisGeneration);
+            Interlocked.Exchange(ref _pendingActivation, null);
+            _isSynthesizing = false;
+
             if (_synthCts != null)
             {
                 SafeExecution.TryBestEffort(() => _synthCts.Cancel());
@@ -879,11 +1548,14 @@ namespace JoyfulPascal.Desktop.Voice
                 _vocalAudioSource.clip = null;
             }
             ReleaseActiveClip();
+            PurgeDuetCoachRam();
+            ClearBackupDancerSlotLipSync();
 
             bool wasSinging = _state.IsSinging;
             _state.IsSinging = false;
             _state.ActiveViseme = string.Empty;
             _state.ActiveVisemeWeight = 0f;
+            _lastCoupledArticulationFrame = SpeechArticulationFrame.Zero;
             _state.StatusMessage = string.IsNullOrWhiteSpace(reason) ? "Karaoke Ready" : reason;
 
             if (_bridge != null && wasSinging)
@@ -900,7 +1572,117 @@ namespace JoyfulPascal.Desktop.Voice
             if (notify)
             {
                 PublishStateChanged();
+                PublishV2StateChanged();
             }
+        }
+
+        private bool TryFindCompiledSliceAtTime(float timeSec, out SingingCompiledSlice found)
+        {
+            found = default;
+            if (_activeCompiledSlices == null || _activeCompiledSlices.Count == 0) return false;
+            int lo = 0;
+            int hi = _activeCompiledSlices.Count - 1;
+            while (lo <= hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                SingingCompiledSlice sl = _activeCompiledSlices[mid];
+                if (timeSec < sl.StartSeconds) hi = mid - 1;
+                else if (timeSec >= sl.EndSeconds) lo = mid + 1;
+                else
+                {
+                    found = sl;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private int ResolveActiveMelodyMidiAtTime(float timeSec)
+        {
+            if (TryFindCompiledSliceAtTime(timeSec, out SingingCompiledSlice sl))
+            {
+                return sl.MidiNote;
+            }
+            float scoreTimeSec = timeSec * _activeTempoScale;
+            if (_activeSong?.Notes != null && _activeSong.Notes.Count > 0)
+            {
+                for (int i = 0; i < _activeSong.Notes.Count; i++)
+                {
+                    SingingNoteEvent n = _activeSong.Notes[i];
+                    if (scoreTimeSec >= n.StartSeconds && scoreTimeSec <= n.StartSeconds + n.DurationSeconds)
+                    {
+                        return n.MidiNote;
+                    }
+                }
+                return _activeSong.Notes[0].MidiNote;
+            }
+            return 72;
+        }
+
+        private void UpdateBackupDancerSlotLipSync(string viseme, float weight01, bool asmrActive)
+        {
+            if (asmrActive || _v2Prefs.harmonyVoices < 2 || _rosterService == null)
+            {
+                ClearBackupDancerSlotLipSync();
+                return;
+            }
+            GroupDanceDirector director = _rosterService.Director;
+            if (director == null || (!_rosterService.IsGroupDanceActive && !_rosterService.IsSharedRoomActive))
+            {
+                ClearBackupDancerSlotLipSync();
+                return;
+            }
+            int maxSlot = Math.Min(_v2Prefs.harmonyVoices - 1, director.ActiveDancerCount - 1);
+            if (maxSlot < 1)
+            {
+                ClearBackupDancerSlotLipSync();
+                return;
+            }
+            for (int slot = 1; slot <= maxSlot; slot++)
+            {
+                director.SetSlotChatState(slot, "happy", viseme ?? string.Empty, Mathf.Clamp01(weight01 * 0.90f), Vector2.zero);
+            }
+            if (_drivenBackupDancerSlots > maxSlot)
+            {
+                for (int slot = maxSlot + 1; slot <= _drivenBackupDancerSlots && slot < director.ActiveDancerCount; slot++)
+                {
+                    director.SetSlotChatState(slot, "neutral", string.Empty, 0f, Vector2.zero);
+                }
+            }
+            _drivenBackupDancerSlots = maxSlot;
+        }
+
+        private void ClearBackupDancerSlotLipSync()
+        {
+            if (_drivenBackupDancerSlots <= 0) return;
+            GroupDanceDirector director = _rosterService?.Director;
+            if (director != null)
+            {
+                int limit = Math.Min(_drivenBackupDancerSlots, director.ActiveDancerCount - 1);
+                for (int slot = 1; slot <= limit; slot++)
+                {
+                    director.SetSlotChatState(slot, "neutral", string.Empty, 0f, Vector2.zero);
+                }
+            }
+            _drivenBackupDancerSlots = 0;
+        }
+
+        private void PersistV2Preferences()
+        {
+            _v2Prefs.updatedAtUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _v2Prefs.Sanitize();
+            _storage?.SaveSingingV2Preferences(_v2Prefs);
+        }
+
+        private void PublishV2StateChanged()
+        {
+            _eventBus?.Publish(new SingingV2StateChangedEvent(
+                _v2Prefs.Clone(),
+                _lastDuetFeedback,
+                _sequentialVoicesRendered,
+                _state.UsedExternalBackend,
+                _isSynthesizing,
+                EngineBadge));
         }
 
         private void TrySyncSoundscapeTrack(string trackId)

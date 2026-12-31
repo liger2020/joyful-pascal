@@ -1,0 +1,118 @@
+{
+  "featureId": "U9",
+  "schemaVersion": 1,
+  "invariants": {
+    "persistedAudioRecordingsAllowed": 0,
+    "offlineVramMb": 0,
+    "loopbackSlot3LeaseGb": 0.55,
+    "maxSequentialHarmonyVoices": 3,
+    "voiceCloningAllowed": false,
+    "desktopSoundscapeDuckingDuringSinging": false
+  },
+  "harmonyMidiCases": [
+    { "leadMidi": 72, "interval": "third", "expectedMezzoMidi": 69, "expectedHighMidi": 76, "expectedHighName": "E5" },
+    { "leadMidi": 72, "interval": "fifth", "expectedMezzoMidi": 65, "expectedHighMidi": 79, "expectedHighName": "G5" },
+    { "leadMidi": 72, "interval": "octave", "expectedMezzoMidi": 60, "expectedHighMidi": 84, "expectedHighName": "C6" },
+    { "leadMidi": 76, "interval": "third", "expectedMezzoMidi": 72, "expectedHighMidi": 79, "expectedHighName": "G5" },
+    { "leadMidi": 76, "interval": "fifth", "expectedMezzoMidi": 69, "expectedHighMidi": 83, "expectedHighName": "B5" },
+    { "leadMidi": 86, "interval": "octave", "expectedMezzoMidi": 74, "expectedHighMidi": 88, "expectedHighName": "E6" },
+    { "leadMidi": 50, "interval": "octave", "expectedMezzoMidi": 48, "expectedHighMidi": 62, "expectedHighName": "D4" }
+  ],
+  "voiceLayoutCases": [
+    { "voices": 1, "expectedChannels": 1, "expectedPans": [0.0], "expectedFormantScales": [1.00] },
+    { "voices": 2, "expectedChannels": 2, "expectedPans": [-0.25, 0.25], "expectedFormantScales": [1.00, 0.91] },
+    { "voices": 3, "expectedChannels": 2, "expectedPans": [0.0, -0.45, 0.45], "expectedFormantScales": [1.00, 0.91, 1.06] }
+  ],
+  "pitchContourCases": [
+    {
+      "id": "onset_scoop_c5",
+      "targetMidi": 72,
+      "prevMidi": 72,
+      "isLegato": false,
+      "localTimeSec": 0.0,
+      "vibratoDepthCents": 24.0,
+      "vibratoRateHz": 5.4,
+      "vibratoPhaseRad": 0.0,
+      "expectedHz": 514.2625,
+      "expectedVibEnv": 0.0,
+      "toleranceHz": 0.25
+    },
+    {
+      "id": "legato_midpoint_a4_to_c5",
+      "targetMidi": 72,
+      "prevMidi": 69,
+      "isLegato": true,
+      "localTimeSec": 0.019,
+      "vibratoDepthCents": 24.0,
+      "vibratoRateHz": 5.4,
+      "vibratoPhaseRad": 0.0,
+      "expectedHz": 481.6256,
+      "expectedVibEnv": 0.0,
+      "toleranceHz": 0.35
+    },
+    {
+      "id": "vibrato_sustained_c5",
+      "targetMidi": 72,
+      "prevMidi": 72,
+      "isLegato": false,
+      "localTimeSec": 0.35,
+      "vibratoDepthCents": 24.0,
+      "vibratoRateHz": 5.4,
+      "vibratoPhaseRad": 0.0,
+      "expectedHzMin": 515.0,
+      "expectedHzMax": 531.5,
+      "expectedVibEnv": 1.0
+    }
+  ],
+  "scoreCompileCases": [
+    { "syllable": "Star", "vowel": "aa", "expectedConsonantToken": "s" },
+    { "syllable": "Moon", "vowel": "ou", "expectedConsonantToken": "p" },
+    { "syllable": "Soft", "vowel": "oh", "expectedConsonantToken": "s" },
+    { "syllable": "し", "vowel": "ih", "expectedConsonantToken": "s" },
+    { "syllable": "ぱ", "vowel": "aa", "expectedConsonantToken": "p" },
+    { "syllable": "ふ", "vowel": "ou", "expectedConsonantToken": "f" }
+  ],
+  "duetCoachCases": [
+    {
+      "id": "unison_c5_soprano",
+      "inputHz": 523.2511,
+      "targetMelodyMidi": 72,
+      "desiredHarmony": "third",
+      "expectedHarmonyMidi": 76,
+      "expectedHarmonyName": "E5",
+      "maxAbsFoldedCents": 12.0,
+      "minAccuracy01": 0.95
+    },
+    {
+      "id": "octave_below_c4_baritone",
+      "inputHz": 261.6256,
+      "targetMelodyMidi": 72,
+      "desiredHarmony": "fifth",
+      "expectedHarmonyMidi": 79,
+      "expectedHarmonyName": "G5",
+      "maxAbsFoldedCents": 12.0,
+      "minAccuracy01": 0.95
+    }
+  ],
+  "voiceCloningGuardCases": [
+    { "id": "allow_miyuki_soprano", "profileId": "miyuki_soprano", "refAudioPath": "", "extra": {}, "expectedAllowed": true },
+    { "id": "allow_squad_mezzo", "profileId": "squad_mezzo", "refAudioPath": "", "extra": {}, "expectedAllowed": true },
+    { "id": "block_ref_wav_path", "profileId": "miyuki_soprano", "refAudioPath": "C:/temp/target.wav", "extra": {}, "expectedAllowed": false },
+    { "id": "block_speaker_wav_field", "profileId": "miyuki_soprano", "refAudioPath": "", "extra": { "speaker_wav": "voice.mp3" }, "expectedAllowed": false },
+    { "id": "block_base64_audio_uri", "profileId": "miyuki_soprano", "refAudioPath": "", "extra": { "payload": "data:audio/wav;base64,AAAA" }, "expectedAllowed": false },
+    { "id": "block_unknown_profile", "profileId": "celebrity_clone_v1", "refAudioPath": "", "extra": {}, "expectedAllowed": false }
+  ],
+  "loopbackUrlCases": [
+    { "url": "http://127.0.0.1:8192/svs", "expectedValid": true },
+    { "url": "http://localhost:8192/svs", "expectedValid": true },
+    { "url": "https://evil.example.com/svs", "expectedValid": false },
+    { "url": "http://user:pass@127.0.0.1:8192/svs", "expectedValid": false },
+    { "url": "file:///C:/Windows/System32/cmd.exe", "expectedValid": false },
+    { "url": "http://127.0.0.1:8192/svs?speaker_wav=victim.wav&clone=1", "expectedValid": false },
+    { "url": "https://127.0.0.1:8192/svs", "expectedValid": false },
+    { "url": "http://127.1:8192/svs", "expectedValid": false },
+    { "url": "http://127.0.0.1:0/svs", "expectedValid": false },
+    { "url": "http://127.0.0.1:8192/svs#frag", "expectedValid": false },
+    { "url": "http://127.0.0.1:8192/../etc/passwd", "expectedValid": false }
+  ]
+}

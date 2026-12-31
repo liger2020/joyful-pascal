@@ -68,5 +68,8 @@ namespace JoyfulPascal.Desktop.UI
 
         // Round 4 (#17 / C6) Bio-Synchronized ASMR Sleep Sanctuary card inside Playlist modal
         public SleepSanctuaryUiView SleepSanctuaryView;
+
+        // Feature #9 (U9) Neural SVS 2.0 & Sequential Squad Harmony sub-panel inside Singing card
+        public SingingV2UiView SingingV2View;
     }
 }

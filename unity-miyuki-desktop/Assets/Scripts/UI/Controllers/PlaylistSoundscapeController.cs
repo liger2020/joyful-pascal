@@ -17,6 +17,7 @@ namespace JoyfulPascal.Desktop.UI
         private DesktopUiControllerContext _ctx;
         private Action<SingingStateChangedEvent> _singingHandler;
         private PlaylistSleepSanctuarySection _sleepSanctuarySection;
+        private PlaylistSingingV2Section _singingV2Section;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.Playlist;
         public GameObject RootObject => _ctx?.View?.PlaylistModalRoot;
@@ -98,12 +99,16 @@ namespace JoyfulPascal.Desktop.UI
 
             _sleepSanctuarySection = new PlaylistSleepSanctuarySection(_ctx);
             _sleepSanctuarySection.Bind(view);
+
+            _singingV2Section = new PlaylistSingingV2Section(_ctx);
+            _singingV2Section.Bind(view);
         }
 
         public void OnActivated()
         {
             UpdateMusicControls();
             UpdateSingingControls();
+            _singingV2Section?.SyncControls();
             _sleepSanctuarySection?.SyncControls();
             RebuildPlaylistTracks();
             _ctx?.View?.PlaylistModalRoot?.GetComponent<UiSpringPanel>()?.PlayOpen(immediate: false);
@@ -133,6 +138,7 @@ namespace JoyfulPascal.Desktop.UI
         {
             SyncVolumeAndMusicControls();
             UpdateSingingControls();
+            _singingV2Section?.SyncControls();
             _sleepSanctuarySection?.SyncControls();
             RebuildPlaylistTracks();
         }
@@ -140,6 +146,7 @@ namespace JoyfulPascal.Desktop.UI
         public void Tick(float dt)
         {
             _sleepSanctuarySection?.Tick();
+            _singingV2Section?.Tick();
             if (_ctx?.SingingService != null && _ctx.SingingService.IsSinging &&
                 _ctx.ActiveDrawer == ActiveDrawer.Playlist)
             {
@@ -149,6 +156,8 @@ namespace JoyfulPascal.Desktop.UI
 
         public void Dispose()
         {
+            _singingV2Section?.Dispose();
+            _singingV2Section = null;
             _sleepSanctuarySection?.Dispose();
             _sleepSanctuarySection = null;
             if (_singingHandler != null && _ctx?.EventBus != null)

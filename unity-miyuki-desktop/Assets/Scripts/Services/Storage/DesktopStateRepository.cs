@@ -18,7 +18,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage, ISingingV2Storage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -48,6 +48,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string GentleSenseFileName = "gentle_sense_guardian.dat";
         public const string FlowGuardianFileName = "flow_guardian_state.dat";
         public const string SleepSanctuaryFileName = "sleep_sanctuary_state.dat";
+        public const string SingingV2PrefsFileName = "singing_v2_prefs.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -87,7 +88,9 @@ namespace JoyfulPascal.Desktop.Storage
             ChoreographyCoachStateFileName,
             LanternGuardrailsFileName,
             GentleSenseFileName,
-            FlowGuardianFileName
+            FlowGuardianFileName,
+            SleepSanctuaryFileName,
+            SingingV2PrefsFileName
         };
 
         private readonly object _gate = new object();
@@ -1115,6 +1118,32 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(SleepSanctuaryFileName, safe);
+            }
+        }
+
+        public SingingV2Preferences LoadSingingV2Preferences()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(SingingV2PrefsFileName, out SingingV2Preferences loaded) && loaded != null)
+                {
+                    loaded.Sanitize();
+                    return loaded;
+                }
+
+                var fresh = new SingingV2Preferences();
+                fresh.Sanitize();
+                return fresh;
+            }
+        }
+
+        public void SaveSingingV2Preferences(SingingV2Preferences preferences)
+        {
+            SingingV2Preferences safe = preferences != null ? preferences.Clone() : new SingingV2Preferences();
+            safe.Sanitize();
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(SingingV2PrefsFileName, safe);
             }
         }
 

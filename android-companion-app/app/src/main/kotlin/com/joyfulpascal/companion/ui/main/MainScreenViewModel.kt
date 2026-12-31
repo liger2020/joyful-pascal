@@ -226,7 +226,7 @@ class MainScreenViewModel(
     },
     onFinalTranscript = { finalTranscript ->
       _uiState.update { it.copy(draftInput = "") }
-      sendMessage(finalTranscript)
+      if (!(_uiState.value.singingState.isSinging && performanceTheater.singingV2.state.value.preferences.duetCoachOptIn)) sendMessage(finalTranscript)
     },
     onVoiceError = { errMsg ->
       _uiState.update { it.copy(statusBannerMessage = errMsg) }
@@ -234,7 +234,7 @@ class MainScreenViewModel(
     onListeningRmsChanged = { rms ->
       viewportController.setListening(_uiState.value.isListeningVoice, rms); wellnessSafety.onListeningRmsChanged(rms, _uiState.value.isListeningVoice)
     },
-    onListeningPcmBuffer = { buf -> wellnessSafety.onListeningPcmBuffer(buf) },
+    onListeningPcmBuffer = { buf -> wellnessSafety.onListeningPcmBuffer(buf); performanceTheater.onListeningPcmBuffer(buf) },
     onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
   )
 
@@ -248,6 +248,7 @@ class MainScreenViewModel(
         )
       }
       viewportController.setSpeaking(sState.isSinging || _uiState.value.isSpeaking || _uiState.value.isAutoTalkEnabled)
+      if (!sState.isSinging) performanceTheater.singingV2.purgeDuetCoachRam()
     },
     onVisemeChanged = { vowel, weight ->
       _uiState.update { it.copy(activeViseme = vowel ?: "silent") }
@@ -256,8 +257,10 @@ class MainScreenViewModel(
     onDuckSoundscape = { _ ->
       // Singing layers directly over the ambient soundscape without triggering TTS ducking.
     },
-    onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
+    onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) },
+    isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }
   )
+  val performanceTheater: PerformanceAndTheaterCoordinatorDelegate = PerformanceAndTheaterCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, singingController = singingController, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isSingingProvider = { _uiState.value.singingState.isSinging }, onRestartActiveSong = { songId -> startSinging(songId) })
 
   internal val studyCoachDelegate = StudyCoachDelegate(
     application = application,
@@ -1054,7 +1057,7 @@ class MainScreenViewModel(
     val norm = normalizeToken(activity)
     val clean = MiyukiBridgeScriptBuilder.VALID_ACTIVITIES.firstOrNull { normalizeToken(it) == norm } ?: "SeatedIdle"
     hasExplicitActivity = true
-    if (clean == "AsmrHeadRest") { interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); cinemaStudio.stopPreview(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
+    if (clean == "AsmrHeadRest") { stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); cinemaStudio.stopPreview(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
     moodWeather.setAsmrActive(clean == "AsmrHeadRest"); wellnessSafety.onAsmrModeChanged(clean == "AsmrHeadRest")
     _uiState.update { it.copy(activeActivity = clean) }
     viewportController.setActivity(clean)
@@ -1160,7 +1163,7 @@ class MainScreenViewModel(
   fun setEcoLongevityMode(enabled: Boolean) = audioStoryWidgetDelegate.setEcoLongevityMode(enabled)
 
   fun stopGeneration() {
-    singingController.stopSinging()
+    stopSinging()
     voiceManager.stopSpeaking()
     generationJob?.cancel(); debate.yieldForHigherPriority("Debate paused.")
   }
@@ -1287,7 +1290,7 @@ class MainScreenViewModel(
   fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) = creativeAndPackDelegate.onArLightEstimateChanged(luxNormalized, r, g, b)
   fun importGaussianSplatFromUri(uri: Uri) = creativeAndPackDelegate.importGaussianSplatFromUri(uri)
   fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) { choreographyCoach.stopShowdown(commitResults = false); creativeAndPackDelegate.startSinging(songId) }
-  fun stopSinging() = creativeAndPackDelegate.stopSinging()
+  fun stopSinging() { creativeAndPackDelegate.stopSinging(); performanceTheater.singingV2.purgeDuetCoachRam() }
   fun importCreatorPackFromUri(uri: Uri) = creativeAndPackDelegate.importCreatorPackFromUri(uri)
   fun selectVoicePack(voicePresetId: String) = creativeAndPackDelegate.selectVoicePack(voicePresetId)
   fun applyCreatorPack(pack: ModPackSummary) = creativeAndPackDelegate.applyCreatorPack(pack)
@@ -1310,7 +1313,7 @@ class MainScreenViewModel(
   override fun onCleared() {
     super.onCleared()
     generationJob?.cancel(); lanSyncDelegate.cancelJobs()
-    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs(); wellnessSafety.cancelJobs(); arDepthContact.dispose()
+    rosterAndDanceDelegate.cancelJobs(); creativeAndPackDelegate.cancelJobs(); personalAssistantDelegate.cancelJobs(); interactivePlay.shutdown(); photoWall.cancelJobs(); wardrobe.cancelJobs(); debate.cancelJobs(); scrapbook.cancelJobs(); wellnessSafety.cancelJobs(); performanceTheater.cancelJobs(); arDepthContact.dispose()
     singingController.shutdown(); soundscapeEngine.shutdown(); voiceManager.shutdown()
     geminiNanoEngine.onInferenceActiveChanged = null; thermalMonitor.stop(); geminiNanoEngine.close()
     viewportController.onVrmaDanceStateChangedListener = null; viewportController.onVrmaDanceErrorListener = null

@@ -88,6 +88,7 @@ fun StudioBottomSheetModal(
   val gentleSenseState by viewModel.wellnessSafety.gentleSense.state.collectAsStateWithLifecycle()
   val flowGuardianState by viewModel.wellnessSafety.flowGuardian.state.collectAsStateWithLifecycle()
   val sleepSanctuaryState by viewModel.wellnessSafety.sleepSanctuary.state.collectAsStateWithLifecycle()
+  val singingV2State by viewModel.performanceTheater.singingV2.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -257,6 +258,12 @@ fun StudioBottomSheetModal(
           onSelectPracticeTempo = viewModel::setPracticeTempo,
           onStartSinging = viewModel::startSinging,
           onStopSinging = viewModel::stopSinging,
+          singingV2State = singingV2State,
+          onSelectHarmonyVoices = viewModel.performanceTheater.singingV2::setHarmonyVoices,
+          onSelectHarmonyInterval = viewModel.performanceTheater.singingV2::setHarmonyInterval,
+          onSelectTimbrePreset = viewModel.performanceTheater.singingV2::setTimbrePreset,
+          onToggleDuetCoach = viewModel.performanceTheater.singingV2::setDuetCoachOptIn,
+          onSelectDuetTarget = viewModel.performanceTheater.singingV2::setDuetHarmonyTarget,
           anniversaryStatuses = scrapbookState.episodeStatuses,
           onPlayAnniversaryEpisode = { epId ->
             if (viewModel.scrapbook.playAnniversaryEpisode(epId)) {

@@ -277,6 +277,8 @@ namespace JoyfulPascal.Desktop.Voice
         public string BackChannelLoopbackUrl => _backChannelLoopbackUrl;
         public Action<float[], int> OnUtterancePcmCapturedForAnalysis { get; set; }
         public Action<float> OnMicRmsSampleForSleepSanctuary { get; set; }
+        public Action<float[], int, int> OnMicWindowPcmForDuetCoach { get; set; }
+        public Func<bool> IsDuetCoachCaptureActiveProbe { get; set; }
         public float AmbientNoiseFloorRms => _ambientNoiseFloorRms;
         public float EffectiveVadThreshold => Math.Min(0.18f, Math.Max(_state.VadThreshold, _ambientNoiseFloorRms * 2.4f));
 
@@ -557,6 +559,22 @@ namespace JoyfulPascal.Desktop.Voice
             _state.InputRms = rms;
             _state.ZeroCrossingRate = zcr;
             OnMicRmsSampleForSleepSanctuary?.Invoke(rms);
+            Action<float[], int, int> duetTap = OnMicWindowPcmForDuetCoach;
+            if (duetTap != null && !IsAsmrHeadRestActive())
+            {
+                try { duetTap(_acWindowSlice, len, _capture.SampleRate > 0 ? _capture.SampleRate : CaptureSampleRate); }
+                catch (Exception ex) { Debug.LogWarning($"[FullDuplexVoiceService] Duet coach RAM tap skipped: {ex.Message}"); }
+            }
+            // While Live Vocal Duet Coach is actively tracking singing, keep mic feed RAM-only and skip Whisper STT chat dispatch
+            if (IsDuetCoachCaptureActiveProbe != null && IsDuetCoachCaptureActiveProbe())
+            {
+                if (_state.IsUserSpeaking || _utteranceBuffer.Count > 0)
+                {
+                    ResetUtteranceTracking();
+                    _state.IsUserSpeaking = false;
+                }
+                return;
+            }
 
             bool zcrInSpeechBand = zcr >= MinSpeechZcr && zcr <= MaxSpeechZcr;
             bool ttsSpeaking = _isTtsSpeakingProbe();

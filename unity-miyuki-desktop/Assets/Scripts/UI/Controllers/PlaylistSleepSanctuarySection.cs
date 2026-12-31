@@ -68,6 +68,20 @@ namespace JoyfulPascal.Desktop.UI
                 bool nextOpen = !ui.BodyRoot.activeSelf;
                 ui.BodyRoot.SetActive(nextOpen);
                 if (ui.ToggleBodyLabel != null) ui.ToggleBodyLabel.text = nextOpen ? "[-]" : "[+]";
+                if (nextOpen)
+                {
+                    // Mutually exclusive accordion inside PlaylistModal (396x616) prevents vertical overflow
+                    SingingV2UiView svsUi = _ctx.View?.VisualLabView?.SingingV2View;
+                    if (svsUi?.BodyRoot != null && svsUi.BodyRoot.activeSelf)
+                    {
+                        svsUi.BodyRoot.SetActive(false);
+                        if (svsUi.ToggleBodyLabel != null) svsUi.ToggleBodyLabel.text = "[+]";
+                    }
+                }
+                if (_ctx.View?.PlaylistModalRect != null)
+                {
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(_ctx.View.PlaylistModalRect);
+                }
             });
 
             foreach (var kvp in ui.PresetButtons)

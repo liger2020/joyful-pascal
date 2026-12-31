@@ -7,6 +7,7 @@ import com.joyfulpascal.companion.ai.ChatHistoryPage
 import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.FlowGuardianPreferences
 import com.joyfulpascal.companion.ai.SleepSanctuaryPreferences
+import com.joyfulpascal.companion.ai.SingingV2Preferences
 import com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot
 import com.joyfulpascal.companion.ai.GentleSensePreferences
 import com.joyfulpascal.companion.ai.LanternGuardrailsState
@@ -262,6 +263,7 @@ class DataRepository(
   private val gentleSenseStoreManager = GentleSenseStoreManager(prefs, json, cryptoManager, repoLock)
   private val flowGuardianStoreManager = FlowGuardianStoreManager(prefs, json, cryptoManager, repoLock)
   private val sleepSanctuaryStoreManager = SleepSanctuaryStoreManager(prefs, json, cryptoManager, repoLock)
+  private val singingV2StoreManager = SingingV2StoreManager(prefs, json, cryptoManager, repoLock)
   private val cinemaStudioStoreManager = CinemaStudioStoreManager(prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
@@ -382,6 +384,12 @@ class DataRepository(
 
   fun saveSleepSanctuaryPreferences(preferences: SleepSanctuaryPreferences): SleepSanctuaryPreferences =
     sleepSanctuaryStoreManager.savePreferences(preferences)
+
+  fun loadSingingV2Preferences(): SingingV2Preferences =
+    singingV2StoreManager.loadPreferences()
+
+  fun saveSingingV2Preferences(preferences: SingingV2Preferences): SingingV2Preferences =
+    singingV2StoreManager.savePreferences(preferences)
   fun loadCinemaStudioState(): CinemaStudioPrefsState = cinemaStudioStoreManager.loadState()
   fun saveCinemaStudioState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = cinemaStudioStoreManager.saveState(state)
   fun loadChoreographyCoachState(): ChoreographyCoachState = settingsStore.loadChoreographyCoachState()
