@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joyfulpascal.companion.ai.FsrsRating
 import com.joyfulpascal.companion.ui.main.CompanionUiState
+import com.joyfulpascal.companion.ui.main.BilingualTheaterUiState
 import com.joyfulpascal.companion.ui.main.SocraticDebateUiState
 import com.joyfulpascal.companion.ui.main.StudyVaultUiState
 import com.joyfulpascal.companion.ui.theme.GlassCardBg
@@ -81,7 +82,11 @@ fun StudioStudyCoachTab(
   onToggleDebateBoard: (Boolean) -> Unit = {},
   onStartDebate: (String) -> Unit = {},
   onResumeLiveDebate: () -> Unit = {},
-  onDeleteDebateTakeaway: (String) -> Unit = {}
+  onDeleteDebateTakeaway: (String) -> Unit = {},
+  theaterState: BilingualTheaterUiState? = null,
+  onOpenRoleplayTheater: () -> Unit = {},
+  onOpenLyricShadowTheater: () -> Unit = {},
+  onDrillDueTheaterFsrs: () -> Unit = {}
 ) {
   val submitFsrsRating: (FsrsRating) -> Unit = onRateRagQuizCard ?: { rating ->
     onRecordRagQuizAttempt(rating != FsrsRating.AGAIN)
@@ -381,6 +386,16 @@ fun StudioStudyCoachTab(
       onStartDebate = onStartDebate,
       onResumeLiveDebate = onResumeLiveDebate,
       onDeleteTakeaway = onDeleteDebateTakeaway
+    )
+  }
+
+  // 5. Roadmap #20 (C9): Bilingual EN-JA Roleplay & Lyric-Shadowing Theater Launcher Card
+  if (theaterState != null) {
+    BilingualTheaterLauncherCard(
+      theaterState = theaterState,
+      onOpenRoleplay = onOpenRoleplayTheater,
+      onOpenLyricShadow = onOpenLyricShadowTheater,
+      onDrillDueFsrs = onDrillDueTheaterFsrs
     )
   }
 }

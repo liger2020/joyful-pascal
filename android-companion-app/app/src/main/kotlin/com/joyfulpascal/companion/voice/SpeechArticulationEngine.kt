@@ -104,6 +104,51 @@ data class SpeechArticulationFrame(
       )
     }
 
+    /**
+     * Feature #20 (C9): Computes exaggerated ARKit-52 mouth/lip boost for slow-replay shadowing
+     * (up to 1.30x at 0.65x speed). Strictly disabled (1.0x) during Option 1 ASMR.
+     */
+    fun computeSlowReplayBoostForSpeed(replaySpeed: Float, isAsmrActive: Boolean): Float {
+      if (isAsmrActive || !replaySpeed.isFinite() || replaySpeed >= 0.95f) return 1.0f
+      val clamped = replaySpeed.coerceIn(0.65f, 1.0f)
+      val t = (1.0f - clamped) / 0.35f
+      return 1.0f + t * 0.30f
+    }
+
+    /**
+     * Feature #20 (C9): Exaggerates lower-face ARKit-52 speech & vowel shapes during slow-replay
+     * shadowing while clamping strictly to [0..1] and preserving upper-face eyes/brows + ASMR safety.
+     */
+    fun applySlowReplayBoost(
+      src: SpeechArticulationFrame,
+      boostFactor: Float,
+      isAsmrActive: Boolean
+    ): SpeechArticulationFrame {
+      if (isAsmrActive || !boostFactor.isFinite() || boostFactor <= 1.001f) return src
+      val b = boostFactor.coerceIn(1.0f, 1.35f)
+      return src.copy(
+        jawOpen = clampSafe01(src.jawOpen * b),
+        mouthClose = clampSafe01(src.mouthClose * b),
+        mouthFunnel = clampSafe01(src.mouthFunnel * b),
+        mouthPucker = clampSafe01(src.mouthPucker * b),
+        mouthRollLower = clampSafe01(src.mouthRollLower * b),
+        mouthRollUpper = clampSafe01(src.mouthRollUpper * b),
+        mouthPress = clampSafe01(src.mouthPress * b),
+        mouthStretch = clampSafe01(src.mouthStretch * b),
+        mouthSmile = clampSafe01(src.mouthSmile * b),
+        mouthLowerDown = clampSafe01(src.mouthLowerDown * b),
+        mouthUpperUp = clampSafe01(src.mouthUpperUp * b),
+        mouthShrugUpper = clampSafe01(src.mouthShrugUpper * b),
+        tongueOut = clampSafe01(src.tongueOut * b),
+        syllableStress = clampSafe01(src.syllableStress * b),
+        aa = clampSafe01(src.aa * b),
+        ih = clampSafe01(src.ih * b),
+        ou = clampSafe01(src.ou * b),
+        ee = clampSafe01(src.ee * b),
+        oh = clampSafe01(src.oh * b)
+      )
+    }
+
     fun scaleForProfile(
       src: SpeechArticulationFrame,
       renderProfile: String = "AnimeToon",

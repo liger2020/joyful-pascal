@@ -65,6 +65,7 @@ import com.joyfulpascal.companion.ui.components.GlassmorphicChatOverlay
 import com.joyfulpascal.companion.ui.components.PureAvatarSubtitleCard
 import com.joyfulpascal.companion.ui.components.StatusBannerBar
 import com.joyfulpascal.companion.ui.components.MiyukiViewportHost
+import com.joyfulpascal.companion.ui.components.BilingualTheaterStageCard
 import com.joyfulpascal.companion.ui.components.SocraticDebateStageCard
 import com.joyfulpascal.companion.ui.components.StoryCinemaLowerThirdBar
 import com.joyfulpascal.companion.ui.components.StudioBottomSheetModal
@@ -85,6 +86,7 @@ fun MainScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val interactivePlayState by viewModel.interactivePlay.state.collectAsStateWithLifecycle()
   val debateState by viewModel.debate.state.collectAsStateWithLifecycle()
+  val theaterState by viewModel.performanceTheater.bilingualTheater.state.collectAsStateWithLifecycle()
   val coachState by viewModel.choreographyCoach.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
@@ -107,6 +109,12 @@ fun MainScreen(
     contract = ActivityResultContracts.RequestPermission()
   ) { granted ->
     if (granted) viewModel.toggleVoiceListening() else viewModel.onMicPermissionDenied()
+  }
+
+  val shadowMicPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (granted) viewModel.performanceTheater.bilingualTheater.armShadowMic() else viewModel.onMicPermissionDenied()
   }
 
   val modelFilePickerLauncher = rememberLauncherForActivityResult(
@@ -416,6 +424,18 @@ fun MainScreen(
           !state.isDancePracticeActive &&
           state.danceCountInLabel == null
 
+        val showTheaterStageCard = theaterState.isOpen &&
+          !showDebateStageCard &&
+          !state.storyState.isActive &&
+          !state.isStudioSheetOpen &&
+          !isArDeskMode &&
+          !state.isPureAvatarMode &&
+          state.activeActivity != "AsmrHeadRest" &&
+          !state.isVrmaDancePlaying &&
+          !state.isGroupDanceActive &&
+          !state.isDancePracticeActive &&
+          state.danceCountInLabel == null
+
         if (state.storyState.isActive) {
           StoryCinemaLowerThirdBar(
             state = state,
@@ -432,6 +452,31 @@ fun MainScreen(
             onExportFsrs = { viewModel.debate.exportToFsrs() },
             onSaveTakeaway = viewModel.debate::saveTakeaway,
             onClose = viewModel.debate::closeDebate
+          )
+        } else if (showTheaterStageCard) {
+          BilingualTheaterStageCard(
+            theaterState = theaterState,
+            onListen = { viewModel.performanceTheater.bilingualTheater.playCurrentLine(slowReplay = false) },
+            onSlowReplay = { viewModel.performanceTheater.bilingualTheater.playCurrentLine(slowReplay = true) },
+            onShadowMic = {
+              val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+              if (hasPerm) viewModel.performanceTheater.bilingualTheater.armShadowMic()
+              else shadowMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+            onNextTurn = viewModel.performanceTheater.bilingualTheater::nextLine,
+            onCycleScenario = viewModel.performanceTheater.bilingualTheater::cycleScenario,
+            onExportFsrs = viewModel.performanceTheater.bilingualTheater::exportCurrentPhraseToFsrs,
+            onSetReplaySpeed = viewModel.performanceTheater.bilingualTheater::setReplaySpeed,
+            onToggleFurigana = {
+              viewModel.performanceTheater.bilingualTheater.setDisplayOptions(showFurigana = !theaterState.persisted.showFurigana)
+            },
+            onToggleRomaji = {
+              viewModel.performanceTheater.bilingualTheater.setDisplayOptions(showRomaji = !theaterState.persisted.showRomaji)
+            },
+            onToggleHoloChalk = {
+              viewModel.performanceTheater.bilingualTheater.setDisplayOptions(showHoloChalk = !theaterState.persisted.showHoloChalk)
+            },
+            onClose = viewModel.performanceTheater.bilingualTheater::closeTheater
           )
         } else if (state.isPureAvatarMode) {
           PureAvatarSubtitleCard(

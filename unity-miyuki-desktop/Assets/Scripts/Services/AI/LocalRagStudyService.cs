@@ -1188,6 +1188,86 @@ namespace JoyfulPascal.Desktop.AI
             }
         }
 
+        /// <summary>
+        /// Feature #20 (C9): Upserts an external (docId = "") FSRS card such as "c9_&lt;phraseId&gt;"
+        /// into RagKnowledgeStore.fsrsCards so PC-Android U18 LAN Mesh syncs it automatically with zero DTO changes.
+        /// </summary>
+        public FsrsCardStateDto UpsertExternalFsrsCard(string rawCardKey, FsrsRating rating = FsrsRating.Hard)
+        {
+            if (_disposed) return null;
+            string cardKey = CompanionBackupSerializer.SanitizeFsrsCardKey(rawCardKey);
+            if (cardKey.Length == 0) return null;
+
+            lock (_storeWriteGate)
+            {
+                if (_disposed) return null;
+                RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+                if (store.fsrsCards == null) store.fsrsCards = new List<FsrsCardStateDto>();
+
+                int keyIndex = -1;
+                for (int i = 0; i < store.fsrsCards.Count; i++)
+                {
+                    FsrsCardStateDto existing = store.fsrsCards[i];
+                    if (existing != null && string.Equals(
+                        CompanionBackupSerializer.SanitizeFsrsCardKey(existing.cardKey),
+                        cardKey,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        keyIndex = i;
+                        break;
+                    }
+                }
+
+                FsrsCardStateDto baseline = keyIndex >= 0
+                    ? store.fsrsCards[keyIndex]
+                    : new FsrsCardStateDto { cardKey = cardKey, docId = string.Empty };
+                FsrsCardStateDto scheduled = FsrsSpacedRepetitionScheduler.ScheduleReview(baseline, rating, _clock.UtcNowMs);
+                scheduled.cardKey = cardKey;
+                scheduled.docId = string.Empty;
+
+                if (keyIndex >= 0) store.fsrsCards[keyIndex] = scheduled;
+                else
+                {
+                    if (store.fsrsCards.Count >= MaxTotalChunks) EvictOneFsrsCardForCapacity(store);
+                    store.fsrsCards.Add(scheduled);
+                }
+                _storage.SaveRagKnowledgeStore(store);
+                return scheduled.Clone();
+            }
+        }
+
+        /// <summary>
+        /// Feature #20 (C9): Returns external FSRS card keys matching <paramref name="prefix"/> ordered
+        /// with currently due cards first (then earliest due timestamp).
+        /// </summary>
+        public List<string> GetExternalFsrsCardKeys(string prefix = "c9_", bool dueOnly = false)
+        {
+            var matches = new List<(string key, long dueMs)>();
+            if (_disposed) return new List<string>();
+            string cleanPrefix = prefix ?? string.Empty;
+            long nowMs = _clock.UtcNowMs;
+            lock (_storeWriteGate)
+            {
+                RagKnowledgeStoreDto store = _storage.LoadRagKnowledgeStore();
+                if (store?.fsrsCards != null)
+                {
+                    for (int i = 0; i < store.fsrsCards.Count; i++)
+                    {
+                        FsrsCardStateDto fc = store.fsrsCards[i];
+                        if (fc == null || string.IsNullOrWhiteSpace(fc.cardKey)) continue;
+                        string k = CompanionBackupSerializer.SanitizeFsrsCardKey(fc.cardKey);
+                        if (!k.StartsWith(cleanPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (dueOnly && fc.dueUtcMs > nowMs) continue;
+                        matches.Add((k, fc.dueUtcMs));
+                    }
+                }
+            }
+            matches.Sort((a, b) => a.dueMs.CompareTo(b.dueMs));
+            var result = new List<string>(matches.Count);
+            for (int i = 0; i < matches.Count; i++) result.Add(matches[i].key);
+            return result;
+        }
+
         private static void EvictOneFsrsCardForCapacity(RagKnowledgeStoreDto store)
         {
             if (store?.fsrsCards == null || store.fsrsCards.Count == 0) return;
@@ -1207,7 +1287,8 @@ namespace JoyfulPascal.Desktop.AI
                 }
             }
 
-            // Prefer evicting stale cards whose cardKey does not match any active chunk.
+            // Prefer evicting stale document-bound cards whose cardKey does not match any active chunk.
+            // Preserve external cards (docId == "" or c9_/debate_ prefix) so they compete by normal staleness.
             int evictIdx = -1;
             long oldestUpdated = long.MaxValue;
             for (int i = 0; i < store.fsrsCards.Count; i++)
@@ -1215,7 +1296,10 @@ namespace JoyfulPascal.Desktop.AI
                 FsrsCardStateDto fc = store.fsrsCards[i];
                 if (fc == null) { evictIdx = i; break; }
                 string k = CompanionBackupSerializer.SanitizeFsrsCardKey(fc.cardKey);
-                if (!activeChunkKeys.Contains(k) && fc.updatedAtUtcMs < oldestUpdated)
+                bool isExternalCard = string.IsNullOrEmpty(fc.docId) ||
+                                      k.StartsWith("c9_", StringComparison.OrdinalIgnoreCase) ||
+                                      k.StartsWith("debate_", StringComparison.OrdinalIgnoreCase);
+                if (!isExternalCard && !activeChunkKeys.Contains(k) && fc.updatedAtUtcMs < oldestUpdated)
                 {
                     oldestUpdated = fc.updatedAtUtcMs;
                     evictIdx = i;

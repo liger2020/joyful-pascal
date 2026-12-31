@@ -90,6 +90,7 @@ fun StudioBottomSheetModal(
   val sleepSanctuaryState by viewModel.wellnessSafety.sleepSanctuary.state.collectAsStateWithLifecycle()
   val singingV2State by viewModel.performanceTheater.singingV2.state.collectAsStateWithLifecycle()
   val liveConcertState by viewModel.performanceTheater.liveConcert.state.collectAsStateWithLifecycle()
+  val bilingualTheaterState by viewModel.performanceTheater.bilingualTheater.state.collectAsStateWithLifecycle()
   var showCozyActivities by rememberSaveable { mutableStateOf(false) }
   ModalBottomSheet(
     onDismissRequest = { viewModel.setStudioSheetOpen(false) },
@@ -351,7 +352,20 @@ fun StudioBottomSheetModal(
             viewModel.setStudioSheetOpen(false)
             viewModel.debate.resumeLiveDebate()
           },
-          onDeleteDebateTakeaway = viewModel.debate::deleteTakeaway
+          onDeleteDebateTakeaway = viewModel.debate::deleteTakeaway,
+          theaterState = bilingualTheaterState,
+          onOpenRoleplayTheater = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.performanceTheater.bilingualTheater.setMode(com.joyfulpascal.companion.ai.BilingualTheaterMode.Roleplay)
+          },
+          onOpenLyricShadowTheater = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.performanceTheater.bilingualTheater.setMode(com.joyfulpascal.companion.ai.BilingualTheaterMode.LyricShadow)
+          },
+          onDrillDueTheaterFsrs = {
+            viewModel.setStudioSheetOpen(false)
+            viewModel.performanceTheater.bilingualTheater.drillNextDueFsrsPhrase()
+          }
         )
         7 -> StudioPhotoDiaryTab(
           state = state,

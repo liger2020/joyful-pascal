@@ -52,7 +52,8 @@ internal class AudioVoiceAndWidgetDelegate(
   private val onSendMessage: (String) -> Unit,
   private val onToggleVoiceListening: () -> Unit,
   private val onToggleSoundscapePlayPause: () -> Unit,
-  private val onSetStudioSheetOpen: (Boolean, Int) -> Unit
+  private val onSetStudioSheetOpen: (Boolean, Int) -> Unit,
+  private val onYieldBilingualTheater: (String) -> Unit = {}
 ) {
 
   @Volatile private var hasUserToggledEco: Boolean = false
@@ -148,6 +149,7 @@ internal class AudioVoiceAndWidgetDelegate(
     interactivePlay.clearTransientPlayForHigherPriority()
     cancelCozyActivities()
     debate.yieldForHigherPriority("Debate paused for Story episode.")
+    onYieldBilingualTheater("Theater paused for Story episode.")
     onSetEmotion(presentation.emotion)
     onSetGesture(presentation.gesture, 3.0f)
     presentation.cameraPreset?.let(onSetCameraPreset)
@@ -202,6 +204,7 @@ internal class AudioVoiceAndWidgetDelegate(
     interactivePlay.clearTransientPlayForHigherPriority()
     cancelCozyActivities()
     debate.yieldForHigherPriority("Debate paused for dance.")
+    onYieldBilingualTheater("Theater paused for dance.")
     val url = repository.buildCustomDanceUrl(dance.fileName)
     val speed = uiState.value.vrmaDanceSpeed.coerceIn(0.25f, 2.0f)
     viewportController.setVrmaDanceSpeed(speed)

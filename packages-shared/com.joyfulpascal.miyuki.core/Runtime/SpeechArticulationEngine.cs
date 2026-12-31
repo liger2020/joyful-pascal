@@ -188,6 +188,52 @@ namespace JoyfulPascal.Miyuki.Core
             };
         }
 
+        /// <summary>
+        /// Feature #20 (C9): Computes the exaggerated ARKit-52 mouth/lip articulation boost for slow-replay
+        /// language shadowing (up to 1.30x at 0.65x speed). Strictly disabled (1.0x) during Option 1 ASMR.
+        /// </summary>
+        public static float ComputeSlowReplayBoostForSpeed(float replaySpeed, bool isAsmrActive)
+        {
+            if (isAsmrActive || !float.IsFinite(replaySpeed) || replaySpeed >= 0.95f) return 1.0f;
+            float clamped = Math.Clamp(replaySpeed, 0.65f, 1.0f);
+            float t = (1.0f - clamped) / 0.35f;
+            return 1.0f + t * 0.30f;
+        }
+
+        /// <summary>
+        /// Feature #20 (C9): Exaggerates lower-face ARKit-52 speech &amp; vowel shapes during slow-replay shadowing
+        /// while clamping strictly to [0..1], preserving upper-face eyes/brows, and suppressing cleanly during ASMR.
+        /// </summary>
+        public static SpeechArticulationFrame ApplySlowReplayBoost(
+            in SpeechArticulationFrame src,
+            float boostFactor,
+            bool isAsmrActive)
+        {
+            if (isAsmrActive || !float.IsFinite(boostFactor) || boostFactor <= 1.001f) return src;
+            float b = Math.Clamp(boostFactor, 1.0f, 1.35f);
+            SpeechArticulationFrame dst = src;
+            dst.JawOpen = ClampSafe01(dst.JawOpen * b);
+            dst.MouthClose = ClampSafe01(dst.MouthClose * b);
+            dst.MouthFunnel = ClampSafe01(dst.MouthFunnel * b);
+            dst.MouthPucker = ClampSafe01(dst.MouthPucker * b);
+            dst.MouthRollLower = ClampSafe01(dst.MouthRollLower * b);
+            dst.MouthRollUpper = ClampSafe01(dst.MouthRollUpper * b);
+            dst.MouthPress = ClampSafe01(dst.MouthPress * b);
+            dst.MouthStretch = ClampSafe01(dst.MouthStretch * b);
+            dst.MouthSmile = ClampSafe01(dst.MouthSmile * b);
+            dst.MouthLowerDown = ClampSafe01(dst.MouthLowerDown * b);
+            dst.MouthUpperUp = ClampSafe01(dst.MouthUpperUp * b);
+            dst.MouthShrugUpper = ClampSafe01(dst.MouthShrugUpper * b);
+            dst.TongueOut = ClampSafe01(dst.TongueOut * b);
+            dst.SyllableStress = ClampSafe01(dst.SyllableStress * b);
+            dst.Aa = ClampSafe01(dst.Aa * b);
+            dst.Ih = ClampSafe01(dst.Ih * b);
+            dst.Ou = ClampSafe01(dst.Ou * b);
+            dst.Ee = ClampSafe01(dst.Ee * b);
+            dst.Oh = ClampSafe01(dst.Oh * b);
+            return dst;
+        }
+
         public bool IsNearZero(float eps = 0.002f)
         {
             return JawOpen <= eps && MouthClose <= eps && MouthFunnel <= eps && MouthPucker <= eps &&

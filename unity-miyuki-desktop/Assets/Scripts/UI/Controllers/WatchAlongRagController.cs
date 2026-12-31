@@ -25,6 +25,7 @@ namespace JoyfulPascal.Desktop.UI
         private long _ragQuerySeq;
         private SocraticDebateController _debateController;
         private StudyVaultGraphSection _vaultGraphSection;
+        private BilingualTheaterController _theaterController;
 
         public ActiveDrawer DrawerKind => ActiveDrawer.WatchAlongAndRag;
         public GameObject RootObject => _ctx?.View?.WatchAlongRagModalRoot;
@@ -39,13 +40,11 @@ namespace JoyfulPascal.Desktop.UI
             _ctx.View.StudioWatchRagPillButton?.onClick.AddListener(() => { _ctx.ResetPointerIdle(); _ctx.ToggleDrawer(ActiveDrawer.WatchAlongAndRag); });
             _ctx.View.WatchAlongLiveStopButton?.onClick.AddListener(OnStopWatchingClicked);
 
-            v.TabWatchButton?.onClick.AddListener(() => SelectTab(0));
-            v.TabRagButton?.onClick.AddListener(() => SelectTab(1));
-            v.TabDebateButton?.onClick.AddListener(() => SelectTab(2));
-            _debateController = new SocraticDebateController();
-            _debateController.Bind(context, v.DebateView);
-            _vaultGraphSection = new StudyVaultGraphSection();
-            _vaultGraphSection.Bind(context, v.VaultGraphView, cid => GenerateQuizCard(null, cid));
+            v.TabWatchButton?.onClick.AddListener(() => SelectTab(0)); v.TabRagButton?.onClick.AddListener(() => SelectTab(1));
+            v.TabDebateButton?.onClick.AddListener(() => SelectTab(2)); v.TabTheaterButton?.onClick.AddListener(() => SelectTab(3));
+            _debateController = new SocraticDebateController(); _debateController.Bind(context, v.DebateView);
+            _vaultGraphSection = new StudyVaultGraphSection(); _vaultGraphSection.Bind(context, v.VaultGraphView, cid => GenerateQuizCard(null, cid));
+            _theaterController = new BilingualTheaterController(); _theaterController.Bind(context, v.TheaterView);
 
             v.WatchToggleButton?.onClick.AddListener(OnToggleWatchingClicked);
             DesktopUiControllerContext.BindButtonDictionary(v.ModeButtons, OnSelectMode);
@@ -99,36 +98,29 @@ namespace JoyfulPascal.Desktop.UI
             WatchAlongRagModalView v = _ctx?.View?.WatchAlongRagView;
             if (v == null || _ctx == null) return;
 
-            SyncLiveBadgeAndWatchTab(v);
-            SyncStudyRagTab(v);
-            _vaultGraphSection?.SyncFromState();
-            _debateController?.SyncFromState();
+            SyncLiveBadgeAndWatchTab(v); SyncStudyRagTab(v);
+            _vaultGraphSection?.SyncFromState(); _debateController?.SyncFromState(); _theaterController?.SyncFromState();
             _ctx.UpdateStudioPillDockHighlights();
         }
 
-        public void Tick(float dt) => _debateController?.Tick(dt);
+        public void Tick(float dt) { _debateController?.Tick(dt); _theaterController?.Tick(); }
 
         public void SelectTab(int tabIndex)
         {
             WatchAlongRagModalView v = _ctx?.View?.WatchAlongRagView;
             if (v == null) return;
-            _activeTab = Math.Clamp(tabIndex, 0, 2);
-            if (v.TabWatchBody != null) v.TabWatchBody.SetActive(_activeTab == 0);
-            if (v.TabRagBody != null) v.TabRagBody.SetActive(_activeTab == 1);
-            if (v.TabDebateBody != null) v.TabDebateBody.SetActive(_activeTab == 2);
-            if (v.TabWatchBg != null) v.TabWatchBg.color = _activeTab == 0 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
-            if (v.TabRagBg != null) v.TabRagBg.color = _activeTab == 1 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
-            if (v.TabDebateBg != null) v.TabDebateBg.color = _activeTab == 2 ? DesktopUiTheme.ButtonActiveBg : DesktopUiTheme.ButtonBg;
+            _activeTab = Math.Clamp(tabIndex, 0, 3);
+            StudioWatchAlongRagBuilder.ApplyActiveTabVisuals(v, _activeTab);
             if (_activeTab == 0) SyncLiveBadgeAndWatchTab(v);
             else if (_activeTab == 1) { SyncStudyRagTab(v); _vaultGraphSection?.SyncFromState(); }
-            else _debateController?.SyncFromState();
+            else if (_activeTab == 2) _debateController?.SyncFromState();
+            else _theaterController?.OnTabActivated();
             _ctx?.UpdateStudioPillDockHighlights();
         }
 
         public void Dispose()
         {
-            _debateController?.Dispose();
-            _vaultGraphSection?.Dispose();
+            _debateController?.Dispose(); _vaultGraphSection?.Dispose(); _theaterController?.Dispose();
             for (int i = 0; i < _busUnsubs.Count; i++) _busUnsubs[i]?.Invoke();
             _busUnsubs.Clear();
         }

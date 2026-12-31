@@ -723,6 +723,55 @@ class LocalRagStudyEngine(
     return scheduledResult
   }
 
+  /**
+   * Feature #20 (C9): Upserts an external (docId = "") FSRS card such as "c9_<phraseId>" into
+   * RagKnowledgeStore.fsrsCards so U18 LAN Mesh syncs it PC<->Android with zero DTO edits.
+   */
+  fun upsertExternalFsrsCard(rawCardKey: String, rating: FsrsRating = FsrsRating.HARD): FsrsCardState? {
+    val cardKey = RagKnowledgeStoreManager.cleanString(
+      rawCardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+    )
+    if (cardKey.isEmpty()) return null
+    val nowUtcMs = nowMsProvider()
+    var scheduledResult: FsrsCardState? = null
+    repository.updateRagKnowledgeStore { store ->
+      val existingIdx = store.fsrsCards.indexOfFirst { existing ->
+        RagKnowledgeStoreManager.cleanString(
+          existing.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+        ).equals(cardKey, ignoreCase = true)
+      }
+      val baseline = if (existingIdx >= 0) store.fsrsCards[existingIdx] else FsrsCardState(cardKey = cardKey, docId = "")
+      val scheduled = FsrsSpacedRepetitionScheduler.scheduleReview(baseline, rating, nowUtcMs)
+        .copy(cardKey = cardKey, docId = "")
+      scheduledResult = scheduled
+      val nextCards = ArrayList(store.fsrsCards)
+      if (existingIdx >= 0) {
+        nextCards[existingIdx] = scheduled
+      } else {
+        if (nextCards.size >= MAX_TOTAL_CHUNKS) evictOneFsrsCardForCapacity(store, nextCards)
+        nextCards.add(scheduled)
+      }
+      store.copy(fsrsCards = nextCards)
+    }
+    return scheduledResult
+  }
+
+  fun getExternalFsrsCardKeys(prefix: String = "c9_", dueOnly: Boolean = false): List<String> {
+    val nowUtcMs = nowMsProvider()
+    val store = repository.loadRagKnowledgeStore()
+    return store.fsrsCards
+      .mapNotNull { fc ->
+        val k = RagKnowledgeStoreManager.cleanString(
+          fc.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
+        )
+        if (!k.startsWith(prefix, ignoreCase = true)) return@mapNotNull null
+        if (dueOnly && fc.dueUtcMs > nowUtcMs) return@mapNotNull null
+        k to fc.dueUtcMs
+      }
+      .sortedBy { it.second }
+      .map { it.first }
+  }
+
   private fun evictOneFsrsCardForCapacity(store: RagKnowledgeStore, cards: MutableList<FsrsCardState>) {
     if (cards.isEmpty()) return
     val activeChunkKeys = HashSet<String>()
@@ -741,7 +790,8 @@ class LocalRagStudyEngine(
       val k = RagKnowledgeStoreManager.cleanString(
         fc.cardKey, "", RagKnowledgeStoreManager.MAX_DOC_ID_LEN, allowNewlines = false
       ).lowercase()
-      if (k !in activeChunkKeys && fc.updatedAtUtcMs < oldestUpdated) {
+      val isExternalCard = fc.docId.isBlank() || k.startsWith("c9_") || k.startsWith("debate_")
+      if (!isExternalCard && k !in activeChunkKeys && fc.updatedAtUtcMs < oldestUpdated) {
         oldestUpdated = fc.updatedAtUtcMs
         evictIdx = i
       }

@@ -146,7 +146,10 @@ class VoiceAndLipSyncManager(
     val text: String,
     val rate: Float,
     val pitch: Float,
-    val flushFirst: Boolean
+    val flushFirst: Boolean,
+    val localeOverride: Locale? = null,
+    val articulationBoost: Float = 1.0f,
+    val isAsmrActive: Boolean = false
   )
 
   @Volatile private var activeVoicePackId: String = "miyuki_graceful"
@@ -164,8 +167,12 @@ class VoiceAndLipSyncManager(
   private val speechGeneration = AtomicLong(0L)
   private data class UtteranceEntry(
     val text: String,
-    val generation: Long
+    val generation: Long,
+    val articulationBoost: Float = 1.0f,
+    val isAsmrActive: Boolean = false
   )
+  @Volatile private var activeArticulationBoost: Float = 1.0f
+  @Volatile private var activeAsmrSuppressBoost: Boolean = false
 
   private val pendingSpeechLock = Any()
   private val pendingSpeechQueue = ArrayDeque<QueuedSpeech>()
@@ -246,7 +253,13 @@ class VoiceAndLipSyncManager(
                 onSpeechArticulationFrame(SpeechArticulationFrame.createBreathInhale(0.45f))
               }
             }
-            startPhonemeCadenceJob(entry.text, generation = gen, initialBreathDelayMs = 48L)
+            startPhonemeCadenceJob(
+              entry.text,
+              generation = gen,
+              initialBreathDelayMs = 48L,
+              articulationBoost = entry.articulationBoost,
+              isAsmrActive = entry.isAsmrActive
+            )
           }
 
           override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
@@ -264,8 +277,9 @@ class VoiceAndLipSyncManager(
                     break
                   }
                   lastRangeVisemeTimestampMs = System.currentTimeMillis()
-                  val (domVowel, domWeight) = artFrame.dominantViseme()
-                  onSpeechArticulationFrame(artFrame)
+                  val boosted = SpeechArticulationFrame.applySlowReplayBoost(artFrame, entry.articulationBoost, entry.isAsmrActive)
+                  val (domVowel, domWeight) = boosted.dominantViseme()
+                  onSpeechArticulationFrame(boosted)
                   onVisemeChanged(domVowel, if (domVowel != null) domWeight.coerceAtLeast(0.55f) else 0f)
                   if (idx < stepFrames.lastIndex) {
                     delay(42L)
@@ -282,6 +296,8 @@ class VoiceAndLipSyncManager(
           override fun onDone(utteranceId: String?) {
             utteranceId?.let { activeUtterances.remove(it) }
             if (activeUtterances.isEmpty()) {
+              activeArticulationBoost = 1.0f
+              activeAsmrSuppressBoost = false
               val nextGen = speechGeneration.incrementAndGet()
               wordSubStepJob.getAndSet(null)?.cancel()
               abandonAudioFocus()
@@ -293,6 +309,8 @@ class VoiceAndLipSyncManager(
           override fun onError(utteranceId: String?) {
             utteranceId?.let { activeUtterances.remove(it) }
             if (activeUtterances.isEmpty()) {
+              activeArticulationBoost = 1.0f
+              activeAsmrSuppressBoost = false
               val nextGen = speechGeneration.incrementAndGet()
               wordSubStepJob.getAndSet(null)?.cancel()
               abandonAudioFocus()
@@ -303,6 +321,8 @@ class VoiceAndLipSyncManager(
           override fun onStop(utteranceId: String?, interrupted: Boolean) {
             utteranceId?.let { activeUtterances.remove(it) }
             if (activeUtterances.isEmpty()) {
+              activeArticulationBoost = 1.0f
+              activeAsmrSuppressBoost = false
               val nextGen = speechGeneration.incrementAndGet()
               wordSubStepJob.getAndSet(null)?.cancel()
               abandonAudioFocus()
@@ -318,7 +338,10 @@ class VoiceAndLipSyncManager(
         }
         if (!isShutdown) {
           drained.forEach { queued ->
-            enqueueSentence(queued.text, queued.rate, queued.pitch, queued.flushFirst)
+            enqueueSentence(
+              queued.text, queued.rate, queued.pitch, queued.flushFirst,
+              queued.localeOverride, queued.articulationBoost, queued.isAsmrActive
+            )
           }
         }
       }
@@ -399,12 +422,16 @@ class VoiceAndLipSyncManager(
     text: String,
     rate: Float = 1.04f,
     pitch: Float = 1.10f,
-    flushFirst: Boolean = false
+    flushFirst: Boolean = false,
+    localeOverride: Locale? = null,
+    articulationBoost: Float = 1.0f,
+    isAsmrActive: Boolean = false
   ) {
     if (isShutdown) return
     val clean = text.trim()
     if (clean.isEmpty()) return
 
+    val safeBoost = if (articulationBoost.isFinite()) articulationBoost.coerceIn(1.0f, 1.35f) else 1.0f
     val autoStopMs = (clean.length * 55L).coerceIn(1200L, 6500L)
     if (flushFirst) {
       speechGeneration.incrementAndGet()
@@ -417,12 +444,14 @@ class VoiceAndLipSyncManager(
 
     val initializedNow = synchronized(pendingSpeechLock) {
       if (!isTtsInitialized) {
-        pendingSpeechQueue.addLast(QueuedSpeech(clean, rate, pitch, flushFirst))
+        pendingSpeechQueue.addLast(QueuedSpeech(clean, rate, pitch, flushFirst, localeOverride, safeBoost, isAsmrActive))
         false
       } else {
         true
       }
     }
+    activeArticulationBoost = safeBoost
+    activeAsmrSuppressBoost = isAsmrActive
     if (!initializedNow) {
       if (flushFirst || lipSyncFallbackJob.get()?.isActive != true) {
         // Animate visemes even if TTS engine is still warming up
@@ -436,23 +465,41 @@ class VoiceAndLipSyncManager(
       requestAudioFocus(AudioAttributes.USAGE_ASSISTANT, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
     }
 
-    tts?.setSpeechRate((rate * activeRateScale * activeMoodRateMultiplier).coerceIn(0.6f, 1.8f))
+    if (localeOverride != null) {
+      runCatching { tts?.setLanguage(localeOverride) }
+    } else {
+      applyActiveVoiceToTtsEngine()
+    }
+    val effRate = if (localeOverride != null || safeBoost > 1.01f) {
+      rate.coerceIn(0.6f, 1.8f)
+    } else {
+      (rate * activeRateScale * activeMoodRateMultiplier).coerceIn(0.6f, 1.8f)
+    }
+    tts?.setSpeechRate(effRate)
     tts?.setPitch((pitch * activePitchScale * activeMoodPitchMultiplier).coerceIn(0.6f, 1.6f))
     val utteranceGen = speechGeneration.get()
     val utteranceId = "utt_${UUID.randomUUID()}"
-    activeUtterances[utteranceId] = UtteranceEntry(clean, utteranceGen)
+    activeUtterances[utteranceId] = UtteranceEntry(clean, utteranceGen, safeBoost, isAsmrActive)
     val queueMode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
     val result = tts?.speak(clean, queueMode, null, utteranceId) ?: TextToSpeech.ERROR
     if (result == TextToSpeech.ERROR) {
       activeUtterances.remove(utteranceId)
       if (activeUtterances.isEmpty()) {
-        startPhonemeCadenceJob(clean, autoStopAfterMs = autoStopMs, generation = utteranceGen)
+        startPhonemeCadenceJob(
+          clean,
+          autoStopAfterMs = autoStopMs,
+          generation = utteranceGen,
+          articulationBoost = safeBoost,
+          isAsmrActive = isAsmrActive
+        )
       }
     }
   }
 
   fun stopSpeaking() {
     val nextGen = speechGeneration.incrementAndGet()
+    activeArticulationBoost = 1.0f
+    activeAsmrSuppressBoost = false
     synchronized(pendingSpeechLock) {
       pendingSpeechQueue.clear()
     }
@@ -467,7 +514,9 @@ class VoiceAndLipSyncManager(
     text: String,
     autoStopAfterMs: Long? = null,
     generation: Long = speechGeneration.get(),
-    initialBreathDelayMs: Long = 0L
+    initialBreathDelayMs: Long = 0L,
+    articulationBoost: Float = activeArticulationBoost,
+    isAsmrActive: Boolean = activeAsmrSuppressBoost
   ) {
     lastRangeVisemeTimestampMs = 0L
     val cues = SpeechPhonemeCoarticulator.extractTextCoarticulationSequence(text)
@@ -503,16 +552,18 @@ class VoiceAndLipSyncManager(
               isQuestion = cue.isQuestion,
               isExclamation = cue.isExclamation
             )
-            val (domVowel, domWeight) = artFrame.dominantViseme()
-            onSpeechArticulationFrame(artFrame)
+            val boosted = SpeechArticulationFrame.applySlowReplayBoost(artFrame, articulationBoost, isAsmrActive)
+            val (domVowel, domWeight) = boosted.dominantViseme()
+            onSpeechArticulationFrame(boosted)
             onVisemeChanged(domVowel, domWeight)
           } else {
             val v = vowels[idx % vowels.size]
             val weight = 0.55f + (idx % 3) * 0.16f
-            val artFrame = SpeechPhonemeCoarticulator.buildFrameForPhoneme(
+            val rawFrame = SpeechPhonemeCoarticulator.buildFrameForPhoneme(
               SpeechPhonemeCoarticulator.mapVisemeToken(v),
               intensity01 = weight
             )
+            val artFrame = SpeechArticulationFrame.applySlowReplayBoost(rawFrame, articulationBoost, isAsmrActive)
             onSpeechArticulationFrame(artFrame)
             onVisemeChanged(v, weight)
           }
@@ -561,7 +612,7 @@ class VoiceAndLipSyncManager(
     return if (result.isEmpty()) listOf("aa", "ee", "ih", "oh", "ou") else result
   }
 
-  fun startVoiceListening() {
+  fun startVoiceListening(languageTagOverride: String? = null) {
     isStoppingRecognitionManually = false
     stopSpeaking()
     requestAudioFocus(AudioAttributes.USAGE_ASSISTANT, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -647,7 +698,13 @@ class VoiceAndLipSyncManager(
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
           putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-          putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+          val safeTag = languageTagOverride?.trim().orEmpty()
+          if (safeTag.isNotEmpty()) {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, safeTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, safeTag)
+          } else {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+          }
           putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
           putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }

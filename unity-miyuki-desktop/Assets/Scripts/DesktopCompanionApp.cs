@@ -106,6 +106,7 @@ namespace JoyfulPascal.Desktop
         public DeepWorkFlowGuardianService FlowGuardianService { get; private set; }
         public SleepSanctuaryService SleepSanctuaryService { get; private set; }
         public LiveConcertDirectorService LiveConcertService { get; private set; }
+        public BilingualTheaterService BilingualTheaterService { get; private set; }
         public PersonalAssistantActionService PersonalAssistantService { get; private set; }
         public RpsMiniActivityService RpsActivityService { get; private set; }
         public DoodleGuessActivityService DoodleActivityService { get; private set; }
@@ -167,6 +168,7 @@ namespace JoyfulPascal.Desktop
             FlowGuardianService?.Tick(dt);
             SleepSanctuaryService?.Tick(dt);
             LiveConcertService?.Tick(dt);
+            BilingualTheaterService?.Tick(dt);
         }
 
         private void OnApplicationPause(bool paused)
@@ -503,7 +505,11 @@ namespace JoyfulPascal.Desktop
                     c6WarmTint = active ? new Color(r, g, b, 1f) : Color.white;
                     applyCoordinatedWarmth();
                 });
-            FullDuplexVoiceService.OnMicRmsSampleForSleepSanctuary = rms => SleepSanctuaryService?.IngestMicRmsSample(rms);
+            FullDuplexVoiceService.OnMicRmsSampleForSleepSanctuary = rms =>
+            {
+                SleepSanctuaryService?.IngestMicRmsSample(rms);
+                BilingualTheaterService?.IngestMicBleedRms(rms);
+            };
             LanMeshSyncService.SleepBioReceiveHandler = remoteJson => SleepSanctuaryService.ReceiveEphemeralLanBioJson(remoteJson);
             LanMeshSyncService.SleepBioChangedMainThreadCallback = () => SleepSanctuaryService.PublishLatestStateSnapshot();
             LiveConcertService = new LiveConcertDirectorService(
@@ -540,10 +546,35 @@ namespace JoyfulPascal.Desktop
                 eventBus,
                 clock);
             Func<bool> isStoryBlocked = () => StoryController != null && StoryController.IsStoryActive;
-            RpsActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); });
-            DoodleActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); });
-            StudyTriviaService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); });
-            SocraticDebateService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); });
+            BilingualTheaterService = new BilingualTheaterService(
+                Storage as IBilingualTheaterStorage,
+                RagStudyService,
+                bridge,
+                VoiceManager,
+                SingingService,
+                FullDuplexVoiceService,
+                LlmProvider,
+                eventBus,
+                clock,
+                isBlockedByHigherPriority: () =>
+                    (StoryController != null && StoryController.IsStoryActive) ||
+                    (LiveConcertService != null && LiveConcertService.IsHoldingStageResources) ||
+                    (WindowController != null && (WindowController.CurrentMode == DesktopWindowMode.Overlay || WindowController.IsSuppressedByFullscreenDnd)) ||
+                    (LongevityService != null && LongevityService.GetSnapshot().IsColdHibernated),
+                onYieldOtherActivities: () =>
+                {
+                    if (RpsActivityService.IsActive) RpsActivityService.CancelMatch();
+                    if (DoodleActivityService.IsActive) DoodleActivityService.StopSession();
+                    if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz();
+                    if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate();
+                });
+            FullDuplexVoiceService.LanguageHintOverrideProvider = () => BilingualTheaterService?.GetActiveLanguageHintForMic();
+            FullDuplexVoiceService.ShadowingUtteranceIntercept = (pcm, sr, text) =>
+                BilingualTheaterService != null && BilingualTheaterService.TryHandleInterceptedShadowUtterance(pcm, sr, text);
+            RpsActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to RPS"); });
+            DoodleActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to Doodle"); });
+            StudyTriviaService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to Trivia"); });
+            SocraticDebateService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to Socratic Debate"); });
 
             Context.RegisterService(WindowController);
             Context.RegisterService(VoiceManager);
@@ -581,6 +612,7 @@ namespace JoyfulPascal.Desktop
             Context.RegisterService(FlowGuardianService);
             Context.RegisterService(SleepSanctuaryService);
             Context.RegisterService(LiveConcertService);
+            Context.RegisterService(BilingualTheaterService);
             Context.RegisterService(LivingScrapbookService);
             Context.RegisterService(WardrobeStudioService);
             Context.RegisterService(FullDuplexVoiceService);
@@ -668,6 +700,7 @@ namespace JoyfulPascal.Desktop
                         (FullDuplexVoiceService != null && (FullDuplexVoiceService.IsEnabled || FullDuplexVoiceService.IsUserSpeaking)) ||
                         (SingingService != null && SingingService.IsSinging) ||
                         (LiveConcertService != null && LiveConcertService.IsConcertActive) ||
+                        (BilingualTheaterService != null && BilingualTheaterService.IsActive) ||
                         (MusicVideoDirectorService != null && (MusicVideoDirectorService.IsDirectorActive || MusicVideoDirectorService.IsExporting)) ||
                         (WebcamPoseMirrorService != null && (WebcamPoseMirrorService.IsMirrorEnabled || WebcamPoseMirrorService.IsLivePoseOverrideActive)) ||
                         (ChoreographyCoachService != null && ChoreographyCoachService.IsActive) ||
@@ -799,6 +832,8 @@ namespace JoyfulPascal.Desktop
                 FullDuplexVoiceService.OnMicRmsSampleForSleepSanctuary = null;
                 FullDuplexVoiceService.OnMicWindowPcmForDuetCoach = null;
                 FullDuplexVoiceService.IsDuetCoachCaptureActiveProbe = null;
+                FullDuplexVoiceService.LanguageHintOverrideProvider = null;
+                FullDuplexVoiceService.ShadowingUtteranceIntercept = null;
             }
             if (PushToTalkController != null) PushToTalkController.OnUtterancePcmCapturedForAnalysis = null;
             MoodWeatherService?.SetOptionalBiometricSource(null);
@@ -819,6 +854,7 @@ namespace JoyfulPascal.Desktop
             DisposeSafe(InteractiveRoomService);
             DisposeSafe(TactileReactionService);
             DisposeSafe(AudioStemRoutingService);
+            DisposeSafe(BilingualTheaterService);
             DisposeSafe(LiveConcertService);
             DisposeSafe(_sharedAmbientHearth);
             _sharedAmbientHearth = null;

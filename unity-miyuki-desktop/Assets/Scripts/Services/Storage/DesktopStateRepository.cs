@@ -18,7 +18,7 @@ namespace JoyfulPascal.Desktop.Storage
     /// Thread-safe DPAPI-encrypted local repository persisting companion state atomically
     /// under %LOCALAPPDATA%\JoyfulPascal\MiyukiDesktop\ with corrupt-file quarantine recovery.
     /// </summary>
-    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage, ISingingV2Storage
+    public sealed class DesktopStateRepository : ICompanionStorage, IMcpStoreAtomicUpdater, ICoalescedStorageControl, IStudyVaultStorage, ILanMeshPeerStorage, ILanternGuardrailsStorage, IGentleSenseStorage, IFlowGuardianStorage, ISleepSanctuaryStorage, ISingingV2Storage, IBilingualTheaterStorage
     {
         public const string CompanionSettingsFileName = "settings.dat";
         public const string DesktopSettingsFileName = "desktop_settings.dat";
@@ -49,6 +49,7 @@ namespace JoyfulPascal.Desktop.Storage
         public const string FlowGuardianFileName = "flow_guardian_state.dat";
         public const string SleepSanctuaryFileName = "sleep_sanctuary_state.dat";
         public const string SingingV2PrefsFileName = "singing_v2_prefs.dat";
+        public const string BilingualTheaterStateFileName = "bilingual_theater_state.dat";
 
         private static readonly Regex ValidPhotoEntryIdRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex ValidArchiveMonthRegex = new Regex("^\\d{4}-\\d{2}$", RegexOptions.Compiled);
@@ -90,7 +91,8 @@ namespace JoyfulPascal.Desktop.Storage
             GentleSenseFileName,
             FlowGuardianFileName,
             SleepSanctuaryFileName,
-            SingingV2PrefsFileName
+            SingingV2PrefsFileName,
+            BilingualTheaterStateFileName
         };
 
         private readonly object _gate = new object();
@@ -1144,6 +1146,32 @@ namespace JoyfulPascal.Desktop.Storage
             lock (_gate)
             {
                 WriteEncryptedJsonAtomic(SingingV2PrefsFileName, safe);
+            }
+        }
+
+        public BilingualTheaterStateDto LoadBilingualTheaterState()
+        {
+            lock (_gate)
+            {
+                if (TryReadEncryptedJson(BilingualTheaterStateFileName, out BilingualTheaterStateDto loaded) && loaded != null)
+                {
+                    loaded.Sanitize();
+                    return loaded;
+                }
+
+                var fresh = new BilingualTheaterStateDto();
+                fresh.Sanitize();
+                return fresh;
+            }
+        }
+
+        public void SaveBilingualTheaterState(BilingualTheaterStateDto state)
+        {
+            BilingualTheaterStateDto safe = state != null ? state.Clone() : new BilingualTheaterStateDto();
+            safe.Sanitize();
+            lock (_gate)
+            {
+                WriteEncryptedJsonAtomic(BilingualTheaterStateFileName, safe);
             }
         }
 

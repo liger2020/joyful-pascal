@@ -276,6 +276,8 @@ namespace JoyfulPascal.Desktop.Voice
 
         public string BackChannelLoopbackUrl => _backChannelLoopbackUrl;
         public Action<float[], int> OnUtterancePcmCapturedForAnalysis { get; set; }
+        public Func<string> LanguageHintOverrideProvider { get; set; }
+        public Func<float[], int, string, bool> ShadowingUtteranceIntercept { get; set; }
         public Action<float> OnMicRmsSampleForSleepSanctuary { get; set; }
         public Action<float[], int, int> OnMicWindowPcmForDuetCoach { get; set; }
         public Func<bool> IsDuetCoachCaptureActiveProbe { get; set; }
@@ -797,20 +799,32 @@ namespace JoyfulPascal.Desktop.Voice
             _state.IsTranscribing = true;
             try
             {
+                string overrideHint = LanguageHintOverrideProvider?.Invoke();
+                string effectiveLangHint = !string.IsNullOrWhiteSpace(overrideHint) ? overrideHint.Trim() : _languageHint;
                 string transcript = await _sttProvider.TranscribePcmAsync(
                     _whisperUrl,
                     pcmSamples,
                     1,
                     sampleRate,
-                    _languageHint,
+                    effectiveLangHint,
                     ct);
 
                 string clean = string.IsNullOrWhiteSpace(transcript) ? string.Empty : transcript.Trim();
+                Func<float[], int, string, bool> shadowIntercept = ShadowingUtteranceIntercept;
+                if (shadowIntercept != null && !_disposed && !IsAsmrHeadRestActive() && shadowIntercept(pcmSamples, sampleRate, clean))
+                {
+                    _state.LastTranscript = clean;
+                    _state.StatusMessage = clean.Length > 0
+                        ? $"Shadowed: {(clean.Length > 28 ? clean.Substring(0, 28) + "..." : clean)}"
+                        : "Shadowed audio evaluated";
+                    return;
+                }
+
                 if (clean.Length > 0 && !_disposed && _state.IsEnabled && !IsAsmrHeadRestActive())
                 {
                     _state.LastTranscript = clean;
                     _state.StatusMessage = $"Heard: {(clean.Length > 32 ? clean.Substring(0, 32) + "..." : clean)}";
-                    _eventBus?.Publish(new SttTranscriptReadyEvent(clean, _languageHint, autoSubmit: true));
+                    _eventBus?.Publish(new SttTranscriptReadyEvent(clean, effectiveLangHint, autoSubmit: true));
                     ICompanionChatDispatcher dispatcher = _chatDispatcherResolver?.Invoke();
                     if (dispatcher != null)
                     {

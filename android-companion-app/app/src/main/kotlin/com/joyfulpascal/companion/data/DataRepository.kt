@@ -7,6 +7,7 @@ import com.joyfulpascal.companion.ai.ChatHistoryPage
 import com.joyfulpascal.companion.ai.CompanionReminder
 import com.joyfulpascal.companion.ai.FlowGuardianPreferences
 import com.joyfulpascal.companion.ai.SleepSanctuaryPreferences
+import com.joyfulpascal.companion.ai.BilingualTheaterStateDto
 import com.joyfulpascal.companion.ai.SingingV2Preferences
 import com.joyfulpascal.companion.ai.FlowShieldWidgetSnapshot
 import com.joyfulpascal.companion.ai.GentleSensePreferences
@@ -264,6 +265,7 @@ class DataRepository(
   private val flowGuardianStoreManager = FlowGuardianStoreManager(prefs, json, cryptoManager, repoLock)
   private val sleepSanctuaryStoreManager = SleepSanctuaryStoreManager(prefs, json, cryptoManager, repoLock)
   private val singingV2StoreManager = SingingV2StoreManager(prefs, json, cryptoManager, repoLock)
+  private val bilingualTheaterStoreManager = BilingualTheaterStoreManager(prefs, json, cryptoManager, repoLock)
   private val cinemaStudioStoreManager = CinemaStudioStoreManager(prefs, json, cryptoManager, repoLock)
   internal val creatorPackStoreManager = CreatorPackStoreManager(context, prefs, json, cryptoManager, repoLock)
   private val assistantVaultStoreManager = AssistantVaultStoreManager(prefs, json, cryptoManager, repoLock)
@@ -390,6 +392,12 @@ class DataRepository(
 
   fun saveSingingV2Preferences(preferences: SingingV2Preferences): SingingV2Preferences =
     singingV2StoreManager.savePreferences(preferences)
+
+  fun loadBilingualTheaterState(): BilingualTheaterStateDto =
+    bilingualTheaterStoreManager.loadState()
+
+  fun saveBilingualTheaterState(state: BilingualTheaterStateDto): BilingualTheaterStateDto =
+    bilingualTheaterStoreManager.saveState(state)
   fun loadCinemaStudioState(): CinemaStudioPrefsState = cinemaStudioStoreManager.loadState()
   fun saveCinemaStudioState(state: CinemaStudioPrefsState): CinemaStudioPrefsState = cinemaStudioStoreManager.saveState(state)
   fun loadChoreographyCoachState(): ChoreographyCoachState = settingsStore.loadChoreographyCoachState()

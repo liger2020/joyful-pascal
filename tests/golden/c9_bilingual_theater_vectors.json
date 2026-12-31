@@ -1,0 +1,64 @@
+{
+  "featureId": "C9",
+  "schemaVersion": 1,
+  "invariants": {
+    "roleplayScenarioCount": 3,
+    "lyricShadowScenarioCount": 2,
+    "totalScenarioCount": 5,
+    "minReplaySpeed": 0.65,
+    "maxReplaySpeed": 1.00,
+    "halfDuplexRoomTailSec": 0.18,
+    "pitchHysteresisSemitones": 1.2,
+    "echoBleedRmsThreshold": 0.22,
+    "fsrsKeyPrefix": "c9_"
+  },
+  "slowReplayBoostCases": [
+    { "id": "slow_065_normal", "speed": 0.65, "isAsmr": false, "expectedBoost": 1.30, "baseJaw": 0.50, "expectedJaw": 0.65 },
+    { "id": "slow_0825_normal", "speed": 0.825, "isAsmr": false, "expectedBoost": 1.15, "baseJaw": 0.50, "expectedJaw": 0.575 },
+    { "id": "slow_065_clamped", "speed": 0.65, "isAsmr": false, "expectedBoost": 1.30, "baseJaw": 0.90, "expectedJaw": 1.00 },
+    { "id": "normal_100", "speed": 1.00, "isAsmr": false, "expectedBoost": 1.00, "baseJaw": 0.50, "expectedJaw": 0.50 },
+    { "id": "slow_065_asmr_suppressed", "speed": 0.65, "isAsmr": true, "expectedBoost": 1.00, "baseJaw": 0.50, "expectedJaw": 0.50 }
+  ],
+  "timingScoreCases": [
+    { "id": "exact_1x", "observedSec": 2.20, "baseExpectedSec": 2.20, "replaySpeed": 1.00, "expectedScore": 100 },
+    { "id": "exact_slow_065x", "observedSec": 3.3846, "baseExpectedSec": 2.20, "replaySpeed": 0.65, "expectedScore": 100 },
+    { "id": "fast_20pct_off", "observedSec": 1.76, "baseExpectedSec": 2.20, "replaySpeed": 1.00, "expectedScore": 64 },
+    { "id": "slow_50pct_off", "observedSec": 3.30, "baseExpectedSec": 2.20, "replaySpeed": 1.00, "expectedScore": 33 }
+  ],
+  "pitchContourCases": [
+    {
+      "id": "heiban_match",
+      "phraseId": "balcony_02",
+      "moraF0Hz": [180.0, 240.0, 245.0, 242.0, 240.0, 238.0],
+      "expectedTarget": "[L-H-H-H-H-H]",
+      "expectedMinPitchScore": 90
+    },
+    {
+      "id": "atamadaka_match",
+      "phraseId": "balcony_01",
+      "moraF0Hz": [250.0, 185.0, 180.0, 182.0, 245.0, 180.0],
+      "expectedTarget": "[H-L-L-L-H-L]",
+      "expectedMinPitchScore": 90
+    },
+    {
+      "id": "nakadaka_match",
+      "phraseId": "balcony_04",
+      "moraF0Hz": [185.0, 248.0, 182.0, 180.0, 178.0],
+      "expectedTarget": "[L-H-L-L-L]",
+      "expectedMinPitchScore": 90
+    }
+  ],
+  "echoAdvisoryCases": [
+    { "id": "headphones_clean", "bleedRms01": 0.04, "expectedEchoRisk": false },
+    { "id": "speaker_bleed_high", "bleedRms01": 0.30, "expectedEchoRisk": true }
+  ],
+  "asciiSanitizeCases": [
+    { "id": "strip_kanji_keep_romaji", "input": "抹茶 <color=red>Matcha</color> [L-H-H]", "expected": "Matcha [L-H-H]" },
+    { "id": "clean_romaji_ribbon", "input": "Atatakai matcha [L-H-H-H-H]", "expected": "Atatakai matcha [L-H-H-H-H]" }
+  ],
+  "fsrsKeyCases": [
+    { "phraseId": "cafe_02", "expectedKey": "c9_cafe_02" },
+    { "phraseId": "c9_balcony_01", "expectedKey": "c9_balcony_01" },
+    { "phraseId": "lyric_ci_01", "expectedKey": "c9_lyric_ci_01" }
+  ]
+}

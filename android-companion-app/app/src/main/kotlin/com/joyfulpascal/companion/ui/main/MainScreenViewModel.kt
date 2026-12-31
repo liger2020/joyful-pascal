@@ -219,20 +219,20 @@ class MainScreenViewModel(
     },
     onListeningStateChanged = { listening ->
       _uiState.update { it.copy(isListeningVoice = listening) }
-      viewportController.setListening(listening, if (listening) 0.45f else 0f)
+      viewportController.setListening(listening, if (listening) 0.45f else 0f); if (!listening) performanceTheater.bilingualTheater.onListeningEndedOrError()
     },
     onPartialTranscript = { partial ->
       _uiState.update { it.copy(draftInput = partial) }
     },
     onFinalTranscript = { finalTranscript ->
       _uiState.update { it.copy(draftInput = "") }
-      if (!(_uiState.value.singingState.isSinging && performanceTheater.singingV2.state.value.preferences.duetCoachOptIn)) sendMessage(finalTranscript)
+      if (!performanceTheater.handleFinalTranscriptIfActive(finalTranscript, _uiState.value.singingState.isSinging)) sendMessage(finalTranscript)
     },
     onVoiceError = { errMsg ->
-      _uiState.update { it.copy(statusBannerMessage = errMsg) }
+      _uiState.update { it.copy(statusBannerMessage = errMsg) }; performanceTheater.bilingualTheater.onListeningEndedOrError()
     },
     onListeningRmsChanged = { rms ->
-      viewportController.setListening(_uiState.value.isListeningVoice, rms); wellnessSafety.onListeningRmsChanged(rms, _uiState.value.isListeningVoice)
+      viewportController.setListening(_uiState.value.isListeningVoice, rms); wellnessSafety.onListeningRmsChanged(rms, _uiState.value.isListeningVoice); performanceTheater.bilingualTheater.onListeningRmsChanged(rms)
     },
     onListeningPcmBuffer = { buf -> wellnessSafety.onListeningPcmBuffer(buf); performanceTheater.onListeningPcmBuffer(buf) },
     onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) }
@@ -260,7 +260,7 @@ class MainScreenViewModel(
     onSpeechArticulationFrame = { frame -> viewportController.setSpeechArticulationFrame((frame ?: com.joyfulpascal.companion.voice.SpeechArticulationFrame.ZERO).toCompactJson()) },
     isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }
   )
-  val performanceTheater: PerformanceAndTheaterCoordinatorDelegate = PerformanceAndTheaterCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, singingController = singingController, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isSingingProvider = { _uiState.value.singingState.isSinging }, onRestartActiveSong = { songId -> startSinging(songId) })
+  val performanceTheater: PerformanceAndTheaterCoordinatorDelegate = PerformanceAndTheaterCoordinatorDelegate(scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, singingController = singingController, onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } }, isAsmrActiveProvider = { _uiState.value.activeActivity == "AsmrHeadRest" }, isSingingProvider = { _uiState.value.singingState.isSinging }, onRestartActiveSong = { songId -> startSinging(songId) }, voiceManager = voiceManager, viewportController = viewportController, ragStudyEngine = ragStudyEngine, isBlockedStageProvider = { val u = _uiState.value; u.storyState.isActive || u.isVrmaDancePlaying || u.isGroupDanceActive || u.isDancePracticeActive || u.settings.environmentPreset == "AR Desk Mode" }, onYieldSiblingActivities = { generationJob?.cancel(); debate.yieldForHigherPriority("Debate yielded to Bilingual Theater."); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities() }, onRagStoreUpdated = { store -> studyCoachDelegate.applyRagStore(store) })
 
   internal val studyCoachDelegate = StudyCoachDelegate(
     application = application,
@@ -349,7 +349,7 @@ class MainScreenViewModel(
     onRagStoreUpdated = { store -> studyCoachDelegate.applyRagStore(store) },
     onStatusBanner = { msg -> _uiState.update { it.copy(statusBannerMessage = msg) } },
     onBeforeSpeak = { singingController.stopSinging() },
-    onYieldSiblingActivities = { generationJob?.cancel(); singingController.stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities() }
+    onYieldSiblingActivities = { generationJob?.cancel(); singingController.stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater yielded to Socratic Debate.") }
   )
   val scrapbook = LivingScrapbookDelegate(
     scope = viewModelScope, ioDispatcher = ioDispatcher, repository = repository, storyEngine = storyEngine,
@@ -389,7 +389,7 @@ class MainScreenViewModel(
     cancelCozyActivities = { cozyActivities.cancelActiveActivities() }, onSetEmotion = ::setEmotion,
     onSetGesture = ::setGesture, onSetCameraPreset = ::setCameraPreset, onSetActivity = ::setActivity,
     onSendMessage = ::sendMessage, onToggleVoiceListening = ::toggleVoiceListening,
-    onToggleSoundscapePlayPause = ::toggleSoundscapePlayPause, onSetStudioSheetOpen = ::setStudioSheetOpen
+    onToggleSoundscapePlayPause = ::toggleSoundscapePlayPause, onSetStudioSheetOpen = ::setStudioSheetOpen, onYieldBilingualTheater = { reason -> performanceTheater.bilingualTheater.yieldToHigherPriority(reason) }
   )
 
   init {
@@ -426,7 +426,7 @@ class MainScreenViewModel(
       _uiState.update { it.copy(isGroupDanceActive = false) }
     }
     viewportController.onSnapshotCapturedListener = { payload -> onSnapshotPayloadReceived(payload) }
-    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); wellnessSafety.onHostPaused(); debate.yieldForHigherPriority("Debate paused.") }
+    viewportController.onViewportPausedListener = { choreographyCoach.onHostPaused(); stopDancePractice(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); wellnessSafety.onHostPaused(); debate.yieldForHigherPriority("Debate paused."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused.") }
     viewportController.onArWalkStateChangedListener = { st, x, z -> interactivePlay.onArWalkStateChanged(st, x, z) }
 
     viewModelScope.launch(ioDispatcher) {
@@ -658,7 +658,7 @@ class MainScreenViewModel(
 
     singingController.stopSinging()
     voiceManager.stopSpeaking()
-    generationJob?.cancel(); debate.yieldForHigherPriority("Debate paused for chat.")
+    generationJob?.cancel(); debate.yieldForHigherPriority("Debate paused for chat."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for chat.")
 
     val now = System.currentTimeMillis()
     val maxExistingTs = _uiState.value.messages.maxOfOrNull { it.timestampMs } ?: 0L
@@ -948,7 +948,7 @@ class MainScreenViewModel(
     val cameraActive = if (clean == "AR Desk Mode") _uiState.value.isCameraActive else false
     _uiState.update { it.copy(settings = updated, isCameraActive = cameraActive) }
     viewportController.setEnvironmentPreset(clean)
-    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(clean == "AR Desk Mode")
+    interactivePlay.onArDeskModeChanged(clean == "AR Desk Mode"); debate.onArDeskModeChanged(clean == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(clean == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(clean == "AR Desk Mode"); if (clean == "AR Desk Mode") performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for AR Desk Mode.")
     scheduleSaveSettings(updated)
   }
 
@@ -1057,7 +1057,7 @@ class MainScreenViewModel(
     val norm = normalizeToken(activity)
     val clean = MiyukiBridgeScriptBuilder.VALID_ACTIVITIES.firstOrNull { normalizeToken(it) == norm } ?: "SeatedIdle"
     hasExplicitActivity = true
-    if (clean == "AsmrHeadRest") { stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); cinemaStudio.stopPreview(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest.") }
+    if (clean == "AsmrHeadRest") { stopSinging(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); cinemaStudio.stopPreview(); debate.yieldForHigherPriority("Socratic debate paused for ASMR rest."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for ASMR rest.") }
     moodWeather.setAsmrActive(clean == "AsmrHeadRest"); wellnessSafety.onAsmrModeChanged(clean == "AsmrHeadRest")
     _uiState.update { it.copy(activeActivity = clean) }
     viewportController.setActivity(clean)
@@ -1124,7 +1124,7 @@ class MainScreenViewModel(
     }
     if (newSettings.environmentPreset != prev.environmentPreset) {
       viewportController.setEnvironmentPreset(newSettings.environmentPreset)
-      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode")
+      interactivePlay.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); debate.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); choreographyCoach.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); arDepthContact.onArDeskModeChanged(newSettings.environmentPreset == "AR Desk Mode"); if (newSettings.environmentPreset == "AR Desk Mode") performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for AR Desk Mode.")
     }
     if (newSettings.workPeriod != prev.workPeriod) {
       viewportController.setWorkPeriod(newSettings.workPeriod); moodWeather.notifyManualEnvironmentOverride("Work Period")
@@ -1152,7 +1152,7 @@ class MainScreenViewModel(
   }
 
   fun onAppBackgrounded() {
-    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); wellnessSafety.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background.")
+    choreographyCoach.onHostPaused(); stopSinging(); stopDancePractice(); creativeAndPackDelegate.cancelPendingSnapshot(); interactivePlay.onHostPaused(); arDepthContact.onLifecyclePaused(); cinemaStudio.onHostPaused(); wellnessSafety.onHostPaused(); debate.yieldForHigherPriority("Debate paused in background."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused in background.")
     if (_uiState.value.isGroupDanceActive) stopGroupDance()
     if (_uiState.value.isAutoTalkEnabled) toggleSpeakingLoop()
     voiceManager.stopVoiceListening(); voiceManager.stopSpeaking()
@@ -1165,7 +1165,7 @@ class MainScreenViewModel(
   fun stopGeneration() {
     stopSinging()
     voiceManager.stopSpeaking()
-    generationJob?.cancel(); debate.yieldForHigherPriority("Debate paused.")
+    generationJob?.cancel(); debate.yieldForHigherPriority("Debate paused."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused.")
   }
 
   fun addPinnedMemory(fact: String) {
@@ -1254,7 +1254,7 @@ class MainScreenViewModel(
     canonBeatLag: Float = _uiState.value.characterRoster.groupConfig.canonBeatLag
   ) = rosterAndDanceDelegate.setGroupSyncPattern(pattern, canonBeatLag)
   fun setGroupCanonBeatLag(lag: Float) = rosterAndDanceDelegate.setGroupCanonBeatLag(lag)
-  fun startGroupDance() { choreographyCoach.stopShowdown(commitResults = false); dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for group dance."); rosterAndDanceDelegate.startGroupDance() }
+  fun startGroupDance() { choreographyCoach.stopShowdown(commitResults = false); dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for group dance."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for group dance."); rosterAndDanceDelegate.startGroupDance() }
   fun stopGroupDance() = rosterAndDanceDelegate.stopGroupDance()
 
   // Release 3.0-B Offline RAG Study & Zero-Disk Vision Q&A (delegated to StudyCoachDelegate)
@@ -1270,13 +1270,13 @@ class MainScreenViewModel(
   fun attachStudyImage(uri: Uri) = studyCoachDelegate.attachStudyImage(uri)
   fun clearAttachedStudyImage() = studyCoachDelegate.clearAttachedStudyImage()
   val cozyActivities: CozyActivitiesSessionController by lazy {
-    CozyActivitiesSessionController(ragStudyEngine, { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) }, { em, g, b -> setEmotion(em); setGesture(g, 2.8f); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } }, onBeforeStartActivity = { interactivePlay.clearTransientPlayForHigherPriority(); debate.yieldForHigherPriority("Debate paused for cozy activity.") }, isBlockedByHigherPriority = { isHigherPriorityThanActivities() })
+    CozyActivitiesSessionController(ragStudyEngine, { kind, xp -> bondDelegate.recordInteraction(kind, xpOverride = xp) }, { em, g, b -> setEmotion(em); setGesture(g, 2.8f); if (b != null) _uiState.update { it.copy(statusBannerMessage = b) } }, onBeforeStartActivity = { interactivePlay.clearTransientPlayForHigherPriority(); debate.yieldForHigherPriority("Debate paused for cozy activity."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for cozy activity.") }, isBlockedByHigherPriority = { isHigherPriorityThanActivities() })
   }
 
   // Release 3.0-C/D Dance Practice, Photo Diary, 3DGS, Singing & Creator Packs (delegated)
   fun setDanceMirror(mirrored: Boolean) = rosterAndDanceDelegate.setDanceMirror(mirrored)
   fun setPracticeTempo(tempo: Float) = rosterAndDanceDelegate.setPracticeTempo(tempo)
-  fun startDancePractice(countInStepMs: Long = 500L) { dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for dance practice."); rosterAndDanceDelegate.startDancePractice(countInStepMs) }
+  fun startDancePractice(countInStepMs: Long = 500L) { dismissStory(); interactivePlay.clearTransientPlayForHigherPriority(); cozyActivities.cancelActiveActivities(); debate.yieldForHigherPriority("Debate paused for dance practice."); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for dance practice."); rosterAndDanceDelegate.startDancePractice(countInStepMs) }
   fun stopDancePractice() { interactivePlay.setLivePracticeMirrorEnabled(false); choreographyCoach.stopShowdown(commitResults = true); rosterAndDanceDelegate.stopDancePractice() }
   fun setPoseFrozen(frozen: Boolean) = rosterAndDanceDelegate.setPoseFrozen(frozen)
   fun snapPhotoDiaryEntry(
@@ -1289,7 +1289,7 @@ class MainScreenViewModel(
   fun loadPhotoDiaryBitmapBytes(entryId: String): ByteArray? = creativeAndPackDelegate.loadPhotoDiaryBitmapBytes(entryId)
   fun onArLightEstimateChanged(luxNormalized: Float, r: Float, g: Float, b: Float) = creativeAndPackDelegate.onArLightEstimateChanged(luxNormalized, r, g, b)
   fun importGaussianSplatFromUri(uri: Uri) = creativeAndPackDelegate.importGaussianSplatFromUri(uri)
-  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) { choreographyCoach.stopShowdown(commitResults = false); creativeAndPackDelegate.startSinging(songId) }
+  fun startSinging(songId: String = SingingPcmSynthesizer.SONG_CRYSTAL_IDOL) { choreographyCoach.stopShowdown(commitResults = false); performanceTheater.bilingualTheater.yieldToHigherPriority("Theater paused for Singing."); creativeAndPackDelegate.startSinging(songId) }
   fun stopSinging() { creativeAndPackDelegate.stopSinging(); performanceTheater.singingV2.purgeDuetCoachRam() }
   fun importCreatorPackFromUri(uri: Uri) = creativeAndPackDelegate.importCreatorPackFromUri(uri)
   fun selectVoicePack(voicePresetId: String) = creativeAndPackDelegate.selectVoicePack(voicePresetId)

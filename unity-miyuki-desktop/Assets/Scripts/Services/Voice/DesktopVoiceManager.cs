@@ -100,9 +100,14 @@ namespace JoyfulPascal.Desktop.Voice
             public string SpokenJapaneseText;
             public string CuratedLineId;
             public string VoicePresetOverride;
+            public VoiceLanguage? LanguageOverride;
+            public bool HasRateOverride;
+            public float ArticulationBoost = 1.0f;
             public float Rate;
             public float Volume;
         }
+
+        private float _activeArticulationBoost = 1.0f;
 
         private sealed class PrefetchedSpeechClip
         {
@@ -544,9 +549,14 @@ namespace JoyfulPascal.Desktop.Voice
             string spokenJapaneseText = null,
             bool flushExisting = false,
             string curatedLineId = null,
-            string voicePresetOverride = null)
+            string voicePresetOverride = null,
+            VoiceLanguage? languageOverride = null,
+            float? rateOverride = null,
+            float articulationBoost = 1.0f)
         {
-            EnqueueSpeechChunk(text, emotion, isAmbient, spokenJapaneseText, flushExisting, curatedLineId, voicePresetOverride);
+            EnqueueSpeechChunk(
+                text, emotion, isAmbient, spokenJapaneseText, flushExisting, curatedLineId, voicePresetOverride,
+                languageOverride, rateOverride, articulationBoost);
         }
 
         public void EnqueueSpeechChunk(
@@ -556,7 +566,10 @@ namespace JoyfulPascal.Desktop.Voice
             string spokenJapaneseText = null,
             bool flushExisting = false,
             string curatedLineId = null,
-            string voicePresetOverride = null)
+            string voicePresetOverride = null,
+            VoiceLanguage? languageOverride = null,
+            float? rateOverride = null,
+            float articulationBoost = 1.0f)
         {
             if (!_ttsEnabled) return;
             if (_isDndSuppressed && isAmbient) return;
@@ -568,7 +581,8 @@ namespace JoyfulPascal.Desktop.Voice
                 : parsedRaw.SpokenJapaneseText;
             string cleanJapanese = NormalizeSpokenText(rawJp);
 
-            string targetSpeechText = (_voiceLanguage == VoiceLanguage.Japanese && !string.IsNullOrEmpty(cleanJapanese))
+            VoiceLanguage effectiveLang = languageOverride ?? _voiceLanguage;
+            string targetSpeechText = (effectiveLang == VoiceLanguage.Japanese && !string.IsNullOrEmpty(cleanJapanese))
                 ? cleanJapanese
                 : cleanEnglish;
 
@@ -583,6 +597,10 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             string safeEmotion = ResolveEmotionWithMoodFallback(emotion, parsedRaw.Emotion);
+            float effectiveItemRate = rateOverride.HasValue
+                ? SanitizeFloat(rateOverride.Value, _speechRate, 0.5f, 2.0f)
+                : _speechRate;
+            float safeBoost = float.IsFinite(articulationBoost) ? Mathf.Clamp(articulationBoost, 1.0f, 1.35f) : 1.0f;
 
             var item = new SpeechQueueItem
             {
@@ -592,7 +610,10 @@ namespace JoyfulPascal.Desktop.Voice
                 SpokenJapaneseText = cleanJapanese,
                 CuratedLineId = curatedLineId,
                 VoicePresetOverride = string.IsNullOrWhiteSpace(voicePresetOverride) ? null : voicePresetOverride.Trim(),
-                Rate = _speechRate,
+                LanguageOverride = languageOverride,
+                HasRateOverride = rateOverride.HasValue,
+                ArticulationBoost = safeBoost,
+                Rate = effectiveItemRate,
                 Volume = _volume
             };
 
@@ -610,7 +631,10 @@ namespace JoyfulPascal.Desktop.Voice
                     item.SpokenJapaneseText,
                     keepSpeakingChain: false,
                     curatedLineId: item.CuratedLineId,
-                    voicePresetOverride: item.VoicePresetOverride);
+                    voicePresetOverride: item.VoicePresetOverride,
+                    languageOverride: item.LanguageOverride,
+                    hasRateOverride: item.HasRateOverride,
+                    articulationBoost: item.ArticulationBoost);
                 return;
             }
 
@@ -655,6 +679,7 @@ namespace JoyfulPascal.Desktop.Voice
             _isSapiActive = false;
             _sawNonZeroSapiViseme = false;
             _currentSpeechIsAmbient = false;
+            _activeArticulationBoost = 1.0f;
 
             _voiceProvider?.Stop();
             if (keepSpeakingChain)
@@ -719,7 +744,10 @@ namespace JoyfulPascal.Desktop.Voice
             string spokenJapaneseText,
             bool keepSpeakingChain = false,
             string curatedLineId = null,
-            string voicePresetOverride = null)
+            string voicePresetOverride = null,
+            VoiceLanguage? languageOverride = null,
+            bool hasRateOverride = false,
+            float articulationBoost = 1.0f)
         {
             if (!bypassTtsToggle && !_ttsEnabled)
             {
@@ -738,7 +766,8 @@ namespace JoyfulPascal.Desktop.Voice
                 : parsedRaw.SpokenJapaneseText;
             string cleanJapanese = NormalizeSpokenText(rawJp);
 
-            string targetSpeechText = (_voiceLanguage == VoiceLanguage.Japanese && !string.IsNullOrEmpty(cleanJapanese))
+            VoiceLanguage effectiveLang = languageOverride ?? _voiceLanguage;
+            string targetSpeechText = (effectiveLang == VoiceLanguage.Japanese && !string.IsNullOrEmpty(cleanJapanese))
                 ? cleanJapanese
                 : cleanEnglish;
 
@@ -746,26 +775,36 @@ namespace JoyfulPascal.Desktop.Voice
             {
                 if (!AdvanceSpeechQueue())
                 {
+                    _activeArticulationBoost = 1.0f;
                     _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
                     _bridge?.SetSpeaking(false);
                 }
                 return;
             }
 
-            string sapiFallbackText = !string.IsNullOrEmpty(cleanEnglish) ? cleanEnglish : targetSpeechText;
+            string sapiFallbackText = (languageOverride == VoiceLanguage.Japanese && !string.IsNullOrEmpty(cleanJapanese))
+                ? cleanJapanese
+                : (!string.IsNullOrEmpty(cleanEnglish) ? cleanEnglish : targetSpeechText);
             string safeEmotion = ResolveEmotionWithMoodFallback(emotion, parsedRaw.Emotion);
             VoiceProsodyTuning tuning = ApplyCompanionMoodProsodyToTuning(
                 VoiceProsodyMapper.GetProsodyTuning(safeEmotion, _emotionProsodyEnabled, _isSpatialAsmrMode));
-            float effectiveRate = ComputeEffectiveSpeechRate(rate);
+            float effectiveRate = hasRateOverride
+                ? Mathf.Clamp(rate, 0.5f, 2.0f)
+                : ComputeEffectiveSpeechRate(rate);
             float effectiveVolume = _isSpatialAsmrMode ? Mathf.Clamp01(volume * 0.78f) : volume;
             float effectiveSapiPitch = tuning.SapiPitch;
 
             StopCurrentUtteranceOnly(keepSpeakingChain);
+            _activeArticulationBoost = float.IsFinite(articulationBoost) ? Mathf.Clamp(articulationBoost, 1.0f, 1.35f) : 1.0f;
             BuildVowelCadence(targetSpeechText);
             _currentSpeechIsAmbient = isAmbient;
 
             // Zero-latency pre-baked Kokoro (EN) / VOICEVOX (JA) stems for all curated lines when using primary preset
-            bool bypassCurated = ShouldBypassCuratedCatalog(voicePresetOverride);
+            // Bypass fixed-1.0x curated stems when C9 per-turn language/rate override or slow-replay boost is requested!
+            bool bypassCurated = ShouldBypassCuratedCatalog(voicePresetOverride) ||
+                                 languageOverride.HasValue ||
+                                 hasRateOverride ||
+                                 _activeArticulationBoost > 1.01f;
             if (!bypassCurated &&
                 (CuratedVoiceCatalog.TryFindByLineId(curatedLineId, out CuratedVoiceEntry byIdCurated) ||
                  CuratedVoiceCatalog.TryMatchText(cleanEnglish, cleanJapanese, out byIdCurated)))
@@ -774,10 +813,10 @@ namespace JoyfulPascal.Desktop.Voice
                 return;
             }
 
-            bool shouldAttemptNeural = ShouldAttemptNeuralSynthesis();
+            bool shouldAttemptNeural = ShouldAttemptNeuralSynthesis(effectiveLang);
             if (shouldAttemptNeural)
             {
-                if (_voiceLanguage == VoiceLanguage.Japanese)
+                if (effectiveLang == VoiceLanguage.Japanese)
                 {
                     if (LoopbackUrlValidator.TryValidate(_voiceVoxUrl, out _, out string vvErr))
                     {
@@ -791,19 +830,19 @@ namespace JoyfulPascal.Desktop.Voice
                 {
                     if (LoopbackUrlValidator.TryValidate(_neuralTtsUrl, out Uri validatedUri, out string urlErr))
                     {
-                        StartKokoroSpeechRequest(validatedUri, targetSpeechText, sapiFallbackText, safeEmotion, effectiveRate, effectiveVolume, voicePresetOverride);
+                        StartKokoroSpeechRequest(validatedUri, targetSpeechText, sapiFallbackText, safeEmotion, effectiveRate, effectiveVolume, voicePresetOverride, hasRateOverride);
                         return;
                     }
 
                     Debug.LogWarning($"[DesktopVoiceManager] Rejected non-loopback neural TTS URL '{_neuralTtsUrl}': {urlErr}. Falling back to SAPI.");
                 }
             }
-            else if (_neuralTtsEnabled && _voiceLanguage == VoiceLanguage.English &&
+            else if (_neuralTtsEnabled && effectiveLang == VoiceLanguage.English &&
                      !LoopbackUrlValidator.TryValidate(_neuralTtsUrl, out _, out string badUrlErr))
             {
                 Debug.LogWarning($"[DesktopVoiceManager] Rejected non-loopback neural TTS URL '{_neuralTtsUrl}': {badUrlErr}. Falling back to SAPI.");
             }
-            else if (_neuralTtsEnabled && _voiceLanguage == VoiceLanguage.Japanese &&
+            else if (_neuralTtsEnabled && effectiveLang == VoiceLanguage.Japanese &&
                      !LoopbackUrlValidator.TryValidate(_voiceVoxUrl, out _, out string badVvErr))
             {
                 Debug.LogWarning($"[DesktopVoiceManager] Rejected non-loopback VOICEVOX URL '{_voiceVoxUrl}': {badVvErr}. Falling back to SAPI.");
@@ -848,12 +887,13 @@ namespace JoyfulPascal.Desktop.Voice
                 sapiPitch: Mathf.Clamp(tuning.SapiPitch * _companionMoodPitchMultiplier, 0.80f, 1.25f));
         }
 
-        private bool ShouldAttemptNeuralSynthesis()
+        private bool ShouldAttemptNeuralSynthesis(VoiceLanguage? languageOverride = null)
         {
+            VoiceLanguage targetLang = languageOverride ?? _voiceLanguage;
             if (_sidecarManager != null)
             {
                 bool sidecarReady = _sidecarManager.ActiveStatus == VoiceEngineStatus.Ready &&
-                                    _sidecarManager.ActiveLanguage == _voiceLanguage;
+                                    _sidecarManager.ActiveLanguage == targetLang;
                 return sidecarReady || (_neuralTtsEnabled && !_autoManageVoiceEngines);
             }
 
@@ -914,11 +954,15 @@ namespace JoyfulPascal.Desktop.Voice
             string emotion,
             float rate,
             float volume,
-            string voicePresetOverride = null)
+            string voicePresetOverride = null,
+            bool hasRateOverride = false)
         {
             string effectivePreset = ResolveEffectiveVoicePreset(VoiceLanguage.English, voicePresetOverride);
             _pendingVoicePreset = voicePresetOverride;
-            string json = BuildKokoroRequestPayloadJson(text, effectivePreset, emotion, rate, _emotionProsodyEnabled, _isSpatialAsmrMode);
+            string json = BuildKokoroRequestPayloadJson(
+                text, effectivePreset, emotion, rate,
+                emotionProsodyEnabled: !hasRateOverride && _emotionProsodyEnabled,
+                asmrMode: _isSpatialAsmrMode);
             LastKokoroPayloadJson = json;
             byte[] bodyBytes = Encoding.UTF8.GetBytes(json);
             var request = new UnityWebRequest(endpointUri.AbsoluteUri, UnityWebRequest.kHttpVerbPOST)
@@ -1339,7 +1383,7 @@ namespace JoyfulPascal.Desktop.Voice
                     }
                     SpeechArticulationFrame sapiFrame = SpeechPhonemeCoarticulator.BuildFrameForPhoneme(
                         sapiCls, env, 0f, 0f, prosody, cueQuestion, cueExclaim);
-                    _bridge?.SetSpeechArticulationTarget(in sapiFrame);
+                    PushSpeechArticulation(in sapiFrame);
                     return;
                 }
             }
@@ -1370,7 +1414,7 @@ namespace JoyfulPascal.Desktop.Voice
                     cue.ProsodyBoost,
                     cue.IsQuestion,
                     cue.IsExclamation);
-                _bridge?.SetSpeechArticulationTarget(in cueFrame);
+                PushSpeechArticulation(in cueFrame);
                 return;
             }
 
@@ -1387,7 +1431,15 @@ namespace JoyfulPascal.Desktop.Voice
 
             float fallbackEnv = 0.55f + 0.35f * Mathf.Abs(Mathf.Sin(_sapiElapsed * 14f));
             SpeechArticulationFrame fallbackFrame = SpeechArticulationFrame.FromSingleViseme(vowel, fallbackEnv);
-            _bridge?.SetSpeechArticulationTarget(in fallbackFrame);
+            PushSpeechArticulation(in fallbackFrame);
+        }
+
+        private void PushSpeechArticulation(in SpeechArticulationFrame rawFrame)
+        {
+            if (_bridge == null) return;
+            SpeechArticulationFrame boosted = SpeechArticulationFrame.ApplySlowReplayBoost(
+                in rawFrame, _activeArticulationBoost, _bridge.IsAsmrHeadRestActive);
+            _bridge.SetSpeechArticulationTarget(in boosted);
         }
 
         private void TickNeuralLipSync(float dt)
@@ -1458,7 +1510,7 @@ namespace JoyfulPascal.Desktop.Voice
                     SpeechArticulationFrame fused = _activeClipSamples != null
                         ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in phonemeFrame, in acousticFrame, acousticWeight01: 0.35f)
                         : phonemeFrame;
-                    _bridge?.SetSpeechArticulationTarget(in fused);
+                    PushSpeechArticulation(in fused);
                 }
                 else
                 {
@@ -1500,12 +1552,12 @@ namespace JoyfulPascal.Desktop.Voice
                     SpeechArticulationFrame fused = _activeClipSamples != null
                         ? SpeechPhonemeCoarticulator.FusePhonemeWithAcoustics(in cueFrame, in acousticFrame, acousticWeight01: 0.55f)
                         : cueFrame;
-                    _bridge?.SetSpeechArticulationTarget(in fused);
+                    PushSpeechArticulation(in fused);
                     return;
                 }
             }
 
-            _bridge?.SetSpeechArticulationTarget(in acousticFrame);
+            PushSpeechArticulation(in acousticFrame);
         }
 
         private void HandleUtteranceFinished()
@@ -1516,6 +1568,7 @@ namespace JoyfulPascal.Desktop.Voice
             }
 
             _currentSpeechIsAmbient = false;
+            _activeArticulationBoost = 1.0f;
             _bridge?.SetSpeechArticulationTarget(SpeechArticulationFrame.Zero);
             _bridge?.SetSpeaking(false);
         }
@@ -1548,6 +1601,7 @@ namespace JoyfulPascal.Desktop.Voice
                             _activeSampleRate = ready.Clip != null ? Math.Max(8000, ready.Clip.frequency) : 24000;
                             _prevAcousticRms = 0f;
                             _activeSpeechEmotion = string.IsNullOrWhiteSpace(next.Emotion) ? "neutral" : next.Emotion;
+                            _activeArticulationBoost = float.IsFinite(next.ArticulationBoost) ? Mathf.Clamp(next.ArticulationBoost, 1.0f, 1.35f) : 1.0f;
                             _activePhonemeTimeline = ready.IsVoiceVox ? ready.PhonemeTimeline : null;
                             _preUtteranceBreathRemaining = 0f;
                             _preUtteranceStartedAudio = true;
@@ -1584,6 +1638,7 @@ namespace JoyfulPascal.Desktop.Voice
                             : next.Text;
                         BuildVowelCadence(spoken);
                         _currentSpeechIsAmbient = next.IsAmbient;
+                        _activeArticulationBoost = float.IsFinite(next.ArticulationBoost) ? Mathf.Clamp(next.ArticulationBoost, 1.0f, 1.35f) : 1.0f;
                         _pendingStage = inflight.Stage;
                         _pendingGeneration = _requestGeneration;
                         _pendingSpokenText = spoken;
@@ -1613,7 +1668,10 @@ namespace JoyfulPascal.Desktop.Voice
                     next.SpokenJapaneseText,
                     keepSpeakingChain: true,
                     curatedLineId: next.CuratedLineId,
-                    voicePresetOverride: next.VoicePresetOverride);
+                    voicePresetOverride: next.VoicePresetOverride,
+                    languageOverride: next.LanguageOverride,
+                    hasRateOverride: next.HasRateOverride,
+                    articulationBoost: next.ArticulationBoost);
                 return true;
             }
 
@@ -1634,7 +1692,7 @@ namespace JoyfulPascal.Desktop.Voice
             if (_speechQueue.Count == 0) return;
 
             SpeechQueueItem next = _speechQueue.Peek();
-            if (next == null) return;
+            if (next == null || next.LanguageOverride.HasValue || next.HasRateOverride) return;
 
             // Bundled curated voice clips load synchronously at 0 ms latency; never issue HTTP prefetch for them when using primary preset.
             bool bypassCurated = ShouldBypassCuratedCatalog(next.VoicePresetOverride);
