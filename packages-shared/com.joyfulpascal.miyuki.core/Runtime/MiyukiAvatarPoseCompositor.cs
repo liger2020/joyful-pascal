@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using UniGLTF.SpringBoneJobs.Blittables;
 using UniVRM10;
 using UnityEngine;
 
@@ -74,15 +73,14 @@ namespace JoyfulPascal.Miyuki.Core
 
         private readonly QuaternionSpringDamper _boneSpringDamper = new QuaternionSpringDamper();
         private readonly OrganicLayerEvaluator _organicEvaluator = new OrganicLayerEvaluator();
+        private readonly MiyukiStageSpringColliderManager _springColliderManager = new MiyukiStageSpringColliderManager();
+        private readonly MiyukiDanceFootGroundingSolver _footGroundingSolver = new MiyukiDanceFootGroundingSolver();
 
         private readonly List<MiyukiBoneRestPose> _restPoses = new List<MiyukiBoneRestPose>();
         private readonly Dictionary<Transform, MiyukiBoneRestPose> _restPoseByTransform = new Dictionary<Transform, MiyukiBoneRestPose>();
         private Dictionary<Transform, MiyukiBoneRestPose> _vrmaTPoseByTransform;
         private bool _vrmaTPoseCacheBuilt;
         private readonly Dictionary<HumanBodyBones, Transform> _humanBoneCache = new Dictionary<HumanBodyBones, Transform>(64);
-        private float _restFootMinLocalY = 0.1363f;
-        private float _restToeMinLocalY = 0.035f;
-        private float _restRootScaleY = 1.0f;
 
         private readonly Dictionary<string, MiyukiRuntimeGestureClip> _gestureLookup =
             new Dictionary<string, MiyukiRuntimeGestureClip>(StringComparer.OrdinalIgnoreCase);
@@ -144,80 +142,9 @@ namespace JoyfulPascal.Miyuki.Core
         private Quaternion _clipLeftHandRotWorld = Quaternion.identity;
         private Quaternion _clipRightHandRotWorld = Quaternion.identity;
 
-        private readonly List<(Transform bone, Quaternion localRotation)> _springBoneInitPoses = new List<(Transform, Quaternion)>();
-        private readonly Dictionary<Transform, Quaternion> _springBoneInitRotByTransform = new Dictionary<Transform, Quaternion>();
-        private Transform _deskSpringColliderTransform;
-        private Transform _deskTopPlaneColliderTransform;
-        private Transform _chairBackSpringColliderTransform;
-        private Transform _chairSeatSpringColliderTransform;
-        private Transform _chairArmrestsSpringColliderTransform;
-        private Transform _asmrArmBolsterColliderTransform;
-        private Transform _asmrWristCuffGuardTransform;
-        private bool _deskChairCollidersEnabled = true;
-        private int _stageColliderGroupCount;
-        private Transform _touchSpringColliderTransform;
-        private VRM10SpringBoneCollider _touchSpringCollider;
-        private VRM10SpringBoneColliderGroup _touchSpringColliderGroup;
-        private bool _touchColliderPendingReconstruct;
-        private bool _touchColliderActive;
-        private Vector3 _touchColliderGoalWorldPos = new Vector3(0f, 10f, 0f);
-        private Vector3 _touchColliderCurrentWorldPos = new Vector3(0f, 10f, 0f);
-
-        private bool _hasPrevLeftFootPos;
-        private bool _hasPrevRightFootPos;
-        private Vector3 _prevLeftFootWorldPos;
-        private Vector3 _prevRightFootWorldPos;
-        private bool _leftFootPlanted;
-        private bool _rightFootPlanted;
-        private Vector3 _leftFootPlantedWorldPos;
-        private Vector3 _rightFootPlantedWorldPos;
-        private float _leftFootLockWeight;
-        private float _rightFootLockWeight;
-
-        private bool _hasRestLeftAnkle;
-        private bool _hasRestRightAnkle;
-        private bool _hasRestLeftToe;
-        private bool _hasRestRightToe;
-        private Vector3 _restLeftAnkleCharPos;
-        private Vector3 _restRightAnkleCharPos;
-        private Vector3 _restLeftToeCharPos;
-        private Vector3 _restRightToeCharPos;
-        private float _restLeftLegLength = 0.77f;
-        private float _restRightLegLength = 0.77f;
-
-        private bool _lastVmdLeftFootIkActive;
-        private bool _lastVmdRightFootIkActive;
-        private bool _lastVmdLeftToeIkActive;
-        private bool _lastVmdRightToeIkActive;
-
-        private struct HairSpringJointCache
-        {
-            public Transform JointTransform;
-            public float BaseStiffness;
-            public float BaseGravityPower;
-            public Unity.Mathematics.float3 BaseGravityDir;
-            public float BaseDrag;
-            public float BaseRadius;
-            public float BaseAngleLimitType;
-            public float BaseAngleLimit1;
-            public float BaseAngleLimit2;
-            public Unity.Mathematics.quaternion BaseAngleLimitOffset;
-        }
-
-        private readonly List<HairSpringJointCache> _hairSpringJoints = new List<HairSpringJointCache>(48);
-        private int _turnSafeColliderGroupCount;
-        private bool _hasPrevTurnQuats;
-        private Quaternion _prevHeadCharRot = Quaternion.identity;
-        private Quaternion _prevHipsCharRot = Quaternion.identity;
-        private float _smoothedTurnSpeedDegPerSec;
-        private float _currentHairTurnDamping01;
-        private bool _appliedTurnDampingLastFrame;
-
         private readonly HashSet<Transform> _gestureTrackTransformsScratch = new HashSet<Transform>();
         private readonly Dictionary<string, Quaternion> _skelLocalRotScratch = new Dictionary<string, Quaternion>(StringComparer.Ordinal);
         private readonly Dictionary<string, Vector3> _skelLocalPosScratch = new Dictionary<string, Vector3>(StringComparer.Ordinal);
-        private readonly List<VRM10SpringBoneColliderGroup> _bodyHairGroupsScratch = new List<VRM10SpringBoneColliderGroup>(16);
-        private readonly List<VRM10SpringBoneColliderGroup> _turnSafeGroupsScratch = new List<VRM10SpringBoneColliderGroup>(8);
         private readonly MirroredPairScratch[] _mirrorPairScratch = new MirroredPairScratch[32];
         private readonly MirroredCenterScratch[] _mirrorCenterScratch = new MirroredCenterScratch[12];
         private MiyukiAvatarContext _context;
@@ -253,33 +180,29 @@ namespace JoyfulPascal.Miyuki.Core
         public Transform RightFootBone => _rightFootBone;
         public Transform LeftToesBone => _leftToesBone;
         public Transform RightToesBone => _rightToesBone;
-        public float RestFootMinLocalY => _restFootMinLocalY;
-        public bool IsLeftFootPlanted => _leftFootPlanted;
-        public bool IsRightFootPlanted => _rightFootPlanted;
-        public float LeftFootLockWeight => _leftFootLockWeight;
-        public float RightFootLockWeight => _rightFootLockWeight;
-        public bool LastAppliedVmdLeftFootIkActive => _lastVmdLeftFootIkActive;
-        public bool LastAppliedVmdRightFootIkActive => _lastVmdRightFootIkActive;
-        public bool LastAppliedVmdLeftToeIkActive => _lastVmdLeftToeIkActive;
-        public bool LastAppliedVmdRightToeIkActive => _lastVmdRightToeIkActive;
-        public int TurnSafeColliderGroupCount => _turnSafeColliderGroupCount;
-        public float CurrentHairTurnDamping01 => _currentHairTurnDamping01;
+        public float RestFootMinLocalY => _footGroundingSolver.RestFootMinLocalY;
+        public bool IsLeftFootPlanted => _footGroundingSolver.IsLeftFootPlanted;
+        public bool IsRightFootPlanted => _footGroundingSolver.IsRightFootPlanted;
+        public float LeftFootLockWeight => _footGroundingSolver.LeftFootLockWeight;
+        public float RightFootLockWeight => _footGroundingSolver.RightFootLockWeight;
+        public bool LastAppliedVmdLeftFootIkActive => _footGroundingSolver.LastAppliedVmdLeftFootIkActive;
+        public bool LastAppliedVmdRightFootIkActive => _footGroundingSolver.LastAppliedVmdRightFootIkActive;
+        public bool LastAppliedVmdLeftToeIkActive => _footGroundingSolver.LastAppliedVmdLeftToeIkActive;
+        public bool LastAppliedVmdRightToeIkActive => _footGroundingSolver.LastAppliedVmdRightToeIkActive;
+        public int TurnSafeColliderGroupCount => _springColliderManager.TurnSafeColliderGroupCount;
+        public float CurrentHairTurnDamping01 => _springColliderManager.CurrentHairTurnDamping01;
         public bool DeskChairCollidersEnabled
         {
-            get => _deskChairCollidersEnabled;
-            set => _deskChairCollidersEnabled = value;
+            get => _springColliderManager.DeskChairCollidersEnabled;
+            set => _springColliderManager.DeskChairCollidersEnabled = value;
         }
-        public int StageColliderGroupCount => _stageColliderGroupCount;
-        public Transform DeskSpringColliderTransform => _deskSpringColliderTransform;
-        public Transform DeskTopPlaneColliderTransform => _deskTopPlaneColliderTransform;
-        public Transform ChairBackSpringColliderTransform => _chairBackSpringColliderTransform;
-        public Transform ChairSeatSpringColliderTransform => _chairSeatSpringColliderTransform;
-        public Transform ChairArmrestsSpringColliderTransform => _chairArmrestsSpringColliderTransform;
-        public float CurrentFootScaleRatio(Transform rootTf)
-        {
-            if (rootTf == null) return 1.0f;
-            return Mathf.Max(0.1f, Mathf.Abs(rootTf.lossyScale.y)) / Mathf.Max(0.1f, _restRootScaleY);
-        }
+        public int StageColliderGroupCount => _springColliderManager.StageColliderGroupCount;
+        public Transform DeskSpringColliderTransform => _springColliderManager.DeskSpringColliderTransform;
+        public Transform DeskTopPlaneColliderTransform => _springColliderManager.DeskTopPlaneColliderTransform;
+        public Transform ChairBackSpringColliderTransform => _springColliderManager.ChairBackSpringColliderTransform;
+        public Transform ChairSeatSpringColliderTransform => _springColliderManager.ChairSeatSpringColliderTransform;
+        public Transform ChairArmrestsSpringColliderTransform => _springColliderManager.ChairArmrestsSpringColliderTransform;
+        public float CurrentFootScaleRatio(Transform rootTf) => _footGroundingSolver.CurrentFootScaleRatio(rootTf);
         public float SeatHeightOffsetMeters => _seatHeightOffsetMeters;
         public float ChairForwardOffsetMeters => _chairForwardOffsetMeters;
 
@@ -603,9 +526,8 @@ namespace JoyfulPascal.Miyuki.Core
             _restPoseByTransform.Clear();
             _vrmaTPoseByTransform?.Clear();
             _vrmaTPoseCacheBuilt = false;
-            _springBoneInitPoses.Clear();
-            _springBoneInitRotByTransform.Clear();
-            _restRootScaleY = rootTf != null ? Mathf.Max(0.1f, Mathf.Abs(rootTf.lossyScale.y)) : 1.0f;
+            _springColliderManager.ClearSpringBoneInitPoses();
+            _footGroundingSolver.SetRestRootScaleY(rootTf);
             if (rootTf == null) return;
 
             _gestureTrackTransformsScratch.Clear();
@@ -636,8 +558,7 @@ namespace JoyfulPascal.Miyuki.Core
                 if (tf == null || tf == rootTf) continue;
                 if (tf.name.StartsWith("J_Sec_", StringComparison.OrdinalIgnoreCase))
                 {
-                    _springBoneInitPoses.Add((tf, tf.localRotation));
-                    _springBoneInitRotByTransform[tf] = tf.localRotation;
+                    _springColliderManager.RecordSpringBoneInitPose(tf, tf.localRotation);
                     continue;
                 }
                 if (string.Equals(tf.name, TouchSpringColliderObjectName, StringComparison.OrdinalIgnoreCase)) continue;
@@ -700,57 +621,18 @@ namespace JoyfulPascal.Miyuki.Core
                     }
                 }
             }
-            if (footMinY < 1.0f && footMinY > 0.04f)
-            {
-                _restFootMinLocalY = footMinY;
-            }
-            if (toeMinY < 1.0f && toeMinY > 0.004f)
-            {
-                _restToeMinLocalY = toeMinY;
-            }
-
-            _hasRestLeftAnkle = _hasRestRightAnkle = _hasRestLeftToe = _hasRestRightToe = false;
-            Transform lFoot = GetHumanoidBoneTransform(HumanBodyBones.LeftFoot, characterAnimator, vrmInstance);
-            Transform rFoot = GetHumanoidBoneTransform(HumanBodyBones.RightFoot, characterAnimator, vrmInstance);
-            Transform lToes = GetHumanoidBoneTransform(HumanBodyBones.LeftToes, characterAnimator, vrmInstance);
-            Transform rToes = GetHumanoidBoneTransform(HumanBodyBones.RightToes, characterAnimator, vrmInstance);
-            Transform lUpper = GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg, characterAnimator, vrmInstance);
-            Transform lLower = GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg, characterAnimator, vrmInstance);
-            Transform rUpper = GetHumanoidBoneTransform(HumanBodyBones.RightUpperLeg, characterAnimator, vrmInstance);
-            Transform rLower = GetHumanoidBoneTransform(HumanBodyBones.RightLowerLeg, characterAnimator, vrmInstance);
-
-            if (lFoot != null)
-            {
-                _restLeftAnkleCharPos = rootTf.InverseTransformPoint(lFoot.position);
-                _hasRestLeftAnkle = true;
-            }
-            if (rFoot != null)
-            {
-                _restRightAnkleCharPos = rootTf.InverseTransformPoint(rFoot.position);
-                _hasRestRightAnkle = true;
-            }
-            if (lToes != null)
-            {
-                _restLeftToeCharPos = rootTf.InverseTransformPoint(lToes.position);
-                _hasRestLeftToe = true;
-            }
-            if (rToes != null)
-            {
-                _restRightToeCharPos = rootTf.InverseTransformPoint(rToes.position);
-                _hasRestRightToe = true;
-            }
-            if (lUpper != null && lLower != null && lFoot != null)
-            {
-                float ll = Vector3.Distance(rootTf.InverseTransformPoint(lUpper.position), rootTf.InverseTransformPoint(lLower.position))
-                         + Vector3.Distance(rootTf.InverseTransformPoint(lLower.position), rootTf.InverseTransformPoint(lFoot.position));
-                if (ll > 0.25f) _restLeftLegLength = ll;
-            }
-            if (rUpper != null && rLower != null && rFoot != null)
-            {
-                float rl = Vector3.Distance(rootTf.InverseTransformPoint(rUpper.position), rootTf.InverseTransformPoint(rLower.position))
-                         + Vector3.Distance(rootTf.InverseTransformPoint(rLower.position), rootTf.InverseTransformPoint(rFoot.position));
-                if (rl > 0.25f) _restRightLegLength = rl;
-            }
+            _footGroundingSolver.CaptureRestFootGeometry(
+                rootTf,
+                footMinY,
+                toeMinY,
+                GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.LeftFoot, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.LeftToes, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.RightUpperLeg, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.RightLowerLeg, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.RightFoot, characterAnimator, vrmInstance),
+                GetHumanoidBoneTransform(HumanBodyBones.RightToes, characterAnimator, vrmInstance));
         }
 
         private static bool IsTransformInSubtree(Transform candidate, Transform subtreeRoot, Transform stopAt)
@@ -1199,7 +1081,7 @@ namespace JoyfulPascal.Miyuki.Core
             if (_headpatDynamicsWeight < 0.002f) _headpatDynamicsWeight = 0f;
 
             if (_headpatDynamicsWeight > 0.002f && _ahogeBone != null &&
-                _springBoneInitRotByTransform.TryGetValue(_ahogeBone, out Quaternion ahogeBase))
+                _springColliderManager.TryGetSpringBoneInitRotation(_ahogeBone, out Quaternion ahogeBase))
             {
                 float perk = Mathf.Sin(_elapsedDynamicsTime * 7.2f) * 8.5f * _headpatDynamicsWeight;
                 float tilt = (isHeadpatStroking ? Mathf.Clamp(headpatStrokeDelta.x * 16f, -14f, 14f) : 6f) * _headpatDynamicsWeight;
@@ -1834,247 +1716,33 @@ namespace JoyfulPascal.Miyuki.Core
 
         public void ResetOverlayFootPlantState()
         {
-            _hasPrevLeftFootPos = false;
-            _hasPrevRightFootPos = false;
-            _leftFootPlanted = false;
-            _rightFootPlanted = false;
-            _leftFootLockWeight = 0f;
-            _rightFootLockWeight = 0f;
-            _hasPrevTurnQuats = false;
-            _smoothedTurnSpeedDegPerSec = 0f;
-            _currentHairTurnDamping01 = 0f;
+            _footGroundingSolver.ResetFootPlantState();
+            _springColliderManager.ResetTurnDampingState();
         }
 
-        /// <summary>
-        /// Solves full MMD Foot IK (左足ＩＫ / 右足ＩＫ) + Toe IK (左つま先ＩＫ / 右つま先ＩＫ) on the
-        /// posed skeleton with leg-height-normalized ankle targets, pelvis reach-drop compensation,
-        /// spin-safe anatomical knee poles, and floor-contact sole clamping.
-        /// </summary>
         public void ApplyVmdFootIk(
             Transform rootTf,
             in VmdEvaluatedPose vmdPose,
             Animator characterAnimator,
             Vrm10Instance vrmInstance)
         {
-            _lastVmdLeftFootIkActive = false;
-            _lastVmdRightFootIkActive = false;
-            _lastVmdLeftToeIkActive = false;
-            _lastVmdRightToeIkActive = false;
-
-            if (rootTf == null || !vmdPose.HasAnyFootIk) return;
-
-            Transform hips = _hipsBone ?? GetHumanoidBoneTransform(HumanBodyBones.Hips, characterAnimator, vrmInstance);
-            Transform lUpper = _leftUpperLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg, characterAnimator, vrmInstance);
-            Transform lLower = _leftLowerLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg, characterAnimator, vrmInstance);
-            Transform lFoot = _leftFootBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftFoot, characterAnimator, vrmInstance);
-            Transform lToes = _leftToesBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftToes, characterAnimator, vrmInstance);
-
-            Transform rUpper = _rightUpperLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightUpperLeg, characterAnimator, vrmInstance);
-            Transform rLower = _rightLowerLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightLowerLeg, characterAnimator, vrmInstance);
-            Transform rFoot = _rightFootBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightFoot, characterAnimator, vrmInstance);
-            Transform rToes = _rightToesBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightToes, characterAnimator, vrmInstance);
-
-            float scaleRatio = CurrentFootScaleRatio(rootTf);
-            float rootY = rootTf.position.y;
-            float minAnkleWorldY = rootY + (_restFootMinLocalY * scaleRatio) - 0.002f;
-            float minToeWorldY = rootY + (_restToeMinLocalY * scaleRatio) - 0.002f;
-
-            bool solveLeft = vmdPose.LeftFootIk.Active && lUpper != null && lLower != null && lFoot != null && _hasRestLeftAnkle;
-            bool solveRight = vmdPose.RightFootIk.Active && rUpper != null && rLower != null && rFoot != null && _hasRestRightAnkle;
-            if (!solveLeft && !solveRight) return;
-
-            Vector3 leftTargetWorld = Vector3.zero;
-            Quaternion leftDesiredFootWorldRot = Quaternion.identity;
-            Quaternion leftFkAnkle = Quaternion.identity;
-            MiyukiBoneRestPose leftFootRest = default;
-            bool hasLeftFootRest = false;
-
-            if (solveLeft)
+            if (rootTf == null || !vmdPose.HasAnyFootIk)
             {
-                Vector3 leftTargetChar = vmdPose.RootPositionCharSpace
-                    + vmdPose.RootRotationCharSpace * (_restLeftAnkleCharPos + vmdPose.LeftFootIk.AnkleOffsetCharSpace);
-                leftTargetWorld = rootTf.TransformPoint(leftTargetChar);
-                leftTargetWorld.y = Mathf.Max(leftTargetWorld.y, minAnkleWorldY);
-
-                hasLeftFootRest = _restPoseByTransform.TryGetValue(lFoot, out leftFootRest);
-                if (vmdPose.BoneLocalRotationsCharSpace != null &&
-                    vmdPose.BoneLocalRotationsCharSpace.TryGetValue(HumanBodyBones.LeftFoot, out Quaternion fkL))
-                {
-                    leftFkAnkle = fkL;
-                }
-                Quaternion charFootRot = Quaternion.Normalize(vmdPose.LeftFootIk.AnkleRotationCharSpace * leftFkAnkle);
-                leftDesiredFootWorldRot = hasLeftFootRest
-                    ? Quaternion.Normalize(rootTf.rotation * charFootRot * leftFootRest.initWorldRotation)
-                    : Quaternion.Normalize(rootTf.rotation * charFootRot);
+                _footGroundingSolver.ClearLastVmdFootIkFlags();
+                return;
             }
 
-            Vector3 rightTargetWorld = Vector3.zero;
-            Quaternion rightDesiredFootWorldRot = Quaternion.identity;
-            Quaternion rightFkAnkle = Quaternion.identity;
-            MiyukiBoneRestPose rightFootRest = default;
-            bool hasRightFootRest = false;
-
-            if (solveRight)
-            {
-                Vector3 rightTargetChar = vmdPose.RootPositionCharSpace
-                    + vmdPose.RootRotationCharSpace * (_restRightAnkleCharPos + vmdPose.RightFootIk.AnkleOffsetCharSpace);
-                rightTargetWorld = rootTf.TransformPoint(rightTargetChar);
-                rightTargetWorld.y = Mathf.Max(rightTargetWorld.y, minAnkleWorldY);
-
-                hasRightFootRest = _restPoseByTransform.TryGetValue(rFoot, out rightFootRest);
-                if (vmdPose.BoneLocalRotationsCharSpace != null &&
-                    vmdPose.BoneLocalRotationsCharSpace.TryGetValue(HumanBodyBones.RightFoot, out Quaternion fkR))
-                {
-                    rightFkAnkle = fkR;
-                }
-                Quaternion charFootRot = Quaternion.Normalize(vmdPose.RightFootIk.AnkleRotationCharSpace * rightFkAnkle);
-                rightDesiredFootWorldRot = hasRightFootRest
-                    ? Quaternion.Normalize(rootTf.rotation * charFootRot * rightFootRest.initWorldRotation)
-                    : Quaternion.Normalize(rootTf.rotation * charFootRot);
-            }
-
-            // Pelvis reach-drop compensation so grounded stance feet reach wide lunge / step IK targets cleanly
-            if (hips != null)
-            {
-                float maxDrop = 0.085f * scaleRatio;
-                float neededDrop = 0f;
-                if (solveLeft && leftTargetWorld.y <= minAnkleWorldY + 0.06f * scaleRatio)
-                {
-                    neededDrop = Mathf.Max(neededDrop, ComputeLegReachDrop(lUpper, lLower, lFoot, leftTargetWorld, maxDrop));
-                }
-                if (solveRight && rightTargetWorld.y <= minAnkleWorldY + 0.06f * scaleRatio)
-                {
-                    neededDrop = Mathf.Max(neededDrop, ComputeLegReachDrop(rUpper, rLower, rFoot, rightTargetWorld, maxDrop));
-                }
-                if (neededDrop > 1e-4f)
-                {
-                    float maxSafeDrop = Mathf.Max(0f, (hips.localPosition.y - 0.25f) * scaleRatio);
-                    float appliedDrop = Mathf.Min(neededDrop, maxSafeDrop);
-                    if (appliedDrop > 1e-4f)
-                    {
-                        hips.position -= new Vector3(0f, appliedDrop, 0f);
-                    }
-                }
-            }
-
-            MiyukiBoneRestPose hipsRest = default;
-            bool hasHipsRest = hips != null && _restPoseByTransform.TryGetValue(hips, out hipsRest);
-            Quaternion restHipsInit = hasHipsRest ? hipsRest.initWorldRotation : Quaternion.identity;
-
-            if (solveLeft)
-            {
-                Vector3 kneePoleL = MiyukiIkController.ComputeAnatomicalKneePoleWorld(
-                    lUpper, lLower, lFoot, hips, rootTf,
-                    leftTargetWorld, leftDesiredFootWorldRot,
-                    restHipsInit, leftFootRest.initWorldRotation,
-                    hasHipsRest, hasLeftFootRest);
-
-                if (MiyukiIkController.SolveTwoBoneLegIkWorld(
-                        lUpper, lLower, lFoot,
-                        leftTargetWorld, kneePoleL,
-                        leftDesiredFootWorldRot, 1.0f))
-                {
-                    _lastVmdLeftFootIkActive = true;
-                }
-
-                if (vmdPose.LeftFootIk.HasToeIk && lToes != null && _hasRestLeftToe)
-                {
-                    ApplyVmdToeIkSide(
-                        rootTf, lFoot, lToes,
-                        _restLeftAnkleCharPos, _restLeftToeCharPos,
-                        vmdPose.LeftFootIk, leftFkAnkle, minToeWorldY);
-                    _lastVmdLeftToeIkActive = true;
-                }
-                else if (lToes != null && lToes.position.y < minToeWorldY)
-                {
-                    Vector3 clampedToe = new Vector3(lToes.position.x, minToeWorldY, lToes.position.z);
-                    MiyukiIkController.SolveOneBoneToeAimIkWorld(lFoot, lToes, clampedToe, maxAngleDeg: 35f, weight: 1f);
-                }
-            }
-
-            if (solveRight)
-            {
-                Vector3 kneePoleR = MiyukiIkController.ComputeAnatomicalKneePoleWorld(
-                    rUpper, rLower, rFoot, hips, rootTf,
-                    rightTargetWorld, rightDesiredFootWorldRot,
-                    restHipsInit, rightFootRest.initWorldRotation,
-                    hasHipsRest, hasRightFootRest);
-
-                if (MiyukiIkController.SolveTwoBoneLegIkWorld(
-                        rUpper, rLower, rFoot,
-                        rightTargetWorld, kneePoleR,
-                        rightDesiredFootWorldRot, 1.0f))
-                {
-                    _lastVmdRightFootIkActive = true;
-                }
-
-                if (vmdPose.RightFootIk.HasToeIk && rToes != null && _hasRestRightToe)
-                {
-                    ApplyVmdToeIkSide(
-                        rootTf, rFoot, rToes,
-                        _restRightAnkleCharPos, _restRightToeCharPos,
-                        vmdPose.RightFootIk, rightFkAnkle, minToeWorldY);
-                    _lastVmdRightToeIkActive = true;
-                }
-                else if (rToes != null && rToes.position.y < minToeWorldY)
-                {
-                    Vector3 clampedToe = new Vector3(rToes.position.x, minToeWorldY, rToes.position.z);
-                    MiyukiIkController.SolveOneBoneToeAimIkWorld(rFoot, rToes, clampedToe, maxAngleDeg: 35f, weight: 1f);
-                }
-            }
-        }
-
-        private static float ComputeLegReachDrop(Transform upperLeg, Transform lowerLeg, Transform foot, Vector3 targetWorld, float maxDrop)
-        {
-            float l1 = Vector3.Distance(upperLeg.position, lowerLeg.position);
-            float l2 = Vector3.Distance(lowerLeg.position, foot.position);
-            float maxReach = (l1 + l2) * 0.992f;
-            if (maxReach < 0.1f) return 0f;
-
-            Vector3 diff = targetWorld - upperLeg.position;
-            float dist = diff.magnitude;
-            if (dist <= maxReach) return 0f;
-
-            float horizSq = diff.x * diff.x + diff.z * diff.z;
-            float dy = upperLeg.position.y - targetWorld.y;
-            if (dy <= 0.01f) return 0f;
-
-            float reachSq = maxReach * maxReach;
-            if (horizSq < reachSq)
-            {
-                float maxVert = Mathf.Sqrt(reachSq - horizSq);
-                return Mathf.Clamp(dy - maxVert, 0f, maxDrop);
-            }
-            return Mathf.Clamp(dist - maxReach, 0f, maxDrop);
-        }
-
-        private void ApplyVmdToeIkSide(
-            Transform rootTf,
-            Transform foot,
-            Transform toes,
-            Vector3 restAnkleCharPos,
-            Vector3 restToeCharPos,
-            in VmdFootIkTarget footIk,
-            Quaternion fkAnkleCharRot,
-            float minToeWorldY)
-        {
-            Vector3 restToeFromAnkle = restToeCharPos - restAnkleCharPos;
-            // Preserve FK ankle pitch/yaw when Toe IK offset is zero (dummy frame-0 keyframe in MMD exports),
-            // and compose cleanly when Toe IK offset is actively animated.
-            Vector3 baseToeVec = fkAnkleCharRot * restToeFromAnkle;
-            Vector3 localToeOffsetChar = footIk.AnkleRotationCharSpace * (baseToeVec + footIk.ToeLocalOffsetCharSpace);
-            Vector3 toeTargetWorld = foot.position + rootTf.TransformVector(localToeOffsetChar);
-            toeTargetWorld.y = Mathf.Max(toeTargetWorld.y, minToeWorldY);
-
-            MiyukiIkController.SolveOneBoneToeAimIkWorld(foot, toes, toeTargetWorld, maxAngleDeg: 65f, weight: 1.0f);
-
-            if (Quaternion.Angle(Quaternion.identity, footIk.ToeRotationCharSpace) > 0.05f &&
-                _restPoseByTransform.TryGetValue(toes, out MiyukiBoneRestPose toeRest))
-            {
-                Quaternion invWorld = Quaternion.Inverse(toeRest.initWorldRotation);
-                Quaternion toeLocalDelta = invWorld * Quaternion.Normalize(footIk.ToeRotationCharSpace) * toeRest.initWorldRotation;
-                toes.localRotation = Quaternion.Normalize(toes.localRotation * toeLocalDelta);
-            }
+            var bones = new MiyukiDanceFootGroundingSolver.LegBoneRefs(
+                _hipsBone ?? GetHumanoidBoneTransform(HumanBodyBones.Hips, characterAnimator, vrmInstance),
+                _leftUpperLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftUpperLeg, characterAnimator, vrmInstance),
+                _leftLowerLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftLowerLeg, characterAnimator, vrmInstance),
+                _leftFootBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftFoot, characterAnimator, vrmInstance),
+                _leftToesBone ?? GetHumanoidBoneTransform(HumanBodyBones.LeftToes, characterAnimator, vrmInstance),
+                _rightUpperLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightUpperLeg, characterAnimator, vrmInstance),
+                _rightLowerLegBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightLowerLeg, characterAnimator, vrmInstance),
+                _rightFootBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightFoot, characterAnimator, vrmInstance),
+                _rightToesBone ?? GetHumanoidBoneTransform(HumanBodyBones.RightToes, characterAnimator, vrmInstance));
+            _footGroundingSolver.ApplyVmdFootIk(rootTf, in vmdPose, bones, _restPoseByTransform);
         }
 
         public void ApplyOverlayFootPlanting(float dt, Transform rootTf)
@@ -2082,273 +1750,35 @@ namespace JoyfulPascal.Miyuki.Core
             ApplyDanceFootGrounding(dt, rootTf, isOverlayClamped: true, hasExplicitFootIk: false);
         }
 
-        /// <summary>
-        /// Full dance foot grounding &amp; anti-slide foot locking for both Studio and Overlay modes.
-        /// Uses velocity-hysteresis contact detection, pelvis reach-drop compensation on planted stance
-        /// legs, smooth release envelopes (zero pop), gentle floor sole alignment, and spin-safe knee poles.
-        /// </summary>
         public void ApplyDanceFootGrounding(
             float dt,
             Transform rootTf,
             bool isOverlayClamped,
             bool hasExplicitFootIk = false)
         {
-            if (dt <= 1e-5f || _hipsBone == null || rootTf == null) return;
-            float rootY = rootTf.position.y;
-            float scaleRatio = CurrentFootScaleRatio(rootTf);
-
-            MiyukiBoneRestPose hipsRest = default;
-            bool hasHipsRest = _restPoseByTransform.TryGetValue(_hipsBone, out hipsRest);
-            Quaternion restHipsInit = hasHipsRest ? hipsRest.initWorldRotation : Quaternion.identity;
-
-            // Phase 1: Update contact hysteresis and compute target ankle positions for both feet
-            bool solveL = UpdateDanceFootContactState(
-                _leftUpperLegBone, _leftLowerLegBone, _leftFootBone, _leftToesBone,
-                rootY, scaleRatio, dt, isOverlayClamped, hasExplicitFootIk,
-                ref _hasPrevLeftFootPos, ref _prevLeftFootWorldPos,
-                ref _leftFootPlanted, ref _leftFootPlantedWorldPos, ref _leftFootLockWeight,
-                out Vector3 targetAnkleL, out float ankleAboveL, out float toeAboveL);
-
-            bool solveR = UpdateDanceFootContactState(
-                _rightUpperLegBone, _rightLowerLegBone, _rightFootBone, _rightToesBone,
-                rootY, scaleRatio, dt, isOverlayClamped, hasExplicitFootIk,
-                ref _hasPrevRightFootPos, ref _prevRightFootWorldPos,
-                ref _rightFootPlanted, ref _rightFootPlantedWorldPos, ref _rightFootLockWeight,
-                out Vector3 targetAnkleR, out float ankleAboveR, out float toeAboveR);
-
-            if (!solveL && !solveR) return;
-
-            // Phase 2: Gentle pelvis reach-drop so lateral hip shifts over straight stance legs pin solidly
-            float maxDrop = 0.035f * scaleRatio;
-            float neededDrop = 0f;
-            if (solveL && _leftFootLockWeight > 0.5f)
-            {
-                neededDrop = Mathf.Max(neededDrop, ComputeLegReachDrop(_leftUpperLegBone, _leftLowerLegBone, _leftFootBone, targetAnkleL, maxDrop) * _leftFootLockWeight);
-            }
-            if (solveR && _rightFootLockWeight > 0.5f)
-            {
-                neededDrop = Mathf.Max(neededDrop, ComputeLegReachDrop(_rightUpperLegBone, _rightLowerLegBone, _rightFootBone, targetAnkleR, maxDrop) * _rightFootLockWeight);
-            }
-            if (neededDrop > 1e-4f)
-            {
-                float maxSafeDrop = Mathf.Max(0f, (_hipsBone.localPosition.y - 0.25f) * scaleRatio);
-                float appliedDrop = Mathf.Min(neededDrop, maxSafeDrop);
-                if (appliedDrop > 1e-4f)
-                {
-                    _hipsBone.position -= new Vector3(0f, appliedDrop, 0f);
-                }
-            }
-
-            // Phase 3: Solve 2-bone leg IK + gentle sole leveling + toe floor contact guard
-            if (solveL)
-            {
-                SolveGroundedDanceLeg(
-                    _leftUpperLegBone, _leftLowerLegBone, _leftFootBone, _leftToesBone,
-                    rootTf, rootY, scaleRatio, hasExplicitFootIk,
-                    restHipsInit, hasHipsRest,
-                    targetAnkleL, ankleAboveL, toeAboveL, _leftFootLockWeight);
-            }
-            if (solveR)
-            {
-                SolveGroundedDanceLeg(
-                    _rightUpperLegBone, _rightLowerLegBone, _rightFootBone, _rightToesBone,
-                    rootTf, rootY, scaleRatio, hasExplicitFootIk,
-                    restHipsInit, hasHipsRest,
-                    targetAnkleR, ankleAboveR, toeAboveR, _rightFootLockWeight);
-            }
-        }
-
-        private bool UpdateDanceFootContactState(
-            Transform upperLeg,
-            Transform lowerLeg,
-            Transform foot,
-            Transform toes,
-            float rootY,
-            float scaleRatio,
-            float dt,
-            bool isOverlayClamped,
-            bool hasExplicitFootIk,
-            ref bool hasPrevPos,
-            ref Vector3 prevPos,
-            ref bool isPlanted,
-            ref Vector3 plantedWorldPos,
-            ref float lockWeight,
-            out Vector3 targetAnkle,
-            out float ankleAbove,
-            out float toeAbove)
-        {
-            targetAnkle = Vector3.zero;
-            ankleAbove = 0f;
-            toeAbove = 0f;
-            if (upperLeg == null || lowerLeg == null || foot == null) return false;
-
-            Vector3 curAnkle = foot.position;
-            float invDt = 1f / Mathf.Max(dt, 1e-4f);
-            float horizSpeed = float.MaxValue;
-            float vertVel = 0f;
-            if (hasPrevPos)
-            {
-                float dx = curAnkle.x - prevPos.x;
-                float dz = curAnkle.z - prevPos.z;
-                horizSpeed = Mathf.Sqrt(dx * dx + dz * dz) * invDt;
-                vertVel = (curAnkle.y - prevPos.y) * invDt;
-            }
-            prevPos = curAnkle;
-            hasPrevPos = true;
-
-            float restAnkleWorldY = rootY + (_restFootMinLocalY * scaleRatio);
-            float restToeWorldY = rootY + (_restToeMinLocalY * scaleRatio);
-            ankleAbove = curAnkle.y - restAnkleWorldY;
-            toeAbove = toes != null ? (toes.position.y - restToeWorldY) : ankleAbove;
-            float soleAbove = Mathf.Min(ankleAbove, toeAbove);
-
-            float enterBand = (hasExplicitFootIk ? 0.015f : 0.025f) * scaleRatio;
-            float maintainBand = (hasExplicitFootIk ? 0.024f : 0.040f) * scaleRatio;
-            float enterSpeed = hasExplicitFootIk ? 0.08f : (isOverlayClamped ? 0.25f : 0.22f);
-            float maxDrift = hasExplicitFootIk ? 0.035f : (isOverlayClamped ? 0.18f : 0.14f);
-
-            // While planted, maintain lock across sharp hip pops/isolations until the foot actually lifts
-            // off the floor or the body steps past maxDrift (prevents premature lock break & sliding).
-            bool rapidLiftoff = vertVel > 0.65f && soleAbove > 0.015f * scaleRatio;
-            bool isHeelLiftReleve = (ankleAbove - toeAbove) > 0.015f * scaleRatio && ankleAbove > 0.018f * scaleRatio;
-            bool contactNow = isPlanted
-                ? (soleAbove < maintainBand && Vector3.Distance(curAnkle, plantedWorldPos) < maxDrift && !rapidLiftoff)
-                : (soleAbove < enterBand && horizSpeed < enterSpeed && Mathf.Abs(vertVel) < 0.25f);
-
-            if (contactNow)
-            {
-                if (!isPlanted)
-                {
-                    // Start seamlessly at curAnkle.y (clamped above floor) so landing never pops vertically,
-                    // while stationary rest-pose plants lock immediately at restAnkleWorldY.
-                    plantedWorldPos = curAnkle;
-                    plantedWorldPos.y = Mathf.Max(curAnkle.y, restAnkleWorldY - 0.002f);
-                    isPlanted = true;
-                    lockWeight = 1.0f;
-                }
-                else
-                {
-                    float flatAlpha = isHeelLiftReleve
-                        ? 0f
-                        : 1f - Mathf.Clamp01((ankleAbove - 0.008f * scaleRatio) / Mathf.Max(1e-4f, 0.014f * scaleRatio));
-                    float clampedCurY = Mathf.Max(curAnkle.y, restAnkleWorldY - 0.002f);
-                    float desiredY = Mathf.Lerp(clampedCurY, restAnkleWorldY, flatAlpha);
-                    if (isHeelLiftReleve && desiredY > plantedWorldPos.y)
-                    {
-                        plantedWorldPos.y = desiredY;
-                    }
-                    else
-                    {
-                        plantedWorldPos.y = Mathf.Lerp(plantedWorldPos.y, desiredY, 1f - Mathf.Exp(-dt * 18f));
-                    }
-                    lockWeight = Mathf.MoveTowards(lockWeight, 1.0f, dt / 0.04f);
-                }
-            }
-            else
-            {
-                isPlanted = false;
-                float releaseSec = (rapidLiftoff || soleAbove > 0.06f * scaleRatio) ? 0.042f : 0.075f;
-                lockWeight = Mathf.MoveTowards(lockWeight, 0f, dt / releaseSec);
-            }
-
-            if (lockWeight <= 0.001f) return false;
-
-            // Pass the full planted world target (floor-clamped) and let SolveTwoBoneLegIkWorld apply lockWeight once
-            targetAnkle = plantedWorldPos;
-            targetAnkle.y = Mathf.Max(targetAnkle.y, restAnkleWorldY - 0.002f);
-            return true;
-        }
-
-        private void SolveGroundedDanceLeg(
-            Transform upperLeg,
-            Transform lowerLeg,
-            Transform foot,
-            Transform toes,
-            Transform rootTf,
-            float rootY,
-            float scaleRatio,
-            bool hasExplicitFootIk,
-            Quaternion restHipsInit,
-            bool hasHipsRest,
-            Vector3 targetAnkle,
-            float ankleAbove,
-            float toeAbove,
-            float lockWeight)
-        {
-            float restToeWorldY = rootY + (_restToeMinLocalY * scaleRatio);
-            MiyukiBoneRestPose footRest = default;
-            bool hasFootRest = _restPoseByTransform.TryGetValue(foot, out footRest);
-            Quaternion desiredFootRot = foot.rotation;
-
-            // Gently level flat-planted sole against horizontal floor while preserving yaw & intentional heel lift
-            if (!hasExplicitFootIk && hasFootRest &&
-                ankleAbove < 0.018f * scaleRatio &&
-                Mathf.Abs(ankleAbove - toeAbove) < 0.016f * scaleRatio)
-            {
-                Quaternion footDeltaWorld = foot.rotation * Quaternion.Inverse(rootTf.rotation * footRest.initWorldRotation);
-                Vector3 curUp = footDeltaWorld * Vector3.up;
-                if (curUp.y > 0.70f)
-                {
-                    Quaternion levelDelta = Quaternion.FromToRotation(curUp, Vector3.up);
-                    Quaternion leveledFootRot = Quaternion.Normalize(levelDelta * foot.rotation);
-                    desiredFootRot = Quaternion.Slerp(foot.rotation, leveledFootRot, 0.65f * lockWeight);
-                }
-            }
-
-            Vector3 kneePoleWorld = MiyukiIkController.ComputeAnatomicalKneePoleWorld(
-                upperLeg, lowerLeg, foot, _hipsBone, rootTf,
-                targetAnkle, desiredFootRot,
-                restHipsInit, hasFootRest ? footRest.initWorldRotation : Quaternion.identity,
-                hasHipsRest, hasFootRest);
-
-            MiyukiIkController.SolveTwoBoneLegIkWorld(
-                upperLeg,
-                lowerLeg,
-                foot,
-                targetAnkle,
-                kneePoleWorld,
-                desiredFootRot,
-                lockWeight);
-
-            if (toes != null && toes.position.y < restToeWorldY - 0.002f)
-            {
-                Vector3 toeClamped = new Vector3(toes.position.x, restToeWorldY - 0.002f, toes.position.z);
-                MiyukiIkController.SolveOneBoneToeAimIkWorld(foot, toes, toeClamped, maxAngleDeg: 35f, weight: lockWeight);
-            }
+            var bones = new MiyukiDanceFootGroundingSolver.LegBoneRefs(
+                _hipsBone,
+                _leftUpperLegBone,
+                _leftLowerLegBone,
+                _leftFootBone,
+                _leftToesBone,
+                _rightUpperLegBone,
+                _rightLowerLegBone,
+                _rightFootBone,
+                _rightToesBone);
+            _footGroundingSolver.ApplyDanceFootGrounding(dt, rootTf, bones, _restPoseByTransform, isOverlayClamped, hasExplicitFootIk);
         }
 
         public void EnsureDanceFeetAboveFloor(Transform rootTf, float clearanceMeters = 0.002f)
         {
-            if (rootTf == null || _hipsBone == null || (_leftFootBone == null && _rightFootBone == null)) return;
-            float rootY = rootTf.position.y;
-            float scaleRatio = CurrentFootScaleRatio(rootTf);
-            float lift = 0f;
-
-            float floorMinAnkleY = rootY + ((_restFootMinLocalY * scaleRatio) - clearanceMeters);
-            float lowestAnkleY = float.MaxValue;
-            if (_leftFootBone != null) lowestAnkleY = Mathf.Min(lowestAnkleY, _leftFootBone.position.y);
-            if (_rightFootBone != null) lowestAnkleY = Mathf.Min(lowestAnkleY, _rightFootBone.position.y);
-            if (lowestAnkleY < floorMinAnkleY)
-            {
-                lift = Mathf.Max(lift, floorMinAnkleY - lowestAnkleY);
-            }
-
-            if (_leftToesBone != null || _rightToesBone != null)
-            {
-                float floorMinToeY = rootY + ((_restToeMinLocalY * scaleRatio) - clearanceMeters);
-                float lowestToeY = float.MaxValue;
-                if (_leftToesBone != null) lowestToeY = Mathf.Min(lowestToeY, _leftToesBone.position.y);
-                if (_rightToesBone != null) lowestToeY = Mathf.Min(lowestToeY, _rightToesBone.position.y);
-                if (lowestToeY < floorMinToeY)
-                {
-                    lift = Mathf.Max(lift, floorMinToeY - lowestToeY);
-                }
-            }
-
-            if (lift > 1e-5f)
-            {
-                _hipsBone.position += new Vector3(0f, lift, 0f);
-            }
+            _footGroundingSolver.EnsureDanceFeetAboveFloor(
+                rootTf,
+                _hipsBone,
+                _leftFootBone,
+                _rightFootBone,
+                _leftToesBone,
+                _rightToesBone,
+                clearanceMeters);
         }
 
         /// <summary>
@@ -2463,19 +1893,7 @@ namespace JoyfulPascal.Miyuki.Core
         }
 
         public void SetTouchSpringWorldPoint(Transform rootTf, Vector3 worldPos, bool active)
-        {
-            _touchColliderActive = active;
-            if (active &&
-                !float.IsNaN(worldPos.x) && !float.IsNaN(worldPos.y) && !float.IsNaN(worldPos.z) &&
-                !float.IsInfinity(worldPos.x) && !float.IsInfinity(worldPos.y) && !float.IsInfinity(worldPos.z))
-            {
-                _touchColliderGoalWorldPos = worldPos;
-            }
-            else if (!active && rootTf != null)
-            {
-                _touchColliderGoalWorldPos = rootTf.position + new Vector3(0f, 10f, 0f);
-            }
-        }
+            => _springColliderManager.SetTouchSpringWorldPoint(rootTf, worldPos, active);
 
         public void EnsureTouchSpringCollider(
             Vrm10Instance vrmInstance,
@@ -2483,623 +1901,33 @@ namespace JoyfulPascal.Miyuki.Core
             float shoulderRadius = 0.056f,
             float upperChestSphereRadius = -1f)
         {
-            if (vrmInstance == null) return;
-
-            Transform rootTf = vrmInstance.transform;
-            Transform existingTf = FindDescendantRecursive(rootTf, TouchSpringColliderObjectName);
-            GameObject colGo = existingTf != null ? existingTf.gameObject : null;
-            if (colGo == null)
-            {
-                colGo = new GameObject(TouchSpringColliderObjectName);
-                colGo.transform.SetParent(rootTf, false);
-                colGo.transform.position = rootTf.position + new Vector3(0f, 10f, 0f);
-            }
-
-            _touchSpringColliderTransform = colGo.transform;
-            _touchColliderCurrentWorldPos = colGo.transform.position;
-            _touchColliderGoalWorldPos = colGo.transform.position;
-
-            _touchSpringCollider = colGo.GetComponent<VRM10SpringBoneCollider>()
-                ?? colGo.AddComponent<VRM10SpringBoneCollider>();
-            _touchSpringCollider.ColliderType = VRM10SpringBoneColliderTypes.Sphere;
-            _touchSpringCollider.Radius = 0.068f;
-            _touchSpringCollider.Offset = Vector3.zero;
-
-            _touchSpringColliderGroup = colGo.GetComponent<VRM10SpringBoneColliderGroup>()
-                ?? colGo.AddComponent<VRM10SpringBoneColliderGroup>();
-            _touchSpringColliderGroup.Name = "CG_MiyukiTouchSpring";
-            if (_touchSpringColliderGroup.Colliders == null)
-            {
-                _touchSpringColliderGroup.Colliders = new List<VRM10SpringBoneCollider>();
-            }
-            if (!_touchSpringColliderGroup.Colliders.Contains(_touchSpringCollider))
-            {
-                _touchSpringColliderGroup.Colliders.Add(_touchSpringCollider);
-            }
-
-            if (vrmInstance.SpringBone != null)
-            {
-                if (!vrmInstance.SpringBone.ColliderGroups.Contains(_touchSpringColliderGroup))
-                {
-                    vrmInstance.SpringBone.ColliderGroups.Add(_touchSpringColliderGroup);
-                }
-
-                foreach (Vrm10InstanceSpringBone.Spring spring in vrmInstance.SpringBone.Springs)
-                {
-                    if (spring?.ColliderGroups != null && !spring.ColliderGroups.Contains(_touchSpringColliderGroup))
-                    {
-                        spring.ColliderGroups.Add(_touchSpringColliderGroup);
-                    }
-                }
-            }
-
-            float sphereRad = upperChestSphereRadius > 0f ? upperChestSphereRadius : (upperChestRadius + 0.008f);
-            EnsureSeatedStageSpringColliders(vrmInstance, rootTf, upperChestRadius, sphereRad, shoulderRadius);
-            _touchColliderPendingReconstruct = true;
+            var bodyBones = new MiyukiStageSpringColliderManager.BodyBoneRefs(
+                _spineBone,
+                _chestBone,
+                _upperChestBone,
+                _neckBone,
+                _headBone,
+                _leftShoulderBone,
+                _rightShoulderBone,
+                _leftUpperArmBone,
+                _rightUpperArmBone,
+                _leftLowerArmBone,
+                _rightLowerArmBone,
+                _leftHandBone,
+                _rightHandBone);
+            _springColliderManager.EnsureTouchSpringCollider(
+                vrmInstance,
+                bodyBones,
+                _restPoseByTransform,
+                upperChestRadius,
+                shoulderRadius,
+                upperChestSphereRadius);
         }
 
-        private void EnsureSeatedStageSpringColliders(
-            Vrm10Instance vrmInstance,
-            Transform rootTf,
-            float upperChestCapsuleRadius,
-            float upperChestSphereRadius,
-            float shoulderRadius)
-        {
-            if (vrmInstance == null || vrmInstance.SpringBone == null || rootTf == null) return;
-
-            VRM10SpringBoneColliderGroup CreateStageCollider(
-                string objName,
-                string groupName,
-                VRM10SpringBoneColliderTypes colType,
-                float radius,
-                Vector3 initialLocalPos,
-                Vector3 normalOrTail,
-                out Transform tfOut)
-            {
-                Transform existing = FindDescendantRecursive(rootTf, objName);
-                GameObject go = existing != null ? existing.gameObject : new GameObject(objName);
-                if (existing == null)
-                {
-                    go.transform.SetParent(rootTf, false);
-                    go.transform.localPosition = initialLocalPos;
-                }
-                tfOut = go.transform;
-                var col = go.GetComponent<VRM10SpringBoneCollider>() ?? go.AddComponent<VRM10SpringBoneCollider>();
-                col.ColliderType = colType;
-                col.Radius = radius;
-                col.Offset = Vector3.zero;
-                if (colType == VRM10SpringBoneColliderTypes.Plane)
-                {
-                    col.Normal = normalOrTail.normalized;
-                }
-                else
-                {
-                    col.Tail = normalOrTail;
-                }
-                var grp = go.GetComponent<VRM10SpringBoneColliderGroup>() ?? go.AddComponent<VRM10SpringBoneColliderGroup>();
-                grp.Name = groupName;
-                grp.Colliders ??= new List<VRM10SpringBoneCollider>();
-                if (!grp.Colliders.Contains(col)) grp.Colliders.Add(col);
-                if (!vrmInstance.SpringBone.ColliderGroups.Contains(grp)) vrmInstance.SpringBone.ColliderGroups.Add(grp);
-                return grp;
-            }
-
-            VRM10SpringBoneColliderGroup CreateBoneColliderChain(
-                Transform bone,
-                string objName,
-                string groupName,
-                Vector3[] offsets,
-                Vector3[] tails,
-                float[] radii,
-                VRM10SpringBoneColliderTypes[] types)
-            {
-                if (bone == null) return null;
-                Transform existing = bone.Find(objName);
-                GameObject go = existing != null ? existing.gameObject : new GameObject(objName);
-                if (existing == null)
-                {
-                    go.transform.SetParent(bone, false);
-                    go.transform.localPosition = Vector3.zero;
-                    go.transform.localRotation = Quaternion.identity;
-                }
-
-                var grp = go.GetComponent<VRM10SpringBoneColliderGroup>() ?? go.AddComponent<VRM10SpringBoneColliderGroup>();
-                grp.Name = groupName;
-                grp.Colliders ??= new List<VRM10SpringBoneCollider>();
-
-                VRM10SpringBoneCollider[] existingCols = go.GetComponents<VRM10SpringBoneCollider>();
-                for (int i = 0; i < offsets.Length; i++)
-                {
-                    VRM10SpringBoneCollider col = i < existingCols.Length
-                        ? existingCols[i]
-                        : go.AddComponent<VRM10SpringBoneCollider>();
-                    col.ColliderType = types[i];
-                    col.Offset = offsets[i];
-                    col.Tail = tails[i];
-                    col.Radius = radii[i];
-                    if (!grp.Colliders.Contains(col)) grp.Colliders.Add(col);
-                }
-
-                if (!vrmInstance.SpringBone.ColliderGroups.Contains(grp)) vrmInstance.SpringBone.ColliderGroups.Add(grp);
-                return grp;
-            }
-
-            // Analytical Cozy Study Desk & Chair SpringBone Colliders (Wardrobe 2.0 U1):
-            // Preserves CG_StageDeskSurface, CG_StageDeskTopPlane (Y<=0.715m), CG_StageChairBack (Z<=-0.187m),
-            // CG_StageAsmrArmBolster, and CG_StageAsmrWristCuffGuard while upgrading desk/backrest to multi-capsule
-            // geometry and adding CG_StageChairSeat (Y<=0.450m) & CG_StageChairArmrests (X=+-0.265m).
-            VRM10SpringBoneColliderGroup CreateStageColliderChain(
-                string objName,
-                string groupName,
-                Vector3 initialLocalPos,
-                Vector3[] offsets,
-                Vector3[] tails,
-                float[] radii,
-                VRM10SpringBoneColliderTypes[] types,
-                out Transform tfOut)
-            {
-                Transform existing = FindDescendantRecursive(rootTf, objName);
-                GameObject go = existing != null ? existing.gameObject : new GameObject(objName);
-                if (existing == null)
-                {
-                    go.transform.SetParent(rootTf, false);
-                    go.transform.localPosition = initialLocalPos;
-                }
-                tfOut = go.transform;
-
-                var grp = go.GetComponent<VRM10SpringBoneColliderGroup>() ?? go.AddComponent<VRM10SpringBoneColliderGroup>();
-                grp.Name = groupName;
-                grp.Colliders ??= new List<VRM10SpringBoneCollider>();
-
-                VRM10SpringBoneCollider[] existingCols = go.GetComponents<VRM10SpringBoneCollider>();
-                for (int i = 0; i < offsets.Length; i++)
-                {
-                    VRM10SpringBoneCollider col = i < existingCols.Length
-                        ? existingCols[i]
-                        : go.AddComponent<VRM10SpringBoneCollider>();
-                    col.ColliderType = types[i];
-                    col.Offset = offsets[i];
-                    if (types[i] == VRM10SpringBoneColliderTypes.Plane)
-                    {
-                        col.Normal = tails[i].normalized;
-                    }
-                    else
-                    {
-                        col.Tail = tails[i];
-                    }
-                    col.Radius = radii[i];
-                    if (!grp.Colliders.Contains(col)) grp.Colliders.Add(col);
-                }
-
-                if (!vrmInstance.SpringBone.ColliderGroups.Contains(grp)) vrmInstance.SpringBone.ColliderGroups.Add(grp);
-                return grp;
-            }
-
-            // Desk front-edge capsule + tabletop slab capsule (top Y = 0.675 + 0.040 = 0.715m, never protrudes above 0.715m)
-            VRM10SpringBoneColliderGroup deskGrp = CreateStageColliderChain(
-                "MiyukiDeskSurfaceCollider", "CG_StageDeskSurface",
-                new Vector3(0f, 12f, 0f),
-                new[] { new Vector3(-0.72f, 0f, 0f), new Vector3(-0.72f, -0.025f, 0.14f) },
-                new[] { new Vector3(0.72f, 0f, 0f), new Vector3(0.72f, -0.025f, 0.14f) },
-                new[] { 0.040f, 0.040f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule },
-                out _deskSpringColliderTransform);
-
-            VRM10SpringBoneColliderGroup deskPlaneGrp = CreateStageCollider(
-                "MiyukiDeskTopPlaneCollider", "CG_StageDeskTopPlane",
-                VRM10SpringBoneColliderTypes.Plane, 0.0f, new Vector3(0f, -10f, 0f), Vector3.up, out _deskTopPlaneColliderTransform);
-
-            // Chair backrest dual capsules (lower Y=0.68 front=-0.187m; upper Y=0.90 recessed 2.5cm so back hair settles cleanly behind shoulders after ASMR)
-            VRM10SpringBoneColliderGroup chairGrp = CreateStageColliderChain(
-                "MiyukiChairBackCollider", "CG_StageChairBack",
-                new Vector3(0f, 12f, 0f),
-                new[] { new Vector3(-0.18f, -0.06f, 0f), new Vector3(-0.18f, 0.16f, -0.025f) },
-                new[] { new Vector3(0.18f, -0.06f, 0f), new Vector3(0.18f, 0.16f, -0.025f) },
-                new[] { 0.068f, 0.068f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule },
-                out _chairBackSpringColliderTransform);
-
-            // Chair seat cushion capsule (top Y = 0.415 + 0.035 = 0.450m)
-            VRM10SpringBoneColliderGroup chairSeatGrp = CreateStageColliderChain(
-                "MiyukiChairSeatCollider", "CG_StageChairSeat",
-                new Vector3(0f, 12f, 0f),
-                new[] { new Vector3(-0.18f, 0f, 0f) },
-                new[] { new Vector3(0.18f, 0f, 0f) },
-                new[] { 0.035f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule },
-                out _chairSeatSpringColliderTransform);
-
-            // Chair left & right armrests (X = +-0.265m, Y = 0.640m, Z = [-0.24, +0.02], radius = 0.042m)
-            VRM10SpringBoneColliderGroup chairArmrestsGrp = CreateStageColliderChain(
-                "MiyukiChairArmrestsCollider", "CG_StageChairArmrests",
-                new Vector3(0f, 12f, 0f),
-                new[] { new Vector3(-0.265f, 0f, -0.13f), new Vector3(0.265f, 0f, -0.13f) },
-                new[] { new Vector3(-0.265f, 0f, 0.13f), new Vector3(0.265f, 0f, 0.13f) },
-                new[] { 0.042f, 0.042f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule },
-                out _chairArmrestsSpringColliderTransform);
-
-            VRM10SpringBoneColliderGroup asmrArmBolsterGrp = CreateStageCollider(
-                "MiyukiAsmrArmBolsterCollider", "CG_StageAsmrArmBolster",
-                VRM10SpringBoneColliderTypes.Capsule, 0.072f, new Vector3(0f, 12f, 0f), new Vector3(0.28f, 0f, 0f), out _asmrArmBolsterColliderTransform);
-            if (_asmrArmBolsterColliderTransform != null)
-            {
-                var bolsterCol = _asmrArmBolsterColliderTransform.GetComponent<VRM10SpringBoneCollider>();
-                if (bolsterCol != null)
-                {
-                    bolsterCol.Offset = new Vector3(-0.28f, 0f, 0f);
-                    bolsterCol.Tail = new Vector3(0.28f, 0f, 0f);
-                }
-            }
-            VRM10SpringBoneColliderGroup asmrWristCuffGuardGrp = CreateStageCollider(
-                "MiyukiAsmrWristCuffGuardCollider", "CG_StageAsmrWristCuffGuard",
-                VRM10SpringBoneColliderTypes.Capsule, 0.098f, new Vector3(0f, 12f, 0f), new Vector3(0.08f, 0f, 0f), out _asmrWristCuffGuardTransform);
-            if (_asmrWristCuffGuardTransform != null)
-            {
-                var cuffCol = _asmrWristCuffGuardTransform.GetComponent<VRM10SpringBoneCollider>();
-                if (cuffCol != null)
-                {
-                    cuffCol.Offset = new Vector3(-0.22f, 0f, 0f);
-                    cuffCol.Tail = new Vector3(0.08f, 0f, 0f);
-                }
-            }
-            _stageColliderGroupCount = 7;
-
-            _bodyHairGroupsScratch.Clear();
-            void AddBodyChain(VRM10SpringBoneColliderGroup g) { if (g != null) _bodyHairGroupsScratch.Add(g); }
-
-            AddBodyChain(CreateBoneColliderChain(
-                _chestBone, "MiyukiChestSpringColliders", "CG_BodyChestChain",
-                new[] { new Vector3(0f, 0.08f, -0.018f), new Vector3(-0.048f, 0.08f, -0.012f) },
-                new[] { new Vector3(0f, -0.08f, -0.022f), new Vector3(0.048f, 0.08f, -0.012f) },
-                new[] { 0.092f, 0.078f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule }));
-
-            AddBodyChain(CreateBoneColliderChain(
-                _upperChestBone, "MiyukiUpperChestSpringColliders", "CG_BodyUpperChestChain",
-                new[] { new Vector3(-0.055f, 0.025f, -0.015f), new Vector3(0f, 0.01f, -0.024f) },
-                new[] { new Vector3(0.055f, 0.025f, -0.015f), Vector3.zero },
-                new[] { upperChestCapsuleRadius, upperChestSphereRadius },
-                new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-
-            AddBodyChain(CreateBoneColliderChain(
-                _leftShoulderBone, "MiyukiLeftShoulderSpringColliders", "CG_BodyLeftShoulder",
-                new[] { new Vector3(0.015f, 0.005f, -0.005f) },
-                new[] { Vector3.zero },
-                new[] { shoulderRadius },
-                new[] { VRM10SpringBoneColliderTypes.Sphere }));
-
-            AddBodyChain(CreateBoneColliderChain(
-                _rightShoulderBone, "MiyukiRightShoulderSpringColliders", "CG_BodyRightShoulder",
-                new[] { new Vector3(-0.015f, 0.005f, -0.005f) },
-                new[] { Vector3.zero },
-                new[] { shoulderRadius },
-                new[] { VRM10SpringBoneColliderTypes.Sphere }));
-
-            if (_leftUpperArmBone != null && _leftLowerArmBone != null)
-            {
-                Vector3 tailL = _leftUpperArmBone.InverseTransformPoint(_leftLowerArmBone.position);
-                AddBodyChain(CreateBoneColliderChain(
-                    _leftUpperArmBone, "MiyukiLeftUpperArmSpringColliders", "CG_BodyLeftUpperArm",
-                    new[] { Vector3.zero, tailL * 0.5f },
-                    new[] { tailL, Vector3.zero },
-                    new[] { 0.060f, 0.062f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-            }
-
-            if (_rightUpperArmBone != null && _rightLowerArmBone != null)
-            {
-                Vector3 tailR = _rightUpperArmBone.InverseTransformPoint(_rightLowerArmBone.position);
-                AddBodyChain(CreateBoneColliderChain(
-                    _rightUpperArmBone, "MiyukiRightUpperArmSpringColliders", "CG_BodyRightUpperArm",
-                    new[] { Vector3.zero, tailR * 0.5f },
-                    new[] { tailR, Vector3.zero },
-                    new[] { 0.060f, 0.062f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-            }
-
-            if (_leftLowerArmBone != null && _leftHandBone != null)
-            {
-                Vector3 tailLoL = _leftLowerArmBone.InverseTransformPoint(_leftHandBone.position);
-                AddBodyChain(CreateBoneColliderChain(
-                    _leftLowerArmBone, "MiyukiLeftLowerArmSpringColliders", "CG_BodyLeftLowerArm",
-                    new[] { Vector3.zero, tailLoL * 0.80f },
-                    new[] { tailLoL, Vector3.zero },
-                    new[] { 0.056f, 0.058f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-            }
-
-            if (_rightLowerArmBone != null && _rightHandBone != null)
-            {
-                Vector3 tailLoR = _rightLowerArmBone.InverseTransformPoint(_rightHandBone.position);
-                AddBodyChain(CreateBoneColliderChain(
-                    _rightLowerArmBone, "MiyukiRightLowerArmSpringColliders", "CG_BodyRightLowerArm",
-                    new[] { Vector3.zero, tailLoR * 0.80f },
-                    new[] { tailLoR, Vector3.zero },
-                    new[] { 0.056f, 0.058f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-            }
-
-            AddBodyChain(CreateBoneColliderChain(
-                _leftHandBone, "MiyukiLeftHandSpringColliders", "CG_BodyLeftHand",
-                new[] { new Vector3(0f, 0.045f, 0f) },
-                new[] { new Vector3(0f, 0.09f, 0f) },
-                new[] { 0.044f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule }));
-
-            AddBodyChain(CreateBoneColliderChain(
-                _rightHandBone, "MiyukiRightHandSpringColliders", "CG_BodyRightHand",
-                new[] { new Vector3(0f, 0.045f, 0f) },
-                new[] { new Vector3(0f, 0.09f, 0f) },
-                new[] { 0.044f },
-                new[] { VRM10SpringBoneColliderTypes.Capsule }));
-
-            // Turn-Safe Hair & Shoulder Collider Groups:
-            // Pose-invariant (computed from cached rest poses when available) and precision-fitted to the
-            // anatomical body shell with zero rest-pose hair/cord penetration while sealing cheeks, neck,
-            // collarbone slope, rear deltoid caps, upper-back scapulae, and torso spine during 360-deg turns.
-            _turnSafeGroupsScratch.Clear();
-            void AddTurnSafe(VRM10SpringBoneColliderGroup g)
-            {
-                if (g != null)
-                {
-                    _turnSafeGroupsScratch.Add(g);
-                    _bodyHairGroupsScratch.Add(g);
-                }
-            }
-
-            Vector3 CharDeltaToBoneLocal(Transform bone, Vector3 charOffsetFromBone)
-            {
-                if (bone != null && _restPoseByTransform.TryGetValue(bone, out MiyukiBoneRestPose bp))
-                {
-                    Vector3 local = Quaternion.Inverse(bp.initWorldRotation) * charOffsetFromBone;
-                    Vector3 bs = bone.lossyScale;
-                    Vector3 rs = rootTf.lossyScale;
-                    if (Mathf.Abs(bs.x) > 1e-4f && Mathf.Abs(bs.y) > 1e-4f && Mathf.Abs(bs.z) > 1e-4f)
-                    {
-                        local.x *= rs.x / bs.x;
-                        local.y *= rs.y / bs.y;
-                        local.z *= rs.z / bs.z;
-                    }
-                    return local;
-                }
-                return bone.InverseTransformPoint(bone.position + rootTf.TransformVector(charOffsetFromBone));
-            }
-
-            Vector3 LerpBonePointInLocal(Transform bone, Transform targetBone, float lerpT, Vector3 charOffset)
-            {
-                if (bone != null && targetBone != null &&
-                    _restPoseByTransform.TryGetValue(bone, out MiyukiBoneRestPose bp) &&
-                    _restPoseByTransform.TryGetValue(targetBone, out MiyukiBoneRestPose tp))
-                {
-                    Vector3 charDelta = (tp.restCharPosition - bp.restCharPosition) * lerpT + charOffset;
-                    return CharDeltaToBoneLocal(bone, charDelta);
-                }
-                Vector3 worldPt = targetBone != null
-                    ? Vector3.Lerp(bone.position, targetBone.position, lerpT) + rootTf.TransformVector(charOffset)
-                    : bone.position + rootTf.TransformVector(charOffset);
-                return bone.InverseTransformPoint(worldPt);
-            }
-
-            if (_neckBone != null)
-            {
-                Vector3 neckStart = CharDeltaToBoneLocal(_neckBone, new Vector3(0f, -0.004f, 0.002f));
-                Vector3 neckTop = _headBone != null
-                    ? LerpBonePointInLocal(_neckBone, _headBone, 1.0f, new Vector3(0f, 0.002f, -0.002f))
-                    : CharDeltaToBoneLocal(_neckBone, new Vector3(0f, 0.074f, -0.002f));
-                Vector3 collarOrigin = CharDeltaToBoneLocal(_neckBone, new Vector3(0f, -0.006f, -0.004f));
-                Vector3 leftCollarTail = _leftUpperArmBone != null
-                    ? LerpBonePointInLocal(_neckBone, _leftUpperArmBone, 0.62f, new Vector3(0f, -0.008f, -0.010f))
-                    : CharDeltaToBoneLocal(_neckBone, new Vector3(-0.067f, -0.034f, -0.012f));
-                Vector3 rightCollarTail = _rightUpperArmBone != null
-                    ? LerpBonePointInLocal(_neckBone, _rightUpperArmBone, 0.62f, new Vector3(0f, -0.008f, -0.010f))
-                    : CharDeltaToBoneLocal(_neckBone, new Vector3(0.067f, -0.034f, -0.012f));
-
-                AddTurnSafe(CreateBoneColliderChain(
-                    _neckBone, "MiyukiTurnSafeNeckCollarColliders", "CG_TurnSafeNeckCollar",
-                    new[] { neckStart, collarOrigin, collarOrigin },
-                    new[] { neckTop, leftCollarTail, rightCollarTail },
-                    new[] { 0.048f, 0.040f, 0.040f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule }));
-            }
-
-            if (_headBone != null)
-            {
-                Vector3 jawCenter = CharDeltaToBoneLocal(_headBone, new Vector3(0f, 0.050f, 0.004f));
-                Vector3 cheekL = CharDeltaToBoneLocal(_headBone, new Vector3(-0.036f, 0.082f, -0.002f));
-                Vector3 cheekR = CharDeltaToBoneLocal(_headBone, new Vector3(0.036f, 0.082f, -0.002f));
-
-                AddTurnSafe(CreateBoneColliderChain(
-                    _headBone, "MiyukiTurnSafeHeadCheekColliders", "CG_TurnSafeHeadCheek",
-                    new[] { jawCenter, cheekL },
-                    new[] { Vector3.zero, cheekR },
-                    new[] { 0.068f, 0.058f },
-                    new[] { VRM10SpringBoneColliderTypes.Sphere, VRM10SpringBoneColliderTypes.Capsule }));
-            }
-
-            float capRad = Mathf.Clamp(shoulderRadius * 0.68f, 0.034f, 0.042f);
-            float rearDeltoidRad = Mathf.Clamp(shoulderRadius * 0.70f, 0.036f, 0.042f);
-
-            if (_leftShoulderBone != null)
-            {
-                Vector3 capStartL = CharDeltaToBoneLocal(_leftShoulderBone, new Vector3(0f, -0.008f, -0.008f));
-                Vector3 tailDeltoidL = _leftUpperArmBone != null
-                    ? LerpBonePointInLocal(_leftShoulderBone, _leftUpperArmBone, 0.74f, new Vector3(0f, -0.014f, -0.018f))
-                    : CharDeltaToBoneLocal(_leftShoulderBone, new Vector3(-0.064f, -0.025f, -0.018f));
-                Vector3 rearCapL = _leftUpperArmBone != null
-                    ? LerpBonePointInLocal(_leftShoulderBone, _leftUpperArmBone, 1.0f, new Vector3(0.018f, -0.018f, -0.024f))
-                    : CharDeltaToBoneLocal(_leftShoulderBone, new Vector3(-0.068f, -0.033f, -0.024f));
-
-                AddTurnSafe(CreateBoneColliderChain(
-                    _leftShoulderBone, "MiyukiTurnSafeLeftShoulderCapColliders", "CG_TurnSafeLeftShoulderCap",
-                    new[] { capStartL, rearCapL },
-                    new[] { tailDeltoidL, Vector3.zero },
-                    new[] { capRad, rearDeltoidRad },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-            }
-
-            if (_rightShoulderBone != null)
-            {
-                Vector3 capStartR = CharDeltaToBoneLocal(_rightShoulderBone, new Vector3(0f, -0.008f, -0.008f));
-                Vector3 tailDeltoidR = _rightUpperArmBone != null
-                    ? LerpBonePointInLocal(_rightShoulderBone, _rightUpperArmBone, 0.74f, new Vector3(0f, -0.014f, -0.018f))
-                    : CharDeltaToBoneLocal(_rightShoulderBone, new Vector3(0.064f, -0.025f, -0.018f));
-                Vector3 rearCapR = _rightUpperArmBone != null
-                    ? LerpBonePointInLocal(_rightShoulderBone, _rightUpperArmBone, 1.0f, new Vector3(-0.018f, -0.018f, -0.024f))
-                    : CharDeltaToBoneLocal(_rightShoulderBone, new Vector3(0.068f, -0.033f, -0.024f));
-
-                AddTurnSafe(CreateBoneColliderChain(
-                    _rightShoulderBone, "MiyukiTurnSafeRightShoulderCapColliders", "CG_TurnSafeRightShoulderCap",
-                    new[] { capStartR, rearCapR },
-                    new[] { tailDeltoidR, Vector3.zero },
-                    new[] { capRad, rearDeltoidRad },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Sphere }));
-            }
-
-            if (_upperChestBone != null)
-            {
-                Vector3 scapL = CharDeltaToBoneLocal(_upperChestBone, new Vector3(-0.058f, 0.038f, -0.020f));
-                Vector3 scapR = CharDeltaToBoneLocal(_upperChestBone, new Vector3(0.058f, 0.038f, -0.020f));
-                Vector3 midBackL = CharDeltaToBoneLocal(_upperChestBone, new Vector3(-0.062f, -0.022f, -0.020f));
-                Vector3 midBackR = CharDeltaToBoneLocal(_upperChestBone, new Vector3(0.062f, -0.022f, -0.020f));
-
-                AddTurnSafe(CreateBoneColliderChain(
-                    _upperChestBone, "MiyukiTurnSafeUpperBackColliders", "CG_TurnSafeUpperBack",
-                    new[] { scapL, midBackL },
-                    new[] { scapR, midBackR },
-                    new[] { 0.052f, 0.068f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule, VRM10SpringBoneColliderTypes.Capsule }));
-            }
-
-            Transform spineOrChest = _spineBone ?? _chestBone;
-            if (spineOrChest != null)
-            {
-                Vector3 lumbarBot = CharDeltaToBoneLocal(spineOrChest, new Vector3(0f, -0.012f, -0.014f));
-                Vector3 lumbarTop = CharDeltaToBoneLocal(spineOrChest, new Vector3(0f, 0.125f, -0.014f));
-
-                AddTurnSafe(CreateBoneColliderChain(
-                    spineOrChest, "MiyukiTurnSafeTorsoSpineColliders", "CG_TurnSafeTorsoSpine",
-                    new[] { lumbarBot },
-                    new[] { lumbarTop },
-                    new[] { 0.074f },
-                    new[] { VRM10SpringBoneColliderTypes.Capsule }));
-            }
-
-            _turnSafeColliderGroupCount = _turnSafeGroupsScratch.Count;
-            _hairSpringJoints.Clear();
-
-            foreach (Vrm10InstanceSpringBone.Spring spring in vrmInstance.SpringBone.Springs)
-            {
-                if (spring?.ColliderGroups == null) continue;
-                string sName = spring.Name ?? string.Empty;
-                bool hasCordJoint = false;
-                if (spring.Joints != null)
-                {
-                    for (int j = 0; j < spring.Joints.Count; j++)
-                    {
-                        var jnt = spring.Joints[j];
-                        if (jnt != null && jnt.name.IndexOf("J_Sec_Cord", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            hasCordJoint = true;
-                            break;
-                        }
-                    }
-                }
-
-                bool isHairOrCord =
-                    hasCordJoint ||
-                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairWisp", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairBang", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairAhoge", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("GoldCord", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("Cord", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("IdolRibbon", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                if (isHairOrCord)
-                {
-                    for (int g = 0; g < _bodyHairGroupsScratch.Count; g++)
-                    {
-                        if (!spring.ColliderGroups.Contains(_bodyHairGroupsScratch[g]))
-                        {
-                            spring.ColliderGroups.Add(_bodyHairGroupsScratch[g]);
-                        }
-                    }
-                    if (!spring.ColliderGroups.Contains(deskPlaneGrp)) spring.ColliderGroups.Add(deskPlaneGrp);
-                    if (asmrArmBolsterGrp != null && !spring.ColliderGroups.Contains(asmrArmBolsterGrp)) spring.ColliderGroups.Add(asmrArmBolsterGrp);
-                    if (asmrWristCuffGuardGrp != null &&
-                        sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        !spring.ColliderGroups.Contains(asmrWristCuffGuardGrp))
-                    {
-                        spring.ColliderGroups.Add(asmrWristCuffGuardGrp);
-                    }
-
-                    if (spring.Joints != null)
-                    {
-                        for (int j = 0; j < spring.Joints.Count; j++)
-                        {
-                            VRM10SpringBoneJoint jnt = spring.Joints[j];
-                            if (jnt == null) continue;
-                            Vector3 gDir = jnt.m_gravityDir;
-                            Quaternion limOff = jnt.m_limitSpaceOffset;
-                            if (limOff.x == 0f && limOff.y == 0f && limOff.z == 0f && limOff.w == 0f)
-                            {
-                                limOff = Quaternion.identity;
-                            }
-                            _hairSpringJoints.Add(new HairSpringJointCache
-                            {
-                                JointTransform = jnt.transform,
-                                BaseStiffness = jnt.m_stiffnessForce,
-                                BaseGravityPower = jnt.m_gravityPower,
-                                BaseGravityDir = new Unity.Mathematics.float3(gDir.x, gDir.y, gDir.z),
-                                BaseDrag = jnt.m_dragForce,
-                                BaseRadius = jnt.m_jointRadius,
-                                BaseAngleLimitType = (float)jnt.m_anglelimitType,
-                                BaseAngleLimit1 = jnt.m_pitch,
-                                BaseAngleLimit2 = jnt.m_yaw,
-                                BaseAngleLimitOffset = new Unity.Mathematics.quaternion(limOff.x, limOff.y, limOff.z, limOff.w)
-                            });
-                        }
-                    }
-                }
-
-                bool isSkirtOrRibbon =
-                    sName.IndexOf("Skirt", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("IdolRibbon", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("Tie", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool isRearOrSideHair =
-                    sName.IndexOf("HairBack", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairSide", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool isBangOrAhoge =
-                    sName.IndexOf("HairBang", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    sName.IndexOf("HairAhoge", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                if (!isBangOrAhoge && (isSkirtOrRibbon || isRearOrSideHair || hasCordJoint))
-                {
-                    if (!spring.ColliderGroups.Contains(deskGrp)) spring.ColliderGroups.Add(deskGrp);
-                    if (!spring.ColliderGroups.Contains(chairGrp)) spring.ColliderGroups.Add(chairGrp);
-                    if (chairSeatGrp != null && !spring.ColliderGroups.Contains(chairSeatGrp)) spring.ColliderGroups.Add(chairSeatGrp);
-                    if (chairArmrestsGrp != null && !spring.ColliderGroups.Contains(chairArmrestsGrp)) spring.ColliderGroups.Add(chairArmrestsGrp);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Zero-GC angular-velocity-aware SpringBone spin stabilizer: smoothly raises hair drag,
-        /// stiffness, and collider hit-radius during rapid 180/360-degree K-pop turns (&gt; 120 deg/s)
-        /// so Verlet hair chains cannot tunnel across neck/shoulder colliders, then relaxes cleanly.
-        /// </summary>
-        private int _springBoneTickInterval = 1;
-        private int _springBoneTickCounter;
-        private bool _wasSpringBoneTickThrottled;
-
-        public int SpringBoneTickInterval => _springBoneTickInterval;
+        public int SpringBoneTickInterval => _springColliderManager.SpringBoneTickInterval;
 
         public void SetSpringBoneTickInterval(int interval)
-        {
-            _springBoneTickInterval = Mathf.Clamp(interval, 1, 4);
-        }
+            => _springColliderManager.SetSpringBoneTickInterval(interval);
 
         public void StepTurnSafeSpringBoneDamping(
             float dt,
@@ -3108,182 +1936,25 @@ namespace JoyfulPascal.Miyuki.Core
             bool isVrmRuntimeReady,
             bool isDancing,
             bool isPoseFrozen = false)
-        {
-            if (rootTf == null || dt <= 1e-5f || isPoseFrozen) return;
-
-            // F8 Longevity SpringBone tick governor: throttles hair/cloth writeback on Eco/Survival/Hibernated tiers
-            // while never degrading dance fidelity or Option 1 Visible-Hands ASMR stability.
-            if (Application.isPlaying && isVrmRuntimeReady && vrmInstance?.Runtime?.SpringBone != null)
-            {
-                bool allowThrottle = _springBoneTickInterval > 1 && !isDancing && !IsAsmrHeadRestPoseActive;
-                if (allowThrottle)
-                {
-                    _springBoneTickCounter = (_springBoneTickCounter + 1) % _springBoneTickInterval;
-                    bool skipWriteback = _springBoneTickCounter != 0;
-                    vrmInstance.Runtime.SpringBone.SetModelLevel(
-                        vrmInstance.transform,
-                        new BlittableModelLevel(stopSpringBoneWriteback: skipWriteback));
-                    _wasSpringBoneTickThrottled = true;
-                }
-                else if (_wasSpringBoneTickThrottled)
-                {
-                    vrmInstance.Runtime.SpringBone.SetModelLevel(
-                        vrmInstance.transform,
-                        new BlittableModelLevel(stopSpringBoneWriteback: false));
-                    _wasSpringBoneTickThrottled = false;
-                    _springBoneTickCounter = 0;
-                }
-            }
-
-            Quaternion invRoot = Quaternion.Inverse(rootTf.rotation);
-            Quaternion curHeadChar = _headBone != null ? Quaternion.Normalize(invRoot * _headBone.rotation) : Quaternion.identity;
-            Quaternion curHipsChar = _hipsBone != null ? Quaternion.Normalize(invRoot * _hipsBone.rotation) : Quaternion.identity;
-
-            float turnSpeedDeg = 0f;
-            if (_hasPrevTurnQuats)
-            {
-                float safeDt = Mathf.Max(dt, 1e-4f);
-                float headSpeed = _headBone != null ? Quaternion.Angle(_prevHeadCharRot, curHeadChar) / safeDt : 0f;
-                float hipsSpeed = _hipsBone != null ? Quaternion.Angle(_prevHipsCharRot, curHipsChar) / safeDt : 0f;
-                turnSpeedDeg = Mathf.Min(1080f, Mathf.Max(headSpeed, hipsSpeed));
-            }
-            _prevHeadCharRot = curHeadChar;
-            _prevHipsCharRot = curHipsChar;
-            _hasPrevTurnQuats = true;
-
-            float speedAlpha = 1f - Mathf.Exp(-dt * 14f);
-            _smoothedTurnSpeedDegPerSec = Mathf.Lerp(_smoothedTurnSpeedDegPerSec, turnSpeedDeg, speedAlpha);
-
-            float rawFactor = isDancing
-                ? Mathf.Clamp01((_smoothedTurnSpeedDegPerSec - 120f) / 260f)
-                : Mathf.Clamp01((_smoothedTurnSpeedDegPerSec - 180f) / 300f);
-
-            float dampRate = rawFactor >= _currentHairTurnDamping01 ? 18f : 7.5f;
-            _currentHairTurnDamping01 = Mathf.Lerp(_currentHairTurnDamping01, rawFactor, 1f - Mathf.Exp(-dt * dampRate));
-            if (_currentHairTurnDamping01 < 0.003f && rawFactor <= 0.001f)
-            {
-                _currentHairTurnDamping01 = 0f;
-            }
-
-            if (!Application.isPlaying || !isVrmRuntimeReady || vrmInstance?.Runtime?.SpringBone == null || _hairSpringJoints.Count == 0)
-            {
-                return;
-            }
-
-            bool shouldWrite = _currentHairTurnDamping01 > 0.001f || _appliedTurnDampingLastFrame;
-            if (!shouldWrite) return;
-
-            IVrm10SpringBoneRuntime sbRuntime = vrmInstance.Runtime.SpringBone;
-            float f = _currentHairTurnDamping01;
-            for (int i = 0; i < _hairSpringJoints.Count; i++)
-            {
-                HairSpringJointCache jc = _hairSpringJoints[i];
-                if (jc.JointTransform == null) continue;
-
-                float targetDrag = Mathf.Lerp(jc.BaseDrag, Mathf.Clamp(Mathf.Max(jc.BaseDrag, 0.72f), 0.35f, 0.84f), f);
-                float targetStiff = jc.BaseStiffness * (1f + 0.45f * f);
-                float targetRadius = jc.BaseRadius + 0.004f * f;
-
-                sbRuntime.SetJointLevel(
-                    jc.JointTransform,
-                    new BlittableJointMutable(
-                        stiffnessForce: targetStiff,
-                        gravityPower: jc.BaseGravityPower,
-                        gravityDir: jc.BaseGravityDir,
-                        dragForce: targetDrag,
-                        radius: targetRadius,
-                        angleLimitType: jc.BaseAngleLimitType,
-                        angleLimit1: jc.BaseAngleLimit1,
-                        angleLimit2: jc.BaseAngleLimit2,
-                        angleLimitOffset: jc.BaseAngleLimitOffset));
-            }
-            _appliedTurnDampingLastFrame = f > 0.001f;
-        }
+            => _springColliderManager.StepTurnSafeSpringBoneDamping(
+                dt,
+                rootTf,
+                _headBone,
+                _hipsBone,
+                vrmInstance,
+                isVrmRuntimeReady,
+                isDancing,
+                IsAsmrHeadRestPoseActive,
+                isPoseFrozen);
 
         public void EnsureTouchSpringColliderReconstructedIfReady(Vrm10Instance vrmInstance, bool isVrmRuntimeReady)
-        {
-            if (!_touchColliderPendingReconstruct || !isVrmRuntimeReady || vrmInstance == null) return;
-            _touchColliderPendingReconstruct = false;
-            try
-            {
-                vrmInstance.Runtime?.SpringBone?.ReconstructSpringBone();
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[MiyukiAvatarPoseCompositor] SpringBone touch collider reconstruct warning: {ex.Message}");
-            }
-        }
+            => _springColliderManager.EnsureTouchSpringColliderReconstructedIfReady(vrmInstance, isVrmRuntimeReady);
 
         public void StepTouchSpringColliderPosition(float dt)
-        {
-            if (_touchSpringColliderTransform == null) return;
-            if (!_touchColliderActive && !_touchSpringColliderTransform.gameObject.activeInHierarchy) return;
-
-            float speedAlpha = _touchColliderActive ? 1f - Mathf.Exp(-24f * Mathf.Clamp(dt, 0f, 0.1f)) : 1f;
-            _touchColliderCurrentWorldPos = Vector3.Lerp(_touchColliderCurrentWorldPos, _touchColliderGoalWorldPos, speedAlpha);
-            _touchSpringColliderTransform.position = _touchColliderCurrentWorldPos;
-        }
+            => _springColliderManager.StepTouchSpringColliderPosition(dt);
 
         public void StepSeatedStageColliders(Transform rootTf, bool isSeatedMode)
-        {
-            if (rootTf == null) return;
-            bool collidersActive = isSeatedMode && _deskChairCollidersEnabled;
-            bool isAsmrHeadRest = isSeatedMode && IsAsmrHeadRestPoseActive;
-            float chairPushbackZ = _context?.ActivityController != null
-                ? Mathf.Clamp(_context.ActivityController.ChairPushbackMeters, 0f, 0.50f)
-                : 0f;
-
-            if (_deskSpringColliderTransform != null)
-            {
-                _deskSpringColliderTransform.position = collidersActive
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.675f, 0.258f))
-                    : rootTf.position + new Vector3(0f, 12f, 0f);
-                _deskSpringColliderTransform.rotation = rootTf.rotation;
-            }
-            if (_deskTopPlaneColliderTransform != null)
-            {
-                // Keep desk-top plane at true desk surface (0.715m) so back hair drapes naturally behind chair/shoulders.
-                _deskTopPlaneColliderTransform.position = collidersActive
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.715f, 0.36f))
-                    : rootTf.position + new Vector3(0f, -10f, 0f);
-                _deskTopPlaneColliderTransform.rotation = Quaternion.identity;
-            }
-            if (_asmrArmBolsterColliderTransform != null)
-            {
-                _asmrArmBolsterColliderTransform.position = isAsmrHeadRest
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.745f, 0.30f))
-                    : rootTf.position + new Vector3(0f, 12f, 0f);
-                _asmrArmBolsterColliderTransform.rotation = rootTf.rotation;
-            }
-            if (_asmrWristCuffGuardTransform != null)
-            {
-                _asmrWristCuffGuardTransform.position = isAsmrHeadRest
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.780f, 0.39f))
-                    : rootTf.position + new Vector3(0f, 12f, 0f);
-                _asmrWristCuffGuardTransform.rotation = rootTf.rotation;
-            }
-            if (_chairBackSpringColliderTransform != null)
-            {
-                _chairBackSpringColliderTransform.position = collidersActive
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.74f, -0.255f - chairPushbackZ))
-                    : rootTf.position + new Vector3(0f, 12f, 0f);
-                _chairBackSpringColliderTransform.rotation = rootTf.rotation;
-            }
-            if (_chairSeatSpringColliderTransform != null)
-            {
-                _chairSeatSpringColliderTransform.position = collidersActive
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.415f, -0.10f - chairPushbackZ))
-                    : rootTf.position + new Vector3(0f, 12f, 0f);
-                _chairSeatSpringColliderTransform.rotation = rootTf.rotation;
-            }
-            if (_chairArmrestsSpringColliderTransform != null)
-            {
-                _chairArmrestsSpringColliderTransform.position = collidersActive
-                    ? rootTf.TransformPoint(new Vector3(0f, 0.640f, -0.11f - chairPushbackZ))
-                    : rootTf.position + new Vector3(0f, 12f, 0f);
-                _chairArmrestsSpringColliderTransform.rotation = rootTf.rotation;
-            }
-        }
+            => _springColliderManager.StepSeatedStageColliders(rootTf, isSeatedMode, IsAsmrHeadRestPoseActive, _context);
 
         public void SettleSpringBonesForEditModePreview(
             Transform rootTf,
@@ -3291,163 +1962,14 @@ namespace JoyfulPascal.Miyuki.Core
             bool isSeatedMode,
             int steps = 48,
             float dt = 1f / 60f)
-        {
-            if (Application.isPlaying || vrmInstance == null || vrmInstance.SpringBone == null) return;
-
-            for (int i = 0; i < _springBoneInitPoses.Count; i++)
-            {
-                var item = _springBoneInitPoses[i];
-                if (item.bone != null) item.bone.localRotation = item.localRotation;
-            }
-            StepSeatedStageColliders(rootTf, isSeatedMode);
-
-            var springs = vrmInstance.SpringBone.Springs;
-            if (springs == null || springs.Count == 0) return;
-
-            int chainCount = springs.Count;
-            var prevTips = new List<Vector3[]>(chainCount);
-            var curTips = new List<Vector3[]>(chainCount);
-            var boneLens = new List<float[]>(chainCount);
-            var initLocalDirs = new List<Vector3[]>(chainCount);
-
-            for (int s = 0; s < chainCount; s++)
-            {
-                var sp = springs[s];
-                int n = sp?.Joints != null ? sp.Joints.Count : 0;
-                if (n < 2)
-                {
-                    prevTips.Add(null);
-                    curTips.Add(null);
-                    boneLens.Add(null);
-                    initLocalDirs.Add(null);
-                    continue;
-                }
-
-                var pt = new Vector3[n - 1];
-                var ct = new Vector3[n - 1];
-                var bl = new float[n - 1];
-                var ld = new Vector3[n - 1];
-                for (int j = 0; j < n - 1; j++)
-                {
-                    Transform cur = sp.Joints[j]?.transform;
-                    Transform nxt = sp.Joints[j + 1]?.transform;
-                    if (cur != null && nxt != null)
-                    {
-                        pt[j] = nxt.position;
-                        ct[j] = nxt.position;
-                        bl[j] = Mathf.Max(0.01f, Vector3.Distance(cur.position, nxt.position));
-                        ld[j] = cur.InverseTransformPoint(nxt.position).normalized;
-                    }
-                }
-                prevTips.Add(pt);
-                curTips.Add(ct);
-                boneLens.Add(bl);
-                initLocalDirs.Add(ld);
-            }
-
-            for (int step = 0; step < steps; step++)
-            {
-                for (int s = 0; s < chainCount; s++)
-                {
-                    var sp = springs[s];
-                    if (sp?.Joints == null || prevTips[s] == null) continue;
-                    int n = sp.Joints.Count;
-                    for (int j = 0; j < n - 1; j++)
-                    {
-                        var joint = sp.Joints[j];
-                        Transform cur = joint?.transform;
-                        Transform nxt = sp.Joints[j + 1]?.transform;
-                        if (cur == null || nxt == null) continue;
-
-                        float len = boneLens[s][j];
-                        Vector3 head = cur.position;
-                        Vector3 oldTip = curTips[s][j];
-                        Vector3 vel = Vector3.ClampMagnitude((oldTip - prevTips[s][j]) * (1f - Mathf.Clamp01(joint.m_dragForce)), 0.008f);
-
-                        Quaternion parentWorld = cur.parent != null ? cur.parent.rotation : Quaternion.identity;
-                        Quaternion initLocal = _springBoneInitRotByTransform.TryGetValue(cur, out Quaternion ir) ? ir : cur.localRotation;
-                        Vector3 restDir = (parentWorld * initLocal) * initLocalDirs[s][j];
-                        Vector3 stiffnessForce = restDir * (joint.m_stiffnessForce * dt);
-                        Vector3 gravity = joint.m_gravityDir.normalized * (joint.m_gravityPower * dt);
-
-                        Vector3 nextTip = oldTip + vel + (stiffnessForce + gravity);
-                        nextTip = head + (nextTip - head).normalized * len;
-
-                        if (sp.ColliderGroups != null)
-                        {
-                            float jRad = joint.m_jointRadius;
-                            for (int g = 0; g < sp.ColliderGroups.Count; g++)
-                            {
-                                var grp = sp.ColliderGroups[g];
-                                if (grp?.Colliders == null) continue;
-                                for (int c = 0; c < grp.Colliders.Count; c++)
-                                {
-                                    var col = grp.Colliders[c];
-                                    if (col == null) continue;
-                                    nextTip = ResolveColliderConstraint(col, nextTip, jRad);
-                                }
-                            }
-                        }
-
-                        nextTip = head + (nextTip - head).normalized * len;
-                        prevTips[s][j] = oldTip;
-                        curTips[s][j] = nextTip;
-
-                        Vector3 curAim = (nxt.position - head).normalized;
-                        Vector3 wantAim = (nextTip - head).normalized;
-                        if (curAim.sqrMagnitude > 1e-6f && wantAim.sqrMagnitude > 1e-6f)
-                        {
-                            cur.rotation = Quaternion.FromToRotation(curAim, wantAim) * cur.rotation;
-                        }
-                    }
-                }
-            }
-        }
-
-        private static Vector3 ResolveColliderConstraint(VRM10SpringBoneCollider col, Vector3 pos, float jointRadius)
-        {
-            Transform tf = col.transform;
-            if (col.ColliderType == VRM10SpringBoneColliderTypes.Sphere)
-            {
-                Vector3 center = tf.TransformPoint(col.Offset);
-                float minDist = col.Radius + jointRadius;
-                Vector3 diff = pos - center;
-                float d = diff.magnitude;
-                if (d < minDist)
-                {
-                    Vector3 n = d > 1e-5f ? (diff / d) : Vector3.up;
-                    pos = center + n * minDist;
-                }
-            }
-            else if (col.ColliderType == VRM10SpringBoneColliderTypes.Capsule)
-            {
-                Vector3 a = tf.TransformPoint(col.Offset);
-                Vector3 b = tf.TransformPoint(col.Tail);
-                Vector3 ab = b - a;
-                float abLenSq = ab.sqrMagnitude;
-                float t = abLenSq > 1e-6f ? Mathf.Clamp01(Vector3.Dot(pos - a, ab) / abLenSq) : 0f;
-                Vector3 closest = a + ab * t;
-                float minDist = col.Radius + jointRadius;
-                Vector3 diff = pos - closest;
-                float d = diff.magnitude;
-                if (d < minDist)
-                {
-                    Vector3 n = d > 1e-5f ? (diff / d) : Vector3.up;
-                    pos = closest + n * minDist;
-                }
-            }
-            else if (col.ColliderType == VRM10SpringBoneColliderTypes.Plane)
-            {
-                Vector3 origin = tf.TransformPoint(col.Offset);
-                Vector3 normal = tf.TransformDirection(col.Normal).normalized;
-                float signedDist = Vector3.Dot(pos - origin, normal);
-                if (signedDist < jointRadius)
-                {
-                    pos += normal * (jointRadius - signedDist);
-                }
-            }
-            return pos;
-        }
+            => _springColliderManager.SettleSpringBonesForEditModePreview(
+                rootTf,
+                vrmInstance,
+                isSeatedMode,
+                IsAsmrHeadRestPoseActive,
+                _context,
+                steps,
+                dt);
 
         private static float AdvanceClipTime(MiyukiRuntimeGestureClip clip, float currentTime, float dt)
         {

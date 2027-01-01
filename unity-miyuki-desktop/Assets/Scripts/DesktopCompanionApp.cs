@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using JoyfulPascal.Desktop.Activities;
@@ -10,15 +9,12 @@ using JoyfulPascal.Desktop.Behavior;
 using JoyfulPascal.Desktop.Core;
 using JoyfulPascal.Desktop.Creative;
 using JoyfulPascal.Desktop.Desktop;
-using JoyfulPascal.Desktop.Platform.Win32;
 using JoyfulPascal.Desktop.Storage;
 using JoyfulPascal.Desktop.Sync;
 using JoyfulPascal.Desktop.UI;
 using JoyfulPascal.Desktop.Voice;
 using JoyfulPascal.Miyuki.Core;
 using UnityEngine;
-using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 
 namespace JoyfulPascal.Desktop
 {
@@ -219,599 +215,97 @@ namespace JoyfulPascal.Desktop
 
             _appCts = new CancellationTokenSource();
 
-            ISystemClock clock = new SystemClock();
-            var eventBus = new CompanionEventBus();
             MiyukiUnityBridge[] sceneBridges = FindObjectsByType<MiyukiUnityBridge>();
-            MiyukiUnityBridge bridge = sceneBridges != null && sceneBridges.Length > 0 ? sceneBridges[0] : null;
-            if (!Application.isPlaying && sceneBridges != null && sceneBridges.Length > 1)
-            {
-                for (int i = sceneBridges.Length - 1; i >= 0; i--)
-                {
-                    if (sceneBridges[i] != null &&
-                        !string.Equals(sceneBridges[i].gameObject.name, "MiyukiAvatarHost", StringComparison.Ordinal))
-                    {
-                        bridge = sceneBridges[i];
-                        break;
-                    }
-                }
-            }
-            bridge?.ResolveReferences();
+            DesktopComposedServices composed = DesktopServiceCompositionRoot.BuildServiceGraph(sceneBridges);
+            ApplyComposedServices(composed);
 
-            string storageRoot = StorageRootOverrideForTests;
-            ICryptoProvider cryptoProvider = CryptoProviderOverrideForTests ?? new DpapiCryptoProvider();
-            var repository = new DesktopStateRepository(storageRoot, cryptoProvider: cryptoProvider, clock: clock, eventBus: eventBus);
-            Storage = repository;
-
-            _windowAdapter = WindowAdapterOverrideForTests ?? new Win32WindowNativeAdapter();
-            _voiceProvider = VoiceProviderOverrideForTests ?? new WindowsSapiVoice();
-            IStartupRegistryAdapter startupAdapter = StartupAdapterOverrideForTests;
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-            startupAdapter ??= new Win32StartupRegistryAdapter();
-#endif
-            StartupManager = new WindowsStartupManager(startupAdapter);
-
-            string customModelsDir = !string.IsNullOrWhiteSpace(storageRoot)
-                ? Path.Combine(storageRoot, "custom_models")
-                : null;
-            AvatarLoader = bridge != null
-                ? new VrmRuntimeAvatarLoader(bridge, eventBus, customModelsDir)
-                : null;
-
-            CreatorModPackService.PreRegisterInstalledVoicePresets(Storage);
-            CompanionSettingsDto startupCompanion = Storage.LoadCompanionSettings();
-            DesktopSettingsDto startupDesktop = Storage.LoadDesktopSettings();
-
-            VramProfileKind startupVramProfile = VramProfileCatalog.ParseConfigString(startupDesktop.vramProfileMode);
-            int detectedVramMb = SystemInfo.graphicsMemorySize;
-            VramBudgetScheduler = new GpuVramBudgetScheduler(eventBus, clock, startupVramProfile, detectedVramMb)
-            {
-                PromptPrefixCacheEnabled = startupDesktop.vramPromptPrefixCacheEnabled
-            };
-
-            LlmProvider = LlmProviderOverrideForTests ?? new LocalLlmClient(clock, new LocalPersonaFallback(clock), eventBus, VramBudgetScheduler);
-            (LlmProvider as LocalLlmClient)?.AttachVramScheduler(VramBudgetScheduler);
-            VoiceSidecarManager = SidecarManagerOverrideForTests ?? new LocalVoiceSidecarManager();
-            LmStudioManager = LmStudioManagerOverrideForTests ?? new LmStudioProcessManager(LlmProvider, startupDesktop.lmStudioUrl);
-            SttProvider = SttProviderOverrideForTests ?? new LocalWhisperSttClient(eventBus);
-
-            VramBudgetScheduler.RegisterSlot2UnloadHandler(async (modelId, ct) =>
-            {
-                DesktopSettingsDto latest = Storage?.LoadDesktopSettings() ?? new DesktopSettingsDto();
-                LlmBackendKind activeBackend = latest.ResolveLlmBackendKind();
-                if (activeBackend == LlmBackendKind.Ollama && LlmProvider is LocalLlmClient localClient)
-                {
-                    string targetModel = !string.IsNullOrWhiteSpace(modelId)
-                        ? modelId.Trim()
-                        : (latest.useDeepModelMode && !string.IsNullOrWhiteSpace(latest.deepStudyModel)
-                            ? latest.deepStudyModel.Trim()
-                            : (!string.IsNullOrWhiteSpace(latest.fastChatModel)
-                                ? latest.fastChatModel.Trim()
-                                : (latest.selectedModel ?? string.Empty).Trim()));
-                    if (string.IsNullOrWhiteSpace(targetModel)) return true;
-                    return await localClient.UnloadOllamaModelAsync(latest.ResolveActiveLlmUrl(), targetModel, ct);
-                }
-                if (activeBackend == LlmBackendKind.LmStudio && LmStudioManager is ILmStudioVramControl vramControl)
-                {
-                    LmStudioConnectResult unloadRes = await vramControl.UnloadModelAsync(modelId, ct);
-                    return unloadRes != null && unloadRes.Success;
-                }
-                // llama.cpp manages single-slot eviction inline via server slots without external CLI unload.
-                return true;
-            });
-
-            VoiceSidecarManager.Configure(
-                VoiceProsodyMapper.ParseLanguage(startupDesktop.voiceLanguage),
-                startupDesktop.autoManageVoiceEngines,
-                startupDesktop.neuralTtsUrl,
-                startupDesktop.voiceVoxUrl);
-
-            Context = new CompanionContext(clock, eventBus, bridge, _windowAdapter, AvatarLoader);
-            LongevityService = new MiyukiLongevityService(
-                VramBudgetScheduler,
-                _windowAdapter,
-                Storage,
-                LlmProvider,
-                eventBus,
-                clock);
-            Context.RegisterService<ICompanionStorage>(Storage);
-            Context.RegisterService<ILlmProvider>(LlmProvider);
-            Context.RegisterService<IGpuVramBudgetScheduler>(VramBudgetScheduler);
-            Context.RegisterService(LongevityService);
-            Context.RegisterService<IVoiceSidecarManager>(VoiceSidecarManager);
-            Context.RegisterService<ILmStudioProcessManager>(LmStudioManager);
-            Context.RegisterService<ISttProvider>(SttProvider);
-            Context.RegisterService<WindowsStartupManager>(StartupManager);
-
-            WindowController = new DesktopWindowController();
-            VoiceManager = new DesktopVoiceManager(
-                _voiceProvider,
-                companionSettings: startupCompanion,
-                desktopSettings: startupDesktop,
-                sidecarManager: VoiceSidecarManager);
-            PushToTalkController = new DesktopPushToTalkController();
-            SoundscapeMixer = new MiyukiSoundscapeMixer();
-            CursorController = new DesktopCursorAndTouchController(WindowController);
-            TactileReactionService = new TactileReactionService(LlmProvider, Storage, eventBus, clock);
-            InteractiveRoomService = new InteractiveRoomAndPropService(bridge, SoundscapeMixer, TactileReactionService, eventBus);
-            BondAndRoutineService = new CompanionBondAndRoutineService(Storage, eventBus, clock, bridge, VoiceManager);
-            TactileReactionService.SetCompanionStateContextProvider(() => BondAndRoutineService?.BuildLlmContextLine());
-            AutonomyController = new IdleAutonomyController();
-            PomodoroController = new PomodoroFocusController(WindowController);
-            ReminderController = new ReminderAndTodoController(Storage);
-            StoryController = new MiyukiStoryController();
-            MemoryDistillationService = new MemoryDistillationService();
-            McpBridgeService = new LocalMcpBridgeService();
-            LanQrSyncService = new LanQrSyncService();
-            LanMeshSyncService = new LanContinuousMeshSyncService(Storage, eventBus, clock);
-            LanternGuardrailsService = new LanternGuardrailsService(
-                Storage,
-                LlmProvider,
-                eventBus,
-                clock,
-                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
-            LanMeshSyncService.WellbeingStateExportHandler = () => LanternGuardrailsService.ExportStateJson();
-            LanMeshSyncService.WellbeingStateMergeHandler = remoteJson => LanternGuardrailsService.MergeRemoteStateJson(remoteJson, publishEvents: false);
-            LanMeshSyncService.WellbeingStateChangedMainThreadCallback = () => LanternGuardrailsService.PublishLatestStateSnapshot();
-            LanQrSyncService.QrUriEnricher = (baseUri, sid) => LanMeshSyncService.EnrichQrUriWithMeshHints(baseUri, sid);
-            LanQrSyncService.OnPairingSyncSucceeded = (sid, masterKey, remoteIp) =>
-                LanMeshSyncService.EnrollFromCompletedQrPairing(sid, masterKey, remoteIp, autoStartListener: true);
-            WindowsWidgetSummaryService = new WindowsWidgetSummaryService(
-                Storage, eventBus, clock, _windowAdapter as IWin32TrayNotificationHost, storageRoot);
-            TextToDanceService = new TextToDanceService();
-            MixamoFbxImportService = new MixamoFbxImportService(bridge?.DanceController);
-            CharacterRosterService = new CharacterRosterService(Storage, eventBus, clock, storageRoot, AvatarLoader, SoundscapeMixer);
-            GroupChatDirectorService = new GroupChatDirectorService(CharacterRosterService, Storage, LlmProvider, VoiceManager, eventBus, clock);
-            GroupChatDirectorService.AttachLanternGuardrails(LanternGuardrailsService);
-            ScreenCaptureProvider = ScreenCaptureOverrideForTests ?? new Win32ScreenCaptureProvider();
-            RagStudyService = new LocalRagStudyService(Storage, LlmProvider, eventBus, clock, VramBudgetScheduler);
-            WatchAlongService = new WatchAlongVlmService(
-                ScreenCaptureProvider,
-                Storage,
-                LlmProvider,
-                GroupChatDirectorService,
-                WindowController,
-                bridge,
-                eventBus,
-                clock);
-            MusicVideoDirectorService = new MusicVideoDirectorService(
-                bridge, SoundscapeMixer, eventBus, vramScheduler: VramBudgetScheduler, storageRoot: storageRoot);
-            WebcamPoseMirrorService = new WebcamPoseMirrorService(bridge, eventBus: eventBus, clock: clock, vramScheduler: VramBudgetScheduler);
-            ChoreographyCoachService = new ChoreographyCoachService(bridge, WebcamPoseMirrorService, Storage, BondAndRoutineService, SoundscapeMixer, eventBus, clock, StoryController);
-            PhotoModeDiaryService = new PhotoModeDiaryService(bridge, Storage, CharacterRosterService, eventBus, clock);
-            LivingPhotoWallService = new LivingPhotoWallService(Storage, PhotoModeDiaryService, bridge, LlmProvider, BondAndRoutineService, eventBus, clock);
-            LivingScrapbookService = new LivingScrapbookService(Storage, LivingPhotoWallService, StoryController, BondAndRoutineService, bridge, eventBus, clock);
-            WardrobeStudioService = new WardrobeStudioService(Storage, bridge, eventBus, clock, storageRoot);
-            CompanionUi = new DesktopCompanionUi();
-            FullDuplexVoiceService = new FullDuplexVoiceService(
-                bridge,
-                VoiceManager,
-                PushToTalkController,
-                SttProvider,
-                () => CompanionUi,
-                eventBus);
-            SingingService = new MiyukiSingingService(
-                bridge,
-                SoundscapeMixer,
-                VoiceManager,
-                eventBus,
-                vramScheduler: VramBudgetScheduler,
-                rosterService: CharacterRosterService,
-                storage: Storage as ISingingV2Storage,
-                clock: clock);
-            VirtualCameraService = new VirtualCameraOutputService(
-                bridge,
-                eventBus,
-                primaryTextureSinkOverride: new Win32SpoutDx11TextureSink(setAsActiveSender: true),
-                closeupTextureSinkOverride: new Win32SpoutDx11TextureSink(setAsActiveSender: false),
-                ownsTextureSinks: true);
-            AudioStemRoutingService = new AudioStemRoutingService(
-                audioSink: new Win32AudioStemSink(),
-                eventBus: eventBus,
-                sapiFallbackProbe: () => (VoiceManager != null && VoiceManager.LastPlaybackUsedSapiFallback) ||
-                                         (_voiceProvider != null && _voiceProvider.IsSpeaking));
-            CreatorModPackService = new CreatorModPackService(Storage, bridge, SingingService, eventBus, clock);
-            LookDevShaderLabService = new LookDevShaderLabService(bridge, storageRoot);
-            MoodWeatherService = new MoodWeatherEngineService(
-                bridge,
-                SoundscapeMixer,
-                BondAndRoutineService,
-                PomodoroController,
-                AutonomyController,
-                eventBus,
-                clock,
-                storageRoot,
-                isHigherPriorityStageActive: () =>
-                    (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
-                    (bridge != null && bridge.IsGroupDanceActive) ||
-                    (StoryController != null && StoryController.IsStoryActive) ||
-                    (LiveConcertService != null && LiveConcertService.IsConcertActive));
-            // Triple-slot desk warmth coordinator so F4 (Gentle Sense), C2 (Flow Guardian), and
-            // C6 (Sleep Sanctuary) compose cleanly within cel-safe +/-18% bounds without clobbering.
-            bool f4WarmActive = false;
-            Color f4WarmTint = Color.white;
-            bool c2WarmActive = false;
-            Color c2WarmTint = Color.white;
-            bool c6WarmActive = false;
-            Color c6WarmTint = Color.white;
-            Action applyCoordinatedWarmth = () =>
-            {
-                if (!f4WarmActive && !c2WarmActive && !c6WarmActive)
-                {
-                    bridge?.SetGentleWarmthTint(1f, 1f, 1f, false);
-                    return;
-                }
-                float r = Mathf.Clamp((f4WarmActive ? f4WarmTint.r : 1f) * (c2WarmActive ? c2WarmTint.r : 1f) * (c6WarmActive ? c6WarmTint.r : 1f), 0.82f, 1.18f);
-                float g = Mathf.Clamp((f4WarmActive ? f4WarmTint.g : 1f) * (c2WarmActive ? c2WarmTint.g : 1f) * (c6WarmActive ? c6WarmTint.g : 1f), 0.82f, 1.18f);
-                float b = Mathf.Clamp((f4WarmActive ? f4WarmTint.b : 1f) * (c2WarmActive ? c2WarmTint.b : 1f) * (c6WarmActive ? c6WarmTint.b : 1f), 0.82f, 1.18f);
-                bridge?.SetGentleWarmthTint(r, g, b, true);
-            };
-            GentleSenseService = new GentleSenseFatigueService(
-                Storage,
-                _windowAdapter,
-                eventBus,
-                clock,
-                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd,
-                onWarmthTintChanged: (r, g, b, active) =>
-                {
-                    f4WarmActive = active;
-                    f4WarmTint = active ? new Color(r, g, b, 1f) : Color.white;
-                    applyCoordinatedWarmth();
-                });
-            MoodWeatherService.SetOptionalBiometricSource(GentleSenseService);
-            FullDuplexVoiceService.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
-            FullDuplexVoiceService.OnMicWindowPcmForDuetCoach = (pcm, len, sr) => SingingService?.IngestLiveDuetMicPcm(pcm, len, sr);
-            FullDuplexVoiceService.IsDuetCoachCaptureActiveProbe = () => SingingService != null && SingingService.IsSinging && SingingService.V2Preferences.duetCoachOptIn;
-            PushToTalkController.OnUtterancePcmCapturedForAnalysis = (pcm, sr) => GentleSenseService?.IngestVocalUtterancePcm(pcm, sr);
-            Func<bool> isPerformanceStageActive = () =>
-                (bridge != null && bridge.DanceController != null && bridge.DanceController.IsDanceActive) ||
-                (bridge != null && bridge.IsGroupDanceActive) ||
-                (StoryController != null && StoryController.IsStoryActive) ||
-                (SingingService != null && SingingService.IsSinging) ||
-                (LiveConcertService != null && LiveConcertService.IsConcertActive);
-            _sharedAmbientHearth = new LocalAmbientHearthClient();
-            FlowGuardianService = new DeepWorkFlowGuardianService(
-                Storage,
-                ScreenCaptureProvider as IForegroundWindowMetadataProvider,
-                McpBridgeService,
-                SoundscapeMixer,
-                bridge,
-                GentleSenseService,
-                PomodoroController,
-                WindowsWidgetSummaryService,
-                ambientHearth: _sharedAmbientHearth,
-                eventBus: eventBus,
-                clock: clock,
-                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd,
-                isDanceOrSpeechProbe: () => isPerformanceStageActive() || (VoiceManager != null && VoiceManager.IsSpeaking),
-                isPerformanceStageProbe: isPerformanceStageActive,
-                onWarmthTintChanged: (r, g, b, active) =>
-                {
-                    c2WarmActive = active;
-                    c2WarmTint = active ? new Color(r, g, b, 1f) : Color.white;
-                    applyCoordinatedWarmth();
-                });
-            LanMeshSyncService.FlowShieldExportHandler = () => FlowGuardianService.ExportFlowShieldJson();
-            LanMeshSyncService.FlowShieldMergeHandler = remoteJson => FlowGuardianService.MergeRemoteFlowShieldJson(remoteJson, publishEvents: false);
-            LanMeshSyncService.FlowShieldChangedMainThreadCallback = () => FlowGuardianService.PublishLatestStateSnapshot();
-            SleepSanctuaryService = new SleepSanctuaryService(
-                Storage as ISleepSanctuaryStorage,
-                bridge,
-                VoiceManager,
-                SoundscapeMixer,
-                ambientHearth: _sharedAmbientHearth,
-                ambientHearthConfigProbe: () =>
-                {
-                    FlowGuardianPreferences fp = FlowGuardianService != null ? FlowGuardianService.GetPreferencesSnapshot() : null;
-                    return fp != null
-                        ? (fp.ambientHearthEnabled, fp.ambientHearthHost, fp.ambientHearthPort, fp.ambientHearthPinnedCertSha256)
-                        : (false, string.Empty, 443, string.Empty);
-                },
-                eventBus: eventBus,
-                clock: clock,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd,
-                isPerformanceStageProbe: isPerformanceStageActive,
-                onWarmthTintChanged: (r, g, b, active) =>
-                {
-                    c6WarmActive = active;
-                    c6WarmTint = active ? new Color(r, g, b, 1f) : Color.white;
-                    applyCoordinatedWarmth();
-                });
-            FullDuplexVoiceService.OnMicRmsSampleForSleepSanctuary = rms =>
-            {
-                SleepSanctuaryService?.IngestMicRmsSample(rms);
-                BilingualTheaterService?.IngestMicBleedRms(rms);
-            };
-            LanMeshSyncService.SleepBioReceiveHandler = remoteJson => SleepSanctuaryService.ReceiveEphemeralLanBioJson(remoteJson);
-            LanMeshSyncService.SleepBioChangedMainThreadCallback = () => SleepSanctuaryService.PublishLatestStateSnapshot();
-            LiveConcertService = new LiveConcertDirectorService(
-                bridge,
-                CharacterRosterService,
-                SoundscapeMixer,
-                SingingService,
-                MusicVideoDirectorService,
-                VirtualCameraService,
-                AudioStemRoutingService,
-                VramBudgetScheduler,
-                LongevityService,
-                ambientHearth: _sharedAmbientHearth,
-                hearthConfigProvider: () => FlowGuardianService != null ? FlowGuardianService.GetPreferencesSnapshot() : null,
-                eventBus: eventBus,
-                clock: clock,
-                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
-            LanMeshSyncService.ConcertRemoteCommandHandler = (peerId, cmdJson) => LiveConcertService.HandleRemoteCommandJson(peerId, cmdJson);
-            LanMeshSyncService.ConcertRemoteCommandMainThreadCallback = () => LiveConcertService.Tick(0f);
-            RealityLockService = new RealityLockService(
-                Storage as IRealityLockStorage,
-                bridge,
-                VoiceManager,
-                ScreenCaptureProvider as IAmbientScreenColorProbe,
-                ambientHearth: _sharedAmbientHearth,
-                hearthConfigProvider: () => FlowGuardianService != null ? FlowGuardianService.GetPreferencesSnapshot() : null,
-                eventBus: eventBus,
-                clock: clock,
-                isAsmrProbe: () => bridge != null && bridge.IsAsmrHeadRestActive,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
-            LanMeshSyncService.RealityLockReceiveHandler = (peerId, rlJson) => RealityLockService.ReceiveEphemeralLanScalarJson(peerId, rlJson);
-            LanMeshSyncService.RealityLockChangedMainThreadCallback = () => RealityLockService.Tick(0f);
-            DeskWindow3DService = new DeskWindow3DService(
-                Storage as IDeskWindow3DStorage,
-                bridge,
-                _windowAdapter,
-                _windowAdapter as IWin32StereoDisplayProbe,
-                WebcamPoseMirrorService,
-                VramBudgetScheduler,
-                clock,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
-            QuietPulseService = new QuietPulseService(
-                Storage as IQuietPulseStorage,
-                Storage,
-                bridge,
-                WebcamPoseMirrorService,
-                PomodoroController,
-                VoiceManager,
-                eventBus,
-                clock: clock,
-                isDndProbe: () => WindowController != null && WindowController.IsSuppressedByFullscreenDnd);
-            LanMeshSyncService.QuietPulseSignalReceiveHandler = (peerId, qpJson) => QuietPulseService.HandleIncomingLanSignalJson(peerId, qpJson);
-            LanMeshSyncService.QuietPulseChangedMainThreadCallback = () => QuietPulseService.DrainPendingLanActionsOnMainThread();
-            McpUndoJournal = new McpActionUndoJournal(Storage, eventBus, clock, ReminderController);
-            PersonalAssistantService = new PersonalAssistantActionService(Storage, ReminderController, eventBus, clock, bridge, storageRoot, McpUndoJournal);
-            RpsActivityService = new RpsMiniActivityService(bridge, BondAndRoutineService, eventBus);
-            DoodleActivityService = new DoodleGuessActivityService(Storage, LlmProvider, bridge, BondAndRoutineService, eventBus);
-            StudyTriviaService = new StudyTriviaActivityService(RagStudyService, bridge, BondAndRoutineService, eventBus);
-            SocraticDebateService = new SocraticDebateService(
-                Storage,
-                RagStudyService,
-                LlmProvider,
-                bridge,
-                VoiceManager,
-                CharacterRosterService,
-                BondAndRoutineService,
-                eventBus,
-                clock);
-            Func<bool> isStoryBlocked = () => StoryController != null && StoryController.IsStoryActive;
-            BilingualTheaterService = new BilingualTheaterService(
-                Storage as IBilingualTheaterStorage,
-                RagStudyService,
-                bridge,
-                VoiceManager,
-                SingingService,
-                FullDuplexVoiceService,
-                LlmProvider,
-                eventBus,
-                clock,
-                isBlockedByHigherPriority: () =>
-                    (StoryController != null && StoryController.IsStoryActive) ||
-                    (LiveConcertService != null && LiveConcertService.IsHoldingStageResources) ||
-                    (WindowController != null && (WindowController.CurrentMode == DesktopWindowMode.Overlay || WindowController.IsSuppressedByFullscreenDnd)) ||
-                    (LongevityService != null && LongevityService.GetSnapshot().IsColdHibernated),
-                onYieldOtherActivities: () =>
-                {
-                    if (RpsActivityService.IsActive) RpsActivityService.CancelMatch();
-                    if (DoodleActivityService.IsActive) DoodleActivityService.StopSession();
-                    if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz();
-                    if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate();
-                });
-            FullDuplexVoiceService.LanguageHintOverrideProvider = () => BilingualTheaterService?.GetActiveLanguageHintForMic();
-            FullDuplexVoiceService.ShadowingUtteranceIntercept = (pcm, sr, text) =>
-                BilingualTheaterService != null && BilingualTheaterService.TryHandleInterceptedShadowUtterance(pcm, sr, text);
-            RpsActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to RPS"); });
-            DoodleActivityService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to Doodle"); });
-            StudyTriviaService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (SocraticDebateService.IsActive) SocraticDebateService.CloseDebate(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to Trivia"); });
-            SocraticDebateService.BindPriorityArbitration(isStoryBlocked, () => { if (RpsActivityService.IsActive) RpsActivityService.CancelMatch(); if (DoodleActivityService.IsActive) DoodleActivityService.StopSession(); if (StudyTriviaService.IsActive) StudyTriviaService.StopBlitz(); if (BilingualTheaterService.IsActive) BilingualTheaterService.CloseTheater("Yielded to Socratic Debate"); });
-
-            Context.RegisterService(WindowController);
-            Context.RegisterService(VoiceManager);
-            Context.RegisterService(PushToTalkController);
-            Context.RegisterService(SoundscapeMixer);
-            Context.RegisterService(CursorController);
-            Context.RegisterService(TactileReactionService);
-            Context.RegisterService(InteractiveRoomService);
-            Context.RegisterService(BondAndRoutineService);
-            Context.RegisterService(AutonomyController);
-            Context.RegisterService(PomodoroController);
-            Context.RegisterService(ReminderController);
-            Context.RegisterService(StoryController);
-            Context.RegisterService(MemoryDistillationService);
-            Context.RegisterService(McpBridgeService);
-            Context.RegisterService(LanQrSyncService);
-            Context.RegisterService(LanMeshSyncService);
-            Context.RegisterService(WindowsWidgetSummaryService);
-            Context.RegisterService(TextToDanceService);
-            Context.RegisterService(MixamoFbxImportService);
-            Context.RegisterService(CharacterRosterService);
-            Context.RegisterService(GroupChatDirectorService);
-            Context.RegisterService<IScreenCaptureProvider>(ScreenCaptureProvider);
-            Context.RegisterService(RagStudyService);
-            Context.RegisterService(WatchAlongService);
-            Context.RegisterService(MusicVideoDirectorService);
-            Context.RegisterService(WebcamPoseMirrorService);
-            Context.RegisterService(ChoreographyCoachService);
-            Context.RegisterService(PhotoModeDiaryService);
-            Context.RegisterService(LivingPhotoWallService);
-            Context.RegisterService(LookDevShaderLabService);
-            Context.RegisterService(MoodWeatherService);
-            Context.RegisterService(LanternGuardrailsService);
-            Context.RegisterService(GentleSenseService);
-            Context.RegisterService(FlowGuardianService);
-            Context.RegisterService(SleepSanctuaryService);
-            Context.RegisterService(LiveConcertService);
-            Context.RegisterService(BilingualTheaterService);
-            Context.RegisterService(RealityLockService);
-            Context.RegisterService(DeskWindow3DService);
-            Context.RegisterService(QuietPulseService);
-            Context.RegisterService(LivingScrapbookService);
-            Context.RegisterService(WardrobeStudioService);
-            Context.RegisterService(FullDuplexVoiceService);
-            Context.RegisterService(SingingService);
-            Context.RegisterService(VirtualCameraService);
-            Context.RegisterService(AudioStemRoutingService);
-            Context.RegisterService<IAudioStemRouter>(AudioStemRoutingService);
-            Context.RegisterService(CreatorModPackService);
-            Context.RegisterService(McpUndoJournal);
-            Context.RegisterService(PersonalAssistantService);
-            Context.RegisterService(RpsActivityService);
-            Context.RegisterService(DoodleActivityService);
-            Context.RegisterService(StudyTriviaService);
-            Context.RegisterService(SocraticDebateService);
-            Context.RegisterService<ICompanionChatDispatcher>(CompanionUi);
-            Context.RegisterService(CompanionUi);
-
-            _modules.Clear();
-            _modules.Add(WindowController);
-            _modules.Add(VoiceManager);
-            if (VoiceSidecarManager is ICompanionModule sidecarModule)
-            {
-                _modules.Add(sidecarModule);
-            }
-            _modules.Add(PushToTalkController);
-            _modules.Add(SoundscapeMixer);
-            _modules.Add(CursorController);
-            _modules.Add(AutonomyController);
-            _modules.Add(PomodoroController);
-            _modules.Add(ReminderController);
-            _modules.Add(StoryController);
-            _modules.Add(MemoryDistillationService);
-            _modules.Add(McpBridgeService);
-            _modules.Add(LanQrSyncService);
-            _modules.Add(TextToDanceService);
-            _modules.Add(CompanionUi);
-
+            DesktopServiceCompositionRoot.PopulateOrderedModules(composed, _modules);
             _initializedModuleCount = 0;
             for (int i = 0; i < _modules.Count; i++)
             {
                 _modules[i].Initialize(Context);
                 _initializedModuleCount = i + 1;
             }
-            AudioStemRoutingService?.AttachToHosts(VoiceManager, SingingService, SoundscapeMixer);
 
-            if (bridge != null)
-            {
-                bridge.EnvironmentDirector?.SetClock(clock);
-                bridge.ActivityController?.BindEventBus(eventBus);
-                bridge.WardrobeController?.BindEventBus(eventBus);
-                if (bridge.DanceController != null)
-                {
-                    bridge.DanceController.BindAudioSource(SoundscapeMixer);
-                    bridge.DanceController.RefreshExternalDances();
-                }
-                CharacterRosterService.AttachGroupDirector(bridge, SoundscapeMixer);
-                bridge.BindExternalRhythmClockProvider(() =>
-                    SingingService != null && SingingService.IsSinging
-                        ? (true, SingingService.CurrentBeatFloat, SingingService.ActiveSongBpm)
-                        : (false, 0f, 120f));
-                bridge.RhythmCheerController.OnSessionCompleted -= HandleRhythmCheerSessionCompleted;
-                bridge.RhythmCheerController.OnSessionCompleted += HandleRhythmCheerSessionCompleted;
-            }
-
-            eventBus.Subscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
-            eventBus.Subscribe<LongevityStateChangedEvent>(HandleLongevityStateChanged);
-            eventBus.Subscribe<VramBudgetChangedEvent>(HandleVramBudgetChanged);
-
-            var originalUrpScales = new Dictionary<UniversalRenderPipelineAsset, float>();
-            if (Application.isPlaying && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset startupUrp)
-            {
-                originalUrpScales[startupUrp] = startupUrp.renderScale;
-            }
-            LongevityService?.BindRuntimeHooks(
-                isInteractiveBusy: () =>
-                {
-                    VramBudgetSnapshot vramSnap = VramBudgetScheduler?.GetSnapshot();
-                    bool hasActiveVramLease = vramSnap != null &&
-                        ((vramSnap.Slot2 != null && vramSnap.Slot2.IsOccupied) ||
-                         (vramSnap.Slot3 != null && vramSnap.Slot3.IsOccupied));
-                    return hasActiveVramLease ||
-                        (CompanionUi != null && CompanionUi.IsStreamingChat) ||
-                        (VoiceManager != null && VoiceManager.IsSpeaking) ||
-                        (PushToTalkController != null && PushToTalkController.IsRecording) ||
-                        (FullDuplexVoiceService != null && (FullDuplexVoiceService.IsEnabled || FullDuplexVoiceService.IsUserSpeaking)) ||
-                        (SingingService != null && SingingService.IsSinging) ||
-                        (LiveConcertService != null && LiveConcertService.IsConcertActive) ||
-                        (BilingualTheaterService != null && BilingualTheaterService.IsActive) ||
-                        (MusicVideoDirectorService != null && (MusicVideoDirectorService.IsDirectorActive || MusicVideoDirectorService.IsExporting)) ||
-                        (WebcamPoseMirrorService != null && (WebcamPoseMirrorService.IsMirrorEnabled || WebcamPoseMirrorService.IsLivePoseOverrideActive)) ||
-                        (ChoreographyCoachService != null && ChoreographyCoachService.IsActive) ||
-                        (StoryController != null && StoryController.IsStoryActive) ||
-                        (SocraticDebateService != null && SocraticDebateService.IsActive) ||
-                        (RpsActivityService != null && RpsActivityService.IsActive) ||
-                        (DoodleActivityService != null && DoodleActivityService.IsActive) ||
-                        (StudyTriviaService != null && StudyTriviaService.IsActive) ||
-                        (WatchAlongService != null && WatchAlongService.IsWatching) ||
-                        (VirtualCameraService != null && VirtualCameraService.IsRunning) ||
-                        (LanQrSyncService != null && LanQrSyncService.IsListening) ||
-                        (LanMeshSyncService != null && LanMeshSyncService.IsBinaryTransferInProgress) ||
-                        (bridge?.DanceController != null && bridge.DanceController.IsDanceActive);
-                },
-                applyRenderScale: scale =>
-                {
-                    if (!Application.isPlaying) return;
-                    if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
-                    {
-                        if (!originalUrpScales.ContainsKey(urp))
-                        {
-                            originalUrpScales[urp] = urp.renderScale;
-                        }
-                        urp.renderScale = Mathf.Clamp(scale, 0.5f, 1.0f);
-                    }
-                },
-                applySplatGovernor: (density, paused) =>
-                {
-                    GaussianSplatRenderer splat = bridge?.BackdropController?.ActiveGaussianSplatRenderer;
-                    if (splat != null)
-                    {
-                        splat.SetDensityScale(density);
-                        splat.SetPausedForHibernation(paused);
-                    }
-                },
-                applySpringBoneTickInterval: interval =>
-                {
-                    bridge?.SetSpringBoneTickInterval(interval);
-                },
-                applyFramePacing: (fps, frameInterval) =>
-                {
-                    if (!Application.isPlaying) return;
-                    Application.targetFrameRate = Mathf.Clamp(fps, 1, 120);
-                    OnDemandRendering.renderFrameInterval = Mathf.Clamp(frameInterval, 1, 30);
-                },
-                restoreRenderScaleOnDispose: () =>
-                {
-                    foreach (var kvp in originalUrpScales)
-                    {
-                        if (kvp.Key != null)
-                        {
-                            kvp.Key.renderScale = kvp.Value;
-                        }
-                    }
-                    originalUrpScales.Clear();
-                    OnDemandRendering.renderFrameInterval = 1;
-                });
+            DesktopServiceCompositionRoot.BindPostInitRuntimeHooks(composed, HandleRhythmCheerSessionCompleted);
+            composed.EventBus.Subscribe<CompanionQuitRequestedEvent>(HandleQuitRequested);
+            composed.EventBus.Subscribe<LongevityStateChangedEvent>(HandleLongevityStateChanged);
+            composed.EventBus.Subscribe<VramBudgetChangedEvent>(HandleVramBudgetChanged);
 
             ApplyPersistedStartupState();
             IsInitialized = true;
+        }
+
+        private void ApplyComposedServices(DesktopComposedServices g)
+        {
+            _windowAdapter = g.WindowAdapter;
+            _voiceProvider = g.VoiceProvider;
+            _sharedAmbientHearth = g.SharedAmbientHearth;
+
+            Context = g.Context;
+            Storage = g.Storage;
+            LlmProvider = g.LlmProvider;
+            VramBudgetScheduler = g.VramBudgetScheduler;
+            LongevityService = g.LongevityService;
+            McpUndoJournal = g.McpUndoJournal;
+            VoiceSidecarManager = g.VoiceSidecarManager;
+            LmStudioManager = g.LmStudioManager;
+            SttProvider = g.SttProvider;
+            AvatarLoader = g.AvatarLoader;
+            WindowController = g.WindowController;
+            VoiceManager = g.VoiceManager;
+            PushToTalkController = g.PushToTalkController;
+            SoundscapeMixer = g.SoundscapeMixer;
+            CursorController = g.CursorController;
+            TactileReactionService = g.TactileReactionService;
+            InteractiveRoomService = g.InteractiveRoomService;
+            BondAndRoutineService = g.BondAndRoutineService;
+            AutonomyController = g.AutonomyController;
+            PomodoroController = g.PomodoroController;
+            ReminderController = g.ReminderController;
+            StoryController = g.StoryController;
+            MemoryDistillationService = g.MemoryDistillationService;
+            McpBridgeService = g.McpBridgeService;
+            LanQrSyncService = g.LanQrSyncService;
+            LanMeshSyncService = g.LanMeshSyncService;
+            WindowsWidgetSummaryService = g.WindowsWidgetSummaryService;
+            TextToDanceService = g.TextToDanceService;
+            MixamoFbxImportService = g.MixamoFbxImportService;
+            CharacterRosterService = g.CharacterRosterService;
+            GroupChatDirectorService = g.GroupChatDirectorService;
+            ScreenCaptureProvider = g.ScreenCaptureProvider;
+            RagStudyService = g.RagStudyService;
+            WatchAlongService = g.WatchAlongService;
+            MusicVideoDirectorService = g.MusicVideoDirectorService;
+            WebcamPoseMirrorService = g.WebcamPoseMirrorService;
+            ChoreographyCoachService = g.ChoreographyCoachService;
+            PhotoModeDiaryService = g.PhotoModeDiaryService;
+            LivingPhotoWallService = g.LivingPhotoWallService;
+            LivingScrapbookService = g.LivingScrapbookService;
+            WardrobeStudioService = g.WardrobeStudioService;
+            FullDuplexVoiceService = g.FullDuplexVoiceService;
+            SingingService = g.SingingService;
+            VirtualCameraService = g.VirtualCameraService;
+            AudioStemRoutingService = g.AudioStemRoutingService;
+            CreatorModPackService = g.CreatorModPackService;
+            LookDevShaderLabService = g.LookDevShaderLabService;
+            MoodWeatherService = g.MoodWeatherService;
+            LanternGuardrailsService = g.LanternGuardrailsService;
+            GentleSenseService = g.GentleSenseService;
+            FlowGuardianService = g.FlowGuardianService;
+            SleepSanctuaryService = g.SleepSanctuaryService;
+            LiveConcertService = g.LiveConcertService;
+            BilingualTheaterService = g.BilingualTheaterService;
+            RealityLockService = g.RealityLockService;
+            DeskWindow3DService = g.DeskWindow3DService;
+            QuietPulseService = g.QuietPulseService;
+            PersonalAssistantService = g.PersonalAssistantService;
+            RpsActivityService = g.RpsActivityService;
+            DoodleActivityService = g.DoodleActivityService;
+            StudyTriviaService = g.StudyTriviaService;
+            SocraticDebateService = g.SocraticDebateService;
+            CompanionUi = g.CompanionUi;
+            StartupManager = g.StartupManager;
         }
 
         /// <summary>

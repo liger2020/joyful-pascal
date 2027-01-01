@@ -203,6 +203,12 @@ def _load_schema() -> Dict[str, Any]:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
+def _read_cs_serializer_sources() -> str:
+    parts = sorted(CS_SERIALIZER_PATH.parent.glob("CompanionBackupSerializer*.cs"))
+    assert CS_SERIALIZER_PATH in parts, f"Missing primary serializer file: {CS_SERIALIZER_PATH}"
+    return "\n".join(p.read_text(encoding="utf-8") for p in parts)
+
+
 def _extract_brace_block(text: str, anchor: str) -> str:
     idx = text.find(anchor)
     assert idx >= 0, f"Could not find anchor: {anchor}"
@@ -883,7 +889,7 @@ def test_zero_field_drift_between_csharp_kotlin_and_schema() -> None:
     schema = _load_schema()
     defs = schema["$defs"]
 
-    cs_ser = CS_SERIALIZER_PATH.read_text(encoding="utf-8")
+    cs_ser = _read_cs_serializer_sources()
     cs_models = CS_MODELS_PATH.read_text(encoding="utf-8")
     cs_lan = CS_LAN_CRYPTO_PATH.read_text(encoding="utf-8")
     cs_backdrop = CS_BACKDROP_PATH.read_text(encoding="utf-8")
